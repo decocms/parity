@@ -11,6 +11,7 @@ The **parity** plugin is active. It orchestrates site migrations end-to-end.
 | `/parity:validate` | Run parity (prod × cand) on demand and report the score |
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
 | `/parity:report` | Build a stakeholder report — deck or executive one-pager |
+| `/parity:cache-gap` | Find cache gaps on the candidate worker — key leaks, routes that never cache, loader entry size |
 
 ## Critical rule: dispatch — never work inline
 

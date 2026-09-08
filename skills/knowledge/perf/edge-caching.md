@@ -121,3 +121,40 @@ A result that comes back empty with no TTL is a permanent MISS: the origin is hi
 on every request forever to produce nothing. Give it a short negative TTL with no
 stale window — short enough that a category which emptied by accident recovers,
 present enough that the origin is protected.
+
+## Automating the probe: `parity cache-gap`
+
+The manual `curl` recipes above are what `parity cache-gap` runs at scale. Four
+things it encodes that a hand-rolled loop gets wrong:
+
+**Wait before you measure.** The worker stores its response inside
+`ctx.waitUntil(cache.put)`, so an immediate second request reports MISS on a
+perfectly healthy route. A scan without a settle delay produced ~17 false "never
+caches" on one site; re-probed a minute later they were all HITs. `--settle`
+(default 3 s) is the knob — if a whole run reads MISS, raise it before believing
+the result.
+
+**To ask "does this param share the entry", do not prime the decorated URL.**
+Priming it creates an entry *for it*, after which it hits whether or not the param
+is in the key — that measures "is this URL cacheable", a different question. Only
+the first, unprimed request answers it: HIT means the param was normalized away,
+MISS means it earned its own entry.
+
+**A mobile UA is not a leak test.** A separate mobile entry is *correct*
+segmentation. The failure is the inverse — identical `x-cache-segment` across
+devices means device is missing from the key and the two audiences contaminate
+each other.
+
+**Measure a loader twice: serial and fanned.** The loader cache is a per-isolate
+`Map`, and a busy worker turns over thousands of isolates an hour. Serial requests
+(one keepalive connection) tend to land on the same isolate and give the ceiling;
+fanned requests spray isolates and give the realistic number. The GAP between them
+is the isolate-fragmentation cost — it is what separates "the loader cache is
+broken" from "the cache works fine and there are simply too many isolates". Two
+completely different fixes, and neither number alone tells you which.
+
+Also: invoke loaders with **POST and a JSON body**, not query params. Props like
+`selectedFacets` are arrays; flattened into the query string they vanish and the
+loader answers `null` — four bytes you would otherwise file as an entry size. And
+pass the `__pagePath`/`__pageUrl` that `cms/resolve.ts` injects at render time,
+or a PLP loader has nothing to resolve from.

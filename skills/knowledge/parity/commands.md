@@ -81,6 +81,33 @@ parity cache --cand <candUrl> --cand-only
 Fast crawl grouping requests by caching opportunity — catches a migrated build
 shipping uncached assets. `--cand-only` skips the prod comparison.
 
+## `parity cache-gap` — what breaks the worker's cache key (cand-only)
+
+```
+parity cache-gap --url <candUrl> --pages 20
+parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0
+```
+
+Repeated-request probe over plain HTTP, no browser. Three phases: measures the
+edge hit rate per route; then re-requests each proven-hitting route decorated
+with `utm_source` / `gclid` / `srsltid` / `skuId` / an unlisted control param
+**without priming it** — a HIT means the param was normalized away, a MISS means
+it earned its own entry, i.e. a key leak; then POSTs real block props to
+`/deco/invoke/<loader>` to size each loader's cached entry.
+
+Different question from `parity cache`, which asks whether static assets are
+cacheable by the browser/CDN.
+
+Key flags: `--dir` (unlocks the loader phase from `.deco/blocks.gen.json`),
+`--settle <ms>` (raise it if everything reads MISS — the worker stores inside
+`ctx.waitUntil`), `--max-requests` (hard ceiling), `--deep`, `--samples`,
+`--decorations`, `--loader-limit`, `--loader-cache-bytes`.
+
+Exit codes: `3` budget exhausted (partial report), `4` a deploy changed the build
+hash mid-run (every entry invalidated — rerun).
+
+Read `<runDir>/cache-probe.json`. Its `verdict.score` is NOT a parity score.
+
 ## `parity audit` — single-site absolute checks
 
 ```

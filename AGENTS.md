@@ -14,7 +14,7 @@ This repo is **two things in one monorepo**:
    - `agents/` — the subagents the orchestrator dispatches (scout, runner, porter,
      builder, triager, fixer, reviewer, parity-specialist). One `*.md` each.
    - `commands/` — the slash commands (`/parity:migrate`, `:status`, `:validate`,
-     `:resume`).
+     `:resume`, `:report`, `:cache-gap`).
    - `hooks/` — session hooks.
 
 ## Working here
