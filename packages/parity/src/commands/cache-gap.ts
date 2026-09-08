@@ -139,6 +139,9 @@ interface RouteResult {
   reason: string | null;
 }
 
+/** Decorations whose own cache entry is legitimate, not a defect. */
+const EXPECTED_FRAGMENTATION = new Set(["skuId"]);
+
 interface DecorationResultOut {
   id: string;
   param: string | null;
@@ -166,7 +169,7 @@ interface LoaderResultOut {
 /**
  * Decoration values are unique per run on purpose.
  *
- * The decorated URL is never primed (see `measureUnprimed`), so a value left
+ * The decorated URL is never primed (see `measurePaired`), so a value left
  * over warm from an earlier run would read as "shared" and hide a real leak.
  */
 function decorationsFor(runId: string): Record<string, string> {
@@ -175,6 +178,10 @@ function decorationsFor(runId: string): Record<string, string> {
     utm: `utm_source=${tag}`,
     gclid: `gclid=${tag}`,
     srsltid: `srsltid=${tag}`,
+    // Ambiguous by nature, so it is reported and never flagged: on a PDP the
+    // rendered page genuinely differs by SKU (preload image, og:image, and the
+    // robots meta all change), so its own entry is CORRECT. Stripping it to
+    // "fix" the hit rate would serve the wrong variant.
     skuId: `skuId=${tag}`,
     // Control: an unlisted param. If this leaks but `utm` does not, the denylist
     // works and only unknown params fragment. If everything leaks, there is no
@@ -323,30 +330,38 @@ export async function cacheGapCommand(
         // The baselines were primed in phase 1 and are warm. Re-measure them
         // here as the control: if they regressed, the worker went cold under us
         // and every decoration verdict from this pass is noise, not signal.
-        const control = await measureUnprimed(
-          chosen.map((r) => new URL(r.path, opts.url).toString()),
-          hit,
-          concurrency,
-        );
-
         for (const id of wanted) {
           const param = table[id]!;
-          const urls = chosen.map((r) => withParam(opts.url, r.path, param));
-          // Deliberately NOT primed — see measureUnprimed.
-          const cell = await measureUnprimed(urls, hit, concurrency);
+          const [pk, pv] = param.split("=");
+          const pairs = chosen.map((r) => ({
+            bare: new URL(r.path, opts.url).toString(),
+            decorated: withParam(opts.url, r.path, param),
+            retry: withParam(opts.url, r.path, `${pk}=${pv}r`),
+          }));
+          const cell = await measurePaired(pairs, hit, concurrency);
           const v = verdictForDecoration({
-            baselineHitRate: control.rate,
+            // Paired: the control IS the bare half of each pair, so a route whose
+            // colo was cold never reaches the verdict at all.
+            baselineHitRate: cell.usable > 0 ? 1 : null,
             decoratedHitRate: cell.rate,
-            samples: urls.length,
+            samples: cell.usable,
             routesAffected: cell.missed,
-            baselineRepeatHitRate: control.rate,
           });
+          // A leak verdict on an ambiguous param is a true observation with the
+          // wrong name: it fragments, and it is supposed to.
+          const verdict =
+            v.verdict === "leak" && EXPECTED_FRAGMENTATION.has(id) ? "expected-fragmentation" : v.verdict;
           decorationsOut.push({
             id,
             param,
-            verdict: v.verdict,
-            why: v.why,
-            baselineHitRate: control.rate,
+            verdict,
+            why:
+              verdict === "expected-fragmentation"
+                ? `keys separately, which is correct — the rendered page differs by ${id}`
+                : cell.discarded > 0
+                ? `${v.why} (${cell.discarded} rota(s) descartada(s): colo frio)`
+                : v.why,
+            baselineHitRate: cell.usable > 0 ? 1 : null,
             decoratedHitRate: cell.rate,
             routesAffected: cell.missed,
           });
@@ -354,6 +369,13 @@ export async function cacheGapCommand(
 
         // Device is a segmentation axis, not a leak axis — inverted expectation.
         // A separate mobile entry is CORRECT; the failure is sharing one.
+        const desktop = await measureCell(
+          chosen.map((r) => new URL(r.path, opts.url).toString()),
+          hit,
+          concurrency,
+          samples,
+          settleMs,
+        );
         const mobile = await measureCell(
           chosen.map((r) => new URL(r.path, opts.url).toString()),
           (u) => hit(u, MOBILE_UA),
@@ -362,7 +384,7 @@ export async function cacheGapCommand(
           settleMs,
         );
         segmentation = verdictForSegmentation({
-          desktopSegment: control.segment,
+          desktopSegment: desktop.segment,
           mobileSegment: mobile.segment,
           mobileHitRate: mobile.rate,
         });
@@ -521,34 +543,66 @@ function pickOnePerProfile(routes: RouteResult[], deep: number): RouteResult[] {
 }
 
 /**
- * One unprimed request per route against the decorated URL.
+ * Paired probe: for each route, the bare URL and the decorated URL back to back.
  *
- * This is the whole differential. Priming the decorated URL first would create
- * an entry FOR it, after which it hits regardless of whether the param is in the
- * key — measuring "is this URL cacheable" instead of "does it share the
- * baseline's entry". Only the first, unprimed request answers the real question:
- * HIT means the param was normalized away, MISS means it earned its own entry.
+ * The unpaired version of this measured a control ONCE at the start of the phase
+ * and compared every decoration against it — and it produced a false LEAK on a
+ * param that provably is not in the key. `caches.default` is per-colo, so a
+ * request can MISS simply by landing where the entry was never stored, and that
+ * noise moves per route and per moment. A control measured minutes earlier does
+ * not cancel it.
  *
- * Caveat this cannot remove: `caches.default` is per-colo, so an unprimed request
- * routed to a colo the baseline never primed reads as a MISS for reasons that
- * have nothing to do with the key. That is why a verdict needs several routes
- * agreeing plus a control measurement, and why one route is never a leak.
+ * Measuring the pair adjacently does: both requests meet the same colo, in the
+ * same instant. A route where the BARE url misses is a cold colo, not a leak, and
+ * its sample is discarded rather than counted against the decoration.
+ *
+ * The decorated URL is still never primed — priming it would create an entry FOR
+ * it, after which it hits whether or not the param is in the key, answering "is
+ * this cacheable" instead of "does it share the baseline entry".
  */
-async function measureUnprimed(
-  urls: string[],
-  hit: (url: string, ua?: string) => Promise<Sample>,
+async function measurePaired(
+  pairs: { bare: string; decorated: string; retry: string }[],
+  hit: (url: string, ua?: string, body?: unknown) => Promise<Sample>,
   concurrency: number,
-): Promise<{ rate: number | null; segment: string | null; missed: number }> {
+): Promise<{
+  rate: number | null;
+  segment: string | null;
+  missed: number;
+  usable: number;
+  discarded: number;
+}> {
   const states: CacheState[] = [];
   let segment: string | null = null;
   let missed = 0;
-  await runWithConcurrency(urls, concurrency, async (u) => {
-    const s = await hit(u);
-    segment ??= s.segment;
-    states.push(s.state);
-    if (s.state === "miss") missed++;
+  let discarded = 0;
+  await runWithConcurrency(pairs, concurrency, async (pair) => {
+    const bare = await hit(pair.bare);
+    segment ??= bare.segment;
+    // Cold colo (or a route that stopped caching) — nothing to compare against.
+    if (bare.state !== "hit" && bare.state !== "stale-hit") {
+      discarded++;
+      return;
+    }
+    const dec = await hit(pair.decorated);
+    if (dec.state !== "miss") {
+      states.push(dec.state);
+      return;
+    }
+    // Confirm before accusing. A miss here is either a real leak or the colo
+    // drifting between the two halves of the pair. The retry carries a FRESH
+    // value on purpose: reusing the first one would hit the entry that first
+    // request just created and mask every genuine leak.
+    const again = await hit(pair.retry);
+    states.push(again.state);
+    if (again.state === "miss") missed++;
   });
-  return { rate: hitRate(states), segment, missed };
+  return {
+    rate: hitRate(states),
+    segment,
+    missed,
+    usable: states.length,
+    discarded,
+  };
 }
 
 async function measureCell(
@@ -797,7 +851,14 @@ function printSummary(a: Artifact & Record<string, unknown>): void {
     `  HTML hit rate: ${n.htmlHitRate == null ? "n/a" : `${Math.round(n.htmlHitRate * 100)}%`}   rotas degradadas: ${n.degradedRoutes}   requests: ${n.requestCount}`,
   );
   for (const d of a.decorations) {
-    const mark = d.verdict === "leak" ? chalk.red("LEAK") : d.verdict === "ok" ? chalk.green("ok") : chalk.yellow("?");
+    const mark =
+      d.verdict === "leak"
+        ? chalk.red("LEAK")
+        : d.verdict === "ok"
+          ? chalk.green("ok")
+          : d.verdict === "expected-fragmentation"
+            ? chalk.cyan("segmenta")
+            : chalk.yellow("?");
     console.log(`   ${mark.padEnd(16)} ${String(d.param ?? d.id).padEnd(24)} ${d.why}`);
   }
   console.log(`   segmentação: ${a.segmentation.verdict} — ${a.segmentation.why}`);

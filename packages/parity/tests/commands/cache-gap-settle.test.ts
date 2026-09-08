@@ -83,6 +83,54 @@ describe("cacheGapCommand — the priming request must not count", () => {
   });
 });
 
+describe("cacheGapCommand — the differential is paired", () => {
+  const deepBase = { ...base, urls: "/a,/b,/c,/d", pages: 4, deep: 4, decorations: "utm" };
+
+  /**
+   * Regression for a real false positive. A first version measured one control
+   * at the start of the phase and compared every decoration against it. Because
+   * `caches.default` is per-colo, a decorated request can MISS just by landing
+   * where the entry was never stored — and a run reported `utm_source` as a key
+   * leak on a site where it provably is not in the key.
+   *
+   * Paired probing kills it: if the BARE half of the pair also misses, the colo
+   * was cold and the route is discarded instead of counted.
+   */
+  it("discards a route whose bare URL also misses instead of calling it a leak", async () => {
+    // Warm through phase 1 (4 primes + 4x3 measures = 16), then the colo goes
+    // cold: from phase 2 on, EVERY request misses — bare and decorated alike.
+    let n = 0;
+    const probe: ProbeFetch = async () =>
+      ++n <= 16
+        ? res({ "x-cache": "HIT", "x-cache-version": "v1", "x-cache-profile": "listing" })
+        : res({ "x-cache": "MISS", "x-cache-version": "v1", "x-cache-profile": "listing" });
+
+    await cacheGapCommand({ ...deepBase }, probe);
+    const utm = latestArtifact().decorations.find((d: any) => d.id === "utm");
+    // The bare half missed on all four, so all four are discarded — never a leak.
+    expect(utm.verdict).not.toBe("leak");
+    expect(utm.why).toMatch(/colo frio/);
+  });
+
+  it("still reports a leak when the bare half hits and the decorated half does not", async () => {
+    const probe: ProbeFetch = async (url) =>
+      url.includes("utm_source")
+        ? res({ "x-cache": "MISS", "x-cache-version": "v1" })
+        : res({ "x-cache": "HIT", "x-cache-version": "v1" });
+    await cacheGapCommand({ ...deepBase }, probe);
+    const utm = latestArtifact().decorations.find((d: any) => d.id === "utm");
+    expect(utm.verdict).toBe("leak");
+    expect(utm.routesAffected).toBe(4);
+  });
+
+  it("calls a shared entry ok", async () => {
+    const probe: ProbeFetch = async () => res({ "x-cache": "HIT", "x-cache-version": "v1" });
+    await cacheGapCommand({ ...deepBase }, probe);
+    const utm = latestArtifact().decorations.find((d: any) => d.id === "utm");
+    expect(utm.verdict).toBe("ok");
+  });
+});
+
 describe("cacheGapCommand — guards", () => {
   it("aborts when the build hash changes mid-run", async () => {
     let n = 0;
