@@ -47,14 +47,14 @@ const DESKTOP_UA =
 const MOBILE_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-export class RequestBudgetExceeded extends Error {
+class RequestBudgetExceeded extends Error {
   constructor(readonly limit: number) {
     super(`request budget of ${limit} exhausted`);
     this.name = "RequestBudgetExceeded";
   }
 }
 
-export class DeployDetected extends Error {
+class DeployDetected extends Error {
   constructor(
     readonly before: string,
     readonly after: string,
@@ -95,7 +95,7 @@ export type ProbeFetch = (
  * - `redirect: "manual"`, so a 301 is recorded as itself instead of silently
  *   measuring some other URL's cache.
  */
-export const httpProbe: ProbeFetch = async (url, ua, body) => {
+const httpProbe: ProbeFetch = async (url, ua, body) => {
   const started = Date.now();
   const res = await fetch(url, {
     method: body === undefined ? "GET" : "POST",

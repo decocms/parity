@@ -41,9 +41,9 @@ function stableStringify(value: unknown): string {
 export class NoLoaderProbesError extends Error {
   constructor(readonly topLevelKeys: string[]) {
     super(
-      "no loader references found in blocks.gen.json — " +
-        `top-level keys were: ${topLevelKeys.slice(0, 12).join(", ") || "(none)"}. ` +
-        "Check that --dir points at a deco site root and that .deco/blocks.gen.json is generated.",
+      `no loader references found in blocks.gen.json — top-level keys were: ${
+        topLevelKeys.slice(0, 12).join(", ") || "(none)"
+      }. Check that --dir points at a deco site root and that .deco/blocks.gen.json is generated.`,
     );
     this.name = "NoLoaderProbesError";
   }
