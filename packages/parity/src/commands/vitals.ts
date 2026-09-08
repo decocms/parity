@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { runWithConcurrency } from "../util/concurrency.ts";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -326,7 +327,6 @@ function lhToWebVitals(s: LhSample): WebVitals {
   return { lcp: s.lcp, cls: s.cls, fcp: s.fcp, ttfb: s.ttfb, inp: null, tbt: s.tbt ?? null };
 }
 
-
 async function discoverPagePaths(prodUrl: string, opts: VitalsOptions): Promise<string[]> {
   if (opts.urls) return parseUrlList(opts.urls);
   const limit = opts.limit ?? 20;
@@ -378,23 +378,6 @@ function parseUrlList(input: string): string[] {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => (s.startsWith("/") || s.startsWith("http") ? s : `/${s}`));
-}
-
-async function runWithConcurrency<T>(
-  items: T[],
-  workers: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: workers }, async () => {
-      while (true) {
-        const idx = next++;
-        if (idx >= items.length) break;
-        await fn(items[idx]!);
-      }
-    }),
-  );
 }
 
 function printSummary(

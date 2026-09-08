@@ -3,6 +3,7 @@ import { auditCommand } from "./commands/audit.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
+import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { checkCommand } from "./commands/check.ts";
 import {
   cmsCreateCommand,
@@ -769,7 +770,7 @@ program
   .description(
     "Cache analysis focused on cand. Crawls N pages (lighter than `vitals`: no screenshots, no vitals, no scroll), groups requests by category, lists MISS-asset opportunities.",
   )
-  .requiredOption("--prod <url>", "Production URL (optional reference)")
+  .option("--prod <url>", "Production URL (optional reference)")
   .requiredOption("--cand <url>", "Candidate URL (foco)")
   .option(
     "--urls <list-or-file>",
@@ -783,6 +784,33 @@ program
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
     process.exit(await cacheCommand(opts));
+  });
+
+program
+  .command("cache-gap")
+  .description(
+    "Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.",
+  )
+  .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
+  .option("--pages <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
+  .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
+  .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
+  .option("--settle <ms>", "Delay between priming and measuring (covers ctx.waitUntil)", (v) => Number(v), 3000)
+  .option("--deep <n>", "Routes carried into the differential phase", (v) => Number(v), 5)
+  .option("--decorations <list>", "utm,gclid,srsltid,skuId,nonce", "utm,gclid,srsltid,skuId,nonce")
+  .option("--loaders", "Probe loaders via /deco/invoke (default: on iff --dir given)")
+  .option("--dir <path>", "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props")
+  .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
+  .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
+  .option("--loader-cache-bytes <n>", "Byte cap used for the eviction estimate", (v) => Number(v), 33554432)
+  .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 4)
+  .option("--max-requests <n>", "Hard ceiling; aborts and writes a partial report", (v) => Number(v), 1500)
+  .option("--ua <string>", "Desktop user-agent override")
+  .option("--output <dir>", "Output directory", "./parity-output")
+  .option("--json", "Print a one-line JSON summary", false)
+  .option("--open", "Open the HTML report when done", false)
+  .action(async (opts) => {
+    process.exit(await cacheGapCommand(opts));
   });
 
 program

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { runWithConcurrency } from "../util/concurrency.ts";
 import { join } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
@@ -295,23 +296,6 @@ async function discoverPagePaths(
     idx++;
   }
   return out.slice(0, limit);
-}
-
-async function runWithConcurrency<T>(
-  items: T[],
-  workers: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: workers }, async () => {
-      while (true) {
-        const idx = next++;
-        if (idx >= items.length) break;
-        await fn(items[idx]!);
-      }
-    }),
-  );
 }
 
 function printSummary(check: CheckResult): void {

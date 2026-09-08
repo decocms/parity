@@ -14,7 +14,7 @@ guess flags.
 ## Inputs
 
 `state` (migration.json), `task` ("full-run" | "section" | "benchmark" | "vitals"
-| "cache" | "health"), optional `extra_args`.
+| "cache" | "cache-gap" | "health"), optional `extra_args`.
 
 ## The fork
 
@@ -38,6 +38,14 @@ guess flags.
 | vitals | **final** validation / need PageSpeed-comparable numbers + opportunities to feed `perf-optimizer` | `parity vitals --prod <prodUrl> --cand <candUrl> --urls <path>` (Lighthouse is the default) |
 | vitals | localize a vitals regression across the site | `parity vitals --prod <prodUrl> --cand <candUrl> --limit 10 --no-lighthouse` (fast sweep to find WHERE), then re-run the worst page(s) without `--no-lighthouse` |
 | cache | candidate shipping uncached assets | `parity cache --cand <candUrl> --pages 30` |
+| cache-gap | HTML hit rate low / suspected cache-key leak | `parity cache-gap --url <candUrl> --pages 20` |
+| cache-gap | loader entry sizing, eviction suspicion | `parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0` |
+| cache-gap | full sweep after a cache config change | `parity cache-gap --url <candUrl> --dir <repoPath> --pages 20 --loaders` |
+
+`cache` vs `cache-gap`: `cache` asks whether static assets are cacheable by the
+browser/CDN; `cache-gap` asks whether the worker's own HTML and loader caches
+actually HIT, and which decorations break their keys. Different questions —
+picking the wrong one answers something nobody asked.
 
 ## Fast vs real vitals — the fork that matters
 
@@ -65,6 +73,15 @@ If page discovery returns only the home (deco sites often ship no `sitemap.xml`)
 can always pass `--urls /,/path-a,/path-b` to scope explicitly.
 
 ## Output
+
+For `cache-gap`, do NOT report `verdict.score` as a parity score — it is computed
+from cache checks and is not comparable to a parity run. Extract instead:
+`checks[].data.decorations` (any `verdict: "leak"` names the param that breaks
+the key), `checks[].data.degraded` (routes that never cache), and
+`checks[].data.loaders` sorted by `bytes` — an entry over ~512 KB evicts its
+neighbours long before its TTL expires, which reads as a hit-rate problem and is
+a size problem. `isolateFragmentationCost` separates "the loader cache is broken"
+from "the cache works, there are simply too many isolates".
 
 ```json
 {"cmd": "<exact command>", "rationale": "<one line why>"}

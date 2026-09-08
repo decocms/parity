@@ -1620,6 +1620,10 @@ function classifyPath(
 }
 
 function buildSideBySidePairs(run: Run): SbsPair[] {
+  // Single-site runs (`cache-gap`, `audit`) carry no prod baseline, and a
+  // side-by-side of a site against itself says nothing. Bail before the URL
+  // resolution below, which throws on an empty base.
+  if (!run.prodUrl) return [];
   // Slot map keyed by the role (Home / PLP / PDP / Cart / Checkout) so each
   // role gets one button — first capture wins. Issue #77.
   const slots: Partial<
