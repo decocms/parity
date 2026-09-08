@@ -101,7 +101,7 @@ export function hitRate(states: readonly CacheState[]): number | null {
   return counted === 0 ? null : hits / counted;
 }
 
-export type DecorationVerdict = "leak" | "ok" | "inconclusive";
+type DecorationVerdict = "leak" | "ok" | "inconclusive";
 
 export interface DecorationInput {
   /** Hit rate of the undecorated URL, measured in the same pass. */
