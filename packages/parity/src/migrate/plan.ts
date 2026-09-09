@@ -104,6 +104,16 @@ export interface PlanComponent {
   reference?: ComponentReference | null;
   /** Last recorded validation, or null when the component was never checked. */
   verified?: ComponentVerification | null;
+  /**
+   * Where the shipped component came from: reused from the shared target
+   * template/library, or written for this migration.
+   *
+   * The pricing model for a multi-store rollout promises that store N costs
+   * less than store N-1, and the only mechanism that delivers that is reuse.
+   * Nothing recorded whether reuse actually happened, so "the next one is
+   * cheaper" was an assertion. Optional: absent means nobody said.
+   */
+  provenance?: "library" | "built" | null;
 }
 
 export interface MigrationPlan {
@@ -138,6 +148,18 @@ export interface MigrationPlan {
   target: { name: string | null };
   pages: PlanPage[];
   components: PlanComponent[];
+  /**
+   * Facts about the RUN rather than the site. Small and additive on purpose —
+   * the plan is committed, so this is counters, not a log.
+   */
+  telemetry?: {
+    /**
+     * Per page, how many times a person had to point at a defect the tooling
+     * did not surface. This is the metric that decides whether the loop is
+     * converging: one real page took fourteen. Keyed by page path.
+     */
+    touches?: Record<string, number>;
+  };
 }
 
 function dedupe(names: string[]): string[] {
@@ -309,6 +331,64 @@ export function setComponentStatus(
   if (!component) return null;
   component.status = status;
   return component;
+}
+
+/**
+ * Record where a shipped component came from. Mutates in place; returns the
+ * matched row or null.
+ */
+export function setComponentProvenance(
+  plan: MigrationPlan,
+  name: string,
+  provenance: "library" | "built",
+): PlanComponent | null {
+  const k = key(name);
+  const component = plan.components.find((c) => key(c.name) === k);
+  if (!component) return null;
+  component.provenance = provenance;
+  return component;
+}
+
+/**
+ * Count one human intervention against a page.
+ *
+ * Deliberately a counter and not a log: the plan is committed, and the useful
+ * signal is the magnitude (one versus fourteen), not the transcript. Returns
+ * the new count.
+ */
+export function recordTouch(plan: MigrationPlan, path: string): number {
+  const page = findPage(plan, path);
+  // Unknown paths still count. A person pointing at something on a page the
+  // capture never sampled is exactly the case worth knowing about, and dropping
+  // it would make the metric flatter than reality.
+  const kk = page?.path ?? path;
+  plan.telemetry ??= {};
+  plan.telemetry.touches ??= {};
+  const next = (plan.telemetry.touches[kk] ?? 0) + 1;
+  plan.telemetry.touches[kk] = next;
+  return next;
+}
+
+/** Total human interventions across every page, or 0 when none were recorded. */
+export function totalTouches(plan: MigrationPlan): number {
+  return Object.values(plan.telemetry?.touches ?? {}).reduce((a, b) => a + b, 0);
+}
+
+/** How many settled components were reused from the library vs written here. */
+export function provenanceCounts(plan: MigrationPlan): {
+  library: number;
+  built: number;
+  unrecorded: number;
+} {
+  let library = 0;
+  let built = 0;
+  let unrecorded = 0;
+  for (const c of plan.components) {
+    if (c.provenance === "library") library++;
+    else if (c.provenance === "built") built++;
+    else unrecorded++;
+  }
+  return { library, built, unrecorded };
 }
 
 /**

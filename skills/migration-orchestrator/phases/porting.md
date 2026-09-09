@@ -45,6 +45,19 @@ them:
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.
 
+When a porter signals done, record **where the component came from** as well as
+its status:
+
+```
+parity plan set-provenance <name> <library|built> --dir <target.dir>/.parity
+```
+
+`library` when it was reused from the target template's existing atoms and
+organisms, `built` when it was written for this migration. A multi-store rollout
+is priced on store N costing less than store N-1, and reuse is the only
+mechanism that delivers that — unrecorded, "the next one is cheaper" is an
+assertion nobody can check. The porter reports which it did in its `notes`.
+
 Each porter gets the component name, its `migration-plan.json` entry, the target
 conventions, **`source_dir`** — `state.source.repo`, or null when the plan's
 source is `live-only` — and the path to `source-project.json` when the plan's

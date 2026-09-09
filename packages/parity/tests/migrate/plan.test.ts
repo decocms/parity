@@ -11,12 +11,16 @@ import {
   pagePlan,
   planBoard,
   planProgress,
+  provenanceCounts,
+  recordTouch,
   savePlan,
+  setComponentProvenance,
   setComponentReference,
   setComponentStatus,
   setComponentVerified,
   setPageStatus,
   syntheticSourceComponents,
+  totalTouches,
 } from "../../src/migrate/plan.ts";
 import type { SourceComponent, SourceInventory } from "../../src/migrate/sources/types.ts";
 import type { MigratedComponent, MigrationBundle } from "../../src/types/migrate.ts";
@@ -655,5 +659,68 @@ describe("planBoard", () => {
     const board = planBoard(plan);
     expect(board.unassigned).toContain("OrphanSection");
     expect(board.unassigned).not.toContain("hero");
+  });
+});
+
+describe("provenance and touches", () => {
+  const base = () =>
+    buildMigrationPlan({
+      bundle: bundleOf(
+        [live("Header", "global"), live("product-shelf", "page"), live("Footer", "global")],
+        [
+          { path: "/", kind: "home" },
+          { path: "/p", kind: "pdp" },
+        ],
+      ),
+      source: { kind: "live-only", label: "Live only", dir: null },
+      inventory: inv([]),
+    });
+
+  it("records where a component came from, matching names leniently", () => {
+    const plan = base();
+    expect(setComponentProvenance(plan, "ProductShelf", "library")?.name).toBe("product-shelf");
+    expect(plan.components.find((c) => c.name === "product-shelf")?.provenance).toBe("library");
+  });
+
+  it("returns null for a component the plan does not have", () => {
+    expect(setComponentProvenance(base(), "Nope", "built")).toBeNull();
+  });
+
+  // Reuse is the only mechanism that makes the next migration cheaper, so
+  // "nobody said" has to be visible rather than folded into either bucket.
+  it("counts unrecorded provenance separately from built", () => {
+    const plan = base();
+    setComponentProvenance(plan, "Header", "library");
+    setComponentProvenance(plan, "Footer", "built");
+    expect(provenanceCounts(plan)).toEqual({ library: 1, built: 1, unrecorded: 1 });
+  });
+
+  it("counts a human touch per page and in total", () => {
+    const plan = base();
+    expect(recordTouch(plan, "/")).toBe(1);
+    expect(recordTouch(plan, "/")).toBe(2);
+    expect(recordTouch(plan, "/p")).toBe(1);
+    expect(plan.telemetry?.touches).toEqual({ "/": 2, "/p": 1 });
+    expect(totalTouches(plan)).toBe(3);
+  });
+
+  it("normalizes a page path the same way the rest of the plan does", () => {
+    const plan = base();
+    recordTouch(plan, "/");
+    recordTouch(plan, "");
+    expect(plan.telemetry?.touches).toEqual({ "/": 2 });
+  });
+
+  // A person pointing at something on a page the capture never sampled is
+  // exactly the case worth knowing about; dropping it would make the metric
+  // flatter than reality.
+  it("counts a touch on an unsampled page rather than discarding it", () => {
+    const plan = base();
+    expect(recordTouch(plan, "/never-captured")).toBe(1);
+    expect(totalTouches(plan)).toBe(1);
+  });
+
+  it("reports zero touches on a plan that never recorded any", () => {
+    expect(totalTouches(base())).toBe(0);
   });
 });

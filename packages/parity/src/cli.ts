@@ -38,9 +38,11 @@ import {
   planNotesCommand,
   planPageCommand,
   planSetPageStatusCommand,
+  planSetProvenanceCommand,
   planSetReferenceCommand,
   planSetStatusCommand,
   planStatusCommand,
+  planTouchCommand,
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
@@ -497,6 +499,38 @@ program
           }),
         );
       }),
+  )
+  .addCommand(
+    new Command("set-provenance")
+      .description(
+        "Record where a shipped component came from: `library` (reused from the shared target template) or `built` (written for this migration). A multi-store rollout is priced on store N costing less than store N-1, and reuse is the only mechanism that delivers that — unrecorded, 'the next one is cheaper' stays an assertion.",
+      )
+      .argument("<name>", "Component name (case- and separator-insensitive)")
+      .argument("<provenance>", "library | built")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .action((name: string, provenance: string, o: { dir: string }) =>
+        process.exit(planSetProvenanceCommand(o.dir, name, provenance)),
+      ),
+  )
+  .addCommand(
+    new Command("touch")
+      .description(
+        "Count one human intervention against a page — a person pointing at a defect the tooling did not surface. This is the metric that says whether the loop is converging: one real page took fourteen rounds of pasted screenshots. A counter, not a log; the magnitude is the signal.",
+      )
+      .argument("<page>", "Page path, e.g. /")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .option("--json", "Emit one-line JSON instead of pretty text", false)
+      .action((page: string, o: { dir: string; json?: boolean }) =>
+        process.exit(planTouchCommand(o.dir, page, { json: o.json })),
+      ),
   )
   .addCommand(
     new Command("set-reference")
