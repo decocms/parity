@@ -1426,6 +1426,10 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       "--source-kind <kind>",
       "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
     )
+    .option(
+      "--no-source-hunt",
+      "Skip the on-disk search for a source repo when --source is omitted. Without --source the command sweeps sibling directories for one.",
+    )
     .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
     .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
     .option("--open", "Open the generated index.html visual report in the browser", false)
@@ -1444,6 +1448,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
           target: opts.target,
           source: opts.source,
           sourceKind: opts.sourceKind,
+        noSourceHunt: !opts.sourceHunt,
           viewport: opts.viewport,
           viewports: opts.viewports,
           sample: opts.sample,
@@ -1460,7 +1465,6 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
 
 program.addCommand(buildCaptureCommand("capture", false));
 program.addCommand(buildCaptureCommand("migrate", true));
-
 program
   .command("learned")
   .description("Inspect the learned-selectors library")

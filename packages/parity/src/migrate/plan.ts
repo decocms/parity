@@ -109,7 +109,19 @@ export interface PlanComponent {
 export interface MigrationPlan {
   url: string;
   timestamp: string;
-  source: { kind: string; label: string; dir: string | null; notes: string[] };
+  source: {
+    kind: string;
+    label: string;
+    dir: string | null;
+    notes: string[];
+    /**
+     * What the source hunt looked at, recorded only when no `--source` was
+     * given. A plan that claims "no source code" has to be able to show that it
+     * looked; absent this, the claim is indistinguishable from nobody checking.
+     * Optional so plans written before it exists still load.
+     */
+    searched?: { roots: string[]; candidates: { dir: string; kind: string; why: string }[] };
+  };
   target: { name: string | null };
   pages: PlanPage[];
   components: PlanComponent[];
@@ -128,6 +140,8 @@ export function buildMigrationPlan(input: {
   bundle: MigrationBundle;
   source: { kind: string; label: string; dir: string | null };
   inventory: SourceInventory;
+  /** Result of the on-disk source hunt, when one ran. See `MigrationPlan.source.searched`. */
+  searched?: { roots: string[]; candidates: { dir: string; kind: string; why: string }[] };
 }): MigrationPlan {
   const { bundle, source, inventory } = input;
 
@@ -172,7 +186,13 @@ export function buildMigrationPlan(input: {
   return {
     url: bundle.url,
     timestamp: bundle.timestamp,
-    source: { kind: source.kind, label: source.label, dir: source.dir, notes: inventory.notes },
+    source: {
+      kind: source.kind,
+      label: source.label,
+      dir: source.dir,
+      notes: inventory.notes,
+      ...(input.searched ? { searched: input.searched } : {}),
+    },
     target: { name: bundle.target ?? null },
     pages: bundle.pages.map((p) => ({
       path: p.path,
