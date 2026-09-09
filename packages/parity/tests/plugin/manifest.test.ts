@@ -136,3 +136,38 @@ describe("porter source precedence", () => {
     }
   });
 });
+
+describe("stage defaults", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  // A global queue means no page ever finishes: five issues from five places and
+  // nothing to show anyone. `pages` was always the right posture and was the
+  // opt-in one, so the default was quietly producing the failure mode the page
+  // loop exists to prevent.
+  it("the state schema defaults the stage to pages", () => {
+    expect(read("skills", "migration-orchestrator", "SKILL.md")).toMatch(
+      /"stage":\s*"pages"/,
+    );
+  });
+
+  it("the page loop marks pages as the default and says why", () => {
+    const pages = read("skills", "migration-orchestrator", "phases", "pages.md");
+    expect(pages).toContain("`pages` is the default");
+    expect(pages).toContain("(default)");
+  });
+
+  // A fixed concurrency cap is the wrong axis: two porters editing different
+  // section directories cannot collide however many there are, and two that both
+  // touch the CMS whitelist collide even at two.
+  it("porting parallelism is capped by write-target overlap, not a number", () => {
+    const porting = read("skills", "migration-orchestrator", "phases", "porting.md");
+    expect(porting).toContain("DISJOINT WRITE TARGETS");
+    expect(porting).not.toContain("capped at 4 concurrent");
+  });
+
+  it("page closure is gated on evidence, including the box tree", () => {
+    const pages = read("skills", "migration-orchestrator", "phases", "pages.md");
+    expect(pages).toContain("closes on **evidence**");
+    expect(pages).toContain("--box-tree");
+  });
+});
