@@ -92,6 +92,12 @@ already closed.
    record the outcome: `parity plan verify <name> pass|fail --note "<what you saw>"`.
 4. A `fail` becomes an issue. Title MUST carry the page (see `issue-loop`) — dedup
    is by title, so two pages sharing a component would collide otherwise.
+4b. **Whenever the USER points at a defect the tooling did not surface**, record
+   it before fixing it: `parity plan touch <page> --dir <target.dir>/.parity`.
+   That counter is the one number that says whether this loop is converging —
+   one real page took fourteen rounds of pasted screenshots. Do not record your
+   own findings; the metric is specifically about work the instruments missed,
+   so inflating it with tool output destroys the signal.
 5. `as-is` and `upgrade` rows → **no issue, ever**. They are decided. Report them
    in the round summary so the user sees they were considered, not skipped.
 6. Page closes on **evidence**, not on an agent saying so. All four:

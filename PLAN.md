@@ -195,9 +195,21 @@ repo with confidence and provenance per entry, growing as migrations confirm or
 correct mappings. `learned/promote.ts` already implements this lifecycle for
 selectors.
 
-**Telemetry per migration**, written to the plan: components reused versus built,
-human touches, wall clock per page, compute cost. Without these, "the next store
-is cheaper" is an assertion.
+**Telemetry per migration** — **partly done.** The plan now records the two
+numbers that cannot be derived from anything else:
+
+- `component.provenance` (`library` | `built`), set by the orchestrator from the
+  porter's own report, and reported by `parity plan status`. `unrecorded` is
+  counted separately from `built`, because "nobody said" is not evidence of
+  either.
+- `telemetry.touches[page]`, incremented via `parity plan touch <page>` whenever
+  **the user** points at a defect the instruments missed. Deliberately not
+  incremented for the tooling's own findings: the metric is about what the
+  instruments failed to surface, so padding it with tool output destroys the
+  signal.
+
+Still open: wall clock per page and compute cost per run, both of which need a
+timing hook in the orchestrator rather than a plan field.
 
 ### 4.3 · Depth-first closure (P1)
 
