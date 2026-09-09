@@ -72,7 +72,8 @@ already closed.
 
 1. Read the worksheet, via `runner`:
    `parity plan page <path> --dir <target.dir>/.parity --cand <cand url> --json`
-2. `build` rows → one `porter` each (same fork as `porting`). Flip each with
+2. `build` rows → one `porter` each (same fork as `porting`, and pass
+   `source_dir` the same way). Flip each with
    `parity plan set-status <name> done` when it lands.
 3. `validate` rows → run the `command` the worksheet already built for you (it is
    a ready `parity section` invocation, pointed at the row's reference), then

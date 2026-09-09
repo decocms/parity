@@ -235,10 +235,12 @@ first implementation and deco/Fresh → FastStore as the second. Capture becomes
 oracle rather than the source: code says what a component is, capture says what it
 looks like, the diff says whether the translation held.
 
-**Tell the porter.** `agents/porter.md` receives `component.file` today and is
-never told to open it; its golden rules point at the capture. Rewrite the contract
-as a precedence: source code, then schema, then project tokens, then capture as
-verification, then the Tailwind IR as a live-only fallback. One hour.
+**Tell the porter** — ~~one hour~~ **done.** `agents/porter.md` now opens with a
+five-tier precedence (source file → exported schema → project tokens → capture as
+the *oracle* → Tailwind IR as the live-only fallback), and every dispatch point
+passes `source_dir`. A test asserts both halves, because the failure mode is
+silent: a porter with no `source_dir` redraws from the capture and reports
+success.
 
 ### 4.5 · Content and schema
 
