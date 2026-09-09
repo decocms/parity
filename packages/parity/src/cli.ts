@@ -1224,7 +1224,7 @@ program
 program
   .command("section")
   .description(
-    "Focused prod×cand comparison of one section: HTML diff + screenshot + computed-styles diff. No flags = all 3 facets. Designed for the 'in DOM but invisible' debug loop (issue #31).",
+    "Focused prod×cand comparison of one section: HTML diff + screenshot + computed-styles diff, plus an opt-in numeric box-tree diff (--box-tree). No flags = all 3 facets. Designed for the 'in DOM but invisible' debug loop (issue #31).",
   )
   .requiredOption("--prod <url>", "Production URL (base, e.g. https://www.example.com)")
   .requiredOption("--cand <url>", "Candidate URL (base, e.g. https://example.deco-cx.workers.dev)")
@@ -1243,6 +1243,11 @@ program
   .option(
     "--heatmap",
     "Run pixelmatch on the two screenshots and analyze diff regions (bounding box + hotspots). Implies --screenshot.",
+    false,
+  )
+  .option(
+    "--box-tree",
+    "Walk the selector's whole subtree on both sides and report numeric box deltas, biggest first (`margin-top: 32px → 24px  -8`). Deterministic, no LLM — this is the answer to 'everything is a little off', which a pixelmatch percentage and a vision paragraph cannot give.",
     false,
   )
   .option(
@@ -1283,6 +1288,7 @@ program
         outputHtml: opts.all ? true : opts.outputHtml,
         screenshot: opts.all ? true : opts.screenshot,
         computedStyles: opts.all ? true : opts.computedStyles,
+        boxTree: opts.all ? true : opts.boxTree,
         heatmap: opts.all ? true : opts.heatmap,
         cssSource: opts.all ? true : opts.cssSource,
         prompt: opts.all ? true : opts.prompt,
@@ -1298,7 +1304,7 @@ program
 program
   .command("fix")
   .description(
-    "[deprecated: use `parity section --all`] Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
+    "[deprecated: use `parity section --all`] Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + box-tree + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
   )
   .requiredOption("--prod <url>", "Production URL (source of truth)")
   .requiredOption("--cand <url>", "Candidate URL (migrated)")

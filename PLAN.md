@@ -98,9 +98,10 @@ Seven workstreams, ordered by effect on §2's properties.
 
 Three. None depends on the source stack; all three reuse existing machinery.
 
-**Box-tree diff.** For a selector on both sides, walk the subtree, emit a
-structurally-keyed table of rects and box properties, align the trees by
-signature, report numeric deltas sorted by magnitude:
+**Box-tree diff** — **done** (`parity section --box-tree`). For a selector on
+both sides, walk the subtree, emit a structurally-keyed table of rects and box
+properties, align the trees by signature, report numeric deltas sorted by
+magnitude:
 
 ```
 component: Header                                      prod → cand
@@ -111,10 +112,14 @@ component: Header                                      prod → cand
   header > .hero img            object-fit    cover → contain
 ```
 
-Deterministic. No LLM, no token cost, reproducible, and it attaches a file:line
-through the existing `css-source-resolver`. Ships as a check (`geometry-parity`)
-and as `parity section --box-tree`. `readComputedStyles` and
-`captureSectionArtifacts` already do the hard parts, so this is days of work.
+Deterministic. No LLM, no token cost, and two runs on unchanged pages print
+identically, so a fix loop can gate on it. Pair it with `--css-source` to get
+the file:line behind a divergent property.
+
+Still open: surfacing it as a `geometry-parity` **check** inside `parity run`,
+which needs per-section box trees captured during collect — a capture-pipeline
+change rather than a new instrument. The instrument is what a porter and a
+`fixer` need today.
 
 **States and motion.** `captureInteractions` already enumerates every interactive
 descendant, then stops. Extend it:
