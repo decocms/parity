@@ -165,3 +165,10 @@ to create (that rule is `tanstack-deco`-specific). Do not add a `deploy.yml`.
 Staging validation happens on the WebOps-provisioned preview domain before
 DNS cutover; use the `proxy.ts` gradual-cutover pattern (above) for a
 route-by-route rollout instead of an all-or-nothing switch.
+
+## The bench harness route
+
+Add `/__parity/bench` once, so `parity bench` can mount a single component in
+isolation and compare it without the page as a confounder. Contract, guard and a
+reference implementation for this target:
+`skills/knowledge/parity/bench-harness.md`.

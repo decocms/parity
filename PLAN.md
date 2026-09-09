@@ -141,9 +141,9 @@ scroll-offset scrub for reveal animations and sticky-header shrink, and surfacin
 either signal as a check inside `parity run`. Hover is the state the feedback was
 always about, and it is the one that gates a page now.
 
-**Component isolation.** A `__parity/bench` harness route each target adapter can
-scaffold — one route, `?component=X&props=<base64>`, no Storybook, no new
-dependency:
+**Component isolation** — **done** (`parity bench`). A `__parity/bench` harness
+route each target adds once — `?component=X&props=<base64>`, no Storybook, no new
+dependency, resolved through the registry the target already has:
 
 ```bash
 parity bench --component Header \
@@ -155,10 +155,15 @@ parity bench --component Header \
 
 Isolation removes the page as a confounder: no lazy-load timing, no carousel
 position, no cookie modal, no A/B flag. A bench run is seconds instead of a
-full-page capture, so twenty components converge in parallel. Build it one-sided
-first (target against prod's cropped capture); where a source repo exists, run the
-same harness on the source dev server for a two-sided comparison with identical
-props.
+full-page capture, so many components converge in parallel, and `--fail-on-diff`
+makes it loopable.
+
+Both modes shipped: one-sided (`--prod-selector` against a live page) for before
+a source dev server exists, and two-sided (both harnesses, identical props) which
+is the only way to isolate the ORIGINAL component at all — a live page cannot be
+asked to render one component on its own. The harness contract and a reference
+implementation per target are in `skills/knowledge/parity/bench-harness.md`; the
+route itself lands in each target's template, not here.
 
 **Unattended convergence.** With those three the loop closes without a person in
 it: port → bench → deltas → fix → bench, until deltas are under budget. A human

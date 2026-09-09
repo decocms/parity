@@ -47,6 +47,7 @@ import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
+import { benchCommand } from "./commands/bench.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -1297,6 +1298,51 @@ program
         viewport: opts.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("bench")
+  .description(
+    "Compare ONE component in ISOLATION. Both sides mount it at a harness route (/__parity/bench?component=X&props=<base64>) with the same props, so the page stops being a confounder: no lazy-load timing, no carousel position, no cookie banner, no A/B flag. Seconds per run instead of a full-page capture, so many components can converge concurrently. Pass --prod-selector to compare against a live page instead of a second harness.",
+  )
+  .requiredOption("--component <name>", "Component name the harness route resolves")
+  .requiredOption("--cand <url>", "Candidate harness base URL (e.g. http://localhost:3000)")
+  .requiredOption(
+    "--prod <url>",
+    "Reference: a second harness base (the source repo's dev server), or a live page when --prod-selector is given",
+  )
+  .option(
+    "--props <file>",
+    "JSON file of props to mount with. Prefer the real values from the source CMS over invented ones — a component fed placeholder content converges on placeholder layout.",
+  )
+  .option("--selector <sel>", "Component root inside the harness", "[data-parity-bench]")
+  .option(
+    "--prod-selector <sel>",
+    "Treat --prod as a live PAGE and find the component at this selector. Use before a source dev server exists.",
+  )
+  .option("--cand-selector <sel>", "Same, for the candidate side")
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "1000")
+  .option("--out-dir <dir>", "Where to write screenshots + the result JSON", "./parity-output/bench")
+  .option("--fail-on-diff", "Exit 1 when geometry or motion is not clean (for a convergence loop)", false)
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await benchCommand({
+        component: opts.component,
+        prod: opts.prod,
+        cand: opts.cand,
+        props: opts.props,
+        selector: opts.selector,
+        prodSelector: opts.prodSelector,
+        candSelector: opts.candSelector,
+        viewport: opts.viewport,
+        wait: opts.wait,
+        outDir: opts.outDir,
+        failOnDiff: opts.failOnDiff,
         json: opts.json,
       }),
     );
