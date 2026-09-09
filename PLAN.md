@@ -40,7 +40,7 @@ Five properties the agent needs, each with the gap in the way.
 | P2 | **Work accumulates.** The second migration of a given stack pair, or a given brand, starts further along than the first. | Nothing accumulates. The plan is per-target, `learned/` holds per-host selectors, target templates are copied at scaffold time with no path back. |
 | P3 | **Fidelity covers behaviour, not just the static frame.** Hover, focus, transitions, keyframes, scroll effects. | Interaction capture is declared-only — rule presence and computed shorthands. Nothing is hovered, clicked or scrubbed. |
 | P4 | **A page can be judged in isolation.** | Every comparison runs on a whole loaded page, so a component is measurable only where the site puts it, in whatever state the page happens to be in. |
-| P5 | **Anyone can run it end to end, and the number means something.** | An 856-line orchestrator skill, a `runner` contract parsed by taking the last `{…}` of prose, and no score-variance measurement. Two of the original five are closed: source discovery now hard-gates before falling back to `live-only` (#373), and commerce-shaped checks are scoped by `--profile` (#255, hole closed by #418). |
+| P5 | **Anyone can run it end to end, and the number means something.** | A `runner` contract parsed by taking the last `{…}` of prose, and no score-variance measurement. Three of the original five are closed: the orchestrator split (this stack), source discovery now hard-gates before falling back to `live-only` (#373), and commerce-shaped checks are scoped by `--profile` (#255, hole closed by #418). |
 
 P1, P3 and P4 are one problem seen from three angles: the tool cannot measure
 what a person can see. P2 is separate and is the only thing that makes a
@@ -321,9 +321,10 @@ likely failure mode.
 
 ### What to cut
 
-- **The 856-line orchestrator** (P5). "Never load more than one skill reference
-  per turn" is a symptom. Split into a ~150-line phase router plus one skill per
-  phase, loaded on entry.
+- ~~**The 856-line orchestrator**~~ — **done.** Split into a ~200-line phase
+  router plus `phases/*.md` loaded by explicit path on entry. The "never load
+  more than one skill reference per turn" rule was the symptom; the router now
+  names exactly one file per phase.
 - **The elected theme, when config tokens exist.** `theme.ts` elects colors by
   frequency from the DOM. With a Tailwind config or platform style configs
   available that is a third competing token set, and `target-tanstack-deco`

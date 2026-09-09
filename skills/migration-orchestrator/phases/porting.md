@@ -1,0 +1,63 @@
+# Phase: migrate-script / porting / build-green / nav-strategy
+
+Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
+Not a registered skill — no always-on cost.
+
+### migrate-script (deco-fresh only)
+Via `runner` (run in SOURCE repo dir — deco-migrate transforms it in-place):
+```
+npx -p @decocms/blocks-cli deco-migrate --verbose 2>&1 | tail -100
+```
+Then run `bun run generate` to ensure all generated files (`.deco/sections.gen.ts`,
+`.deco/meta.gen.json`) are up-to-date before typecheck:
+```
+bun run generate 2>&1 | tail -20
+```
+Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
+Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
+After: advance to `build-green`.
+
+### porting (vtex-io / live-only)
+Order is fixed by scope — globals are shared, so page components can reference
+them:
+
+1. **Globals first, sequentially.** For each `pending` component with
+   `scope: "global"` (header, footer, minicart), spawn ONE `porter` at a time.
+   Sequential because they define the shared shell + tokens the pages build on,
+   and a parallel porter editing the same theme/layout files would collide.
+2. **Then page components, in parallel, capped at 4 concurrent.** Once every
+   global is `done`, spawn porters for the `scope: "page"` components in batches
+   of ≤4 (page components are independent — different files, no shared globals to
+   race on).
+
+Each porter gets the component name + its `migration-plan.json` entry + target
+conventions + **`source: {kind, repo}` from state** — without that the porter cannot
+open the original component and falls back to reconstructing it from the capture.
+When a porter signals done, mark it via `runner`:
+`parity plan set-status <name> done --dir <target.dir>/.parity`.
+
+**Check the porter's `source_file` in its reply.** A component whose plan row has a
+`file` but that came back `source_file: null` was reverse-engineered from
+screenshots next to a source file that was sitting right there — re-dispatch it
+rather than accepting a pixel-matched approximation. `origin: "source-only"`
+(synthetic) components are always ported from their source `file`, never a capture;
+`origin: "live-only"` rows (app-provided blocks with no source file) are the only
+ones legitimately built from the capture.
+After all `pending` are `done`: advance to `build-green`.
+
+### build-green
+Via `runner`: run the target's build command. If it fails, spawn a `builder`.
+Repeat until `runner` reports exit 0. Cap at 3 attempts before escalating to
+the user.
+
+### nav-strategy
+Migrated sites arrive with plain `<a href>` everywhere → every navigation is a
+full reload, never an SPA transition. Spawn `spa-strategist` with `target_dir`,
+`platform`, and the discovered routes. It returns a per-route plan
+(`{routes:[{path, mode:"spa"|"reload", reason}]}`). Hand the `spa` routes to a
+`porter`/`fixer` to convert `<a>`→`<Link>` (leave externals, `#anchor`, and
+downloads as `<a>`). Skip this phase entirely if the site has a single route.
+
+Also watch for **soft-404s**: a catch-all `$.tsx` that returns HTTP 200 with a
+404 page for a nonexistent route is a separate bug — note it for `triage` so a
+`fixer` sets the correct status.

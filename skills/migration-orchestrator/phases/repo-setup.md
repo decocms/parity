@@ -1,0 +1,64 @@
+# Phase: repo-setup / template-bootstrap
+
+Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
+Not a registered skill — no always-on cost.
+
+### repo-setup / template-bootstrap
+**Skip this whole phase in reconcile-only mode** (the target the user pointed at
+is already a scaffolded `faststore-v4`/`tanstack-deco` repo — see `reconcile`).
+Also skip when the source is `deco-fresh` (`deco-migrate` scaffolds instead).
+Only scaffold when creating a brand-new target repo from a source/live capture.
+
+**Step 0 — does the target repo already exist?** Do this BEFORE copying any
+template. The phases after this one open PRs, so the candidate must be a real
+GitHub repo with a remote, not a loose local tree.
+
+1. Derive the slug from the live host: `www.acme.com.br` → `acme`. Default full
+   name `deco-sites/<slug>-tanstack` (or `-faststore` for the FastStore targets).
+2. Check it, via `runner`: `gh repo view <owner>/<slug> --json name,url` (and try
+   the client's own org if the user named one).
+3. **Exists** → clone it (`gh repo clone <owner>/<slug> <dir>`) and set
+   `target.dir`/`target.repo`. If the clone is already a scaffolded target, you
+   are in reconcile-only mode — go back to `reconcile` and skip the rest of this
+   phase. If it is empty, continue to the template copy below.
+4. **Does not exist** → confirm with the user in ONE message, then create it:
+
+   > No repo found for `acme`. I'll create `deco-sites/acme-tanstack` (private)
+   > and scaffold it from `deco-sites/storefront-tanstack`. Different name, owner,
+   > or should it be public?
+
+   After the template copy + first commit, via `runner`:
+   `gh repo create <owner>/<slug> --private --source <dir> --remote origin --push`
+   Then set `target.repo`/`target.dir` in state and write it.
+   **Private is the default** — a client's storefront is their code, and a repo
+   created public cannot be un-leaked. Only go public if the user says so.
+5. Creating the repo needs `gh auth` with write access to that org. If `gh repo
+   create` fails on permissions, say which org and stop — do not fall back to a
+   remote-less local dir, which just moves the failure to the `fix` phase.
+
+- **TanStack**: scaffold by **copying the code** from `deco-sites/storefront-tanstack`
+  (public) into the new repo — `git clone` it, copy the tree, re-init git and set
+  the new remote. NOT `gh repo create --template`: copying its current `main` means
+  each migration inherits the template's latest improvements.
+  (Skip this entirely when the source is `deco-fresh` — `deco-migrate` scaffolds
+  the target from the original repo in the `migrate-script` phase.)
+- **FastStore v4**: scaffold by **copying the code** from `deco-sites/storefront-faststore`
+  (the deco FastStore template — ships ui atoms/organisms, sdk, hooks, i18n runtime,
+  section patterns, cms schemas, scripts, gates, so ports compose over real infra). Clone,
+  copy the tree, re-init git, set the new remote. Then set the store via env
+  (`VTEX_STORE_ID`, `VTEX_WORKSPACE`, `CONTENT_SOURCE_PROJECT`) — the source VTEX account is
+  the `*.vtexassets.com` subdomain in `blocks.json`; locale/currency from the DOM. Replace
+  the template's example brand theme + assets. Fall back to bare `vtex-sites/starter.store`
+  only if the template is unavailable (ports come out monolithic). See
+  `target-faststore-v4/SKILL.md`.
+- **FastStore Next**: scaffold by **copying the code** from
+  `deco-sites/faststore-next-template` (Next.js App Router on `@faststore/api`/
+  `sdk`/`ui`, no `@faststore/cli`/`core` — Deco CMS decofiles as the content
+  source). Clone, copy the tree, re-init git, set the new remote. Then set
+  `discovery.config.js`'s `api.storeId` (public, client-bundled — not a
+  secret) to the source VTEX account. See `target-faststore-next/SKILL.md`
+  for the full bootstrap, including the ADR on when this target applies vs
+  `faststore-v4` — **don't guess between the two**, it's a discovery-time
+  decision, not a migration-time one.
+Load skill `skills/target-faststore-v4/SKILL.md`, `skills/target-faststore-next/SKILL.md`,
+or `skills/target-tanstack-deco/SKILL.md`.
