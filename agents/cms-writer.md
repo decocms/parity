@@ -19,12 +19,12 @@ The orchestrator sends you:
 - **branch**: the branch id to work on — never a name, never `main`
 - **change**: what to write (a file, or a described edit)
 
-Your response MUST end with a single JSON object on its own line:
+Your reply MUST end with one line, prefixed exactly:
 ```
-{"ok": <bool>, "entry": "<id>", "commit": "<id|null>", "signal": "<one line>", "blocked": "<reason|null>"}
+PARITY_RESULT: {"ok": <bool>, "entry": "<id>", "commit": "<id|null>", "signal": "<one line>", "blocked": "<reason|null>"}
 ```
 
-No prose after it. The orchestrator parses the last `{…}` it finds.
+Nothing after it.
 
 ## The loop
 

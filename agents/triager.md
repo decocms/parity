@@ -243,9 +243,10 @@ one call that makes a real gap invisible, and it is not yours to make.
 
 ## Output
 
-```json
-{"issues": [{"title": "...", "body": "...", "severity": "critical|high|medium|low", "category": "build|runtime|visual|content|infra|performance"}],
- "deferred": ["one line per finding skipped because of the stage"]}
+End your reply with one prefixed line:
+
+```
+PARITY_RESULT: {"issues": [{"title": "...", "body": "...", "severity": "critical|high|medium|low", "category": "build|runtime|visual|content|infra|performance"}], "deferred": ["one line per finding skipped because of the stage"]}
 ```
 
 Order by severity. Body ≤ 1200 chars. Include file:line when known.

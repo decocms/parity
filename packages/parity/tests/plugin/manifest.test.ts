@@ -66,3 +66,44 @@ describe("plugin manifests", () => {
     }
   });
 });
+
+describe("subagent reply contract", () => {
+  const agentsDir = resolve(root, "agents");
+  const agents = readdirSync(agentsDir)
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => ({ name: f, text: readFileSync(resolve(agentsDir, f), "utf8") }));
+
+  it("finds the agent files", () => {
+    expect(agents.length).toBeGreaterThan(10);
+  });
+
+  // Every agent returns a structured result to the orchestrator, and the
+  // orchestrator has exactly one parse rule: the last line starting with
+  // `PARITY_RESULT: `. Before the prefix existed the rule was "the last {…} in
+  // the reply", which picked the wrong object whenever the agent's own output
+  // carried JSON — `parity … --json` and `gh … --json` both do. An agent whose
+  // prose forgets the prefix does not error; it silently hands back a value
+  // nobody produced, which is why this is a test and not a convention.
+  it.each(agents.map((a) => a.name))("%s documents the PARITY_RESULT prefix", (name) => {
+    const { text } = agents.find((a) => a.name === name)!;
+    expect(text).toContain("PARITY_RESULT: {");
+  });
+
+  it("no agent still instructs the old last-brace parse rule", () => {
+    // Matches the instruction form ("the orchestrator parses the last {…}"),
+    // not a historical mention of it — runner.md explains why the prefix
+    // exists, and that explanation has to be allowed to name the old rule.
+    const offenders = agents
+      .filter((a) => /pars(?:e|es|ed) the last/i.test(a.text.replace(/\n/g, " ")))
+      .map((a) => a.name);
+    expect(offenders, "agents still instructing the old parse rule").toEqual([]);
+  });
+
+  it("the orchestrator router states the one parse rule", () => {
+    const router = readFileSync(
+      resolve(root, "skills", "migration-orchestrator", "SKILL.md"),
+      "utf8",
+    );
+    expect(router).toContain("PARITY_RESULT: ");
+  });
+});

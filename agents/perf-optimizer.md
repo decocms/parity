@@ -106,6 +106,8 @@ content in a commit message — point at them.
 
 ## Output
 
-```json
-{"applied": [{"audit": "unused-javascript", "file": "src/sections/CarouselVideo.tsx", "transform": "youtube-facade", "est_savings_ms": 2643}], "skipped": [{"audit": "legacy-javascript", "why": "third-party fbevents.js, not ours"}], "gates": "pass"}
+End your reply with one prefixed line:
+
+```
+PARITY_RESULT: {"applied": [{"audit": "unused-javascript", "file": "src/sections/CarouselVideo.tsx", "transform": "youtube-facade", "est_savings_ms": 2643}], "skipped": [{"audit": "legacy-javascript", "why": "third-party fbevents.js, not ours"}], "gates": "pass"}
 ```

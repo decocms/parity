@@ -22,7 +22,8 @@ A COMMITTED set of files in the target repo. After writing, run the target's
 `gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash. Only signal done
 when all gates pass.
 
-Return JSON: `{"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "notes": "<any caveats>"}`
+End your reply with one prefixed line:
+`PARITY_RESULT: {"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "notes": "<any caveats>"}`
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you

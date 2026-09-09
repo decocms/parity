@@ -104,4 +104,4 @@ from "the cache works, there are simply too many isolates".
 
 After `runner` executes it, read `parity-output/runs/<latest>/report.json`
 (via Read) and extract: `{"score": N, "topIssues": [...first 5...], "verdict": "pass|warn|fail"}`.
-Return that extraction as a second JSON object.
+Return that extraction on its own `PARITY_RESULT: {…}` line.
