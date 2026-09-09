@@ -165,9 +165,12 @@ describe("stage defaults", () => {
     expect(porting).not.toContain("capped at 4 concurrent");
   });
 
-  it("page closure is gated on evidence, including the box tree", () => {
+  // Layout parity with dead hovers reads as finished and is not — it is the
+  // complaint that arrives after sign-off, so both instruments gate the page.
+  it("page closure is gated on evidence: box tree AND interactive states", () => {
     const pages = read("skills", "migration-orchestrator", "phases", "pages.md");
     expect(pages).toContain("closes on **evidence**");
     expect(pages).toContain("--box-tree");
+    expect(pages).toContain("parity states");
   });
 });

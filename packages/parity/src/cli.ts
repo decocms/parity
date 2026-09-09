@@ -48,6 +48,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
+import { statesCommand } from "./commands/states.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { getPackageVersion } from "./util/version.ts";
@@ -1296,6 +1297,41 @@ program
         viewport: opts.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("states")
+  .description(
+    "Compare a component's INTERACTIVE states, not just its resting frame. Two deterministic signals: declared motion (transitions, animations and the @keyframes bodies they point at, per interactive element) and hover effects (hover each element in turn, re-read the box tree, and report which effects prod has that cand lost). This is the instrument behind 'the hover effects are not the same' — no LLM, no screenshots to eyeball.",
+  )
+  .requiredOption("--prod <url>", "Production URL (source of truth)")
+  .requiredOption("--cand <url>", "Candidate URL (migrated)")
+  .requiredOption("--selector <sel>", "CSS selector for the component to compare")
+  .option(
+    "--cand-selector <sel>",
+    "CSS selector on the CANDIDATE side, when the ported component no longer matches --selector. Defaults to --selector.",
+  )
+  .option(
+    "--max-states <n>",
+    "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
+    "12",
+  )
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await statesCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        selector: opts.selector,
+        candSelector: opts.candSelector,
+        maxStates: opts.maxStates,
+        viewport: opts.viewport,
+        wait: opts.wait,
         json: opts.json,
       }),
     );

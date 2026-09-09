@@ -1,0 +1,275 @@
+/**
+ * Motion parity — comparing what a component DOES, not just how it looks at rest.
+ *
+ * `parity migrate`'s interaction capture says so in its own header: *"'Light' =
+ * NO live exercising."* It records whether a `:hover` rule exists and what the
+ * computed `transition` shorthand is. Nothing is hovered, focused or scrubbed,
+ * `@keyframes` bodies are never read, and the theme keeps motion as two bags of
+ * scalars (durations, easings) with no attachment to the elements that use them.
+ *
+ * So "the hover effects are not the same" — said three times in one real
+ * session — had no instrument behind it. This is that instrument's pure half:
+ * given two motion snapshots (see `../engine/motion.ts` for the reader), report
+ * what differs, per element, in terms a fixer can act on.
+ */
+
+import type { KeyframesRule, MotionNode, MotionSnapshot } from "../engine/motion.ts";
+
+export type MotionFindingKind =
+  | "missing-transition"
+  | "extra-transition"
+  | "property-set"
+  | "duration"
+  | "easing"
+  | "delay"
+  | "missing-animation"
+  | "extra-animation"
+  | "keyframes"
+  | "only-in-prod"
+  | "only-in-cand";
+
+export interface MotionFinding {
+  /** Structural path of the element, from the motion reader. */
+  key: string;
+  label: string | null;
+  kind: MotionFindingKind;
+  /** One line, already phrased for a fixer. */
+  detail: string;
+  /** Bigger sorts first. */
+  weight: number;
+}
+
+export interface MotionDiff {
+  matched: number;
+  findings: MotionFinding[];
+  truncated: boolean;
+}
+
+/**
+ * A transition that exists on one side and not the other is the finding people
+ * actually report ("the hover is instant now"). A timing difference on a
+ * transition both sides have is real but secondary — it is felt, not seen.
+ */
+const WEIGHT: Record<MotionFindingKind, number> = {
+  "missing-transition": 100,
+  "missing-animation": 100,
+  "extra-transition": 70,
+  "extra-animation": 70,
+  keyframes: 60,
+  "property-set": 50,
+  "only-in-prod": 40,
+  "only-in-cand": 30,
+  duration: 20,
+  easing: 15,
+  delay: 10,
+};
+
+function finding(
+  node: { key: string; label: string | null },
+  kind: MotionFindingKind,
+  detail: string,
+): MotionFinding {
+  return { key: node.key, label: node.label, kind, detail, weight: WEIGHT[kind] };
+}
+
+/** `["color","background-color"]` → `color, background-color`, order-insensitive compare. */
+function sameSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sa = [...a].sort();
+  const sb = [...b].sort();
+  return sa.every((v, i) => v === sb[i]);
+}
+
+const list = (v: string[]) => (v.length ? v.join(", ") : "none");
+
+/**
+ * Compare one element's transitions. Kept separate from `diffMotion` because
+ * "does a transition exist at all" and "is its timing the same" are different
+ * severities and the caller wants both, in that order.
+ */
+function diffTransitions(p: MotionNode, c: MotionNode): MotionFinding[] {
+  const out: MotionFinding[] = [];
+  const pOn = p.transition.properties.length > 0 && p.transition.durationsMs.some((d) => d > 0);
+  const cOn = c.transition.properties.length > 0 && c.transition.durationsMs.some((d) => d > 0);
+
+  if (pOn && !cOn) {
+    out.push(
+      finding(
+        p,
+        "missing-transition",
+        `prod transitions ${list(p.transition.properties)} over ${Math.max(...p.transition.durationsMs)}ms; cand has no transition (the change is instant)`,
+      ),
+    );
+    return out;
+  }
+  if (!pOn && cOn) {
+    out.push(
+      finding(
+        p,
+        "extra-transition",
+        `cand transitions ${list(c.transition.properties)}; prod does not (the migration added motion)`,
+      ),
+    );
+    return out;
+  }
+  if (!pOn && !cOn) return out;
+
+  if (!sameSet(p.transition.properties, c.transition.properties)) {
+    out.push(
+      finding(
+        p,
+        "property-set",
+        `transitioned properties differ: prod [${list(p.transition.properties)}] vs cand [${list(c.transition.properties)}]`,
+      ),
+    );
+  }
+  const pd = Math.max(...p.transition.durationsMs);
+  const cd = Math.max(...c.transition.durationsMs);
+  if (pd !== cd) {
+    out.push(finding(p, "duration", `transition duration ${pd}ms → ${cd}ms`));
+  }
+  if (!sameSet(p.transition.easings, c.transition.easings)) {
+    out.push(
+      finding(
+        p,
+        "easing",
+        `transition easing [${list(p.transition.easings)}] → [${list(c.transition.easings)}]`,
+      ),
+    );
+  }
+  const pdel = Math.max(0, ...p.transition.delaysMs);
+  const cdel = Math.max(0, ...c.transition.delaysMs);
+  if (pdel !== cdel) {
+    out.push(finding(p, "delay", `transition delay ${pdel}ms → ${cdel}ms`));
+  }
+  return out;
+}
+
+/** Normalize a keyframes rule to a comparable string. */
+function keyframesFingerprint(k: KeyframesRule): string {
+  return k.steps
+    .map((s) => `${s.offset}:${Object.entries(s.declarations).sort().map(([a, b]) => `${a}=${b}`).join(";")}`)
+    .join("|");
+}
+
+function diffAnimations(p: MotionNode, c: MotionNode): MotionFinding[] {
+  const out: MotionFinding[] = [];
+  const pNames = p.animation.names.filter((n) => n && n !== "none");
+  const cNames = c.animation.names.filter((n) => n && n !== "none");
+
+  if (pNames.length > 0 && cNames.length === 0) {
+    out.push(
+      finding(p, "missing-animation", `prod animates [${list(pNames)}]; cand has no animation`),
+    );
+    return out;
+  }
+  if (pNames.length === 0 && cNames.length > 0) {
+    out.push(finding(p, "extra-animation", `cand animates [${list(cNames)}]; prod does not`));
+    return out;
+  }
+  if (pNames.length === 0) return out;
+
+  const pd = Math.max(...p.animation.durationsMs);
+  const cd = Math.max(...c.animation.durationsMs);
+  if (pd !== cd) out.push(finding(p, "duration", `animation duration ${pd}ms → ${cd}ms`));
+
+  // Names differ across stacks all the time (a hashed CSS-module name vs a
+  // Tailwind one), so the NAME is not the comparison — the keyframe steps are.
+  for (const [i, name] of pNames.entries()) {
+    const pk = p.keyframes[name];
+    const cname = cNames[i];
+    const ck = cname ? c.keyframes[cname] : undefined;
+    if (!pk) continue;
+    if (!ck) {
+      out.push(
+        finding(p, "keyframes", `prod's @keyframes ${name} has no counterpart on the cand side`),
+      );
+      continue;
+    }
+    if (keyframesFingerprint(pk) !== keyframesFingerprint(ck)) {
+      out.push(
+        finding(
+          p,
+          "keyframes",
+          `@keyframes differ (prod ${name}: ${pk.steps.length} steps, cand ${cname}: ${ck.steps.length} steps)`,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+export interface DiffMotionOptions {
+  maxFindings?: number;
+  truncated?: boolean;
+}
+
+export function diffMotion(
+  prod: MotionSnapshot,
+  cand: MotionSnapshot,
+  opts: DiffMotionOptions = {},
+): MotionDiff {
+  const byKey = new Map(cand.nodes.map((n) => [n.key, n]));
+  // Only a UNIQUE label can disambiguate; a repeated one is worse than none,
+  // because it pairs two unrelated elements and reports confident nonsense.
+  const labelSeen = new Map<string, MotionNode | null>();
+  for (const n of cand.nodes) {
+    if (!n.label) continue;
+    labelSeen.set(n.label, labelSeen.has(n.label) ? null : n);
+  }
+  const byLabel = new Map<string, MotionNode>();
+  for (const [k, v] of labelSeen) if (v) byLabel.set(k, v);
+
+  const findings: MotionFinding[] = [];
+  const used = new Set<MotionNode>();
+  let matched = 0;
+
+  for (const p of prod.nodes) {
+    const c = byKey.get(p.key) ?? (p.label ? byLabel.get(p.label) : undefined);
+    if (!c || used.has(c)) {
+      // An element that only exists on one side is a structural difference the
+      // box-tree diff already reports in detail. Noted here only so a missing
+      // hover is not silently attributed to "no motion".
+      findings.push(
+        finding(p, "only-in-prod", `${p.tag}${p.label ? ` (${p.label})` : ""} has no counterpart`),
+      );
+      continue;
+    }
+    used.add(c);
+    matched++;
+    findings.push(...diffTransitions(p, c), ...diffAnimations(p, c));
+  }
+
+  // Elements only on the cand side are reported by the box-tree diff as
+  // `only in cand`; repeating them here would be noise, and "cand has motion
+  // prod does not" is already covered by `extra-transition` on matched nodes.
+
+  findings.sort(
+    (a, b) => b.weight - a.weight || a.key.localeCompare(b.key) || a.kind.localeCompare(b.kind),
+  );
+
+  return {
+    matched,
+    findings: findings.slice(0, opts.maxFindings ?? 100),
+    truncated: opts.truncated ?? (prod.truncated || cand.truncated),
+  };
+}
+
+export function isMotionClean(diff: MotionDiff): boolean {
+  return diff.findings.length === 0;
+}
+
+export function formatMotionDiff(diff: MotionDiff, opts: { limit?: number } = {}): string {
+  if (isMotionClean(diff)) {
+    return `motion: clean (${diff.matched} interactive elements matched)${diff.truncated ? " — TRUNCATED" : ""}`;
+  }
+  const limit = opts.limit ?? 30;
+  const shown = diff.findings.slice(0, limit);
+  const keyW = Math.max(4, ...shown.map((f) => f.key.length));
+  const lines = shown.map((f) => `${f.key.padEnd(keyW)}  ${f.kind.padEnd(20)}  ${f.detail}`);
+  if (diff.findings.length > shown.length) {
+    lines.push(`… ${diff.findings.length - shown.length} more`);
+  }
+  if (diff.truncated) lines.push("TRUNCATED — element cap hit; absence of a finding is not proof");
+  return lines.join("\n");
+}
