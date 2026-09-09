@@ -231,15 +231,20 @@ the on-disk sweep itself and reports:
 `live-only` gains a `searched[]` field, so a plan claiming "no source code" can
 show that it looked.
 
-**`SourceProject` + a `transpile` phase.** Extend `Source` from a filename lister
-to a project reader: component code, the exported `Props` interface (on deco this
-is the CMS schema), the import graph, literal Tailwind classes, the Tailwind
-config as the real token set, and the decofiles as page composition plus content.
-Then add `transpile` between `reconcile` and `porting`, translating mechanically —
-JSX, state model, imports, schema, styling system — with `deco-migrate` as the
-first implementation and deco/Fresh → FastStore as the second. Capture becomes the
-oracle rather than the source: code says what a component is, capture says what it
-looks like, the diff says whether the translation held.
+**The source-project reader** — **done** (`source-project.json`). Per component:
+the defining file, its resolved local imports, and the verbatim exported `Props`
+block. Plus the repo's real token files and, per published CMS page, the section
+order and prop keys. It deliberately does not parse TypeScript — the porter has
+Read and Grep and reads code better than a regex does; its problem was not being
+told the files exist. Written as a separate artifact so the committed plan stays
+small; the plan carries the summary in `source.project`.
+
+**Still open: the `transpile` phase.** A phase between `reconcile` and `porting`
+that translates mechanically — JSX, state model, imports, schema, styling system
+— with `deco-migrate` as the first implementation and deco/Fresh → FastStore as
+the second. Capture becomes the oracle rather than the source: code says what a
+component is, capture says what it looks like, the diff says whether the
+translation held.
 
 **Tell the porter** — ~~one hour~~ **done.** `agents/porter.md` now opens with a
 five-tier precedence (source file → exported schema → project tokens → capture as

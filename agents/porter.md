@@ -11,6 +11,11 @@ You receive:
   `file` is a repo-relative path INSIDE `source_dir` when the source defines it
 - `source_dir`: the ORIGINAL repo, when one exists. Null means live-only, a mode the
   user explicitly opted into; anything else means the original code is on disk.
+- `source_project`: path to `source-project.json` from the capture, when one was
+  written. Per component: the defining file, its local imports, and the verbatim
+  exported `Props` block. Plus the repo's real token files and, per published CMS
+  page, the section order and prop keys. Read your component's entry FIRST — it
+  is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
 - `target`: `{name, dir}` — the target repo and tech
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
@@ -35,7 +40,7 @@ check your work, never to replace it:
 |---|---|---|
 | 1 | `<source_dir>/<component.file>` and everything it imports | the implementation. Translate it: JSX dialect, state model, imports, styling system |
 | 2 | the exported `Props` interface / block schema in that file | the target's schema. It is **inherited, not designed** — it is already the contract the client's content is written against |
-| 3 | the source repo's token config (`tailwind.config.ts`, `styles/configs/*.json`) | the real design tokens |
+| 3 | the token files named in `source_project.tokenFiles` | the real design tokens. Not the theme elected from the capture, which is a frequency guess over screenshots |
 | 4 | `capture.html` + `capture.styles` | **the oracle.** Verify the translation rendered the same thing. Only a source when tiers 1-3 do not exist |
 | 5 | `capture.tailwind` | a starting guess for a live-only port. Never authoritative when code exists |
 
