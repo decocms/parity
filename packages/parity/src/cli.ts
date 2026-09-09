@@ -50,6 +50,7 @@ import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
+import { varianceCommand } from "./commands/variance.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { getPackageVersion } from "./util/version.ts";
@@ -1298,6 +1299,26 @@ program
         viewport: opts.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("variance")
+  .description(
+    "Measure whether a score change is attributable to the code. Run `parity run` twice against UNCHANGED code, then pass both run ids: this reports the score spread and, more usefully, WHICH checks reported differently. A check whose status flips between two runs of the same code is not measuring the code, and every score it contributes to is unfalsifiable until it is named. Exits 1 when unstable, 2 when the runs are not comparable.",
+  )
+  .argument("<runIds...>", "Two or more saved run ids of the same host pair")
+  .option("--score-budget <points>", "Score spread tolerated before calling it unstable", "1")
+  .option("--output <dir>", "Output directory holding the runs", "./parity-output")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action((runIds: string[], opts) => {
+    process.exit(
+      varianceCommand({
+        runIds,
+        output: opts.output,
+        scoreBudget: opts.scoreBudget,
         json: opts.json,
       }),
     );
