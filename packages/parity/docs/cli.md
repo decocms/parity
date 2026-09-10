@@ -911,6 +911,13 @@ component's box tree, and diff against the resting frame. The difference *is* th
 effect, as numbers — so comparing prod's set of effects to cand's says which ones
 did not survive the port.
 
+When no hover changed anything on either side, the verdict is
+`INCONCLUSIVE — no hover changed anything on either side, so nothing was
+exercised`, and the command exits 1. "Every hover that changes something in prod
+changes the same in cand" is vacuously true of a selector holding no
+interactive element, and the element counts are printed either way — a count
+nothing fails on is decoration.
+
 ```
   Hover effects (7 prod / 5 cand)
   LOST    hdr>nav[0]>a[2] (Sale) — prod moves [background-color, color] on hover; cand moves nothing
