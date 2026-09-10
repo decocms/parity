@@ -129,6 +129,32 @@ export function findPreviousRun(
     modulesRun?: string[];
   },
 ): { id: string; timestamp: string; score: number } | null {
+  return findComparableRuns(outputDir, opts, 1)[0] ?? null;
+}
+
+/**
+ * The most recent comparable runs, newest first.
+ *
+ * Same comparability rules as {@link findPreviousRun} — same host pair, same
+ * score version, same module set — because a spread computed across runs that
+ * measured different things is a number that means nothing while looking
+ * authoritative.
+ *
+ * Exists so a run can publish the BAND its score sits in. A bare integer that
+ * moves nine points on a CSS corner radius trains people to ignore the tool; the
+ * same integer with a visible spread beside it is honest and still steerable.
+ */
+export function findComparableRuns(
+  outputDir: string,
+  opts: {
+    prodUrl: string;
+    candUrl: string;
+    excludeRunId?: string;
+    scoreVersion?: number;
+    modulesRun?: string[];
+  },
+  limit: number,
+): Array<{ id: string; timestamp: string; score: number; reportPath: string }> {
   const hostOf = (url: string): string => {
     try {
       return new URL(url).hostname;
@@ -138,7 +164,9 @@ export function findPreviousRun(
   };
   const prodHost = hostOf(opts.prodUrl);
   const candHost = hostOf(opts.candUrl);
+  const out: Array<{ id: string; timestamp: string; score: number; reportPath: string }> = [];
   for (const entry of listRuns(outputDir)) {
+    if (out.length >= limit) break;
     if (entry.id === opts.excludeRunId) continue;
     try {
       const raw = JSON.parse(readFileSync(entry.reportPath, "utf8")) as {
@@ -159,16 +187,17 @@ export function findPreviousRun(
         const candidateModules = raw.verdict?.modulesRun ?? [];
         if (!sameModuleSet(candidateModules, opts.modulesRun)) continue;
       }
-      return {
+      out.push({
         id: raw.id ?? entry.id,
         timestamp: raw.timestamp ?? entry.timestamp,
         score: raw.verdict.score,
-      };
+        reportPath: entry.reportPath,
+      });
     } catch {
       /* unreadable report — skip */
     }
   }
-  return null;
+  return out;
 }
 
 export function listRuns(

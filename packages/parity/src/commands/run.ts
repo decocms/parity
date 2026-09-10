@@ -6,6 +6,7 @@ import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
@@ -48,13 +49,7 @@ import {
 import { groupIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { compareToBaseline, loadBaseline } from "../storage/baselines.ts";
-import {
-  createRunDir,
-  findPreviousRun,
-  newRunId,
-  writeRunReportHtml,
-  writeRunReportJson,
-} from "../storage/fs.ts";
+import { createRunDir, findComparableRuns, findPreviousRun, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
 import { JsonlWriter, checkToJsonl } from "../storage/jsonl.ts";
 import type {
   CheckResult,
@@ -463,6 +458,28 @@ export function evaluateFailOnGate(
     exitCode: 1,
     message: `\n  ✖ ${blocking.length} issue(s) bloqueante(s) [${failOn.join(", ")}] — exit 1`,
   };
+}
+
+/**
+ * How many prior comparable runs the score band looks at. Enough to show a
+ * spread, few enough that a month-old run does not widen today's band.
+ */
+const SCORE_BAND_RUNS = 4;
+
+/** Just the check names and statuses from a saved report, for the band. */
+function readRunChecks(reportPath: string): Array<{ name: string; status: CheckResult["status"] }> {
+  try {
+    const raw = JSON.parse(readFileSync(reportPath, "utf8")) as {
+      checks?: Array<{ name?: string; status?: string }>;
+    };
+    return (raw.checks ?? [])
+      .filter((c): c is { name: string; status: CheckResult["status"] } =>
+        typeof c.name === "string" && typeof c.status === "string",
+      )
+      .map((c) => ({ name: c.name, status: c.status }));
+  } catch {
+    return [];
+  }
 }
 
 export async function runCommand(rawOpts: RunOptions): Promise<number> {
@@ -1463,6 +1480,30 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       ? { ...prevRun, scoreDelta: verdict.score - prevRun.score }
       : undefined;
 
+    // The band the score sits in. A bare integer that moves nine points on a
+    // CSS corner radius trains people to ignore the tool; the same integer with
+    // its spread — and the name of the check that flipped — is honest and still
+    // steerable. Read from the last few COMPARABLE runs, so the comparison is
+    // same host pair, same score version, same module set.
+    const bandRuns = findComparableRuns(
+      opts.output,
+      {
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        excludeRunId: runId,
+        scoreVersion: verdict.scoreVersion,
+        modulesRun: verdict.modulesRun,
+      },
+      SCORE_BAND_RUNS,
+    );
+    const scoreBand = computeScoreBand(
+      { verdict, checks },
+      bandRuns.map((r) => ({
+        score: r.score,
+        checks: readRunChecks(r.reportPath),
+      })),
+    );
+
     let baselineSection: Run["baseline"] | undefined;
     if (opts.baseline) {
       try {
@@ -1514,6 +1555,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       durationMs: Date.now() - startedAt,
       verdict,
       previousRun,
+      scoreBand,
       topIssues,
       issues: allIssues,
       checks,
@@ -1975,6 +2017,17 @@ function printSummary(
   console.log(
     `     issues: ${chalk.red(verdict.critical)} critical · ${chalk.yellow(verdict.high)} high · ${verdict.medium} medium · ${chalk.dim(`${verdict.low} low`)}`,
   );
+  // Beside the score, not buried: a reader who sees the integer and not its
+  // stability will quote the integer. A flipping check is why the number moves
+  // when the code does not, and naming it turns "the score is unreliable" into
+  // "this check is unreliable", which someone can act on.
+  const band = run.scoreBand;
+  const bandLine = band ? formatScoreBand(band) : null;
+  if (band && bandLine) {
+    console.log(`     ${chalk.dim(bandLine)}`);
+    const caveat = scoreBandCaveat(band);
+    if (caveat) console.log(`     ${chalk.yellow("⚠")} ${caveat}`);
+  }
   // Right under the score, not at the end: a reader who sees the number and not its limits will
   // quote the number. Issue #292.
   for (const c of run.caveats ?? []) {
