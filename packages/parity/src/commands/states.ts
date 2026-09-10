@@ -71,25 +71,46 @@ export interface StateEffect {
    * because it sends someone to fix working code.
    */
   properties: string[];
+  /**
+   * Every change, with the node it was read on and whether it can be trusted.
+   *
+   * `comparable: false` means the change was read across a DOM mutation. When a
+   * hover opens a panel INSIDE the subtree, the inserted nodes renumber sibling
+   * indices, so the same structural path resolves to a DIFFERENT element before
+   * and after — and the "change" is two unrelated elements being subtracted
+   * from each other. Measured on production: a header goes from 69 to 133
+   * descendants on hover, and the resulting `font-size` / `letter-spacing` /
+   * `line-height` deltas were pure renumbering. Reading the five nav items
+   * directly showed nothing changing but `background-color` on the hovered one.
+   *
+   * The hovered element's own path is trustworthy regardless: the insertions
+   * are inside or beside it, never in its ancestor chain.
+   */
+  changes: Array<{ node: string; prop: string; comparable: boolean }>;
+  /** Net node count the hover added to (or removed from) the subtree. */
+  subtreeMutation: number;
 }
 
 /**
- * Properties that leave the selector's subtree when a component's open state
- * renders elsewhere — a portal, a body-level overlay, a sibling of the header.
- * A panel that opens outside the tree takes its GEOMETRY with it, so these
- * going missing is as consistent with a scope escape as with a defect.
+ * There is no list of properties here on purpose, and the first version of this
+ * file had one.
  *
- * Paint and type properties (`color`, `letter-spacing`, `font-size`) are not
- * here: those restyle the hovered element itself, which is inside the tree
- * whatever the panel does.
+ * The guess was that geometry (`rect.*`, `grid-template-*`) leaves the subtree
+ * when a panel opens elsewhere while paint and type properties restyle the
+ * hovered element and therefore stay. Direct measurement on production
+ * disproved it: when a submenu opens INSIDE the scoped subtree, its own text
+ * nodes enter the box tree and carry `font-size`, `letter-spacing`,
+ * `line-height` and `opacity` exactly as they carry `rect.height`. A panel that
+ * opens elsewhere takes its typography with it just as surely as its geometry.
+ *
+ * The property's category was never the discriminator. **The node it was read
+ * on is.** A change on content the hover REVEALED describes that content; a
+ * change on the hovered element itself is a property of the element. That
+ * distinction is exact rather than heuristic, and it also fixes the inverse
+ * error the category split had to make — a nav item that genuinely grows on
+ * hover was being waved off as a "possible scope artifact" because
+ * `rect.height` was on the list.
  */
-const ESCAPES_WITH_PORTAL = (prop: string): boolean =>
-  prop.startsWith("rect.") ||
-  prop.startsWith("grid-template") ||
-  prop === "height" ||
-  prop === "width" ||
-  prop === "max-height" ||
-  prop === "min-height";
 
 interface SideStates {
   motion: MotionSnapshot | { found: false; error: string };
@@ -182,7 +203,7 @@ async function readStateEffects(
     // exactly like a broken hover.
     await page.waitForTimeout(settleMs);
     let delta = await readDelta(page, selector, base);
-    if (delta && delta.length === 0) {
+    if (delta && delta.deltas.length === 0) {
       await page.waitForTimeout(settleMs * SETTLE_RETRY_FACTOR);
       delta = await readDelta(page, selector, base);
     }
@@ -192,22 +213,43 @@ async function readStateEffects(
     // record a no-op that the diff would read as a confident LOST.
     if (!delta) continue;
 
+    const mutated = delta.mutation !== 0;
+    const changes = delta.deltas.map((d) => ({
+      node: d.key,
+      prop: d.prop,
+      // Conservative on purpose: under-claim rather than report a renumbering
+      // as a defect. A false "the hover is broken" sends someone to rewrite
+      // working code; a withheld finding gets found by the next selector.
+      comparable: !mutated || d.key === meta.path,
+    }));
     effects.push({
       target: meta.path,
       label: meta.label,
-      changedProps: delta.length,
-      properties: [...new Set(delta.map((d) => d.prop))].sort(),
+      changedProps: changes.length,
+      properties: [...new Set(changes.map((c) => c.prop))].sort(),
+      changes,
+      subtreeMutation: delta.mutation,
     });
   }
 
   return { effects, truncated: total > take };
 }
 
-/** Box-tree delta against the resting frame, or null when the read failed. */
+/**
+ * Box-tree delta against the resting frame, plus the nodes the hover brought
+ * into the subtree. Null when the read failed.
+ *
+ * `onlyInCand` from a resting→hovered diff IS the revealed set: nodes present
+ * after the hover and absent before it. It was already being computed and
+ * thrown away.
+ */
 async function readDelta(page: Page, selector: string, base: BoxNode[]) {
   const after = await readBoxTree(page, selector);
   if (!after.found) return null;
-  return diffBoxTrees(base, after.nodes, { tolerancePx: 0 }).deltas;
+  const diff = diffBoxTrees(base, after.nodes, { tolerancePx: 0 });
+  // Net change in node count. Non-zero means the paths shifted and only the
+  // hovered element's own key survives the comparison.
+  return { deltas: diff.deltas, mutation: after.nodes.length - base.length };
 }
 
 async function gatherStates(
@@ -294,11 +336,18 @@ export interface EffectDiff {
     /** Properties cand moves and prod does not. */
     extra: string[];
     /**
-     * The subset of `missing` that would also disappear if the component's open
-     * state rendered outside the selector. Non-empty means "widen the selector
-     * or bench the component before calling this a defect".
+     * The subset of `missing` that was only ever read across a DOM mutation, so
+     * it is not evidence of anything. Non-empty means "bench the component or
+     * pick a selector whose subtree the hover does not restructure".
      */
-    scopeSuspect: string[];
+    notComparable: string[];
+    /**
+     * The subset of `missing` read on the hovered element itself, or on a
+     * subtree the hover did not restructure. These ARE comparable, whatever
+     * kind of property they are — a `rect.height` here is a real finding, which
+     * the earlier property-category split had to wave off.
+     */
+    onElement: string[];
   }>;
 }
 
@@ -340,12 +389,22 @@ export function diffEffects(prod: StateEffect[], cand: StateEffect[]): EffectDif
     const missing = p.properties.filter((x) => !c.properties.includes(x));
     const extra = c.properties.filter((x) => !p.properties.includes(x));
     if (missing.length === 0 && extra.length === 0) continue;
+
+    // Which node a missing property was read on decides whether it is
+    // comparable. Prod's revealed content has no counterpart to compare against
+    // when cand revealed nothing into this subtree — and when cand DID reveal
+    // content, the comparison is meaningful again, so the suspicion lifts.
+    const comparableProps = new Set(
+      p.changes.filter((ch) => ch.comparable).map((ch) => ch.prop),
+    );
     changed.push({
       prod: p,
       cand: c,
       missing,
       extra,
-      scopeSuspect: missing.filter(ESCAPES_WITH_PORTAL),
+      // A property only ever read across a DOM mutation is not evidence.
+      notComparable: missing.filter((x) => !comparableProps.has(x)),
+      onElement: missing.filter((x) => comparableProps.has(x)),
     });
   }
 
@@ -453,21 +512,27 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       );
     }
 
-    for (const { prod, cand, missing, extra, scopeSuspect } of effects.changed) {
+    for (const { prod, extra, notComparable, onElement } of effects.changed) {
       console.log(`  DIFFERS  ${prod.target}${prod.label ? ` (${prod.label})` : ""}`);
-      if (missing.length) {
-        console.log(chalk.yellow(`             prod also moves [${missing.join(", ")}]`));
+      // Split by what is comparable, not by what kind of property it is. The
+      // real finding goes first and in colour; the uncomparable part is dimmed
+      // and labelled, because printing them together is how five renumbering
+      // artifacts got reported as defects.
+      if (onElement.length) {
+        console.log(
+          chalk.yellow(`             prod also moves [${onElement.join(", ")}] on the element itself`),
+        );
       }
       if (extra.length) console.log(`             cand also moves [${extra.join(", ")}]`);
-      // Say it rather than leave it in the docs for someone to remember. These
-      // properties leave the subtree when a panel opens into a portal, so their
-      // absence is as consistent with a scope escape as with a defect.
-      if (scopeSuspect.length) {
+      if (notComparable.length) {
         console.log(
           chalk.dim(
-            `             possible scope artifact: [${scopeSuspect.join(", ")}] would also vanish if this component's open state renders OUTSIDE --selector. Widen the selector or bench the component before treating it as a defect.`,
+            `             not comparable: [${notComparable.join(", ")}] — prod's hover restructured this subtree by ${prod.subtreeMutation > 0 ? "+" : ""}${prod.subtreeMutation} nodes, which renumbers sibling paths, so these were read on elements that may not be the same ones. Bench the component, or pick a selector whose subtree the hover does not restructure.`,
           ),
         );
+      }
+      if (onElement.length === 0 && extra.length === 0) {
+        console.log(chalk.dim("             nothing comparable differs."));
       }
     }
 

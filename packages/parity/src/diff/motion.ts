@@ -259,17 +259,71 @@ export function isMotionClean(diff: MotionDiff): boolean {
   return diff.findings.length === 0;
 }
 
+/**
+ * Group findings that are the same defect on different elements.
+ *
+ * The element cap means only some of a sibling set gets named, and a reader
+ * patches what is named. On a real migration `transition-colors` was reported
+ * on three elements and sat on several more — the desktop row, the nav
+ * container, the account/wishlist/bag pills — all carrying the identical
+ * declaration. Patching the named ones left the rest animating, and the team
+ * found the siblings by hand.
+ *
+ * Grouping by `kind` + `detail` makes one row say "5 elements", so the shape of
+ * the fix ("remove this declaration wherever it appears") is visible instead of
+ * implied by a list.
+ */
+export function groupMotionFindings(
+  findings: MotionFinding[],
+): Array<{ kind: MotionFindingKind; detail: string; keys: string[]; weight: number }> {
+  const groups = new Map<string, { kind: MotionFindingKind; detail: string; keys: string[]; weight: number }>();
+  for (const f of findings) {
+    const id = `${f.kind}\u0000${f.detail}`;
+    const g = groups.get(id);
+    if (g) g.keys.push(f.key);
+    else groups.set(id, { kind: f.kind, detail: f.detail, keys: [f.key], weight: f.weight });
+  }
+  return [...groups.values()].sort(
+    (a, b) => b.weight - a.weight || b.keys.length - a.keys.length || a.keys[0]!.localeCompare(b.keys[0]!),
+  );
+}
+
 export function formatMotionDiff(diff: MotionDiff, opts: { limit?: number } = {}): string {
   if (isMotionClean(diff)) {
     return `motion: clean (${diff.matched} interactive elements matched)${diff.truncated ? " — TRUNCATED" : ""}`;
   }
   const limit = opts.limit ?? 30;
-  const shown = diff.findings.slice(0, limit);
-  const keyW = Math.max(4, ...shown.map((f) => f.key.length));
-  const lines = shown.map((f) => `${f.key.padEnd(keyW)}  ${f.kind.padEnd(20)}  ${f.detail}`);
-  if (diff.findings.length > shown.length) {
-    lines.push(`… ${diff.findings.length - shown.length} more`);
+  const groups = groupMotionFindings(diff.findings);
+  // Structural rows are collapsed to a count. "div has no counterpart" repeated
+  // eight times is not eight findings, the elements in it are unrelated to each
+  // other, and the box-tree diff already reports structural divergence properly
+  // — printing them here buries the motion findings that only this diff can
+  // produce.
+  const structural = groups.filter((g) => g.kind === "only-in-prod" || g.kind === "only-in-cand");
+  const real = groups.filter((g) => g.kind !== "only-in-prod" && g.kind !== "only-in-cand");
+  const shown = real.slice(0, limit);
+  const lines: string[] = [];
+  for (const g of shown) {
+    const head = g.keys.length > 1 ? `${g.keys[0]} (+${g.keys.length - 1} more)` : g.keys[0];
+    lines.push(`${head}  ${g.kind}  ${g.detail}`);
+    if (g.keys.length > 1) {
+      // Name every one. A count tells the reader there are siblings; the list is
+      // what stops them patching three of five and leaving the rest animating.
+      for (const k of g.keys.slice(1)) lines.push(`    also: ${k}`);
+    }
   }
-  if (diff.truncated) lines.push("TRUNCATED — element cap hit; absence of a finding is not proof");
+  if (real.length > shown.length) lines.push(`… ${real.length - shown.length} more`);
+  if (real.length === 0) lines.push("no motion differences on paired elements");
+  const structuralCount = structural.reduce((n, g) => n + g.keys.length, 0);
+  if (structuralCount > 0) {
+    lines.push(
+      `${structuralCount} element(s) had no counterpart on the other side — structural, not motion; see the box-tree diff`,
+    );
+  }
+  if (diff.truncated) {
+    lines.push(
+      "TRUNCATED — element cap hit; absence of a finding is not proof, and a declaration reported on N elements may sit on more",
+    );
+  }
   return lines.join("\n");
 }
