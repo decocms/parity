@@ -83,7 +83,9 @@ root/
   `tanstack/navigation.md` are stubs managed by hand.
 - **`NEXT.md`** tracks known gaps. **`PLAN.md`** is the forward proposal —
   read it before proposing architecture, so you extend the plan instead of
-  re-deriving it.
+  re-deriving it. **`docs/deco-migrate-boundary.md`** records why the one
+  existing transpiler lives in `decocms/blocks` and what parity owns instead;
+  read it before proposing to move migration code across repos.
 
 ## Invariants — break these and a real migration fails
 

@@ -256,12 +256,24 @@ Read and Grep and reads code better than a regex does; its problem was not being
 told the files exist. Written as a separate artifact so the committed plan stays
 small; the plan carries the summary in `source.project`.
 
-**Still open: the `transpile` phase.** A phase between `reconcile` and `porting`
-that translates mechanically — JSX, state model, imports, schema, styling system
-— with `deco-migrate` as the first implementation and deco/Fresh → FastStore as
-the second. Capture becomes the oracle rather than the source: code says what a
-component is, capture says what it looks like, the diff says whether the
-translation held.
+**The `transpile` phase** — **landed, with the boundary decided.** A phase
+between `reconcile` and `porting` that picks the mechanical path per source ×
+target pair and says plainly when there is none (three of the four pairs). It
+does not host a transpiler: `deco-migrate` stays in `decocms/blocks`, because
+its scaffold half emits files calling `@decocms/blocks` and `@decocms/tanstack`
+APIs and has to version-lock to them — moved here, those templates rot silently
+against a blocks release and the symptom is a scaffolded repo that does not
+build.
+
+Its transforms, though, are reusable and already importable: `@decocms/blocks-cli`
+publishes all 103 `scripts/migrate/**` files, so the deco/Fresh → FastStore pair
+imports the source-side transforms rather than re-deriving them. Two divergent
+copies of "Preact JSX → React JSX" is a bug that surfaces only on the migration
+that hits the case one copy fixed. Full reasoning, measurements and the
+per-transform inventory: `docs/deco-migrate-boundary.md`.
+
+Capture stays the oracle rather than the source: code says what a component is,
+capture says what it looks like, the diff says whether the translation held.
 
 **Tell the porter** — ~~one hour~~ **done.** `agents/porter.md` now opens with a
 five-tier precedence (source file → exported schema → project tokens → capture as
@@ -547,8 +559,11 @@ narrower: it proves the result matches, and it shows the proof.
    agreement. What is left is a rendering job in whichever host consumes it,
    with the lane rules staying on this side so there is nothing to diverge
    from.
-2. **Does `transpile` belong to parity or `blocks-cli`?** `deco-migrate` already
-   lives in `decocms/blocks`. The second pair probably extends it.
+2. ~~**Does `transpile` belong to parity or `blocks-cli`?**~~ — **decided:**
+   the phase is parity's, the transpiler stays in `blocks-cli`, and the second
+   pair imports its transforms. `docs/deco-migrate-boundary.md` has the
+   reasoning and the one non-blocking ask on `blocks` (declare the transforms in
+   `exports`). Still unbuilt: the deco/Fresh → FastStore pair itself.
 3. **Who owns the shared component library?** A return path from client migrations
    into `deco-sites/storefront-faststore` needs a reviewer with authority over
    that template and a rule for what is brand-specific and stays out.
