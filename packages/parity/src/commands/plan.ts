@@ -197,7 +197,7 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 1;
   }
   const existing = loadPlan(dir);
-  const { plan, carried, droppedWithDecisions } = mergePlanDecisions(fresh, existing);
+  const { plan, carried, keptUncaptured } = mergePlanDecisions(fresh, existing);
   savePlan(dir, plan);
 
   if (!existing) {
@@ -205,10 +205,10 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 0;
   }
   console.log(`${chalk.green("✓")} merged into ${dir} — ${carried.length} decision(s) kept`);
-  if (droppedWithDecisions.length) {
+  if (keptUncaptured.length) {
     console.log(
       chalk.yellow(
-        `  no longer in the capture, decisions lost: ${droppedWithDecisions.join(", ")}`,
+        `  kept although no longer in the capture: ${keptUncaptured.join(", ")}`,
       ),
     );
   }

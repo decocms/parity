@@ -1491,10 +1491,17 @@ program
   )
   .requiredOption("--prod <url>", "Production URL (source of truth)")
   .requiredOption("--cand <url>", "Candidate URL (migrated)")
-  .requiredOption("--selector <sel>", "CSS selector for the component to compare")
+  .option(
+    "--selector <sel>",
+    "CSS selector for the component, on both sides. Shorthand for passing --prod-selector and --cand-selector the same value.",
+  )
+  .option(
+    "--prod-selector <sel>",
+    "CSS selector on the PRODUCTION side. On a legacy-to-modern migration the two sides frequently share no selector at all — a prod PDP with no <main>, a header nine levels deeper than the port's — and widening to `body` to find one string that resolves on both is the worst place to run this. Give each side its own.",
+  )
   .option(
     "--cand-selector <sel>",
-    "CSS selector on the CANDIDATE side, when the ported component no longer matches --selector. Defaults to --selector.",
+    "CSS selector on the CANDIDATE side. Defaults to --selector.",
   )
   .option(
     "--max-states <n>",
@@ -1515,6 +1522,7 @@ program
         prod: opts.prod,
         cand: opts.cand,
         selector: opts.selector,
+        prodSelector: opts.prodSelector,
         candSelector: opts.candSelector,
         maxStates: opts.maxStates,
         hoverSettle: opts.hoverSettle,

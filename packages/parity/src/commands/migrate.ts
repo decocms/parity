@@ -522,10 +522,10 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         chalk.gray(`  plan: carried ${merged.carried.length} recorded decision(s) forward`),
       );
     }
-    if (merged.droppedWithDecisions.length) {
+    if (merged.keptUncaptured.length) {
       console.log(
         chalk.yellow(
-          `  plan: ${merged.droppedWithDecisions.length} component(s) with recorded decisions are no longer in the capture — ${merged.droppedWithDecisions.join(", ")}`,
+          `  plan: ${merged.keptUncaptured.length} row(s) kept although this capture no longer sees them — ${merged.keptUncaptured.join(", ")}. They carry a decision or were added by hand; the capture owns the captured row set, not rows it cannot see.`,
         ),
       );
     }

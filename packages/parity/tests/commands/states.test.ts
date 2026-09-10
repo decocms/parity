@@ -10,7 +10,7 @@ const effect = (
   target: string,
   properties: string[],
   label: string | null = null,
-  opts: { uncomparableProps?: string[]; subtreeMutation?: number } = {},
+  opts: { uncomparableProps?: string[]; renumberedNodes?: number } = {},
 ): StateEffect => {
   const uncomparable = new Set(opts.uncomparableProps ?? []);
   return {
@@ -23,7 +23,7 @@ const effect = (
       prop,
       comparable: !uncomparable.has(prop),
     })),
-    subtreeMutation: opts.subtreeMutation ?? (uncomparable.size > 0 ? 64 : 0),
+    renumberedNodes: opts.renumberedNodes ?? uncomparable.size,
   };
 };
 
@@ -34,7 +34,7 @@ const inertEffect = (target: string, label: string | null = null): StateEffect =
   changedProps: 0,
   properties: [],
   changes: [],
-  subtreeMutation: 0,
+  renumberedNodes: 0,
 });
 
 describe("diffEffects", () => {
@@ -245,7 +245,7 @@ describe("diffEffects — what is comparable", () => {
         "Men",
         {
           uncomparableProps: ["font-size", "letter-spacing", "grid-template-rows", "rect.height"],
-          subtreeMutation: 64,
+          renumberedNodes: 4,
         },
       ),
     ];
@@ -276,7 +276,7 @@ describe("diffEffects — what is comparable", () => {
   it("trusts the whole diff when the hover restructures nothing", () => {
     const p = [
       effect("header>button[0]", ["grid-template-rows", "font-size"], "Men", {
-        subtreeMutation: 0,
+        renumberedNodes: 0,
       }),
     ];
     const c = [effect("header>a[0]", ["font-size"], "Men")];
@@ -295,7 +295,7 @@ describe("diffEffects — what is comparable", () => {
           { node: "header>button[0]", prop: "background-color", comparable: true },
           { node: "header>panel[0]>span[3]", prop: "opacity", comparable: false },
         ],
-        subtreeMutation: 52,
+        renumberedNodes: 1,
       },
     ];
     const c = [effect("header>a[0]", [], "Men")];
