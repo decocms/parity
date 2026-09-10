@@ -142,7 +142,7 @@ file**, by explicit path, on entry to that phase.
 
 ```
 discovery → reconcile → repo-setup → template-bootstrap → workflows
-→ [migrate-script | porting] → build-green → content → nav-strategy
+→ transpile → [migrate-script | porting] → build-green → content → nav-strategy
 → triage → fix → parity
 → [loop back to triage if score < target] → performance → benchmark → done
 
@@ -155,6 +155,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `reconcile`, `client-notes` | `skills/migration-orchestrator/phases/reconcile.md` |
 | `repo-setup`, `template-bootstrap` | `skills/migration-orchestrator/phases/repo-setup.md` |
 | `workflows` | `skills/migration-orchestrator/phases/workflows.md` |
+| `transpile` | `skills/migration-orchestrator/phases/transpile.md` |
 | `migrate-script`, `porting`, `build-green`, `nav-strategy` | `skills/migration-orchestrator/phases/porting.md` |
 | `content` | `skills/migration-orchestrator/phases/content.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
@@ -167,12 +168,15 @@ Two cross-phase concerns have their own file, loaded when they apply:
 | `state.stage` semantics and the page loop | `skills/migration-orchestrator/phases/pages.md` |
 | Which parity command to run | `skills/parity-validation/SKILL.md` |
 
-**Decision at the porting fork:**
-- Source is `deco-fresh` → `migrate-script` (runs `deco-migrate`). This hard-requires
-  `source.repo`; the `discovery` source gate is what guarantees it exists by now.
-- Source is `vtex-io` or `live-only` → `porting` (one `porter` per component).
-  `live-only` is reachable here ONLY with `source.confirmed === "live-only"` — see
-  the source gate in `phases/discovery.md`.
+**Decision at the porting fork** — `transpile` makes it, and the pair table is
+in `phases/transpile.md`. In short: a mechanical transpiler exists for
+`deco-fresh → tanstack-deco` and nothing else, so every other pair goes straight
+to `porting`. "No mechanical path" is a legitimate outcome; say which row applied
+rather than skipping silently.
+
+Either way the source repo is already settled: `migrate-script` hard-requires
+`source.repo`, and `porting` reaches `live-only` ONLY with
+`source.confirmed === "live-only"` — see the source gate in `phases/discovery.md`.
 
 **The stage decides what `triage` is allowed to report**, and it defaults to
 `pages` — closing one page at a time, because a global queue means no page ever
