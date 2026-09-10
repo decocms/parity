@@ -1489,6 +1489,11 @@ program
     "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
     "12",
   )
+  .option(
+    "--hover-settle <ms>",
+    "Wait after hovering before re-reading. A pure CSS transition needs none — its end state is already in the computed style on the first frame — but anything gated on a JS timer (hover intent, a debounce) needs the whole timer, and 'moves nothing' measured too early reads exactly like a broken hover. When the first read finds nothing, a second is taken at 4x this before concluding, so a site without hover-intent never pays for one.",
+    "250",
+  )
   .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--json", "Emit one-line JSON instead of pretty text", false)
@@ -1500,6 +1505,7 @@ program
         selector: opts.selector,
         candSelector: opts.candSelector,
         maxStates: opts.maxStates,
+        hoverSettle: opts.hoverSettle,
         viewport: opts.viewport,
         wait: opts.wait,
         json: opts.json,

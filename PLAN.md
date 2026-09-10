@@ -121,7 +121,28 @@ which needs per-section box trees captured during collect — a capture-pipeline
 change rather than a new instrument. The instrument is what a porter and a
 `fixer` need today.
 
-**Known limit, measured on a live migration.** Against a whole header whose two
+**Three limits found by running this against a live migration**, all now
+documented in `docs/cli.md` rather than left as folklore:
+
+1. **Effects must pair across a changed element type.** A migration routinely
+   turns a `<button>` that opens a menu into an `<a>` that also navigates, so
+   path-only pairing reported five working hovers as lost and eight as added,
+   with zero changed — the most misleading output the command can produce,
+   because "cand moves nothing" reads as a defect. Fixed: path, then a unique
+   label, same rule as the other two diffs.
+2. **A JS hover-intent timer needs the whole timer.** A 120ms intent delay read
+   as "moves nothing" at 60ms; three agents on that migration independently
+   concluded the menu was broken before anyone suspected the probe. Fixed:
+   `--hover-settle` (default 250ms), with a second read at 4× only when the
+   first found nothing, so a site without hover-intent pays nothing.
+3. **The selector is the horizon.** Both signals only see inside it, so a panel
+   that opens into a portal or a body-level overlay reads as a lost effect. Not
+   theoretical: prod's mega-menu panel lives inside `<header>` and the port's
+   renders outside it. Documented with the two tells that distinguish it from a
+   defect (missing properties are all *layout* rather than *paint*, and a longer
+   settle changes nothing).
+
+**Known limit, measured on the same run.** Against a whole header whose two
 sides have different wrapper markup and no shared `data-section`, alignment came
 back `matched 7 · only-in-prod 63 · only-in-cand 55`, and the deltas it did
 report were partly mispairings. Read `matched` before the deltas. The fixes are
