@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity, Browser, Columns03, Moon01, Sun } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
+import { Spinner } from "@ui/components/spinner.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { PageView } from "./components/page-view.tsx";
-import { PAGES, pageByPath } from "./data/components.ts";
+import type { PageData } from "./data/components.ts";
+import { loadBoard, loadPage, type PageSummary, type Source } from "./lib/api.ts";
 
 const NAV = [
   { id: "board", label: "Board", Icon: Columns03 },
@@ -13,18 +15,16 @@ const NAV = [
 ];
 
 /** The board — the migration's pages as the launcher. Click one to open it. */
-function BoardView({ onOpen }: { onOpen: (path: string) => void }) {
+function BoardView({ pages, onOpen }: { pages: PageSummary[]; onOpen: (path: string) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
       <div className="mb-3 flex items-center gap-2">
         <h2 className="text-base font-semibold">Pages</h2>
-        <Badge variant="secondary">{PAGES.length}</Badge>
+        <Badge variant="secondary">{pages.length}</Badge>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {PAGES.map((p) => {
-          const total = p.components.length;
-          const settled = p.components.filter((c) => c.deltas.length === 0).length;
-          const done = settled === total;
+        {pages.map((p) => {
+          const done = p.total > 0 && p.settled === p.total;
           return (
             <button
               key={p.path}
@@ -40,13 +40,9 @@ function BoardView({ onOpen }: { onOpen: (path: string) => void }) {
               </div>
               <div className="flex items-center gap-2">
                 <Badge variant={done ? "success" : "secondary"}>
-                  {settled}/{total} settled
+                  {p.settled}/{p.total} settled
                 </Badge>
-                {!done && (
-                  <span className="text-xs text-muted-foreground">
-                    {total - settled} in flight
-                  </span>
-                )}
+                {!done && <span className="text-xs text-muted-foreground">{p.total - p.settled} in flight</span>}
               </div>
             </button>
           );
@@ -64,10 +60,50 @@ function Placeholder({ label }: { label: string }) {
   );
 }
 
+function Loading() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Spinner size="sm" /> loading migration…
+    </div>
+  );
+}
+
 export function App() {
   const [dark, setDark] = useState(true);
   const [nav, setNav] = useState("page");
+  const [source, setSource] = useState<Source>("sample");
+  const [pages, setPages] = useState<PageSummary[]>([]);
   const [path, setPath] = useState("/new-in-roseira-jacquard");
+  const [page, setPage] = useState<PageData | null>(null);
+
+  // The page list (Board + switcher) — live from the cockpit server or sample.
+  // Runs once; the default path is corrected if it isn't in the loaded list.
+  useEffect(() => {
+    let ok = true;
+    loadBoard().then(({ source, pages }) => {
+      if (!ok) return;
+      setSource(source);
+      setPages(pages);
+      setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
+    });
+    return () => {
+      ok = false;
+    };
+  }, []);
+
+  // The selected page's components + bench deltas.
+  useEffect(() => {
+    let ok = true;
+    setPage(null);
+    loadPage(path).then(({ source, page }) => {
+      if (!ok) return;
+      setSource(source);
+      setPage(page);
+    });
+    return () => {
+      ok = false;
+    };
+  }, [path]);
 
   function toggleTheme() {
     const next = !dark;
@@ -88,6 +124,13 @@ export function App() {
           <div className="flex items-center gap-2">
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
+            <Badge
+              variant="outline"
+              className={`ml-1 gap-1.5 text-[10px] ${source === "live" ? "border-success/40 text-success" : "text-muted-foreground"}`}
+            >
+              <span className={`size-1.5 rounded-full ${source === "live" ? "bg-success" : "bg-muted-foreground"}`} />
+              {source === "live" ? "live" : "sample"}
+            </Badge>
           </div>
 
           <nav className="ml-2 flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
@@ -121,9 +164,13 @@ export function App() {
         </header>
 
         {nav === "board" ? (
-          <BoardView onOpen={openPage} />
+          <BoardView pages={pages} onOpen={openPage} />
         ) : nav === "page" ? (
-          <PageView key={path} page={pageByPath(path)} pages={PAGES} onSelectPage={setPath} />
+          page && page.path === path ? (
+            <PageView key={page.path} page={page} pages={pages} onSelectPage={setPath} />
+          ) : (
+            <Loading />
+          )
         ) : (
           <Placeholder label={NAV.find((n) => n.id === nav)?.label ?? ""} />
         )}

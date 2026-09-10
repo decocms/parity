@@ -27,6 +27,9 @@ export interface ComponentBench {
   viewport: "mobile" | "tablet" | "desktop";
   deltas: BenchDelta[];
   motion: MotionFinding[];
+  /** From the real plan's task status; when unset the loop status is inferred
+   *  from deltas (clean = settled). Set by the live API mapper. */
+  settled?: boolean;
 }
 
 export interface PageData {

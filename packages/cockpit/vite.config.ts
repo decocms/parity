@@ -17,7 +17,16 @@ export default defineConfig({
       "@": here("./src"),
     },
   },
-  server: { port: 5599 },
+  // In dev, proxy the data API + the site proxy to a running `parity cockpit`
+  // server (override the target with PARITY_COCKPIT). When it's not running,
+  // the app's api.ts falls back to bundled sample data, so dev still works.
+  server: {
+    port: 5599,
+    proxy: {
+      "/api": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
+      "/proxy": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
+    },
+  },
   // Emitted assets are embedded into the parity CLI's dist and served by the
   // local cockpit server; a relative base keeps them path-independent.
   base: "./",

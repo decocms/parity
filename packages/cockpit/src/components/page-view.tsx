@@ -21,7 +21,7 @@ interface Row extends ComponentBench {
 function seed(components: ComponentBench[]): Row[] {
   return dirtyFirst(components).map((c) => ({
     ...c,
-    status: c.deltas.length === 0 ? "settled" : "pending",
+    status: (c.settled ?? c.deltas.length === 0) ? "settled" : "pending",
     provenance: c.provenance ?? (c.scope === "global" ? "library" : "built"),
   }));
 }
@@ -58,13 +58,18 @@ function Convergence({ history }: { history: number[] }) {
 
 /** The page title doubles as the page switcher — click it to change which page
  *  you are watching. Minimal dropdown (no extra dep). */
+interface PagePick {
+  path: string;
+  kind: string;
+}
+
 function PageSwitcher({
   page,
   pages,
   onSelect,
 }: {
   page: PageData;
-  pages: PageData[];
+  pages: PagePick[];
   onSelect: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -120,7 +125,7 @@ export function PageView({
   onSelectPage,
 }: {
   page: PageData;
-  pages: PageData[];
+  pages: PagePick[];
   onSelectPage: (path: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>(() => seed(page.components));
