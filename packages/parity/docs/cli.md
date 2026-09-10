@@ -741,7 +741,21 @@ parity locate \
           node: body>section[14]>div[1]>h1[0]
     cand  h1        x50 y980 w519.84 h56  48px/400 start
           node: body>section[14]>div[1]>div[0]>h1[0]
+    diff  font-size +26  font-weight -100  text-align left → start  x +20  y -860  width +298.23  height +30
 ```
+
+The `diff` row is derived, ordered the way the box-tree diff orders its table —
+type, then a value change, then pixels — and it prints **below** both node
+lines. A delta column invites reading the number and skipping the two nodes
+that produced it, which is how someone comes to trust a difference between two
+things that are not the same thing. Here the pairing is the command's contract,
+so a number only ever appears under a pairing the reader has already been
+shown.
+
+`y` is in there because a vertical offset is the thing a hand-rolled `x/w/h`
+table cannot see. On one real heading it changed sign across viewports — a
+second defect in the same element, invisible to the script that found the
+first.
 
 Two things make it different from the script, and they are the whole point:
 
