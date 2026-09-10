@@ -633,8 +633,35 @@ export function diffBoxTrees(
 }
 
 /** True when the two subtrees are the same shape and within tolerance. */
+/**
+ * A diff of nothing against nothing. Both selectors matched an element with
+ * nothing inside it — a harness route that failed to mount the component, a
+ * section that rendered empty, a `--cand-selector` typo that happened to hit a
+ * bare wrapper — so there are no deltas, and no deltas reads as agreement.
+ *
+ * It has to be its own verdict, because the dangerous failure is not the one
+ * that produces a wrong answer, it is the one that produces the answer you were
+ * hoping for. "geometry: clean" on a component that never rendered is a green
+ * gate a convergence loop will happily exit through.
+ *
+ * Narrow on purpose: one node on each side and nothing to say about it. A thin
+ * but real comparison — one element against one element with a delta between
+ * them — is a measurement, and a side with content the other lacks is reported
+ * as unmatched rather than as nothing.
+ */
+export function isBoxTreeInconclusive(diff: BoxTreeDiff): boolean {
+  const prodNodes = diff.matched + diff.onlyInProd.length;
+  const candNodes = diff.matched + diff.onlyInCand.length;
+  return prodNodes <= 1 && candNodes <= 1 && diff.deltas.length === 0;
+}
+
 export function isGeometryClean(diff: BoxTreeDiff): boolean {
-  return diff.deltas.length === 0 && diff.onlyInProd.length === 0 && diff.onlyInCand.length === 0;
+  return (
+    !isBoxTreeInconclusive(diff) &&
+    diff.deltas.length === 0 &&
+    diff.onlyInProd.length === 0 &&
+    diff.onlyInCand.length === 0
+  );
 }
 
 /**
@@ -644,6 +671,9 @@ export function isGeometryClean(diff: BoxTreeDiff): boolean {
  */
 export function formatBoxTreeDiff(diff: BoxTreeDiff, opts: { limit?: number } = {}): string {
   const limit = opts.limit ?? 40;
+  if (isBoxTreeInconclusive(diff)) {
+    return `geometry: INCONCLUSIVE — ${diff.matched} node(s) paired, so nothing was compared. Check that both selectors match something with content.`;
+  }
   if (isGeometryClean(diff)) {
     return `geometry: clean (${diff.matched} nodes matched)${diff.truncated ? " — TRUNCATED, absence is not proof" : ""}`;
   }

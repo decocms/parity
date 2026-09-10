@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   alignBoxTrees,
+  isBoxTreeInconclusive,
   diffBoxTrees,
   formatBoxTreeDiff,
   isGeometryClean,
@@ -176,7 +177,7 @@ describe("diffBoxTrees", () => {
   });
 
   it("is clean when both trees agree", () => {
-    const a = [node({ key: "h", styles: { "margin-top": "8px" } })];
+    const a = [node({ key: "h" }), node({ key: "h>i[0]", styles: { "margin-top": "8px" } })];
     expect(isGeometryClean(diffBoxTrees(a, structuredClone(a)))).toBe(true);
   });
 
@@ -188,7 +189,7 @@ describe("diffBoxTrees", () => {
 
 describe("formatBoxTreeDiff", () => {
   it("says clean, and says when a cap made that unprovable", () => {
-    const a = [node({ key: "h" })];
+    const a = [node({ key: "h" }), node({ key: "h>i[0]" })];
     expect(formatBoxTreeDiff(diffBoxTrees(a, structuredClone(a)))).toContain("clean");
     const t = diffBoxTrees(a, structuredClone(a), { truncated: true });
     expect(formatBoxTreeDiff(t)).toContain("absence is not proof");
@@ -599,5 +600,45 @@ describe("diffBoxTrees — ranking", () => {
     ).deltas;
     expect(big[0]?.weight).toBe(999);
     expect(big[0]?.deltaPx).toBe(-59_900);
+  });
+});
+
+
+describe("the empty read", () => {
+  /**
+   * The dangerous failure is not the one that produces a wrong answer, it is
+   * the one that produces the answer you were hoping for. A harness route that
+   * failed to mount its component leaves the wrapper on both sides, so the diff
+   * has nothing to report — and "clean" is exactly what a convergence loop is
+   * waiting to hear.
+   */
+  it("calls a diff of nothing against nothing inconclusive, not clean", () => {
+    const wrapper = [node({ key: "div" })];
+    const diff = diffBoxTrees(wrapper, structuredClone(wrapper));
+    expect(isBoxTreeInconclusive(diff)).toBe(true);
+    expect(isGeometryClean(diff)).toBe(false);
+    expect(formatBoxTreeDiff(diff)).toContain("INCONCLUSIVE");
+  });
+
+  it("is inconclusive when neither side matched anything at all", () => {
+    expect(isBoxTreeInconclusive(diffBoxTrees([], []))).toBe(true);
+  });
+
+  // Thin but real is a measurement: one element against one element with a
+  // difference between them says something.
+  it("is not inconclusive when the single pair differs", () => {
+    const diff = diffBoxTrees(
+      [node({ key: "div", styles: { "margin-top": "32px" } })],
+      [node({ key: "div", styles: { "margin-top": "8px" } })],
+    );
+    expect(isBoxTreeInconclusive(diff)).toBe(false);
+  });
+
+  // Neither is "one side has content the other lacks" — that is unmatched, and
+  // it is reported as such.
+  it("is not inconclusive when one side has content the other lacks", () => {
+    const diff = diffBoxTrees([node({ key: "div" }), node({ key: "div>p[0]" })], [node({ key: "div" })]);
+    expect(isBoxTreeInconclusive(diff)).toBe(false);
+    expect(isGeometryClean(diff)).toBe(false);
   });
 });

@@ -579,6 +579,12 @@ Notes:
   nothing anybody sees, so it stays in the px tier.
 - Rects are relative to the subtree root, so a shift *above* the component does
   not smear a delta across every node inside it.
+- A diff of nothing against nothing reports
+  `geometry: INCONCLUSIVE — 1 node(s) paired, so nothing was compared`, never
+  `clean`. Both selectors matching a bare wrapper — a harness route that failed
+  to mount, a section that rendered empty, a `--cand-selector` typo — produces
+  no deltas, and no deltas reads as agreement. `parity bench --fail-on-diff`
+  treats it as not clean, so a porter's loop cannot exit through it.
 - Caps at 400 nodes / depth 12. When a cap is hit the output says
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
@@ -815,6 +821,10 @@ parity bench --component Header \
 `--plan-dir <dir>` reads `migration-plan.json` so the two sides' spellings of
 the component resolve to each other — see
 [`--plan-dir`](#--plan-dir--the-spelling-table).
+
+A run that compared nothing — the harness returned a bare wrapper on both
+sides — is `inconclusive`, not clean, and `--fail-on-diff` exits 1 on it. The
+run JSON carries the flag.
 
 It runs the box-tree diff and the motion diff on the isolated component, writes
 `bench-<component>-<viewport>.json` plus a screenshot per side, and with
