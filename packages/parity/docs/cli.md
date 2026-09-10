@@ -824,16 +824,48 @@ legitimately. `--viewports` takes several because a type defect is often one
 breakpoint, and three widths is how you tell a responsive rule from a broken
 one.
 
-When one side's match adds no box of its own — no padding on any side, and
-something inside it exactly as tall — and the other side's does, the output
-carries a `note`. That is the one shape "innermost element carrying the text"
-gets wrong: a real search control nested a `w-full h-[18px] pointer-events-none`
-button inside its pill on one side and put the click target on the pill itself
-on the other, so the label collapsed to the inner button against the pill and
-the reported `+16w / +10h` was the pill's `px-2` and `h-7`. Both nodes carry the
-text, both are rendered, both have real boxes, so no refusal fires and none
-should — the reader is the one who knows whether the two elements are the same
-thing.
+#### The `note` lines
+
+"Innermost element carrying the text" is the right default and it gets one shape
+wrong: when one side wraps the label in an extra element and the other does not.
+Both nodes carry the text, both are rendered, both have real boxes, so no
+refusal fires and none should — the reader is the one who knows whether the two
+elements are the same thing. What the command can do is say what looks off.
+
+Three tells, each from a real mispairing, each firing independently:
+
+- **One side's match adds no box of its own** — no padding on any side, and
+  something inside it exactly as tall. A search control nested a
+  `w-full h-[18px] pointer-events-none` button inside its pill on one side and
+  put the click target on the pill itself on the other; the reported
+  `+16w / +10h` was the pill's `px-2` and `h-7`.
+- **A box too short for its own type.** This one needs a single side: a
+  13.008px label cannot live in a 4.61px box, whatever the other side looks
+  like. That height is an inline box reporting its line box, which is what a
+  label descending into an inner `<span>` measures.
+- **Tag, width and height all disagreeing at once.** Two elements that really
+  are the same one rarely differ on all three: a `<button>` that became an
+  `<a>` still measures the same box, and a spacing regression keeps the tag.
+
+The mirror-image case is why the first tell is not enough on its own. On one
+home page `Ver Tudo` paired prod's `<button>` (72.25 × 34, holding its text
+directly) against the port's inner `<span>` (50.25 × 4.61), reporting
+`x +9  y +102.21  width -22  height -29.39` — four artifacts, with the two
+buttons byte-identical at 72.25 × 34. The descended node there is a leaf, so it
+has no same-height child, and prod's button has padding: both sides report
+adding a box of their own. The other two tells fire.
+
+For contrast, a correct pairing from the same run:
+
+```
+  ASAP — desktop
+    prod  h2  x356 y2736.88 w728 h176.72  62px/500 center
+    cand  h2  x356 y2750.25 w728 h176.72  62px/500 center
+    diff  y +13.37
+```
+
+Same tag, same width, same height to two decimals, same type, one honest
+vertical offset, no notes. That is the shape to trust on sight.
 
 Exits 1 when any label could not be located on both sides, so a loop can gate
 on it.

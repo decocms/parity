@@ -128,15 +128,67 @@ function addsNoBoxOfItsOwn(n: BoxNode, nodes: BoxNode[]): boolean {
 }
 
 /**
- * One side's match is a bare wrapper and the other's is not — so the descent
- * may have gone one level too far on the bare side, and the difference below
- * may be the other side's padding rather than a defect.
+ * Everything about a resolved pair that suggests the label descended into the
+ * wrong element. Notes, never verdicts: each one preserves the answer and hands
+ * the reader the doubt, which is worth more than a refusal here because the
+ * reader is the one who knows whether the two elements are the same thing.
+ *
+ * Three tells, from three real mispairings on two live pages. All three fire
+ * independently; a pair can earn more than one.
  */
-export function descentWarning(prod: Hit, cand: Hit): string | null {
-  if (prod.contributesBox === cand.contributesBox) return null;
-  const bare = prod.contributesBox ? "cand" : "prod";
-  const other = bare === "prod" ? "cand" : "prod";
-  return `${bare}'s match adds no box of its own (no padding, and something inside it exactly as tall) while ${other}'s does — the label may have collapsed one level too far on that side, and the difference below may be ${other}'s padding. Re-run against the outer element's own id to check.`;
+export function pairingNotes(prod: Hit, cand: Hit): string[] {
+  const notes: string[] = [];
+
+  // 1. One side's match is a bare wrapper and the other's is not.
+  if (prod.contributesBox !== cand.contributesBox) {
+    const bare = prod.contributesBox ? "cand" : "prod";
+    const other = bare === "prod" ? "cand" : "prod";
+    notes.push(
+      `${bare}'s match adds no box of its own (no padding, and something inside it exactly as tall) while ${other}'s does — the label may have collapsed one level too far on that side, and the difference below may be ${other}'s padding. Re-run against the outer element's own id to check.`,
+    );
+  }
+
+  // 2. A box too short for its own type is a line box, not a control. This one
+  // needs only one side: a 13px label cannot live in a 4.61px box whatever the
+  // other side looks like.
+  for (const [name, hit] of [
+    ["prod", prod],
+    ["cand", cand],
+  ] as const) {
+    if (isImplausiblyShort(hit)) {
+      notes.push(
+        `${name}'s match is ${hit.rect.height}px tall with a ${hit.fontSize} font — that is an inline box reporting its line box, not the control the label belongs to. The label likely descended into an inner element on that side.`,
+      );
+    }
+  }
+
+  // 3. Tag, width and height all disagreeing at once is itself a signature. Two
+  // elements that really are the same element rarely differ on all three: a
+  // `<button>` that became an `<a>` still measures the same box, and a spacing
+  // regression keeps the tag. The artifact case differs on every axis.
+  if (
+    prod.tag !== cand.tag &&
+    Math.abs(prod.rect.width - cand.rect.width) > 1 &&
+    Math.abs(prod.rect.height - cand.rect.height) > 1
+  ) {
+    notes.push(
+      `tag, width and height all differ (${prod.tag} ${prod.rect.width}×${prod.rect.height} vs ${cand.tag} ${cand.rect.width}×${cand.rect.height}) — two elements that are genuinely the same one rarely disagree on all three at once.`,
+    );
+  }
+
+  return notes;
+}
+
+/**
+ * A rendered box shorter than its own font-size is not the box the text lives
+ * in — it is an inline box whose height came from the line box. Threshold at
+ * 0.9× so a tight line-height never trips it; a real control is at least its
+ * type tall.
+ */
+function isImplausiblyShort(hit: Hit): boolean {
+  const size = Number.parseFloat(hit.fontSize);
+  if (!Number.isFinite(size) || size <= 0) return false;
+  return hit.rect.height > 0 && hit.rect.height < size * 0.9;
 }
 
 /**
@@ -260,8 +312,9 @@ function printResult(r: LabelResult): void {
   if (r.prod.found && r.cand.found) {
     const delta = formatDelta(r.prod.hit, r.cand.hit);
     console.log(`    ${"diff".padEnd(5)} ${delta ?? "identical box and type"}`);
-    const warning = descentWarning(r.prod.hit, r.cand.hit);
-    if (warning) console.log(chalk.yellow(`    note  ${warning}`));
+    for (const note of pairingNotes(r.prod.hit, r.cand.hit)) {
+      console.log(chalk.yellow(`    note  ${note}`));
+    }
   }
 }
 
@@ -334,7 +387,7 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
         results: results.map((r) => ({
           ...r,
           delta: r.prod.found && r.cand.found ? formatDelta(r.prod.hit, r.cand.hit) : null,
-          note: r.prod.found && r.cand.found ? descentWarning(r.prod.hit, r.cand.hit) : null,
+          notes: r.prod.found && r.cand.found ? pairingNotes(r.prod.hit, r.cand.hit) : [],
         })),
         caveats,
         unresolved: unresolved.length,
