@@ -124,6 +124,15 @@ change rather than a new instrument. The instrument is what a porter and a
 **Three limits found by running this against a live migration**, all now
 documented in `docs/cli.md` rather than left as folklore:
 
+0. **A pairing failure must not be reported as a defect.** `LOST`, `UNPAIRED`
+   and `DIFFERS` are now three verdicts. `LOST` requires that the cand element
+   was found, hovered and stayed inert; `UNPAIRED` is the absence of evidence
+   and never fails the command. The probe records no-op hovers precisely so the
+   two can be told apart — without them the distinction is unavailable by
+   construction. Raised by the migration session, and the right generalization
+   of the three fixes below: false positives cost more than gaps, because a gap
+   gets found by hand while a confident wrong finding sends an agent to rewrite
+   working code.
 1. **Effects must pair across a changed element type.** A migration routinely
    turns a `<button>` that opens a menu into an `<a>` that also navigates, so
    path-only pairing reported five working hovers as lost and eight as added,

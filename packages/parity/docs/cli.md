@@ -613,6 +613,22 @@ Notes:
   menu was broken before anyone suspected the probe. When the first read finds
   nothing, a second is taken at 4× the settle before concluding — so a site
   without hover-intent never pays for one.
+- **LOST, UNPAIRED and DIFFERS are three verdicts, not one.** `LOST` means the
+  cand element was found, hovered, and stayed inert — evidence. `UNPAIRED` means
+  no counterpart was found, which is the *absence* of evidence and not a defect.
+  Even with the label pass a third case remains (no path match, no unique
+  label), and reporting it as `LOST` would reintroduce
+  pairing-failure-looks-like-a-defect at low frequency — worse than at high
+  frequency, because nobody would be looking for it. `UNPAIRED` never fails the
+  command; when nothing paired at all, the output says so in one line instead of
+  printing a list of phantom defects.
+- **The tool flags its own scope artifacts.** On a `DIFFERS`, any missing
+  property that would *also* vanish if the component's open state rendered
+  outside the selector (`grid-template-*`, `rect.*`, explicit sizing) is named
+  as `possible scope artifact`, with the instruction to widen the selector or
+  bench the component first. Paint and type properties are excluded: those
+  restyle the hovered element itself, which is inside the tree whatever the
+  panel does.
 - **Effects pair by path, then by a unique label** (`data-testid`,
   `aria-label`, or the element's own text). The label pass is load-bearing
   across stacks: a migration routinely changes the ELEMENT, so a nav item that
