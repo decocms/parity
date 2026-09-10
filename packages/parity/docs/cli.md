@@ -707,6 +707,37 @@ Notes:
   Without it, five working hovers reported as lost and eight as added, with
   zero changed.
 
+### Three confounders, and what the command does about each
+
+Every false positive this command has produced came from comparing two things
+that were never the same thing. Three of them, each with its own guard:
+
+| Confounder | Guard |
+| --- | --- |
+| **Not the same element.** A `<button>` that opens a menu becomes an `<a>` that also navigates. | Pairing falls back to a unique label, so "New In" matches "New In". |
+| **Not the same moment.** A 120ms hover-intent timer means an early read sees nothing. | `--hover-settle` (default 250ms), plus a second read at 4× when the first found nothing. |
+| **Not the same node.** A hover that opens a panel inside the subtree renumbers sibling indices, so one path names two different elements. | Per-node fingerprint (tag + label + text). Non-matching paths are quarantined, not reported. |
+| **Not the same cause.** A carousel three sections away advances between the two reads. | A control read: wait the same settle, hover nothing, subtract whatever moved anyway. |
+
+That last one is why a wide selector used to be the worst place to run this. At
+`--selector body` on a real storefront, an auto-advancing carousel produced
+~100 `rect.offsetX` changes that were attributed to a hover on an unrelated
+link — stable nodes, real changes, wrong cause. The control read costs one
+extra read per side (not per element) and the output says how much it
+subtracted:
+
+```
+119 prod / 113 cand node+property pair(s) were moving with no interaction
+(carousel, autoplaying video, anything on a timer) and were subtracted. A large
+count means --selector contains something animating on its own; narrow it.
+```
+
+**Calibrate with prod against prod.** Point both sides at the same URL: every
+finding is then noise by construction, so anything reported is the command's
+floor rather than the migration's. On the storefront above that is clean at both
+`header` and `body`. Do this before trusting a run on a page you do not know,
+the same way `parity variance` calibrates the score.
+
 ### The selector is the horizon
 
 Both signals only see **inside** the selector. If a component's open state

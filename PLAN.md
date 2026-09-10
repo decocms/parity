@@ -165,7 +165,22 @@ documented in `docs/cli.md` rather than left as folklore:
    The node a value was read on is the discriminator; the kind of property never
    was. On that header the command went from 5 false positives to 0, while
    keeping the 3 real `extra-transition` findings.
-5. **A declaration on several siblings is one finding, not some findings.**
+5. **A carousel is not a hover.** The renumbering guard was keyed on a subtree
+   node count, which is scope-sensitive: at `--selector body` the 400-node cap
+   clamps both reads to the same total, so the guard never tripped and every
+   artifact came back as a confident finding — on the selector a person reaches
+   for first, before they know the component's. Now decided per node by
+   fingerprint, which is scope-independent.
+
+   Investigating that surfaced a fourth confounder underneath it: an
+   auto-advancing carousel three sections away produced ~100 `rect.offsetX`
+   changes attributed to a hover on an unrelated link. Stable nodes, real
+   changes, wrong cause. Fixed with a control read — wait the same settle,
+   hover nothing, subtract whatever moved anyway — which costs one extra read
+   per side and makes a wide selector usable. Prod-against-prod is now clean at
+   both `header` and `body`, and that is the calibration procedure the docs
+   recommend before trusting an unfamiliar page.
+6. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the

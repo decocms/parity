@@ -269,8 +269,16 @@ export function buildMigrationPlan(input: {
 export function mergePlanDecisions(
   fresh: MigrationPlan,
   previous: MigrationPlan | null,
-): { plan: MigrationPlan; carried: string[]; droppedWithDecisions: string[] } {
-  if (!previous) return { plan: fresh, carried: [], droppedWithDecisions: [] };
+): {
+  plan: MigrationPlan;
+  carried: string[];
+  /** Rows kept although the fresh capture no longer sees them. */
+  keptUncaptured: string[];
+  /** @deprecated Nothing is dropped any more. Kept so callers do not break. */
+  droppedWithDecisions: string[];
+} {
+  if (!previous)
+    return { plan: fresh, carried: [], keptUncaptured: [], droppedWithDecisions: [] };
 
   const prevByKey = new Map(previous.components.map((c) => [key(c.name), c]));
   const carried: string[] = [];
@@ -281,14 +289,35 @@ export function mergePlanDecisions(
     if (prev.status !== "pending") row.status = prev.status;
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
+    if (prev.provenance) row.provenance = prev.provenance;
     if (prev.status !== "pending" || prev.reference || prev.verified) carried.push(row.name);
   }
 
+  // The capture owns the CAPTURED row set — it cannot own rows it is
+  // structurally unable to see. Two kinds have to survive it:
+  //
+  //   `origin: "manual"` — added by hand precisely BECAUSE detection missed the
+  //   component. A zero-height overlay header is the real example: created with
+  //   `plan set-status --create global`, given an `as-is` decision and a written
+  //   reason, and then deleted by the next capture, because a manual row is by
+  //   definition never in one. That made `--create` a way to record a decision
+  //   with a hidden expiry date.
+  //
+  //   Anything else carrying a decision — a status past `pending`, a reference,
+  //   a verification. Detection is heuristic and its output moves between runs;
+  //   dropping the row loses the one thing in this file no rerun can reproduce.
+  //   Warning about it was not enough: a warning scrolls past, and what it
+  //   warned about was already gone from the file on disk.
   const freshKeys = new Set(fresh.components.map((c) => key(c.name)));
-  const droppedWithDecisions = previous.components
-    .filter((c) => !freshKeys.has(key(c.name)))
-    .filter((c) => c.status !== "pending" || Boolean(c.reference) || Boolean(c.verified))
-    .map((c) => c.name);
+  const keptUncaptured: string[] = [];
+  for (const prev of previous.components) {
+    if (freshKeys.has(key(prev.name))) continue;
+    const hasDecision =
+      prev.status !== "pending" || Boolean(prev.reference) || Boolean(prev.verified);
+    if (prev.origin !== "manual" && !hasDecision) continue;
+    fresh.components.push(prev);
+    keptUncaptured.push(prev.name);
+  }
 
   const prevPages = new Map(previous.pages.map((p) => [p.path, p]));
   for (const page of fresh.pages) {
@@ -299,7 +328,19 @@ export function mergePlanDecisions(
     if (prev?.boardItemId) page.boardItemId = prev.boardItemId;
   }
 
-  return { plan: fresh, carried, droppedWithDecisions };
+  // Same rule for pages: a decided page the capture stopped sampling keeps its
+  // decision rather than reverting to unknown.
+  const freshPaths = new Set(fresh.pages.map((p) => p.path));
+  for (const prev of previous.pages) {
+    if (freshPaths.has(prev.path)) continue;
+    if (prev.status === "pending") continue;
+    fresh.pages.push(prev);
+    keptUncaptured.push(prev.path);
+  }
+
+  if (previous.telemetry) fresh.telemetry = previous.telemetry;
+
+  return { plan: fresh, carried, keptUncaptured, droppedWithDecisions: [] };
 }
 
 const PLAN_FILE = "migration-plan.json";

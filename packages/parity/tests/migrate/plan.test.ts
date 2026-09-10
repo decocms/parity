@@ -497,7 +497,7 @@ describe("mergePlanDecisions", () => {
     const out = mergePlanDecisions(f, null);
     expect(out.plan).toBe(f);
     expect(out.carried).toEqual([]);
-    expect(out.droppedWithDecisions).toEqual([]);
+    expect(out.keptUncaptured).toEqual([]);
   });
 
   it("carries status, reference and verification onto the fresh rows", () => {
@@ -534,14 +534,75 @@ describe("mergePlanDecisions", () => {
     expect(out.carried).toEqual([]);
   });
 
-  it("reports decisions whose component vanished from the capture instead of dropping them silently", () => {
+  // Was "reports ... instead of dropping them silently". Reporting was not
+  // enough: the warning scrolled past and the row was already gone from the
+  // file on disk. A decision is the one thing in this plan no rerun can
+  // reproduce, so the capture is not allowed to delete it.
+  it("keeps a decided component the capture no longer sees, and says it did", () => {
     const previous = fresh(["a", "gone", "also-gone"]);
     setComponentStatus(previous, "gone", "as-is");
-    // `also-gone` was never decided, so its disappearance is not worth reporting.
 
     const out = mergePlanDecisions(fresh(["a"]), previous);
-    expect(out.droppedWithDecisions).toEqual(["gone"]);
-    expect(out.plan.components.map((c) => c.name)).toEqual(["a"]);
+    expect(out.keptUncaptured).toEqual(["gone"]);
+    expect(out.plan.components.map((c) => c.name)).toEqual(["a", "gone"]);
+    // `also-gone` was never decided, so there is nothing to preserve and the
+    // capture's row set wins.
+    expect(out.plan.components.map((c) => c.name)).not.toContain("also-gone");
+    expect(out.plan.components.find((c) => c.name === "gone")?.status).toBe("as-is");
+  });
+
+  // The bug this whole change exists for. `plan set-status --create` was a way
+  // to record a decision with a hidden expiry date: a manual row is by
+  // definition never in a capture, so the next `migrate` deleted it. Reported
+  // from a live migration where a hand-created `header as-is` disappeared into
+  // a `git add -A`.
+  it("keeps a manual row even with no decision on it", () => {
+    const previous = fresh(["a"]);
+    setComponentStatus(previous, "header", "pending", { create: { scope: "global" } });
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    expect(out.plan.components.map((c) => c.name)).toContain("header");
+    expect(out.keptUncaptured).toContain("header");
+  });
+
+  it("keeps a manual row's decision and reference across a re-capture", () => {
+    const previous = fresh(["a"]);
+    setComponentStatus(previous, "header", "as-is", { create: { scope: "global" } });
+    setComponentReference(previous, "header", { url: "https://prod", selector: null, note: "sticky shell" });
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    const header = out.plan.components.find((c) => c.name === "header");
+    expect(header?.status).toBe("as-is");
+    expect(header?.reference?.note).toBe("sticky shell");
+    expect(header?.origin).toBe("manual");
+  });
+
+  it("keeps a decided page the capture stopped sampling", () => {
+    const previous = fresh(["a"]);
+    previous.pages = [
+      { path: "/", kind: "home", status: "done", components: [] },
+      { path: "/gone", kind: "plp", status: "as-is" as never, components: [] },
+      { path: "/never-decided", kind: "plp", status: "pending", components: [] },
+    ];
+    const f = fresh(["a"]);
+    f.pages = [{ path: "/", kind: "home", status: "pending", components: [] }];
+
+    const out = mergePlanDecisions(f, previous);
+    expect(out.plan.pages.map((p) => p.path)).toEqual(["/", "/gone"]);
+    expect(out.plan.pages[0]?.status).toBe("done");
+  });
+
+  // Human-touch counters and reuse provenance describe the RUN, not the
+  // capture, so a re-capture must not reset them.
+  it("carries telemetry and provenance across a re-capture", () => {
+    const previous = fresh(["a"]);
+    recordTouch(previous, "/");
+    recordTouch(previous, "/");
+    setComponentProvenance(previous, "a", "library");
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    expect(totalTouches(out.plan)).toBe(2);
+    expect(out.plan.components.find((c) => c.name === "a")?.provenance).toBe("library");
   });
 
   it("carries page readiness across a re-capture", () => {
