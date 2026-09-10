@@ -14,7 +14,8 @@
  * from markup, not the URL — the common case for a real store.
  *
  * Markers calibrated against real stores (2026-08):
- *  - deco:       `deco.cx` generator, `__fresh`/`_frsh` runtime, `/live/invoke`
+ *  - deco:       `deco.cx` generator, `__fresh`/`_frsh` runtime, `/live/invoke`,
+ *                `island-<name>.js` bundles (survives a CDN path rewrite)
  *  - htmx:       `hx-get|post|swap|target|trigger` attrs, `htmx.org`
  *  - vtex-io:    `__RUNTIME__` + `render-runtime` (Store Framework)
  *  - faststore:  `data-fs-`
@@ -44,11 +45,20 @@ export interface StackSignals {
 
 const has = (re: RegExp, text: string) => re.test(text);
 
+/**
+ * Fresh island bundles: `island-<name>.js`. Normally served under `/_frsh/js/…`,
+ * but a CDN rewrite or an asset proxy can strip that prefix, leaving the island
+ * filename as the only tell — which is exactly the case that got read as
+ * "no framework, migrate from screenshots".
+ */
+const ISLAND_BUNDLE = /\bisland-[a-z0-9_.-]+\.js\b/i;
+
 /** True when a deco storefront (Fresh runtime + deco markers) is present. */
 function isDeco(html: string): boolean {
   return (
     /deco\.cx|__DECO\b|data-deco\b/i.test(html) ||
     /__FRSH|_frsh/.test(html) ||
+    ISLAND_BUNDLE.test(html) ||
     html.includes("/live/invoke")
   );
 }
@@ -92,6 +102,7 @@ export function classifyLiveStack(html: string, cookies = ""): StackSignals {
   if (isDeco(html)) {
     if (/deco\.cx/i.test(html)) evidence.push("deco.cx");
     if (/__FRSH|_frsh/.test(html)) evidence.push("fresh-runtime");
+    if (ISLAND_BUNDLE.test(html)) evidence.push("island-*.js");
     if (html.includes("/live/invoke")) evidence.push("/live/invoke");
     const htmx = detectHtmx(html);
     if (htmx) evidence.push("htmx");

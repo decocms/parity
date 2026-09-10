@@ -247,6 +247,17 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
               .catch(() => "");
             stack = classifyLiveStack(pageHtml, cookieNames);
             console.log(chalk.dim(`  stack: ${describeStack(stack)}`));
+            // A framework fingerprint is proof a source repo exists. Capturing
+            // without --source then reconstructs from screenshots what the repo
+            // states outright — say so loudly instead of silently degrading.
+            if (!opts.source && stack.frontend !== "unknown") {
+              console.warn(
+                chalk.red(
+                  `  ! live-only capture, but the live HTML is ${stack.frontend} (${stack.evidence.join(", ")}) — a source repo exists.
+    Re-run with --source <repo> for structural porting (real class strings, not measured pixels).`,
+                ),
+              );
+            }
             const rawAssets = await collectSiteAssets(page);
             const fetchBytes = async (url: string) =>
               (await browserFetchBytes(page, url)) ?? (await nodeFetchBytes(url));

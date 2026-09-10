@@ -127,8 +127,11 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 ```
 
 **Decision at porting fork:**
-- Source is `deco-fresh` → `migrate-script` (runs `deco-migrate`)
-- Source is `vtex-io` or `live-only` → `porting` (one `porter` per component)
+- Source is `deco-fresh` → `migrate-script` (runs `deco-migrate`). This hard-requires
+  `source.repo`; the `discovery` source gate is what guarantees it exists by now.
+- Source is `vtex-io` or `live-only` → `porting` (one `porter` per component).
+  `live-only` is reachable here ONLY with `source.confirmed === "live-only"` — see
+  the source gate in `discovery`.
 
 ## Stage — what the run is allowed to care about
 
@@ -246,8 +249,12 @@ view.
   "phase": "discovery",           // current phase
   "round": 0,                     // triage→fix→parity iteration count
   "source": {
-    "kind": "vtex-io",            // deco-fresh | vtex-io | live-only
-    "repo": null,                 // local path to source repo, if any
+    "kind": "vtex-io",            // deco-fresh | vtex-io | live-only — what the REPO is
+    "repo": null,                 // local path to source repo, found or cloned
+    "repoUrl": null,              // git URL, when cloned or supplied by the user
+    "liveKind": null,             // frontend fingerprinted from prod HTML — proof a repo exists
+    "evidence": [],               // markers/files that proved kind + liveKind
+    "confirmed": null,            // "repo" | "live-only" — live-only ONLY from the user's own words
     "prodUrl": "https://..."
   },
   "target": {
@@ -292,6 +299,25 @@ that is normal and NOT a question for the user here** — leave `target.dir`/
 invent a bare local dir to move on: a tree with no remote scaffolds fine and then
 dies at the first `gh pr create`, six phases later.
 
+**Source repo — HARD GATE. Do not leave `discovery` with `source.confirmed: null`.**
+Run the source ladder in `skills/migration-discovery/SKILL.md` all the way to the
+end, rung 5 included: fingerprint the live site, check `target_repo_dir`, check
+`--source`, scan the siblings of `target.dir` via `runner`, search the remote, and
+then ASK. `live-only` is a DEGRADED MODE the user opts into in writing, never a
+fallthrough — in it every component is reconstructed from screenshots and computed
+styles, so spacing, grid, breakpoints and class names are all guesses, and the
+`triage → fix` loop converges on "close" instead of correct.
+
+If the fingerprint says `deco-fresh` / `vtex-io` / `faststore`, **say so LOUDLY
+before offering live-only**: the code exists, and proceeding without it is a choice
+someone is making, not a fact about the world. Quote the evidence (`island-*.js`,
+`_frsh`, `__RUNTIME__`) so the user can see why you are sure.
+
+If the user gives no answer, STOP the migration and say why. Advancing on silence
+is the exact failure this gate exists to prevent: a full session spent
+reverse-engineering geometry from screenshots while the source repo sat one
+directory up from the target.
+
 **Board destination.** Ask where the per-page kanban should go — `terminal` (default)
 or `studio`, which mirrors one card per page into the client's deco Studio task
 board so they can watch progress without reading a terminal. Set
@@ -321,9 +347,15 @@ this existing repo and **skip `repo-setup` + `template-bootstrap` entirely**
 often has NO pending real work — the value is the `parity → triage → fix` loop,
 not porting. Say so to the user.
 
-1. If `source.repo` exists: run `parity migrate --source <dir> --url <prodUrl>`
-   via `runner` to get `migration-plan.json`.
-2. If no source: run `parity migrate --url <prodUrl>`.
+1. If `source.repo` exists: run
+   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl>`
+   via `runner` to get `migration-plan.json`. Passing `--source-kind` stops a found
+   repo from being silently re-sniffed back to `live-only` on a detection miss.
+2. **Only when `source.confirmed === "live-only"`**: run `parity migrate --url <prodUrl>`.
+   If `confirmed` is anything else — `null` included — the source gate never ran: go
+   back to `discovery` and climb the ladder. Never reach for `--url` alone just
+   because `source.repo` happens to be null. A capture-only plan costs the run every
+   real class string the source repo was holding.
 3. `parity migrate` writes `migration-plan.json` (all rows `status: "pending"`)
    under its `--out` dir (`./parity-migrate/<host>/`). Once `target.dir` exists,
    bring it to the canonical `<target.dir>/.parity/migration-plan.json` with
@@ -618,9 +650,18 @@ them:
    race on).
 
 Each porter gets the component name + its `migration-plan.json` entry + target
-conventions. When a porter signals done, mark it via `runner`:
-`parity plan set-status <name> done --dir <target.dir>/.parity`. `source-only`
-(synthetic) components are ported from their source `file`, not a live capture.
+conventions + **`source: {kind, repo}` from state** — without that the porter cannot
+open the original component and falls back to reconstructing it from the capture.
+When a porter signals done, mark it via `runner`:
+`parity plan set-status <name> done --dir <target.dir>/.parity`.
+
+**Check the porter's `source_file` in its reply.** A component whose plan row has a
+`file` but that came back `source_file: null` was reverse-engineered from
+screenshots next to a source file that was sitting right there — re-dispatch it
+rather than accepting a pixel-matched approximation. `origin: "source-only"`
+(synthetic) components are always ported from their source `file`, never a capture;
+`origin: "live-only"` rows (app-provided blocks with no source file) are the only
+ones legitimately built from the capture.
 After all `pending` are `done`: advance to `build-green`.
 
 ### build-green
@@ -645,8 +686,9 @@ Also watch for **soft-404s**: a catch-all `$.tsx` that returns HTTP 200 with a
 `reconcile` gate). Without it the triager cannot know what is missing and will
 only report lint-level findings.
 
-Spawn `triager` with `stage` (see "Stage" above) and the plan path, so it reports
-only what this stage is about. It surveys the migrated repo and returns issue
+Spawn `triager` with `stage` (see "Stage" above), the plan path, and
+`source_root: <state.source.repo>` so every issue it files can point at the original
+component instead of describing a visual diff. It surveys the migrated repo and returns issue
 drafts. Create GitHub issues via `gh issue create --label parity-migrate` (skip
 if title already exists — check with `gh issue list --label parity-migrate`).
 
