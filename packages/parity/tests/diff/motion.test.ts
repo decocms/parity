@@ -306,3 +306,76 @@ describe("formatMotionDiff — grouping", () => {
     expect(out).toContain("no motion differences on paired elements");
   });
 });
+
+describe("diffMotion — the transition moved one level down", () => {
+  const withTransition = (
+    key: string,
+    properties: string[],
+    durationMs: number,
+    easing = "ease",
+  ): MotionNode => node({ key, transition: transition(properties, durationMs, easing) });
+
+  // Reported from a live migration. Prod animates an outer floating card; the
+  // port animates the inner panel inside it. "cand has no transition" was true
+  // of the NODE the harness mounted and false of the COMPONENT — the same
+  // mistake as comparing the wrong element, one level down instead of one level
+  // over. The effect exists; the node carrying it differs.
+  it("reports a descendant carrying the transition instead of calling it missing", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300, "cubic-bezier(0.16, 1, 0.3, 1)")]);
+    const c = snap([
+      node({ key: "panel" }),
+      withTransition("panel>div[0]", ["opacity"], 200, "ease-in"),
+    ]);
+    const d = diffMotion(p, c);
+    expect(d.findings.map((f) => f.kind)).toEqual(["moved-to-descendant"]);
+    expect(d.findings[0]?.detail).toContain("panel>div[0]");
+    expect(d.findings[0]?.detail).toContain("200ms");
+  });
+
+  it("still calls it missing when no descendant declares it either", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300)]);
+    const c = snap([node({ key: "panel" }), node({ key: "panel>div[0]" })]);
+    const d = diffMotion(p, c);
+    expect(d.findings[0]?.kind).toBe("missing-transition");
+    expect(d.findings[0]?.detail).toContain("no descendant of it declares one either");
+  });
+
+  // A descendant is only relevant if it transitions a property prod was
+  // transitioning. Anything else is a different effect on a different node.
+  it("ignores a descendant transitioning unrelated properties", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300)]);
+    const c = snap([node({ key: "panel" }), withTransition("panel>div[0]", ["transform"], 200)]);
+    expect(diffMotion(p, c).findings[0]?.kind).toBe("missing-transition");
+  });
+
+  it("accepts `transition: all` on a descendant as covering the property", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300)]);
+    const c = snap([node({ key: "panel" }), withTransition("panel>div[0]", ["all"], 200)]);
+    expect(diffMotion(p, c).findings[0]?.kind).toBe("moved-to-descendant");
+  });
+
+  // A zero-duration declaration on a descendant is not a transition, so it
+  // must not rescue a genuinely missing one.
+  it("does not count a zero-duration descendant", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300)]);
+    const c = snap([node({ key: "panel" }), withTransition("panel>div[0]", ["opacity"], 0)]);
+    expect(diffMotion(p, c).findings[0]?.kind).toBe("missing-transition");
+  });
+
+  // Label pairing matches across divergent structure on purpose, so the two
+  // paths routinely differ — and a finding that names only prod's leaves the
+  // reader unable to check which element was actually read.
+  it("names the cand node when label pairing crossed a structural difference", () => {
+    const p = snap([node({ key: "hdr>panel[0]", label: "MegaMenu", transition: transition(["opacity"], 300) })]);
+    const c = snap([node({ key: "hdr>div[0]>div[2]>panel[0]", label: "MegaMenu" })]);
+    const d = diffMotion(p, c);
+    expect(d.findings[0]?.candKey).toBe("hdr>div[0]>div[2]>panel[0]");
+    expect(formatMotionDiff(d)).toContain("cand node: hdr>div[0]>div[2]>panel[0]");
+  });
+
+  it("omits the cand node when both sides sit at the same path", () => {
+    const p = snap([withTransition("panel", ["opacity"], 300)]);
+    const c = snap([withTransition("panel", ["opacity"], 150)]);
+    expect(diffMotion(p, c).findings[0]?.candKey).toBeUndefined();
+  });
+});
