@@ -88,7 +88,7 @@ function Convergence({ history }: { history: number[] }) {
   );
 }
 
-export function BuildView() {
+export function BuildView({ onOpen }: { onOpen?: (name: string) => void }) {
   const [comps, setComps] = useState<Comp[]>(INITIAL);
   const [playing, setPlaying] = useState(true);
   const [history, setHistory] = useState<number[]>([
@@ -168,7 +168,12 @@ export function BuildView() {
             {comps.map((c) => {
               const meta = STATUS_META[c.status];
               return (
-                <li key={c.name} className="flex items-center gap-3 border-b border-border/50 px-3 py-2.5 last:border-0">
+                <li key={c.name}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen?.(c.name)}
+                    className="flex w-full items-center gap-3 border-b border-border/50 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/60"
+                  >
                   <span className="grid size-5 shrink-0 place-items-center">
                     {c.status === "settled" ? (
                       <CheckCircle className="size-4 text-success" />
@@ -211,6 +216,7 @@ export function BuildView() {
                       <span className="text-muted-foreground">{c.deltas} Δ</span>
                     )}
                   </span>
+                  </button>
                 </li>
               );
             })}
