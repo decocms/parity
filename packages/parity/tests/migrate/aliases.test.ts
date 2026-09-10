@@ -5,7 +5,7 @@ import type { MigrationPlan, PlanComponent } from "../../src/migrate/plan.ts";
 const component = (over: Partial<PlanComponent> & { name: string }): PlanComponent => ({
   role: over.name,
   scope: "page",
-  origin: "source",
+  origin: "both",
   status: "pending",
   file: null,
   ...over,
