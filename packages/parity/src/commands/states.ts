@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { BrowserContext, Page } from "playwright";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
+import { resolveAliases } from "../migrate/aliases.ts";
 import { type BoxNode, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
@@ -49,6 +50,12 @@ export interface StatesOptions {
    */
   prodSelector?: string;
   candSelector?: string;
+  /**
+   * Run dir holding `migration-plan.json` — its component rows are the only
+   * place the prod-side and cand-side spellings of one component are written
+   * down, so they let the label pass pair nodes whose markup does not agree.
+   */
+  planDir?: string;
   viewport: string;
   wait: string;
   /** How many interactive elements to hover per side. */
@@ -548,6 +555,9 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
     return 2;
   }
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
@@ -579,6 +589,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       prodSide.motion.found && candSide.motion.found
         ? diffMotion(prodSide.motion, candSide.motion, {
             truncated: prodSide.truncated || candSide.truncated,
+            aliases,
           })
         : null;
     const effects = diffEffects(prodSide.effects, candSide.effects);

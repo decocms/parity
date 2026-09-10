@@ -188,7 +188,20 @@ documented in `docs/cli.md` rather than left as folklore:
    `moved-to-descendant`: a structural difference, not a lost effect. Findings
    also name the cand node whenever label pairing crossed a structural
    difference, because a finding that names only one side cannot be checked.
-7. **A declaration on several siblings is one finding, not some findings.**
+7. **The pairing itself is the product.** Two stacks laid a header out in the
+   opposite order — desktop over mobile on one side, mobile over desktop on the
+   other — so the structural paths collided and prod's visible desktop row
+   paired against the port's `display: none` mobile one. The four largest
+   deltas in the report were all artifacts of that one collision, and they
+   sorted to the top precisely because a mispairing produces bigger numbers
+   than any real defect. Pairing now runs strongest evidence first: unique
+   labels and unique text runs as anchors, propagated up and down the wrapper
+   chains, and the structural path only where it agrees with a paired ancestor.
+   A path pairing may not claim a rendered box and a collapsed one are the same
+   element. `--plan-dir` reads `migration-plan.json` for the two sides'
+   spellings of one component, which is the only place they are written down
+   together.
+8. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the
