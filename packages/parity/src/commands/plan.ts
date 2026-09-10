@@ -39,7 +39,12 @@ import {
 const STATUSES: ComponentStatus[] = ["pending", "partial", "done", "as-is", "upgrade", "skipped"];
 const PAGE_STATUSES: PageStatus[] = ["pending", "code", "done", "skipped"];
 
-export function planSetStatusCommand(dir: string, name: string, status: string): number {
+export function planSetStatusCommand(
+  dir: string,
+  name: string,
+  status: string,
+  opts: { create?: "global" | "page" } = {},
+): number {
   if (!STATUSES.includes(status as ComponentStatus)) {
     console.error(chalk.red(`Invalid status "${status}". Use one of: ${STATUSES.join(", ")}`));
     return 1;
@@ -49,10 +54,26 @@ export function planSetStatusCommand(dir: string, name: string, status: string):
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const component = setComponentStatus(plan, name, status as ComponentStatus);
+  const existed = plan.components.length;
+  const component = setComponentStatus(
+    plan,
+    name,
+    status as ComponentStatus,
+    opts.create ? { create: { scope: opts.create } } : {},
+  );
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
+    console.error(
+      chalk.yellow(
+        "A capture can miss a component that exists — a zero-height overlay header, a portal-rendered panel. Add it with --create global|page if this is one of those, so the plan can hold a decision about it.",
+      ),
+    );
     return 1;
+  }
+  if (plan.components.length > existed) {
+    console.log(
+      chalk.yellow(`  + created ${component.name} (${opts.create}, origin: manual) — not from the capture`),
+    );
   }
   savePlan(dir, plan);
   console.log(`${chalk.green("✓")} ${component.name} → ${status}`);

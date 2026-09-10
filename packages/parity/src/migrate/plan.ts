@@ -18,7 +18,12 @@ import type { SourceComponent, SourceInventory } from "./sources/types.ts";
  *  - `live-only`   — seen live but no source file (app-provided VTEX block, or
  *                    no source repo at all).
  */
-export type ComponentOrigin = "both" | "source-only" | "live-only";
+/**
+ * Where the row came from. `manual` is the escape hatch for a component the
+ * capture missed and a human added, which keeps "somebody typed this" visible
+ * rather than letting it pass as an observation.
+ */
+export type ComponentOrigin = "both" | "source-only" | "live-only" | "manual";
 
 /**
  * Porting status, owned by the orchestrator (not `parity migrate`). Written as
@@ -325,12 +330,34 @@ export function setComponentStatus(
   plan: MigrationPlan,
   name: string,
   status: ComponentStatus,
+  opts: { create?: { scope: "global" | "page"; role?: string } } = {},
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
-  if (!component) return null;
-  component.status = status;
-  return component;
+  if (component) {
+    component.status = status;
+    return component;
+  }
+  if (!opts.create) return null;
+
+  // A capture can miss a component that exists — a zero-height overlay header
+  // was dropped by the detector's area filter on a real migration, leaving the
+  // plan unable to hold a decision about the one global whose difference was
+  // deliberate and permanent. `origin: "manual"` keeps that visible: it did not
+  // come from code or from the DOM, somebody added it.
+  const created: PlanComponent = {
+    name,
+    role: opts.create.role ?? name,
+    scope: opts.create.scope,
+    origin: "manual",
+    status,
+    file: null,
+    selector: null,
+    reference: null,
+    verified: null,
+  };
+  plan.components.push(created);
+  return created;
 }
 
 /**
