@@ -84,3 +84,58 @@ describe("effect target paths", () => {
     expect([lost, added, changed]).toEqual([[], [], []]);
   });
 });
+
+describe("diffEffects — cross-stack pairing", () => {
+  // The real case, from a live deco-fresh → FastStore migration. Prod's nav
+  // items are `<button>`s that open a menu; the port made them `<a>`s that also
+  // navigate — a deliberate difference. Path-only pairing reported five working
+  // hovers as lost and eight as added, with zero changed: the most misleading
+  // output the command can produce, because "cand moves nothing" reads as a
+  // defect rather than as a pairing failure.
+  it("pairs across a changed element type by label", () => {
+    const p = [effect("header>div[1]>nav[0]>ul[0]>li[0]>button[0]", ["color", "opacity"], "New In")];
+    const c = [effect("header>div[0]>nav[0]>ul[0]>li[0]>a[0]", ["color"], "New In")];
+    const { lost, added, changed } = diffEffects(p, c);
+    expect(lost).toEqual([]);
+    expect(added).toEqual([]);
+    expect(changed).toHaveLength(1);
+    expect(changed[0]?.prod.properties).toEqual(["color", "opacity"]);
+    expect(changed[0]?.cand.properties).toEqual(["color"]);
+  });
+
+  it("prefers an exact path match over a label match", () => {
+    const p = [effect("header>a[0]", ["color"], "Shop")];
+    const c = [effect("header>a[0]", ["color"], "Shop"), effect("header>div[0]>a[0]", ["opacity"], "Shop")];
+    const { changed, added } = diffEffects(p, c);
+    expect(changed).toEqual([]);
+    expect(added.map((e) => e.target)).toEqual(["header>div[0]>a[0]"]);
+  });
+
+  it("ignores a label repeated on the cand side", () => {
+    const p = [effect("header>button[0]", ["color"], "Buy")];
+    const c = [effect("header>a[0]", ["color"], "Buy"), effect("header>a[1]", ["color"], "Buy")];
+    const { lost, added } = diffEffects(p, c);
+    expect(lost).toHaveLength(1);
+    expect(added).toHaveLength(2);
+  });
+
+  // Two prod effects sharing a label must not both claim the single cand
+  // effect: the first pairs, the second is genuinely unmatched. Props differ
+  // here so the pair lands in `changed` and both outcomes are visible at once.
+  it("never pairs one cand effect with two prod effects", () => {
+    const p = [
+      effect("header>button[0]", ["color", "opacity"], "Buy"),
+      effect("header>button[1]", ["color", "opacity"], "Buy"),
+    ];
+    const c = [effect("header>a[0]", ["color"], "Buy")];
+    const { lost, added, changed } = diffEffects(p, c);
+    expect(changed).toHaveLength(1);
+    expect(lost.map((e) => e.target)).toEqual(["header>button[1]"]);
+    expect(added).toEqual([]);
+  });
+
+  it("still reports a genuinely lost effect when nothing pairs", () => {
+    const p = [effect("header>button[0]", ["color"], "Only in prod")];
+    expect(diffEffects(p, []).lost).toHaveLength(1);
+  });
+});

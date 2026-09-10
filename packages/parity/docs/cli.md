@@ -605,6 +605,42 @@ Notes:
 - Hovering is sequential and capped (`--max-states`, default 12). Hover is
   stateful — the previous one has to be released before the next read means
   anything — and a mega-nav has hundreds of links sharing one hover rule.
+- **`--hover-settle` (default 250ms) matters more than it looks.** A pure CSS
+  transition needs no wait: its end state is already in the computed style on
+  the first frame. Anything gated on a JS timer needs the whole timer. A real
+  mega menu with a 120ms hover-intent delay measured as "moves nothing" at
+  60ms, and three separate agents on that migration independently concluded the
+  menu was broken before anyone suspected the probe. When the first read finds
+  nothing, a second is taken at 4× the settle before concluding — so a site
+  without hover-intent never pays for one.
+- **Effects pair by path, then by a unique label** (`data-testid`,
+  `aria-label`, or the element's own text). The label pass is load-bearing
+  across stacks: a migration routinely changes the ELEMENT, so a nav item that
+  was a `<button>` opening a menu becomes an `<a>` that also navigates, and no
+  amount of correct behaviour makes `li[0]>a[0]` match `li[0]>button[0]`.
+  Without it, five working hovers reported as lost and eight as added, with
+  zero changed.
+
+### The selector is the horizon
+
+Both signals only see **inside** the selector. If a component's open state
+renders somewhere else in the DOM — a portal, a sibling of the header, a
+body-level overlay — hovering the trigger changes nothing the tree can see, and
+the finding reads as a lost effect.
+
+This is not theoretical: on one migration, production's mega-menu panel lives
+inside `<header>` and the port's renders outside it. `--selector 'header'` then
+reports the reveal as missing on a candidate where it works.
+
+Two tells that you are looking at this rather than a defect:
+
+- the missing properties are all *layout* (`grid-template-rows`, `rect.height`)
+  rather than *paint* (`color`, `background-color`) — a panel that opens
+  elsewhere takes its geometry with it;
+- a longer `--hover-settle` does not change the result.
+
+Fix: use a selector that contains the panel on both sides, or bench the panel
+component directly.
 - A missing transition outranks any timing nuance. A lost effect is a lost
   effect; 50ms is a feel.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
