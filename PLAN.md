@@ -212,7 +212,19 @@ documented in `docs/cli.md` rather than left as folklore:
    height and element count to stop changing, and say so when they gave up
    rather than printing the number silently. Moving rendering from server to
    client is what a migration does, so this is the common case.
-9. **A declaration on several siblings is one finding, not some findings.**
+9. **Magnitude ranks a report backwards.** On one PLP the loudest row was
+   `body rect.height 53046px → 5892px` — the legacy page ships its whole
+   listing in one document, the port mounts a three-page window. True,
+   uninformative as parity, and structurally the biggest number on the page.
+   Two rows below it sat a heading at twice production's size, shipped four
+   hours earlier and "verified" against the port's own previous rendering; three
+   separate looks at that page missed it. So type on a text-bearing node
+   outranks any px delta, and px weight is capped — nobody arrives at the wrong
+   type by a strategy decision, while container geometry differs between two
+   stacks constantly and legitimately. `parity locate` exists for the same
+   reason: the measurement people write by hand names no node, so it cannot be
+   checked, and it is wrong in the same way every time.
+10. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the

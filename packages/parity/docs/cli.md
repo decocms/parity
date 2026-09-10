@@ -24,6 +24,7 @@
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
+| `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -556,9 +557,26 @@ Notes:
 - Differences of 1px or less are dropped. That is subpixel rounding and
   font-metric noise between two engines rendering the same thing; a real spacing
   regression is never 1px.
-- A value change with no magnitude (`flex-direction: row → column`,
-  `object-fit: cover → contain`) is ranked above a typical spacing miss, because
-  it breaks the component in a way no px delta describes.
+- Ranking is three tiers, because magnitude alone ranks a report backwards.
+  **Type** on a node that carries text (`font-size`, `font-weight`,
+  `line-height`, `letter-spacing`, `text-transform`, `text-align`) outranks any
+  px delta: nobody arrives at the wrong type by a strategy decision, whereas
+  container geometry differs between two stacks constantly and legitimately.
+  Then a **value change** with no magnitude (`flex-direction: row → column`,
+  `object-fit: cover → contain`), which breaks a component in a way no px delta
+  describes. Then **px deltas**, ordered by magnitude but capped: past a few
+  hundred pixels "huge" is all the ordering left.
+
+  What the tiers are for: on one PLP the loudest row was
+  `body rect.height 53046px → 5892px` — the legacy page ships its whole listing
+  in one document, the port mounts a three-page window and appends as sentinels
+  cross. A true statement about two pagination strategies, uninformative as
+  parity, and structurally guaranteed to be the biggest number on the page. Two
+  rows below it sat a heading at twice production's size and the wrong weight,
+  shipped four hours earlier and "verified" against the port's own previous
+  rendering. The signal was in the table; the ranking buried it.
+- A `font-size` difference on a node with no text is inherited and changes
+  nothing anybody sees, so it stays in the px tier.
 - Rects are relative to the subtree root, so a shift *above* the component does
   not smear a delta across every node inside it.
 - Caps at 400 nodes / depth 12. When a cap is hit the output says
@@ -689,6 +707,74 @@ reports per-check instability rather than a single "±3 points".
 
 It consumes saved runs rather than capturing, so the expensive part stays in
 `parity run` and this can be pointed at runs you already have.
+
+## `parity locate` — where is this element on each side?
+
+The primitive under every other comparison, on its own. It exists because
+people keep writing it by hand and the hand-written version is wrong in the
+same way every time. A real one, 36 lines:
+
+```js
+const el = [...document.querySelectorAll('*')].filter(e => {
+  if (e.children.length > 2) return false
+  const t = (e.textContent || '').trim()
+  return t.startsWith(label)
+})[0]
+```
+
+On the legacy side that landed on the inner card; on the port, on the outer
+`<section>`. Two different elements, one label, and a table of `x / y / w / h`
+with no column saying which node produced each row — so it read as
+authoritative and sent an agent after a 219px offset that did not exist.
+
+```bash
+parity locate \
+  --prod https://www.example.com \
+  --cand http://localhost:3000 \
+  --label 'S/S Rio' --label 'Bazar masculino' \
+  --viewports mobile,tablet,desktop
+```
+
+```
+  Bazar masculino — desktop
+    prod  h1        x30 y1840 w221.61 h26  22px/500 left
+          node: body>section[14]>div[1]>h1[0]
+    cand  h1        x50 y980 w519.84 h56  48px/400 start
+          node: body>section[14]>div[1]>div[0]>h1[0]
+```
+
+Two things make it different from the script, and they are the whole point:
+
+- **It prints the node it matched on each side.** A measurement whose subject
+  is unstated cannot be checked.
+- **It refuses when either side has more than one candidate**, instead of
+  taking the first:
+
+  ```
+    Adicionar — desktop
+      prod  24 elements carry this label — cannot tell which
+            candidate: body>section[2]>ul[0]>li[0]>button[0]
+            candidate: body>section[2]>ul[0]>li[1]>button[0]
+  ```
+
+  "I could not tell which" is a useful answer. A confident wrong one is not.
+
+A label is a `data-section` / `data-testid` value — resolved through
+[`--plan-dir`](#--plan-dir--the-spelling-table) when the two sides spell it
+differently — or the text the element starts with. Attribute matches win over
+text matches. For a text match the candidates collapse to the **innermost**
+element still carrying the text, because `textContent` includes descendants;
+that collapse is what replaces the `children.length > 2` heuristic.
+
+Type is printed next to geometry because type is usually what proves the
+defect: a heading at twice the reference's size is a defect nearly every time,
+where a container's width differs between two stacks constantly and
+legitimately. `--viewports` takes several because a type defect is often one
+breakpoint, and three widths is how you tell a responsive rule from a broken
+one.
+
+Exits 1 when any label could not be located on both sides, so a loop can gate
+on it.
 
 ## `parity bench` — one component, in isolation
 
