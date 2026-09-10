@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findByLabel } from "../../src/commands/locate.ts";
+import { findByLabel, formatDelta, type Hit } from "../../src/commands/locate.ts";
 import type { BoxNode } from "../../src/engine/box-tree.ts";
 
 const node = (over: Partial<BoxNode> & { key: string }): BoxNode => ({
@@ -57,5 +57,47 @@ describe("findByLabel", () => {
   it("finds nothing rather than something approximate", () => {
     const nodes = [node({ key: "body>h1[0]", text: "Bazar masculino" })];
     expect(findByLabel(nodes, "Bazar feminino")).toEqual([]);
+  });
+});
+
+describe("formatDelta", () => {
+  const hit = (over: Partial<Hit>): Hit => ({
+    key: "body>h1[0]",
+    label: null,
+    tag: "h1",
+    rect: { x: 0, y: 0, width: 200, height: 16 },
+    fontSize: "17px",
+    fontWeight: "500",
+    textAlign: "center",
+    ...over,
+  });
+
+  // Ordered the way the box-tree diff orders its table: type, then a value
+  // change, then pixels. Ranking is an assertion, so it has to be the same
+  // assertion everywhere.
+  it("puts type before geometry", () => {
+    const line = formatDelta(
+      hit({}),
+      hit({
+        fontSize: "32px",
+        fontWeight: "400",
+        textAlign: "start",
+        rect: { x: 20, y: -21, width: 372, height: 32 },
+      }),
+    );
+    expect(line).toBe(
+      "font-size +15  font-weight -100  text-align center → start  x +20  y -21  width +172  height +16",
+    );
+  });
+
+  // The vertical offset a hand-rolled x/w/h table cannot see. On one real
+  // heading it changed sign across viewports, which is a second defect in the
+  // same element.
+  it("reports a y offset", () => {
+    expect(formatDelta(hit({}), hit({ rect: { x: 0, y: 42, width: 200, height: 16 } }))).toBe("y +42");
+  });
+
+  it("says nothing when the box and the type match", () => {
+    expect(formatDelta(hit({}), hit({}))).toBeNull();
   });
 });

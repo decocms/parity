@@ -62,7 +62,7 @@ export interface LocateOptions {
 }
 
 /** One side's answer for one label at one viewport. */
-interface Hit {
+export interface Hit {
   key: string;
   label: string | null;
   tag: string;
@@ -160,6 +160,37 @@ async function readSide(
   }
 }
 
+/**
+ * The derived row: what differs between two hits, ordered the way the box-tree
+ * diff orders its table — type, then a value change, then pixels.
+ *
+ * Printed only when both sides resolved, and printed BELOW both node lines on
+ * purpose. A delta column invites reading the number and skipping the two nodes
+ * that produced it, which is how someone comes to trust a difference between
+ * two things that are not the same thing. Here the pairing is the command's
+ * contract — a label matched unambiguously on both sides — so the number is
+ * only ever derived from a pairing the reader has already been shown.
+ */
+export function formatDelta(prod: Hit, cand: Hit): string | null {
+  const parts: string[] = [];
+  const px = (name: string, a: string, b: string) => {
+    const pa = Number.parseFloat(a);
+    const pb = Number.parseFloat(b);
+    if (!Number.isFinite(pa) || !Number.isFinite(pb) || pa === pb) return;
+    const d = Math.round((pb - pa) * 100) / 100;
+    parts.push(`${name} ${d > 0 ? "+" : ""}${d}`);
+  };
+  px("font-size", prod.fontSize, cand.fontSize);
+  px("font-weight", prod.fontWeight, cand.fontWeight);
+  if (prod.textAlign !== cand.textAlign) {
+    parts.push(`text-align ${prod.textAlign} → ${cand.textAlign}`);
+  }
+  for (const k of ["x", "y", "width", "height"] as const) {
+    px(k, String(prod.rect[k]), String(cand.rect[k]));
+  }
+  return parts.length > 0 ? parts.join("  ") : null;
+}
+
 function formatHit(h: Hit): string {
   const { x, y, width, height } = h.rect;
   return `x${x} y${y} w${width} h${height}  ${h.fontSize}/${h.fontWeight} ${h.textAlign}`;
@@ -179,6 +210,10 @@ function printResult(r: LabelResult): void {
   console.log(chalk.bold(`  ${r.label} — ${r.viewport}`));
   side("prod", r.prod);
   side("cand", r.cand);
+  if (r.prod.found && r.cand.found) {
+    const delta = formatDelta(r.prod.hit, r.cand.hit);
+    console.log(`    ${"diff".padEnd(5)} ${delta ?? "identical box and type"}`);
+  }
 }
 
 export async function locateCommand(opts: LocateOptions): Promise<number> {
@@ -239,7 +274,17 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
 
   const unresolved = results.filter((r) => !r.prod.found || !r.cand.found);
   if (opts.json) {
-    console.log(JSON.stringify({ selector, results, caveats, unresolved: unresolved.length }));
+    console.log(
+      JSON.stringify({
+        selector,
+        results: results.map((r) => ({
+          ...r,
+          delta: r.prod.found && r.cand.found ? formatDelta(r.prod.hit, r.cand.hit) : null,
+        })),
+        caveats,
+        unresolved: unresolved.length,
+      }),
+    );
     return unresolved.length > 0 ? 1 : 0;
   }
 
@@ -249,11 +294,15 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
   if (unresolved.length > 0) {
     console.log(
       chalk.yellow(
-        `  ${unresolved.length} of ${results.length} label×viewport pairs unresolved — those rows are not a measurement`,
+        `  ${unresolved.length} of ${results.length} label×viewport pair${results.length === 1 ? "" : "s"} unresolved — those rows are not a measurement`,
       ),
     );
   } else {
-    console.log(chalk.green(`  ${results.length} label×viewport pairs located on both sides`));
+    console.log(
+      chalk.green(
+        `  ${results.length} label×viewport pair${results.length === 1 ? "" : "s"} located on both sides`,
+      ),
+    );
   }
   return unresolved.length > 0 ? 1 : 0;
 }
