@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type StateEffect, diffEffects } from "../../src/commands/states.ts";
+import { type StateEffect, diffEffects, statesVerdict } from "../../src/commands/states.ts";
 
 /**
  * By default every change is read on the hovered element (not revealed), which
@@ -403,3 +403,29 @@ describe("diffEffects — LOST vs UNPAIRED", () => {
   });
 });
 
+
+describe("statesVerdict", () => {
+  // "every hover that changes something in prod changes the same in cand" is
+  // vacuously true when no hover changed anything on either side. The counts
+  // are printed either way, so the counts have to be load-bearing or they are
+  // decoration a reader skips exactly when it matters.
+  it("calls a run that exercised nothing inconclusive", () => {
+    expect(statesVerdict({ prodEffects: 0, candEffects: 0, motionMatched: 0 })).toEqual({
+      exercised: false,
+      inconclusive: true,
+    });
+  });
+
+  // Declared motion is the other half of the command: a static component with
+  // paired elements and no transitions was measured, and agreeing is a result.
+  it("is not inconclusive when declared motion paired something", () => {
+    expect(statesVerdict({ prodEffects: 0, candEffects: 0, motionMatched: 12 }).inconclusive).toBe(
+      false,
+    );
+  });
+
+  it("is exercised when either side moved on hover", () => {
+    expect(statesVerdict({ prodEffects: 7, candEffects: 0, motionMatched: 0 }).exercised).toBe(true);
+    expect(statesVerdict({ prodEffects: 0, candEffects: 5, motionMatched: 0 }).exercised).toBe(true);
+  });
+});
