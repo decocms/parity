@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Columns03, Cursor04, Monitor04, Phone02, Tablet01 } from "@untitledui/icons";
+import { createPortal } from "react-dom";
+import {
+  Columns03,
+  Cursor04,
+  Maximize01,
+  Minimize01,
+  Monitor04,
+  Phone02,
+  Square,
+  SwitchHorizontal01,
+  Tablet01,
+  XClose,
+} from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 
@@ -10,11 +22,20 @@ const DEVICES = {
   desktop: { w: 1280, h: 800, label: "Desktop", Icon: Monitor04 },
 } as const;
 type Device = keyof typeof DEVICES;
+type Side = "prod" | "cand";
 
 export interface AnchoredNote {
-  side: "prod" | "cand";
+  side: Side;
   selector: string;
   text: string;
+}
+
+/** Where a click landed, in viewport coordinates, plus what it hit. */
+interface Pick {
+  side: Side;
+  selector: string;
+  x: number;
+  y: number;
 }
 
 /** A short CSS-ish breadcrumb for a clicked element — what the note is anchored to. */
@@ -34,53 +55,51 @@ function describe(el: Element): string {
 }
 
 interface PaneProps {
-  side: "prod" | "cand";
+  side: Side;
   url: string;
   device: Device;
   annotate: boolean;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
-  onScroll: (from: "prod" | "cand", top: number, left: number) => void;
-  onPick: (side: "prod" | "cand", selector: string, x: number, y: number) => void;
+  onScroll: (from: Side, top: number, left: number) => void;
+  onPick: (pick: Pick) => void;
 }
 
 function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [error, setError] = useState(false);
-  const { w, h, Icon, label } = DEVICES[device];
+  const { w, h, label } = DEVICES[device];
 
   // Fit the logical frame to the available width; height scrolls inside.
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const ro = new ResizeObserver(() => {
-      setScale(Math.min(1, (wrap.clientWidth - 24) / w));
-    });
+    const ro = new ResizeObserver(() => setScale(Math.min(1, (wrap.clientWidth - 24) / w)));
     ro.observe(wrap);
     return () => ro.disconnect();
   }, [w]);
 
-  // Same-origin frames let us read scroll + wire click-to-annotate directly.
-  // A cross-origin (proxied) site throws on contentDocument — caught and shown.
+  // Same-origin frames let us read scroll directly. A cross-origin (proxied)
+  // site throws on contentDocument — caught and shown as a fallback.
   const wire = useCallback(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    let doc: Document | null = null;
+    let win: Window | null = null;
     try {
-      doc = frame.contentDocument;
+      win = frame.contentWindow;
+      void frame.contentDocument; // access throws cross-origin
     } catch {
       setError(true);
       return;
     }
-    if (!doc) return;
     setError(false);
-    const win = frame.contentWindow;
-    win?.addEventListener("scroll", () => onScroll(side, win.scrollY, win.scrollX), {
+    win?.addEventListener("scroll", () => onScroll(side, win!.scrollY, win!.scrollX), {
       passive: true,
     });
   }, [frameRef, onScroll, side]);
 
-  // Toggle the crosshair + hover outline inside the frame as annotate flips.
+  // Toggle the crosshair + hover outline inside the frame, and map a click to a
+  // viewport point so the note card can float exactly over it.
   useEffect(() => {
     const frame = frameRef.current;
     let doc: Document | null = null;
@@ -101,9 +120,13 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneP
     const onClick = (e: MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const target = e.target as Element;
-      const r = target.getBoundingClientRect();
-      onPick(side, describe(target), (r.left + r.width / 2) * scale, r.top * scale);
+      const rect = frame!.getBoundingClientRect();
+      onPick({
+        side,
+        selector: describe(e.target as Element),
+        x: rect.left + e.clientX * scale,
+        y: rect.top + e.clientY * scale,
+      });
     };
     doc.addEventListener("click", onClick, true);
     return () => {
@@ -143,6 +166,76 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneP
   );
 }
 
+/** The floating note card — fixed to the viewport, right where the click landed. */
+function NoteCard({
+  pick,
+  onSubmit,
+  onClose,
+}: {
+  pick: Pick;
+  onSubmit: (text: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const W = 320;
+  const left = Math.max(8, Math.min(pick.x - W / 2, window.innerWidth - W - 8));
+  // Flip above the point when it would overflow the bottom.
+  const below = pick.y + 150 < window.innerHeight;
+  const top = below ? pick.y + 12 : pick.y - 162;
+
+  return createPortal(
+    <>
+      {/* click-away catcher */}
+      <div className="fixed inset-0 z-[60]" onClick={onClose} aria-hidden />
+      {/* the point marker */}
+      <div
+        className="fixed z-[61] size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-special ring-2 ring-background"
+        style={{ left: pick.x, top: pick.y }}
+        aria-hidden
+      />
+      <div
+        className="fixed z-[61] rounded-xl border border-border bg-popover p-3 shadow-lg"
+        style={{ left, top, width: W }}
+      >
+        <div className="mb-2 flex items-center gap-2">
+          <Badge variant="outline" className="border-special/40 text-[10px] text-special">
+            {pick.side}
+          </Badge>
+          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+            {pick.selector}
+          </code>
+          <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
+            <XClose className="size-3.5" />
+          </button>
+        </div>
+        <textarea
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (draft.trim()) onSubmit(draft.trim());
+            }
+            if (e.key === "Escape") onClose();
+          }}
+          placeholder="What should change here? (becomes an instruction for the agent)"
+          className="h-16 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20"
+        />
+        <div className="mt-2 flex justify-end gap-2">
+          <Button variant="ghost" size="xs" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="brand" size="xs" onClick={() => draft.trim() && onSubmit(draft.trim())}>
+            Send to agent
+          </Button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
 export function ComparePanes({
   prodUrl,
   candUrl,
@@ -153,18 +246,28 @@ export function ComparePanes({
   onNote: (n: AnchoredNote) => void;
 }) {
   const [device, setDevice] = useState<Device>("desktop");
+  const [compare, setCompare] = useState(true);
+  const [single, setSingle] = useState<Side>("cand");
   const [synced, setSynced] = useState(true);
   const [annotate, setAnnotate] = useState(false);
-  const [bubble, setBubble] = useState<{ side: "prod" | "cand"; selector: string; x: number; y: number } | null>(null);
-  const [draft, setDraft] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [pick, setPick] = useState<Pick | null>(null);
 
   const prodRef = useRef<HTMLIFrameElement>(null);
   const candRef = useRef<HTMLIFrameElement>(null);
   const echo = useRef(false);
 
+  // Esc exits fullscreen (the note card handles its own Esc first).
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !pick && setExpanded(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded, pick]);
+
   const onScroll = useCallback(
-    (from: "prod" | "cand", top: number, left: number) => {
-      if (!synced || echo.current) return;
+    (from: Side, top: number, left: number) => {
+      if (!synced || !compare || echo.current) return;
       echo.current = true;
       const other = from === "prod" ? candRef.current : prodRef.current;
       try {
@@ -176,133 +279,93 @@ export function ComparePanes({
         echo.current = false;
       });
     },
-    [synced],
+    [synced, compare],
   );
 
-  const onPick = useCallback(
-    (side: "prod" | "cand", selector: string, x: number, y: number) => {
-      setBubble({ side, selector, x, y });
-      setDraft("");
-    },
-    [],
-  );
+  const showProd = compare || single === "prod";
+  const showCand = compare || single === "cand";
 
-  function submitNote() {
-    if (bubble && draft.trim()) onNote({ side: bubble.side, selector: bubble.selector, text: draft.trim() });
-    setBubble(null);
-    setDraft("");
-  }
+  const seg =
+    "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm";
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border bg-card">
+    <div
+      className={
+        expanded
+          ? "fixed inset-0 z-50 flex flex-col overflow-hidden border-0 bg-card"
+          : "flex h-full flex-col overflow-hidden rounded-xl border border-border bg-card"
+      }
+    >
       {/* Toolbar */}
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="size-2 rounded-full bg-chart-1" /> prod
-        </span>
-        <div className="mx-1 flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+        {/* comparison mode */}
+        <div className="flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
+          <button type="button" className={seg} data-active={compare} onClick={() => setCompare(true)} title="Compare prod × candidate">
+            <Columns03 className="size-3.5" /> Compare
+          </button>
+          <button type="button" className={seg} data-active={!compare} onClick={() => setCompare(false)} title="Single screen">
+            <Square className="size-3.5" /> Single
+          </button>
+        </div>
+
+        {!compare && (
+          <Button variant="ghost" size="xs" onClick={() => setSingle((s) => (s === "cand" ? "prod" : "cand"))}>
+            <SwitchHorizontal01 className="size-3.5" />
+            <span className="flex items-center gap-1.5">
+              <span className={`size-2 rounded-full ${single === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
+              {single}
+            </span>
+          </Button>
+        )}
+
+        {/* device */}
+        <div className="flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
           {(Object.keys(DEVICES) as Device[]).map((d) => {
             const { Icon, label } = DEVICES[d];
             return (
-              <button
-                key={d}
-                type="button"
-                title={label}
-                onClick={() => setDevice(d)}
-                data-active={device === d}
-                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm"
-              >
+              <button key={d} type="button" title={label} className={seg} data-active={device === d} onClick={() => setDevice(d)}>
                 <Icon className="size-3.5" />
               </button>
             );
           })}
         </div>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          cand <span className="size-2 rounded-full bg-chart-2" />
-        </span>
 
         <div className="ml-auto flex items-center gap-1.5">
-          <Button
-            variant={synced ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => setSynced((s) => !s)}
-          >
-            <Columns03 className="size-3.5" /> Synced scroll
-          </Button>
-          <Button
-            variant={annotate ? "special" : "ghost"}
-            size="xs"
-            onClick={() => setAnnotate((a) => !a)}
-          >
+          {compare && (
+            <Button variant={synced ? "secondary" : "ghost"} size="xs" onClick={() => setSynced((s) => !s)}>
+              <Columns03 className="size-3.5" /> Synced scroll
+            </Button>
+          )}
+          <Button variant={annotate ? "special" : "ghost"} size="xs" onClick={() => setAnnotate((a) => !a)}>
             <Cursor04 className="size-3.5" /> {annotate ? "Click an element…" : "Annotate"}
+          </Button>
+          <Button variant="ghost" size="icon-sm" title={expanded ? "Exit full screen (Esc)" : "Full screen"} onClick={() => setExpanded((e) => !e)}>
+            {expanded ? <Minimize01 className="size-4" /> : <Maximize01 className="size-4" />}
           </Button>
         </div>
       </div>
 
       {/* Panes */}
-      <div className="relative flex min-h-0 flex-1">
-        <Pane
-          side="prod"
-          url={prodUrl}
-          device={device}
-          annotate={annotate}
-          frameRef={prodRef}
-          onScroll={onScroll}
-          onPick={onPick}
-        />
-        <div className="w-px shrink-0 bg-border" />
-        <Pane
-          side="cand"
-          url={candUrl}
-          device={device}
-          annotate={annotate}
-          frameRef={candRef}
-          onScroll={onScroll}
-          onPick={onPick}
-        />
-
-        {/* Annotation bubble, anchored near the clicked element */}
-        {bubble && (
-          <div
-            className="absolute z-50 w-80 rounded-xl border border-border bg-popover p-3 shadow-lg"
-            style={{
-              left: Math.min(bubble.x + (bubble.side === "cand" ? window.innerWidth / 2 : 0), 9999),
-              top: bubble.y + 52,
-            }}
-          >
-            <div className="mb-2 flex items-center gap-2">
-              <Badge variant="outline" className="border-special/40 text-[10px] text-special">
-                {bubble.side}
-              </Badge>
-              <code className="truncate font-mono text-[11px] text-muted-foreground">
-                {bubble.selector}
-              </code>
-            </div>
-            <textarea
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  submitNote();
-                }
-                if (e.key === "Escape") setBubble(null);
-              }}
-              placeholder="What should change here? (becomes an instruction for the agent)"
-              className="h-16 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20"
-            />
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="ghost" size="xs" onClick={() => setBubble(null)}>
-                Cancel
-              </Button>
-              <Button variant="brand" size="xs" onClick={submitNote}>
-                Send to agent
-              </Button>
-            </div>
-          </div>
+      <div className="flex min-h-0 flex-1">
+        {showProd && (
+          <Pane side="prod" url={prodUrl} device={device} annotate={annotate} frameRef={prodRef} onScroll={onScroll} onPick={setPick} />
+        )}
+        {compare && <div className="w-px shrink-0 bg-border" />}
+        {showCand && (
+          <Pane side="cand" url={candUrl} device={device} annotate={annotate} frameRef={candRef} onScroll={onScroll} onPick={setPick} />
         )}
       </div>
+
+      {pick && (
+        <NoteCard
+          pick={pick}
+          onClose={() => setPick(null)}
+          onSubmit={(text) => {
+            onNote({ side: pick.side, selector: pick.selector, text });
+            setPick(null);
+          }}
+        />
+      )}
     </div>
   );
 }
