@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Activity, Columns03, Eye, Moon01, Sun, Zap } from "@untitledui/icons";
-import type { ReactNode } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
-import { Separator } from "@ui/components/separator.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
+import { BuildView } from "./components/build-view.tsx";
 import { type AnchoredNote, ComparePanes } from "./components/compare-panes.tsx";
+import { Panel } from "./components/panel.tsx";
 
 /** Stand-in data — the shape parity's box-tree diff (`bench-*.json`) produces. */
 const DELTAS = [
@@ -34,28 +34,13 @@ const MOTION = [
 const NAV = [
   { id: "board", label: "Board", Icon: Columns03 },
   { id: "diff", label: "Diff", Icon: Eye },
-  { id: "run", label: "Run", Icon: Zap },
+  { id: "build", label: "Build", Icon: Zap },
   { id: "activity", label: "Activity", Icon: Activity },
 ];
 
 function DeltaCell({ d }: { d: number | null }) {
   if (d == null) return <span className="text-muted-foreground">—</span>;
   return <span className={`font-medium ${d < 0 ? "text-destructive" : "text-success"}`}>{d > 0 ? `+${d}` : d}</span>;
-}
-
-/** A rail panel — one bordered surface (no nested DS Card/Table, which would
- *  double the card-shadow ring and clip it at the corners). */
-function Panel({ title, badge, children }: { title: string; badge?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex items-center gap-2 px-3 py-2.5">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {badge}
-      </div>
-      <Separator />
-      {children}
-    </section>
-  );
 }
 
 function DiffView({ notes, onNote }: { notes: AnchoredNote[]; onNote: (n: AnchoredNote) => void }) {
@@ -228,6 +213,8 @@ export function App() {
 
         {nav === "diff" ? (
           <DiffView notes={notes} onNote={(n) => setNotes((prev) => [n, ...prev])} />
+        ) : nav === "build" ? (
+          <BuildView />
         ) : (
           <Placeholder label={NAV.find((n) => n.id === nav)?.label ?? ""} />
         )}
