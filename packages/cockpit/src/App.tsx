@@ -1,18 +1,10 @@
 import { useState } from "react";
 import { Activity, Columns03, Eye, Moon01, Sun, Zap } from "@untitledui/icons";
+import type { ReactNode } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
-import { Card, CardContent, CardHeader, CardTitle } from "@ui/components/card.tsx";
 import { Separator } from "@ui/components/separator.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@ui/components/table.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { type AnchoredNote, ComparePanes } from "./components/compare-panes.tsx";
@@ -51,6 +43,21 @@ function DeltaCell({ d }: { d: number | null }) {
   return <span className={`font-medium ${d < 0 ? "text-destructive" : "text-success"}`}>{d > 0 ? `+${d}` : d}</span>;
 }
 
+/** A rail panel — one bordered surface (no nested DS Card/Table, which would
+ *  double the card-shadow ring and clip it at the corners). */
+function Panel({ title, badge, children }: { title: string; badge?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {badge}
+      </div>
+      <Separator />
+      {children}
+    </section>
+  );
+}
+
 function DiffView({ notes, onNote }: { notes: AnchoredNote[]; onNote: (n: AnchoredNote) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col p-4">
@@ -77,67 +84,59 @@ function DiffView({ notes, onNote }: { notes: AnchoredNote[]; onNote: (n: Anchor
 
         {/* Right rail: deltas + notes */}
         <div className="flex min-h-0 flex-col gap-4 overflow-auto">
-          <Card className="p-0">
-            <CardHeader className="p-3">
-              <CardTitle className="text-sm">Component deltas</CardTitle>
-            </CardHeader>
-            <Separator />
-            <CardContent className="p-0">
-              <Tabs defaultValue="deltas">
-                <TabsList variant="underline" className="px-3">
-                  <TabsTrigger variant="underline" value="deltas">
-                    Box-tree
-                  </TabsTrigger>
-                  <TabsTrigger variant="underline" value="motion">
-                    Motion
-                  </TabsTrigger>
-                </TabsList>
-                <TabsContent value="deltas" className="m-0">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>selector</TableHead>
-                        <TableHead>prop</TableHead>
-                        <TableHead className="text-right">Δ</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {DELTAS.map((r) => (
-                        <TableRow key={`${r.key}-${r.prop}`}>
-                          <TableCell className="font-mono text-xs">{r.key}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{r.prop}</TableCell>
-                          <TableCell className="text-right font-mono text-xs">
-                            <DeltaCell d={r.d} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TabsContent>
-                <TabsContent value="motion" className="m-0 flex flex-col gap-2 p-3">
-                  {MOTION.map((m) => (
-                    <div key={m.key} className="rounded-lg border border-border p-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs">{m.key}</span>
-                        <Badge variant="destructive" className="text-[10px]">
-                          {m.kind}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">{m.detail}</p>
+          <Panel title="Component deltas">
+            <Tabs defaultValue="deltas">
+              <TabsList variant="underline" className="px-3">
+                <TabsTrigger variant="underline" value="deltas">
+                  Box-tree
+                </TabsTrigger>
+                <TabsTrigger variant="underline" value="motion">
+                  Motion
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="deltas" className="m-0">
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">selector</th>
+                      <th className="px-3 py-2 font-medium">prop</th>
+                      <th className="px-3 py-2 text-right font-medium">Δ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {DELTAS.map((r) => (
+                      <tr key={`${r.key}-${r.prop}`} className="border-b border-border/50 last:border-0">
+                        <td className="px-3 py-2 font-mono">{r.key}</td>
+                        <td className="px-3 py-2 font-mono text-muted-foreground">{r.prop}</td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          <DeltaCell d={r.d} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TabsContent>
+              <TabsContent value="motion" className="m-0 flex flex-col gap-2 p-3">
+                {MOTION.map((m) => (
+                  <div key={m.key} className="rounded-lg border border-border p-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs">{m.key}</span>
+                      <Badge variant="destructive" className="text-[10px]">
+                        {m.kind}
+                      </Badge>
                     </div>
-                  ))}
-                </TabsContent>
-              </Tabs>
-            </CardContent>
-          </Card>
+                    <p className="mt-1 text-xs text-muted-foreground">{m.detail}</p>
+                  </div>
+                ))}
+              </TabsContent>
+            </Tabs>
+          </Panel>
 
-          <Card className="p-0">
-            <CardHeader className="flex-row items-center gap-2 p-3">
-              <CardTitle className="text-sm">Notes → instructions</CardTitle>
-              {notes.length > 0 && <Badge variant="secondary">{notes.length}</Badge>}
-            </CardHeader>
-            <Separator />
-            <CardContent className="p-3">
+          <Panel
+            title="Notes → instructions"
+            badge={notes.length > 0 ? <Badge variant="secondary">{notes.length}</Badge> : undefined}
+          >
+            <div className="p-3">
               {notes.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   Turn on <span className="text-special">Annotate</span>, then click any element on
@@ -160,8 +159,8 @@ function DiffView({ notes, onNote }: { notes: AnchoredNote[]; onNote: (n: Anchor
                   ))}
                 </ul>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </Panel>
         </div>
       </div>
     </div>
