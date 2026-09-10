@@ -538,6 +538,39 @@ export async function waitForLayoutStable(
   };
 }
 
+/**
+ * Re-navigate when the page declares `font-display: optional`.
+ *
+ * `optional` gives the browser a zero-length swap period: on a page's
+ * first-ever view the font file is not in cache yet, so the fallback face
+ * paints and never swaps. `document.fonts.ready` resolves and
+ * `document.fonts.check()` answers true — the face did load, it just did not
+ * get used — so nothing in the page contradicts you.
+ *
+ * A fresh browser therefore measures the fallback's metrics. One real heading
+ * came back 2.7% wider than production at every size, which is a text-width
+ * delta with no cause on the page. Since type now outranks geometry in the
+ * box-tree report, a lying font metric lands at the top of the table.
+ *
+ * The fix is a second visit with the file cached. Only pages that actually
+ * declare `optional` pay for it, and the caller is told so it can say so.
+ */
+export async function reloadIfOptionalFonts(page: Page, waitMs = 0): Promise<boolean> {
+  const optional = await page
+    .evaluate(() => {
+      for (const face of document.fonts) {
+        if (face.display === "optional") return true;
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (!optional) return false;
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+  if (waitMs > 0) await page.waitForTimeout(waitMs).catch(() => undefined);
+  return true;
+}
+
 /** One line for the reader when the page never settled. */
 export function formatSettleCaveat(side: string, settle: LayoutSettle): string | null {
   return settle.stable

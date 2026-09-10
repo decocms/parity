@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findByLabel, formatDelta, type Hit } from "../../src/commands/locate.ts";
+import { descentWarning, findByLabel, formatDelta, type Hit } from "../../src/commands/locate.ts";
 import type { BoxNode } from "../../src/engine/box-tree.ts";
 
 const node = (over: Partial<BoxNode> & { key: string }): BoxNode => ({
@@ -69,6 +69,7 @@ describe("formatDelta", () => {
     fontSize: "17px",
     fontWeight: "500",
     textAlign: "center",
+    contributesBox: true,
     ...over,
   });
 
@@ -99,5 +100,48 @@ describe("formatDelta", () => {
 
   it("says nothing when the box and the type match", () => {
     expect(formatDelta(hit({}), hit({}))).toBeNull();
+  });
+});
+
+
+describe("descentWarning", () => {
+  const hit = (over: Partial<Hit>): Hit => ({
+    key: "div>button[0]",
+    label: null,
+    tag: "button",
+    rect: { x: 0, y: 0, width: 164, height: 18 },
+    fontSize: "16px",
+    fontWeight: "400",
+    textAlign: "start",
+    contributesBox: true,
+    ...over,
+  });
+
+  /**
+   * The fourth mispairing on one real header, and the one no refusal catches.
+   * Prod nests a `w-full h-[18px] pointer-events-none` button inside its search
+   * pill; the port puts the click target on the pill itself. The label collapses
+   * to the innermost node carrying the text on both sides, which pairs the
+   * inner button against the pill — and the reported `+16w / +10h` was the
+   * pill's `px-2` and `h-7`, not a defect.
+   */
+  it("notes when one side's match is a bare wrapper and the other's is not", () => {
+    const note = descentWarning(hit({ contributesBox: false }), hit({}));
+    expect(note).toContain("prod's match adds no box of its own");
+    expect(note).toContain("may be cand's padding");
+  });
+
+  it("names whichever side is bare", () => {
+    expect(descentWarning(hit({}), hit({ contributesBox: false }))).toContain("cand's match adds no box");
+  });
+
+  // Both bare or both not is symmetric, and symmetric is not evidence of
+  // anything. This is a note, never a verdict — the reader knows whether the
+  // two elements are the same thing.
+  it("says nothing when both sides agree", () => {
+    expect(descentWarning(hit({}), hit({}))).toBeNull();
+    expect(
+      descentWarning(hit({ contributesBox: false }), hit({ contributesBox: false })),
+    ).toBeNull();
   });
 });

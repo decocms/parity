@@ -636,6 +636,24 @@ Rules:
 running it on two runs of *unchanged* code proves which part of the movement was
 noise.
 
+### `font-display: optional` makes a first view lie
+
+`optional` gives the browser a zero-length swap period. On a page's first-ever
+view the font file is not cached yet, so the fallback face paints and **never
+swaps** — while `document.fonts.ready` resolves and `document.fonts.check()`
+answers true, because the face did load, it just did not get used. Nothing on
+the page contradicts you.
+
+A fresh browser therefore measures the fallback's metrics. One real heading came
+back 2.7% wider than production at every size, a text-width delta with no cause
+on the page. Since type now outranks geometry in the box-tree ranking, a lying
+font metric lands at the top of the table.
+
+So `section`, `bench`, `states` and `locate` check whether any loaded face
+declares `optional` and, if one does, visit a second time with the file cached
+before measuring. Only pages that declare it pay for the extra load, and
+`locate` says when it happened.
+
 ### Measuring at the right moment
 
 `--wait` is a guess about how long the *other* side takes to render, and for
@@ -792,6 +810,17 @@ where a container's width differs between two stacks constantly and
 legitimately. `--viewports` takes several because a type defect is often one
 breakpoint, and three widths is how you tell a responsive rule from a broken
 one.
+
+When one side's match adds no box of its own — no padding on any side, and
+something inside it exactly as tall — and the other side's does, the output
+carries a `note`. That is the one shape "innermost element carrying the text"
+gets wrong: a real search control nested a `w-full h-[18px] pointer-events-none`
+button inside its pill on one side and put the click target on the pill itself
+on the other, so the label collapsed to the inner button against the pill and
+the reported `+16w / +10h` was the pill's `px-2` and `h-7`. Both nodes carry the
+text, both are rendered, both have real boxes, so no refusal fires and none
+should — the reader is the one who knows whether the two elements are the same
+thing.
 
 Exits 1 when any label could not be located on both sides, so a loop can gate
 on it.

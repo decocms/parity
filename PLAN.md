@@ -224,7 +224,15 @@ documented in `docs/cli.md` rather than left as folklore:
    stacks constantly and legitimately. `parity locate` exists for the same
    reason: the measurement people write by hand names no node, so it cannot be
    checked, and it is wrong in the same way every time.
-10. **A declaration on several siblings is one finding, not some findings.**
+10. **The browser can lie about type.** `font-display: optional` gives a
+    zero-length swap period, so a page's first-ever view paints the fallback
+    face and never swaps — while `document.fonts.ready` resolves and
+    `check()` answers true, because the face loaded and simply went unused. One
+    heading measured 2.7% wider than production at every size with no cause on
+    the page. Every command that measures text now visits twice when a loaded
+    face declares `optional`. Type outranks geometry in the ranking, so a lying
+    font metric lands at the top of the table.
+11. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the

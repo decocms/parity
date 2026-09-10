@@ -6,6 +6,7 @@ import { launchBrowser, newContext } from "../engine/browser.ts";
 import {
   formatSettleCaveat,
   type LayoutSettle,
+  reloadIfOptionalFonts,
   scrollFullPage,
   waitForLayoutStable,
 } from "../engine/collect.ts";
@@ -70,6 +71,11 @@ export interface Hit {
   fontSize: string;
   fontWeight: string;
   textAlign: string;
+  /**
+   * False when this node adds no box of its own: no padding on any side, and
+   * something inside it exactly as tall. See {@link addsNoBoxOfItsOwn}.
+   */
+  contributesBox: boolean;
 }
 
 type SideAnswer =
@@ -83,7 +89,7 @@ interface LabelResult {
   cand: SideAnswer;
 }
 
-const hitOf = (n: BoxNode): Hit => ({
+const hitOf = (n: BoxNode, nodes: BoxNode[]): Hit => ({
   key: n.key,
   label: n.label,
   tag: n.tag,
@@ -91,7 +97,47 @@ const hitOf = (n: BoxNode): Hit => ({
   fontSize: n.styles["font-size"] ?? "?",
   fontWeight: n.styles["font-weight"] ?? "?",
   textAlign: n.styles["text-align"] ?? "?",
+  contributesBox: !addsNoBoxOfItsOwn(n, nodes),
 });
+
+const isZeroPx = (v: string | undefined) => !v || v === "0px";
+
+/**
+ * A node with no padding on any side and something inside it exactly as tall
+ * adds nothing to the box — it is a bare wrapper, and its rect is its content's
+ * rect.
+ *
+ * The reason to detect it: "innermost element carrying the text" is the right
+ * default and it is wrong in exactly one shape, when one side wraps the label
+ * in a bare inner element and the other does not. A real search control nested
+ * a `w-full h-[18px] pointer-events-none` button inside its pill on one side
+ * and put the click target on the pill itself on the other, so the label
+ * collapsed to the inner button against the pill — and the reported
+ * `+16w / +10h` was the pill's `px-2` and `h-7`, reported as a defect.
+ *
+ * Both nodes carry the text, both are rendered, both have real boxes, so no
+ * refusal fires and none should: this is a note, not a verdict. The reader is
+ * the one who knows whether the two elements are the same thing.
+ */
+function addsNoBoxOfItsOwn(n: BoxNode, nodes: BoxNode[]): boolean {
+  const pads = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
+  if (!pads.every((k) => isZeroPx(n.styles[k]))) return false;
+  return nodes.some(
+    (o) => o !== n && o.key.startsWith(`${n.key}>`) && Math.abs(o.rect.height - n.rect.height) <= 1,
+  );
+}
+
+/**
+ * One side's match is a bare wrapper and the other's is not — so the descent
+ * may have gone one level too far on the bare side, and the difference below
+ * may be the other side's padding rather than a defect.
+ */
+export function descentWarning(prod: Hit, cand: Hit): string | null {
+  if (prod.contributesBox === cand.contributesBox) return null;
+  const bare = prod.contributesBox ? "cand" : "prod";
+  const other = bare === "prod" ? "cand" : "prod";
+  return `${bare}'s match adds no box of its own (no padding, and something inside it exactly as tall) while ${other}'s does — the label may have collapsed one level too far on that side, and the difference below may be ${other}'s padding. Re-run against the outer element's own id to check.`;
+}
 
 /**
  * Candidates for a label: an attribute match first, then a text match. Text is
@@ -122,7 +168,7 @@ function matchesText(n: BoxNode, label: string): boolean {
 function answer(nodes: BoxNode[], label: string, aliases?: LabelAliases): SideAnswer {
   const hits = findByLabel(nodes, label, aliases);
   const only = hits.length === 1 ? hits[0] : undefined;
-  if (only) return { found: true, hit: hitOf(only) };
+  if (only) return { found: true, hit: hitOf(only, nodes) };
   if (hits.length === 0) return { found: false, reason: "no element carries this label" };
   return {
     found: false,
@@ -134,7 +180,7 @@ function answer(nodes: BoxNode[], label: string, aliases?: LabelAliases): SideAn
 async function readSide(
   browser: Awaited<ReturnType<typeof launchBrowser>>,
   opts: { url: string; viewport: "mobile" | "tablet" | "desktop"; selector: string; waitMs: number },
-): Promise<{ nodes: BoxNode[] | null; error?: string; settle?: LayoutSettle }> {
+): Promise<{ nodes: BoxNode[] | null; error?: string; settle?: LayoutSettle; warmed?: boolean }> {
   const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
   const page = await ctx.newPage();
   try {
@@ -148,13 +194,14 @@ async function readSide(
     // Lazy sections below the fold do not exist until something scrolls past
     // them, and an element that does not exist reads exactly like one that
     // moved.
+    const warmed = await reloadIfOptionalFonts(page, opts.waitMs);
     await scrollFullPage(page, 15_000).catch(() => undefined);
     const settle = await waitForLayoutStable(page);
     // A whole page needs a far bigger budget than a section: the caps exist to
     // keep a section diff readable, and here the answer is one row per label.
     const box = await readBoxTree(page, opts.selector, { maxNodes: 6_000, maxDepth: 30 });
-    if (!box.found) return { nodes: null, error: box.error, settle };
-    return { nodes: box.nodes, settle };
+    if (!box.found) return { nodes: null, error: box.error, settle, warmed };
+    return { nodes: box.nodes, settle, warmed };
   } finally {
     await page.context().close().catch(() => undefined);
   }
@@ -213,6 +260,8 @@ function printResult(r: LabelResult): void {
   if (r.prod.found && r.cand.found) {
     const delta = formatDelta(r.prod.hit, r.cand.hit);
     console.log(`    ${"diff".padEnd(5)} ${delta ?? "identical box and type"}`);
+    const warning = descentWarning(r.prod.hit, r.cand.hit);
+    if (warning) console.log(chalk.yellow(`    note  ${warning}`));
   }
 }
 
@@ -254,6 +303,11 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
       ] as const) {
         const caveat = side.settle && formatSettleCaveat(`${name} @ ${raw}`, side.settle);
         if (caveat) caveats.push(caveat);
+        if (side.warmed) {
+          caveats.push(
+            `${name} @ ${raw}: declares font-display: optional, so the first view paints the fallback face and never swaps — measured on a second visit with the font cached`,
+          );
+        }
       }
       for (const label of opts.labels) {
         results.push({
@@ -280,6 +334,7 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
         results: results.map((r) => ({
           ...r,
           delta: r.prod.found && r.cand.found ? formatDelta(r.prod.hit, r.cand.hit) : null,
+          note: r.prod.found && r.cand.found ? descentWarning(r.prod.hit, r.cand.hit) : null,
         })),
         caveats,
         unresolved: unresolved.length,

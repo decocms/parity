@@ -19,6 +19,7 @@ import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import {
   formatSettleCaveat,
   type LayoutSettle,
+  reloadIfOptionalFonts,
   scrollFullPage,
   waitForLayoutStable,
   waitForSkeletonsToResolve,
@@ -323,6 +324,7 @@ async function gatherSide(
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
     // `--wait` is a guess about the other side's timing; this is the measurement.
+    await reloadIfOptionalFonts(page, opts.waitMs);
     result.settle = await waitForLayoutStable(page);
 
     // Stabilize carousels BEFORE both the screenshot AND the computed-style
