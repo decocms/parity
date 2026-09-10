@@ -100,6 +100,20 @@ root/
 - A check that can only judge one side must **downgrade to `inconclusive`**, not
   guess. Localhost candidates render client-side in dev; prod may defer what cand
   SSRs. `src/diff/expected-divergence.ts` is where that lives.
+- **A test whose subject is an enumeration needs a floor.** `expect(offences)
+  .toEqual([])` passes having compared nothing when the scan returns nothing,
+  and `it.each(computed)` with an empty list generates zero tests — which every
+  reporter renders as a green suite, indistinguishable from "17 cases, all
+  green". `tests/plugin/manifest.test.ts` is the pattern to copy: assert
+  `agents.length` first, then iterate. `scripts/check-refs.ts` carries the same
+  floor, verified by pointing its roots at nothing and watching it go red.
+- **When you fix a guard, check whether its test asserted the broken
+  behaviour.** It usually did: the test is written by whoever wrote the code,
+  from the same mental model, and a vacuous pass is the one failure that never
+  announces itself during development. Two tests here asserted `clean` on
+  exactly the empty read that is now `inconclusive`, and one named itself for a
+  behaviour it was not exercising. A test that fights a correct fix is evidence
+  about the test, and the path of least resistance preserves the bug.
 - **An empty result must never render as a pass.** The dangerous failure is not
   the one that produces a wrong answer, it is the one that produces the answer
   someone was hoping for: an empty diff, a zero-finding run, a green gate. A
