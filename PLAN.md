@@ -197,8 +197,11 @@ documented in `docs/cli.md` rather than left as folklore:
    than any real defect. Pairing now runs strongest evidence first: unique
    labels and unique text runs as anchors, propagated up and down the wrapper
    chains, and the structural path only where it agrees with a paired ancestor.
-   A path pairing may not claim a rendered box and a collapsed one are the same
-   element. `--plan-dir` reads `migration-plan.json` for the two sides'
+   A pairing that rests on position may not claim that a rendered box and a
+   collapsed one — or a box with text and a box without — are the same element,
+   and it needs a paired *parent*, not merely a paired ancestor: accepting the
+   subtree root as the justifying ancestor let a full-screen menu scrim be
+   measured against a nav row, 18 of 25 rows in one report. `--plan-dir` reads `migration-plan.json` for the two sides'
    spellings of one component, which is the only place they are written down
    together.
 8. **A declaration on several siblings is one finding, not some findings.**

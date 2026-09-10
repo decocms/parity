@@ -350,3 +350,90 @@ describe("alignBoxTrees — evidence order", () => {
     expect(alignBoxTrees(prod, cand).pairs).toHaveLength(0);
   });
 });
+
+/**
+ * The menu scrim, from the same real header one round later. Prod's
+ * `#overlay` — a 900px full-screen dim layer behind the open menu, no text —
+ * and the port's desktop nav row both sit at `header>div[0]>div[0]`. Their
+ * shared parent is unpaired, so nothing should have offered the pairing; the
+ * nearest paired *ancestor* was the subtree root three levels up, and treating
+ * that as sufficient produced 18 of the 25 rows in the report.
+ */
+function menuScrim() {
+  const prod = [
+    node({ key: "header" }),
+    node({ key: "header>div[0]", label: "shop-header" }),
+    node({
+      key: "header>div[0]>div[0]",
+      label: "overlay",
+      styles: { display: "block", position: "absolute", "background-color": "rgba(85,85,85,0.4)" },
+      rect: { x: 0, y: 0, width: 1380, height: 900 },
+    }),
+    node({ key: "header>div[0]>div[1]" }),
+    node({ key: "header>div[0]>div[1]>div[0]", label: "navigationContainer", text: "New In Men Women" }),
+  ];
+  const cand = [
+    node({ key: "header" }),
+    node({ key: "header>div[0]" }),
+    node({
+      key: "header>div[0]>div[0]",
+      styles: { display: "flex", position: "relative", "background-color": "rgba(0,0,0,0)" },
+      rect: { x: 0, y: 0, width: 1350, height: 28 },
+      text: "New In Men Women",
+    }),
+  ];
+  return { prod, cand };
+}
+
+describe("alignBoxTrees — a pairing needs a paired parent", () => {
+  it("never measures the menu scrim against the nav row", () => {
+    const { prod, cand } = menuScrim();
+    for (const [p, c] of alignBoxTrees(prod, cand).pairs) {
+      expect([p.label, c.key]).not.toEqual(["overlay", "header>div[0]>div[0]"]);
+    }
+  });
+
+  // The text carries the identity here: prod's navigationContainer holds the
+  // same three labels as the port's nav row, and nothing else on either side
+  // does.
+  it("pairs the two nav rows on their text instead", () => {
+    const { prod, cand } = menuScrim();
+    const { pairs } = alignBoxTrees(prod, cand);
+    const row = pairs.find(([p]) => p.label === "navigationContainer");
+    expect(row?.[1].key).toBe("header>div[0]>div[0]");
+  });
+
+  // A box carrying text and a box carrying none have nothing in common, and
+  // position alone does not make them the same element. `textContent` includes
+  // descendants, so this reads as "these two subtrees are unrelated".
+  it("refuses a path-only pairing between a text-bearing and an empty box", () => {
+    const prod = [node({ key: "div" }), node({ key: "div>span[0]", text: "Adicionar" })];
+    const cand = [node({ key: "div" }), node({ key: "div>span[0]" })];
+    const { pairs } = alignBoxTrees(prod, cand);
+    expect(pairs.map(([p]) => p.key)).toEqual(["div"]);
+  });
+
+  /**
+   * A node with no counterpart whose descendants pair is not a mispairing —
+   * it is a wrapper the port dropped, and both real fixtures have one. But
+   * printing it as plain "only in prod" reads as a missing element, which is
+   * how a reader ends up hunting for content that is not gone.
+   */
+  it.each([
+    ["inverted header", invertedHeader],
+    ["menu scrim", menuScrim],
+  ])("marks an unpaired wrapper whose contents paired (%s)", (_name, fixture) => {
+    const { prod, cand } = fixture();
+    const diff = diffBoxTrees(prod, cand);
+    const wrappers = diff.onlyInProd.filter((n) => n.contentsPaired);
+    expect(wrappers.length).toBeGreaterThan(0);
+    expect(formatBoxTreeDiff(diff)).toContain("wrapper only in prod — its contents paired");
+  });
+
+  it("does not call a genuinely missing element a wrapper", () => {
+    const prod = [node({ key: "h" }), node({ key: "h>nav[0]", label: "Header/Menu" })];
+    const diff = diffBoxTrees(prod, [node({ key: "h" })]);
+    expect(diff.onlyInProd.every((n) => !n.contentsPaired)).toBe(true);
+    expect(formatBoxTreeDiff(diff)).toContain("only in prod (Header/Menu)");
+  });
+});

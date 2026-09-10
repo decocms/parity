@@ -412,6 +412,10 @@ error — it produces the loudest rows in the report.
    `<button>New In` and the port's `<a>New In` are the same nav item, and that
    difference is a finding, not a reason to refuse the pairing. The subtree root
    is an anchor by construction — it is what `--selector` named.
+   `textContent` includes descendants, so a nav, its `ul`, its `li` and its
+   `button` all read as `"New In"`; when the claimants form one ancestor chain
+   it collapses to the innermost, which is the element the text belongs to.
+   Anything else duplicated is dropped.
 2. **Ancestor propagation.** Wrapper `div`s carry no label and no text, so
    nothing identifies them directly — but if two leaves are provably the same
    element, their parents very probably are too. Each anchor's chain is walked
@@ -419,15 +423,25 @@ error — it produces the loudest rows in the report.
    nearest claim to an anchor wins, and a node two anchors claim differently at
    the same distance is dropped: disagreement is evidence the chains do not
    correspond, not a tie to break.
-3. **The structural path** (`header>div[0]>a[2]`, indexed among same-tag
-   siblings) for whatever is left, and only where it agrees with an already
-   paired ancestor.
+3. **Descent from a paired parent.** Children are matched by their own path
+   segment (`div[0]` — the tag plus its index among same-tag siblings),
+   relative to the pair rather than by absolute path, so once an anchor bridges
+   an extra wrapper on one side the whole subtree below it keeps pairing. Where
+   the two structures agree this is identical to matching on the absolute path.
 
-Two refusals matter as much as the passes. A path pairing may not cross a
-paired ancestor. And a path pairing may not claim that a rendered box and a
-collapsed one are the same element — when an anchor proves the identity the
-pairing stands and the collapse is reported as the defect it is, but the path
-alone never justifies it.
+A **parent**, not merely an ancestor, has to be paired for step 3 to offer a
+child a pairing. The difference is not academic: prod's 900px full-screen menu
+scrim and the port's 28px desktop nav row both sat at `header>div[0]>div[0]`
+with an unpaired parent, and accepting the subtree root three levels up as the
+justifying ancestor produced 18 of the 25 rows in that report — a scrim
+measured against a nav row.
+
+Two sanity checks apply to any pairing that rests on position rather than on a
+label: a rendered box is not the same element as a collapsed one, and a box
+carrying text is not the same element as a box carrying none. Neither check
+applies to an anchored pairing — when a label proves the identity, a box that
+collapsed or lost its text is the defect being hunted and gets reported as one.
+It is position that never justifies the claim.
 
 **Why the order is not "path first".** Two stacks laid a header out in the
 opposite order — prod `div[0]>div[1]>div[0]` desktop over `div[0]>div[0]`
@@ -489,6 +503,11 @@ anchors had nothing to work with. **The rows it does report are then
 untrustworthy**: a path that happens to exist on both sides may be two unrelated
 elements, and `rect.width 1380px → 0px` is far more likely a mispairing than a
 regression.
+
+A node reported `wrapper only in prod — its contents paired` is not a missing
+element: the port dropped a wrapper and kept what was inside it, which is a
+normal outcome between two stacks. Plain `only in prod` is the one worth
+chasing.
 
 Read `matched` against `only in prod` / `only in cand` before reading the
 deltas. If `matched` is small, the table is noise. Three ways out, best first:
