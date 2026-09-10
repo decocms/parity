@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle, Play, RefreshCcw01 } from "@untitledui/icons";
+import { CheckCircle, ChevronDown, Play, RefreshCcw01 } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
-import { type ComponentBench, COMPONENTS, dirtyFirst } from "../data/components.ts";
+import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
 type Status = "pending" | "porting" | "measuring" | "settled";
 
@@ -17,23 +17,13 @@ interface Row extends ComponentBench {
 }
 
 /** Seed each component's loop status from its bench result — clean ones are
- *  already settled, the rest are queued with one in flight. */
-function seed(): Row[] {
-  const ordered = dirtyFirst(COMPONENTS);
-  let startedOne = false;
-  return ordered.map((c) => {
-    const clean = c.deltas.length === 0;
-    let status: Status = clean ? "settled" : "pending";
-    if (!clean && !startedOne) {
-      status = "porting";
-      startedOne = true;
-    }
-    return {
-      ...c,
-      status,
-      provenance: c.scope === "global" ? "library" : "built",
-    };
-  });
+ *  already settled, the rest start queued (the loop is paused until Play). */
+function seed(components: ComponentBench[]): Row[] {
+  return dirtyFirst(components).map((c) => ({
+    ...c,
+    status: c.deltas.length === 0 ? "settled" : "pending",
+    provenance: c.provenance ?? (c.scope === "global" ? "library" : "built"),
+  }));
 }
 
 function DeltaCell({ d }: { d: number | null }) {
@@ -66,6 +56,57 @@ function Convergence({ history }: { history: number[] }) {
   );
 }
 
+/** The page title doubles as the page switcher — click it to change which page
+ *  you are watching. Minimal dropdown (no extra dep). */
+function PageSwitcher({
+  page,
+  pages,
+  onSelect,
+}: {
+  page: PageData;
+  pages: PageData[];
+  onSelect: (path: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-sm font-semibold transition-colors hover:bg-accent"
+      >
+        {page.path}
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
+          <ul className="absolute left-0 top-full z-50 mt-1 w-72 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-lg">
+            {pages.map((p) => (
+              <li key={p.path}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelect(p.path);
+                    setOpen(false);
+                  }}
+                  data-active={p.path === page.path}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent data-[active=true]:bg-accent"
+                >
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{p.path}</span>
+                  <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                    {p.kind}
+                  </Badge>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function StatusIcon({ status }: { status: Status }) {
   if (status === "settled") return <CheckCircle className="size-4 text-success" />;
   if (status === "measuring") return <Spinner size="2xs" />;
@@ -73,13 +114,21 @@ function StatusIcon({ status }: { status: Status }) {
   return <span className="size-2 rounded-full border border-muted-foreground/40" />;
 }
 
-export function PageView() {
-  const [rows, setRows] = useState<Row[]>(seed);
-  const [selected, setSelected] = useState(() => dirtyFirst(COMPONENTS)[0]?.name ?? "");
+export function PageView({
+  page,
+  pages,
+  onSelectPage,
+}: {
+  page: PageData;
+  pages: PageData[];
+  onSelectPage: (path: string) => void;
+}) {
+  const [rows, setRows] = useState<Row[]>(() => seed(page.components));
+  const [selected, setSelected] = useState(() => dirtyFirst(page.components)[0]?.name ?? "");
   const [notes, setNotes] = useState<AnchoredNote[]>([]);
-  const [playing, setPlaying] = useState(true);
-  const [history, setHistory] = useState<number[]>([
-    seed().reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0),
+  const [playing, setPlaying] = useState(false);
+  const [history, setHistory] = useState<number[]>(() => [
+    seed(page.components).reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0),
   ]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -118,8 +167,8 @@ export function PageView() {
   }, [rows, playing, done]);
 
   function replay() {
-    setRows(seed());
-    setHistory([seed().reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0)]);
+    setRows(seed(page.components));
+    setHistory([seed(page.components).reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0)]);
     setPlaying(true);
   }
 
@@ -127,8 +176,8 @@ export function PageView() {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Top strip — page + verdict + convergence, compact */}
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
-        <h2 className="text-sm font-semibold">/new-in-roseira-jacquard</h2>
-        <Badge variant="outline">plp</Badge>
+        <PageSwitcher page={page} pages={pages} onSelect={onSelectPage} />
+        <Badge variant="outline">{page.kind}</Badge>
         <Badge variant={done ? "success" : "secondary"}>
           {settled} of {rows.length} settled
         </Badge>
