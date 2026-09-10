@@ -16,6 +16,7 @@
 import type { KeyframesRule, MotionNode, MotionSnapshot } from "../engine/motion.ts";
 
 export type MotionFindingKind =
+  | "moved-to-descendant"
   | "missing-transition"
   | "extra-transition"
   | "property-set"
@@ -29,8 +30,17 @@ export type MotionFindingKind =
   | "only-in-cand";
 
 export interface MotionFinding {
-  /** Structural path of the element, from the motion reader. */
+  /** Structural path of the element on the PROD side. */
   key: string;
+  /**
+   * Structural path on the CAND side, when it differs from `key`.
+   *
+   * Label pairing matches elements across divergent structure on purpose, so
+   * the two paths routinely differ — and a finding that names only one of them
+   * leaves the reader unable to check which node was actually read. That is how
+   * "cand has no transition" gets believed about the wrong element.
+   */
+  candKey?: string;
   label: string | null;
   kind: MotionFindingKind;
   /** One line, already phrased for a fixer. */
@@ -51,6 +61,9 @@ export interface MotionDiff {
  * transition both sides have is real but secondary — it is felt, not seen.
  */
 const WEIGHT: Record<MotionFindingKind, number> = {
+  // Structural, not a lost effect: the transition exists, on a different node.
+  // Weighted below a genuine loss and above a timing nuance.
+  "moved-to-descendant": 45,
   "missing-transition": 100,
   "missing-animation": 100,
   "extra-transition": 70,
@@ -68,8 +81,16 @@ function finding(
   node: { key: string; label: string | null },
   kind: MotionFindingKind,
   detail: string,
+  candKey?: string,
 ): MotionFinding {
-  return { key: node.key, label: node.label, kind, detail, weight: WEIGHT[kind] };
+  return {
+    key: node.key,
+    ...(candKey && candKey !== node.key ? { candKey } : {}),
+    label: node.label,
+    kind,
+    detail,
+    weight: WEIGHT[kind],
+  };
 }
 
 /** `["color","background-color"]` → `color, background-color`, order-insensitive compare. */
@@ -87,17 +108,56 @@ const list = (v: string[]) => (v.length ? v.join(", ") : "none");
  * "does a transition exist at all" and "is its timing the same" are different
  * severities and the caller wants both, in that order.
  */
-function diffTransitions(p: MotionNode, c: MotionNode): MotionFinding[] {
+/** Does any descendant of `node` transition at least one of `props`? */
+function descendantWithTransition(
+  nodes: MotionNode[],
+  ancestorKey: string,
+  props: string[],
+): MotionNode | null {
+  const wanted = new Set(props);
+  for (const n of nodes) {
+    if (!n.key.startsWith(`${ancestorKey}>`)) continue;
+    if (!n.transition.durationsMs.some((d) => d > 0)) continue;
+    if (n.transition.properties.some((x) => wanted.has(x) || x === "all")) return n;
+  }
+  return null;
+}
+
+function diffTransitions(
+  p: MotionNode,
+  c: MotionNode,
+  candNodes: MotionNode[],
+): MotionFinding[] {
   const out: MotionFinding[] = [];
+  const at = c.key;
   const pOn = p.transition.properties.length > 0 && p.transition.durationsMs.some((d) => d > 0);
   const cOn = c.transition.properties.length > 0 && c.transition.durationsMs.some((d) => d > 0);
 
   if (pOn && !cOn) {
+    // Before calling it missing, look one level in. A port routinely moves a
+    // transition off the root and onto an inner panel — prod animating an
+    // outer card while the port animates the content inside it. Reported as
+    // "cand has no transition" that is true of the NODE and false of the
+    // COMPONENT, which is the same mistake as comparing the wrong element, one
+    // level down instead of one level over.
+    const inner = descendantWithTransition(candNodes, c.key, p.transition.properties);
+    if (inner) {
+      out.push(
+        finding(
+          p,
+          "moved-to-descendant",
+          `prod transitions ${list(p.transition.properties)} over ${Math.max(...p.transition.durationsMs)}ms on this node; cand declares it on a DESCENDANT instead (${inner.key}: ${list(inner.transition.properties)} over ${Math.max(...inner.transition.durationsMs)}ms). The effect exists — the node carrying it differs, which is a structural difference, not a lost transition.`,
+          at,
+        ),
+      );
+      return out;
+    }
     out.push(
       finding(
         p,
         "missing-transition",
-        `prod transitions ${list(p.transition.properties)} over ${Math.max(...p.transition.durationsMs)}ms; cand has no transition (the change is instant)`,
+        `prod transitions ${list(p.transition.properties)} over ${Math.max(...p.transition.durationsMs)}ms; cand's node ${c.key} has no transition, and no descendant of it declares one either (the change is instant)`,
+        at,
       ),
     );
     return out;
@@ -108,6 +168,7 @@ function diffTransitions(p: MotionNode, c: MotionNode): MotionFinding[] {
         p,
         "extra-transition",
         `cand transitions ${list(c.transition.properties)}; prod does not (the migration added motion)`,
+        at,
       ),
     );
     return out;
@@ -120,13 +181,14 @@ function diffTransitions(p: MotionNode, c: MotionNode): MotionFinding[] {
         p,
         "property-set",
         `transitioned properties differ: prod [${list(p.transition.properties)}] vs cand [${list(c.transition.properties)}]`,
+        at,
       ),
     );
   }
   const pd = Math.max(...p.transition.durationsMs);
   const cd = Math.max(...c.transition.durationsMs);
   if (pd !== cd) {
-    out.push(finding(p, "duration", `transition duration ${pd}ms → ${cd}ms`));
+    out.push(finding(p, "duration", `transition duration ${pd}ms → ${cd}ms`, at));
   }
   if (!sameSet(p.transition.easings, c.transition.easings)) {
     out.push(
@@ -134,13 +196,14 @@ function diffTransitions(p: MotionNode, c: MotionNode): MotionFinding[] {
         p,
         "easing",
         `transition easing [${list(p.transition.easings)}] → [${list(c.transition.easings)}]`,
+        at,
       ),
     );
   }
   const pdel = Math.max(0, ...p.transition.delaysMs);
   const cdel = Math.max(0, ...c.transition.delaysMs);
   if (pdel !== cdel) {
-    out.push(finding(p, "delay", `transition delay ${pdel}ms → ${cdel}ms`));
+    out.push(finding(p, "delay", `transition delay ${pdel}ms → ${cdel}ms`, at));
   }
   return out;
 }
@@ -154,24 +217,25 @@ function keyframesFingerprint(k: KeyframesRule): string {
 
 function diffAnimations(p: MotionNode, c: MotionNode): MotionFinding[] {
   const out: MotionFinding[] = [];
+  const at = c.key;
   const pNames = p.animation.names.filter((n) => n && n !== "none");
   const cNames = c.animation.names.filter((n) => n && n !== "none");
 
   if (pNames.length > 0 && cNames.length === 0) {
     out.push(
-      finding(p, "missing-animation", `prod animates [${list(pNames)}]; cand has no animation`),
+      finding(p, "missing-animation", `prod animates [${list(pNames)}]; cand has no animation`, at),
     );
     return out;
   }
   if (pNames.length === 0 && cNames.length > 0) {
-    out.push(finding(p, "extra-animation", `cand animates [${list(cNames)}]; prod does not`));
+    out.push(finding(p, "extra-animation", `cand animates [${list(cNames)}]; prod does not`, at));
     return out;
   }
   if (pNames.length === 0) return out;
 
   const pd = Math.max(...p.animation.durationsMs);
   const cd = Math.max(...c.animation.durationsMs);
-  if (pd !== cd) out.push(finding(p, "duration", `animation duration ${pd}ms → ${cd}ms`));
+  if (pd !== cd) out.push(finding(p, "duration", `animation duration ${pd}ms → ${cd}ms`, at));
 
   // Names differ across stacks all the time (a hashed CSS-module name vs a
   // Tailwind one), so the NAME is not the comparison — the keyframe steps are.
@@ -182,7 +246,7 @@ function diffAnimations(p: MotionNode, c: MotionNode): MotionFinding[] {
     if (!pk) continue;
     if (!ck) {
       out.push(
-        finding(p, "keyframes", `prod's @keyframes ${name} has no counterpart on the cand side`),
+        finding(p, "keyframes", `prod's @keyframes ${name} has no counterpart on the cand side`, at),
       );
       continue;
     }
@@ -192,6 +256,7 @@ function diffAnimations(p: MotionNode, c: MotionNode): MotionFinding[] {
           p,
           "keyframes",
           `@keyframes differ (prod ${name}: ${pk.steps.length} steps, cand ${cname}: ${ck.steps.length} steps)`,
+          at,
         ),
       );
     }
@@ -237,7 +302,7 @@ export function diffMotion(
     }
     used.add(c);
     matched++;
-    findings.push(...diffTransitions(p, c), ...diffAnimations(p, c));
+    findings.push(...diffTransitions(p, c, cand.nodes), ...diffAnimations(p, c));
   }
 
   // Elements only on the cand side are reported by the box-tree diff as
@@ -275,13 +340,29 @@ export function isMotionClean(diff: MotionDiff): boolean {
  */
 export function groupMotionFindings(
   findings: MotionFinding[],
-): Array<{ kind: MotionFindingKind; detail: string; keys: string[]; weight: number }> {
-  const groups = new Map<string, { kind: MotionFindingKind; detail: string; keys: string[]; weight: number }>();
+): Array<{
+  kind: MotionFindingKind;
+  detail: string;
+  keys: string[];
+  candKey?: string;
+  weight: number;
+}> {
+  const groups = new Map<
+    string,
+    { kind: MotionFindingKind; detail: string; keys: string[]; candKey?: string; weight: number }
+  >();
   for (const f of findings) {
     const id = `${f.kind}\u0000${f.detail}`;
     const g = groups.get(id);
     if (g) g.keys.push(f.key);
-    else groups.set(id, { kind: f.kind, detail: f.detail, keys: [f.key], weight: f.weight });
+    else
+      groups.set(id, {
+        kind: f.kind,
+        detail: f.detail,
+        keys: [f.key],
+        ...(f.candKey ? { candKey: f.candKey } : {}),
+        weight: f.weight,
+      });
   }
   return [...groups.values()].sort(
     (a, b) => b.weight - a.weight || b.keys.length - a.keys.length || a.keys[0]!.localeCompare(b.keys[0]!),
@@ -306,6 +387,10 @@ export function formatMotionDiff(diff: MotionDiff, opts: { limit?: number } = {}
   for (const g of shown) {
     const head = g.keys.length > 1 ? `${g.keys[0]} (+${g.keys.length - 1} more)` : g.keys[0];
     lines.push(`${head}  ${g.kind}  ${g.detail}`);
+    // Name the cand node whenever label pairing matched across divergent
+    // structure. Without it the reader cannot check which element was read,
+    // which is how a finding gets believed about the wrong one.
+    if (g.candKey) lines.push(`    cand node: ${g.candKey}`);
     if (g.keys.length > 1) {
       // Name every one. A count tells the reader there are siblings; the list is
       // what stops them patching three of five and leaving the rest animating.

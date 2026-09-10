@@ -180,7 +180,15 @@ documented in `docs/cli.md` rather than left as folklore:
    per side and makes a wide selector usable. Prod-against-prod is now clean at
    both `header` and `body`, and that is the calibration procedure the docs
    recommend before trusting an unfamiliar page.
-6. **A declaration on several siblings is one finding, not some findings.**
+6. **The transition may be one level down.** Prod animates an outer floating
+   card; the port animates the panel inside it. "cand has no transition" was
+   true of the node and false of the component — the same mistake as comparing
+   the wrong element, one level down instead of one level over. Before calling a
+   transition missing, the diff now looks for it on a descendant and reports
+   `moved-to-descendant`: a structural difference, not a lost effect. Findings
+   also name the cand node whenever label pairing crossed a structural
+   difference, because a finding that names only one side cannot be checked.
+7. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the
