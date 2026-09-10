@@ -406,3 +406,15 @@ describe("diffMotion — the transition moved one level down", () => {
     expect(diffMotion(p, c).findings[0]?.candKey).toBeUndefined();
   });
 });
+
+
+describe("formatMotionDiff — the empty read", () => {
+  // Zero findings has two causes and only one of them is evidence. A selector
+  // that matched a container with no interactive descendants reports the same
+  // count as a component whose every hover survived the port.
+  it("distinguishes nothing to compare from clean", () => {
+    expect(formatMotionDiff(diffMotion(snap([]), snap([])))).toContain("nothing to compare");
+    const one = [node({ key: "a", transition: transition(["color"], 300) })];
+    expect(formatMotionDiff(diffMotion(snap(one), snap(structuredClone(one))))).toContain("clean");
+  });
+});

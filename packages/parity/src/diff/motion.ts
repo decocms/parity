@@ -380,7 +380,13 @@ export function groupMotionFindings(
 
 export function formatMotionDiff(diff: MotionDiff, opts: { limit?: number } = {}): string {
   if (isMotionClean(diff)) {
-    return `motion: clean (${diff.matched} interactive elements matched)${diff.truncated ? " — TRUNCATED" : ""}`;
+    // "clean" and "there was nothing to look at" are different answers, and
+    // only one of them is evidence. A selector that matched a container with no
+    // interactive descendants reports zero findings either way.
+    const caveat = diff.truncated ? " — TRUNCATED" : "";
+    return diff.matched === 0
+      ? `motion: nothing to compare — no interactive element paired inside the selector${caveat}`
+      : `motion: clean (${diff.matched} interactive elements matched)${caveat}`;
   }
   const limit = opts.limit ?? 30;
   const groups = groupMotionFindings(diff.findings);

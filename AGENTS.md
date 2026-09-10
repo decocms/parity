@@ -100,6 +100,14 @@ root/
 - A check that can only judge one side must **downgrade to `inconclusive`**, not
   guess. Localhost candidates render client-side in dev; prod may defer what cand
   SSRs. `src/diff/expected-divergence.ts` is where that lives.
+- **An empty result must never render as a pass.** The dangerous failure is not
+  the one that produces a wrong answer, it is the one that produces the answer
+  someone was hoping for: an empty diff, a zero-finding run, a green gate. A
+  harness that mounts nothing leaves a bare wrapper on both sides and the box
+  tree has no deltas to report, which is exactly what a convergence loop is
+  waiting to hear. `isBoxTreeInconclusive` and the "nothing to compare" motion
+  verdict are the two places this is enforced; anything new that can return
+  "no differences" needs to be able to say "nothing was compared" instead.
 - Every registered `--target` must declare a starter theme in
   `src/migrate/targets/index.ts` — a test asserts it. Two targets once emitted no
   theme at all, silently (#309).
