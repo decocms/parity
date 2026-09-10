@@ -99,9 +99,54 @@ const STRUCTURAL_PROPS = new Set([
   "grid-template-rows",
 ]);
 
-/** Weight given to a non-numeric change, in "px-equivalent" units. */
+/**
+ * Type on a node that actually carries text. A heading rendered at 48px/400
+ * where production has 22px/500 is a defect essentially every time: nobody
+ * arrives at the wrong type by a strategy decision, whereas container geometry
+ * differs between two stacks constantly and legitimately.
+ *
+ * Only when the node bears text — a `font-size` difference on an empty wrapper
+ * is inherited and changes nothing anybody sees.
+ */
+const TYPE_PROPS = new Set([
+  "font-size",
+  "font-weight",
+  "line-height",
+  "letter-spacing",
+  "text-transform",
+  "text-align",
+]);
+
+/**
+ * Ranking, in three tiers, because magnitude alone ranks a report backwards.
+ *
+ * On a real PLP the loudest row was `body rect.height 53046px → 5892px`: the
+ * legacy page ships its whole listing in one document, the port mounts a
+ * three-page window and appends as sentinels cross. A true statement about two
+ * pagination strategies, uninformative as parity, and structurally guaranteed
+ * to be the biggest number on the page. Two rows below it sat a heading at
+ * twice production's size and the wrong weight, shipped four hours earlier —
+ * found only because someone read past the top of the table.
+ *
+ * So type outranks any px delta, a value change outranks a nudge, and a px
+ * delta's weight is capped: past a few hundred pixels "huge" is all the
+ * ordering that is left, and letting it climb without limit buries everything
+ * that localizes a defect.
+ */
+const TYPE_CHANGE_WEIGHT = 2_000;
+const STRUCTURAL_CHANGE_WEIGHT = 1_000;
 const VALUE_CHANGE_WEIGHT = 8;
-const STRUCTURAL_CHANGE_WEIGHT = 40;
+const PX_WEIGHT_CEILING = 999;
+
+/** How much a numeric difference is worth for ordering. */
+function pxWeight(deltaPx: number): number {
+  return Math.min(Math.abs(deltaPx), PX_WEIGHT_CEILING);
+}
+
+/** True when this property/node pair is a statement about type. */
+function isTypeChange(prop: string, node: BoxNode): boolean {
+  return TYPE_PROPS.has(prop) && Boolean(node.text);
+}
 
 /**
  * Parse a single CSS length to px. Returns null for anything that is not one
@@ -542,11 +587,16 @@ export function diffBoxTrees(
           prod: a,
           cand: b,
           deltaPx: d,
-          weight: Math.abs(d),
+          weight: isTypeChange(prop, p) ? TYPE_CHANGE_WEIGHT + pxWeight(d) : pxWeight(d),
         });
         continue;
       }
 
+      const weight = isTypeChange(prop, p)
+        ? TYPE_CHANGE_WEIGHT
+        : STRUCTURAL_PROPS.has(prop)
+          ? STRUCTURAL_CHANGE_WEIGHT
+          : VALUE_CHANGE_WEIGHT;
       deltas.push({
         key: p.key,
         label: p.label,
@@ -554,7 +604,7 @@ export function diffBoxTrees(
         prod: a || "(empty)",
         cand: b || "(empty)",
         deltaPx: null,
-        weight: STRUCTURAL_PROPS.has(prop) ? STRUCTURAL_CHANGE_WEIGHT : VALUE_CHANGE_WEIGHT,
+        weight,
       });
     }
   }
