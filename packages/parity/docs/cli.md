@@ -585,6 +585,13 @@ Notes:
   to mount, a section that rendered empty, a `--cand-selector` typo — produces
   no deltas, and no deltas reads as agreement. `parity bench --fail-on-diff`
   treats it as not clean, so a porter's loop cannot exit through it.
+- A framework-generated `id` is not used as a label. React's `useId` output —
+  `:r0:` and `:R2m:` on React 18, `_r_2_` and `_R_1a_` on React 19 — is
+  documented as opaque and is not stable across runs: two consecutive reads of
+  the same build of the same page differed on exactly those rows, 2 out of 715.
+  Anything that diffs one run against another (`variance`, a CI comparison, a
+  before/after) would inherit that as permanent noise. An element whose only id
+  is generated falls through to the text evidence instead.
 - Caps at 400 nodes / depth 12. When a cap is hit the output says
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
@@ -646,8 +653,14 @@ the page contradicts you.
 
 A fresh browser therefore measures the fallback's metrics. One real heading came
 back 2.7% wider than production at every size, a text-width delta with no cause
-on the page. Since type now outranks geometry in the box-tree ranking, a lying
-font metric lands at the top of the table.
+on the page.
+
+Which tier that lands in is worth knowing: computed `font-size` and
+`font-weight` do not depend on which face actually painted, so the type rows are
+honest either way. What a fallback face corrupts is **measured width** — the px
+tier — where a phantom delta is indistinguishable from a real spacing
+regression. Verified against a real page: a second visit changed no type row and
+no rect row on a 715-row report.
 
 So `section`, `bench`, `states` and `locate` check whether any loaded face
 declares `optional` and, if one does, visit a second time with the file cached

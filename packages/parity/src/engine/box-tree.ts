@@ -72,6 +72,28 @@ export const BOX_TREE_KEYS: ReadonlyArray<string> = [
 const LABEL_ATTRS = ["data-section", "data-testid", "data-fs-section", "data-manifest-key", "id"];
 
 /**
+ * React's `useId` output, in both spellings it has shipped: `:r0:` / `:R2m:`
+ * (React 18) and `_r_2_` / `_R_1a_` (React 19).
+ *
+ * It has to be rejected as a label because it is not stable across runs. Two
+ * consecutive reads of the same build of the same page produced
+ * `only in cand (_r_2_)` and `only in cand (_r_a_)` — the only two rows out of
+ * 715 that differed. Everything that diffs one run against another (`variance`,
+ * a CI comparison, a before/after) inherits that as permanent noise, and it
+ * scales with how many generated ids the page has.
+ *
+ * React documents the value as opaque, so it carries no identity by
+ * construction. An element whose only id is a generated one is better off with
+ * no label at all, falling through to the text evidence.
+ */
+const GENERATED_ID = /^(?::[rR][0-9a-zA-Z]*:|_[rR]_[0-9a-zA-Z_]*_)$/;
+
+/** Exported for the test; the walker gets the pattern's source, since a RegExp cannot cross into `page.evaluate`. */
+export function isGeneratedId(value: string): boolean {
+  return GENERATED_ID.test(value);
+}
+
+/**
  * Tags with no layout box. `getBoundingClientRect` still answers for them —
  * with whatever the layout engine happens to have — so on one real PLP 41 of
  * the reported rows were `script` nodes, including
@@ -151,7 +173,7 @@ export async function readBoxTree(
     | { ok: false; reason: string };
   try {
     got = await page.evaluate(
-      ({ sel, keys, maxDepth, maxNodes, skipZeroArea, labelAttrs, skipTags }) => {
+      ({ sel, keys, maxDepth, maxNodes, skipZeroArea, labelAttrs, skipTags, generatedIdPattern }) => {
         try {
           const root = document.querySelector(sel);
           if (!root || !(root instanceof HTMLElement)) {
@@ -161,10 +183,15 @@ export async function readBoxTree(
           const nodes: BoxNode[] = [];
           let truncated = false;
 
+          const generatedId = new RegExp(generatedIdPattern);
           const labelOf = (el: Element): string | null => {
             for (const a of labelAttrs) {
               const v = el.getAttribute(a);
-              if (v) return v;
+              if (!v) continue;
+              // A framework-generated id is opaque and unstable; treat it as no
+              // label so the next evidence gets its turn.
+              if (a === "id" && generatedId.test(v)) continue;
+              return v;
             }
             return null;
           };
@@ -230,6 +257,7 @@ export async function readBoxTree(
         skipZeroArea,
         labelAttrs: LABEL_ATTRS,
         skipTags: NON_RENDERED,
+        generatedIdPattern: GENERATED_ID.source,
       },
     );
   } catch (err) {

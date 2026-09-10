@@ -230,8 +230,10 @@ documented in `docs/cli.md` rather than left as folklore:
     `check()` answers true, because the face loaded and simply went unused. One
     heading measured 2.7% wider than production at every size with no cause on
     the page. Every command that measures text now visits twice when a loaded
-    face declares `optional`. Type outranks geometry in the ranking, so a lying
-    font metric lands at the top of the table.
+    face declares `optional`. The tier it protects is the px one, not the type
+    one: computed `font-size` does not depend on which face painted, but
+    measured width does, and a phantom width delta is indistinguishable from a
+    real spacing regression.
 11. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest

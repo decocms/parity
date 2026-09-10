@@ -549,8 +549,11 @@ export async function waitForLayoutStable(
  *
  * A fresh browser therefore measures the fallback's metrics. One real heading
  * came back 2.7% wider than production at every size, which is a text-width
- * delta with no cause on the page. Since type now outranks geometry in the
- * box-tree report, a lying font metric lands at the top of the table.
+ * delta with no cause on the page. Note which tier that lands in: computed
+ * `font-size` and `font-weight` do not depend on which face painted, so the
+ * type rows are honest either way. What a fallback face corrupts is measured
+ * width — the px tier — where a phantom delta is indistinguishable from a real
+ * spacing regression.
  *
  * The fix is a second visit with the file cached. Only pages that actually
  * declare `optional` pay for it, and the caller is told so it can say so.
