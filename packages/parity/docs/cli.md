@@ -668,13 +668,37 @@ Notes:
   frequency, because nobody would be looking for it. `UNPAIRED` never fails the
   command; when nothing paired at all, the output says so in one line instead of
   printing a list of phantom defects.
-- **The tool flags its own scope artifacts.** On a `DIFFERS`, any missing
-  property that would *also* vanish if the component's open state rendered
-  outside the selector (`grid-template-*`, `rect.*`, explicit sizing) is named
-  as `possible scope artifact`, with the instruction to widen the selector or
-  bench the component first. Paint and type properties are excluded: those
-  restyle the hovered element itself, which is inside the tree whatever the
-  panel does.
+- **A hover that restructures the subtree invalidates the comparison, and the
+  tool says which properties it invalidated.** Measured on a production header:
+  hovering a nav item inserts 64 nodes inside `<header>` (69 descendants → 133).
+  That renumbers sibling indices, so the same structural path resolves to a
+  *different element* before and after, and the resulting `font-size` /
+  `letter-spacing` / `line-height` deltas are two unrelated elements subtracted
+  from each other. Reading the five nav items directly showed nothing changing
+  but `background-color` on the hovered one and `rect.y` by 1px.
+
+  So every property read across a mutation is quarantined:
+
+  ```
+  DIFFERS  header>…>li[1]>button[0] (Men)
+             prod also moves [rect.offsetY] on the element itself
+             not comparable: [font-size, grid-template-rows, letter-spacing,
+               line-height, margin-right, opacity, rect.height] — prod's hover
+               restructured this subtree by +64 nodes, which renumbers sibling
+               paths, so these were read on elements that may not be the same
+               ones. Bench the component, or pick a selector whose subtree the
+               hover does not restructure.
+  ```
+
+  The hovered element's own path is trusted regardless: insertions land inside
+  or beside it, never in its ancestor chain.
+
+  An earlier version of this rule split on the property's *category* — geometry
+  escapes, paint and type stay. That was a guess and it was wrong in both
+  directions: it reported five renumbering artifacts as defects, and it waved
+  off a genuine `rect.height` growth on a hovered element as "possible scope
+  artifact". The node a value was read on is the discriminator; the kind of
+  property never was.
 - **Effects pair by path, then by a unique label** (`data-testid`,
   `aria-label`, or the element's own text). The label pass is load-bearing
   across stacks: a migration routinely changes the ELEMENT, so a nav item that

@@ -147,9 +147,30 @@ documented in `docs/cli.md` rather than left as folklore:
 3. **The selector is the horizon.** Both signals only see inside it, so a panel
    that opens into a portal or a body-level overlay reads as a lost effect. Not
    theoretical: prod's mega-menu panel lives inside `<header>` and the port's
-   renders outside it. Documented with the two tells that distinguish it from a
-   defect (missing properties are all *layout* rather than *paint*, and a longer
-   settle changes nothing).
+   renders outside it.
+4. **A hover that restructures the subtree invalidates the comparison.** The
+   sharpest of the four, and it came from the migration session measuring
+   production directly rather than trusting the tool. Hovering a nav item
+   inserts 64 nodes inside `<header>` (69 descendants → 133), which renumbers
+   sibling indices — so the same path resolves to a different element before and
+   after, and the `font-size`/`letter-spacing`/`line-height` deltas were two
+   unrelated elements subtracted from each other. Every property read across a
+   mutation is now quarantined, with the node count as the reason, and the
+   hovered element's own path is still trusted.
+
+   Worth recording that the first fix for this was a property-category
+   heuristic — geometry escapes a portal, paint and type stay on the element —
+   and it was wrong in both directions: five renumbering artifacts reported as
+   defects, and a genuine `rect.height` growth on a hovered element waved off.
+   The node a value was read on is the discriminator; the kind of property never
+   was. On that header the command went from 5 false positives to 0, while
+   keeping the 3 real `extra-transition` findings.
+5. **A declaration on several siblings is one finding, not some findings.**
+   `transition-colors` was reported on three elements and sat on several more,
+   all carrying the identical declaration; patching the named ones left the rest
+   animating. Findings now group by declaration and name every element in the
+   group, and structural `only-in-*` rows collapse to a count because the
+   box-tree diff owns those.
 
 **Known limit, measured on the same run.** Against a whole header whose two
 sides have different wrapper markup and no shared `data-section`, alignment came

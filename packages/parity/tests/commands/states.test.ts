@@ -1,11 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { type StateEffect, diffEffects } from "../../src/commands/states.ts";
 
-const effect = (target: string, properties: string[], label: string | null = null): StateEffect => ({
+/**
+ * By default every change is read on the hovered element (not revealed), which
+ * is the comparable case. `revealedProps` marks the ones that came in with
+ * content the hover opened.
+ */
+const effect = (
+  target: string,
+  properties: string[],
+  label: string | null = null,
+  opts: { uncomparableProps?: string[]; subtreeMutation?: number } = {},
+): StateEffect => {
+  const uncomparable = new Set(opts.uncomparableProps ?? []);
+  return {
+    target,
+    label,
+    changedProps: properties.length,
+    properties: [...properties].sort(),
+    changes: [...properties].sort().map((prop) => ({
+      node: uncomparable.has(prop) ? `${target}>panel[0]` : target,
+      prop,
+      comparable: !uncomparable.has(prop),
+    })),
+    subtreeMutation: opts.subtreeMutation ?? (uncomparable.size > 0 ? 64 : 0),
+  };
+};
+
+/** Hovered, and nothing moved — the evidence that separates LOST from UNPAIRED. */
+const inertEffect = (target: string, label: string | null = null): StateEffect => ({
   target,
   label,
-  changedProps: properties.length,
-  properties: [...properties].sort(),
+  changedProps: 0,
+  properties: [],
+  changes: [],
+  subtreeMutation: 0,
 });
 
 describe("diffEffects", () => {
@@ -16,7 +45,7 @@ describe("diffEffects", () => {
   it("reports an effect prod has and cand lost", () => {
     const { lost, unpaired, added, changed } = diffEffects(
       [effect("nav>a[0]", ["color", "background-color"], "Sale")],
-      [{ target: "nav>a[0]", label: "Sale", changedProps: 0, properties: [] }],
+      [inertEffect("nav>a[0]", "Sale")],
     );
     expect(lost.map((e) => e.target)).toEqual(["nav>a[0]"]);
     expect(lost[0]?.properties).toEqual(["background-color", "color"]);
@@ -152,12 +181,7 @@ describe("diffEffects — cross-stack pairing", () => {
 });
 
 describe("diffEffects — LOST vs UNPAIRED", () => {
-  const inert = (target: string, label: string | null = null): StateEffect => ({
-    target,
-    label,
-    changedProps: 0,
-    properties: [],
-  });
+  const inert = inertEffect;
 
   // The distinction the whole verdict split exists for. A cand element that was
   // hovered and moved nothing is evidence; a cand element we never found is the
@@ -201,34 +225,83 @@ describe("diffEffects — LOST vs UNPAIRED", () => {
   });
 });
 
-describe("diffEffects — scope suspicion", () => {
-  // A panel that opens into a portal takes its GEOMETRY out of the subtree, so
-  // those properties going missing is as consistent with a scope escape as with
-  // a defect. The tool says so instead of leaving it in the docs for someone to
-  // remember at the wrong moment.
-  it("names the missing properties that a portal would also take away", () => {
+describe("diffEffects — what is comparable", () => {
+  // Measured on production, not assumed. Hovering `Men` at 1440 and reading all
+  // five nav items 900ms later: four move `rect.y` by 1px and nothing else; the
+  // hovered one adds `background-color`. `font-size`, `letter-spacing`,
+  // `line-height`, `opacity` and both margins are UNCHANGED on every item.
+  //
+  // They appeared in the diff because the hover inserts 64 nodes INSIDE the
+  // header (69 descendants → 133, measured), which renumbers sibling indices —
+  // so the same structural path resolves to a different element before and
+  // after, and the "change" is two unrelated elements subtracted from each
+  // other. Not a property-category problem, which is what the first version of
+  // this rule guessed.
+  it("quarantines properties read across a DOM mutation", () => {
     const p = [
       effect(
         "header>button[0]",
-        ["color", "grid-template-rows", "rect.height", "letter-spacing"],
-        "New In",
+        ["rect.offsetY", "font-size", "letter-spacing", "grid-template-rows", "rect.height"],
+        "Men",
+        {
+          uncomparableProps: ["font-size", "letter-spacing", "grid-template-rows", "rect.height"],
+          subtreeMutation: 64,
+        },
       ),
     ];
-    const c = [effect("header>a[0]", ["color"], "New In")];
+    const c = [effect("header>a[0]", ["background-color"], "Men")];
     const { changed } = diffEffects(p, c);
-    expect(changed[0]?.missing).toEqual(["grid-template-rows", "letter-spacing", "rect.height"]);
-    expect(changed[0]?.scopeSuspect).toEqual(["grid-template-rows", "rect.height"]);
+    expect(changed[0]?.onElement).toEqual(["rect.offsetY"]);
+    expect(changed[0]?.notComparable).toEqual([
+      "font-size",
+      "grid-template-rows",
+      "letter-spacing",
+      "rect.height",
+    ]);
   });
 
-  // Paint and type properties restyle the hovered element itself, which is
-  // inside the tree whatever the panel does — so they are never scope-suspect,
-  // and a finding made only of them is a real in-scope difference.
-  it("leaves paint and type properties out of the suspicion", () => {
-    const p = [effect("header>button[0]", ["color", "letter-spacing", "font-size"], "X")];
-    const c = [effect("header>a[0]", ["color"], "X")];
+  // The inverse error the property-category split had to make: a nav item that
+  // genuinely grows on hover was waved off because `rect.height` was on a list.
+  // Read on the hovered element with no mutation, it is a finding.
+  it("keeps a geometry change on the hovered element as a real finding", () => {
+    const p = [effect("header>button[0]", ["rect.height", "color"], "Men")];
+    const c = [effect("header>a[0]", ["color"], "Men")];
     const { changed } = diffEffects(p, c);
-    expect(changed[0]?.missing).toEqual(["font-size", "letter-spacing"]);
-    expect(changed[0]?.scopeSuspect).toEqual([]);
+    expect(changed[0]?.onElement).toEqual(["rect.height"]);
+    expect(changed[0]?.notComparable).toEqual([]);
+  });
+
+  // A hover that changes nothing structurally leaves every path stable, so the
+  // whole diff is comparable however exotic the properties are.
+  it("trusts the whole diff when the hover restructures nothing", () => {
+    const p = [
+      effect("header>button[0]", ["grid-template-rows", "font-size"], "Men", {
+        subtreeMutation: 0,
+      }),
+    ];
+    const c = [effect("header>a[0]", ["font-size"], "Men")];
+    const { changed } = diffEffects(p, c);
+    expect(changed[0]?.onElement).toEqual(["grid-template-rows"]);
+    expect(changed[0]?.notComparable).toEqual([]);
+  });
+
+  // The hovered element's own path survives a mutation: the insertions are
+  // inside or beside it, never in its ancestor chain.
+  it("trusts the hovered element's own path even under mutation", () => {
+    const p = [
+      {
+        ...effect("header>button[0]", ["background-color", "opacity"], "Men"),
+        changes: [
+          { node: "header>button[0]", prop: "background-color", comparable: true },
+          { node: "header>panel[0]>span[3]", prop: "opacity", comparable: false },
+        ],
+        subtreeMutation: 52,
+      },
+    ];
+    const c = [effect("header>a[0]", [], "Men")];
+    const { changed, lost } = diffEffects(p, c);
+    expect(lost.map((e) => e.label)).toEqual(["Men"]);
+    expect(changed).toEqual([]);
   });
 
   it("reports properties cand moves that prod does not", () => {
@@ -239,3 +312,94 @@ describe("diffEffects — scope suspicion", () => {
     expect(changed[0]?.missing).toEqual([]);
   });
 });
+
+describe("diffEffects — LOST vs UNPAIRED", () => {
+  const inert = inertEffect;
+
+  // The distinction the whole verdict split exists for. A cand element that was
+  // hovered and moved nothing is evidence; a cand element we never found is the
+  // absence of evidence. Calling the second one LOST is a confident wrong
+  // finding, and it costs more than a gap because it sends someone to rewrite
+  // working code.
+  it("calls it LOST only when the cand element was hovered and stayed inert", () => {
+    const p = [effect("header>a[0]", ["color"], "Buy")];
+    const c = [inert("header>a[0]", "Buy")];
+    const d = diffEffects(p, c);
+    expect(d.lost.map((e) => e.label)).toEqual(["Buy"]);
+    expect(d.unpaired).toEqual([]);
+  });
+
+  it("calls it UNPAIRED when no counterpart was found at all", () => {
+    const d = diffEffects([effect("header>a[0]", ["color"], "Buy")], []);
+    expect(d.lost).toEqual([]);
+    expect(d.unpaired.map((e) => e.label)).toEqual(["Buy"]);
+  });
+
+  it("keeps UNPAIRED out of LOST even when several prod effects go unmatched", () => {
+    const p = [
+      effect("header>button[0]", ["color"], "A"),
+      effect("header>button[1]", ["color"], "B"),
+      effect("header>button[2]", ["color"], "C"),
+    ];
+    const c = [inert("header>a[0]", "A")];
+    const d = diffEffects(p, c);
+    expect(d.lost.map((e) => e.label)).toEqual(["A"]);
+    expect(d.unpaired.map((e) => e.label)).toEqual(["B", "C"]);
+  });
+
+  it("treats a no-op on both sides as agreement, not a finding", () => {
+    const d = diffEffects([inert("header>a[0]", "Buy")], [inert("header>a[0]", "Buy")]);
+    expect([d.lost, d.unpaired, d.added, d.changed]).toEqual([[], [], [], []]);
+  });
+
+  it("does not report a cand no-op as an ADDED effect", () => {
+    const d = diffEffects([], [inert("header>a[0]"), effect("header>a[1]", ["color"])]);
+    expect(d.added.map((e) => e.target)).toEqual(["header>a[1]"]);
+  });
+});
+
+describe("diffEffects — LOST vs UNPAIRED", () => {
+  const inert = inertEffect;
+
+  // The distinction the whole verdict split exists for. A cand element that was
+  // hovered and moved nothing is evidence; a cand element we never found is the
+  // absence of evidence. Calling the second one LOST is a confident wrong
+  // finding, and it costs more than a gap because it sends someone to rewrite
+  // working code.
+  it("calls it LOST only when the cand element was hovered and stayed inert", () => {
+    const p = [effect("header>a[0]", ["color"], "Buy")];
+    const c = [inert("header>a[0]", "Buy")];
+    const d = diffEffects(p, c);
+    expect(d.lost.map((e) => e.label)).toEqual(["Buy"]);
+    expect(d.unpaired).toEqual([]);
+  });
+
+  it("calls it UNPAIRED when no counterpart was found at all", () => {
+    const d = diffEffects([effect("header>a[0]", ["color"], "Buy")], []);
+    expect(d.lost).toEqual([]);
+    expect(d.unpaired.map((e) => e.label)).toEqual(["Buy"]);
+  });
+
+  it("keeps UNPAIRED out of LOST even when several prod effects go unmatched", () => {
+    const p = [
+      effect("header>button[0]", ["color"], "A"),
+      effect("header>button[1]", ["color"], "B"),
+      effect("header>button[2]", ["color"], "C"),
+    ];
+    const c = [inert("header>a[0]", "A")];
+    const d = diffEffects(p, c);
+    expect(d.lost.map((e) => e.label)).toEqual(["A"]);
+    expect(d.unpaired.map((e) => e.label)).toEqual(["B", "C"]);
+  });
+
+  it("treats a no-op on both sides as agreement, not a finding", () => {
+    const d = diffEffects([inert("header>a[0]", "Buy")], [inert("header>a[0]", "Buy")]);
+    expect([d.lost, d.unpaired, d.added, d.changed]).toEqual([[], [], [], []]);
+  });
+
+  it("does not report a cand no-op as an ADDED effect", () => {
+    const d = diffEffects([], [inert("header>a[0]"), effect("header>a[1]", ["color"])]);
+    expect(d.added.map((e) => e.target)).toEqual(["header>a[1]"]);
+  });
+});
+
