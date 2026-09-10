@@ -471,6 +471,80 @@ export async function waitForSkeletonsToResolve(page: Page, maxMs = 10_000): Pro
   }
 }
 
+/** What `waitForLayoutStable` observed, so a caller can say it gave up. */
+export interface LayoutSettle {
+  /** True when the signature stopped changing before the budget ran out. */
+  stable: boolean;
+  /** `document.body.scrollHeight` at the last sample. */
+  heightPx: number;
+  waitedMs: number;
+  samples: number;
+}
+
+/** Consecutive identical samples that count as settled. */
+const SETTLE_SAMPLES = 3;
+const SETTLE_INTERVAL_MS = 200;
+
+/**
+ * Wait until the page stops growing, then let the caller measure.
+ *
+ * A fixed `--wait` is a guess about how long the other side takes, and the
+ * guess is systematically wrong for the comparison this tool exists to make. A
+ * legacy storefront renders its product grid server-side; the port fetches
+ * shopper-dependent data in the browser. A settle tuned to the first measures
+ * the second before its cells exist, and the diff then reports
+ * `body rect.height 57038px → 5892px` — a 51,000px "regression" that is
+ * entirely "you looked too early". Moving rendering from the server to the
+ * client is a normal thing for a migration to do, so this is the common case,
+ * not an edge one.
+ *
+ * The signature is height plus element count, because a grid that fills a
+ * fixed-height container changes the second and not the first. Never throws,
+ * and never silently succeeds: when the budget runs out the caller gets
+ * `stable: false` and is expected to say so next to the numbers.
+ */
+export async function waitForLayoutStable(
+  page: Page,
+  maxMs = 8_000,
+): Promise<LayoutSettle> {
+  const start = Date.now();
+  const sample = () =>
+    page
+      .evaluate(() => ({
+        height: document.body?.scrollHeight ?? 0,
+        elements: document.querySelectorAll("*").length,
+      }))
+      .catch(() => null);
+
+  let last: { height: number; elements: number } | null = null;
+  let repeats = 0;
+  let samples = 0;
+  while (Date.now() - start < maxMs) {
+    const now = await sample();
+    samples++;
+    if (!now) break;
+    repeats = last && now.height === last.height && now.elements === last.elements ? repeats + 1 : 0;
+    last = now;
+    if (repeats + 1 >= SETTLE_SAMPLES) {
+      return { stable: true, heightPx: now.height, waitedMs: Date.now() - start, samples };
+    }
+    await page.waitForTimeout(SETTLE_INTERVAL_MS).catch(() => undefined);
+  }
+  return {
+    stable: false,
+    heightPx: last?.height ?? 0,
+    waitedMs: Date.now() - start,
+    samples,
+  };
+}
+
+/** One line for the reader when the page never settled. */
+export function formatSettleCaveat(side: string, settle: LayoutSettle): string | null {
+  return settle.stable
+    ? null
+    : `${side}: layout still changing after ${settle.waitedMs}ms (height ${settle.heightPx}px) — measured anyway, so a large rect delta may be a timing artifact`;
+}
+
 /**
  * Result returned by `scrollFullPage` so the caller can log diagnostics
  * (final scroll height, step count, whether budget was exhausted).

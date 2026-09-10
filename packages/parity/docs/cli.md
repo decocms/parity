@@ -436,12 +436,26 @@ with an unpaired parent, and accepting the subtree root three levels up as the
 justifying ancestor produced 18 of the 25 rows in that report — a scrim
 measured against a nav row.
 
-Two sanity checks apply to any pairing that rests on position rather than on a
-label: a rendered box is not the same element as a collapsed one, and a box
-carrying text is not the same element as a box carrying none. Neither check
-applies to an anchored pairing — when a label proves the identity, a box that
-collapsed or lost its text is the defect being hunted and gets reported as one.
-It is position that never justifies the claim.
+Three sanity checks apply to any pairing that rests on position rather than on
+a label:
+
+- A rendered box is not the same element as a collapsed one.
+- A box carrying text is not the same element as a box carrying none.
+- Two boxes whose text shares no word are not the same element. Both sides must
+  have words of three characters or more, and one word in common is enough, so
+  truncation at 40 characters and a stray nested label do not break a good
+  pairing.
+
+None of them applies to an anchored pairing — when a label proves the identity,
+a box that collapsed or lost its text is the defect being hunted and gets
+reported as one. It is position that never justifies the claim.
+
+That last check is the residue the structural rules cannot reach. One header's
+action cluster began with a 32px icon button on prod where the port began with
+its 180px search pill: same paired parent, same path segment, both rendered,
+both carrying text. Every structural guard passed and the report read
+`rect.width 32px → 180px`, which is worse than an absurd number because it looks
+like a defect worth fixing. The only evidence available was the words inside.
 
 **Why the order is not "path first".** Two stacks laid a header out in the
 opposite order — prod `div[0]>div[1]>div[0]` desktop over `div[0]>div[0]`
@@ -529,6 +543,16 @@ not read the magnitudes until `matched` says you can.
 
 Notes:
 
+- `<script>`, `<style>`, `<link>` and the other non-rendered tags are skipped.
+  `getBoundingClientRect` answers for them with whatever the engine happens to
+  hold, and on one real PLP 41 of the reported rows were `script` nodes —
+  `body>script[1] rect.offsetY 318px → -20px  -338`, large numbers about
+  elements that do not render.
+- A node that is visually hidden on one side and rendered on the other collapses
+  to a single `visually-hidden: yes → no` row. `sr-only` is a 1px
+  absolutely-positioned element holding the label a sighted user reads off an
+  icon; its width, position, overflow and white-space are one fact, and one row
+  is what that fact deserves.
 - Differences of 1px or less are dropped. That is subpixel rounding and
   font-metric noise between two engines rendering the same thing; a real spacing
   regression is never 1px.
@@ -587,6 +611,40 @@ Rules:
 `parity variance` is the next step from here: the band says the score moves, and
 running it on two runs of *unchanged* code proves which part of the movement was
 noise.
+
+### Measuring at the right moment
+
+`--wait` is a guess about how long the *other* side takes to render, and for
+this tool's central comparison the guess is systematically wrong. A legacy
+storefront renders its product grid server-side; the port fetches
+shopper-dependent data in the browser. A settle tuned to the first measures the
+second before its cells exist, and the diff reports:
+
+```
+body             rect.height  57038.11px → 5892.09px   -51146
+body>section[14] rect.height  56279.81px →   137.00px  -56142
+```
+
+A 51,000px height "regression" that is entirely *you looked too early*. Moving
+rendering from the server to the client is a normal thing for a migration to
+do, so this is the common case rather than an edge one.
+
+So `section`, `bench` and `states` all wait for the layout to stop changing
+before they measure: `document.body.scrollHeight` plus the element count —
+because a grid that fills a fixed-height container changes the second and not
+the first — sampled every 200ms until three identical readings, with an 8s
+budget. A longer fixed wait would be slower for everyone and still a guess.
+
+When the budget runs out the command measures anyway and says so, next to the
+numbers rather than in a log line above them:
+
+```
+  cand: layout still changing after 8000ms (height 5892px) — measured anyway,
+        so a large rect delta may be a timing artifact
+```
+
+`parity bench` records the same in `bench-<component>-<viewport>.json` under
+`settle`.
 
 ## `parity variance` — is the score trustworthy?
 

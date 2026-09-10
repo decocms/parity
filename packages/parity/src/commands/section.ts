@@ -9,13 +9,20 @@ import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import { scrollFullPage, waitForSkeletonsToResolve } from "../engine/collect.ts";
+
 import {
   type ComputedStylesNotFound,
   type ComputedStylesResult,
   SECTION_STYLE_KEYS,
 } from "../engine/computed-styles.ts";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  scrollFullPage,
+  waitForLayoutStable,
+  waitForSkeletonsToResolve,
+} from "../engine/collect.ts";
 import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
@@ -225,6 +232,15 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
     if (boxTree) printBoxTree(boxTree);
+    // Next to the numbers, not in a log line above them: a large rect delta on
+    // a page that never settled is a timing artifact until proven otherwise.
+    for (const [side, data] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      const caveat = data.settle && formatSettleCaveat(side, data.settle);
+      if (caveat) console.log(chalk.yellow(`  ${caveat}`));
+    }
     if (heatmap) printHeatmap(heatmap, heatmapPath);
     if (bundlePaths) printBundlePaths(bundlePaths);
     if (llmSummary) printLlmSummary(llmSummary);
@@ -245,6 +261,8 @@ export interface SideData {
   cssSourceError?: string;
   /** Subtree box snapshot when --box-tree was on. */
   boxTree?: BoxTreeResult | BoxTreeNotFound;
+  /** Whether the page stopped growing before it was measured. */
+  settle?: LayoutSettle;
 }
 
 /**
@@ -304,6 +322,8 @@ async function gatherSide(
     await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    // `--wait` is a guess about the other side's timing; this is the measurement.
+    result.settle = await waitForLayoutStable(page);
 
     // Stabilize carousels BEFORE both the screenshot AND the computed-style
     // read — the issue's motivating bug involves a section that shifts
