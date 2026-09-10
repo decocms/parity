@@ -14,6 +14,7 @@
  */
 
 import type { KeyframesRule, MotionNode, MotionSnapshot } from "../engine/motion.ts";
+import { canonicalLabel, type LabelAliases } from "../migrate/aliases.ts";
 
 export type MotionFindingKind =
   | "moved-to-descendant"
@@ -267,6 +268,8 @@ function diffAnimations(p: MotionNode, c: MotionNode): MotionFinding[] {
 export interface DiffMotionOptions {
   maxFindings?: number;
   truncated?: boolean;
+  /** Plan-derived spelling table for the label pass. See `../migrate/aliases.ts`. */
+  aliases?: LabelAliases;
 }
 
 export function diffMotion(
@@ -280,7 +283,8 @@ export function diffMotion(
   const labelSeen = new Map<string, MotionNode | null>();
   for (const n of cand.nodes) {
     if (!n.label) continue;
-    labelSeen.set(n.label, labelSeen.has(n.label) ? null : n);
+    const k = canonicalLabel(opts.aliases, n.label);
+    labelSeen.set(k, labelSeen.has(k) ? null : n);
   }
   const byLabel = new Map<string, MotionNode>();
   for (const [k, v] of labelSeen) if (v) byLabel.set(k, v);
@@ -290,7 +294,12 @@ export function diffMotion(
   let matched = 0;
 
   for (const p of prod.nodes) {
-    const c = byKey.get(p.key) ?? (p.label ? byLabel.get(p.label) : undefined);
+    // Label before path, the same order the box-tree diff uses and for the same
+    // reason: two stacks nest a section differently, so an index that happens to
+    // match is weaker evidence than a name that does.
+    const c =
+      (p.label ? byLabel.get(canonicalLabel(opts.aliases, p.label)) : undefined) ??
+      byKey.get(p.key);
     if (!c || used.has(c)) {
       // An element that only exists on one side is a structural difference the
       // box-tree diff already reports in detail. Noted here only so a missing

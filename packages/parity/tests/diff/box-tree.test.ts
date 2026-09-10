@@ -211,3 +211,142 @@ describe("formatBoxTreeDiff", () => {
     expect(out).toContain("Header/Menu");
   });
 });
+
+/**
+ * The inverted header, from a real pair: the two stacks order the mobile and
+ * desktop rows oppositely, so their structural paths collide. Pairing by path
+ * first put prod's visible desktop row against the port's `display: none`
+ * mobile one, and the resulting `flex → none` / `1380px → 0px` rows sorted to
+ * the top of the report — a mispairing always produces bigger numbers than a
+ * real defect, so the genuine findings ended up buried under it.
+ */
+function invertedHeader() {
+  const prod = [
+    node({ key: "header", rect: { x: 0, y: 0, width: 1380, height: 100 } }),
+    node({ key: "header>div[0]" }),
+    // Mobile scrim: present but tall on the desktop viewport.
+    node({
+      key: "header>div[0]>div[0]",
+      styles: { display: "block" },
+      rect: { x: 0, y: 0, width: 1380, height: 900 },
+    }),
+    node({ key: "header>div[0]>div[1]", rect: { x: 0, y: 0, width: 1380, height: 28 } }),
+    node({
+      key: "header>div[0]>div[1]>div[0]",
+      styles: { display: "flex", position: "fixed" },
+      rect: { x: 0, y: 0, width: 1380, height: 28 },
+    }),
+    node({ key: "header>div[0]>div[1]>div[0]>nav[0]" }),
+    node({ key: "header>div[0]>div[1]>div[0]>nav[0]>ul[0]" }),
+    node({ key: "header>div[0]>div[1]>div[0]>nav[0]>ul[0]>li[0]" }),
+    node({ key: "header>div[0]>div[1]>div[0]>nav[0]>ul[0]>li[0]>button[0]", text: "New In" }),
+  ];
+  const cand = [
+    node({ key: "header", rect: { x: 0, y: 0, width: 1380, height: 100 } }),
+    node({ key: "header>div[0]" }),
+    node({
+      key: "header>div[0]>div[0]",
+      styles: { display: "flex", position: "sticky" },
+      rect: { x: 0, y: 0, width: 1380, height: 28 },
+    }),
+    node({ key: "header>div[0]>div[0]>nav[0]" }),
+    node({ key: "header>div[0]>div[0]>nav[0]>ul[0]" }),
+    node({ key: "header>div[0]>div[0]>nav[0]>ul[0]>li[0]" }),
+    node({ key: "header>div[0]>div[0]>nav[0]>ul[0]>li[0]>a[0]", text: "New In" }),
+    // Mobile, collapsed on this viewport.
+    node({
+      key: "header>div[0]>div[1]",
+      styles: { display: "none" },
+      rect: { x: 0, y: 0, width: 0, height: 0 },
+    }),
+    node({
+      key: "header>div[0]>div[1]>div[0]",
+      styles: { display: "none" },
+      rect: { x: 0, y: 0, width: 0, height: 0 },
+    }),
+  ];
+  return { prod, cand };
+}
+
+describe("alignBoxTrees — evidence order", () => {
+  it("pairs a text-identified leaf across a changed element type", () => {
+    const { prod, cand } = invertedHeader();
+    const { pairs } = alignBoxTrees(prod, cand);
+    const leaf = pairs.find(
+      ([p]) => p.key === "header>div[0]>div[1]>div[0]>nav[0]>ul[0]>li[0]>button[0]",
+    );
+    expect(leaf?.[1].key).toBe("header>div[0]>div[0]>nav[0]>ul[0]>li[0]>a[0]");
+  });
+
+  it("propagates the leaf anchor up to the two desktop rows", () => {
+    const { prod, cand } = invertedHeader();
+    const { pairs } = alignBoxTrees(prod, cand);
+    const row = pairs.find(([p]) => p.key === "header>div[0]>div[1]>div[0]");
+    expect(row?.[1].key).toBe("header>div[0]>div[0]");
+  });
+
+  it("never pairs the visible desktop row against the hidden mobile one", () => {
+    const { prod, cand } = invertedHeader();
+    const { pairs } = alignBoxTrees(prod, cand);
+    for (const [p, c] of pairs) {
+      const wrong = p.styles.display === "flex" && c.styles.display === "none";
+      expect(wrong).toBe(false);
+    }
+  });
+
+  // The point of the pairing work: what survives to the top of the table is the
+  // real difference, not the artifact of a collided index.
+  it("reports the real difference instead of a 1380px artifact", () => {
+    const { prod, cand } = invertedHeader();
+    const diff = diffBoxTrees(prod, cand);
+    expect(diff.deltas.some((d) => d.prop === "position")).toBe(true);
+    expect(diff.deltas.some((d) => d.deltaPx !== null && Math.abs(d.deltaPx) > 800)).toBe(false);
+  });
+
+  it("still pairs by path where no anchor exists", () => {
+    const prod = [node({ key: "div", styles: { color: "red" } }), node({ key: "div>span[0]" })];
+    const cand = [node({ key: "div", styles: { color: "blue" } }), node({ key: "div>span[0]" })];
+    const { pairs, onlyInProd } = alignBoxTrees(prod, cand);
+    expect(pairs).toHaveLength(2);
+    expect(onlyInProd).toHaveLength(0);
+  });
+
+  // A path pairing is the weakest evidence there is, so it does not get to
+  // claim that a rendered box and a collapsed one are the same element. When an
+  // anchor proves the identity the pairing stands and the collapse is reported.
+  it("refuses a path-only pairing between a rendered and a collapsed box", () => {
+    const prod = [node({ key: "div>a[0]", rect: { x: 0, y: 0, width: 200, height: 40 } })];
+    const cand = [
+      node({ key: "div>a[0]", styles: { display: "none" }, rect: { x: 0, y: 0, width: 0, height: 0 } }),
+    ];
+    expect(alignBoxTrees(prod, cand).pairs).toHaveLength(0);
+  });
+
+  it("keeps that pairing when a label proves the two are the same element", () => {
+    const prod = [
+      node({
+        key: "div>a[0]",
+        label: "Header/Cta",
+        styles: { display: "block" },
+        rect: { x: 0, y: 0, width: 200, height: 40 },
+      }),
+    ];
+    const cand = [
+      node({
+        key: "div>b[3]",
+        label: "Header/Cta",
+        styles: { display: "none" },
+        rect: { x: 0, y: 0, width: 0, height: 0 },
+      }),
+    ];
+    const { pairs } = alignBoxTrees(prod, cand);
+    expect(pairs).toHaveLength(1);
+    expect(diffBoxTrees(prod, cand).deltas.some((d) => d.prop === "display")).toBe(true);
+  });
+
+  it("drops a repeated text run rather than pairing two unrelated elements", () => {
+    const prod = [node({ key: "ul>li[0]", text: "Shop" }), node({ key: "ul>li[1]", text: "Shop" })];
+    const cand = [node({ key: "ul>li[9]", text: "Shop" })];
+    expect(alignBoxTrees(prod, cand).pairs).toHaveLength(0);
+  });
+});

@@ -401,18 +401,82 @@ Deterministic: no LLM, no token cost, and two runs on unchanged pages print
 identically — so a fix loop can gate on it. Longhand properties
 (`margin-top`, not `margin`) so every difference has a magnitude to sort by.
 
-How the two trees are paired, and why it matters: nodes match on a structural
-path (`header>div[0]>a[2]`, indexed among same-tag siblings so one extra
-wrapper does not renumber everything after it). Whatever is left over then
-matches on a **unique** `data-section` / `data-testid` / `id`. The label pass is
-not a nicety — the two sides are different stacks, so they agree on
-`data-section="Header/Menu"` and agree on almost none of the wrapper markup.
-Without it, a real cross-stack comparison reports the whole subtree as
-unmatched.
+#### How the two trees are paired
+
+Strongest evidence first, because a wrong pairing does not produce a small
+error — it produces the loudest rows in the report.
+
+1. **Anchors.** A **unique** `data-section` / `data-testid` / `id`
+   (canonicalised through `--plan-dir`, below), then a **unique** text run of
+   three characters or more. Text is deliberately tag-blind: prod's
+   `<button>New In` and the port's `<a>New In` are the same nav item, and that
+   difference is a finding, not a reason to refuse the pairing. The subtree root
+   is an anchor by construction — it is what `--selector` named.
+2. **Ancestor propagation.** Wrapper `div`s carry no label and no text, so
+   nothing identifies them directly — but if two leaves are provably the same
+   element, their parents very probably are too. Each anchor's chain is walked
+   up in lockstep while the tags agree, and down through only children. The
+   nearest claim to an anchor wins, and a node two anchors claim differently at
+   the same distance is dropped: disagreement is evidence the chains do not
+   correspond, not a tie to break.
+3. **The structural path** (`header>div[0]>a[2]`, indexed among same-tag
+   siblings) for whatever is left, and only where it agrees with an already
+   paired ancestor.
+
+Two refusals matter as much as the passes. A path pairing may not cross a
+paired ancestor. And a path pairing may not claim that a rendered box and a
+collapsed one are the same element — when an anchor proves the identity the
+pairing stands and the collapse is reported as the defect it is, but the path
+alone never justifies it.
+
+**Why the order is not "path first".** Two stacks laid a header out in the
+opposite order — prod `div[0]>div[1]>div[0]` desktop over `div[0]>div[0]`
+mobile, the port the reverse. The paths collide, so prod's visible desktop row
+paired against the port's `display: none` mobile one:
+
+```
+header>div[0]>div[1]>div[0]        rect.width   1380px → 0px   -1380
+header>div[0]>div[0]               rect.height   900px → 28px   -872
+header>div[0]>div[1]>div[0]        display      flex → none
+header>div[0]>div[0]               display      block → flex
+```
+
+Every one of those is an artifact of one index collision, and they sort to the
+top because a mispairing produces bigger numbers than any real defect — burying
+the two true findings (`position: fixed → sticky`, a `margin-left` inset). The
+label pass alone would not have saved it: both nodes are unlabelled wrappers
+inside one section. The leaf text did, propagated back up the chain.
+
+#### `--plan-dir` — the spelling table
+
+The two sides write the same component's identity differently:
+
+```
+prod (deco)       data-manifest-key="site/sections/Hero/HeroBannerV2.tsx"
+                  data-section="Hero/HeroBannerV2.tsx"
+cand (FastStore)  data-fs-section="HeroSlideshow"
+```
+
+Nothing in the markup connects those three strings. `migration-plan.json` does:
+the row's `name` is the cand-side component and its `file` is the source path.
+
+```bash
+parity section --prod … --cand … --selector 'header' --box-tree \
+  --plan-dir ./parity-output/migrate-example-com
+```
+
+```
+  plan aliases: 61 spellings from 24 component rows
+```
+
+Every spelling maps to one canonical id, and a spelling two rows both claim is
+dropped rather than guessed. Also accepted by `parity bench` and
+`parity states`. Without it, unlabelled nodes fall through to the path pass —
+the command behaves exactly as it did before the flag existed.
 
 ### When the alignment fails, and what to do about it
 
-Both passes can miss. On a real deco/Fresh → FastStore header the numbers came
+Every pass can miss. On a real deco/Fresh → FastStore header the numbers came
 back:
 
 ```
@@ -420,8 +484,8 @@ matched 7 · only in prod 63 · only in cand 55
 ```
 
 The two headers have genuinely different wrapper markup and neither side carried
-`data-section` on most nodes, so the structural pass could not pair them and the
-label pass had nothing to work with. **The rows it does report are then
+`data-section` on most nodes, so the path pass could not pair them and the
+anchors had nothing to work with. **The rows it does report are then
 untrustworthy**: a path that happens to exist on both sides may be two unrelated
 elements, and `rect.width 1380px → 0px` is far more likely a mispairing than a
 regression.
@@ -430,8 +494,10 @@ Read `matched` against `only in prod` / `only in cand` before reading the
 deltas. If `matched` is small, the table is noise. Three ways out, best first:
 
 1. **Put `data-section="<Namespace/Name>"` on every ported section root.** The
-   porter contract already requires it; the label pass is what turns a
-   structurally divergent pair into a matched one.
+   porter contract already requires it; the anchor pass is what turns a
+   structurally divergent pair into a matched one, and one anchor pulls its
+   whole wrapper chain in with it.
+   Pass `--plan-dir` so the two sides' spellings resolve to each other.
 2. **Use a tighter selector.** One component at a time beats a whole header:
    less wrapper divergence to survive.
 3. **Use [`parity bench`](#parity-bench--one-component-in-isolation)** once the
@@ -569,6 +635,10 @@ parity bench --component Header \
   --cand http://localhost:3000
 ```
 
+`--plan-dir <dir>` reads `migration-plan.json` so the two sides' spellings of
+the component resolve to each other — see
+[`--plan-dir`](#--plan-dir--the-spelling-table).
+
 It runs the box-tree diff and the motion diff on the isolated component, writes
 `bench-<component>-<viewport>.json` plus a screenshot per side, and with
 `--fail-on-diff` exits 1 when either is dirty — so a porter can loop on it.
@@ -635,10 +705,19 @@ delay and easing as longhands, plus `animation-*` and the resolved `@keyframes`
 bodies the animation names point at.
 
 ```
-  hdr>nav[0]>a[0]   missing-transition   prod transitions color, background-color over 300ms; cand has no transition (the change is instant)
+  hdr>nav[0]>a[0]   missing-transition   prod transitions color, background-color over 300ms; cand's node has no transition, and no descendant of it declares one either
   hdr>nav[0]>a[0]   property-set         transitioned properties differ: prod [color, background-color] vs cand [color]
   hdr>button[0]     duration             transition duration 300ms → 150ms
+  hdr>panel[0]      moved-to-descendant  prod transitions opacity over 300ms on this node; cand declares it on a DESCENDANT instead (opacity over 200ms). The effect exists — the node carrying it differs.
+      cand node: hdr>div[0]>div[2]>panel[0]
 ```
+
+A finding names the **cand** node too whenever label pairing matched across
+divergent structure. Without it the reader cannot check which element was read,
+which is how a finding gets believed about the wrong one. Motion pairs labels
+before paths — see
+[how the two trees are paired](#how-the-two-trees-are-paired) — and takes the
+same `--plan-dir`.
 
 **Hover effects**: hover each interactive element in turn, re-read the
 component's box tree, and diff against the resting frame. The difference *is* the
@@ -731,6 +810,7 @@ that were never the same thing. Three of them, each with its own guard:
 | **Not the same moment.** A 120ms hover-intent timer means an early read sees nothing. | `--hover-settle` (default 250ms), plus a second read at 4× when the first found nothing. |
 | **Not the same node.** A hover that opens a panel inside the subtree renumbers sibling indices, so one path names two different elements. | Per-node fingerprint (tag + label + text). Non-matching paths are quarantined, not reported. |
 | **Not the same cause.** A carousel three sections away advances between the two reads. | A control read: wait the same settle, hover nothing, subtract whatever moved anyway. |
+| **Not the same level.** Prod animates an outer card; the port animates the panel inside it. | Before calling a transition missing, look for it on a descendant — reported as `moved-to-descendant`, a structural difference rather than a lost effect. |
 
 That last one is why a wide selector used to be the worst place to run this. At
 `--selector body` on a real storefront, an auto-advancing carousel produced

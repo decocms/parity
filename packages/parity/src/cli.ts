@@ -1328,10 +1328,15 @@ program
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await sectionCommand({
+        planDir: opts.planDir,
         prod: opts.prod,
         cand: opts.cand,
         selector: opts.selector,
@@ -1464,6 +1469,10 @@ program
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "1000")
   .option("--out-dir <dir>", "Where to write screenshots + the result JSON", "./parity-output/bench")
   .option("--fail-on-diff", "Exit 1 when geometry or motion is not clean (for a convergence loop)", false)
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json — its component rows carry both sides' spellings of a component, so the label pass can pair nodes whose markup does not agree.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
@@ -1479,6 +1488,7 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         failOnDiff: opts.failOnDiff,
+        planDir: opts.planDir,
         json: opts.json,
       }),
     );
@@ -1515,10 +1525,15 @@ program
   )
   .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await statesCommand({
+        planDir: opts.planDir,
         prod: opts.prod,
         cand: opts.cand,
         selector: opts.selector,

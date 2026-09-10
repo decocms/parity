@@ -17,6 +17,7 @@
  */
 
 import type { BoxNode } from "../engine/box-tree.ts";
+import { canonicalLabel, type LabelAliases } from "../migrate/aliases.ts";
 
 export interface BoxDelta {
   /** Structural path of the node, e.g. `header>div[0]>a[2]`. */
@@ -60,6 +61,12 @@ export interface DiffBoxTreesOptions {
   /** Cap on reported deltas. The tail is noise once the head is fixed. */
   maxDeltas?: number;
   truncated?: boolean;
+  /**
+   * Plan-derived spelling table for the label pass. Two stacks name the same
+   * component differently; without this the label pass only pairs nodes whose
+   * markup happens to agree. See `../migrate/aliases.ts`.
+   */
+  aliases?: LabelAliases;
 }
 
 /**
@@ -113,18 +120,43 @@ function indexByKey(nodes: BoxNode[]): Map<string, BoxNode> {
   return out;
 }
 
+/** Parent's structural path, or null at the subtree root. */
+function parentKey(key: string): string | null {
+  const i = key.lastIndexOf(">");
+  return i < 0 ? null : key.slice(0, i);
+}
+
+/** `display: none` and a collapsed box are the same thing to a reader. */
+const isHidden = (n: BoxNode) => n.styles.display === "none" || n.rect.width * n.rect.height === 0;
+
+/** Big enough that "it is not rendering" is a claim about the layout, not noise. */
+const substantial = (n: BoxNode) => n.rect.width >= 8 && n.rect.height >= 8;
+
 /**
- * Labels are a better alignment key than structure when they exist, because the
- * two sides are different stacks: a FastStore section and its deco original
- * agree on `data-section="Header/Menu"` and agree on almost no wrapper markup.
- * Only unique labels are used — a label appearing twice on one side cannot
- * disambiguate anything.
+ * A text anchor: enough characters to identify an element across two stacks.
+ * Deliberately tag-blind — prod's `<button>New In` and the port's `<a>New In`
+ * are the same nav item, and that difference is the finding, not a reason to
+ * refuse the pairing.
  */
-function uniqueLabelIndex(nodes: BoxNode[]): Map<string, BoxNode> {
+function textAnchor(n: BoxNode): string | null {
+  const t = n.text?.trim();
+  return t && t.length >= 3 ? t : null;
+}
+
+/**
+ * Index by a key, dropping every key that more than one node claims. A
+ * duplicate cannot disambiguate anything, and picking the first would pair two
+ * unrelated elements and report confident nonsense.
+ */
+function uniqueIndex(
+  nodes: BoxNode[],
+  keyOf: (n: BoxNode) => string | null,
+): Map<string, BoxNode> {
   const seen = new Map<string, BoxNode | null>();
   for (const n of nodes) {
-    if (!n.label) continue;
-    seen.set(n.label, seen.has(n.label) ? null : n);
+    const k = keyOf(n);
+    if (!k) continue;
+    seen.set(k, seen.has(k) ? null : n);
   }
   const out = new Map<string, BoxNode>();
   for (const [k, v] of seen) if (v) out.set(k, v);
@@ -132,47 +164,211 @@ function uniqueLabelIndex(nodes: BoxNode[]): Map<string, BoxNode> {
 }
 
 /**
- * Pair nodes across two trees: exact structural key first, then unique label
- * for whatever is left over. Two passes rather than one scoring function
- * because a wrong pairing produces a confidently wrong delta table, and the
- * cheap deterministic rules cover the cases that matter.
+ * Anchors — pairings backed by evidence from the markup rather than by
+ * position. A `data-section` attribute (canonicalised through the plan's alias
+ * table) first, then a unique text run. Both sides must be unique.
+ */
+function anchorPairs(
+  prod: BoxNode[],
+  cand: BoxNode[],
+  aliases: LabelAliases | undefined,
+  usedP: Set<BoxNode>,
+  usedC: Set<BoxNode>,
+): Array<[BoxNode, BoxNode]> {
+  const keys: Array<(n: BoxNode) => string | null> = [
+    // The subtree root is the one pairing both sides agree on by construction:
+    // it is what `--selector` and `--cand-selector` named. Anchoring it pins the
+    // top of every wrapper chain, which is what tells the propagation below
+    // where prod's extra wrapper stops corresponding to anything.
+    (n) => (parentKey(n.key) ? null : "\u0000root"),
+    (n) => (n.label ? canonicalLabel(aliases, n.label) : null),
+    textAnchor,
+  ];
+  const pairs: Array<[BoxNode, BoxNode]> = [];
+  for (const keyOf of keys) {
+    const pi = uniqueIndex(
+      prod.filter((n) => !usedP.has(n)),
+      keyOf,
+    );
+    const ci = uniqueIndex(
+      cand.filter((n) => !usedC.has(n)),
+      keyOf,
+    );
+    for (const [k, p] of pi) {
+      const c = ci.get(k);
+      if (!c || usedC.has(c)) continue;
+      pairs.push([p, c]);
+      usedP.add(p);
+      usedC.add(c);
+    }
+  }
+  return pairs;
+}
+
+/** Children of each key, in document order. */
+function childIndex(nodes: BoxNode[]): Map<string, BoxNode[]> {
+  const out = new Map<string, BoxNode[]>();
+  for (const n of nodes) {
+    const pk = parentKey(n.key);
+    if (!pk) continue;
+    const list = out.get(pk) ?? [];
+    list.push(n);
+    out.set(pk, list);
+  }
+  return out;
+}
+
+/**
+ * Propagate anchors along the wrapper chains, in both directions.
+ *
+ * Wrapper `div`s carry no label and no text, so nothing identifies them
+ * directly — but if two leaves are provably the same element, their parents are
+ * very probably the same element too. Walking up in lockstep from each anchor
+ * turns one identified leaf into an identified chain, which is what lets the
+ * diff survive two stacks that nest the same section differently. Downward, the
+ * same argument only holds through an only child: with two children there is
+ * nothing to say which is which, so the descent stops there and leaves the
+ * question to the anchors.
+ *
+ * Two rules keep it honest. The nearest claim to an anchor wins, because
+ * evidence decays with distance — that is what stops a leaf anchor five levels
+ * down from claiming a wrapper the root anchor already claims one level down,
+ * which is exactly where prod's extra wrapper stops corresponding. And a node
+ * that two anchors claim for different partners at the same distance is
+ * dropped: disagreement between anchors is evidence that the chains do not
+ * correspond, not a tie to break.
+ */
+function propagateAnchors(
+  anchors: Array<[BoxNode, BoxNode]>,
+  prodByKey: Map<string, BoxNode>,
+  candByKey: Map<string, BoxNode>,
+  usedP: Set<BoxNode>,
+  usedC: Set<BoxNode>,
+): Array<[BoxNode, BoxNode]> {
+  const prodKids = childIndex([...prodByKey.values()]);
+  const candKids = childIndex([...candByKey.values()]);
+  const claims: Array<{ p: BoxNode; c: BoxNode; dist: number }> = [];
+
+  for (const [ap, ac] of anchors) {
+    let p = ap;
+    let c = ac;
+    for (let dist = 1; ; dist++) {
+      const pk = parentKey(p.key);
+      const ck = parentKey(c.key);
+      if (!pk || !ck) break;
+      const pp = prodByKey.get(pk);
+      const cc = candByKey.get(ck);
+      if (!pp || !cc || pp.tag !== cc.tag) break;
+      claims.push({ p: pp, c: cc, dist });
+      p = pp;
+      c = cc;
+    }
+
+    p = ap;
+    c = ac;
+    for (let dist = 1; ; dist++) {
+      const pp = prodKids.get(p.key);
+      const cc = candKids.get(c.key);
+      if (pp?.length !== 1 || cc?.length !== 1) break;
+      const [pn] = pp;
+      const [cn] = cc;
+      if (!pn || !cn || pn.tag !== cn.tag) break;
+      claims.push({ p: pn, c: cn, dist });
+      p = pn;
+      c = cn;
+    }
+  }
+
+  const disputed = new Set<string>();
+  const partners = new Map<string, Set<string>>();
+  for (const { p, c, dist } of claims) {
+    for (const [a, b] of [
+      [`p:${p.key}:${dist}`, c.key],
+      [`c:${c.key}:${dist}`, p.key],
+    ] as const) {
+      const set = partners.get(a) ?? new Set<string>();
+      set.add(b);
+      partners.set(a, set);
+      if (set.size > 1) disputed.add(a);
+    }
+  }
+
+  claims.sort((a, b) => a.dist - b.dist);
+  const pairs: Array<[BoxNode, BoxNode]> = [];
+  for (const { p, c, dist } of claims) {
+    if (usedP.has(p) || usedC.has(c)) continue;
+    if (disputed.has(`p:${p.key}:${dist}`) || disputed.has(`c:${c.key}:${dist}`)) continue;
+    pairs.push([p, c]);
+    usedP.add(p);
+    usedC.add(c);
+  }
+  return pairs;
+}
+
+/**
+ * Pair nodes across two trees, strongest evidence first: labelled and
+ * text-identified nodes, then their ancestor chains, then — for whatever is
+ * left — the structural path.
+ *
+ * The order is the point. Pairing by path first is what produced the worst
+ * class of false report: two stacks that lay a header out in the opposite order
+ * (`div[0]>div[1]>div[0]` against `div[0]>div[0]`) collide on the index, so the
+ * visible desktop row pairs against the hidden mobile one. That mispairing then
+ * sorts to the top of the delta table, because a wrong pairing produces bigger
+ * numbers than any real defect. Path is the weakest evidence available, so it
+ * runs last and only where anchors have not already settled the region.
  */
 export function alignBoxTrees(
   prod: BoxNode[],
   cand: BoxNode[],
+  aliases?: LabelAliases,
 ): { pairs: Array<[BoxNode, BoxNode]>; onlyInProd: BoxNode[]; onlyInCand: BoxNode[] } {
+  const prodByKey = indexByKey(prod);
   const candByKey = indexByKey(cand);
-  const pairs: Array<[BoxNode, BoxNode]> = [];
-  const usedCand = new Set<BoxNode>();
-  const leftoverProd: BoxNode[] = [];
+  const usedP = new Set<BoxNode>();
+  const usedC = new Set<BoxNode>();
+
+  const anchors = anchorPairs(prod, cand, aliases, usedP, usedC);
+  const pairs: Array<[BoxNode, BoxNode]> = [
+    ...anchors,
+    ...propagateAnchors(anchors, prodByKey, candByKey, usedP, usedC),
+  ];
+
+  /**
+   * Where a paired ancestor exists, a path pairing has to agree with it: the
+   * cand node must sit inside the partner of the prod node's nearest paired
+   * ancestor. This is the constraint that stops an index collision from
+   * reaching across two different regions of the header.
+   */
+  const partnerOf = new Map(pairs.map(([p, c]) => [p.key, c.key]));
+  const agreesWithAncestors = (p: BoxNode, c: BoxNode): boolean => {
+    for (let k = parentKey(p.key); k; k = parentKey(k)) {
+      const partner = partnerOf.get(k);
+      if (!partner) continue;
+      return c.key === partner || c.key.startsWith(`${partner}>`);
+    }
+    return true;
+  };
 
   for (const p of prod) {
+    if (usedP.has(p)) continue;
     const c = candByKey.get(p.key);
-    if (c && !usedCand.has(c)) {
-      pairs.push([p, c]);
-      usedCand.add(c);
-    } else {
-      leftoverProd.push(p);
-    }
-  }
-
-  const leftoverCand = cand.filter((c) => !usedCand.has(c));
-  const candByLabel = uniqueLabelIndex(leftoverCand);
-  const stillProd: BoxNode[] = [];
-  for (const p of leftoverProd) {
-    const c = p.label ? candByLabel.get(p.label) : undefined;
-    if (c && !usedCand.has(c)) {
-      pairs.push([p, c]);
-      usedCand.add(c);
-    } else {
-      stillProd.push(p);
-    }
+    if (!c || usedC.has(c)) continue;
+    if (!agreesWithAncestors(p, c)) continue;
+    // A visible box and a collapsed one are not the same element on this
+    // evidence. When an anchor proves the identity the pairing stands and the
+    // collapse is reported as the defect it is — but the path alone never
+    // justifies it, and refusing here is what removes the loudest false rows.
+    if (isHidden(p) !== isHidden(c) && (substantial(p) || substantial(c))) continue;
+    pairs.push([p, c]);
+    usedP.add(p);
+    usedC.add(c);
   }
 
   return {
     pairs,
-    onlyInProd: stillProd,
-    onlyInCand: cand.filter((c) => !usedCand.has(c)),
+    onlyInProd: prod.filter((p) => !usedP.has(p)),
+    onlyInCand: cand.filter((c) => !usedC.has(c)),
   };
 }
 
@@ -193,7 +389,7 @@ export function diffBoxTrees(
 ): BoxTreeDiff {
   const tolerancePx = opts.tolerancePx ?? 1;
   const maxDeltas = opts.maxDeltas ?? 200;
-  const { pairs, onlyInProd, onlyInCand } = alignBoxTrees(prod, cand);
+  const { pairs, onlyInProd, onlyInCand } = alignBoxTrees(prod, cand, opts.aliases);
 
   const deltas: BoxDelta[] = [];
   for (const [p, c] of pairs) {

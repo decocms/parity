@@ -169,6 +169,33 @@ describe("diffMotion — pairing", () => {
     expect(isMotionClean(d)).toBe(true);
   });
 
+  // Two stacks nest a section differently, so an index that happens to match is
+  // weaker evidence than a name that does. Here the label and the path disagree
+  // and the label has to win, or the finding is about the wrong element.
+  it("prefers the label over a colliding structural path", () => {
+    const p = snap([node({ key: "hdr>div[0]", label: "nav", transition: transition(["color"], 300) })]);
+    const c = snap([
+      node({ key: "hdr>div[0]", label: "mobile", transition: transition(["color"], 50) }),
+      node({ key: "hdr>div[1]>div[0]", label: "nav", transition: transition(["color"], 300) }),
+    ]);
+    const d = diffMotion(p, c);
+    expect(d.matched).toBe(1);
+    // Clean, because the 300ms nav paired with the 300ms nav. Had the path won,
+    // the report would have been a 300ms → 50ms duration finding about the
+    // mobile row.
+    expect(isMotionClean(d)).toBe(true);
+  });
+
+  it("resolves the two sides' spellings of one component through the alias table", () => {
+    const p = snap([
+      node({ key: "a", label: "Hero/HeroBannerV2.tsx", transition: transition(["opacity"], 300) }),
+    ]);
+    const c = snap([node({ key: "z", label: "HeroSlideshow", transition: transition(["opacity"], 300) })]);
+    expect(diffMotion(p, c).matched).toBe(0);
+    const aliases = new Map([["Hero/HeroBannerV2.tsx", "HeroSlideshow"]]);
+    expect(diffMotion(p, c, { aliases }).matched).toBe(1);
+  });
+
   it("ignores a label that appears more than once on the cand side", () => {
     const p = snap([node({ key: "x", label: "L" })]);
     const c = snap([node({ key: "y", label: "L" }), node({ key: "z", label: "L" })]);
