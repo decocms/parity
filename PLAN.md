@@ -121,6 +121,14 @@ which needs per-section box trees captured during collect — a capture-pipeline
 change rather than a new instrument. The instrument is what a porter and a
 `fixer` need today.
 
+**Known limit, measured on a live migration.** Against a whole header whose two
+sides have different wrapper markup and no shared `data-section`, alignment came
+back `matched 7 · only-in-prod 63 · only-in-cand 55`, and the deltas it did
+report were partly mispairings. Read `matched` before the deltas. The fixes are
+the porter's existing `data-section` rule, a tighter selector, or the bench —
+which is the strongest argument yet for landing the harness route in the
+templates.
+
 **States and motion** — **done** (`parity states`). `captureInteractions`
 enumerated every interactive descendant and stopped there. What shipped:
 
