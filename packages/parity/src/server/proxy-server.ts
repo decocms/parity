@@ -186,7 +186,13 @@ function serveStatic(res: ServerResponse, runDir: string, path: string): void {
   res.end(readFileSync(filePath));
 }
 
-async function proxyRequest(
+/**
+ * Exported so the cockpit can reuse the one place that knows how to strip
+ * `X-Frame-Options`/CSP and rewrite a mobile UA. Two implementations of that
+ * would diverge, and the symptom is an iframe that renders on one screen and
+ * not the other.
+ */
+export async function proxyRequest(
   req: IncomingMessage,
   res: ServerResponse,
   targetUrl: string,
