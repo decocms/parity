@@ -91,6 +91,13 @@ export async function postNote(note: {
   }
 }
 
+/** Whether a URL can be embedded in an iframe from our origin (deco stores
+ *  allow localhost). Falls back to true (try embed) when it can't be checked. */
+export async function checkEmbeddable(url: string): Promise<boolean> {
+  const r = await getJson<{ embed: boolean }>(`/api/embeddable?url=${encodeURIComponent(url)}`);
+  return r ? r.embed : true;
+}
+
 /** The migration state (phase/stage/round) from migration.json, or null. */
 export async function loadState(): Promise<{ phase?: string; stage?: string; round?: number } | null> {
   return getJson("/api/state");
