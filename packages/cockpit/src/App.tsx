@@ -7,7 +7,16 @@ import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityView } from "./components/activity-view.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
-import { loadBoard, loadContext, loadPage, loadState, type PageSummary, type Source } from "./lib/api.ts";
+import {
+  type BoardData,
+  LANES,
+  loadBoard,
+  loadContext,
+  loadPage,
+  loadState,
+  type PageSummary,
+  type Source,
+} from "./lib/api.ts";
 
 /** Host shown in the top bar (e.g. localhost:3001), or the sample label. */
 function hostOf(url: string): string {
@@ -24,39 +33,115 @@ const NAV = [
   { id: "activity", label: "Activity", Icon: Activity },
 ];
 
-/** The board — the migration's pages as the launcher. Click one to open it. */
-function BoardView({ pages, onOpen }: { pages: PageSummary[]; onOpen: (path: string) => void }) {
+const LANE_LABEL: Record<string, string> = {
+  triage: "Triage",
+  backlog: "Backlog",
+  building: "Building",
+  review: "In review",
+  done: "Done",
+  skipped: "Skipped",
+};
+
+/** The board — a kanban of the migration's pages by lane, plus the two off-lane
+ *  strips (globals that block every page, and components no sampled page uses). */
+function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: string) => void }) {
+  if (!board) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
+        No board yet.
+      </div>
+    );
+  }
+  // Show the standard lanes; drop empty trailing ones (skipped) to reduce noise.
+  const lanes = LANES.filter((l) => (board.lanes[l]?.length ?? 0) > 0 || l === "backlog" || l === "building" || l === "done");
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className="text-base font-semibold">Pages</h2>
-        <Badge variant="secondary">{pages.length}</Badge>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {pages.map((p) => {
-          const done = p.total > 0 && p.settled === p.total;
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto pb-3">
+        {lanes.map((lane) => {
+          const cards = board.lanes[lane] ?? [];
           return (
-            <button
-              key={p.path}
-              type="button"
-              onClick={() => onOpen(p.path)}
-              className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:bg-accent/50"
-            >
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium">{p.path}</span>
-                <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                  {p.kind}
+            <div key={lane} className="flex w-72 shrink-0 flex-col rounded-xl border border-border bg-card/50">
+              <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+                <span className="text-sm font-semibold">{LANE_LABEL[lane] ?? lane}</span>
+                <Badge variant="secondary" className="text-[10px]">
+                  {cards.length}
                 </Badge>
               </div>
-              <div className="flex items-center gap-2">
-                <Badge variant={done ? "success" : "secondary"}>
-                  {p.settled}/{p.total} settled
-                </Badge>
-                {!done && <span className="text-xs text-muted-foreground">{p.total - p.settled} in flight</span>}
+              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+                {cards.length === 0 ? (
+                  <p className="px-1 py-3 text-xs text-muted-foreground/60">—</p>
+                ) : (
+                  cards.map((c) => {
+                    const done = c.total > 0 && c.settled === c.total;
+                    return (
+                      <button
+                        key={c.path}
+                        type="button"
+                        onClick={() => onOpen(c.path)}
+                        className="animate-card-land flex flex-col gap-2 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:bg-accent/60"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium">{c.path}</span>
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                            {c.kind}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={done ? "success" : "secondary"} className="text-[10px]">
+                            {c.settled}/{c.total}
+                          </Badge>
+                          {c.blockers.length > 0 && (
+                            <span className="truncate text-[11px] text-warning" title={c.blockers.join(", ")}>
+                              ⚠ {c.blockers.length} blocking
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
               </div>
-            </button>
+            </div>
           );
         })}
+      </div>
+
+      {(board.shell.length > 0 || board.unassigned.length > 0) && (
+        <div className="mt-1 flex flex-wrap gap-4 border-t border-border pt-3">
+          {board.shell.length > 0 && (
+            <Strip title="Globals (shell)" hint="block every page" items={board.shell} />
+          )}
+          {board.unassigned.length > 0 && (
+            <Strip title="Unassigned" hint="no sampled page uses them" items={board.unassigned} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Strip({ title, hint, items }: { title: string; hint: string; items: string[] }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="mb-1.5 flex items-center gap-2">
+        <span className="text-xs font-semibold">{title}</span>
+        <Badge variant="secondary" className="text-[10px]">
+          {items.length}
+        </Badge>
+        <span className="text-[11px] text-muted-foreground">— {hint}</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {items.slice(0, 12).map((i) => (
+          <Badge key={i} variant="outline" className="max-w-[220px] truncate font-mono text-[10px] text-muted-foreground">
+            {i}
+          </Badge>
+        ))}
+        {items.length > 12 && (
+          <Badge variant="secondary" className="text-[10px]">
+            +{items.length - 12} more
+          </Badge>
+        )}
       </div>
     </div>
   );
@@ -111,6 +196,7 @@ export function App() {
   const [meta, setMeta] = useState<{ phase?: string; stage?: string; round?: number } | null>(null);
   // null = still checking; true = a plan exists; false = reachable but no plan yet.
   const [waiting, setWaiting] = useState(false);
+  const [board, setBoard] = useState<BoardData | null>(null);
 
   // Poll context + state; load the board once a plan exists (or when offline →
   // sample). Re-checks every 5s so a live migration lights the panel up on its
@@ -127,10 +213,11 @@ export function App() {
       setWaiting(ctx.reachable && !ctx.hasPlan);
       if (planReady && !loaded) {
         loaded = true;
-        const { source, pages } = await loadBoard();
+        const { source, pages, board } = await loadBoard();
         if (!ok) return;
         setSource(source);
         setPages(pages);
+        setBoard(board);
         setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
       } else if (!planReady) {
         loaded = false; // plan not there yet; reload when it appears
@@ -223,7 +310,7 @@ export function App() {
         {waiting && nav !== "activity" ? (
           <Starting meta={meta} />
         ) : nav === "board" ? (
-          <BoardView pages={pages} onOpen={openPage} />
+          <BoardView board={board} onOpen={openPage} />
         ) : nav === "page" ? (
           page && page.path === path ? (
             <PageView
