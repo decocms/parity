@@ -52,8 +52,9 @@ function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: 
       </div>
     );
   }
-  // Show the standard lanes; drop empty trailing ones (skipped) to reduce noise.
-  const lanes = LANES.filter((l) => (board.lanes[l]?.length ?? 0) > 0 || l === "backlog" || l === "building" || l === "done");
+  // Show the full pipeline (empty lanes are meaningful — "nothing in review
+  // yet"). Only "skipped" is hidden until it actually has cards.
+  const lanes = LANES.filter((l) => l !== "skipped" || (board.lanes[l]?.length ?? 0) > 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
