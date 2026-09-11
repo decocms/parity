@@ -41,10 +41,12 @@ interface Pick {
 /** Absolute URLs go through the cockpit's `/proxy` (strips X-Frame-Options/CSP,
  *  serves same-origin so annotate + scroll-sync keep working); relative paths
  *  (the bundled samples) load directly. */
-function frameSrc(url: string, device: Device): string {
-  if (/^https?:\/\//.test(url)) {
-    return `/proxy?url=${encodeURIComponent(url)}${device === "mobile" ? "&viewport=mobile" : ""}`;
-  }
+// Embed the URL directly — deco storefronts allow localhost in their CSP
+// `frame-ancestors`, so the real site renders natively (own origin) and stays
+// navigable. Proxying instead makes the site's own fetches cross-origin, which
+// breaks heavy SPAs. Trade-off: a cross-origin embed can't be scripted, so
+// annotate + synced scroll only work on same-origin frames.
+function frameSrc(url: string): string {
   return url;
 }
 
@@ -106,7 +108,6 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
 function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
-  const [error, setError] = useState(false);
   const { w, h, label } = DEVICES[device];
 
   // Fit the whole logical viewport into the pane (width AND height), so one
@@ -123,38 +124,26 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
     return () => ro.disconnect();
   }, [w, h]);
 
-  // Same-origin frames let us read scroll directly. A cross-origin (proxied)
-  // site throws on contentDocument — caught and shown as a fallback.
+  // Same-origin frames (sample pages / a same-origin candidate) unlock synced
+  // scroll + focus. A cross-origin real site renders and navigates natively but
+  // can't be scripted — degrade silently, never hide the frame.
   const wire = useCallback(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    let win: Window | null = null;
     try {
-      win = frame.contentWindow;
-      void frame.contentDocument; // access throws cross-origin
-    } catch {
-      setError(true);
-      return;
-    }
-    setError(false);
-    // Force instant scrolling so mirrored scroll doesn't lag behind a site's
-    // own smooth-scroll (osklen sets it), which reads as jitter.
-    try {
-      const d = frame.contentDocument;
+      const win = frame.contentWindow;
+      const d = frame.contentDocument; // throws cross-origin
       if (d && !d.getElementById("__parity_scroll")) {
         const s = d.createElement("style");
         s.id = "__parity_scroll";
         s.textContent = "html{scroll-behavior:auto !important}";
         d.head.appendChild(s);
       }
+      win?.addEventListener("scroll", () => onScroll(side, win.scrollY, win.scrollX), { passive: true });
+      focusIn(frame, focus);
     } catch {
-      /* cross-origin */
+      /* cross-origin embed — native render, no scripting */
     }
-    win?.addEventListener("scroll", () => onScroll(side, win!.scrollY, win!.scrollX), {
-      passive: true,
-    });
-    // Once loaded (e.g. after a page switch), jump to the selected component.
-    focusIn(frame, focus);
   }, [frameRef, onScroll, side, focus]);
 
   // Selecting a different component scrolls this frame to it.
@@ -205,13 +194,8 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
       onPointerEnter={() => onEnter(side)}
       className="relative flex min-w-0 flex-1 items-center justify-center overflow-auto p-4"
     >
-      {error ? (
-        <div className="flex h-full items-center justify-center px-6 text-center font-mono text-xs text-muted-foreground">
-          {side} frame is cross-origin — needs the parity proxy to render here.
-        </div>
-      ) : (
-        // A browser-window frame so the (necessarily) cropped preview reads as a
-        // screen, not a cut-off box.
+      {
+        // A browser-window frame around the native embed of the real site.
         <div
           className="shrink-0 overflow-hidden rounded-xl border border-border bg-white shadow-sm dark:bg-neutral-900"
           style={{ width: w * scale }}
@@ -224,11 +208,11 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
           <div style={{ width: w * scale, height: h * scale }} className="overflow-hidden">
             <iframe
               ref={frameRef}
-              src={frameSrc(url, device)}
+              src={frameSrc(url)}
               title={side}
               onLoad={wire}
               aria-label={`${side} · ${label}`}
-              sandbox="allow-same-origin allow-scripts"
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
               style={{
                 width: w,
                 height: h,
@@ -240,7 +224,7 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
             />
           </div>
         </div>
-      )}
+      }
     </div>
   );
 }
