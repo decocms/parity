@@ -1,29 +1,21 @@
-import { useEffect, useRef, useState } from "react";
-import { CheckCircle, ChevronDown, Play, RefreshCcw01 } from "@untitledui/icons";
+import { useState } from "react";
+import { CheckCircle, ChevronDown } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
-import { Button } from "@ui/components/button.tsx";
-import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
 import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
-type Status = "pending" | "porting" | "measuring" | "settled";
+/** Real state, derived from the plan + bench — NOT a simulation.
+ *  - settled:    the plan marks it done, or it benched clean.
+ *  - needs-work: benched and has geometry/motion deltas.
+ *  - pending:    not measured yet (no bench run for it). */
+type Status = "settled" | "needs-work" | "pending";
 
-/** A component in the build loop: its bench data plus where it is in the loop. */
-interface Row extends ComponentBench {
-  status: Status;
-  provenance?: "library" | "built";
-}
-
-/** Seed each component's loop status from its bench result — clean ones are
- *  already settled, the rest start queued (the loop is paused until Play). */
-function seed(components: ComponentBench[]): Row[] {
-  return dirtyFirst(components).map((c) => ({
-    ...c,
-    status: (c.settled ?? c.deltas.length === 0) ? "settled" : "pending",
-    provenance: c.provenance ?? (c.scope === "global" ? "library" : "built"),
-  }));
+function statusOf(c: ComponentBench): Status {
+  const settled = c.settled ?? c.deltas.length === 0;
+  if (settled) return "settled";
+  return c.deltas.length > 0 ? "needs-work" : "pending";
 }
 
 function DeltaCell({ d }: { d: number | null }) {
@@ -31,38 +23,13 @@ function DeltaCell({ d }: { d: number | null }) {
   return <span className={`font-medium ${d < 0 ? "text-destructive" : "text-success"}`}>{d > 0 ? `+${d}` : d}</span>;
 }
 
-/** Remaining-delta trend over rounds — the convergence, as a tiny SVG. */
-function Convergence({ history }: { history: number[] }) {
-  const w = 160;
-  const h = 28;
-  const max = Math.max(...history, 1);
-  const pts = history.map((v, i) => {
-    const x = history.length === 1 ? 0 : (i / (history.length - 1)) * w;
-    const y = h - (v / max) * (h - 4) - 2;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-7 w-40" preserveAspectRatio="none" aria-label="convergence">
-      <polyline
-        points={pts.join(" ")}
-        fill="none"
-        stroke="var(--chart-2)"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-/** The page title doubles as the page switcher — click it to change which page
- *  you are watching. Minimal dropdown (no extra dep). */
 interface PagePick {
   path: string;
   kind: string;
 }
 
+/** The page title doubles as the page switcher — click it to change which page
+ *  you are watching. Minimal dropdown (no extra dep). */
 function PageSwitcher({
   page,
   pages,
@@ -127,8 +94,7 @@ function withPath(base: string, path: string): string {
 
 function StatusIcon({ status }: { status: Status }) {
   if (status === "settled") return <CheckCircle className="size-4 text-success" />;
-  if (status === "measuring") return <Spinner size="2xs" />;
-  if (status === "porting") return <span className="size-2 animate-pulse-brightness rounded-full bg-special" />;
+  if (status === "needs-work") return <span className="size-2 rounded-full bg-warning" />;
   return <span className="size-2 rounded-full border border-muted-foreground/40" />;
 }
 
@@ -145,127 +111,74 @@ export function PageView({
   prodUrl: string;
   candUrl: string;
 }) {
-  const [rows, setRows] = useState<Row[]>(() => seed(page.components));
-  const [selected, setSelected] = useState(() => dirtyFirst(page.components)[0]?.name ?? "");
+  const rows = dirtyFirst(page.components);
+  const [selected, setSelected] = useState(() => rows[0]?.name ?? "");
+
   const [notes, setNotes] = useState<AnchoredNote[]>([]);
-  const [playing, setPlaying] = useState(false);
-  const [history, setHistory] = useState<number[]>(() => [
-    seed(page.components).reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0),
-  ]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const settled = rows.filter((r) => r.status === "settled").length;
-  const remaining = rows.reduce((s, r) => s + (r.status === "settled" ? 0 : r.deltas.length), 0);
-  const done = settled === rows.length;
-  const score = Math.round(72 + 26 * (settled / rows.length));
+  const settled = rows.filter((r) => statusOf(r) === "settled").length;
+  const pending = rows.filter((r) => statusOf(r) === "pending").length;
+  const remaining = rows.reduce((s, r) => s + r.deltas.length, 0);
   const sel = rows.find((r) => r.name === selected) ?? rows[0]!;
-  // A settled component has resolved its deltas; show the loop, not history.
-  const selDeltas = sel.status === "settled" ? [] : sel.deltas;
-  const selMotion = sel.status === "settled" ? [] : sel.motion;
-
-  // The build→measure loop, one nudge at a time.
-  useEffect(() => {
-    if (!playing || done) return;
-    timer.current = setTimeout(() => {
-      setRows((prev) => {
-        const next = prev.map((r) => ({ ...r }));
-        const active = next.find((r) => r.status === "porting" || r.status === "measuring");
-        if (active?.status === "porting") active.status = "measuring";
-        else if (active?.status === "measuring") active.status = "settled";
-        else {
-          const queued = next.find((r) => r.status === "pending");
-          if (queued) queued.status = "porting";
-        }
-        setHistory((h) => [
-          ...h,
-          next.reduce((s, r) => s + (r.status === "settled" ? 0 : r.deltas.length), 0),
-        ]);
-        return next;
-      });
-    }, 1500);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [rows, playing, done]);
-
-  function replay() {
-    setRows(seed(page.components));
-    setHistory([seed(page.components).reduce((s, c) => s + (c.status === "settled" ? 0 : c.deltas.length), 0)]);
-    setPlaying(true);
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Top strip — page + verdict + convergence, compact */}
+      {/* Top strip — page + real progress (no simulation) */}
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
         <PageSwitcher page={page} pages={pages} onSelect={onSelectPage} />
         <Badge variant="outline">{page.kind}</Badge>
-        <Badge variant={done ? "success" : "secondary"}>
+        <Badge variant={settled === rows.length ? "success" : "secondary"}>
           {settled} of {rows.length} settled
         </Badge>
-
-        <div className="ml-2 flex items-center gap-2">
-          <span className={`text-sm font-semibold tabular-nums ${score >= 90 ? "text-success" : "text-warning"}`}>
-            {score}
+        {remaining > 0 && (
+          <span className="text-xs text-muted-foreground">
+            <span className="font-medium text-warning">{remaining}</span> deltas to resolve
           </span>
-          <span className="text-xs text-muted-foreground">score</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Convergence history={history} />
-          <span className="text-xs text-muted-foreground">{remaining} Δ left</span>
-        </div>
-
-        <div className="ml-auto flex gap-2">
-          {done ? (
-            <Button variant="outline" size="sm" onClick={replay}>
-              <RefreshCcw01 className="size-4" /> Replay
-            </Button>
-          ) : (
-            <Button variant="outline" size="sm" onClick={() => setPlaying((p) => !p)}>
-              <Play className="size-4" /> {playing ? "Pause" : "Resume"}
-            </Button>
-          )}
-        </div>
+        )}
+        {pending > 0 && (
+          <span className="text-xs text-muted-foreground">· {pending} not measured yet</span>
+        )}
       </div>
 
       {/* Master (components) + detail (compare over deltas), adjacent */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden">
-        {/* The one component list: build status AND picker */}
+        {/* The one component list: real status AND picker */}
         <Panel title="Components" className="flex min-h-0 flex-col">
           <ul className="min-h-0 flex-1 overflow-auto">
-            {rows.map((r) => (
-              <li key={r.name}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(r.name)}
-                  data-active={selected === r.name}
-                  className="flex w-full items-center gap-2.5 border-b border-border/50 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/60 data-[active=true]:bg-accent data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
-                >
-                  <span className="grid size-5 shrink-0 place-items-center">
-                    <StatusIcon status={r.status} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+            {rows.map((r) => {
+              const status = statusOf(r);
+              return (
+                <li key={r.name}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(r.name)}
+                    data-active={selected === r.name}
+                    className="flex w-full items-center gap-2.5 border-b border-border/50 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/60 data-[active=true]:bg-accent data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
+                  >
+                    <span className="grid size-5 shrink-0 place-items-center">
+                      <StatusIcon status={status} />
+                    </span>
+                    <div className="min-w-0 flex-1">
                       <span className="truncate text-sm font-medium">{r.name}</span>
                       {r.provenance === "library" && (
-                        <Badge variant="outline" className="border-success/40 text-[10px] text-success">
+                        <Badge variant="outline" className="ml-1.5 border-success/40 text-[10px] text-success">
                           lib
                         </Badge>
                       )}
                     </div>
-                    {r.status === "porting" && (
-                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
-                        <div className="h-full animate-preview-ramp rounded-full bg-brand" />
-                      </div>
-                    )}
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                    {r.status === "settled" ? <span className="text-success">0 Δ</span> : `${r.deltas.length} Δ`}
-                  </span>
-                </button>
-              </li>
-            ))}
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      {status === "settled" ? (
+                        <span className="text-success">0 Δ</span>
+                      ) : status === "pending" ? (
+                        "—"
+                      ) : (
+                        `${r.deltas.length} Δ`
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </Panel>
 
@@ -284,10 +197,10 @@ export function PageView({
             <Tabs defaultValue="deltas" className="flex min-h-0 flex-1 flex-col">
               <TabsList variant="underline" className="px-3">
                 <TabsTrigger variant="underline" value="deltas">
-                  Box-tree {selDeltas.length > 0 && <span className="ml-1 text-destructive">{selDeltas.length}</span>}
+                  Box-tree {sel.deltas.length > 0 && <span className="ml-1 text-destructive">{sel.deltas.length}</span>}
                 </TabsTrigger>
                 <TabsTrigger variant="underline" value="motion">
-                  Motion {selMotion.length > 0 && <span className="ml-1 text-warning">{selMotion.length}</span>}
+                  Motion {sel.motion.length > 0 && <span className="ml-1 text-warning">{sel.motion.length}</span>}
                 </TabsTrigger>
                 <TabsTrigger variant="underline" value="notes">
                   Notes {notes.length > 0 && <span className="ml-1 text-special">{notes.length}</span>}
@@ -295,9 +208,11 @@ export function PageView({
               </TabsList>
 
               <TabsContent value="deltas" className="m-0 min-h-0 flex-1 overflow-auto">
-                {selDeltas.length === 0 ? (
+                {sel.deltas.length === 0 ? (
                   <p className="p-3 text-xs text-muted-foreground">
-                    {sel.status === "settled" ? "Settled — deltas resolved." : "Geometry clean."}
+                    {statusOf(sel) === "pending"
+                      ? "Not measured yet — run `parity bench` for this component."
+                      : "Geometry clean — no box-tree deltas."}
                   </p>
                 ) : (
                   <table className="w-full border-collapse text-xs">
@@ -311,7 +226,7 @@ export function PageView({
                       </tr>
                     </thead>
                     <tbody>
-                      {selDeltas.map((r) => (
+                      {sel.deltas.map((r) => (
                         <tr key={`${r.key}-${r.prop}`} className="border-b border-border/50 last:border-0">
                           <td className="px-3 py-2 font-mono">{r.key}</td>
                           <td className="px-3 py-2 font-mono text-muted-foreground">{r.prop}</td>
@@ -328,11 +243,11 @@ export function PageView({
               </TabsContent>
 
               <TabsContent value="motion" className="m-0 min-h-0 flex-1 overflow-auto p-3">
-                {selMotion.length === 0 ? (
+                {sel.motion.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No motion findings.</p>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {selMotion.map((m) => (
+                    {sel.motion.map((m) => (
                       <div key={m.key} className="rounded-lg border border-border p-2.5">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs">{m.key}</span>
