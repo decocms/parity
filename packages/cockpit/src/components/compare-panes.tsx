@@ -84,6 +84,8 @@ interface PaneProps {
   url: string;
   device: Device;
   annotate: boolean;
+  /** Extra context shown in the chrome bar (e.g. the target stack on the cand). */
+  sublabel?: string;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   focus: string | null;
   onScroll: (from: Side, top: number, left: number) => void;
@@ -109,7 +111,7 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
+function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [mode, setMode] = useState<FrameMode>("embed");
@@ -223,6 +225,11 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
           <div className="flex items-center gap-1.5 border-b border-border bg-muted px-2.5 py-1.5">
             <span className={`size-2 rounded-full ${side === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
             <span className="truncate font-mono text-[11px] text-muted-foreground">{hostOf(url)}</span>
+            {sublabel && (
+              <Badge variant="outline" className="shrink-0 text-[9px] text-muted-foreground">
+                {sublabel}
+              </Badge>
+            )}
             {mode === "proxy" && (
               <span className="rounded bg-muted-foreground/15 px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
                 proxied
@@ -327,11 +334,13 @@ function NoteCard({
 export function ComparePanes({
   prodUrl,
   candUrl,
+  candLabel,
   focusSelector = null,
   onNote,
 }: {
   prodUrl: string;
   candUrl: string;
+  candLabel?: string;
   focusSelector?: string | null;
   onNote: (n: AnchoredNote) => void;
 }) {
@@ -461,6 +470,7 @@ export function ComparePanes({
             url={candUrl}
             device={device}
             annotate={annotate}
+            sublabel={candLabel}
             frameRef={candRef}
             focus={focusSelector}
             onScroll={onScroll}
