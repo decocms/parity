@@ -37,6 +37,56 @@ bash on the main thread it is denied with a reminder to dispatch to `runner`.
 To run a command, invoke the Task tool with `subagent_type: "runner"` and pass
 the command as its `cmd`.
 
+## Where the truth is — READ THIS FIRST
+
+**If `state.source.repo` is set, the implementation is on disk. Read it.**
+This holds for the whole run, not only for the `porting` phase, and it holds for
+YOU on the main thread, not only for `porter`.
+
+`porter` already carries a five-tier precedence table (source file → its props →
+its token files → the capture → the capture's Tailwind) and one blunt rule:
+*do not redraw the component from the capture*. That rule currently only fires
+when a component is ported for the FIRST time, through `porter`. The expensive
+case is the other one:
+
+> A component is already ported. The user says it looks wrong. You open
+> `parity-validation`, which is about scores and screenshots, take measurements
+> off the live site, and start tuning values — while the source implementation
+> sits unread in `state.source.repo`.
+
+Every instruction loaded at that moment points at pixels, so that is what gets
+used. **A reported defect on an already-ported component is a porting task, not
+a measuring task.** Re-open the source file before you measure anything.
+
+Symptoms that you are redrawing instead of translating — all of them were real
+in a run where the source was a sibling directory the whole time:
+
+- you are reading computed styles to discover a value the source states as a
+  literal;
+- you are inferring a component's *structure* from a screenshot when its JSX is
+  on disk (a floating panel over a full-bleed gallery does not survive being
+  guessed at from one viewport);
+- the same surface comes back from the user three or more times. Piecemeal
+  element measurement is what makes a fix take four rounds; the source is what
+  makes it take one.
+
+**Screenshots localise, source specifies.** A visual diff tells you WHICH band
+is wrong and is the only thing that can prove you are done. It cannot tell you
+what the component *is*. Use both, in that order, and never let the diff become
+the specification.
+
+### When the target was built to a design spec that disagrees with prod
+
+Record which one wins, per surface, in `migration-plan.json` — do not re-litigate
+it per defect, and do not silently pick. A target built from Figma frames (or any
+handoff) will diverge from production in ways that look like bugs and are not,
+and the reverse: real bugs get defended as "that's the design". Both waste the
+user's time.
+
+If the user says "match prod", that is a decision about the SPEC, and it applies
+to every later defect on that surface — stop citing the design frames back at
+them.
+
 ## State file location
 
 State lives in `.parity/migration.json` **in the TARGET repo**, not wherever the
