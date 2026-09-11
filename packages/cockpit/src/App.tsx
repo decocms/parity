@@ -78,6 +78,28 @@ function Loading() {
   );
 }
 
+/** A real migration is running but hasn't written its plan yet (capture /
+ *  reconcile). Shown instead of falling back to sample data. */
+function Starting({ meta }: { meta: { phase?: string; stage?: string } | null }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-center">
+      <Spinner size="lg" />
+      <div className="text-sm font-medium">Migration in progress</div>
+      <p className="max-w-sm text-xs text-muted-foreground">
+        {meta?.phase ? (
+          <>
+            Phase <span className="font-mono text-foreground">{meta.phase}</span>
+            {meta.stage ? <> · {meta.stage}</> : null}. The board and components appear here as soon as
+            the plan is written (capture → reconcile).
+          </>
+        ) : (
+          "Waiting for the migration to write its plan…"
+        )}
+      </p>
+    </div>
+  );
+}
+
 export function App() {
   const [dark, setDark] = useState(true);
   const [nav, setNav] = useState("page");
@@ -87,25 +109,38 @@ export function App() {
   const [page, setPage] = useState<PageData | null>(null);
   const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
   const [meta, setMeta] = useState<{ phase?: string; stage?: string; round?: number } | null>(null);
+  // null = still checking; true = a plan exists; false = reachable but no plan yet.
+  const [waiting, setWaiting] = useState(false);
 
-  // The page list (Board + switcher) — live from the cockpit server or sample.
-  // Runs once; the default path is corrected if it isn't in the loaded list.
+  // Poll context + state; load the board once a plan exists (or when offline →
+  // sample). Re-checks every 5s so a live migration lights the panel up on its
+  // own the moment `parity` writes the plan.
   useEffect(() => {
     let ok = true;
-    loadBoard().then(({ source, pages }) => {
+    let loaded = false;
+    const tick = async () => {
+      const [ctx, s] = await Promise.all([loadContext(), loadState()]);
       if (!ok) return;
-      setSource(source);
-      setPages(pages);
-      setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
-    });
-    loadContext().then((u) => {
-      if (ok) setUrls(u);
-    });
-    loadState().then((s) => {
-      if (ok) setMeta(s);
-    });
+      setUrls({ prodUrl: ctx.prodUrl, candUrl: ctx.candUrl });
+      setMeta(s);
+      const planReady = ctx.hasPlan || !ctx.reachable; // real plan, or offline→sample
+      setWaiting(ctx.reachable && !ctx.hasPlan);
+      if (planReady && !loaded) {
+        loaded = true;
+        const { source, pages } = await loadBoard();
+        if (!ok) return;
+        setSource(source);
+        setPages(pages);
+        setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
+      } else if (!planReady) {
+        loaded = false; // plan not there yet; reload when it appears
+      }
+    };
+    tick();
+    const id = setInterval(tick, 5000);
     return () => {
       ok = false;
+      clearInterval(id);
     };
   }, []);
 
@@ -185,7 +220,9 @@ export function App() {
           </div>
         </header>
 
-        {nav === "board" ? (
+        {waiting && nav !== "activity" ? (
+          <Starting meta={meta} />
+        ) : nav === "board" ? (
           <BoardView pages={pages} onOpen={openPage} />
         ) : nav === "page" ? (
           page && page.path === path ? (
