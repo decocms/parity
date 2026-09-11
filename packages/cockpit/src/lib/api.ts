@@ -91,6 +91,11 @@ export async function postNote(note: {
   }
 }
 
+/** The migration state (phase/stage/round) from migration.json, or null. */
+export async function loadState(): Promise<{ phase?: string; stage?: string; round?: number } | null> {
+  return getJson("/api/state");
+}
+
 /** Backfill of the event log. */
 export async function loadEvents(): Promise<CockpitEvent[]> {
   const evs = await getJson<CockpitEvent[]>("/api/events");

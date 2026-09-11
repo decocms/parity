@@ -7,7 +7,16 @@ import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityView } from "./components/activity-view.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
-import { loadBoard, loadContext, loadPage, type PageSummary, type Source } from "./lib/api.ts";
+import { loadBoard, loadContext, loadPage, loadState, type PageSummary, type Source } from "./lib/api.ts";
+
+/** Host shown in the top bar (e.g. localhost:3001), or the sample label. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^\//, "") || "sample";
+  }
+}
 
 const NAV = [
   { id: "board", label: "Board", Icon: Columns03 },
@@ -77,6 +86,7 @@ export function App() {
   const [path, setPath] = useState("/new-in-roseira-jacquard");
   const [page, setPage] = useState<PageData | null>(null);
   const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
+  const [meta, setMeta] = useState<{ phase?: string; stage?: string; round?: number } | null>(null);
 
   // The page list (Board + switcher) — live from the cockpit server or sample.
   // Runs once; the default path is corrected if it isn't in the loaded list.
@@ -90,6 +100,9 @@ export function App() {
     });
     loadContext().then((u) => {
       if (ok) setUrls(u);
+    });
+    loadState().then((s) => {
+      if (ok) setMeta(s);
     });
     return () => {
       ok = false;
@@ -155,13 +168,17 @@ export function App() {
 
           <div className="ml-auto flex items-center gap-3 font-mono text-xs text-muted-foreground">
             <span className="hidden items-center gap-1.5 md:flex">
-              <span className="size-2 rounded-full bg-chart-1" /> osklen.com
+              <span className="size-2 rounded-full bg-chart-1" /> {hostOf(urls.prodUrl)}
               <span className="opacity-50">→</span>
-              <span className="size-2 rounded-full bg-chart-2" /> localhost:3000
+              <span className="size-2 rounded-full bg-chart-2" /> {hostOf(urls.candUrl)}
             </span>
-            <Badge variant="outline" className="font-mono text-[10px]">
-              porting / pages · round 3
-            </Badge>
+            {meta?.phase && (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {meta.phase}
+                {meta.stage ? ` / ${meta.stage}` : ""}
+                {meta.round ? ` · round ${meta.round}` : ""}
+              </Badge>
+            )}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
             </Button>
