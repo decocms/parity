@@ -114,12 +114,14 @@ export function PageView({
   onSelectPage,
   prodUrl,
   candUrl,
+  targetName,
 }: {
   page: PageData;
   pages: PagePick[];
   onSelectPage: (path: string) => void;
   prodUrl: string;
   candUrl: string;
+  targetName?: string;
 }) {
   const rows = dirtyFirst(page.components);
   const [selected, setSelected] = useState(() => rows[0]?.name ?? "");
@@ -244,6 +246,7 @@ export function PageView({
             <ComparePanes
               prodUrl={withPath(prodUrl, page.path)}
               candUrl={withPath(candUrl, page.path)}
+              candLabel={targetName}
               focusSelector={sel.selector ?? null}
               onNote={addNote}
             />

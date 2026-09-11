@@ -33,25 +33,6 @@ const NAV = [
   { id: "activity", label: "Activity", Icon: Activity },
 ];
 
-/** Human labels for the raw migration phases. */
-const PHASE_LABEL: Record<string, string> = {
-  discovery: "Discovering",
-  reconcile: "Reconciling",
-  "repo-setup": "Setting up",
-  "template-bootstrap": "Scaffolding",
-  workflows: "Planning",
-  "migrate-script": "Porting",
-  porting: "Porting",
-  "build-green": "Building",
-  "nav-strategy": "Planning nav",
-  triage: "Triaging",
-  fix: "Fixing",
-  parity: "Measuring",
-  performance: "Optimizing",
-  benchmark: "Benchmarking",
-  done: "Done",
-};
-const phaseLabel = (p?: string) => (p ? (PHASE_LABEL[p] ?? p) : "");
 
 const LANE_LABEL: Record<string, string> = {
   triage: "Triage",
@@ -350,25 +331,10 @@ export function App() {
           </nav>
 
           <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="hidden items-center gap-1.5 md:flex">
+            <span className="hidden items-center gap-1.5 font-mono md:flex">
               <span className="size-2 rounded-full bg-chart-1" />
-              <span className="font-mono">{hostOf(urls.prodUrl)}</span>
-              <span className="opacity-50">→</span>
-              <span className="size-2 rounded-full bg-chart-2" />
-              <span className="font-mono">{meta?.target?.name ?? hostOf(urls.candUrl)}</span>
+              {hostOf(urls.prodUrl)}
             </span>
-            {meta?.phase && (
-              <Badge
-                variant="outline"
-                className="gap-1.5"
-                title={`${meta.phase}${meta.stage ? ` / ${meta.stage}` : ""}${meta.round ? ` · round ${meta.round}` : ""}`}
-              >
-                {meta.phase !== "done" && (
-                  <span className="size-1.5 animate-pulse-brightness rounded-full bg-success" />
-                )}
-                {phaseLabel(meta.phase)}
-              </Badge>
-            )}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
             </Button>
@@ -388,6 +354,7 @@ export function App() {
               onSelectPage={setPath}
               prodUrl={urls.prodUrl}
               candUrl={urls.candUrl}
+              targetName={meta?.target?.name}
             />
           ) : (
             <Loading />
