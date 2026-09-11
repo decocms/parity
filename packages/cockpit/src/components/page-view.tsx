@@ -280,7 +280,7 @@ export function PageView({
             />
           </div>
 
-          <Panel title={`${sel.name} — details`} className="flex max-h-[42%] min-h-0 flex-col">
+          <Panel title={`${sel.name} — details`} className="flex h-64 shrink-0 flex-col">
             <Tabs defaultValue="deltas" className="flex min-h-0 flex-1 flex-col">
               <TabsList variant="underline" className="px-3">
                 <TabsTrigger variant="underline" value="deltas">

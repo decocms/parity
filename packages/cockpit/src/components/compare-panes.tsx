@@ -48,6 +48,15 @@ function frameSrc(url: string, device: Device): string {
   return url;
 }
 
+/** Host shown in each frame's chrome bar. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^\//, "");
+  }
+}
+
 /** A short CSS-ish breadcrumb for a clicked element — what the note is anchored to. */
 function describe(el: Element): string {
   const parts: string[] = [];
@@ -100,14 +109,19 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
   const [error, setError] = useState(false);
   const { w, h, label } = DEVICES[device];
 
-  // Fit the logical frame to the available width; height scrolls inside.
+  // Fit the whole logical viewport into the pane (width AND height), so one
+  // device screen shows cleanly instead of a width-fit box cropped at the fold.
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const ro = new ResizeObserver(() => setScale(Math.min(1, (wrap.clientWidth - 24) / w)));
+    const ro = new ResizeObserver(() => {
+      const availW = wrap.clientWidth - 32;
+      const availH = wrap.clientHeight - 32 - 28; // padding + chrome bar
+      setScale(Math.max(0.1, Math.min(availW / w, availH / h, 1)));
+    });
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [w]);
+  }, [w, h]);
 
   // Same-origin frames let us read scroll directly. A cross-origin (proxied)
   // site throws on contentDocument — caught and shown as a fallback.
@@ -189,31 +203,42 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
     <div
       ref={wrapRef}
       onPointerEnter={() => onEnter(side)}
-      className="relative flex min-w-0 flex-1 justify-center overflow-auto p-3"
+      className="relative flex min-w-0 flex-1 items-center justify-center overflow-auto p-4"
     >
       {error ? (
         <div className="flex h-full items-center justify-center px-6 text-center font-mono text-xs text-muted-foreground">
           {side} frame is cross-origin — needs the parity proxy to render here.
         </div>
       ) : (
-        <div style={{ width: w * scale, height: h * scale }} className="shrink-0">
-          <iframe
-            ref={frameRef}
-            src={frameSrc(url, device)}
-            title={side}
-            onLoad={wire}
-            aria-label={`${side} · ${label}`}
-            sandbox="allow-same-origin allow-scripts"
-            style={{
-              width: w,
-              height: h,
-              transform: `scale(${scale})`,
-              transformOrigin: "top left",
-              border: "0",
-              background: "#fff",
-              borderRadius: 8,
-            }}
-          />
+        // A browser-window frame so the (necessarily) cropped preview reads as a
+        // screen, not a cut-off box.
+        <div
+          className="shrink-0 overflow-hidden rounded-xl border border-border bg-white shadow-sm dark:bg-neutral-900"
+          style={{ width: w * scale }}
+        >
+          <div className="flex items-center gap-1.5 border-b border-border bg-muted px-2.5 py-1.5">
+            <span className={`size-2 rounded-full ${side === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
+            <span className="truncate font-mono text-[11px] text-muted-foreground">{hostOf(url)}</span>
+            <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/70">{side}</span>
+          </div>
+          <div style={{ width: w * scale, height: h * scale }} className="overflow-hidden">
+            <iframe
+              ref={frameRef}
+              src={frameSrc(url, device)}
+              title={side}
+              onLoad={wire}
+              aria-label={`${side} · ${label}`}
+              sandbox="allow-same-origin allow-scripts"
+              style={{
+                width: w,
+                height: h,
+                transform: `scale(${scale})`,
+                transformOrigin: "top left",
+                border: "0",
+                background: "#fff",
+              }}
+            />
+          </div>
         </div>
       )}
     </div>
