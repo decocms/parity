@@ -141,6 +141,26 @@ reply also lacks one, stop and report the step as unrunnable rather than guessin
 at the result. A silently misparsed reply is worse than a failed step: the run
 continues on a value nobody produced.
 
+## Activity events — feed the cockpit
+
+The cockpit's live feed reads `.parity/events.jsonl` (the daemon tails it over
+SSE). Two producers fill it:
+
+- **Automatic (do nothing).** The `emit-activity` PostToolUse hook logs every
+  `parity …` command and `git commit` a subagent runs — `bench`, `run`,
+  `section`, commits — with the agent and current page. You never emit those.
+- **You, on transitions the hook can't infer.** Emit through the `runner`
+  (never bash directly), one cheap line per real transition:
+  `parity event <type> --dir <target>/.parity --data '<json>'`
+  - `phase-change` when `phase` changes — `--data '{"phase":"porting","page":"/"}'`.
+  - `score` once a parity score is known — `--data '{"page":"/","score":78,"trend":"+4"}'`.
+  - `decision` when you accept a page or turn a client note into a plan change —
+    `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
+
+Emit deliberately — a transition the user would want to see on the board, not
+every internal step. Never let an emit block the migration (the command fails
+open by design).
+
 ## Phase machine
 
 Each phase's instructions live in its own file. **Load only the current phase's
