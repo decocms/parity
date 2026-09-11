@@ -30,6 +30,9 @@ export interface ComponentBench {
   /** From the real plan's task status; when unset the loop status is inferred
    *  from deltas (clean = settled). Set by the live API mapper. */
   settled?: boolean;
+  /** Whether a bench result exists — distinguishes "measured and clean" (0
+   *  deltas → settled) from "never measured" (→ pending). Set by the API. */
+  measured?: boolean;
   /** CSS selector on the page — used to scroll/highlight the component in the
    *  compare iframes when it is selected. From the plan's task selector. */
   selector?: string;

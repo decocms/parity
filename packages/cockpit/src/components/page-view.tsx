@@ -20,9 +20,10 @@ interface Live {
 
 /** The static, real status from the plan + bench (no live event yet). */
 function baseStatus(c: ComponentBench): Status {
-  const settled = c.settled ?? c.deltas.length === 0;
-  if (settled) return "settled";
-  return c.deltas.length > 0 ? "needs-work" : "pending";
+  if (c.settled) return "settled";
+  if (c.deltas.length > 0) return "needs-work";
+  // No deltas: settled if it was measured clean, pending if never benched.
+  return c.measured === false ? "pending" : "settled";
 }
 
 function DeltaCell({ d }: { d: number | null }) {
