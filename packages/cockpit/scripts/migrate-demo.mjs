@@ -76,9 +76,14 @@ if (process.argv.includes("--init")) {
   process.exit(0);
 }
 
+// Fresh migration each run: clear the feed and reset the candidate to
+// un-ported, so you can just run this once with the panel open and watch.
+writeFileSync(EVENTS, "");
+
 // Phase 0 — measure the un-ported candidate so the panel starts with real
 // deltas per component (needs-work), the "before" you then watch converge.
 renderCandidate(ported); // ported is empty → fully un-ported
+await sleep(800);
 console.log("measuring the un-ported candidate…");
 for (const c of COMPONENTS) {
   const { deltas, clean } = bench(c);
