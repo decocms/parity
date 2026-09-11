@@ -1,19 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle, ChevronDown } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
+import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
-import { postNote } from "../lib/api.ts";
+import { postNote, subscribeEvents } from "../lib/api.ts";
 import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
-/** Real state, derived from the plan + bench — NOT a simulation.
- *  - settled:    the plan marks it done, or it benched clean.
- *  - needs-work: benched and has geometry/motion deltas.
- *  - pending:    not measured yet (no bench run for it). */
-type Status = "settled" | "needs-work" | "pending";
+/** Component state.
+ *  Static (from plan + bench): settled | needs-work | pending.
+ *  Live (from the event feed): porting | measuring — set while an agent is
+ *  actually working, then resolved back to settled/needs-work by a bench event. */
+type Status = "settled" | "needs-work" | "pending" | "porting" | "measuring";
+interface Live {
+  status: Status;
+  deltas?: number;
+}
 
-function statusOf(c: ComponentBench): Status {
+/** The static, real status from the plan + bench (no live event yet). */
+function baseStatus(c: ComponentBench): Status {
   const settled = c.settled ?? c.deltas.length === 0;
   if (settled) return "settled";
   return c.deltas.length > 0 ? "needs-work" : "pending";
@@ -95,6 +101,8 @@ function withPath(base: string, path: string): string {
 
 function StatusIcon({ status }: { status: Status }) {
   if (status === "settled") return <CheckCircle className="size-4 text-success" />;
+  if (status === "measuring") return <Spinner size="2xs" />;
+  if (status === "porting") return <span className="size-2 animate-pulse-brightness rounded-full bg-special" />;
   if (status === "needs-work") return <span className="size-2 rounded-full bg-warning" />;
   return <span className="size-2 rounded-full border border-muted-foreground/40" />;
 }
@@ -118,6 +126,31 @@ export function PageView({
   const [notes, setNotes] = useState<AnchoredNote[]>([]);
   const [tab, setTab] = useState("deltas");
   const [toast, setToast] = useState<string | null>(null);
+  // Live status per component, driven by the event feed — this is what makes
+  // porting/measuring animate for real when a migration is running.
+  const [live, setLive] = useState<Record<string, Live>>({});
+
+  useEffect(() => {
+    setLive({}); // reset when the page changes
+    const unsub = subscribeEvents((e) => {
+      const comp = typeof e.component === "string" ? e.component : null;
+      if (!comp) return;
+      if (e.page && e.page !== page.path) return; // only this page's components
+      setLive((prev) => {
+        if (e.type === "dispatch") return { ...prev, [comp]: { status: "porting" } };
+        if (e.type === "bench" || e.type === "section") {
+          const deltas = typeof e.deltas === "number" ? e.deltas : undefined;
+          const clean = e.clean === true || deltas === 0;
+          return { ...prev, [comp]: clean ? { status: "settled", deltas: 0 } : { status: "needs-work", deltas } };
+        }
+        return prev;
+      });
+    });
+    return unsub;
+  }, [page.path]);
+
+  const statusOf = (c: ComponentBench): Status => live[c.name]?.status ?? baseStatus(c);
+  const deltasOf = (c: ComponentBench): number => live[c.name]?.deltas ?? c.deltas.length;
 
   function addNote(n: AnchoredNote) {
     setNotes((prev) => [n, ...prev]);
@@ -131,7 +164,7 @@ export function PageView({
 
   const settled = rows.filter((r) => statusOf(r) === "settled").length;
   const pending = rows.filter((r) => statusOf(r) === "pending").length;
-  const remaining = rows.reduce((s, r) => s + r.deltas.length, 0);
+  const remaining = rows.reduce((s, r) => s + (statusOf(r) === "settled" ? 0 : deltasOf(r)), 0);
   const sel = rows.find((r) => r.name === selected) ?? rows[0]!;
 
   return (
@@ -172,11 +205,18 @@ export function PageView({
                       <StatusIcon status={status} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span className="truncate text-sm font-medium">{r.name}</span>
-                      {r.provenance === "library" && (
-                        <Badge variant="outline" className="ml-1.5 border-success/40 text-[10px] text-success">
-                          lib
-                        </Badge>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium">{r.name}</span>
+                        {r.provenance === "library" && (
+                          <Badge variant="outline" className="border-success/40 text-[10px] text-success">
+                            lib
+                          </Badge>
+                        )}
+                      </div>
+                      {status === "porting" && (
+                        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
+                          <div className="h-full animate-preview-ramp rounded-full bg-brand" />
+                        </div>
                       )}
                     </div>
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
@@ -184,8 +224,10 @@ export function PageView({
                         <span className="text-success">0 Δ</span>
                       ) : status === "pending" ? (
                         "—"
+                      ) : status === "porting" ? (
+                        <span className="text-special">porting</span>
                       ) : (
-                        `${r.deltas.length} Δ`
+                        `${deltasOf(r)} Δ`
                       )}
                     </span>
                   </button>
