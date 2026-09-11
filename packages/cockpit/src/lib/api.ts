@@ -116,12 +116,28 @@ export function subscribeEvents(onEvent: (e: CockpitEvent) => void): () => void 
   return () => es.close();
 }
 
-/** The prod/candidate URLs to compare — real ones from the running server,
- *  else the bundled sample pages so the compare still shows something. */
-export async function loadContext(): Promise<{ prodUrl: string; candUrl: string }> {
-  const ctx = await getJson<{ prodUrl: string | null; candUrl: string | null }>("/api/context");
-  if (ctx?.prodUrl) return { prodUrl: ctx.prodUrl, candUrl: ctx.candUrl ?? ctx.prodUrl };
-  return { prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" };
+/** Server context: the prod/candidate URLs, whether a plan exists yet, and
+ *  whether the cockpit server is reachable at all (else we're on sample data).
+ *  `reachable && !hasPlan` means a migration is set up but hasn't produced its
+ *  plan yet — the UI shows a "starting" state instead of falling back to sample. */
+export async function loadContext(): Promise<{
+  prodUrl: string;
+  candUrl: string;
+  hasPlan: boolean;
+  reachable: boolean;
+}> {
+  const ctx = await getJson<{ prodUrl: string | null; candUrl: string | null; hasPlan?: boolean }>(
+    "/api/context",
+  );
+  if (ctx) {
+    return {
+      reachable: true,
+      hasPlan: Boolean(ctx.hasPlan),
+      prodUrl: ctx.prodUrl ?? "/sample/prod.html",
+      candUrl: ctx.candUrl ?? ctx.prodUrl ?? "/sample/cand.html",
+    };
+  }
+  return { reachable: false, hasPlan: false, prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" };
 }
 
 async function getJson<T>(url: string): Promise<T | null> {
