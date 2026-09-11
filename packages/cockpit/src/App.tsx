@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Activity, Browser, Columns03, Moon01, Sun } from "@untitledui/icons";
+import { Activity, Browser, Columns03, HelpCircle, Moon01, Sun } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
-import { TooltipProvider } from "@ui/components/tooltip.tsx";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import { ActivityView } from "./components/activity-view.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
@@ -42,6 +42,29 @@ const LANE_LABEL: Record<string, string> = {
   skipped: "Skipped",
 };
 
+const LANE_HINT: Record<string, string> = {
+  triage: "Pages parity found but hasn't scoped yet — it doesn't know which components they need. They need a decision before becoming work.",
+  backlog: "Scoped pages, queued to build — not started yet.",
+  building: "Pages with components being ported right now.",
+  review: "Pages built, awaiting review / acceptance.",
+  done: "Pages complete — every component settled.",
+  skipped: "Pages deliberately left out — nobody will build them.",
+};
+
+/** A small ⓘ that reveals an explanation on hover. */
+function InfoTip({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label="What is this?" className="text-muted-foreground/50 transition-colors hover:text-foreground">
+          <HelpCircle className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[240px] text-xs leading-relaxed">{text}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** The board — a kanban of the migration's pages by lane, plus the two off-lane
  *  strips (globals that block every page, and components no sampled page uses). */
 function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: string) => void }) {
@@ -68,6 +91,7 @@ function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: 
                 <Badge variant="secondary" className="text-[10px]">
                   {cards.length}
                 </Badge>
+                {LANE_HINT[lane] && <span className="ml-auto"><InfoTip text={LANE_HINT[lane]} /></span>}
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
                 {cards.length === 0 ? (
@@ -111,10 +135,20 @@ function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: 
       {(board.shell.length > 0 || board.unassigned.length > 0) && (
         <div className="mt-1 flex flex-wrap gap-4 border-t border-border pt-3">
           {board.shell.length > 0 && (
-            <Strip title="Globals (shell)" hint="block every page" items={board.shell} />
+            <Strip
+              title="Globals (shell)"
+              hint="block every page"
+              info="Global components (header / footer / minicart) that appear on every page — listed once instead of on every card, since they block all pages at once."
+              items={board.shell}
+            />
           )}
           {board.unassigned.length > 0 && (
-            <Strip title="Unassigned" hint="no sampled page uses them" items={board.unassigned} />
+            <Strip
+              title="Unassigned"
+              hint="no sampled page uses them"
+              info="Components the source code defines that no sampled page uses — real work with no page lane. parity samples a few pages, so many source components don't appear on any of them."
+              items={board.unassigned}
+            />
           )}
         </div>
       )}
@@ -122,7 +156,7 @@ function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: 
   );
 }
 
-function Strip({ title, hint, items }: { title: string; hint: string; items: string[] }) {
+function Strip({ title, hint, info, items }: { title: string; hint: string; info: string; items: string[] }) {
   return (
     <div className="min-w-0 flex-1">
       <div className="mb-1.5 flex items-center gap-2">
@@ -131,6 +165,7 @@ function Strip({ title, hint, items }: { title: string; hint: string; items: str
           {items.length}
         </Badge>
         <span className="text-[11px] text-muted-foreground">— {hint}</span>
+        <InfoTip text={info} />
       </div>
       <div className="flex flex-wrap gap-1.5">
         {items.slice(0, 12).map((i) => (
