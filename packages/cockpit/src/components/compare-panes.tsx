@@ -72,9 +72,10 @@ interface PaneProps {
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   onScroll: (from: Side, top: number, left: number) => void;
   onPick: (pick: Pick) => void;
+  onEnter: (side: Side) => void;
 }
 
-function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneProps) {
+function Pane({ side, url, device, annotate, frameRef, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [error, setError] = useState(false);
@@ -103,6 +104,19 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneP
       return;
     }
     setError(false);
+    // Force instant scrolling so mirrored scroll doesn't lag behind a site's
+    // own smooth-scroll (osklen sets it), which reads as jitter.
+    try {
+      const d = frame.contentDocument;
+      if (d && !d.getElementById("__parity_scroll")) {
+        const s = d.createElement("style");
+        s.id = "__parity_scroll";
+        s.textContent = "html{scroll-behavior:auto !important}";
+        d.head.appendChild(s);
+      }
+    } catch {
+      /* cross-origin */
+    }
     win?.addEventListener("scroll", () => onScroll(side, win!.scrollY, win!.scrollX), {
       passive: true,
     });
@@ -146,7 +160,11 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneP
   }, [annotate, frameRef, onPick, scale, side]);
 
   return (
-    <div ref={wrapRef} className="relative flex min-w-0 flex-1 justify-center overflow-auto p-3">
+    <div
+      ref={wrapRef}
+      onPointerEnter={() => onEnter(side)}
+      className="relative flex min-w-0 flex-1 justify-center overflow-auto p-3"
+    >
       {error ? (
         <div className="flex h-full items-center justify-center px-6 text-center font-mono text-xs text-muted-foreground">
           {side} frame is cross-origin — needs the parity proxy to render here.
@@ -265,7 +283,9 @@ export function ComparePanes({
 
   const prodRef = useRef<HTMLIFrameElement>(null);
   const candRef = useRef<HTMLIFrameElement>(null);
-  const echo = useRef(false);
+  /** Which pane the pointer is over — only it drives synced scroll, so the
+   *  mirrored frame's own scroll events don't bounce back (the ping-pong). */
+  const driver = useRef<Side | null>(null);
 
   // Esc exits fullscreen (the note card handles its own Esc first).
   useEffect(() => {
@@ -277,17 +297,17 @@ export function ComparePanes({
 
   const onScroll = useCallback(
     (from: Side, top: number, left: number) => {
-      if (!synced || !compare || echo.current) return;
-      echo.current = true;
+      if (!synced || !compare) return;
+      // The pane under the pointer is the driver; the other frame's scroll
+      // events (from the mirror below) are ignored, so they can't bounce back.
+      if (driver.current == null) driver.current = from;
+      if (from !== driver.current) return;
       const other = from === "prod" ? candRef.current : prodRef.current;
       try {
         other?.contentWindow?.scrollTo(left, top);
       } catch {
         /* cross-origin */
       }
-      requestAnimationFrame(() => {
-        echo.current = false;
-      });
     },
     [synced, compare],
   );
@@ -358,11 +378,33 @@ export function ComparePanes({
       {/* Panes */}
       <div className="flex min-h-0 flex-1">
         {showProd && (
-          <Pane side="prod" url={prodUrl} device={device} annotate={annotate} frameRef={prodRef} onScroll={onScroll} onPick={setPick} />
+          <Pane
+            side="prod"
+            url={prodUrl}
+            device={device}
+            annotate={annotate}
+            frameRef={prodRef}
+            onScroll={onScroll}
+            onPick={setPick}
+            onEnter={(s) => {
+              driver.current = s;
+            }}
+          />
         )}
         {compare && <div className="w-px shrink-0 bg-border" />}
         {showCand && (
-          <Pane side="cand" url={candUrl} device={device} annotate={annotate} frameRef={candRef} onScroll={onScroll} onPick={setPick} />
+          <Pane
+            side="cand"
+            url={candUrl}
+            device={device}
+            annotate={annotate}
+            frameRef={candRef}
+            onScroll={onScroll}
+            onPick={setPick}
+            onEnter={(s) => {
+              driver.current = s;
+            }}
+          />
         )}
       </div>
 
