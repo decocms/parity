@@ -20,9 +20,15 @@ export default defineConfig({
   // In dev, proxy the data API + the site proxy to a running `parity cockpit`
   // server (override the target with PARITY_COCKPIT). When it's not running,
   // the app's api.ts falls back to bundled sample data, so dev still works.
+  // Reads (board/page/bench/context/proxy) go to `parity cockpit`; the write +
+  // events layer (notes, events, SSE) goes to the cockpit daemon. Specific keys
+  // first so /api/notes and /api/events don't fall into the general /api rule.
   server: {
     port: 5599,
     proxy: {
+      "/api/notes": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
+      "/api/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
+      "/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
       "/api": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
       "/proxy": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
     },

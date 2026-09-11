@@ -4,6 +4,7 @@ import { Badge } from "@ui/components/badge.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
+import { postNote } from "../lib/api.ts";
 import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
 /** Real state, derived from the plan + bench — NOT a simulation.
@@ -121,8 +122,11 @@ export function PageView({
   function addNote(n: AnchoredNote) {
     setNotes((prev) => [n, ...prev]);
     setTab("notes"); // jump to Notes so the captured note is visible
-    setToast(`Note captured on ${n.side} · ${n.selector}`);
-    window.setTimeout(() => setToast(null), 3000);
+    // Persist to .parity/notes.jsonl (+ emit a live event) via the daemon.
+    postNote({ page: page.path, side: n.side, selector: n.selector, text: n.text }).then((saved) => {
+      setToast(saved ? "Note saved to .parity/notes.jsonl → Activity" : "Note captured (no daemon running)");
+      window.setTimeout(() => setToast(null), 3200);
+    });
   }
 
   const settled = rows.filter((r) => statusOf(r) === "settled").length;
@@ -302,7 +306,6 @@ export function PageView({
         <div className="fixed bottom-6 right-6 z-[70] flex items-center gap-2 rounded-xl border border-border bg-popover px-3.5 py-2.5 text-sm shadow-lg">
           <CheckCircle className="size-4 text-success" />
           <span className="text-foreground">{toast}</span>
-          <span className="ml-1 text-xs text-muted-foreground">→ Notes</span>
         </div>
       )}
     </div>

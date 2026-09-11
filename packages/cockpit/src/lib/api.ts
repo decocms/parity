@@ -60,6 +60,57 @@ interface BenchResult {
   motion: { findings: { key: string; kind: string; detail: string }[] } | null;
 }
 
+// ── Notes + events (the cockpit daemon) ─────────────────────────────────────
+export interface CockpitEvent {
+  ts: string;
+  type: string;
+  page?: string;
+  side?: string;
+  selector?: string;
+  text?: string;
+  [k: string]: unknown;
+}
+
+/** Persist an annotation to `.parity/notes.jsonl` (and emit a `note` event).
+ *  Returns false when no daemon is reachable, so the UI can say so. */
+export async function postNote(note: {
+  page: string;
+  side: string;
+  selector: string;
+  text: string;
+}): Promise<boolean> {
+  try {
+    const r = await fetch("/api/notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(note),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Backfill of the event log. */
+export async function loadEvents(): Promise<CockpitEvent[]> {
+  const evs = await getJson<CockpitEvent[]>("/api/events");
+  return evs ?? [];
+}
+
+/** Live event stream (SSE). Returns an unsubscribe fn; no-op if unsupported. */
+export function subscribeEvents(onEvent: (e: CockpitEvent) => void): () => void {
+  if (typeof EventSource === "undefined") return () => {};
+  const es = new EventSource("/events");
+  es.onmessage = (m) => {
+    try {
+      onEvent(JSON.parse(m.data) as CockpitEvent);
+    } catch {
+      /* keep-alive comment */
+    }
+  };
+  return () => es.close();
+}
+
 /** The prod/candidate URLs to compare — real ones from the running server,
  *  else the bundled sample pages so the compare still shows something. */
 export async function loadContext(): Promise<{ prodUrl: string; candUrl: string }> {

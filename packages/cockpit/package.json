@@ -5,6 +5,7 @@
   "description": "The parity cockpit — a React app (deco design system) for watching and steering a migration. Vendors @decocms/ui via scripts/sync-ui.ts.",
   "scripts": {
     "dev": "vite",
+    "daemon": "bun server/daemon.ts",
     "build": "vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit"

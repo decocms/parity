@@ -4,6 +4,7 @@ import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
+import { ActivityView } from "./components/activity-view.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
 import { loadBoard, loadContext, loadPage, type PageSummary, type Source } from "./lib/api.ts";
@@ -182,6 +183,8 @@ export function App() {
           ) : (
             <Loading />
           )
+        ) : nav === "activity" ? (
+          <ActivityView />
         ) : (
           <Placeholder label={NAV.find((n) => n.id === nav)?.label ?? ""} />
         )}
