@@ -60,6 +60,14 @@ interface BenchResult {
   motion: { findings: { key: string; kind: string; detail: string }[] } | null;
 }
 
+/** The prod/candidate URLs to compare — real ones from the running server,
+ *  else the bundled sample pages so the compare still shows something. */
+export async function loadContext(): Promise<{ prodUrl: string; candUrl: string }> {
+  const ctx = await getJson<{ prodUrl: string | null; candUrl: string | null }>("/api/context");
+  if (ctx?.prodUrl) return { prodUrl: ctx.prodUrl, candUrl: ctx.candUrl ?? ctx.prodUrl };
+  return { prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" };
+}
+
 async function getJson<T>(url: string): Promise<T | null> {
   try {
     const r = await fetch(url);

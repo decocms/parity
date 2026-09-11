@@ -38,6 +38,16 @@ interface Pick {
   y: number;
 }
 
+/** Absolute URLs go through the cockpit's `/proxy` (strips X-Frame-Options/CSP,
+ *  serves same-origin so annotate + scroll-sync keep working); relative paths
+ *  (the bundled samples) load directly. */
+function frameSrc(url: string, device: Device): string {
+  if (/^https?:\/\//.test(url)) {
+    return `/proxy?url=${encodeURIComponent(url)}${device === "mobile" ? "&viewport=mobile" : ""}`;
+  }
+  return url;
+}
+
 /** A short CSS-ish breadcrumb for a clicked element — what the note is anchored to. */
 function describe(el: Element): string {
   const parts: string[] = [];
@@ -145,7 +155,7 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick }: PaneP
         <div style={{ width: w * scale, height: h * scale }} className="shrink-0">
           <iframe
             ref={frameRef}
-            src={url}
+            src={frameSrc(url, device)}
             title={side}
             onLoad={wire}
             aria-label={`${side} · ${label}`}

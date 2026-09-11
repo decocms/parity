@@ -123,10 +123,14 @@ export function PageView({
   page,
   pages,
   onSelectPage,
+  prodUrl,
+  candUrl,
 }: {
   page: PageData;
   pages: PagePick[];
   onSelectPage: (path: string) => void;
+  prodUrl: string;
+  candUrl: string;
 }) {
   const [rows, setRows] = useState<Row[]>(() => seed(page.components));
   const [selected, setSelected] = useState(() => dirtyFirst(page.components)[0]?.name ?? "");
@@ -256,8 +260,8 @@ export function PageView({
         <div className="flex min-h-0 flex-col gap-4">
           <div className="min-h-0 flex-1">
             <ComparePanes
-              prodUrl="/sample/prod.html"
-              candUrl="/sample/cand.html"
+              prodUrl={prodUrl}
+              candUrl={candUrl}
               onNote={(n) => setNotes((prev) => [n, ...prev])}
             />
           </div>

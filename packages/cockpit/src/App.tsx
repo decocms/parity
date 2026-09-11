@@ -6,7 +6,7 @@ import { Spinner } from "@ui/components/spinner.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
-import { loadBoard, loadPage, type PageSummary, type Source } from "./lib/api.ts";
+import { loadBoard, loadContext, loadPage, type PageSummary, type Source } from "./lib/api.ts";
 
 const NAV = [
   { id: "board", label: "Board", Icon: Columns03 },
@@ -75,6 +75,7 @@ export function App() {
   const [pages, setPages] = useState<PageSummary[]>([]);
   const [path, setPath] = useState("/new-in-roseira-jacquard");
   const [page, setPage] = useState<PageData | null>(null);
+  const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
 
   // The page list (Board + switcher) — live from the cockpit server or sample.
   // Runs once; the default path is corrected if it isn't in the loaded list.
@@ -85,6 +86,9 @@ export function App() {
       setSource(source);
       setPages(pages);
       setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
+    });
+    loadContext().then((u) => {
+      if (ok) setUrls(u);
     });
     return () => {
       ok = false;
@@ -167,7 +171,14 @@ export function App() {
           <BoardView pages={pages} onOpen={openPage} />
         ) : nav === "page" ? (
           page && page.path === path ? (
-            <PageView key={page.path} page={page} pages={pages} onSelectPage={setPath} />
+            <PageView
+              key={page.path}
+              page={page}
+              pages={pages}
+              onSelectPage={setPath}
+              prodUrl={urls.prodUrl}
+              candUrl={urls.candUrl}
+            />
           ) : (
             <Loading />
           )
