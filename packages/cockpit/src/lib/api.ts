@@ -26,15 +26,33 @@ export interface PageSummary {
   total: number;
 }
 
+/** One kanban card. */
+export interface BoardCardView extends PageSummary {
+  blockers: string[];
+  ready: boolean;
+}
+/** The kanban: cards per lane, plus the two off-lane strips. */
+export interface BoardData {
+  lanes: Record<string, BoardCardView[]>;
+  shell: string[];
+  unassigned: string[];
+}
+/** Lane order for rendering (matches parity's PageColumn). */
+export const LANES = ["triage", "backlog", "building", "review", "done", "skipped"] as const;
+
 // ── Real API shapes (from `parity`'s cockpit-api.ts) ────────────────────────
 interface BoardCard {
   path: string;
   kind: string;
   counts: Record<string, number>;
+  blockers?: string[];
+  ready?: boolean;
 }
 interface BoardResp {
   url: string;
   columns: Record<string, BoardCard[]>;
+  shell?: string[];
+  unassigned?: string[];
 }
 interface Task {
   name: string;
@@ -162,29 +180,38 @@ const asKind = (k: string): PageKind => (["home", "plp", "pdp", "search"].includ
 const asViewport = (v: string): ComponentBench["viewport"] =>
   v === "mobile" || v === "tablet" ? v : "desktop";
 
-/** The page list for the switcher and the Board — from every board column. */
-export async function loadBoard(): Promise<{ source: Source; pages: PageSummary[] }> {
+const toCard = (c: BoardCard): BoardCardView => ({
+  path: c.path,
+  kind: asKind(c.kind),
+  settled: c.counts.settled ?? 0,
+  total: total(c.counts),
+  blockers: c.blockers ?? [],
+  ready: Boolean(c.ready),
+});
+
+/** The board: the flat page list (for the switcher) + the kanban lanes. */
+export async function loadBoard(): Promise<{ source: Source; pages: PageSummary[]; board: BoardData }> {
   const board = await getJson<BoardResp>("/api/board");
   if (board?.columns) {
-    const pages = Object.values(board.columns)
-      .flat()
-      .map((c) => ({
-        path: c.path,
-        kind: asKind(c.kind),
-        settled: c.counts.settled ?? 0,
-        total: total(c.counts),
-      }));
-    if (pages.length) return { source: "live", pages };
+    const lanes: Record<string, BoardCardView[]> = {};
+    for (const [lane, cards] of Object.entries(board.columns)) lanes[lane] = cards.map(toCard);
+    const pages = Object.values(lanes).flat();
+    if (pages.length) {
+      return {
+        source: "live",
+        pages,
+        board: { lanes, shell: board.shell ?? [], unassigned: board.unassigned ?? [] },
+      };
+    }
   }
-  return {
-    source: "sample",
-    pages: PAGES.map((p) => ({
-      path: p.path,
-      kind: p.kind,
-      settled: p.components.filter((c) => c.deltas.length === 0).length,
-      total: p.components.length,
-    })),
-  };
+  // Sample fallback: lane a page by how settled it is.
+  const cards: BoardCardView[] = PAGES.map((p) => {
+    const settled = p.components.filter((c) => c.deltas.length === 0).length;
+    return { path: p.path, kind: p.kind, settled, total: p.components.length, blockers: [], ready: false };
+  });
+  const lanes: Record<string, BoardCardView[]> = { backlog: [], building: [], done: [] };
+  for (const c of cards) lanes[c.settled === c.total ? "done" : c.settled > 0 ? "building" : "backlog"]!.push(c);
+  return { source: "sample", pages: cards, board: { lanes, shell: [], unassigned: [] } };
 }
 
 /** One page's components, each with its box-tree/motion bench result. */
