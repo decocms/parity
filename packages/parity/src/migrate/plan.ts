@@ -422,6 +422,18 @@ export interface PageTask {
   scope: string;
   origin: ComponentOrigin;
   selector: string | null;
+  /**
+   * The component's implementation on disk, absolute when the plan knows the source repo.
+   *
+   * THE SPECIFICATION. The `command` below only says where the target differs; this says what
+   * the component is — structure, props, state, and every class a screenshot cannot show. Read
+   * it before measuring, on a `validate` row as much as a `build` one: a defect reported on an
+   * already-ported component is still a porting task.
+   *
+   * Null for `live-only` components, which no source file defines. Only then are the captures
+   * the specification.
+   */
+  source: string | null;
   /** Base URL the validation compares against — the reference site, or prod. */
   against: { url: string; kind: "prod" | "reference" } | null;
   /** Runnable `parity section` invocation, or null when no automatic check is possible. */
@@ -447,6 +459,21 @@ function joinUrl(base: string, path: string): string {
 
 function shellQuote(value: string): string {
   return /^[\w./:=-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * Absolute path to a component's implementation, or null when nothing defines it.
+ *
+ * Both halves already live in the plan — `source.dir` and the component's repo-relative
+ * `file` — and were simply never joined for the worksheet, so every consumer that wanted the
+ * code had to know to look them up itself. In practice that meant nobody did, and rows were
+ * worked from the `parity section` command alone.
+ */
+function sourcePath(plan: MigrationPlan, c: PlanComponent): string | null {
+  if (!c.file) return null;
+  const dir = plan.source.dir;
+  if (!dir) return c.file;
+  return `${dir.replace(/\/+$/, "")}/${c.file.replace(/^\/+/, "")}`;
 }
 
 function disposition(c: PlanComponent): Disposition {
@@ -501,6 +528,7 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
         scope: c.scope ?? "page",
         origin: c.origin,
         selector,
+        source: sourcePath(plan, c),
         against: d === "validate" ? { url: refUrl, kind } : null,
         command:
           checkable && candUrl && selector

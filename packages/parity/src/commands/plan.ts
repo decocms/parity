@@ -247,6 +247,11 @@ export function planPageCommand(
       if (t.against?.kind === "reference") {
         console.log(chalk.cyan(`    reference: ${t.against.url}`));
       }
+      // Source BEFORE the command, deliberately: the file says what the component is, the
+      // command only says where the target differs. Printed on `validate` rows as well as
+      // `build` ones — a defect on an already-ported component is still a porting task, and
+      // the rows worked from the command alone are the ones that come back three times.
+      if (t.source) console.log(chalk.green(`    source: ${t.source}`));
       if (t.command) console.log(chalk.gray(`    $ ${t.command}`));
     }
   }
