@@ -41,6 +41,7 @@ import {
 import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
+import { eventCommand } from "./commands/event.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -692,6 +693,18 @@ program
   .option("--no-open", "Don't open the browser automatically")
   .action(async (runId, opts) => {
     process.exit(await serveCommand(runId, opts));
+  });
+
+program
+  .command("event")
+  .argument("<type>", "Event type: phase-change | dispatch | bench | score | note | …")
+  .description(
+    "Record a migration event into <dir>/events.jsonl — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
+  .option("--data <json>", "JSON object of event fields, e.g. '{\"agent\":\"porter\",\"component\":\"hero\"}'")
+  .action((type, opts) => {
+    process.exit(eventCommand(type, opts));
   });
 
 program
