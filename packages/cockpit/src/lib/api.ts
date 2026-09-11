@@ -116,8 +116,13 @@ export async function checkEmbeddable(url: string): Promise<boolean> {
   return r ? r.embed : true;
 }
 
-/** The migration state (phase/stage/round) from migration.json, or null. */
-export async function loadState(): Promise<{ phase?: string; stage?: string; round?: number } | null> {
+/** The migration state (phase/stage/round/target) from migration.json, or null. */
+export async function loadState(): Promise<{
+  phase?: string;
+  stage?: string;
+  round?: number;
+  target?: { name?: string };
+} | null> {
   return getJson("/api/state");
 }
 

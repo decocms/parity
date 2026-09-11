@@ -33,6 +33,26 @@ const NAV = [
   { id: "activity", label: "Activity", Icon: Activity },
 ];
 
+/** Human labels for the raw migration phases. */
+const PHASE_LABEL: Record<string, string> = {
+  discovery: "Discovering",
+  reconcile: "Reconciling",
+  "repo-setup": "Setting up",
+  "template-bootstrap": "Scaffolding",
+  workflows: "Planning",
+  "migrate-script": "Porting",
+  porting: "Porting",
+  "build-green": "Building",
+  "nav-strategy": "Planning nav",
+  triage: "Triaging",
+  fix: "Fixing",
+  parity: "Measuring",
+  performance: "Optimizing",
+  benchmark: "Benchmarking",
+  done: "Done",
+};
+const phaseLabel = (p?: string) => (p ? (PHASE_LABEL[p] ?? p) : "");
+
 const LANE_LABEL: Record<string, string> = {
   triage: "Triage",
   backlog: "Backlog",
@@ -229,7 +249,12 @@ export function App() {
   const [path, setPath] = useState("/new-in-roseira-jacquard");
   const [page, setPage] = useState<PageData | null>(null);
   const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
-  const [meta, setMeta] = useState<{ phase?: string; stage?: string; round?: number } | null>(null);
+  const [meta, setMeta] = useState<{
+    phase?: string;
+    stage?: string;
+    round?: number;
+    target?: { name?: string };
+  } | null>(null);
   // null = still checking; true = a plan exists; false = reachable but no plan yet.
   const [waiting, setWaiting] = useState(false);
   const [board, setBoard] = useState<BoardData | null>(null);
@@ -324,17 +349,24 @@ export function App() {
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-3 font-mono text-xs text-muted-foreground">
+          <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
             <span className="hidden items-center gap-1.5 md:flex">
-              <span className="size-2 rounded-full bg-chart-1" /> {hostOf(urls.prodUrl)}
+              <span className="size-2 rounded-full bg-chart-1" />
+              <span className="font-mono">{hostOf(urls.prodUrl)}</span>
               <span className="opacity-50">→</span>
-              <span className="size-2 rounded-full bg-chart-2" /> {hostOf(urls.candUrl)}
+              <span className="size-2 rounded-full bg-chart-2" />
+              <span className="font-mono">{meta?.target?.name ?? hostOf(urls.candUrl)}</span>
             </span>
             {meta?.phase && (
-              <Badge variant="outline" className="font-mono text-[10px]">
-                {meta.phase}
-                {meta.stage ? ` / ${meta.stage}` : ""}
-                {meta.round ? ` · round ${meta.round}` : ""}
+              <Badge
+                variant="outline"
+                className="gap-1.5"
+                title={`${meta.phase}${meta.stage ? ` / ${meta.stage}` : ""}${meta.round ? ` · round ${meta.round}` : ""}`}
+              >
+                {meta.phase !== "done" && (
+                  <span className="size-1.5 animate-pulse-brightness rounded-full bg-success" />
+                )}
+                {phaseLabel(meta.phase)}
               </Badge>
             )}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
