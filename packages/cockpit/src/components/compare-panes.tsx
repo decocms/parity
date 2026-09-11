@@ -306,7 +306,7 @@ function NoteCard({
             Cancel
           </Button>
           <Button variant="brand" size="xs" onClick={() => draft.trim() && onSubmit(draft.trim())}>
-            Send to agent
+            Add note
           </Button>
         </div>
       </div>
