@@ -112,6 +112,19 @@ function PageSwitcher({
   );
 }
 
+/** Join a site base with the page path, so switching pages navigates the
+ *  iframe. Sample fallback is a single file — left as-is. */
+function withPath(base: string, path: string): string {
+  if (/^https?:\/\//.test(base)) {
+    try {
+      return new URL(path, base).href;
+    } catch {
+      /* bad path */
+    }
+  }
+  return base;
+}
+
 function StatusIcon({ status }: { status: Status }) {
   if (status === "settled") return <CheckCircle className="size-4 text-success" />;
   if (status === "measuring") return <Spinner size="2xs" />;
@@ -260,8 +273,9 @@ export function PageView({
         <div className="flex min-h-0 flex-col gap-4">
           <div className="min-h-0 flex-1">
             <ComparePanes
-              prodUrl={prodUrl}
-              candUrl={candUrl}
+              prodUrl={withPath(prodUrl, page.path)}
+              candUrl={withPath(candUrl, page.path)}
+              focusSelector={sel.selector ?? null}
               onNote={(n) => setNotes((prev) => [n, ...prev])}
             />
           </div>
