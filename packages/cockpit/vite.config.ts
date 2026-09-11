@@ -28,6 +28,7 @@ export default defineConfig({
     proxy: {
       "/api/notes": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
       "/api/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
+      "/api/embeddable": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
       "/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
       "/api": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
       "/proxy": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },

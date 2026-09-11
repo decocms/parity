@@ -107,6 +107,25 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // Can this URL be embedded in an iframe from our origin? Decides embed (best
+  // fidelity, navigable) vs proxy (header-stripping fallback for sites that
+  // refuse framing). Reads X-Frame-Options + CSP frame-ancestors.
+  if (path === "/api/embeddable" && req.method === "GET") {
+    const target = url.searchParams.get("url");
+    if (!target) return json(res, 400, { error: "missing url" });
+    try {
+      const r = await fetch(target, { method: "GET", redirect: "follow" });
+      const xfo = (r.headers.get("x-frame-options") || "").toLowerCase();
+      const csp = r.headers.get("content-security-policy") || "";
+      let embed = !(xfo.includes("deny") || xfo.includes("sameorigin"));
+      const fa = csp.match(/frame-ancestors ([^;]*)/i);
+      if (fa) embed = /\*|localhost|127\.0\.0\.1/.test(fa[1].toLowerCase());
+      return json(res, 200, { embed });
+    } catch {
+      return json(res, 200, { embed: true }); // can't tell → try embed
+    }
+  }
+
   // Backfill.
   if (path === "/api/events" && req.method === "GET") return json(res, 200, readLines(EVENTS));
 

@@ -14,6 +14,7 @@ import {
 } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
+import { checkEmbeddable } from "../lib/api.ts";
 
 /** Logical device frames — fixed pixel sizes scaled to fit, à la Studio's preview. */
 const DEVICES = {
@@ -41,12 +42,15 @@ interface Pick {
 /** Absolute URLs go through the cockpit's `/proxy` (strips X-Frame-Options/CSP,
  *  serves same-origin so annotate + scroll-sync keep working); relative paths
  *  (the bundled samples) load directly. */
-// Embed the URL directly — deco storefronts allow localhost in their CSP
-// `frame-ancestors`, so the real site renders natively (own origin) and stays
-// navigable. Proxying instead makes the site's own fetches cross-origin, which
-// breaks heavy SPAs. Trade-off: a cross-origin embed can't be scripted, so
-// annotate + synced scroll only work on same-origin frames.
-function frameSrc(url: string): string {
+// Embed the URL directly when the site allows it (deco storefronts list
+// localhost in their CSP `frame-ancestors`): it renders natively and stays
+// navigable. For sites that refuse framing, fall back to the proxy (strips the
+// headers so at least the shell renders). Direct embed is cross-origin so it
+// can't be scripted — annotate + synced scroll only work on same-origin frames
+// (the sample pages, or a proxied frame).
+type FrameMode = "embed" | "proxy";
+function frameSrc(url: string, mode: FrameMode): string {
+  if (/^https?:\/\//.test(url) && mode === "proxy") return `/proxy?url=${encodeURIComponent(url)}`;
   return url;
 }
 
@@ -108,7 +112,23 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
 function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
+  const [mode, setMode] = useState<FrameMode>("embed");
   const { w, h, label } = DEVICES[device];
+
+  // Pick embed vs proxy per URL: embed if the site allows framing, else proxy.
+  useEffect(() => {
+    let ok = true;
+    if (/^https?:\/\//.test(url)) {
+      checkEmbeddable(url).then((embed) => {
+        if (ok) setMode(embed ? "embed" : "proxy");
+      });
+    } else {
+      setMode("embed");
+    }
+    return () => {
+      ok = false;
+    };
+  }, [url]);
 
   // Fit the whole logical viewport into the pane (width AND height), so one
   // device screen shows cleanly instead of a width-fit box cropped at the fold.
@@ -203,12 +223,17 @@ function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, 
           <div className="flex items-center gap-1.5 border-b border-border bg-muted px-2.5 py-1.5">
             <span className={`size-2 rounded-full ${side === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
             <span className="truncate font-mono text-[11px] text-muted-foreground">{hostOf(url)}</span>
+            {mode === "proxy" && (
+              <span className="rounded bg-muted-foreground/15 px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
+                proxied
+              </span>
+            )}
             <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/70">{side}</span>
           </div>
           <div style={{ width: w * scale, height: h * scale }} className="overflow-hidden">
             <iframe
               ref={frameRef}
-              src={frameSrc(url)}
+              src={frameSrc(url, mode)}
               title={side}
               onLoad={wire}
               aria-label={`${side} · ${label}`}
