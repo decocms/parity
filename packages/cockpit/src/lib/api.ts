@@ -144,6 +144,7 @@ export async function loadPage(path: string): Promise<{ source: Source; page: Pa
           deltas,
           motion,
           settled: t.disposition === "settled" || t.status === "done",
+          selector: t.selector ?? undefined,
         };
       }),
     );

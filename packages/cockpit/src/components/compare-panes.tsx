@@ -70,12 +70,31 @@ interface PaneProps {
   device: Device;
   annotate: boolean;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
+  focus: string | null;
   onScroll: (from: Side, top: number, left: number) => void;
   onPick: (pick: Pick) => void;
   onEnter: (side: Side) => void;
 }
 
-function Pane({ side, url, device, annotate, frameRef, onScroll, onPick, onEnter }: PaneProps) {
+/** Scroll a proxied (same-origin) frame to a component's selector and flash it. */
+function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
+  if (!frame || !selector) return;
+  try {
+    const el = frame.contentDocument?.querySelector<HTMLElement>(selector);
+    if (!el) return;
+    el.scrollIntoView({ block: "start" });
+    const prev = el.style.outline;
+    el.style.outline = "2px solid #A595FF";
+    el.style.outlineOffset = "-1px";
+    setTimeout(() => {
+      el.style.outline = prev;
+    }, 1200);
+  } catch {
+    /* cross-origin / bad selector */
+  }
+}
+
+function Pane({ side, url, device, annotate, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [error, setError] = useState(false);
@@ -120,7 +139,14 @@ function Pane({ side, url, device, annotate, frameRef, onScroll, onPick, onEnter
     win?.addEventListener("scroll", () => onScroll(side, win!.scrollY, win!.scrollX), {
       passive: true,
     });
-  }, [frameRef, onScroll, side]);
+    // Once loaded (e.g. after a page switch), jump to the selected component.
+    focusIn(frame, focus);
+  }, [frameRef, onScroll, side, focus]);
+
+  // Selecting a different component scrolls this frame to it.
+  useEffect(() => {
+    focusIn(frameRef.current, focus);
+  }, [focus, frameRef]);
 
   // Toggle the crosshair + hover outline inside the frame, and map a click to a
   // viewport point so the note card can float exactly over it.
@@ -267,10 +293,12 @@ function NoteCard({
 export function ComparePanes({
   prodUrl,
   candUrl,
+  focusSelector = null,
   onNote,
 }: {
   prodUrl: string;
   candUrl: string;
+  focusSelector?: string | null;
   onNote: (n: AnchoredNote) => void;
 }) {
   const [device, setDevice] = useState<Device>("desktop");
@@ -384,6 +412,7 @@ export function ComparePanes({
             device={device}
             annotate={annotate}
             frameRef={prodRef}
+            focus={focusSelector}
             onScroll={onScroll}
             onPick={setPick}
             onEnter={(s) => {
@@ -399,6 +428,7 @@ export function ComparePanes({
             device={device}
             annotate={annotate}
             frameRef={candRef}
+            focus={focusSelector}
             onScroll={onScroll}
             onPick={setPick}
             onEnter={(s) => {

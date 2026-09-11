@@ -30,6 +30,9 @@ export interface ComponentBench {
   /** From the real plan's task status; when unset the loop status is inferred
    *  from deltas (clean = settled). Set by the live API mapper. */
   settled?: boolean;
+  /** CSS selector on the page — used to scroll/highlight the component in the
+   *  compare iframes when it is selected. From the plan's task selector. */
+  selector?: string;
 }
 
 export interface PageData {
