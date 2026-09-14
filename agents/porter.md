@@ -24,6 +24,16 @@ Return JSON: `{"ok": true, "files": ["<rel path>", ...], "gates": "pass|fail", "
 ## Golden rules
 
 1. **Preserve CSS and behaviour** — the goal is visual parity, not a rewrite.
+   "Behaviour" is not decoration you add later: hover and focus states, the
+   duration and easing of a transition, how a drawer opens and closes, whether a
+   carousel autoplays and how far an arrow advances, what happens on touch that
+   does not happen on a pointer. For an interactive component, read the source's
+   CSS **and** its handlers before writing the target, and port each category in
+   `skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
+   CSS-only at the source — reimplementing it in JS costs both fidelity and INP.
+   Do not assume the pipeline will catch a miss: capture injects
+   `DISABLE_ANIMATIONS_CSS` and resets every carousel to slide 0, so no
+   screenshot in this tool has ever seen an animation.
 2. **Obey `conventions.rules` exactly.** For FastStore: only `--fs-*` tokens,
    never `:global()` in `.module.scss`, always mobile-first, i18n for every
    visible string, close the 3-point invariant (index.tsx + CMS schema +
@@ -59,8 +69,19 @@ Return JSON: `{"ok": true, "files": ["<rel path>", ...], "gates": "pass|fail", "
    aspect-ratio box or `min-h-[Npx]` (with a `md:` variant when the desktop height
    differs). A section that renders blank until hydration IS the CLS.
 10. **The schema is an admin interface, not a type** — `@title` on every field,
-   group past ~8 fields, a union instead of a free string when the values are known,
-   and no visible copy hardcoded past ~25 chars (it belongs in the schema so the
-   client can edit it). This is the exact ruler `triager` grades you with
-   (`agents/triager.md`, editability + CMS-legibility checks) — meet it now, not
-   after it becomes an issue.
+   `@titleBy` on every array item type (without it the Studio labels every row
+   `Item 1`, `Item 2`), the right widget/`@format` for image, video, colour,
+   rich-text, date and secret fields, group past ~8 fields, a union instead of a
+   free string when the values are known, and no visible copy hardcoded past ~25
+   chars (it belongs in the schema so the client can edit it). Four shapes break
+   the form in ways no screenshot or HTML diff can see — two sibling fields
+   sharing one anonymous inline type, an array linked by a typed key instead of
+   nested, a resolved array that is `Array<T | null>` at runtime, and a section
+   that renders blank on empty `Props`. Full rules, tag table and widget table:
+   `skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
+   with (`agents/triager.md`, editability + CMS-legibility checks) — meet it now,
+   not after it becomes an issue.
+11. **CMS-authored HTML is untrusted input.** If the port converts an `innerHTML`
+   into `dangerouslySetInnerHTML`, or renders an `html`/rich-text CMS field, the
+   string must go through an allowlist sanitizer — port the source's if it has
+   one. `skills/knowledge/security/cms-html.md`.

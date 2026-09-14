@@ -34,6 +34,9 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | `knowledge/perf/render-location.md` | written locally | Small HTML, long TTFB; work resolved and discarded |
 | `knowledge/perf/payload-trim.md` | written locally | Heavy HTML |
 | `knowledge/perf/edge-caching.md` | written locally | Cache-Control |
+| `knowledge/ui/interaction-fidelity.md` | written locally | Porting an interactive component — what `parity states` does not reach and the capture pipeline erases |
+| `knowledge/cms/props.md` | written locally | Section `Props` — annotations, widgets, and the shapes that break the editor's form |
+| `knowledge/security/cms-html.md` | written locally | CMS-authored HTML reaching `dangerouslySetInnerHTML` or JSON-LD |
 
 ## Dropped (out of scope for migration)
 

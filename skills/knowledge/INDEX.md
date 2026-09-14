@@ -35,6 +35,24 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/perf/n-plus-1.md` | N+1 API calls in loaders, batching |
 | `skills/knowledge/perf/variant-selection.md` | Variant change performance, replaceState |
 
+## UI & behaviour
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/ui/interaction-fidelity.md` | Porting or reviewing an interactive component — hover/focus/disabled states, transition timing, carousel behaviour, drawer/modal open-close, body scroll lock, focus trap, mobile gestures, sticky header, toasts. Also when feedback says "the hover is different", "it feels different on mobile", "the menu closes weird" |
+
+## CMS
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12 |
+
+## Security
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/security/cms-html.md` | A port converts `innerHTML` to `dangerouslySetInnerHTML`, a section renders an `html`/rich-text CMS field, or JSON-LD is built from authored strings |
+
 ## Parity
 
 | Path | When to load |
