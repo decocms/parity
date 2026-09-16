@@ -262,6 +262,30 @@ Rules:
 - Unknown module/check names in `--only`/`--skip` exit with code 2 and a
   list of valid names.
 
+### `--flows` is a scope, not a hint (#350)
+
+When module selection is active, the flows actually captured are whatever the selected modules
+need — **unless you pass `--flows`, which then wins outright**:
+
+```bash
+parity run --prod … --cand … --only e2e --flows plp
+#   modules: e2e → flows: plp (scoped by --flows)
+#   ! --flows leaves out purchase-journey,search,… which the selected modules capture from —
+#     those checks may have nothing to analyze
+```
+
+`--flows` used to be *unioned* with the modules' needs, so `--flows plp` silently became all eight
+flows — and eight flows launching in parallel exhaust the launch-phase budget, so the run timed out
+and emitted a partial report.
+
+The part that made it hard to spot: **you did not need to pass `--only` to hit it.** The interactive
+module prompt writes a selection as soon as you uncheck any module, and unchecking one module does
+not shrink the flow set (`e2e` alone needs 7 flows, and every other module needs `homepage`), so
+7-of-8 modules still resolves to all 8.
+
+Narrowing is not silent either — if an explicit `--flows` leaves a selected module without the
+capture its checks read, the run says which flows were left out.
+
 ### Adaptive scoring
 
 The verdict score reflects **only the modules that ran**. Run `--only e2e`
