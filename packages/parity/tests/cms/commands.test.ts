@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CmsCaller, CmsConfig, CmsRequest } from "../../src/cms/client.ts";
-import { cmsCreateCommand, cmsPushCommand, cmsUndoCommand } from "../../src/commands/cms.ts";
+import { cmsCreateCommand, cmsPushCommand, cmsRestoreCommand, cmsUndoCommand } from "../../src/commands/cms.ts";
 
 const BRANCH = "4e3779e5-4065-423d-939f-aaa8675e83cb";
 
@@ -103,6 +103,20 @@ describe("cms push — guardrails", () => {
   });
 });
 
+/** Answers listEntries (for the content-type lookup), last-version (for the backup) and the undo DELETE. */
+function undoServer() {
+  const calls: CmsRequest[] = [];
+  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+    calls.push(req);
+    if (req.path.includes("entries?")) {
+      return { entries: [{ id: "e1", name: "Home", contentTypeId: "home", storeId: "store1" }] } as T;
+    }
+    if (req.path.includes("last-version")) return { ...pulled } as T;
+    return undefined as T;
+  };
+  return { calls, call };
+}
+
 describe("cms undo — guardrails", () => {
   it("e dry run por padrao", async () => {
     const { calls, call } = server();
@@ -114,6 +128,38 @@ describe("cms undo — guardrails", () => {
     const { calls, call } = server();
     expect(await cmsUndoCommand({ entry: "e1", branch: "main", yes: true }, call)).toBe(1);
     expect(calls).toHaveLength(0);
+  });
+
+  it("recusa deletar sem --allow-delete, mesmo com --yes", async () => {
+    const { calls, call } = undoServer();
+    const code = await cmsUndoCommand({ entry: "e1", branch: BRANCH, yes: true }, call);
+    expect(code).toBe(1);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("faz backup antes de deletar, com --allow-delete", async () => {
+    const { calls, call } = undoServer();
+    const code = await cmsUndoCommand({ entry: "e1", branch: BRANCH, yes: true, allowDelete: true }, call);
+    expect(code).toBe(0);
+    expect(calls.some((c) => c.path.includes("last-version"))).toBe(true);
+    expect(calls.some((c) => c.method === "DELETE" && c.path.includes("/undo"))).toBe(true);
+  });
+});
+
+describe("cms restore", () => {
+  it("e dry run por padrao: nao commita sem --yes", async () => {
+    const { calls, call } = server();
+    const code = await cmsRestoreCommand({ file: fixture() }, call);
+    expect(code).toBe(0);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("recomita contra o baseHash atual, nao o do backup", async () => {
+    const { calls, call } = server({ remoteHash: "hash-current" });
+    const code = await cmsRestoreCommand({ file: fixture(), author: "a@b.com", yes: true }, call);
+    expect(code).toBe(0);
+    const post = calls.find((c) => c.method === "POST")?.body as { baseHash: string };
+    expect(post.baseHash).toBe("hash-current");
   });
 });
 

@@ -225,7 +225,12 @@ export async function commitEntry(
   });
 }
 
-/** Drops an entry's changes on a branch — the platform's own rollback, cheaper than re-committing. */
+/**
+ * Calls the platform's own `undo` endpoint. This is NOT a safe rollback: on an entry with a single
+ * version — which is every entry `parity cms create` makes — dropping "the changes" and destroying
+ * the entry are the same operation, and the platform does the latter. Use `parity cms restore`
+ * (re-commit a backup file with a fresh baseHash) for an actual, non-destructive revert.
+ */
 export async function undoEntry(
   cfg: CmsConfig,
   args: { branchId: string; entryId: string },

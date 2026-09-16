@@ -12,6 +12,7 @@ import {
   cmsLsCommand,
   cmsPullCommand,
   cmsPushCommand,
+  cmsRestoreCommand,
   cmsRmCommand,
   cmsUndoCommand,
 } from "./commands/cms.ts";
@@ -664,18 +665,50 @@ program
   )
   .addCommand(
     new Command("undo")
-      .description("Drop an entry's changes on a branch — the platform's own rollback. Dry run unless --yes.")
+      .description(
+        "Delete an entry outright via the platform's `undo` endpoint — NOT a revert, since an entry with one version (every entry `create` makes) has nothing to drop but itself. Use `restore` for a non-destructive rollback. Dry run unless --yes and --allow-delete.",
+      )
       .requiredOption("--entry <id>", "Entry id")
       .requiredOption("--branch <id>", "Branch id")
-      .option("--yes", "Actually revert. Without it, this is a dry run.", false)
-      .option("--allow-main", "Permit reverting on main", false)
+      .option("--content-type <name>", "Skip the entry lookup used to back it up before deleting")
+      .option("--yes", "Actually delete. Without it, this is a dry run.", false)
+      .option("--allow-main", "Permit deleting on main", false)
+      .option("--allow-delete", "Confirm this destroys the entry, it does not revert it", false)
       .action(async (opts) => {
         process.exit(
           await cmsUndoCommand({
             entry: opts.entry,
             branch: opts.branch,
+            contentType: opts.contentType,
             yes: Boolean(opts.yes),
             allowMain: Boolean(opts.allowMain),
+            allowDelete: Boolean(opts.allowDelete),
+          }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("restore")
+      .description(
+        "Re-commit a backup file (from `push` or `undo`, in parity-output/cms-backups/) against the entry's current head — the actual non-destructive rollback. Dry run unless --yes.",
+      )
+      .requiredOption("--file <path>", "Backup file written by `push` or `undo`")
+      .option("--branch <id>", "Target branch (default: the branch in the file)")
+      .option("--message <text>", "Commit message")
+      .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
+      .option("--yes", "Actually write. Without it, this is a dry run.", false)
+      .option("--allow-main", "Permit committing straight to main", false)
+      .option("--json", "Emit structured JSON instead of human-readable text", false)
+      .action(async (opts) => {
+        process.exit(
+          await cmsRestoreCommand({
+            file: opts.file,
+            branch: opts.branch,
+            message: opts.message,
+            author: opts.author,
+            yes: Boolean(opts.yes),
+            allowMain: Boolean(opts.allowMain),
+            json: Boolean(opts.json),
           }),
         );
       }),
