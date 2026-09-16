@@ -10,6 +10,7 @@
  * only useful thing to do is name the state precisely and hand the human one command.
  */
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -67,6 +68,39 @@ export function readVtexSession(home: string = homedir()): VtexSession | null {
 export function vtexCliInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
   const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
   return dirs.some((dir) => existsSync(join(dir, "vtex")));
+}
+
+/**
+ * `vtex content ...` fails before doing anything on some installs: the oclif user-plugin tree
+ * (`~/.local/share/vtex/node_modules/@vtex/cli-plugin-content`) and the CLI itself
+ * (wherever nvm put the global install) live in different roots, and the plugin's own
+ * `require('vtex')` resolves upward from its own directory — where `vtex` is not a sibling. The
+ * error names `@oclif/config` five times and the real cause zero times, so it reads like a corrupt
+ * install rather than a path problem, and the instinct (reinstall) does not fix it.
+ *
+ * Returns advice to print, or `null` when the plugin loads fine or `vtex` is not on PATH at all
+ * (a different, already-covered failure — see `vtexCliInstalled`).
+ */
+export function vtexContentPluginAdvice(
+  run: (cmd: string, args: string[]) => Buffer = (cmd, args) => execFileSync(cmd, args, { stdio: "pipe" })
+): string | null {
+  try {
+    run("vtex", ["content", "--help"]);
+    return null;
+  } catch (err) {
+    const output = [
+      (err as { stdout?: Buffer | string })?.stdout,
+      (err as { stderr?: Buffer | string })?.stderr,
+      err instanceof Error ? err.message : "",
+    ]
+      .map((v) => v?.toString() ?? "")
+      .join("\n");
+    if (!/Cannot find module ['"]vtex['"]/.test(output)) return null;
+    return [
+      "`vtex content` cannot load — the content plugin resolves `vtex` from the wrong node_modules root (breaks under nvm-managed installs).",
+      '  ln -sfn "$(npm root -g)/vtex" ~/.local/share/vtex/node_modules/vtex',
+    ].join("\n");
+  }
 }
 
 export function sessionState(

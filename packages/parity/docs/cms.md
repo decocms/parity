@@ -96,6 +96,26 @@ The first line is the same failure as a missing section, just one level deeper, 
 The second is the opposite direction — content already on the account was authored assuming the
 prop was optional — and is a warning, not a failure: it does not change the exit code.
 
+It also checks that the `vtex content` plugin itself loads — an environment problem, not an account
+one, that otherwise looks like a corrupt CLI install:
+
+```
+$ vtex content generate-schema cms/faststore/components cms/faststore/pages -o cms/faststore/schema.json
+Error: Cannot find module 'vtex'
+```
+
+That happens when the oclif plugin tree (`~/.local/share/vtex/node_modules/@vtex/cli-plugin-content`)
+and the CLI itself (wherever nvm put the global install) live in different roots — the plugin's own
+`require('vtex')` cannot see it. `doctor` prints the fix rather than let this surface mid-migration:
+
+```
+! `vtex content` cannot load — the content plugin resolves `vtex` from the wrong node_modules root (breaks under nvm-managed installs).
+  ln -sfn "$(npm root -g)/vtex" ~/.local/share/vtex/node_modules/vtex
+```
+
+This warning does not affect `doctor`'s exit code — it is a local-environment note, not a finding
+about the account.
+
 ### A full round trip
 
 ```bash

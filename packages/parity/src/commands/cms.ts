@@ -36,7 +36,13 @@ import {
   toDataPlaneShape,
   unwrapValue,
 } from "../cms/authoring.ts";
-import { describeSession, readVtexSession, sessionAdvice, sessionState } from "../cms/session.ts";
+import {
+  describeSession,
+  readVtexSession,
+  sessionAdvice,
+  sessionState,
+  vtexContentPluginAdvice,
+} from "../cms/session.ts";
 import { propertyDrift, schemaDrift, unrenderableSections } from "../cms/schema.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,16 +142,24 @@ export async function cmsDoctorCommand(
   const cfg = config();
   if (!cfg) return 1;
   const session = describeSession(sessionState(process.env.PARITY_CMS_ACCOUNT));
+  const pluginAdvice = vtexContentPluginAdvice();
   try {
     const types = await getContentTypes(cfg, call);
     const drift = schemaDrift(types, opts.repo);
     const propDrift = propertyDrift(types, opts.repo);
     const blockingProps = propDrift.filter((d) => d.missingProps.length > 0);
     if (opts.json) {
-      console.log(JSON.stringify({ session, contentTypes: Object.keys(types), drift, propDrift }, null, 2));
+      console.log(
+        JSON.stringify(
+          { session, contentPlugin: pluginAdvice, contentTypes: Object.keys(types), drift, propDrift },
+          null,
+          2
+        )
+      );
       return drift.some((d) => d.missingOnAccount.length > 0) || blockingProps.length > 0 ? 1 : 0;
     }
     if (session) console.log(`${chalk.green("✓")} ${session}`);
+    if (pluginAdvice) console.log(`${chalk.yellow("!")} ${pluginAdvice}`);
     const blocking = drift.filter((d) => d.missingOnAccount.length > 0);
     if (blocking.length === 0 && propDrift.length === 0) {
       console.log(`${chalk.green("✓")} every section the repo declares is published on the account`);

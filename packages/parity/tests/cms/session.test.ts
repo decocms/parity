@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sessionAdvice, sessionState, vtexCliInstalled } from "../../src/cms/session.ts";
+import { sessionAdvice, sessionState, vtexCliInstalled, vtexContentPluginAdvice } from "../../src/cms/session.ts";
 
 /** A JWT the code only reads — the signature is never checked, so a fake payload is enough. */
 function jwt(claims: Record<string, unknown>): string {
@@ -81,5 +81,29 @@ describe("sessionAdvice", () => {
 describe("vtexCliInstalled", () => {
   it("procura o binario no PATH", () => {
     expect(vtexCliInstalled(noPath)).toBe(false);
+  });
+});
+
+describe("vtexContentPluginAdvice", () => {
+  it("null quando o plugin carrega normalmente", () => {
+    expect(vtexContentPluginAdvice(() => Buffer.from(""))).toBeNull();
+  });
+
+  it("reconhece o MODULE_NOT_FOUND e sugere o symlink, sem confundir com outra falha", () => {
+    const run = () => {
+      throw Object.assign(new Error("Command failed"), {
+        stderr: "Error: Cannot find module 'vtex'\nRequire stack:\n- .../cli-plugin-content/...",
+      });
+    };
+    const advice = vtexContentPluginAdvice(run);
+    expect(advice).toContain("ln -sfn");
+    expect(advice).toContain("node_modules/vtex");
+  });
+
+  it("null numa falha diferente — nao e o problema que este check resolve", () => {
+    const run = () => {
+      throw new Error("command not found: vtex");
+    };
+    expect(vtexContentPluginAdvice(run)).toBeNull();
   });
 });
