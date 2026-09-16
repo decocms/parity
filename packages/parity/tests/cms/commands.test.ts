@@ -101,6 +101,25 @@ describe("cms push — guardrails", () => {
     const post = calls.find((c) => c.method === "POST");
     expect(post?.path).toContain(`/branches/${BRANCH}/commits`);
   });
+
+  it("commita sections como array posicional — dict sobrevive ao round-trip e some no data plane (#349)", async () => {
+    const { calls, call } = server();
+    const code = await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    expect(code).toBe(0);
+    const body = calls.find((c) => c.method === "POST")?.body as { data: { sections: unknown } };
+    expect(body.data.sections).toEqual([{ $componentKey: "HeroSwiper" }]);
+  });
+
+  it("globalSections e a excecao confirmada: mantem o dict, ja funciona assim no data plane", async () => {
+    const { calls, call } = server();
+    const code = await cmsPushCommand(
+      { file: fixture({ contentType: "globalSections" }), yes: true, author: "a@b.com" },
+      call
+    );
+    expect(code).toBe(0);
+    const body = calls.find((c) => c.method === "POST")?.body as { data: { sections: unknown } };
+    expect(body.data.sections).toEqual(pulled.data.sections);
+  });
 });
 
 /** Answers listEntries (for the content-type lookup), last-version (for the backup) and the undo DELETE. */

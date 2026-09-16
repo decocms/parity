@@ -154,6 +154,21 @@ and every leaf as a per-locale switch:
 
 Pulling from delivery and committing that back does not work. `pull` always speaks authoring.
 
+**Committing the `{values}` dict silently renders nothing, on an entry `create` made.** The
+data-plane parser the storefront reads does `Array.isArray(rawSections) ? … : []` — an entry that
+predates the CLI happens to already be "list" shape there and keeps working either way, but an
+entry `create` produced is not, so `push` used to commit fine, read back byte-identical, and render
+zero sections. `push`/`create` now convert `sections` (and any collection nested inside a section)
+to a positional array before committing — `cms/authoring.ts`'s `toDataPlaneShape`. The one confirmed
+exception is `globalSections`, which already stores collections as `{$fnType, values}` and the data
+plane converts that itself; it is excluded by content type in `commands/cms.ts`.
+
+There is no verification yet that a commit actually rendered — that would mean reading the entry
+back from the data plane (`/data/...`) after committing, and that route has never been called from
+this codebase, so its exact response shape is unconfirmed. Until it's added, the honest way to check
+a push worked is a browser, scrolled to the section (FastStore mounts sections lazily on scroll, so
+`curl` never shows them either).
+
 ## Driving it from a migration
 
 The orchestrator does not run these commands — it dispatches `cms-writer`, one entry per call.
