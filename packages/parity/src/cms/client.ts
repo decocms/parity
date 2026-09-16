@@ -302,3 +302,16 @@ export async function getContentTypes(
     path: `${SCHEMAS}/${cfg.account}.${cfg.store}/content-types`,
   });
 }
+
+/**
+ * The registry entry itself, one level up from `content-types`. There is no endpoint that lists
+ * published versions — `vtex content upload-schema` prompts for a semver and just rejects one
+ * already taken — but `$id` on this response carries the current one, which is the only source
+ * `doctor`/`schema push` have for "what's live right now".
+ */
+export async function getSchemaMeta(
+  cfg: CmsConfig,
+  call: CmsCaller = callCms
+): Promise<{ $id?: string; [key: string]: unknown }> {
+  return call<{ $id?: string }>(cfg, { path: `${SCHEMAS}/${cfg.account}.${cfg.store}` });
+}

@@ -24,6 +24,7 @@ import {
   duplicateEntry,
   getContentTypes,
   getLastVersion,
+  getSchemaMeta,
   listBranches,
   listEntries,
   renameEntry,
@@ -144,6 +145,18 @@ export async function cmsDoctorCommand(
   const session = describeSession(sessionState(process.env.PARITY_CMS_ACCOUNT));
   const pluginAdvice = vtexContentPluginAdvice();
   try {
+    // Account-wide — no `store` in the path — so every entry's own `storeId` is a ground truth for
+    // what PARITY_CMS_STORE should be. A wrong value answers 200 [] for schema/entry lookups alike,
+    // so this is the one check that actually catches it (see #324).
+    const entries = await listEntries(cfg, {}, call);
+    const storesInUse = [...new Set(entries.map((e) => e.storeId).filter(Boolean))];
+    const storeMismatch =
+      storesInUse.length > 0 && !storesInUse.includes(cfg.store)
+        ? `PARITY_CMS_STORE is "${cfg.store}", but entries on this account use ${storesInUse.map((s) => `"${s}"`).join(", ")}. A wrong store id answers 200 with empty results instead of an error.`
+        : null;
+
+    const schema = await getSchemaMeta(cfg, call).catch(() => null);
+
     const types = await getContentTypes(cfg, call);
     const drift = schemaDrift(types, opts.repo);
     const propDrift = propertyDrift(types, opts.repo);
@@ -151,15 +164,27 @@ export async function cmsDoctorCommand(
     if (opts.json) {
       console.log(
         JSON.stringify(
-          { session, contentPlugin: pluginAdvice, contentTypes: Object.keys(types), drift, propDrift },
+          {
+            session,
+            contentPlugin: pluginAdvice,
+            storeMismatch,
+            schemaId: schema?.$id ?? null,
+            contentTypes: Object.keys(types),
+            drift,
+            propDrift,
+          },
           null,
           2
         )
       );
-      return drift.some((d) => d.missingOnAccount.length > 0) || blockingProps.length > 0 ? 1 : 0;
+      return drift.some((d) => d.missingOnAccount.length > 0) || blockingProps.length > 0 || Boolean(storeMismatch)
+        ? 1
+        : 0;
     }
     if (session) console.log(`${chalk.green("✓")} ${session}`);
     if (pluginAdvice) console.log(`${chalk.yellow("!")} ${pluginAdvice}`);
+    if (storeMismatch) console.log(`${chalk.red("✗")} ${storeMismatch}`);
+    if (schema?.$id) console.log(chalk.dim(`  published schema: ${schema.$id}`));
     const blocking = drift.filter((d) => d.missingOnAccount.length > 0);
     if (blocking.length === 0 && propDrift.length === 0) {
       console.log(`${chalk.green("✓")} every section the repo declares is published on the account`);
@@ -194,7 +219,7 @@ export async function cmsDoctorCommand(
         )}`
       );
     }
-    return blocking.length > 0 || blockingProps.length > 0 ? 1 : 0;
+    return blocking.length > 0 || blockingProps.length > 0 || Boolean(storeMismatch) ? 1 : 0;
   } catch (err) {
     return fail(err);
   }

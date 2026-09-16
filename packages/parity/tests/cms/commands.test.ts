@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CmsCaller, CmsConfig, CmsRequest } from "../../src/cms/client.ts";
-import { cmsCreateCommand, cmsPushCommand, cmsRestoreCommand, cmsUndoCommand } from "../../src/commands/cms.ts";
+import {
+  cmsCreateCommand,
+  cmsDoctorCommand,
+  cmsPushCommand,
+  cmsRestoreCommand,
+  cmsUndoCommand,
+} from "../../src/commands/cms.ts";
 
 const BRANCH = "4e3779e5-4065-423d-939f-aaa8675e83cb";
 
@@ -56,6 +62,48 @@ afterEach(() => {
   process.env.PARITY_CMS_STORE = undefined;
   process.env.PARITY_CMS_TOKEN = undefined;
   vi.restoreAllMocks();
+});
+
+/** Answers listEntries (storeId discovery), the schema registry root, and content-types. */
+function doctorServer(opts: { storeIds?: string[]; schemaId?: string } = {}) {
+  const calls: CmsRequest[] = [];
+  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+    calls.push(req);
+    if (req.path.includes("entries?")) {
+      const ids = opts.storeIds ?? ["store1"];
+      return { entries: ids.map((storeId, i) => ({ id: `e${i}`, name: "x", contentTypeId: "home", storeId })) } as T;
+    }
+    if (req.path.endsWith("content-types")) return {} as T;
+    if (req.path.includes("/schemas/")) return { $id: opts.schemaId ?? "acme.store1@1.0.0" } as T;
+    return {} as T;
+  };
+  return { calls, call };
+}
+
+describe("cms doctor", () => {
+  it("passa quando o storeId das entries bate com PARITY_CMS_STORE", async () => {
+    const { call } = doctorServer({ storeIds: ["store1"] });
+    expect(await cmsDoctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
+  });
+
+  it("acusa PARITY_CMS_STORE errado — a conta usa outro storeId", async () => {
+    const { call } = doctorServer({ storeIds: ["electrolux"] });
+    const code = await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
+    expect(code).toBe(1);
+  });
+
+  it("nao acusa nada quando a conta ainda nao tem entries", async () => {
+    const { call } = doctorServer({ storeIds: [] });
+    expect(await cmsDoctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
+  });
+
+  it("expoe o $id do schema publicado no json", async () => {
+    const { call } = doctorServer({ schemaId: "acme.store1@2.3.0" });
+    const logSpy = vi.spyOn(console, "log");
+    await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
+    const printed = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
+    expect(printed.schemaId).toBe("acme.store1@2.3.0");
+  });
 });
 
 describe("cms push — guardrails", () => {

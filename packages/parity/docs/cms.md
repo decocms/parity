@@ -116,6 +116,20 @@ and the CLI itself (wherever nvm put the global install) live in different roots
 This warning does not affect `doctor`'s exit code — it is a local-environment note, not a finding
 about the account.
 
+It also validates `PARITY_CMS_STORE` against what the account actually uses. There is no error for
+a wrong store id — schema and entry lookups both answer `200` with empty results, which reads as "no
+content yet" — so `doctor` cross-references every entry's own `storeId` (an account-wide lookup,
+no `store` in the path) and fails loudly on a mismatch:
+
+```
+✗ PARITY_CMS_STORE is "faststore", but entries on this account use "electrolux". A wrong store id
+  answers 200 with empty results instead of an error.
+```
+
+And it prints the published schema's `$id`, which is the only place a version shows up — there is
+no endpoint that lists registry versions, so this is a starting point for the next `--version` to
+`vtex content upload-schema`, not a full history.
+
 ### A full round trip
 
 ```bash
