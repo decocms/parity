@@ -104,8 +104,14 @@ export async function prCommand(opts: PrCommandOptions): Promise<number> {
 function buildPrComment(run: Run, opts: PrCommandOptions): string {
   const lines: string[] = [];
   const v = run.verdict;
-  const status =
-    v.status === "pass" ? "✅ **PASS**" : v.status === "warn" ? "⚠ **WARN**" : "❌ **FAIL**";
+  const inconclusive = v.status === "inconclusive";
+  const status = inconclusive
+    ? "◻ **INCONCLUSIVE**"
+    : v.status === "pass"
+      ? "✅ **PASS**"
+      : v.status === "warn"
+        ? "⚠ **WARN**"
+        : "❌ **FAIL**";
   const prev = run.previousRun;
   const delta = prev
     ? prev.scoreDelta > 0
@@ -114,7 +120,13 @@ function buildPrComment(run: Run, opts: PrCommandOptions): string {
         ? ` (📉 ${prev.scoreDelta} vs previous run)`
         : " (= previous run)"
     : "";
-  lines.push(`## Parity report — ${status} · score ${v.score}/100${delta}`);
+  // A PR comment is the most-quoted surface parity has, so it is the last place that should show a
+  // score for a run that measured nothing (#350).
+  lines.push(
+    inconclusive
+      ? `## Parity report — ${status} · nothing was measured (0 checks ran)`
+      : `## Parity report — ${status} · score ${v.score}/100${delta}`,
+  );
   lines.push("");
   lines.push(`- **prod:** ${opts.prod}`);
   lines.push(`- **preview:** ${opts.preview}`);
