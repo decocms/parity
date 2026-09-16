@@ -266,6 +266,38 @@ const PRESETS: Record<NonNullable<RunOptions["preset"]>, PresetDefaults> = {
 };
 
 /**
+ * Which flows to capture once module selection (`--only`/`--skip`) is in play.
+ *
+ * Issue #350: an explicit `--flows` used to be UNIONED with everything the selected modules need,
+ * so `--flows plp` silently became all eight flows — and eight flows launching in parallel exhaust
+ * the launch-phase budget, so the run timed out and reported a partial result. An explicit flag is
+ * a scope, not an additive hint.
+ *
+ * The trap that made it easy to miss: the union fired for users who never passed `--only`. The
+ * interactive module prompt writes `opts.only` as soon as any module is unchecked, and unchecking
+ * one module does not shrink the flow set — `e2e` alone needs 7 flows and every other module needs
+ * `homepage`, so 7-of-8 modules still resolves to all 8.
+ *
+ * `starved` is the flows the selected modules wanted that an explicit `--flows` left out; the
+ * caller warns about them. Silently widening the scope was the bug, and silently narrowing it would
+ * be the same mistake pointed the other way.
+ *
+ * Exported for unit testing; not meant to be called outside `runCommand`.
+ */
+export function resolveScopedFlows(args: {
+  /** Parsed `--flows`/`--flow`. Empty when the user did not set it. */
+  explicitFlows: FlowName[];
+  /** What the selected modules need captured (a Set, as `resolveSelection` returns it). */
+  selectionFlows: Iterable<FlowName>;
+}): { flows: FlowName[]; starved: FlowName[] } {
+  const needed = Array.from(args.selectionFlows);
+  const flows =
+    args.explicitFlows.length > 0 ? Array.from(new Set(args.explicitFlows)) : Array.from(new Set(needed));
+  const starved = needed.filter((f) => !flows.includes(f));
+  return { flows, starved };
+}
+
+/**
  * Issue #178 (problem 2): `--pages`/`--pages-file` only scope the
  * visual-diff and vitals-extra-pages capture passes (see
  * `resolveExplicitPages` below, used for `visualPathsLimit`/`visualPaths`).
@@ -517,22 +549,28 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
 
   let flows: FlowName[];
   if (hasSelection) {
-    // Narrow to what the selected modules actually need, unioned with any
-    // flows the user explicitly asked for via --flows/--flow — but don't
-    // force-capture flows nothing selected needs (that's the whole point
-    // of scoping: a lighter/faster run). Issue: M3 module selection.
     const explicitFlows = userSetFlows
       ? (opts.flows
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean) as FlowName[])
       : [];
-    flows = Array.from(new Set([...explicitFlows, ...selection.flows]));
+    const scoped = resolveScopedFlows({ explicitFlows, selectionFlows: selection.flows });
+    flows = scoped.flows;
     console.log(
       chalk.dim(
-        `  modules: ${selection.modules.join(", ") || "(none)"} → flows: ${flows.join(",")}`,
+        `  modules: ${selection.modules.join(", ") || "(none)"} → flows: ${flows.join(",")}${
+          explicitFlows.length > 0 ? " (scoped by --flows)" : ""
+        }`,
       ),
     );
+    if (scoped.starved.length > 0) {
+      console.log(
+        chalk.yellow(
+          `  ! --flows leaves out ${scoped.starved.join(",")}, which the selected modules capture from — those checks may have nothing to analyze`,
+        ),
+      );
+    }
   } else {
     flows = opts.flows.split(",").map((s) => s.trim()) as FlowName[];
     if (!interactivePromptShown) {
