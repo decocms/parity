@@ -17,7 +17,9 @@ import {
   type CmsCaller,
   type CmsConfig,
   type CmsVersion,
+  type RegistryCaller,
   callCms,
+  callRegistry,
   cmsConfigFromEnv,
   commitEntry,
   deleteEntry,
@@ -27,6 +29,8 @@ import {
   getSchemaMeta,
   listBranches,
   listEntries,
+  listSchemaVersions,
+  publishSchema,
   renameEntry,
   undoEntry,
 } from "../cms/client.ts";
@@ -44,7 +48,13 @@ import {
   sessionState,
   vtexContentPluginAdvice,
 } from "../cms/session.ts";
-import { propertyDrift, schemaDrift, unrenderableSections } from "../cms/schema.ts";
+import {
+  parseJsonc,
+  propertyDrift,
+  schemaDrift,
+  suggestNextSchemaVersion,
+  unrenderableSections,
+} from "../cms/schema.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -241,6 +251,75 @@ export async function cmsDoctorCommand(
       );
     }
     return blocking.length > 0 || blockingProps.length > 0 || Boolean(storeMismatch) ? 1 : 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * `doctor` diagnoses a missing/drifted schema; this is the command that closes it. Reads the schema
+ * file `faststore cms-sync` / `vtex content generate-schema` already produces
+ * (`cms/faststore/schema.json`) and uploads it to the registry directly — the interactive CLI wraps
+ * the same registry (see `cms/client.ts`'s `publishSchema` docstring for where the endpoints came
+ * from), but under a non-TTY it silently takes its defaults and exits having uploaded nothing, which
+ * is the exact failure mode `doctor` exists to prevent.
+ *
+ * Never deletes the local schema file — the CLI's own last prompt does, defaulting to yes.
+ */
+export async function cmsSchemaPushCommand(
+  opts: { repo: string; version?: string; yes?: boolean; json?: boolean },
+  call: CmsCaller = callCms,
+  registryCall: RegistryCaller = callRegistry
+): Promise<number> {
+  const cfg = config();
+  if (!cfg) return 1;
+
+  const schemaPath = join(opts.repo, "cms", "faststore", "schema.json");
+  if (!existsSync(schemaPath)) {
+    return fail(new Error(`No such file: ${schemaPath}. Generate it first (\`vtex content generate-schema\`).`));
+  }
+  let schema: Record<string, unknown>;
+  try {
+    schema = parseJsonc(readFileSync(schemaPath, "utf8")) as Record<string, unknown>;
+  } catch (err) {
+    return fail(new Error(`${schemaPath} is not valid JSON: ${err instanceof Error ? err.message : err}`));
+  }
+
+  try {
+    const baseSchemaId = `${cfg.account}.${cfg.store}`;
+    const [types, versions] = await Promise.all([
+      getContentTypes(cfg, call),
+      listSchemaVersions(cfg, registryCall),
+    ]);
+    const drift = schemaDrift(types, opts.repo);
+    const propDrift = propertyDrift(types, opts.repo);
+    const version = opts.version ?? suggestNextSchemaVersion(versions);
+    const targetId = `${baseSchemaId}@${version}`;
+
+    if (opts.json) {
+      console.log(JSON.stringify({ targetId, drift, propDrift }, null, 2));
+    } else {
+      console.log(chalk.dim(`  target: ${targetId}`));
+      for (const d of drift.filter((x) => x.missingOnAccount.length > 0)) {
+        console.log(`  + ${d.contentType}: ${d.missingOnAccount.join(", ")}`);
+      }
+      for (const d of propDrift) {
+        if (d.missingProps.length > 0) console.log(`  + ${d.contentType}: ${d.componentKey} — ${d.missingProps.join(", ")}`);
+      }
+      if (drift.every((x) => x.missingOnAccount.length === 0) && propDrift.length === 0) {
+        console.log(chalk.dim("  no drift found by doctor's own check — uploading anyway publishes this exact schema as a new version"));
+      }
+    }
+
+    if (!opts.yes) {
+      console.log(chalk.yellow("dry run — nothing uploaded. Pass --yes to publish."));
+      return 0;
+    }
+
+    schema.$id = targetId;
+    await publishSchema(cfg, schema, registryCall);
+    console.log(`${chalk.green("✓")} published ${targetId}`);
+    return 0;
   } catch (err) {
     return fail(err);
   }

@@ -9,7 +9,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import type { CmsContentType } from "./client.ts";
+import type { CmsContentType, SchemaVersionRow } from "./client.ts";
 
 /**
  * Component keys a content type accepts, read from the published schema. Deliberately regex-free:
@@ -90,7 +90,7 @@ export function unrenderableSections(
  * one; pulling in a JSON5 dependency for this folder was the trade-off `localComponentKeys` already
  * decided against.
  */
-function parseJsonc(raw: string): unknown {
+export function parseJsonc(raw: string): unknown {
   const withoutComments = raw.replace(/\/\/.*$/gm, "");
   const withoutTrailingCommas = withoutComments.replace(/,(\s*[}\]])/g, "$1");
   return JSON.parse(withoutTrailingCommas);
@@ -183,4 +183,35 @@ export function propertyDrift(published: Record<string, CmsContentType>, repoDir
     }
   }
   return drift;
+}
+
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+
+/**
+ * Same rule `vtex content upload-schema` suggests: no published version yet → `1.0.0`; otherwise the
+ * next **minor** bump on the highest published version. Ignores prerelease tags for the comparison
+ * (`1.2.0-beta.1` sorts as `1.2.0`) — good enough for a suggestion the caller can always override
+ * with `--version`.
+ */
+export function suggestNextSchemaVersion(versions: SchemaVersionRow[]): string {
+  let best: { major: number; minor: number; patch: number } | null = null;
+  for (const row of versions) {
+    const parsed = typeof row.version === "string" ? SEMVER.exec(row.version.split("-")[0] ?? "") : null;
+    const tuple = parsed
+      ? { major: Number(parsed[1]), minor: Number(parsed[2]), patch: Number(parsed[3]) }
+      : row.major !== undefined && row.minor !== undefined && row.patch !== undefined
+        ? { major: row.major, minor: row.minor, patch: row.patch }
+        : null;
+    if (!tuple) continue;
+    if (
+      !best ||
+      tuple.major > best.major ||
+      (tuple.major === best.major && tuple.minor > best.minor) ||
+      (tuple.major === best.major && tuple.minor === best.minor && tuple.patch > best.patch)
+    ) {
+      best = tuple;
+    }
+  }
+  if (!best) return "1.0.0";
+  return `${best.major}.${best.minor + 1}.0`;
 }

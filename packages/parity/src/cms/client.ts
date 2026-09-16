@@ -304,14 +304,94 @@ export async function getContentTypes(
 }
 
 /**
- * The registry entry itself, one level up from `content-types`. There is no endpoint that lists
- * published versions — `vtex content upload-schema` prompts for a semver and just rejects one
- * already taken — but `$id` on this response carries the current one, which is the only source
- * `doctor`/`schema push` have for "what's live right now".
+ * The registry entry itself, one level up from `content-types`. `$id` on this response carries the
+ * currently published version — see `listSchemaVersions` below for the full history, read from the
+ * registry's own host rather than this account-scoped one.
  */
 export async function getSchemaMeta(
   cfg: CmsConfig,
   call: CmsCaller = callCms
 ): Promise<{ $id?: string; [key: string]: unknown }> {
   return call<{ $id?: string }>(cfg, { path: `${SCHEMAS}/${cfg.account}.${cfg.store}` });
+}
+
+/**
+ * The schema registry lives on a different host entirely — not `{account}.myvtex.com`, the one
+ * every other call in this module hits. Confirmed by reading `@vtex/cli-plugin-content`'s own
+ * `upload-schema` command and its `registry.ts` module (the actual implementation behind
+ * `vtex content upload-schema`), not by probing: this is the literal client that command uses, only
+ * ported here so `parity cms schema push` can be non-interactive.
+ */
+const REGISTRY_BASE = "https://api.vtexcommercestable.com.br/api/content-platform/schemas";
+
+export interface SchemaVersionRow {
+  version?: string;
+  major?: number;
+  minor?: number;
+  patch?: number;
+}
+
+/** Same DI shape as `CmsCaller`, for the registry's own host. */
+export type RegistryCaller = <T>(
+  cfg: CmsConfig,
+  path: string,
+  init?: { method?: "GET" | "PUT"; body?: unknown }
+) => Promise<T>;
+
+export const callRegistry: RegistryCaller = async <T>(
+  cfg: CmsConfig,
+  path: string,
+  init: { method?: "GET" | "PUT"; body?: unknown } = {}
+): Promise<T> => {
+  const method = init.method ?? "GET";
+  const res = await fetch(`${REGISTRY_BASE}/${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${cfg.token}`,
+      accept: "application/json",
+      ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    throw new Error(`${method} ${path}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  }
+  return (text ? JSON.parse(text) : {}) as T;
+};
+
+/**
+ * Every published version for `{account}.{store}`, oldest call first. The registry answers 404 for
+ * a schema with no versions yet — that is "none published", not an error, matching
+ * `fetchSchemaVersionsForSchema` in the CLI's own `registry.ts`.
+ */
+export async function listSchemaVersions(
+  cfg: CmsConfig,
+  call: RegistryCaller = callRegistry
+): Promise<SchemaVersionRow[]> {
+  try {
+    const rows = await call<SchemaVersionRow[]>(cfg, `${cfg.account}.${cfg.store}/versions`);
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    if (err instanceof Error && /HTTP 404/.test(err.message)) return [];
+    throw err;
+  }
+}
+
+/**
+ * Publishes a schema at an explicit version. `schema.$id` must already be
+ * `{account}.{store}@{version}` — the registry rejects anything else, per `sendToRegistry` in the
+ * CLI's own `registry.ts`. Same call whether the version is new or (if this ever races another
+ * publish) already taken, in which case the registry itself answers the conflict.
+ */
+export async function publishSchema(
+  cfg: CmsConfig,
+  schema: Record<string, unknown>,
+  call: RegistryCaller = callRegistry
+): Promise<void> {
+  const id = typeof schema.$id === "string" ? schema.$id : "";
+  if (!id.includes("@")) {
+    throw new Error("publishSchema: schema.$id must include an explicit version (account.store@1.0.0).");
+  }
+  await call(cfg, id, { method: "PUT", body: schema });
 }

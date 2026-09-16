@@ -62,6 +62,7 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | Command | What it does |
 |---|---|
 | `parity cms doctor` | Sections the repo declares vs. sections published on the account |
+| `parity cms schema push` | Upload `cms/faststore/schema.json` to the registry as a new version |
 | `parity cms ls` | Entries, or branches with `--branches` |
 | `parity cms pull` | One entry to a local JSON file |
 | `parity cms diff` | A pulled file against the branch it came from |
@@ -295,13 +296,35 @@ opaque:
 - If the commit does answer `VALIDATION_ERROR`, appends a note pointing at this exact pattern as the
   one cause on record, since the API's own error body gives nothing to go on.
 
+## `schema push` — the registry lives on a different host
+
+`vtex content upload-schema` is the interactive CLI for this, and under a non-TTY it silently takes
+its defaults and exits `Done` having uploaded nothing — the exact failure mode `doctor` exists to
+prevent, since `doctor` can name the missing schema but not fix it. `parity cms schema push` closes
+that gap by talking to the same registry directly:
+
+```bash
+vtex content generate-schema cms/faststore/components cms/faststore/pages -o cms/faststore/schema.json
+parity cms schema push --repo .            # dry run: prints the target version and the drift
+parity cms schema push --repo . --yes      # publishes
+```
+
+Three things worth knowing:
+
+- **The registry is not `{account}.myvtex.com`.** Every other call in this file hits that host;
+  the schema registry is `https://api.vtexcommercestable.com.br/api/content-platform/schemas`, a
+  fact confirmed by reading `@vtex/cli-plugin-content`'s own `registry.ts` — the literal module
+  behind `vtex content upload-schema` — not by probing.
+- **The version defaults to the next minor bump**, or `1.0.0` if nothing is published yet — same
+  rule the interactive CLI suggests. `--version` overrides it.
+- **The local `schema.json` is never deleted.** The interactive CLI's last prompt does, defaulting
+  to yes, which is a footgun the moment the upload needs to be re-run or diffed later.
+
 ## Not here on purpose
 
 **Merging to `main`.** The API supports it; this CLI does not expose it. Promoting content to the
 live site stays a human action in the Admin, where the diff is reviewable by whoever owns the
 content.
-
-**Schema upload.** That is `faststore cms-sync`, which already exists and works.
 
 **Media upload.** There is no API for the Media Gallery — seven endpoints were tried against a live
 account with a valid token and all answered 400/404. Images go through the Admin, or stay on their

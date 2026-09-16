@@ -14,6 +14,7 @@ import {
   cmsPushCommand,
   cmsRestoreCommand,
   cmsRmCommand,
+  cmsSchemaPushCommand,
   cmsUndoCommand,
 } from "./commands/cms.ts";
 import { compareCommand } from "./commands/compare.ts";
@@ -545,6 +546,28 @@ program
       .action(async (opts) => {
         process.exit(await cmsDoctorCommand({ repo: opts.repo, json: Boolean(opts.json) }));
       }),
+  )
+  .addCommand(
+    new Command("schema").description("Manage the published schema registry.").addCommand(
+      new Command("push")
+        .description(
+          "Upload cms/faststore/schema.json to the registry as a new version. Dry run unless --yes; never deletes the local file.",
+        )
+        .option("--repo <path>", "Repo holding cms/faststore/schema.json", ".")
+        .option("--version <semver>", "Version to publish (default: next minor bump)")
+        .option("--yes", "Actually publish. Without it, this is a dry run.", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsSchemaPushCommand({
+              repo: opts.repo,
+              version: opts.version,
+              yes: Boolean(opts.yes),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    ),
   )
   .addCommand(
     new Command("ls")

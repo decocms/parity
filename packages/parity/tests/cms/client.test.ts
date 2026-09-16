@@ -7,6 +7,8 @@ import {
   commitEntry,
   getLastVersion,
   getSchemaMeta,
+  listSchemaVersions,
+  publishSchema,
   undoEntry,
 } from "../../src/cms/client.ts";
 
@@ -105,6 +107,54 @@ describe("getSchemaMeta", () => {
     const meta = await getSchemaMeta(cfg, call);
     expect(calls[0]?.path).toBe("api/content-platform/schemas/acme.store1");
     expect(meta.$id).toBe("acme.store1@1.7.0");
+  });
+});
+
+/** Records calls against the registry's own `<T>(cfg, path, init)` signature — a different host than `callCms`. */
+function registryRecorder(result: unknown = {}) {
+  const calls: { path: string; init?: { method?: string; body?: unknown } }[] = [];
+  const call = async <T>(_c: CmsConfig, path: string, init?: { method?: "GET" | "PUT"; body?: unknown }) => {
+    calls.push({ path, init });
+    return result as T;
+  };
+  return { calls, call };
+}
+
+describe("listSchemaVersions", () => {
+  it("pede {account}.{store}/versions", async () => {
+    const { calls, call } = registryRecorder([{ version: "1.2.0" }]);
+    const versions = await listSchemaVersions(cfg, call);
+    expect(calls[0]?.path).toBe("acme.store1/versions");
+    expect(versions).toEqual([{ version: "1.2.0" }]);
+  });
+
+  it("trata 404 como lista vazia — schema sem versao publicada ainda, nao erro", async () => {
+    const call = async () => {
+      throw new Error("GET x: HTTP 404 not found");
+    };
+    expect(await listSchemaVersions(cfg, call)).toEqual([]);
+  });
+
+  it("propaga qualquer outro erro", async () => {
+    const call = async () => {
+      throw new Error("GET x: HTTP 401 unauthorized");
+    };
+    await expect(listSchemaVersions(cfg, call)).rejects.toThrow(/401/);
+  });
+});
+
+describe("publishSchema", () => {
+  it("recusa um $id sem versao explicita, antes de tocar a rede", async () => {
+    const { calls, call } = registryRecorder();
+    await expect(publishSchema(cfg, { $id: "acme.store1" }, call)).rejects.toThrow(/explicit version/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("da PUT no $id versionado, com o schema inteiro no corpo", async () => {
+    const { calls, call } = registryRecorder();
+    const schema = { $id: "acme.store1@1.1.0", properties: {} };
+    await publishSchema(cfg, schema, call);
+    expect(calls[0]).toEqual({ path: "acme.store1@1.1.0", init: { method: "PUT", body: schema } });
   });
 });
 
