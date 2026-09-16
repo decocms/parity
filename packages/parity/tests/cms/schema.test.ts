@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CmsContentType } from "../../src/cms/client.ts";
-import { localComponentSchemas, propertyDrift, publishedComponentSchemas } from "../../src/cms/schema.ts";
+import {
+  localComponentSchemas,
+  propertyDrift,
+  publishedComponentSchemas,
+  suggestNextSchemaVersion,
+} from "../../src/cms/schema.ts";
 
 /** A repo with cms/faststore/components/*.jsonc, JSONC quirks (comments, trailing commas) included. */
 function repoWithComponents(files: Record<string, string>): string {
@@ -116,5 +121,23 @@ describe("propertyDrift", () => {
       "cms_component__notpublished.jsonc": `{ "$componentKey": "NotPublished", "properties": { "a": {} } }`,
     });
     expect(propertyDrift({ landingPage: published("Other", ["a"]) }, repo)).toEqual([]);
+  });
+});
+
+describe("suggestNextSchemaVersion", () => {
+  it("sugere 1.0.0 quando nao ha nada publicado", () => {
+    expect(suggestNextSchemaVersion([])).toBe("1.0.0");
+  });
+
+  it("sobe o minor da maior versao publicada, zerando o patch", () => {
+    expect(suggestNextSchemaVersion([{ version: "1.2.3" }, { version: "1.5.0" }])).toBe("1.6.0");
+  });
+
+  it("ignora a prerelease tag na comparacao", () => {
+    expect(suggestNextSchemaVersion([{ version: "2.0.0-beta.1" }])).toBe("2.1.0");
+  });
+
+  it("usa major/minor/patch quando a linha nao tem a string de versao", () => {
+    expect(suggestNextSchemaVersion([{ major: 3, minor: 1, patch: 0 }])).toBe("3.2.0");
   });
 });

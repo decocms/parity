@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import {
   cmsDoctorCommand,
   cmsPushCommand,
   cmsRestoreCommand,
+  cmsSchemaPushCommand,
   cmsUndoCommand,
 } from "../../src/commands/cms.ts";
 
@@ -103,6 +104,68 @@ describe("cms doctor", () => {
     await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
     const printed = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
     expect(printed.schemaId).toBe("acme.store1@2.3.0");
+  });
+});
+
+/** A repo with cms/faststore/schema.json, ready for `cms schema push`. */
+function repoWithSchema(schema: Record<string, unknown> = { properties: {} }): string {
+  const dir = mkdtempSync(join(tmpdir(), "parity-schema-push-"));
+  mkdirSync(join(dir, "cms", "faststore"), { recursive: true });
+  writeFileSync(join(dir, "cms", "faststore", "schema.json"), JSON.stringify(schema));
+  return dir;
+}
+
+/** Answers content-types (empty, so no drift) and registry calls (versions + publish). */
+function schemaPushServer(opts: { versions?: { version: string }[] } = {}) {
+  const cmsCalls: CmsRequest[] = [];
+  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+    cmsCalls.push(req);
+    return {} as T;
+  };
+  const registryCalls: { path: string; init?: { method?: string; body?: unknown } }[] = [];
+  const registryCall = async <T>(_c: CmsConfig, path: string, init?: { method?: "GET" | "PUT"; body?: unknown }) => {
+    registryCalls.push({ path, init });
+    if (path.endsWith("/versions")) return (opts.versions ?? []) as T;
+    return {} as T;
+  };
+  return { cmsCalls, registryCalls, call, registryCall };
+}
+
+describe("cms schema push", () => {
+  it("e dry run por padrao: nao publica sem --yes", async () => {
+    const { registryCalls, call, registryCall } = schemaPushServer();
+    const code = await cmsSchemaPushCommand({ repo: repoWithSchema() }, call, registryCall);
+    expect(code).toBe(0);
+    expect(registryCalls.some((c) => c.init?.method === "PUT")).toBe(false);
+  });
+
+  it("sugere 1.0.0 quando a conta nao tem nada publicado, e publica com --yes", async () => {
+    const { registryCalls, call, registryCall } = schemaPushServer();
+    const code = await cmsSchemaPushCommand({ repo: repoWithSchema(), yes: true }, call, registryCall);
+    expect(code).toBe(0);
+    const put = registryCalls.find((c) => c.init?.method === "PUT");
+    expect(put?.path).toBe("acme.store1@1.0.0");
+    expect((put?.init?.body as { $id: string }).$id).toBe("acme.store1@1.0.0");
+  });
+
+  it("usa --version quando informado, em vez de sugerir", async () => {
+    const { registryCalls, call, registryCall } = schemaPushServer({ versions: [{ version: "1.0.0" }] });
+    await cmsSchemaPushCommand({ repo: repoWithSchema(), version: "2.0.0", yes: true }, call, registryCall);
+    const put = registryCalls.find((c) => c.init?.method === "PUT");
+    expect(put?.path).toBe("acme.store1@2.0.0");
+  });
+
+  it("nao deleta o schema.json local depois de publicar", async () => {
+    const repo = repoWithSchema();
+    const { call, registryCall } = schemaPushServer();
+    await cmsSchemaPushCommand({ repo, yes: true }, call, registryCall);
+    expect(existsSync(join(repo, "cms", "faststore", "schema.json"))).toBe(true);
+  });
+
+  it("recusa quando nao ha schema.json pra ler", async () => {
+    const { call, registryCall } = schemaPushServer();
+    const code = await cmsSchemaPushCommand({ repo: mkdtempSync(join(tmpdir(), "parity-empty-")) }, call, registryCall);
+    expect(code).toBe(1);
   });
 });
 
