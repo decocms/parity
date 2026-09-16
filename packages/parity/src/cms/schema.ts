@@ -83,3 +83,104 @@ export function unrenderableSections(
   if (allowed.length === 0) return [];
   return [...new Set(usedKeys.filter((k) => !allowed.includes(k)))];
 }
+
+/**
+ * Strip `//` comments and trailing commas so `JSON.parse` can read a `.jsonc` file. Good enough for
+ * the small, hand-written component files here — not a general JSONC parser, and not meant to be
+ * one; pulling in a JSON5 dependency for this folder was the trade-off `localComponentKeys` already
+ * decided against.
+ */
+function parseJsonc(raw: string): unknown {
+  const withoutComments = raw.replace(/\/\/.*$/gm, "");
+  const withoutTrailingCommas = withoutComments.replace(/,(\s*[}\]])/g, "$1");
+  return JSON.parse(withoutTrailingCommas);
+}
+
+export interface ComponentShape {
+  properties: string[];
+  required: string[];
+}
+
+/**
+ * Every component's own `properties`/`required`, from `cms/faststore/components/cms_component__*.jsonc`,
+ * keyed by `$componentKey`. Unlike `localComponentKeys` — a scan, for a one-line list of `$ref`
+ * strings — this needs the full shape, so it parses; a malformed file is skipped rather than
+ * failing the whole check, since `schemaDrift`'s key comparison already covers anything structural.
+ */
+export function localComponentSchemas(repoDir: string): Record<string, ComponentShape> {
+  const dir = join(repoDir, "cms", "faststore", "components");
+  if (!existsSync(dir)) return {};
+  const out: Record<string, ComponentShape> = {};
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith(".jsonc")) continue;
+    try {
+      const parsed = parseJsonc(readFileSync(join(dir, file), "utf8")) as {
+        $componentKey?: string;
+        properties?: Record<string, unknown>;
+        required?: string[];
+      };
+      if (!parsed.$componentKey) continue;
+      out[parsed.$componentKey] = {
+        properties: Object.keys(parsed.properties ?? {}),
+        required: parsed.required ?? [],
+      };
+    } catch {
+      // Not this check's problem — see the docstring above.
+    }
+  }
+  return out;
+}
+
+/** Same shape, read from what's published — `anyOf` items already carry the full component schema. */
+export function publishedComponentSchemas(
+  contentType: CmsContentType | undefined
+): Record<string, ComponentShape> {
+  const items = (contentType?.properties?.sections as Record<string, unknown> | undefined)?.items as
+    | Record<string, unknown>
+    | undefined;
+  const anyOf = (items?.anyOf ?? []) as Record<string, unknown>[];
+  const out: Record<string, ComponentShape> = {};
+  for (const s of anyOf) {
+    const key = String(s.$componentKey ?? "");
+    if (!key) continue;
+    out[key] = {
+      properties: Object.keys((s.properties as Record<string, unknown> | undefined) ?? {}),
+      required: (s.required as string[] | undefined) ?? [],
+    };
+  }
+  return out;
+}
+
+export interface PropertyDrift {
+  contentType: string;
+  componentKey: string;
+  /** In the repo, not on the account — invisible until the schema re-uploads, same as a whole missing section. */
+  missingProps: string[];
+  /** Required locally but optional (or absent) on the account — entries authored before the flip won't have it. */
+  newlyRequiredProps: string[];
+}
+
+/**
+ * One level down from `schemaDrift`: for a component key both sides already agree exists, do they
+ * agree on shape? A component that gained a prop is `schemaDrift`-green — the key list didn't
+ * change — right up until someone authors content with it and it renders nothing.
+ */
+export function propertyDrift(published: Record<string, CmsContentType>, repoDir: string): PropertyDrift[] {
+  const local = localComponentSchemas(repoDir);
+  const drift: PropertyDrift[] = [];
+  for (const [contentType, schema] of Object.entries(published)) {
+    const remote = publishedComponentSchemas(schema);
+    for (const [componentKey, localShape] of Object.entries(local)) {
+      const remoteShape = remote[componentKey];
+      if (!remoteShape) continue; // not part of this content type, or missing entirely — schemaDrift's job
+      const missingProps = localShape.properties.filter((p) => !remoteShape.properties.includes(p));
+      const newlyRequiredProps = localShape.required.filter(
+        (p) => remoteShape.properties.includes(p) && !remoteShape.required.includes(p)
+      );
+      if (missingProps.length > 0 || newlyRequiredProps.length > 0) {
+        drift.push({ contentType, componentKey, missingProps, newlyRequiredProps });
+      }
+    }
+  }
+  return drift;
+}

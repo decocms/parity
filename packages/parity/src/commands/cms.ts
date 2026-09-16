@@ -37,7 +37,7 @@ import {
   unwrapValue,
 } from "../cms/authoring.ts";
 import { describeSession, readVtexSession, sessionAdvice, sessionState } from "../cms/session.ts";
-import { schemaDrift, unrenderableSections } from "../cms/schema.ts";
+import { propertyDrift, schemaDrift, unrenderableSections } from "../cms/schema.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -139,13 +139,15 @@ export async function cmsDoctorCommand(
   try {
     const types = await getContentTypes(cfg, call);
     const drift = schemaDrift(types, opts.repo);
+    const propDrift = propertyDrift(types, opts.repo);
+    const blockingProps = propDrift.filter((d) => d.missingProps.length > 0);
     if (opts.json) {
-      console.log(JSON.stringify({ session, contentTypes: Object.keys(types), drift }, null, 2));
-      return drift.some((d) => d.missingOnAccount.length > 0) ? 1 : 0;
+      console.log(JSON.stringify({ session, contentTypes: Object.keys(types), drift, propDrift }, null, 2));
+      return drift.some((d) => d.missingOnAccount.length > 0) || blockingProps.length > 0 ? 1 : 0;
     }
     if (session) console.log(`${chalk.green("✓")} ${session}`);
     const blocking = drift.filter((d) => d.missingOnAccount.length > 0);
-    if (blocking.length === 0) {
+    if (blocking.length === 0 && propDrift.length === 0) {
       console.log(`${chalk.green("✓")} every section the repo declares is published on the account`);
     }
     for (const d of blocking) {
@@ -155,6 +157,22 @@ export async function cmsDoctorCommand(
         )}`
       );
     }
+    for (const d of propDrift) {
+      if (d.missingProps.length > 0) {
+        console.log(
+          `${chalk.red("✗")} ${d.contentType}: ${d.componentKey} — property ${d.missingProps.join(", ")} ${chalk.dim(
+            "in the repo, not on the account. Upload the schema or it renders nothing."
+          )}`
+        );
+      }
+      if (d.newlyRequiredProps.length > 0) {
+        console.log(
+          `${chalk.yellow("!")} ${d.contentType}: ${d.componentKey} — ${d.newlyRequiredProps.join(", ")} ${chalk.dim(
+            "now required locally but optional on the account. Entries authored before this change may not have it."
+          )}`
+        );
+      }
+    }
     for (const d of drift.filter((x) => x.missingInRepo.length > 0)) {
       console.log(
         `${chalk.gray("·")} ${d.contentType}: ${d.missingInRepo.length} section(s) published but not in the repo ${chalk.dim(
@@ -162,7 +180,7 @@ export async function cmsDoctorCommand(
         )}`
       );
     }
-    return blocking.length > 0 ? 1 : 0;
+    return blocking.length > 0 || blockingProps.length > 0 ? 1 : 0;
   } catch (err) {
     return fail(err);
   }

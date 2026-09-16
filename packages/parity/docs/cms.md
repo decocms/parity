@@ -82,6 +82,20 @@ $ parity cms doctor --repo ../electrolux-poc
 
 Exits 1 when the repo is ahead. `push` runs the same check and refuses.
 
+It also compares one level down: an *existing* component that gained a prop is invisible to the
+section-key check above, because the key list didn't change. Both sides already have the full
+shape on hand — the repo's `cms/faststore/components/cms_component__*.jsonc`, the account's
+`anyOf` items on the published content type — so `doctor` diffs properties too:
+
+```
+✗ landingPage: BannerFull — property overlay in the repo, not on the account. Upload the schema or it renders nothing.
+! landingPage: ElectroluxServices — variant now required locally but optional on the account. Entries authored before this change may not have it.
+```
+
+The first line is the same failure as a missing section, just one level deeper, and fails `doctor`.
+The second is the opposite direction — content already on the account was authored assuming the
+prop was optional — and is a warning, not a failure: it does not change the exit code.
+
 ### A full round trip
 
 ```bash
