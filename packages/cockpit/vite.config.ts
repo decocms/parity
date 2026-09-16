@@ -1,14 +1,36 @@
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type ProxyOptions } from "vite";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
+const DAEMON = process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788";
+const COCKPIT = process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799";
+
+// A proxy entry that stays quiet when the backend is down — the app falls back
+// to bundled sample data, so standalone UI dev doesn't need the cockpit/daemon
+// running and shouldn't spam ECONNREFUSED in the terminal.
+const quiet = (target: string): ProxyOptions => ({
+  target,
+  changeOrigin: true,
+  configure: (proxy) => {
+    proxy.on("error", (_err, _req, res) => {
+      const r = res as { headersSent?: boolean; writeHead?: (n: number) => void; end?: () => void };
+      try {
+        if (r && !r.headersSent && typeof r.writeHead === "function") {
+          r.writeHead(503);
+          r.end?.();
+        }
+      } catch {
+        /* socket already gone */
+      }
+    });
+  },
+});
+
 // The vendored deco design system (`vendor/decocms-ui`, synced by
-// scripts/sync-ui.ts) is imported through `@ui/*`. Its own files import each
-// other with relative paths, so no `@decocms/ui` alias is needed — only this
-// one for the app's own imports.
+// scripts/sync-ui.ts) is imported through `@ui/*`.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -17,21 +39,19 @@ export default defineConfig({
       "@": here("./src"),
     },
   },
-  // In dev, proxy the data API + the site proxy to a running `parity cockpit`
-  // server (override the target with PARITY_COCKPIT). When it's not running,
-  // the app's api.ts falls back to bundled sample data, so dev still works.
-  // Reads (board/page/bench/context/proxy) go to `parity cockpit`; the write +
-  // events layer (notes, events, SSE) goes to the cockpit daemon. Specific keys
-  // first so /api/notes and /api/events don't fall into the general /api rule.
+  // Reads (board/page/bench/context/proxy) → `parity cockpit`; writes + events
+  // (notes, events, SSE, embeddable) → the cockpit daemon. Specific keys first
+  // so /api/notes etc. don't fall into the general /api rule. All quiet when the
+  // backend is off, so `bun run dev` alone is enough to work on the UI.
   server: {
     port: 5599,
     proxy: {
-      "/api/notes": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
-      "/api/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
-      "/api/embeddable": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
-      "/events": { target: process.env.PARITY_DAEMON ?? "http://127.0.0.1:7788", changeOrigin: true },
-      "/api": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
-      "/proxy": { target: process.env.PARITY_COCKPIT ?? "http://127.0.0.1:7799", changeOrigin: true },
+      "/api/notes": quiet(DAEMON),
+      "/api/events": quiet(DAEMON),
+      "/api/embeddable": quiet(DAEMON),
+      "/events": quiet(DAEMON),
+      "/api": quiet(COCKPIT),
+      "/proxy": quiet(COCKPIT),
     },
   },
   // Emitted assets are embedded into the parity CLI's dist and served by the
