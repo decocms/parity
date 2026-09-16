@@ -105,6 +105,76 @@ function fail(err: unknown): number {
   return 1;
 }
 
+/**
+ * A leaf written the way THIS entry already writes leaves.
+ *
+ * `cms/authoring.ts` documents every leaf as a per-locale switch, and that is true of the accounts
+ * it was written against — but it is not universal. On a live account whose entries store plain
+ * scalars (`slug: ""`, `seo.title: "FastStore Starter"`), sending the switch envelope was rejected
+ * with a bare `VALIDATION_ERROR` (#400). Copy the shape that is already there instead of asserting
+ * one.
+ */
+function leafLike(existing: unknown, value: string): unknown {
+  const isSwitch =
+    existing !== null &&
+    typeof existing === "object" &&
+    !Array.isArray(existing) &&
+    (existing as Record<string, unknown>).$fnType === "switch";
+  return isSwitch ? localeSwitch(value) : value;
+}
+
+/**
+ * The `data` for a brand-new page, derived from the entry `create` copied.
+ *
+ * Synthesizing this from scratch means guessing the account's conventions — leaf envelope, which
+ * `seo` sub-fields exist, whatever `$componentTitle`-style metadata the platform expects — and
+ * guessing wrong costs a `VALIDATION_ERROR` that names no field (#400). The copied entry is by
+ * definition a valid document for this content type, so start from it and change only the route.
+ *
+ * Sections are emptied on purpose: `create` makes the address, `pull`/`push` fills it. The
+ * collection keeps whatever wrapper the source used — `toDataPlaneShape` is for `push`, where real
+ * content's rendering depends on it, and applying it here just turns a valid `{values:{}}` into a
+ * rejected `[]`.
+ */
+export function newPageData(
+  template: Record<string, unknown> | undefined,
+  page: { slug: string; name: string }
+): Record<string, unknown> {
+  const base = template ? { ...template } : {};
+  const seoSource = (base.seo ?? {}) as Record<string, unknown>;
+
+  const sections = base.sections;
+  const emptySections =
+    sections && typeof sections === "object" && !Array.isArray(sections)
+      ? { ...(sections as Record<string, unknown>), values: {} }
+      : { $fnType: "array", values: {} };
+
+  return {
+    ...base,
+    slug: leafLike(base.slug, page.slug),
+    seo: {
+      ...seoSource,
+      slug: leafLike(seoSource.slug, page.slug),
+      title: leafLike(seoSource.title, page.name),
+    },
+    sections: emptySections,
+  };
+}
+
+/**
+ * The commit body the platform rejected, saved next to the backups.
+ *
+ * `VALIDATION_ERROR` carries no field, no path and no offending value — the payload is the only
+ * evidence available, and it is not visible from the outside (#400 was reported by someone who
+ * could not see what `create` sends).
+ */
+function writeRejectedPayload(entryId: string, body: unknown): string {
+  const out = join("parity-output", "cms-backups", `${entryId}-rejected.json`);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, `${JSON.stringify(body, null, 2)}\n`);
+  return out;
+}
+
 /** Same backup shape `push` writes before committing — the one thing standing between a mistake and the Admin. */
 function writeBackup(version: CmsVersion): string {
   const backup = join("parity-output", "cms-backups", `${version.entryId}-${version.baseHash.slice(0, 12)}.json`);
@@ -860,29 +930,36 @@ export async function cmsCreateCommand(
       await renameEntry(cfg, { entryId, name }, call);
       // The copy inherits the template's versions, so its own head — not the template's — is the
       // baseHash. A template that never had a version leaves the copy at null, its first commit.
-      const head = await getLastVersion(cfg, { contentType: opts.contentType, entryId, branchId: branch }, call)
-        .then((v) => v.baseHash)
-        .catch(() => null);
-      const commit = await commitEntry(
+      const copyHead = await getLastVersion(
         cfg,
-        {
-          branchId: branch,
-          contentTypeId: opts.contentType,
-          entryId,
-          entryName: name,
-          baseHash: head,
-          data: withDataPlaneShape(opts.contentType, {
-            slug: localeSwitch(opts.slug),
-            seo: { slug: localeSwitch(opts.slug), title: localeSwitch(name), description: localeSwitch("") },
-            sections: { $fnType: "array", values: {} },
-          }),
-          message: opts.message ?? `parity cms create ${opts.slug}`,
-          author,
-          identifierKeys: null,
-          searchKeywords: null,
-        },
+        { contentType: opts.contentType, entryId, branchId: branch },
         call
-      );
+      ).catch(() => null);
+      const head = copyHead?.baseHash ?? null;
+
+      // No `schemaBinding` is sent, deliberately. #400 read the copyable draft's
+      // `schemaBinding: null` as the cause, and it is a convincing lead — an Admin-authored page on
+      // that account reads `{schemaId: "…@1.11.0", …}`. It is not the cause: a create with no
+      // binding succeeds, and the platform then stores `@1.12.0` (the published version) on the new
+      // entry by itself. Sending one duplicated work the platform already does.
+      const commitInput = {
+        branchId: branch,
+        contentTypeId: opts.contentType,
+        entryId,
+        entryName: name,
+        baseHash: head,
+        data: newPageData(copyHead?.data, { slug: opts.slug, name }),
+        message: opts.message ?? `parity cms create ${opts.slug}`,
+        author,
+        identifierKeys: null,
+        searchKeywords: null,
+      };
+      const commit = await commitEntry(cfg, commitInput, call).catch((err) => {
+        // The platform's VALIDATION_ERROR names no field, so the payload it rejected is the only
+        // evidence there is. Write it next to the backups rather than dumping it to the terminal
+        // (#400 asked for exactly this — the reporter could not see the body `create` sends).
+        throw new Error(`${err instanceof Error ? err.message : err}\n  rejected payload: ${writeRejectedPayload(entryId, commitInput)}`);
+      });
       if (opts.json) {
         console.log(JSON.stringify({ entryId, slug: opts.slug, branch, commit }, null, 2));
         return 0;

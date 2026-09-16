@@ -292,6 +292,39 @@ Three consequences the command has to absorb, and you should know about:
 Anything that fails after the copy exists deletes it again, because a half-made page on `main` is
 worse than a failed command.
 
+### The new page's `data` is derived from the copy, not synthesized (#400)
+
+`create` used to build `data` from scratch: every leaf wrapped in a locale switch, and an `seo` with
+exactly `slug`/`title`/`description`. That is the convention `cms/authoring.ts` documents — and it is
+**not universal**. On an account whose entries store plain scalars, the commit was rejected with a
+bare `VALIDATION_ERROR`:
+
+| | the account's entries | what `create` sent |
+|---|---|---|
+| `slug` | `""` | `{"$fnType":"switch","defaultCase":"/x",…}` |
+| `seo` | `{slug, title, canonical, description, $componentTitle}` | `{slug, title, description}` |
+
+So `create` now starts from the entry it copied — by definition a valid document for that content
+type — and changes only the route: `slug`, `seo.slug`, `seo.title`, and empties `sections`. Leaves
+keep whatever envelope the source used, so an account that *does* use locale switches still gets
+them. Fields like `canonical` and `$componentTitle` survive instead of being dropped.
+
+Two things this is deliberately **not** doing:
+
+- **It does not send a `schemaBinding`.** #400 read the copyable draft's `schemaBinding: null` as the
+  cause, which is a convincing lead — an Admin-authored page on that account reads
+  `{schemaId: "…@1.11.0", …}`. It is not the cause. A create with no binding succeeds, and the
+  platform then writes the published version (`@1.12.0`) onto the new entry itself.
+- **It does not apply `toDataPlaneShape`.** That conversion is for `push`, where real content's
+  rendering depends on it (#349). Here the collection is empty, so it only turns a valid
+  `{values:{}}` into a `[]`.
+
+When a commit is rejected anyway, the rejected body is written to
+`parity-output/cms-backups/<entryId>-rejected.json` and the path named in the error. A
+`VALIDATION_ERROR` carries no field, no path and no offending value, so the payload is the only
+evidence there is — and it is otherwise invisible from outside the process. That dump is what
+diagnosed this one.
+
 ## `author` has to be an email
 
 The commit endpoint rejects any author that is not an email address, and it does so as

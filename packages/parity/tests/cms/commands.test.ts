@@ -437,7 +437,14 @@ describe("cms restore", () => {
  * commit fails, the duplicate it already made must not survive. `commitFails` exercises that.
  */
 function createServer(
-  opts: { singleton?: boolean; existing?: string[]; commitFails?: boolean; withContent?: string[] } = {}
+  opts: {
+    singleton?: boolean;
+    existing?: string[];
+    commitFails?: boolean;
+    withContent?: string[];
+    noPublishedSchema?: boolean;
+    switchLeaves?: boolean;
+  } = {}
 ) {
   const calls: CmsRequest[] = [];
   let duplicated = false;
@@ -452,6 +459,10 @@ function createServer(
     if (req.path.includes("content-types")) {
       return { landingPage: { $singleton: Boolean(opts.singleton) } } as T;
     }
+    // The registry root, where `create` reads the published version to bind the new entry to.
+    if (req.path.includes("/schemas/")) {
+      return (opts.noPublishedSchema ? {} : { $id: "acme.store1@1.12.0" }) as T;
+    }
     if (req.path.includes("/duplicate")) {
       duplicated = true;
       return undefined as T;
@@ -463,7 +474,21 @@ function createServer(
     if (req.path.includes("last-version")) {
       const owner = req.path.match(/entries\/([^/]+)\/last-version/)?.[1] ?? "";
       const filled = (opts.withContent ?? []).includes(owner);
-      const blank = { slug: { $fnType: "switch", defaultCase: "" }, sections: { $fnType: "array", values: {} } };
+      // Shaped like the live account that exposed #400: plain scalars, and an `seo` carrying
+      // fields (`canonical`, `$componentTitle`) that `create` must not drop. `switchLeaves`
+      // flips it to the locale-switch convention `cms/authoring.ts` documents, which other
+      // accounts do use — both shapes have to survive a create.
+      const blank = opts.switchLeaves
+        ? {
+            slug: { $fnType: "switch", defaultCase: "" },
+            seo: { slug: { $fnType: "switch", defaultCase: "/" }, canonical: "" },
+            sections: { $fnType: "array", values: {} },
+          }
+        : {
+            slug: "",
+            seo: { slug: "/", title: "FastStore Starter", canonical: "", $componentTitle: "SEO" },
+            sections: { $fnType: "array", values: {} },
+          };
       const full = {
         slug: { $fnType: "switch", defaultCase: "/tyc" },
         sections: { $fnType: "array", values: { "1": { id: 1, $position: 0, $componentKey: "Hero" } } },
@@ -543,10 +568,11 @@ describe("cms create", () => {
     const commit = calls.find((c) => c.path.endsWith("/commits"))?.body as {
       entryId: string;
       baseHash: string;
-      data: { slug: { defaultCase: string } };
+      data: { slug: unknown };
     };
     expect(commit.entryId).toBe("new1");
-    expect(commit.data.slug.defaultCase).toBe("/cuida/faq");
+    // Plain scalar, because that is what this fixture's template stores — see `newPageData`.
+    expect(commit.data.slug).toBe("/cuida/faq");
     expect(commit.baseHash).toBe("h0");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
@@ -579,5 +605,63 @@ describe("cms create", () => {
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith("/entries/new1"))).toBe(true);
+  });
+
+  /**
+   * #400: the commit was rejected because `create` synthesized `data` from scratch — locale-switch
+   * leaves and a bare `seo` — on an account whose entries store plain scalars and carry extra `seo`
+   * fields. Confirmed live: deriving the payload from the copied entry makes the same create
+   * succeed and the page resolve on the data plane.
+   */
+  it("derives the new page's data from the copied entry rather than synthesizing it", async () => {
+    const { calls, call } = createServer();
+    const code = await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", name: "FAQ", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    expect(code).toBe(0);
+    const body = calls.find((c) => c.path.endsWith("/commits"))?.body as {
+      data: { slug: unknown; seo: Record<string, unknown>; sections: unknown };
+    };
+    // The template in this fixture stores plain scalars, so the new page must too.
+    expect(body.data.slug).toBe("/cuida/faq");
+    expect(body.data.seo.slug).toBe("/cuida/faq");
+    expect(body.data.seo.title).toBe("FAQ");
+    // Inherited from the template, not invented here.
+    expect(body.data.seo.canonical).toBe("");
+    expect(body.data.sections).toEqual({ $fnType: "array", values: {} });
+  });
+
+  it("keeps the locale-switch envelope on an account that uses it", async () => {
+    const { calls, call } = createServer({ switchLeaves: true });
+    await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", name: "FAQ", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    const body = calls.find((c) => c.path.endsWith("/commits"))?.body as {
+      data: { slug: { $fnType?: string; defaultCase?: string } };
+    };
+    expect(body.data.slug.$fnType).toBe("switch");
+    expect(body.data.slug.defaultCase).toBe("/cuida/faq");
+  });
+
+  it("sends no schemaBinding — the platform assigns the published one itself", async () => {
+    const { calls, call } = createServer();
+    await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    const body = calls.find((c) => c.path.endsWith("/commits"))?.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("schemaBinding");
+  });
+
+  it("saves the rejected payload when the commit fails, since VALIDATION_ERROR names no field", async () => {
+    const { call } = createServer({ commitFails: true });
+    await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    const printed = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(printed).toMatch(/rejected payload: .*new1-rejected\.json/);
   });
 });
