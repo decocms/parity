@@ -32,6 +32,7 @@ import {
   listSchemaVersions,
   publishSchema,
   renameEntry,
+  schemaBindingFor,
   undoEntry,
 } from "../cms/client.ts";
 import {
@@ -99,6 +100,20 @@ function config(): CmsConfig | null {
 function fail(err: unknown): number {
   console.error(chalk.red(err instanceof Error ? err.message : String(err)));
   return 1;
+}
+
+/**
+ * The commit body the platform rejected, saved next to the backups.
+ *
+ * `VALIDATION_ERROR` carries no field, no path and no offending value — the payload is the only
+ * evidence available, and it is not visible from the outside (#400 was reported by someone who
+ * could not see what `create` sends).
+ */
+function writeRejectedPayload(entryId: string, body: unknown): string {
+  const out = join("parity-output", "cms-backups", `${entryId}-rejected.json`);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, `${JSON.stringify(body, null, 2)}\n`);
+  return out;
 }
 
 /** Same backup shape `push` writes before committing — the one thing standing between a mistake and the Admin. */
@@ -777,26 +792,45 @@ export async function cmsCreateCommand(
       const head = await getLastVersion(cfg, { contentType: opts.contentType, entryId, branchId: branch }, call)
         .then((v) => v.baseHash)
         .catch(() => null);
-      const commit = await commitEntry(
-        cfg,
-        {
-          branchId: branch,
-          contentTypeId: opts.contentType,
-          entryId,
-          entryName: name,
-          baseHash: head,
-          data: withDataPlaneShape(opts.contentType, {
-            slug: localeSwitch(opts.slug),
-            seo: { slug: localeSwitch(opts.slug), title: localeSwitch(name), description: localeSwitch("") },
-            sections: { $fnType: "array", values: {} },
-          }),
-          message: opts.message ?? `parity cms create ${opts.slug}`,
-          author,
-          identifierKeys: null,
-          searchKeywords: null,
-        },
-        call
-      );
+
+      // Bind the new content to the schema the account currently publishes.
+      //
+      // `create` copies whatever slug-less entry it can find, and a draft that was never authored
+      // through the Admin carries `schemaBinding: null` — verified on a live account, where a bound
+      // entry reads `{schemaId: "<account>.<store>@1.11.0", dependencies: [], bindingVersion: 1}`
+      // and the copyable draft reads `null`. Committing with no binding gives the platform nothing
+      // to validate `data` against, and it answers an unexplained VALIDATION_ERROR (#400).
+      //
+      // Binding to the PUBLISHED version rather than inheriting from some other entry is
+      // deliberate: bindings pin a version and are not bumped automatically, so an arbitrary donor
+      // can be several releases stale (that live account had a bound entry on @1.11.0 while @1.12.0
+      // was published).
+      const publishedId = await getSchemaMeta(cfg, call)
+        .then((s) => (typeof s.$id === "string" ? s.$id : null))
+        .catch(() => null);
+      const commitInput = {
+        branchId: branch,
+        contentTypeId: opts.contentType,
+        entryId,
+        entryName: name,
+        baseHash: head,
+        data: withDataPlaneShape(opts.contentType, {
+          slug: localeSwitch(opts.slug),
+          seo: { slug: localeSwitch(opts.slug), title: localeSwitch(name), description: localeSwitch("") },
+          sections: { $fnType: "array", values: {} },
+        }),
+        message: opts.message ?? `parity cms create ${opts.slug}`,
+        author,
+        identifierKeys: null,
+        searchKeywords: null,
+        ...(publishedId ? { schemaBinding: schemaBindingFor(publishedId) } : {}),
+      };
+      const commit = await commitEntry(cfg, commitInput, call).catch((err) => {
+        // The platform's VALIDATION_ERROR names no field, so the payload it rejected is the only
+        // evidence there is. Write it next to the backups rather than dumping it to the terminal
+        // (#400 asked for exactly this — the reporter could not see the body `create` sends).
+        throw new Error(`${err instanceof Error ? err.message : err}\n  rejected payload: ${writeRejectedPayload(entryId, commitInput)}`);
+      });
       if (opts.json) {
         console.log(JSON.stringify({ entryId, slug: opts.slug, branch, commit }, null, 2));
         return 0;

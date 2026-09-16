@@ -273,6 +273,33 @@ Three consequences the command has to absorb, and you should know about:
 Anything that fails after the copy exists deletes it again, because a half-made page on `main` is
 worse than a failed command.
 
+### The copy needs a schema binding (#400)
+
+An entry carries a `schemaBinding` — which published schema version its content validates against:
+
+```json
+{ "schemaId": "electroluxecfaststore.electrolux@1.11.0", "dependencies": [], "bindingVersion": 1 }
+```
+
+Entries authored through the Admin have one. A slug-less draft — which is the only kind `create` is
+allowed to copy — may not: on a live account, the copyable draft read `schemaBinding: null` while a
+real page read the object above. Committing with no binding leaves the platform nothing to validate
+`data` against, and it answers `VALIDATION_ERROR` naming no field.
+
+So `create` sets the binding itself, to the version the account currently publishes (`$id` from the
+registry root, the same value `doctor` prints). It binds to the **published** version rather than
+inheriting from whatever entry it copied: bindings pin a version and are not bumped automatically,
+so a donor entry is routinely stale — that live account had a bound entry on `@1.11.0` while
+`@1.12.0` was published.
+
+If the published version cannot be read, the commit still goes out without a binding: no binding is
+recoverable, no page is not.
+
+When a commit is rejected anyway, the body that was rejected is written to
+`parity-output/cms-backups/<entryId>-rejected.json` and the path is named in the error. A
+`VALIDATION_ERROR` carries no field, no path and no offending value, so the payload is the only
+evidence there is — and it is otherwise invisible from outside the process.
+
 ## `author` has to be an email
 
 The commit endpoint rejects any author that is not an email address, and it does so as

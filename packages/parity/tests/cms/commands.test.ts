@@ -346,7 +346,13 @@ describe("cms restore", () => {
  * commit fails, the duplicate it already made must not survive. `commitFails` exercises that.
  */
 function createServer(
-  opts: { singleton?: boolean; existing?: string[]; commitFails?: boolean; withContent?: string[] } = {}
+  opts: {
+    singleton?: boolean;
+    existing?: string[];
+    commitFails?: boolean;
+    withContent?: string[];
+    noPublishedSchema?: boolean;
+  } = {}
 ) {
   const calls: CmsRequest[] = [];
   let duplicated = false;
@@ -360,6 +366,10 @@ function createServer(
     calls.push(req);
     if (req.path.includes("content-types")) {
       return { landingPage: { $singleton: Boolean(opts.singleton) } } as T;
+    }
+    // The registry root, where `create` reads the published version to bind the new entry to.
+    if (req.path.includes("/schemas/")) {
+      return (opts.noPublishedSchema ? {} : { $id: "acme.store1@1.12.0" }) as T;
     }
     if (req.path.includes("/duplicate")) {
       duplicated = true;
@@ -488,5 +498,48 @@ describe("cms create", () => {
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith("/entries/new1"))).toBe(true);
+  });
+
+  /**
+   * #400: `create` copies a slug-less draft, and a draft never authored through the Admin carries
+   * `schemaBinding: null`. Committing with no binding leaves the platform nothing to validate
+   * `data` against, and it answers an unexplained VALIDATION_ERROR.
+   */
+  it("binds the new entry to the published schema version", async () => {
+    const { calls, call } = createServer();
+    const code = await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    expect(code).toBe(0);
+    const body = calls.find((c) => c.path.endsWith("/commits"))?.body as {
+      schemaBinding?: { schemaId: string; dependencies: unknown[]; bindingVersion: number };
+    };
+    expect(body.schemaBinding).toEqual({
+      schemaId: "acme.store1@1.12.0",
+      dependencies: [],
+      bindingVersion: 1,
+    });
+  });
+
+  it("still commits when the published schema cannot be read — no binding beats no page", async () => {
+    const { calls, call } = createServer({ noPublishedSchema: true });
+    const code = await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    expect(code).toBe(0);
+    const body = calls.find((c) => c.path.endsWith("/commits"))?.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("schemaBinding");
+  });
+
+  it("saves the rejected payload when the commit fails, since VALIDATION_ERROR names no field", async () => {
+    const { call } = createServer({ commitFails: true });
+    await cmsCreateCommand(
+      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
+      call
+    );
+    const printed = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(printed).toMatch(/rejected payload: .*new1-rejected\.json/);
   });
 });
