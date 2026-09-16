@@ -32,7 +32,6 @@ import {
   listSchemaVersions,
   publishSchema,
   renameEntry,
-  schemaBindingFor,
   undoEntry,
 } from "../cms/client.ts";
 import {
@@ -100,6 +99,62 @@ function config(): CmsConfig | null {
 function fail(err: unknown): number {
   console.error(chalk.red(err instanceof Error ? err.message : String(err)));
   return 1;
+}
+
+/**
+ * A leaf written the way THIS entry already writes leaves.
+ *
+ * `cms/authoring.ts` documents every leaf as a per-locale switch, and that is true of the accounts
+ * it was written against — but it is not universal. On a live account whose entries store plain
+ * scalars (`slug: ""`, `seo.title: "FastStore Starter"`), sending the switch envelope was rejected
+ * with a bare `VALIDATION_ERROR` (#400). Copy the shape that is already there instead of asserting
+ * one.
+ */
+function leafLike(existing: unknown, value: string): unknown {
+  const isSwitch =
+    existing !== null &&
+    typeof existing === "object" &&
+    !Array.isArray(existing) &&
+    (existing as Record<string, unknown>).$fnType === "switch";
+  return isSwitch ? localeSwitch(value) : value;
+}
+
+/**
+ * The `data` for a brand-new page, derived from the entry `create` copied.
+ *
+ * Synthesizing this from scratch means guessing the account's conventions — leaf envelope, which
+ * `seo` sub-fields exist, whatever `$componentTitle`-style metadata the platform expects — and
+ * guessing wrong costs a `VALIDATION_ERROR` that names no field (#400). The copied entry is by
+ * definition a valid document for this content type, so start from it and change only the route.
+ *
+ * Sections are emptied on purpose: `create` makes the address, `pull`/`push` fills it. The
+ * collection keeps whatever wrapper the source used — `toDataPlaneShape` is for `push`, where real
+ * content's rendering depends on it, and applying it here just turns a valid `{values:{}}` into a
+ * rejected `[]`.
+ */
+export function newPageData(
+  template: Record<string, unknown> | undefined,
+  page: { slug: string; name: string }
+): Record<string, unknown> {
+  const base = template ? { ...template } : {};
+  const seoSource = (base.seo ?? {}) as Record<string, unknown>;
+
+  const sections = base.sections;
+  const emptySections =
+    sections && typeof sections === "object" && !Array.isArray(sections)
+      ? { ...(sections as Record<string, unknown>), values: {} }
+      : { $fnType: "array", values: {} };
+
+  return {
+    ...base,
+    slug: leafLike(base.slug, page.slug),
+    seo: {
+      ...seoSource,
+      slug: leafLike(seoSource.slug, page.slug),
+      title: leafLike(seoSource.title, page.name),
+    },
+    sections: emptySections,
+  };
 }
 
 /**
@@ -789,41 +844,29 @@ export async function cmsCreateCommand(
       await renameEntry(cfg, { entryId, name }, call);
       // The copy inherits the template's versions, so its own head — not the template's — is the
       // baseHash. A template that never had a version leaves the copy at null, its first commit.
-      const head = await getLastVersion(cfg, { contentType: opts.contentType, entryId, branchId: branch }, call)
-        .then((v) => v.baseHash)
-        .catch(() => null);
+      const copyHead = await getLastVersion(
+        cfg,
+        { contentType: opts.contentType, entryId, branchId: branch },
+        call
+      ).catch(() => null);
+      const head = copyHead?.baseHash ?? null;
 
-      // Bind the new content to the schema the account currently publishes.
-      //
-      // `create` copies whatever slug-less entry it can find, and a draft that was never authored
-      // through the Admin carries `schemaBinding: null` — verified on a live account, where a bound
-      // entry reads `{schemaId: "<account>.<store>@1.11.0", dependencies: [], bindingVersion: 1}`
-      // and the copyable draft reads `null`. Committing with no binding gives the platform nothing
-      // to validate `data` against, and it answers an unexplained VALIDATION_ERROR (#400).
-      //
-      // Binding to the PUBLISHED version rather than inheriting from some other entry is
-      // deliberate: bindings pin a version and are not bumped automatically, so an arbitrary donor
-      // can be several releases stale (that live account had a bound entry on @1.11.0 while @1.12.0
-      // was published).
-      const publishedId = await getSchemaMeta(cfg, call)
-        .then((s) => (typeof s.$id === "string" ? s.$id : null))
-        .catch(() => null);
+      // No `schemaBinding` is sent, deliberately. #400 read the copyable draft's
+      // `schemaBinding: null` as the cause, and it is a convincing lead — an Admin-authored page on
+      // that account reads `{schemaId: "…@1.11.0", …}`. It is not the cause: a create with no
+      // binding succeeds, and the platform then stores `@1.12.0` (the published version) on the new
+      // entry by itself. Sending one duplicated work the platform already does.
       const commitInput = {
         branchId: branch,
         contentTypeId: opts.contentType,
         entryId,
         entryName: name,
         baseHash: head,
-        data: withDataPlaneShape(opts.contentType, {
-          slug: localeSwitch(opts.slug),
-          seo: { slug: localeSwitch(opts.slug), title: localeSwitch(name), description: localeSwitch("") },
-          sections: { $fnType: "array", values: {} },
-        }),
+        data: newPageData(copyHead?.data, { slug: opts.slug, name }),
         message: opts.message ?? `parity cms create ${opts.slug}`,
         author,
         identifierKeys: null,
         searchKeywords: null,
-        ...(publishedId ? { schemaBinding: schemaBindingFor(publishedId) } : {}),
       };
       const commit = await commitEntry(cfg, commitInput, call).catch((err) => {
         // The platform's VALIDATION_ERROR names no field, so the payload it rejected is the only

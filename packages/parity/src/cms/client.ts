@@ -177,27 +177,6 @@ export interface CommitInput {
   author: string;
   identifierKeys?: unknown;
   searchKeywords?: string[] | null;
-  /**
-   * Which published schema this content validates against, e.g.
-   * `{schemaId: "acct.store@1.12.0", dependencies: [], bindingVersion: 1}`.
-   *
-   * Normally omitted: an entry that already carries a binding keeps it, which is why every `push`
-   * to an Admin-authored entry works without sending one. It matters for an entry that has NONE —
-   * see `SchemaBinding` and #400.
-   */
-  schemaBinding?: SchemaBinding;
-}
-
-/** The entry's link to a published schema version. Read off a live `last-version` payload. */
-export interface SchemaBinding {
-  schemaId: string;
-  dependencies: unknown[];
-  bindingVersion: number;
-}
-
-/** Build a binding for the currently published schema, from `getSchemaMeta`'s `$id`. */
-export function schemaBindingFor(schemaId: string): SchemaBinding {
-  return { schemaId, dependencies: [], bindingVersion: 1 };
 }
 
 export interface CommitResult {
@@ -242,9 +221,6 @@ export async function commitEntry(
       baseHash: input.baseHash,
       identifierKeys: input.identifierKeys ?? null,
       search_keywords: input.searchKeywords ?? null,
-      // Omitted entirely when absent rather than sent as null: a normal update must not overwrite
-      // the binding the entry already carries.
-      ...(input.schemaBinding ? { schemaBinding: input.schemaBinding } : {}),
     },
   });
 }
