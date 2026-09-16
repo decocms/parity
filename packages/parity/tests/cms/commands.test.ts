@@ -256,6 +256,97 @@ const richTextPlusOther = {
   },
 };
 
+/**
+ * #349: a commit succeeded, read back byte-identical from the control plane, and rendered zero
+ * sections — the delivery plane drops a `sections` that is not a flat array. `push` now reads the
+ * entry back from delivery and refuses to call that a success.
+ */
+describe("cms push — verifies the content actually rendered (#349)", () => {
+  const withSlug = {
+    slug: { $fnType: "switch", defaultCase: "/cuida" },
+    sections: { values: { "1": { id: 1, $position: 0, $componentKey: "HeroSwiper" } } },
+  };
+
+  it("passes when the data plane returns the sections as an array", async () => {
+    const { call } = server();
+    const delivery = async () => ({ slug: "/cuida", sections: [{ $componentKey: "HeroSwiper" }] });
+    const code = await cmsPushCommand(
+      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(0);
+  });
+
+  it("fails loudly when the data plane returns sections as a dict — the silent-render bug", async () => {
+    const { call } = server();
+    const delivery = async () => ({ slug: "/cuida", sections: { values: {} } });
+    const code = await cmsPushCommand(
+      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(1);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toMatch(/render it as zero sections/);
+  });
+
+  it("fails when the data plane returns an empty array but sections were pushed", async () => {
+    const { call } = server();
+    const delivery = async () => ({ slug: "/cuida", sections: [] });
+    const code = await cmsPushCommand(
+      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(1);
+  });
+
+  it("skips the check on a working branch — the data plane only serves published content", async () => {
+    const { call } = server();
+    let called = false;
+    const delivery = async () => {
+      called = true;
+      return {};
+    };
+    const code = await cmsPushCommand(
+      { file: fixture({ data: withSlug }), yes: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(0);
+    expect(called).toBe(false);
+  });
+
+  it("skips when the entry has no slug to resolve by — create makes routeless entries on purpose", async () => {
+    const { call } = server();
+    let called = false;
+    const delivery = async () => {
+      called = true;
+      return {};
+    };
+    const code = await cmsPushCommand(
+      { file: fixture({ branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(0);
+    expect(called).toBe(false);
+  });
+
+  it("does not turn a failed verification request into a verdict", async () => {
+    const { call } = server();
+    const delivery = async () => {
+      throw new Error("GET x: HTTP 503 upstream");
+    };
+    const code = await cmsPushCommand(
+      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+      call,
+      delivery as never,
+    );
+    expect(code).toBe(0);
+  });
+});
+
 describe("cms push — RichText VALIDATION_ERROR (#348)", () => {
   it("avisa no dry run quando RichText esta ao lado de outra section", async () => {
     const { call } = server({ published: ["RichText", "ElectroluxServices"] });

@@ -20,6 +20,8 @@ import { readFileSync } from "node:fs";
 
 const MANAGE = "api/content-platform/manage";
 const SCHEMAS = "api/content-platform/schemas";
+/** The delivery/data plane — what the storefront reads. See `getDeliveryEntry`. */
+const DATA = "api/content-platform/data";
 
 export interface CmsConfig {
   /** VTEX account, e.g. `electroluxecfaststore`. */
@@ -394,4 +396,55 @@ export async function publishSchema(
     throw new Error("publishSchema: schema.$id must include an explicit version (account.store@1.0.0).");
   }
   await call(cfg, id, { method: "PUT", body: schema });
+}
+
+/**
+ * The DELIVERY (data-plane) read — a third host, and the only one the storefront itself uses.
+ *
+ * Everything above talks to the control plane (`manage/`, the authoring shape). This is what
+ * `@faststore/core` actually renders from, via `@vtex/client-cp`'s `getEntryBySlug`, and the two
+ * disagree in a way that has already cost a live page: the control plane happily returns content
+ * the data plane drops (#349).
+ *
+ * Two confirmed properties, from that client's source and from a live request:
+ * - **Unauthenticated.** `@vtex/client-cp` sends no auth header here; it serves the public
+ *   storefront. No `Authorization` is set below for the same reason.
+ * - `sections` comes back a FLAT ARRAY of `{$componentKey, ...props}` when the entry is healthy.
+ *   A non-array is exactly the #349 failure: the storefront's parser does
+ *   `Array.isArray(rawSections) ? … : []`, so the page renders empty with no error anywhere.
+ *
+ * Only published content is visible here, so a commit on a working branch legitimately will not
+ * appear — callers must not treat that as a failure.
+ */
+export type DeliveryCaller = <T>(cfg: CmsConfig, path: string) => Promise<T>;
+
+export interface DeliveryEntry {
+  slug?: string;
+  sections?: unknown;
+  [key: string]: unknown;
+}
+
+export const callDelivery: DeliveryCaller = async <T>(cfg: CmsConfig, path: string): Promise<T> => {
+  const res = await fetch(`https://${cfg.account}.vtexcommercestable.com.br/${path}`, {
+    headers: { accept: "application/json" },
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    throw new Error(`GET ${path}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  }
+  return (text ? JSON.parse(text) : {}) as T;
+};
+
+export async function getDeliveryEntry(
+  cfg: CmsConfig,
+  args: { contentType: string; slug: string },
+  call: DeliveryCaller = callDelivery
+): Promise<DeliveryEntry> {
+  // The client strips the leading slash before building this path; `/cuida` is addressed as
+  // `.../entries/slug/cuida`.
+  const slug = args.slug.replace(/^\//, "");
+  return call<DeliveryEntry>(
+    cfg,
+    `${DATA}/${cfg.account}/${cfg.store}/${args.contentType}/entries/slug/${slug}`
+  );
 }

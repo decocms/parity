@@ -17,8 +17,11 @@ import {
   type CmsCaller,
   type CmsConfig,
   type CmsVersion,
+  type DeliveryCaller,
+  type DeliveryEntry,
   type RegistryCaller,
   callCms,
+  callDelivery,
   callRegistry,
   cmsConfigFromEnv,
   commitEntry,
@@ -26,6 +29,7 @@ import {
   duplicateEntry,
   getContentTypes,
   getLastVersion,
+  getDeliveryEntry,
   getSchemaMeta,
   listBranches,
   listEntries,
@@ -120,6 +124,65 @@ function richTextCombinationRisk(usedKeys: string[]): string | null {
     return "sections include RichText alongside another section — that combination is known to answer VALIDATION_ERROR on some accounts (see #348). If the commit below fails with an unexplained VALIDATION_ERROR, this is the first thing to bisect.";
   }
   return null;
+}
+
+/**
+ * Did the content we just committed actually reach the storefront?
+ *
+ * A commit can succeed, read back byte-identical from the control plane, and still render zero
+ * sections — that was #349, and it took a destructive `undo` to notice. The control plane and the
+ * delivery plane disagree, and only the delivery plane is what the site renders from, so the only
+ * honest confirmation is to read it back from there.
+ *
+ * `ok: null` means "not checked", which is a real answer here rather than a soft failure:
+ * - no slug → nothing to resolve by. `create` makes routeless entries deliberately.
+ * - not `main` → the data plane serves published content, so a working-branch commit is *supposed*
+ *   to be absent. Reporting that as a problem would train people to ignore the check.
+ * - the request itself failed → a verification that cannot run must not masquerade as a verdict in
+ *   either direction.
+ */
+async function verifyRendered(
+  cfg: CmsConfig,
+  args: { contentType: string; data: Record<string, unknown>; branch: string },
+  call: DeliveryCaller = callDelivery
+): Promise<{ ok: boolean | null; reason: string; sections?: number }> {
+  const pushedSections = sectionsOf(args.data).length;
+  if (pushedSections === 0) {
+    return { ok: null, reason: "nothing to verify — the pushed entry has no sections" };
+  }
+  if (args.branch !== "main") {
+    return { ok: null, reason: `branch ${args.branch} is not published, so the data plane cannot see it yet` };
+  }
+  const slug = unwrapValue(args.data.slug);
+  if (typeof slug !== "string" || !slug) {
+    return { ok: null, reason: "the entry has no slug to resolve by" };
+  }
+
+  let entry: DeliveryEntry;
+  try {
+    entry = await getDeliveryEntry(cfg, { contentType: args.contentType, slug }, call);
+  } catch (err) {
+    return {
+      ok: null,
+      reason: `could not read ${slug} back from the data plane (${err instanceof Error ? err.message : err})`,
+    };
+  }
+
+  // The storefront's own parser does `Array.isArray(rawSections) ? … : []`, so a non-array here is
+  // not a formatting nit — it is the page rendering empty.
+  if (!Array.isArray(entry.sections)) {
+    return {
+      ok: false,
+      reason: `${slug} came back from the data plane with sections as ${entry.sections === undefined ? "undefined" : typeof entry.sections}, not an array — the storefront will render it as zero sections (#349)`,
+    };
+  }
+  if (entry.sections.length === 0) {
+    return {
+      ok: false,
+      reason: `${slug} came back from the data plane with an empty sections array, but ${pushedSections} section(s) were pushed (#349)`,
+    };
+  }
+  return { ok: true, reason: "", sections: entry.sections.length };
 }
 
 /** `VALIDATION_ERROR` from a commit names no field — point at the one pattern known to cause it. */
@@ -459,7 +522,8 @@ export async function cmsPushCommand(
     allowMain?: boolean;
     json?: boolean;
   },
-  call: CmsCaller = callCms
+  call: CmsCaller = callCms,
+  deliveryCall: DeliveryCaller = callDelivery
 ): Promise<number> {
   const cfg = config();
   if (!cfg) return 1;
@@ -526,9 +590,15 @@ export async function cmsPushCommand(
     ).catch((err) => {
       throw explainCommitError(err, used);
     });
+    const rendered = await verifyRendered(
+      cfg,
+      { contentType: local.contentType, data: local.data, branch },
+      deliveryCall
+    );
+
     if (opts.json) {
-      console.log(JSON.stringify({ commit, backup }, null, 2));
-      return 0;
+      console.log(JSON.stringify({ commit, backup, rendered }, null, 2));
+      return rendered.ok === false ? 1 : 0;
     }
     console.log(`${chalk.green("✓")} commit ${commit.id} on ${branch}`);
     console.log(
@@ -537,6 +607,18 @@ export async function cmsPushCommand(
       )
     );
     console.log(chalk.dim(`  backup:   ${backup}`));
+    if (rendered.ok === false) {
+      return fail(
+        new Error(
+          `${rendered.reason}\n  The commit succeeded — this content is live and renders as nothing. Restore with:\n  parity cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
+        )
+      );
+    }
+    if (rendered.ok === true) {
+      console.log(chalk.dim(`  verified: ${rendered.sections} section(s) live on the data plane`));
+    } else {
+      console.log(chalk.dim(`  not verified: ${rendered.reason}`));
+    }
     return 0;
   } catch (err) {
     return fail(err);
