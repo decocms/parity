@@ -85,15 +85,61 @@ export function unrenderableSections(
 }
 
 /**
- * Strip `//` comments and trailing commas so `JSON.parse` can read a `.jsonc` file. Good enough for
- * the small, hand-written component files here — not a general JSONC parser, and not meant to be
- * one; pulling in a JSON5 dependency for this folder was the trade-off `localComponentKeys` already
- * decided against.
+ * Strip comments and trailing commas so `JSON.parse` can read a `.jsonc` file.
+ *
+ * This scans rather than running regexes over the raw text, because **it has to know when it is
+ * inside a string literal**. The regex version (`raw.replace(/\/\/.*$/gm, "")`) treated the `//` in
+ * a URL as the start of a comment and truncated the line, leaving an unterminated string — which
+ * surfaced as a baffling "Bad control character in string literal" on a file `JSON.parse` accepts
+ * unaided (#399). FastStore's own generated base schema carries
+ * `"... a full URL (e.g., \`https://example.com/publisher\`)"`, so this reached every project.
+ *
+ * Trailing commas are handled in the same pass for the same reason: `"note": "foo, }"` would
+ * otherwise be rewritten inside the string.
+ *
+ * Still not a general JSONC parser — no unicode escapes, no single-quoted strings — but it is now
+ * wrong only on input that `JSON.parse` would reject anyway.
  */
 export function parseJsonc(raw: string): unknown {
-  const withoutComments = raw.replace(/\/\/.*$/gm, "");
-  const withoutTrailingCommas = withoutComments.replace(/,(\s*[}\]])/g, "$1");
-  return JSON.parse(withoutTrailingCommas);
+  let out = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i] as string;
+
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "/") {
+      while (i < raw.length && raw[i] !== "\n") i++;
+      out += "\n"; // keep the line break so the parser's error positions still line up
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
+      i++; // land on the closing '/', the loop's own i++ steps past it
+      continue;
+    }
+    // A closing brace/bracket retroactively makes the previous comma trailing. `out` only ever ends
+    // with `,` here when that comma was structural: inside a string it would be followed by the
+    // rest of the string and its closing quote.
+    if (ch === "}" || ch === "]") out = out.replace(/,\s*$/, "");
+    out += ch;
+  }
+
+  return JSON.parse(out);
 }
 
 export interface ComponentShape {
@@ -124,8 +170,14 @@ export function localComponentSchemas(repoDir: string): Record<string, Component
         properties: Object.keys(parsed.properties ?? {}),
         required: parsed.required ?? [],
       };
-    } catch {
-      // Not this check's problem — see the docstring above.
+    } catch (err) {
+      // Say it out loud. This used to swallow the error on the theory that a malformed file is not
+      // this check's problem — but #399 proved the reader itself can reject a VALID file, and a
+      // skipped component is a component `doctor` silently stops checking. Under-reporting is the
+      // failure mode this whole module exists to prevent.
+      console.warn(
+        `  ! could not read ${file}: ${err instanceof Error ? err.message : err} — its properties are NOT being checked`
+      );
     }
   }
   return out;

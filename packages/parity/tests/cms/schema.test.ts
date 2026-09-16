@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { CmsContentType } from "../../src/cms/client.ts";
 import {
   localComponentSchemas,
+  parseJsonc,
   propertyDrift,
   publishedComponentSchemas,
   suggestNextSchemaVersion,
@@ -38,6 +39,55 @@ function published(componentKey: string, properties: string[], required: string[
     },
   };
 }
+
+/**
+ * #399: the stripper was a regex over raw text, so the `//` in a URL read as a line comment and
+ * truncated the line — leaving an unterminated string and a "Bad control character" error on a file
+ * `JSON.parse` accepts unaided. FastStore's generated base schema contains exactly that text, so it
+ * reached every project.
+ */
+describe("parseJsonc", () => {
+  it("does not treat the // inside a string as a comment", () => {
+    const raw = `{ "description": "a full URL (e.g., https://example.com/publisher)." }`;
+    expect(parseJsonc(raw)).toEqual({
+      description: "a full URL (e.g., https://example.com/publisher).",
+    });
+  });
+
+  it("still strips real line comments", () => {
+    expect(parseJsonc(`{\n  // a note\n  "a": 1\n}`)).toEqual({ a: 1 });
+  });
+
+  it("strips block comments", () => {
+    expect(parseJsonc(`{ /* a note */ "a": 1 }`)).toEqual({ a: 1 });
+  });
+
+  it("strips trailing commas", () => {
+    expect(parseJsonc(`{ "a": 1, "b": [1, 2,], }`)).toEqual({ a: 1, b: [1, 2] });
+  });
+
+  it("leaves a comma inside a string alone, even before a brace", () => {
+    expect(parseJsonc(`{ "note": "foo, }" }`)).toEqual({ note: "foo, }" });
+  });
+
+  it("does not mistake an escaped quote for the end of a string", () => {
+    expect(parseJsonc(`{ "note": "he said \\" // not a comment" }`)).toEqual({
+      note: 'he said " // not a comment',
+    });
+  });
+
+  it("reads a file that mixes real comments with a URL", () => {
+    const raw = `{
+      // the component key
+      "$componentKey": "Banner",
+      "properties": { "href": { "default": "https://example.com/x" } },
+    }`;
+    expect(parseJsonc(raw)).toEqual({
+      $componentKey: "Banner",
+      properties: { href: { default: "https://example.com/x" } },
+    });
+  });
+});
 
 describe("localComponentSchemas", () => {
   it("parseia jsonc com comentario e virgula sobrando", () => {
