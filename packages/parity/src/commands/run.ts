@@ -413,7 +413,17 @@ function applyLlmOptions(opts: RunOptions): string | null {
 export function evaluateFailOnGate(
   allIssues: Issue[],
   failOn: string[],
+  verdictStatus?: Verdict["status"],
 ): { exitCode: 0 | 1; message?: string } {
+  // An inconclusive run has no issues to filter — it measured nothing — so the severity gate below
+  // would pass it as clean. "No evidence" must not be indistinguishable from "evidence, all good"
+  // to a CI gate, which is the whole failure in #350.
+  if (verdictStatus === "inconclusive") {
+    return {
+      exitCode: 1,
+      message: "\n  ✖ run inconclusivo — nenhum check executou, não há resultado para aprovar — exit 1",
+    };
+  }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
   if (blocking.length === 0) return { exitCode: 0 };
   return {
@@ -1510,7 +1520,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
-    const failOnGate = evaluateFailOnGate(allIssues, failOn);
+    const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;
@@ -1882,14 +1892,19 @@ function printSummary(
   meta: { promotedCount: number; deprecatedCount: number; platform: Platform },
 ): void {
   const { verdict } = run;
-  const emoji =
-    verdict.status === "pass"
+  const inconclusive = verdict.status === "inconclusive";
+  const emoji = inconclusive
+    ? chalk.dim("○")
+    : verdict.status === "pass"
       ? chalk.green("✔")
       : verdict.status === "warn"
         ? chalk.yellow("⚠")
         : chalk.red("✖");
-  const score =
-    verdict.status === "pass"
+  // No number for an inconclusive run: printing `0/100` reads as "terrible", and printing anything
+  // else reads as a measurement. Nothing was measured.
+  const score = inconclusive
+    ? chalk.dim("—")
+    : verdict.status === "pass"
       ? chalk.green(verdict.score)
       : verdict.status === "warn"
         ? chalk.yellow(verdict.score)
@@ -1905,9 +1920,15 @@ function printSummary(
         : chalk.dim(`  (= run anterior: ${prev.score})`);
 
   console.log("");
-  console.log(
-    `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
-  );
+  if (inconclusive) {
+    // Say what happened instead of showing a score line — a number here is what made #350
+    // dangerous, since `100/100` got quoted as a result.
+    console.log(`  ${emoji}  parity INCONCLUSIVE · nothing was measured (0 checks ran)`);
+  } else {
+    console.log(
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
+    );
+  }
   console.log(
     `     checks: ${chalk.green(verdict.checksPassed)} pass · ${chalk.red(verdict.checksFailed)} fail · ${chalk.dim(`${verdict.checksSkipped} skipped`)}`,
   );

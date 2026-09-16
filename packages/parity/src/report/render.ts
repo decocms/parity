@@ -68,15 +68,24 @@ function tabHelp(text: string | undefined): string {
 
 function renderDashboard(run: Run): string {
   const v = run.verdict;
-  const statusLabel =
-    v.status === "pass" ? "Excellent" : v.status === "warn" ? "Warnings" : "Critical";
-  const ringColor =
-    v.status === "pass"
+  const inconclusive = v.status === "inconclusive";
+  const statusLabel = inconclusive
+    ? "Inconclusive"
+    : v.status === "pass"
+      ? "Excellent"
+      : v.status === "warn"
+        ? "Warnings"
+        : "Critical";
+  const ringColor = inconclusive
+    ? "var(--text-dim, #888)"
+    : v.status === "pass"
       ? "var(--state-good)"
       : v.status === "warn"
         ? "var(--state-warn)"
         : "var(--state-bad)";
-  const ringDeg = `${Math.round((v.score / 100) * 360)}deg`;
+  // Empty ring, and `—` instead of a number below: an inconclusive run measured nothing, and a
+  // score of any size in this position gets read (and quoted) as a result. See #350.
+  const ringDeg = inconclusive ? "0deg" : `${Math.round((v.score / 100) * 360)}deg`;
 
   // Score trend vs the previous comparable run (same host pair + formula).
   const prev = run.previousRun;
@@ -102,13 +111,17 @@ function renderDashboard(run: Run): string {
   return `
   <div class="dash-hero">
     <div class="health-score" style="--ring-color:${ringColor};--ring-deg:${ringDeg}">
-      <div class="score-num">${v.score}<small>/100</small></div>
+      <div class="score-num">${inconclusive ? "—" : `${v.score}<small>/100</small>`}</div>
       <div class="score-label">Health</div>
     </div>
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
-      ${deltaChip}
-      <div class="verdict-sub">${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}</div>
+      ${inconclusive ? "" : deltaChip}
+      <div class="verdict-sub">${
+        inconclusive
+          ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
+          : `${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}`
+      }</div>
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>

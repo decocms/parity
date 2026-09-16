@@ -164,6 +164,29 @@ describe("derivePagesAnalyzed", () => {
   });
 });
 
+/**
+ * #350: a run that died in the launch phase reported `score: 100, status: pass, checksRun: 0`.
+ * Zero checks is no evidence, not a clean bill of health.
+ */
+describe("computeVerdict — a run that measured nothing", () => {
+  it("zero checks is inconclusive, never pass", () => {
+    const v = computeVerdict([], []);
+    expect(v.status).toBe("inconclusive");
+    expect(v.checksRun).toBe(0);
+  });
+
+  it("does not report a score for a run with no checks", () => {
+    // The old formula returned 100 here: no issues → no penalty → 100·e⁰.
+    expect(computeVerdict([], []).score).toBe(0);
+  });
+
+  it("one passing check is still a real pass — the guard only fires on nothing at all", () => {
+    const v = computeVerdict([makeCheck({ status: "pass" })], []);
+    expect(v.status).toBe("pass");
+    expect(v.score).toBe(100);
+  });
+});
+
 describe("computeVerdict", () => {
   it("keeps the status logic: critical or failed check → fail", () => {
     const v = computeVerdict(
@@ -290,6 +313,13 @@ describe("computeModuleVerdicts", () => {
 });
 
 describe("computeCompositeVerdict", () => {
+  // Same defect as computeVerdict's, in the sibling function: `weightSum > 0 ? … : 100`.
+  it("no modules and no checks is inconclusive, not a perfect score", () => {
+    const composite = computeCompositeVerdict([], [], []);
+    expect(composite.status).toBe("inconclusive");
+    expect(composite.score).toBe(0);
+  });
+
   it("single-module case degenerates to that module's own score", () => {
     const checks = [makeCheck({ name: "cache-coverage" })];
     const issues = [

@@ -501,7 +501,14 @@ export const SeoSummary = z.object({
 export type SeoSummary = z.infer<typeof SeoSummary>;
 
 export const Verdict = z.object({
-  status: z.enum(["pass", "warn", "fail"]),
+  /**
+   * `inconclusive` means the run measured nothing — zero checks executed, which is what a
+   * partial/timed-out run produces. It is deliberately neither `pass` (the old behaviour: an empty
+   * issue list scored 100, so a run that collapsed in the launch phase reported a perfect result)
+   * nor `fail` (which claims divergences were found). `score` is 0 in that state and carries no
+   * meaning — read `status` first, and see `computeVerdict` in src/engine/verdict.ts.
+   */
+  status: z.enum(["pass", "warn", "fail", "inconclusive"]),
   score: z.number().min(0).max(100),
   /**
    * Formula version that produced `score`. Absent/1 = legacy linear
@@ -533,6 +540,10 @@ export type Verdict = z.infer<typeof Verdict>;
  * Per-module verdict (M3 phase B — adaptive scoring). Mirrors `Verdict`'s
  * shape but scoped to one module's checks/issues; see
  * `computeModuleVerdicts` in src/engine/verdict.ts.
+ *
+ * Deliberately has no `inconclusive`, unlike `Verdict`: `computeModuleVerdicts` only emits an entry
+ * for a module that has at least one check, so "measured nothing" cannot be reached here — a module
+ * with no checks is absent from the list rather than present with an empty verdict.
  */
 export const ModuleVerdict = z.object({
   module: z.string(),

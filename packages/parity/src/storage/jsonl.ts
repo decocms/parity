@@ -1,5 +1,5 @@
 import { type WriteStream, closeSync, openSync, writeSync } from "node:fs";
-import type { CheckResult, Issue } from "../types/schema.ts";
+import type { CheckResult, Issue, Verdict } from "../types/schema.ts";
 
 /**
  * JSON-Lines writer for streaming check results to agents/scripts.
@@ -45,7 +45,7 @@ export interface JsonlFinalRecord {
   totalDurationMs: number;
   totalChecks: number;
   totalIssues: number;
-  verdict: { status: "pass" | "warn" | "fail"; score: number; scoreVersion?: number };
+  verdict: { status: Verdict["status"]; score: number; scoreVersion?: number };
 }
 
 /**

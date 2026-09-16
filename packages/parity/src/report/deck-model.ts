@@ -39,7 +39,7 @@ export interface DeckModule {
   module: string;
   score: number;
   status: string;
-  tone: "good" | "warn" | "bad";
+  tone: DeckTile["tone"];
 }
 
 export interface DeckFinding {
@@ -70,9 +70,12 @@ export interface DeckModel {
 /** How many findings a deck page can hold before it stops being readable. */
 const MAX_FINDINGS = 12;
 
-function toneForStatus(status: string): "good" | "warn" | "bad" {
+function toneForStatus(status: string): DeckTile["tone"] {
   if (status === "pass") return "good";
   if (status === "warn") return "warn";
+  // Not "bad": an inconclusive run found no problems, it just found nothing at all. Colouring it
+  // red in a stakeholder deck asserts a result that was never measured (#350).
+  if (status === "inconclusive") return "neutral";
   return "bad";
 }
 
