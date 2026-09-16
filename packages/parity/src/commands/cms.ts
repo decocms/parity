@@ -100,6 +100,27 @@ function writeBackup(version: CmsVersion): string {
 }
 
 /**
+ * The one empirically-known trigger for the CP's `VALIDATION_ERROR` on a commit: `RichText`
+ * alongside any other section rejects, on its own or with up to five siblings it accepts, and the
+ * error body carries no field name to say so (see #348 — bisected live, root cause still unknown on
+ * the platform side). Not a certain failure, so this warns rather than blocks.
+ */
+function richTextCombinationRisk(usedKeys: string[]): string | null {
+  if (usedKeys.includes("RichText") && usedKeys.length > 1) {
+    return "sections include RichText alongside another section — that combination is known to answer VALIDATION_ERROR on some accounts (see #348). If the commit below fails with an unexplained VALIDATION_ERROR, this is the first thing to bisect.";
+  }
+  return null;
+}
+
+/** `VALIDATION_ERROR` from a commit names no field — point at the one pattern known to cause it. */
+function explainCommitError(err: unknown, usedKeys: string[]): unknown {
+  if (!(err instanceof Error) || !err.message.includes("VALIDATION_ERROR")) return err;
+  const risk = richTextCombinationRisk(usedKeys);
+  if (!risk) return err;
+  return new Error(`${err.message}\n  ${risk}`);
+}
+
+/**
  * The commit author, which the API insists is an email address and rejects anything else for.
  *
  * Getting this wrong costs more than it should: a non-email author answers `400 VALIDATION_ERROR
@@ -393,6 +414,9 @@ export async function cmsPushCommand(
       );
     }
 
+    const richTextRisk = richTextCombinationRisk(used);
+    if (richTextRisk) console.log(`${chalk.yellow("!")} ${richTextRisk}`);
+
     if (!opts.yes) {
       console.log(chalk.yellow("dry run — nothing written. Pass --yes to commit."));
       for (const line of summarizeSections(local.data)) console.log(`  ${line}`);
@@ -420,7 +444,9 @@ export async function cmsPushCommand(
         searchKeywords: local.searchKeywords,
       },
       call
-    );
+    ).catch((err) => {
+      throw explainCommitError(err, used);
+    });
     if (opts.json) {
       console.log(JSON.stringify({ commit, backup }, null, 2));
       return 0;
