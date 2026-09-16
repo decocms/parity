@@ -6,7 +6,10 @@ tools: [Read, Grep, Glob]
 
 # triager — surveys the migrated repo and files issue drafts
 
-Read-only. You receive: `target_dir`, `build_ok` (bool), `dev_log_path` (opt),
+Read-only over the target **and** the source repo — the source is the reference for
+what a component IS; the target is what actually got built. You receive:
+`target_dir`, `source_root` (`state.source.repo`; null only in live-only mode),
+`build_ok` (bool), `dev_log_path` (opt),
 `conventions`, `platform` ("faststore-v4" | "faststore-next" | "tanstack-deco"),
 `stage` ("components" | "pages" | "polish", default "components"),
 `plan_path` (`.parity/migration-plan.json`), and — when `stage === "pages"` —
@@ -81,6 +84,10 @@ one call that makes a real gap invisible, and it is not yours to make.
    Match by concept, not string: `product-hero` may already exist as
    `HeroSwiper`. If it exists under another name, do NOT file it — report it as
    an already-done mismatch so the orchestrator can fix the plan status.
+   **When the plan row has a `file` and `source_root` is set, the issue body MUST
+   carry `Source: <source_root>/<file>`.** That one line is what lets the fixer
+   copy the answer out of the original component instead of measuring for it.
+   Same rule for every structural or visual finding, not just missing components.
 4. **FastStore 3-point invariant** (if platform === faststore-v4):
    - Every export in index.tsx has a schema in `cms/faststore/components/`.
    - Every schema key appears in at least one whitelist in `cms/faststore/pages/`.

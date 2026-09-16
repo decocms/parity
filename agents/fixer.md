@@ -23,7 +23,9 @@ fix's branch so the fixes chain.
    where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
    independent fixes truly independent.
-2. Read the files named in the issue body.
+2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
+   FIRST** — it is the original component, and for anything structural it settles the
+   question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
 4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
@@ -45,6 +47,13 @@ Return JSON: `{"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_nu
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
   loader and variant double-fetch all have a written fix already. Rediscovering it
   from the code costs more than reading it.
+- **Layout and geometry are answered by the source, not by the ruler.** Spacing,
+  grid, breakpoint, font-size, gap, image fit, column distribution: open the source
+  component and copy its class strings. `parity section` measurements VERIFY a fix;
+  they must never be the input you derive it from. Reverse-engineering geometry from
+  pixels while the source file exists is how a fix round produces a number that
+  matches at one viewport and nothing else. No `Source:` line but `state.source.repo`
+  is set? Grep the source repo for the component before reaching for the screenshot.
 - **Verify the symptom, not just the build.** A green build proves you didn't break
   compilation, not that the issue is fixed. Re-render the page or run
   `parity section --selector '[data-section="X"]'` on the affected section before

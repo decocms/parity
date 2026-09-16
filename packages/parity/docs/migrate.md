@@ -187,6 +187,18 @@ the component inventory comes from **code** (exhaustive, exact names) instead of
 DOM heuristics, and the source's **playbook** (framework gotchas) is prepended to
 `MIGRATION_PROMPT.md` ahead of the target playbook.
 
+**`--source` is worth chasing before you settle for a capture.** When the live HTML
+fingerprints as a known frontend (`classifyLiveStack`: `_frsh`/`island-*.js`/
+`/live/invoke` → deco-fresh, `__RUNTIME__` + `render-runtime` → vtex-io, `data-fs-`
+→ faststore) but no `--source` was passed, the run prints a red warning: the code
+exists somewhere, and porting from it gives you the real class strings and
+breakpoints instead of spacing reverse-engineered from computed styles. The warning
+is advisory — the capture still completes — but a live-only plan costs 3-5x the fix
+rounds and converges on "close" rather than correct. The plugin orchestrator turns
+this into a hard gate (`skills/migration-discovery/SKILL.md`, "Source repo discovery
+— a ladder, not a fallback"), where `live-only` is a mode the user opts into
+explicitly rather than a fallthrough.
+
 `migration-plan.json` is the machine contract every orchestration phase reads
 (instead of re-parsing `manifest.json`). It carries the source/target decision,
 the page list, and one row per component reconciling code against the live
