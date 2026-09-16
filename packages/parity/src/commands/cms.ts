@@ -66,6 +66,14 @@ function fail(err: unknown): number {
   return 1;
 }
 
+/** Same backup shape `push` writes before committing — the one thing standing between a mistake and the Admin. */
+function writeBackup(version: CmsVersion): string {
+  const backup = join("parity-output", "cms-backups", `${version.entryId}-${version.baseHash.slice(0, 12)}.json`);
+  mkdirSync(dirname(backup), { recursive: true });
+  writeFileSync(backup, `${JSON.stringify(version, null, 2)}\n`);
+  return backup;
+}
+
 /**
  * The commit author, which the API insists is an email address and rejects anything else for.
  *
@@ -320,13 +328,7 @@ export async function cmsPushCommand(
     const author = resolveAuthor(opts.author);
     if (author instanceof Error) return fail(author);
 
-    const backup = join(
-      "parity-output",
-      "cms-backups",
-      `${local.entryId}-${remote.baseHash.slice(0, 12)}.json`
-    );
-    mkdirSync(dirname(backup), { recursive: true });
-    writeFileSync(backup, `${JSON.stringify(remote, null, 2)}\n`);
+    const backup = writeBackup(remote);
 
     const commit = await commitEntry(
       cfg,
@@ -349,7 +351,11 @@ export async function cmsPushCommand(
       return 0;
     }
     console.log(`${chalk.green("✓")} commit ${commit.id} on ${branch}`);
-    console.log(chalk.dim(`  rollback: parity cms undo --entry ${local.entryId} --branch ${branch}`));
+    console.log(
+      chalk.dim(
+        `  rollback: parity cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
+      )
+    );
     console.log(chalk.dim(`  backup:   ${backup}`));
     return 0;
   } catch (err) {
@@ -357,8 +363,74 @@ export async function cmsPushCommand(
   }
 }
 
+/**
+ * Re-commits a backup file (the shape `push`/`undo` write to `parity-output/cms-backups/`) against
+ * the entry's *current* head. This is the actual non-destructive rollback: unlike `undo`, it only
+ * ever adds a commit, so it works even after the entry has moved on since the backup was taken.
+ */
+export async function cmsRestoreCommand(
+  opts: { file: string; branch?: string; message?: string; author?: string; yes?: boolean; allowMain?: boolean; json?: boolean },
+  call: CmsCaller = callCms
+): Promise<number> {
+  const cfg = config();
+  if (!cfg) return 1;
+  const backup = readPulled(opts.file);
+  if (backup instanceof Error) return fail(backup);
+  const branch = resolveBranch(opts.branch ?? backup.branchId, Boolean(opts.allowMain));
+  if (branch instanceof Error) return fail(branch);
+
+  try {
+    const head = await getLastVersion(
+      cfg,
+      { contentType: backup.contentType, entryId: backup.entryId, branchId: branch },
+      call
+    );
+
+    if (!opts.yes) {
+      console.log(chalk.yellow("dry run — nothing written. Pass --yes to restore."));
+      for (const line of summarizeSections(backup.data)) console.log(`  ${line}`);
+      console.log(chalk.dim(`  branch ${branch} · entry ${backup.entryId} · ${backup.contentType}`));
+      return 0;
+    }
+
+    const author = resolveAuthor(opts.author);
+    if (author instanceof Error) return fail(author);
+
+    const commit = await commitEntry(
+      cfg,
+      {
+        branchId: branch,
+        contentTypeId: backup.contentType,
+        entryId: backup.entryId,
+        entryName: backup.entryName,
+        baseHash: head.baseHash,
+        data: backup.data,
+        message: opts.message ?? `parity cms restore ${opts.file}`,
+        author,
+        identifierKeys: backup.identifierKeys,
+        searchKeywords: backup.searchKeywords,
+      },
+      call
+    );
+    if (opts.json) {
+      console.log(JSON.stringify({ commit }, null, 2));
+      return 0;
+    }
+    console.log(`${chalk.green("✓")} ${backup.entryId} restored from ${opts.file}, commit ${commit.id} on ${branch}`);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Calls the platform's `undo` endpoint, which is a delete when the entry has one version — every
+ * entry `create` makes. Requires `--allow-delete` on top of `--allow-main` on purpose: the wording
+ * elsewhere ("rollback", "revert") promised something reversible, and this isn't it. For an actual
+ * rollback, see `parity cms restore`. A backup is written first regardless, same as `push`.
+ */
 export async function cmsUndoCommand(
-  opts: { entry: string; branch?: string; yes?: boolean; allowMain?: boolean },
+  opts: { entry: string; branch?: string; contentType?: string; yes?: boolean; allowMain?: boolean; allowDelete?: boolean },
   call: CmsCaller = callCms
 ): Promise<number> {
   const cfg = config();
@@ -366,12 +438,30 @@ export async function cmsUndoCommand(
   const branch = resolveBranch(opts.branch, Boolean(opts.allowMain));
   if (branch instanceof Error) return fail(branch);
   if (!opts.yes) {
-    console.log(chalk.yellow(`dry run — would drop ${opts.entry} changes on ${branch}. Pass --yes.`));
+    console.log(
+      chalk.yellow(
+        `dry run — this DELETES ${opts.entry} (every version, this branch and any other) rather than reverting it. Pass --allow-delete --yes to actually run it.`
+      )
+    );
     return 0;
   }
+  if (!opts.allowDelete) {
+    return fail(
+      new Error(
+        "cms undo destroys the entry, it does not revert it — pass --allow-delete to confirm, or use `parity cms restore` for a non-destructive rollback."
+      )
+    );
+  }
   try {
+    const contentType = opts.contentType ?? (await listEntries(cfg, {}, call)).find((e) => e.id === opts.entry)?.contentTypeId;
+    if (contentType) {
+      const current = await getLastVersion(cfg, { contentType, entryId: opts.entry, branchId: branch }, call).catch(
+        () => null
+      );
+      if (current) console.log(chalk.dim(`  backup: ${writeBackup(current)}`));
+    }
     await undoEntry(cfg, { branchId: branch, entryId: opts.entry }, call);
-    console.log(`${chalk.green("✓")} ${opts.entry} reverted on ${branch}`);
+    console.log(`${chalk.green("✓")} ${opts.entry} deleted on ${branch}`);
     return 0;
   } catch (err) {
     return fail(err);

@@ -66,7 +66,8 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `parity cms pull` | One entry to a local JSON file |
 | `parity cms diff` | A pulled file against the branch it came from |
 | `parity cms push` | Commit it back — dry run unless `--yes` |
-| `parity cms undo` | Drop an entry's changes on a branch |
+| `parity cms restore` | Re-commit a backup file against the entry's current head — the real rollback |
+| `parity cms undo` | Delete an entry outright via the platform's `undo` endpoint — **not** a revert |
 
 ### `doctor` — run this first
 
@@ -99,8 +100,10 @@ parity cms diff --file home.json
 #   HeroSwiper (slides=12) → HeroSwiper (slides=13)
 
 parity cms push --file home.json            # dry run
-parity cms push --file home.json --yes      # commits
-parity cms undo --entry 50434e7b-… --branch 4e3779e5-… --yes   # if it went wrong
+parity cms push --file home.json --yes      # commits, prints a restore hint and a backup path
+
+# if it went wrong:
+parity cms restore --file parity-output/cms-backups/50434e7b-…-<hash>.json --branch 4e3779e5-… --yes
 ```
 
 The pulled file carries `entryId`, `contentType`, `branchId` and `baseHash`, so `push` and `diff`
@@ -116,7 +119,19 @@ that has to remember `--dry-run` eventually will not.
 3. **Branch names are refused.** Only ids address a branch — see below.
 4. **Stale `baseHash` refused.** Pull again rather than clobber someone's edit.
 5. **Unpublished sections refused**, with the `doctor` message.
-6. **The remote is backed up** to `parity-output/cms-backups/<entryId>-<hash>.json` before writing.
+6. **The remote is backed up** to `parity-output/cms-backups/<entryId>-<hash>.json` before writing —
+   `push` before committing, `undo` before deleting.
+
+## Rollback: `restore`, not `undo`
+
+`parity cms undo` calls the platform's own `undo` endpoint, and on an entry with a single version —
+every entry `create` makes — dropping "the changes" and destroying the entry are the same operation.
+It requires `--allow-delete` on top of `--allow-main` for exactly that reason, and it is a delete,
+not a revert: expect it to remove the entry from `parity cms ls` entirely.
+
+The actual rollback is `parity cms restore --file <backup>`, which re-commits a backup written by
+`push` or `undo` against the entry's **current** head — a normal, additive commit, so it works even
+if the entry moved on since the backup was taken.
 
 ## Three things that cost real time to find out
 
