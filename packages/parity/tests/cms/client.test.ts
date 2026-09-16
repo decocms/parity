@@ -6,6 +6,7 @@ import {
   cmsConfigFromEnv,
   commitEntry,
   getLastVersion,
+  getSchemaMeta,
   undoEntry,
 } from "../../src/cms/client.ts";
 
@@ -95,6 +96,15 @@ describe("undoEntry", () => {
       method: "DELETE",
       path: "api/content-platform/manage/acme/store1/branches/b1/entries/e1/undo",
     });
+  });
+});
+
+describe("getSchemaMeta", () => {
+  it("le a raiz do registry, sem /content-types — e onde o $id mora", async () => {
+    const { calls, call } = recorder({ $id: "acme.store1@1.7.0" });
+    const meta = await getSchemaMeta(cfg, call);
+    expect(calls[0]?.path).toBe("api/content-platform/schemas/acme.store1");
+    expect(meta.$id).toBe("acme.store1@1.7.0");
   });
 });
 
