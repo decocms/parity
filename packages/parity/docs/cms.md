@@ -212,11 +212,30 @@ to a positional array before committing — `cms/authoring.ts`'s `toDataPlaneSha
 exception is `globalSections`, which already stores collections as `{$fnType, values}` and the data
 plane converts that itself; it is excluded by content type in `commands/cms.ts`.
 
-There is no verification yet that a commit actually rendered — that would mean reading the entry
-back from the data plane (`/data/...`) after committing, and that route has never been called from
-this codebase, so its exact response shape is unconfirmed. Until it's added, the honest way to check
-a push worked is a browser, scrolled to the section (FastStore mounts sections lazily on scroll, so
-`curl` never shows them either).
+**`push` now verifies its own work.** After a successful commit to `main`, it reads the entry back
+from the delivery plane — the one the storefront actually renders from — and fails if the content
+did not land:
+
+```
+✗ /cuida came back from the data plane with sections as object, not an array — the storefront will
+  render it as zero sections (#349)
+  The commit succeeded — this content is live and renders as nothing. Restore with:
+  parity cms restore --file parity-output/cms-backups/… --branch main --allow-main --yes
+```
+
+The route is `GET https://{account}.vtexcommercestable.com.br/api/content-platform/data/{account}/{store}/{contentType}/entries/slug/{slug}`
+— a third host, unauthenticated (it serves the public storefront), confirmed from `@vtex/client-cp`'s
+own `constants.js` and by a live request.
+
+Three cases are reported as **not verified** rather than failed, because a check that could not run
+must not masquerade as a verdict: a branch other than `main` (the data plane only serves published
+content, so the entry is *supposed* to be absent), an entry with no slug to resolve by (`create`
+makes those deliberately), and a failed request.
+
+Note that neither `curl` on the page nor `/api/preview` substitutes for this: FastStore mounts
+sections lazily on scroll, so the HTML looks empty either way, and `previewEntryById` reads the
+**control plane**, which always returns the `{values}` shape — it shows `sections: []` even when the
+published page is fine.
 
 ## Driving it from a migration
 
