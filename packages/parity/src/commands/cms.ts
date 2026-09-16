@@ -29,11 +29,29 @@ import {
   renameEntry,
   undoEntry,
 } from "../cms/client.ts";
-import { localeSwitch, sectionsOf, summarizeSections, unwrapValue } from "../cms/authoring.ts";
+import {
+  localeSwitch,
+  sectionsOf,
+  summarizeSections,
+  toDataPlaneShape,
+  unwrapValue,
+} from "../cms/authoring.ts";
 import { describeSession, readVtexSession, sessionAdvice, sessionState } from "../cms/session.ts";
 import { schemaDrift, unrenderableSections } from "../cms/schema.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Content types whose collections must stay in the authoring `{values}` dict shape when committed
+ * — the one confirmed exception to `toDataPlaneShape` (see its docstring). Extend if another shows
+ * up; do not remove `globalSections` without re-verifying it against a live account.
+ */
+const DICT_SHAPE_CONTENT_TYPES = new Set(["globalSections"]);
+
+function withDataPlaneShape(contentType: string, data: Record<string, unknown>): Record<string, unknown> {
+  if (DICT_SHAPE_CONTENT_TYPES.has(contentType)) return data;
+  return toDataPlaneShape(data) as Record<string, unknown>;
+}
 
 /**
  * Name the reason precisely instead of letting a 401 surface. Being logged out, holding a token
@@ -336,7 +354,7 @@ export async function cmsPushCommand(
         entryId: local.entryId,
         entryName: local.entryName,
         baseHash: local.baseHash,
-        data: local.data,
+        data: withDataPlaneShape(local.contentType, local.data),
         message: opts.message ?? "parity cms push",
         author,
         identifierKeys: local.identifierKeys,
@@ -515,11 +533,11 @@ export async function cmsCreateCommand(
           entryId,
           entryName: name,
           baseHash: head,
-          data: {
+          data: withDataPlaneShape(opts.contentType, {
             slug: localeSwitch(opts.slug),
             seo: { slug: localeSwitch(opts.slug), title: localeSwitch(name), description: localeSwitch("") },
             sections: { $fnType: "array", values: {} },
-          },
+          }),
           message: opts.message ?? `parity cms create ${opts.slug}`,
           author,
           identifierKeys: null,

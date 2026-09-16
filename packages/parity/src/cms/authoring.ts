@@ -72,6 +72,38 @@ export function summarizeSections(data: Record<string, unknown> | undefined): st
 }
 
 /**
+ * Convert authoring's `{values: {"<id>": item}}` collections into plain positional arrays, ordered
+ * by `$position` with `id`/`$position` stripped, recursively — for `sections` and any collection
+ * nested inside a section (`items`, `ctas`, `features`, `channels`, ...).
+ *
+ * Why this exists: the data-plane parser that the storefront reads does
+ * `Array.isArray(rawSections) ? … : []` — a dict survives the authoring round-trip but is silently
+ * discarded there. Entries that pre-date `parity cms create` happen to already be "list" shape on
+ * the data plane and keep working either way; entries `create` makes are not, and commit fine while
+ * rendering nothing. Writing the positional-array shape is what fixes that (see #349).
+ *
+ * `globalSections` is the one confirmed exception: it already stores collections as
+ * `{$fnType, values}` and the data plane converts that shape itself. Callers must skip this
+ * transform for that content type — extend the exclusion if another one turns up.
+ */
+export function toDataPlaneShape(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(toDataPlaneShape);
+  if (node && typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    // Same detection `collectionToArray` uses — a `values` object, whatever else sits alongside it
+    // ($fnType is always there in practice). A locale-switch leaf has `defaultCase`, not `values`,
+    // so it falls through to the generic branch below untouched.
+    if (obj.values && typeof obj.values === "object") {
+      return collectionToArray(obj)
+        .sort((a, b) => ((a.$position as number) ?? 0) - ((b.$position as number) ?? 0))
+        .map(({ id, $position, ...rest }) => toDataPlaneShape(rest));
+    }
+    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, toDataPlaneShape(v)]));
+  }
+  return node;
+}
+
+/**
  * Wrap a plain value as the locale switch every authoring leaf has to be. `defaultCase` is the
  * value every locale falls back to, which is what a page with no per-locale overrides wants.
  */
