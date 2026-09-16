@@ -77,6 +77,14 @@ The field is absent when a run has none. Findings whose validity depends on one 
 marked `inconclusive`, which already keeps them out of the score (`engine/verdict.ts`) and off the
 blocking path — see the SSR / no-JS row in `docs/checks.md`.
 
+| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`skipped` in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
+| `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
+| `parity prompt` | Export issues as a Markdown prompt for any LLM |
+| `parity explain` | LLM deep-dive on a specific issue (needs API key) |
+| `parity learned` | Inspect the learned-selectors library |
+
+Run any command with `--help` for the full flag list.
+
 ### `verdict.status: "inconclusive"` — a run that measured nothing (#350)
 
 `status` is `pass`, `warn`, `fail`, or **`inconclusive`**. The fourth value means **zero checks
@@ -84,8 +92,8 @@ executed**, which is what a run that collapsed in the launch phase produces.
 
 It exists because the score formula reads issues, not checks: no issues meant no penalty, so an
 empty run computed `100`, and with nothing failed the status came out `pass`. A run that measured
-nothing reported a perfect, passing result — while the `partial-run` caveat right beside it said
-"what did not run did not pass". The caveat was right and the headline contradicted it.
+nothing reported a perfect, passing result — while the `partial-run` caveat above it said "what did
+not run did not pass". The caveat was right and the headline contradicted it.
 
 For an inconclusive run:
 
@@ -97,14 +105,7 @@ For an inconclusive run:
   indistinguishable from "evidence, all good".
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
-`partial-run` caveat above is for. `inconclusive` is strictly the nothing-at-all case.
-| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`skipped` in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
-| `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
-| `parity prompt` | Export issues as a Markdown prompt for any LLM |
-| `parity explain` | LLM deep-dive on a specific issue (needs API key) |
-| `parity learned` | Inspect the learned-selectors library |
-
-Run any command with `--help` for the full flag list.
+`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
 
 ## Default behavior on `parity run` (no preset)
 
