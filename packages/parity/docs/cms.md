@@ -279,6 +279,22 @@ The commit endpoint rejects any author that is not an email address, and it does
 payload and sends you auditing the content, which is why `push` and `create` default the author to
 the logged-in VTEX user and refuse a non-email `--author` before going near the network.
 
+## `RichText` next to another section can answer `VALIDATION_ERROR`
+
+On at least one account, a commit whose sections are `RichText` plus anything else — one sibling or
+five — rejects with `400 VALIDATION_ERROR "Data is not valid, please check your input."`, naming no
+field. `RichText` alone commits fine; the same siblings without `RichText` commit fine. The published
+schema shows no constraint that would explain it, and the root cause is still unknown on the platform
+side — see #348 for the bisect.
+
+`push` cannot fix the platform's validator, but it does two things instead of leaving the error
+opaque:
+
+- Prints a preflight warning when `sections` mixes `RichText` with another component, before
+  committing — a known risk, not a certain failure, so it does not block the push.
+- If the commit does answer `VALIDATION_ERROR`, appends a note pointing at this exact pattern as the
+  one cause on record, since the API's own error body gives nothing to go on.
+
 ## Not here on purpose
 
 **Merging to `main`.** The API supports it; this CLI does not expose it. Promoting content to the

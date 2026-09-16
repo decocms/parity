@@ -184,6 +184,54 @@ function undoServer() {
   return { calls, call };
 }
 
+const richTextPlusOther = {
+  sections: {
+    values: {
+      "1": { id: 1, $position: 0, $componentKey: "RichText" },
+      "2": { id: 2, $position: 1, $componentKey: "ElectroluxServices" },
+    },
+  },
+};
+
+describe("cms push — RichText VALIDATION_ERROR (#348)", () => {
+  it("avisa no dry run quando RichText esta ao lado de outra section", async () => {
+    const { call } = server({ published: ["RichText", "ElectroluxServices"] });
+    const logSpy = vi.spyOn(console, "log");
+    await cmsPushCommand({ file: fixture({ data: richTextPlusOther }) }, call);
+    expect(logSpy.mock.calls.flat().join("\n")).toContain("RichText alongside another section");
+  });
+
+  it("nao avisa quando RichText esta sozinho", async () => {
+    const { call } = server({ published: ["RichText"] });
+    const logSpy = vi.spyOn(console, "log");
+    await cmsPushCommand({ file: fixture({ data: { sections: { values: { "1": { id: 1, $componentKey: "RichText" } } } } }) }, call);
+    expect(logSpy.mock.calls.flat().join("\n")).not.toContain("alongside another section");
+  });
+
+  it("enriquece um VALIDATION_ERROR do commit com a pista do RichText, sem inventar uma causa certa", async () => {
+    const { call } = server({ published: ["RichText", "ElectroluxServices"] });
+    const failing: CmsCaller = async (cfg, req) => {
+      if (req.method === "POST") throw new Error('HTTP 400 {"error":{"code":"VALIDATION_ERROR"}}');
+      return call(cfg, req);
+    };
+    const code = await cmsPushCommand({ file: fixture({ data: richTextPlusOther }), yes: true, author: "a@b.com" }, failing);
+    expect(code).toBe(1);
+    const errSpy = vi.mocked(console.error);
+    expect(errSpy.mock.calls.flat().join("\n")).toContain("known to answer VALIDATION_ERROR");
+  });
+
+  it("nao mexe num VALIDATION_ERROR sem RichText no meio", async () => {
+    const { call } = server();
+    const failing: CmsCaller = async (cfg, req) => {
+      if (req.method === "POST") throw new Error('HTTP 400 {"error":{"code":"VALIDATION_ERROR"}}');
+      return call(cfg, req);
+    };
+    await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, failing);
+    const errSpy = vi.mocked(console.error);
+    expect(errSpy.mock.calls.flat().join("\n")).not.toContain("RichText");
+  });
+});
+
 describe("cms undo — guardrails", () => {
   it("e dry run por padrao", async () => {
     const { calls, call } = server();
