@@ -818,13 +818,18 @@ export const ExpectedDivergence = z.object({
 });
 export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
+/**
+ * Every key here must be READ by something. `ignoreSelectorsVisual` and `toleratedDomDrift` were
+ * declared (and one of them documented) while nothing consumed them, so setting either bought
+ * silence instead of suppression — worse than not offering the option, because it costs a debugging
+ * session to discover the feature does not exist (#306). Both were removed;
+ * `tests/ignore/config-keys.test.ts` now fails if a key is added back without a consumer.
+ */
 export const ParityIgnore = z.object({
-  ignoreSelectorsVisual: z.array(z.string()).default([]),
   /** See {@link ExpectedDivergence}. Reclassifies, never silences. Absent = none. */
   expectedDivergences: z.array(ExpectedDivergence).optional(),
   ignoreRequestPatterns: z.array(z.string()).default([]),
   ignoreConsolePatterns: z.array(z.string()).default([]),
   ignoreMetaKeys: z.array(z.string()).default([]),
-  toleratedDomDrift: z.record(z.string(), z.number()).default({}),
 });
 export type ParityIgnore = z.infer<typeof ParityIgnore>;

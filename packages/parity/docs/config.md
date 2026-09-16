@@ -131,14 +131,23 @@ Noise suppression for visual diff, network filters, and console messages.
 
 ```json
 {
-  "ignoreSelectorsVisual": [".banner-rotativo", "#trustvox-trustbar"],
   "ignoreRequestPatterns": ["*.gif?t=*", "**/pixel*"],
   "ignoreConsolePatterns": ["ERR_BLOCKED_BY_CLIENT"],
+  "ignoreMetaKeys": ["og:image"],
   "expectedDivergences": [
     { "match": "ProductShelf", "note": "better shelf, brought over from the other storefront" }
   ]
 }
 ```
+
+Every key above is read by something — `ignoreRequestPatterns` by `diff/network.ts`,
+`ignoreConsolePatterns` by `checks/console-errors.ts`, `ignoreMetaKeys` by `checks/meta-seo.ts`,
+`expectedDivergences` by `checks/visual-regression.ts`. That is enforced by
+`tests/ignore/config-keys.test.ts`, after `ignoreSelectorsVisual` and `toleratedDomDrift` spent
+several releases declared-and-documented while nothing consumed them (#306): setting one bought
+silence, not suppression. For keeping a rotating banner or a third-party widget out of the way, use
+`expectedDivergences` below — it reclassifies the finding with your reason attached instead of
+blinding the check.
 
 ### `expectedDivergences` — decided, not suppressed (#296)
 

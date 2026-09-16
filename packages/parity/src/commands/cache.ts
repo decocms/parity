@@ -133,11 +133,9 @@ export async function cacheCommand(opts: CacheOptions): Promise<number> {
     // Run only the cache-coverage check
     const rc: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
     const ignore: ParityIgnore = {
-      ignoreSelectorsVisual: [],
       ignoreRequestPatterns: [],
       ignoreConsolePatterns: [],
       ignoreMetaKeys: [],
-      toleratedDomDrift: {},
     };
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),

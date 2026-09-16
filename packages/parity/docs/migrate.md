@@ -248,9 +248,12 @@ from a forgotten gap six months later.
 
 This works because `parity section --prod <url>` takes any URL — nothing forces
 it to be the production site — so the component gets compared against where it
-actually came from. Do **not** reach for `.parityignore`'s
-`ignoreSelectorsVisual` for this: that blinds the diff to the selector, so a real
-regression in the improved component also stops being seen.
+actually came from. The point is to keep *seeing* the component: suppressing it
+from the diff would also stop a real regression in the improved component from
+being reported. (`.parityignore` used to declare an `ignoreSelectorsVisual` key
+that would have done exactly that blinding — it was removed in #306, since
+nothing ever read it. `expectedDivergences` is the supported way to mark a
+difference as intended, and it reclassifies rather than silences.)
 
 Record the outcome of a comparison with:
 
