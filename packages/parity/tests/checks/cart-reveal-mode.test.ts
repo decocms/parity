@@ -45,11 +45,9 @@ function flowWithStep7(
 
 const RC: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
 const IGNORE: ParityIgnore = {
-  ignoreSelectorsVisual: [],
   ignoreRequestPatterns: [],
   ignoreConsolePatterns: [],
   ignoreMetaKeys: [],
-  toleratedDomDrift: {},
 };
 
 function ctx(
