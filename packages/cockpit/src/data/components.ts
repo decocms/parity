@@ -99,7 +99,7 @@ export const PAGES: PageData[] = [
     ],
   },
   {
-    path: "/new-in-roseira-jacquard",
+    path: "/colecao/feminino",
     kind: "plp",
     components: [
       HEADER,
@@ -125,7 +125,7 @@ export const PAGES: PageData[] = [
     ],
   },
   {
-    path: "/product/nomade-jacket",
+    path: "/tenis-arpoador-soft-branco-33238-04/p",
     kind: "pdp",
     components: [
       HEADER,

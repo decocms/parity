@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Columns03,
@@ -114,6 +114,7 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
 function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
+  const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
   const [mode, setMode] = useState<FrameMode>("embed");
   const { w, h, label } = DEVICES[device];
 
@@ -132,15 +133,18 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
     };
   }, [url]);
 
-  // Fit the whole logical viewport into the pane (width AND height), so one
-  // device screen shows cleanly instead of a width-fit box cropped at the fold.
+  // Scale to fit the device WIDTH, then stretch the logical height so the frame
+  // fills the pane vertically (shows more of the page) instead of a short box
+  // centered in empty space.
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
     const ro = new ResizeObserver(() => {
       const availW = wrap.clientWidth - 32;
-      const availH = wrap.clientHeight - 32 - 28; // padding + chrome bar
-      setScale(Math.max(0.1, Math.min(availW / w, availH / h, 1)));
+      const availH = wrap.clientHeight - 32 - 30; // padding + chrome bar
+      const s = Math.max(0.1, Math.min(availW / w, 1));
+      setScale(s);
+      setFrameH(Math.max(h, availH / s)); // never shorter than the device height
     });
     ro.observe(wrap);
     return () => ro.disconnect();
@@ -214,7 +218,7 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
     <div
       ref={wrapRef}
       onPointerEnter={() => onEnter(side)}
-      className="relative flex min-w-0 flex-1 items-center justify-center overflow-auto p-4"
+      className="relative flex min-w-0 flex-1 items-start justify-center overflow-auto p-4"
     >
       {
         // A browser-window frame around the native embed of the real site.
@@ -237,7 +241,7 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
             )}
             <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/70">{side}</span>
           </div>
-          <div style={{ width: w * scale, height: h * scale }} className="overflow-hidden">
+          <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
             <iframe
               ref={frameRef}
               src={frameSrc(url, mode)}
@@ -247,7 +251,7 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
               sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
               style={{
                 width: w,
-                height: h,
+                height: frameH || h,
                 transform: `scale(${scale})`,
                 transformOrigin: "top left",
                 border: "0",
@@ -331,7 +335,7 @@ function NoteCard({
   );
 }
 
-export function ComparePanes({
+function ComparePanesImpl({
   prodUrl,
   candUrl,
   candLabel,
@@ -495,3 +499,8 @@ export function ComparePanes({
     </div>
   );
 }
+
+// Memoized so live status updates in the component list (which re-render the
+// parent PageView on every event) don't re-render the panes — and reload the
+// embedded site — when none of the compare props actually changed.
+export const ComparePanes = memo(ComparePanesImpl);

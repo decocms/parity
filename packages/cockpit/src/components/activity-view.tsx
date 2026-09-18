@@ -1,14 +1,30 @@
-import { useEffect, useState } from "react";
-import { Activity, MessageChatCircle, Zap } from "@untitledui/icons";
+import { useEffect, useMemo, useState } from "react";
+import { Activity, CheckCircle, MessageChatCircle, Zap } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { type CockpitEvent, loadEvents, subscribeEvents } from "../lib/api.ts";
+import { type CompStatus, deriveComponents } from "../lib/progress.ts";
 import { Panel } from "./panel.tsx";
+
+function CompStatusIcon({ status }: { status: CompStatus }) {
+  if (status === "built") return <CheckCircle className="size-4 text-success" />;
+  if (status === "needs-work") return <span className="size-2 rounded-full bg-warning" />;
+  return <span className="size-2 animate-pulse-brightness rounded-full bg-special" />;
+}
 
 const META: Record<string, { Icon: typeof Activity; cls: string; label: string }> = {
   note: { Icon: MessageChatCircle, cls: "text-special", label: "note" },
   dispatch: { Icon: Activity, cls: "text-primary", label: "dispatch" },
+  work: { Icon: Activity, cls: "text-primary", label: "work" },
+  build: { Icon: Zap, cls: "text-primary", label: "build" },
+  check: { Icon: Zap, cls: "text-muted-foreground", label: "check" },
+  test: { Icon: Zap, cls: "text-warning", label: "test" },
+  setup: { Icon: Activity, cls: "text-muted-foreground", label: "setup" },
   bench: { Icon: Zap, cls: "text-warning", label: "bench" },
+  run: { Icon: Zap, cls: "text-warning", label: "run" },
+  section: { Icon: CheckCircle, cls: "text-success", label: "section" },
+  commit: { Icon: CheckCircle, cls: "text-success", label: "commit" },
   score: { Icon: Zap, cls: "text-success", label: "score" },
+  "plan-mutation": { Icon: Activity, cls: "text-special", label: "plan" },
   "phase-change": { Icon: Activity, cls: "text-primary", label: "phase" },
 };
 
@@ -31,7 +47,6 @@ const time = (ts: string) => {
 
 export function ActivityView() {
   const [events, setEvents] = useState<CockpitEvent[]>([]);
-  const [live, setLive] = useState(false);
 
   useEffect(() => {
     let ok = true;
@@ -39,30 +54,66 @@ export function ActivityView() {
       if (ok) setEvents([...e].reverse()); // newest first
     });
     const unsub = subscribeEvents((e) => {
-      setLive(true);
       setEvents((prev) => [e, ...prev]);
     });
-    // If SSE is available we consider the feed live once mounted.
-    if (typeof EventSource !== "undefined") setLive(true);
     return () => {
       ok = false;
       unsub();
     };
   }, []);
 
+  const components = useMemo(() => deriveComponents(events), [events]);
+  const built = components.filter((c) => c.status === "built").length;
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-4">
-      <div className="mb-3 flex items-center gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
+      <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">Activity</h2>
-        <Badge
-          variant="outline"
-          className={`gap-1.5 text-[10px] ${live ? "border-success/40 text-success" : "text-muted-foreground"}`}
-        >
-          <span className={`size-1.5 rounded-full ${live ? "animate-pulse-brightness bg-success" : "bg-muted-foreground"}`} />
-          {live ? "live" : "offline"}
-        </Badge>
-        <Badge variant="secondary">{events.length}</Badge>
+        <Badge variant="secondary">{events.length} events</Badge>
       </div>
+
+      {/* Live component progress — folds the event stream into current status per
+          component, so migration work is visible as it lands (not page-scoped). */}
+      {components.length > 0 && (
+        <Panel
+          title={`Components in progress — ${built}/${components.length} built`}
+          className="flex max-h-[38%] shrink-0 flex-col"
+        >
+          <ul className="min-h-0 flex-1 overflow-auto">
+            {components.map((c) => (
+              <li
+                key={c.name}
+                className="relative flex items-center gap-2.5 border-b border-border/50 px-3 py-2.5 last:border-0"
+              >
+                <span className="grid size-5 shrink-0 place-items-center">
+                  <CompStatusIcon status={c.status} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium">{c.name}</span>
+                    {c.page && <code className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.page}</code>}
+                  </div>
+                  {c.detail && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{c.detail}</p>}
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                  {c.status === "built" ? (
+                    <span className="text-success">built</span>
+                  ) : c.status === "porting" ? (
+                    <span className="text-special">porting</span>
+                  ) : (
+                    <span className="text-warning">needs-work</span>
+                  )}
+                </span>
+                {c.status === "porting" && (
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-muted">
+                    <span className="block h-full animate-preview-ramp bg-brand" />
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       <Panel title="Event stream" className="flex min-h-0 flex-1 flex-col">
         {events.length === 0 ? (
