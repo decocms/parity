@@ -9,8 +9,12 @@ o arquivo passaria de 1 GB e o browser nao abre.
 import base64, html, os, re, subprocess, sys, tempfile
 
 TOUR = os.path.dirname(os.path.abspath(__file__))
-OUT  = os.path.join(TOUR, "parity-cli-tour.html")
-MAXW, QUALITY, KEEP_UNDER = 720, 60, 80_000
+OUT  = os.environ.get("TOUR_OUT") or os.path.join(TOUR, "parity-cli-tour.html")
+# Dois perfis: o commitado no repo precisa caber no git (~48 MB); o local pode
+# ser mais nitido. TOUR_MAXW=720 TOUR_QUALITY=60 reproduz a versao de alta.
+MAXW       = int(os.environ.get("TOUR_MAXW", 480))
+QUALITY    = int(os.environ.get("TOUR_QUALITY", 40))
+KEEP_UNDER = 80_000
 
 _cache: dict[str, str] = {}
 

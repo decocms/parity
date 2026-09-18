@@ -6,27 +6,41 @@ gaps encontrados ao rodar o conjunto inteiro contra um site real.
 Par usado: **`www.farmrio.com.br`** (Fresh, produção) × **`farmrio-tanstack.deco.site`**
 (TanStack, ainda não no ar). parity v0.33.0, 16/09/2026.
 
+## Comece por aqui
+
+```bash
+open docs/cli-tour/parity-cli-tour.html
+```
+
+**Um arquivo, ~48 MB, sem dependência nenhuma.** Abre offline com duplo clique e
+já traz tudo embutido: o tour, os 11 reports que o CLI gerou, as 12 saídas de
+terminal e as 2 galerias de `section`/`fix`. 25 documentos, 584 imagens.
+
 ## O que está versionado
 
 | arquivo | o que é |
 |---|---|
-| `index.html` | O tour. Escrito à mão, PT/EN, 7 seções. É a fonte. |
-| `build-single.py` | Empacota o tour + todos os reports num HTML único auto-contido. |
+| `parity-cli-tour.html` | O entregável. Auto-contido, é o que você abre. |
+| `index.html` | A fonte do tour (PT/EN, 7 seções). Sozinho tem os botões inertes — precisa do `runs/`. |
+| `build-single.py` | Empacota `index.html` + os artefatos no HTML único. |
 
 ## O que **não** está versionado
 
-`runs/`, `logs/` e `parity-cli-tour.html` são saída gerada — 1,7 GB, com três
-arquivos acima do limite de 100 MB por arquivo do GitHub. Estão no `.gitignore`.
+`runs/` e `logs/` são os artefatos brutos das execuções — 1,7 GB, com dois
+traces do Playwright acima do limite de 100 MB por arquivo do GitHub. Ficam no
+`.gitignore`; o que importa deles já está dentro do HTML único.
 
-Consequência prática: **abrir o `index.html` recém-clonado mostra o documento com
-os 25 botões inertes.** O texto, as tabelas e os achados estão todos lá; o que
-falta são os reports que eles abrem.
+## Dois perfis de imagem
 
-## Ver a versão completa
+O `build-single.py` recomprime cada screenshot e deduplica os blobs (a mesma
+imagem aparece em várias abas do report: 438 ocorrências para 118 imagens reais).
+Sem isso o arquivo passa de 1 GB e o browser não abre.
 
-O HTML único (116 MB, tudo embutido, abre offline com duplo clique) está em:
-
-> **TODO: link da plataforma** — substituir quando publicado.
+```bash
+python3 build-single.py                              # ~48 MB, o que vai no repo
+TOUR_MAXW=720 TOUR_QUALITY=60 \
+TOUR_OUT=/tmp/tour-hq.html python3 build-single.py   # ~116 MB, mais nítido
+```
 
 ## Regenerar do zero
 
