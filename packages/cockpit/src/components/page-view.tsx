@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle, ChevronDown } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
-import { postNote, subscribeEvents } from "../lib/api.ts";
+import { type CockpitEvent, loadEvents, postNote, subscribeEvents } from "../lib/api.ts";
+import { deriveComponents } from "../lib/progress.ts";
 import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
 /** Component state.
@@ -135,7 +136,8 @@ export function PageView({
 
   useEffect(() => {
     setLive({}); // reset when the page changes
-    const unsub = subscribeEvents((e) => {
+    // Apply one event to this page's component statuses (backfill + live use it).
+    const apply = (e: CockpitEvent) => {
       const comp = typeof e.component === "string" ? e.component : null;
       if (!comp) return;
       if (e.page && e.page !== page.path) return; // only this page's components
@@ -148,22 +150,54 @@ export function PageView({
         }
         return prev;
       });
-    });
-    return unsub;
+    };
+    let ok = true;
+    loadEvents().then((evs) => ok && evs.forEach(apply)); // backfill so it survives a reopen
+    const unsub = subscribeEvents(apply);
+    return () => {
+      ok = false;
+      unsub();
+    };
   }, [page.path]);
 
   const statusOf = (c: ComponentBench): Status => live[c.name]?.status ?? baseStatus(c);
   const deltasOf = (c: ComponentBench): number => live[c.name]?.deltas ?? c.deltas.length;
 
-  function addNote(n: AnchoredNote) {
-    setNotes((prev) => [n, ...prev]);
-    setTab("notes"); // jump to Notes so the captured note is visible
-    // Persist to .parity/notes.jsonl (+ emit a live event) via the daemon.
-    postNote({ page: page.path, side: n.side, selector: n.selector, text: n.text }).then((saved) => {
-      setToast(saved ? "Note saved to .parity/notes.jsonl → Activity" : "Note captured (no daemon running)");
-      window.setTimeout(() => setToast(null), 3200);
-    });
-  }
+  // All migration events (backfill + live), for the "also in progress" section —
+  // globals and off-page components being worked on right now. Not page-scoped:
+  // in this deco-fresh plan most real work lives outside any sampled page.
+  const [events, setEvents] = useState<CockpitEvent[]>([]);
+  useEffect(() => {
+    let ok = true;
+    loadEvents().then((e) => ok && setEvents(e));
+    const unsub = subscribeEvents((e) => setEvents((prev) => [...prev, e]));
+    return () => {
+      ok = false;
+      unsub();
+    };
+  }, []);
+  const ownNames = new Set(rows.map((r) => r.name));
+  const alsoInProgress = deriveComponents(events).filter((c) => !ownNames.has(c.name));
+
+  // Stable across renders so the memoized ComparePanes (the iframe) doesn't
+  // re-render — and reload the site — every time a live event updates the list.
+  const addNote = useCallback(
+    (n: AnchoredNote) => {
+      setNotes((prev) => [n, ...prev]);
+      setTab("notes"); // jump to Notes so the captured note is visible
+      // Persist to .parity/notes.jsonl (+ emit a live event) via the daemon.
+      postNote({ page: page.path, side: n.side, selector: n.selector, text: n.text }).then((saved) => {
+        setToast(saved ? "Note saved to .parity/notes.jsonl → Activity" : "Note captured (no daemon running)");
+        window.setTimeout(() => setToast(null), 3200);
+      });
+    },
+    [page.path],
+  );
+
+  // Stable iframe URLs — recomputed only when the site or page actually changes,
+  // not on every live event, so the panes don't reload mid-animation.
+  const prodSrc = useMemo(() => withPath(prodUrl, page.path), [prodUrl, page.path]);
+  const candSrc = useMemo(() => withPath(candUrl, page.path), [candUrl, page.path]);
 
   const settled = rows.filter((r) => statusOf(r) === "settled").length;
   const pending = rows.filter((r) => statusOf(r) === "pending").length;
@@ -202,7 +236,7 @@ export function PageView({
                     type="button"
                     onClick={() => setSelected(r.name)}
                     data-active={selected === r.name}
-                    className="flex w-full items-center gap-2.5 border-b border-border/50 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/60 data-[active=true]:bg-accent data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
+                    className="relative flex w-full items-center gap-2.5 border-b border-border/50 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/60 data-[active=true]:bg-accent data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
                   >
                     <span className="grid size-5 shrink-0 place-items-center">
                       <StatusIcon status={status} />
@@ -216,12 +250,15 @@ export function PageView({
                           </Badge>
                         )}
                       </div>
-                      {status === "porting" && (
-                        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
-                          <div className="h-full animate-preview-ramp rounded-full bg-brand" />
-                        </div>
-                      )}
                     </div>
+                    {/* Loading bar as a bottom-edge overlay — absolute so mounting
+                        it when porting starts (and unmounting on settle) never
+                        changes the row height, i.e. no list reflow / jump. */}
+                    {status === "porting" && (
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-muted">
+                        <span className="block h-full animate-preview-ramp bg-brand" />
+                      </span>
+                    )}
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                       {status === "settled" ? (
                         <span className="text-success">0 Δ</span>
@@ -238,14 +275,60 @@ export function PageView({
               );
             })}
           </ul>
+
+          {/* Globals + off-page components being worked on live (from events).
+              In this deco-fresh plan most real work sits outside any sampled
+              page, so it wouldn't show above — this surfaces it as it happens. */}
+          {alsoInProgress.length > 0 && (
+            <div className="shrink-0 border-t border-border">
+              <div className="px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/60">
+                Also in progress
+              </div>
+              <ul className="max-h-56 overflow-auto">
+                {alsoInProgress.map((c) => {
+                  const st = c.status === "built" ? "settled" : c.status;
+                  return (
+                    <li
+                      key={c.name}
+                      className="relative flex items-center gap-2.5 border-b border-border/50 px-3 py-2.5 last:border-0"
+                    >
+                      <span className="grid size-5 shrink-0 place-items-center">
+                        <StatusIcon status={st} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <span className="truncate text-sm font-medium">{c.name}</span>
+                        {c.detail && (
+                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{c.detail}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                        {c.status === "built" ? (
+                          <span className="text-success">built</span>
+                        ) : c.status === "porting" ? (
+                          <span className="text-special">porting</span>
+                        ) : (
+                          <span className="text-warning">needs-work</span>
+                        )}
+                      </span>
+                      {c.status === "porting" && (
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-muted">
+                          <span className="block h-full animate-preview-ramp bg-brand" />
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
         </Panel>
 
         {/* Detail: the visual on top, the numbers right under it */}
         <div className="flex min-h-0 flex-col gap-4">
           <div className="min-h-0 flex-1">
             <ComparePanes
-              prodUrl={withPath(prodUrl, page.path)}
-              candUrl={withPath(candUrl, page.path)}
+              prodUrl={prodSrc}
+              candUrl={candSrc}
               candLabel={targetName}
               focusSelector={sel.selector ?? null}
               onNote={addNote}

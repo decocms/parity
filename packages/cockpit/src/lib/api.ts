@@ -116,6 +116,21 @@ export async function checkEmbeddable(url: string): Promise<boolean> {
   return r ? r.embed : true;
 }
 
+/** One entry of the component library (the whole plan's components). */
+export interface LibraryComponent {
+  name: string;
+  scope: "global" | "page";
+  origin: string | null;
+  status: string | null;
+  disposition: "build" | "validate" | "upgrade" | "as-is" | "settled";
+}
+
+/** The whole component library with per-component disposition. Empty on sample. */
+export async function loadComponents(): Promise<LibraryComponent[]> {
+  const cs = await getJson<LibraryComponent[]>("/api/components");
+  return cs ?? [];
+}
+
 /** The migration state (phase/stage/round/target) from migration.json, or null. */
 export async function loadState(): Promise<{
   phase?: string;
@@ -150,12 +165,48 @@ export function subscribeEvents(onEvent: (e: CockpitEvent) => void): () => void 
  *  whether the cockpit server is reachable at all (else we're on sample data).
  *  `reachable && !hasPlan` means a migration is set up but hasn't produced its
  *  plan yet — the UI shows a "starting" state instead of falling back to sample. */
+/** Demo/override for the compare panes: point prod/cand at any real site
+ *  (deco stores embed natively, so prod can be the live store and cand a
+ *  candidate dev server) without a backend. Set from the UI's source editor or
+ *  `?prod=<url>&cand=<url>`; persisted so it survives reloads and the 5s poll. */
+const OVERRIDE_KEY = "parity.compare.override";
+export interface UrlOverride {
+  prod?: string;
+  cand?: string;
+}
+export function getUrlOverride(): UrlOverride {
+  const out: UrlOverride = {};
+  try {
+    const stored = JSON.parse(localStorage.getItem(OVERRIDE_KEY) ?? "{}") as UrlOverride;
+    if (stored.prod) out.prod = stored.prod;
+    if (stored.cand) out.cand = stored.cand;
+  } catch {
+    /* no/invalid storage */
+  }
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.get("prod")) out.prod = q.get("prod")!; // query wins over storage
+    if (q.get("cand")) out.cand = q.get("cand")!;
+  } catch {
+    /* no location */
+  }
+  return out;
+}
+export function setUrlOverride(o: UrlOverride): void {
+  try {
+    localStorage.setItem(OVERRIDE_KEY, JSON.stringify(o));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export async function loadContext(): Promise<{
   prodUrl: string;
   candUrl: string;
   hasPlan: boolean;
   reachable: boolean;
 }> {
+  const ov = getUrlOverride();
   const ctx = await getJson<{ prodUrl: string | null; candUrl: string | null; hasPlan?: boolean }>(
     "/api/context",
   );
@@ -163,11 +214,16 @@ export async function loadContext(): Promise<{
     return {
       reachable: true,
       hasPlan: Boolean(ctx.hasPlan),
-      prodUrl: ctx.prodUrl ?? "/sample/prod.html",
-      candUrl: ctx.candUrl ?? ctx.prodUrl ?? "/sample/cand.html",
+      prodUrl: ov.prod ?? ctx.prodUrl ?? "/sample/prod.html",
+      candUrl: ov.cand ?? ctx.candUrl ?? ctx.prodUrl ?? "/sample/cand.html",
     };
   }
-  return { reachable: false, hasPlan: false, prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" };
+  return {
+    reachable: false,
+    hasPlan: false,
+    prodUrl: ov.prod ?? "/sample/prod.html",
+    candUrl: ov.cand ?? "/sample/cand.html",
+  };
 }
 
 async function getJson<T>(url: string): Promise<T | null> {

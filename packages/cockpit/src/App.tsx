@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { Activity, Browser, Columns03, HelpCircle, Moon01, Sun } from "@untitledui/icons";
+import { useEffect, useRef, useState } from "react";
+import { Activity, Browser, Columns03, Edit03, Grid01, HelpCircle, Moon01, Sun, XClose } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import { ActivityView } from "./components/activity-view.tsx";
+import { OverviewView } from "./components/overview-view.tsx";
 import { PageView } from "./components/page-view.tsx";
 import type { PageData } from "./data/components.ts";
 import {
@@ -15,6 +16,7 @@ import {
   loadPage,
   loadState,
   type PageSummary,
+  setUrlOverride,
   type Source,
 } from "./lib/api.ts";
 
@@ -28,6 +30,7 @@ function hostOf(url: string): string {
 }
 
 const NAV = [
+  { id: "overview", label: "Overview", Icon: Grid01 },
   { id: "board", label: "Board", Icon: Columns03 },
   { id: "page", label: "Page", Icon: Browser },
   { id: "activity", label: "Activity", Icon: Activity },
@@ -66,6 +69,121 @@ function InfoTip({ text }: { text: string }) {
   );
 }
 
+/** Top-bar control to point the compare panes at real sites — the live store on
+ *  prod, a candidate dev server on cand. Persists via setUrlOverride so the 5s
+ *  context poll doesn't reset it. Blank = fall back to the bundled sample. */
+function SourceEditor({
+  prodUrl,
+  candUrl,
+  live,
+  onApply,
+}: {
+  prodUrl: string;
+  candUrl: string;
+  live: boolean;
+  onApply: (prod: string, cand: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [prod, setProd] = useState(prodUrl);
+  const [cand, setCand] = useState(candUrl);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Seed the drafts with whatever's live whenever the panel opens.
+  useEffect(() => {
+    if (open) {
+      setProd(prodUrl.startsWith("/sample/") ? "" : prodUrl);
+      setCand(candUrl.startsWith("/sample/") ? "" : candUrl);
+    }
+  }, [open, prodUrl, candUrl]);
+
+  // Click-away to close.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  function apply() {
+    onApply(prod.trim(), cand.trim());
+    setOpen(false);
+  }
+
+  const isSample = prodUrl.startsWith("/sample/");
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        title="Point prod / candidate at real sites"
+        className="flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+      >
+        <span className={`size-2 rounded-full ${live ? "bg-chart-1" : "bg-muted-foreground"}`} />
+        {isSample ? "sample" : hostOf(prodUrl)}
+        <Edit03 className="size-3 opacity-60" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-9 z-50 w-[360px] rounded-xl border border-border bg-popover p-3 shadow-lg">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-semibold">Compare sources</span>
+            <button type="button" onClick={() => setOpen(false)} className="text-muted-foreground hover:text-foreground">
+              <XClose className="size-3.5" />
+            </button>
+          </div>
+          <p className="mb-3 text-[11px] leading-relaxed text-muted-foreground">
+            Point each pane at a real URL — the live store on prod, the candidate build on cand. Deco
+            stores embed natively, so they stay fully navigable. Leave blank for the sample.
+          </p>
+          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+            <span className="mr-1.5 inline-block size-2 rounded-full bg-chart-1 align-middle" />
+            Prod (live store)
+          </label>
+          <input
+            value={prod}
+            autoFocus
+            onChange={(e) => setProd(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && apply()}
+            placeholder="https://www.osklen.com.br"
+            className="mb-2.5 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:ring-2 focus:ring-ring/20"
+          />
+          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+            <span className="mr-1.5 inline-block size-2 rounded-full bg-chart-2 align-middle" />
+            Candidate (build)
+          </label>
+          <input
+            value={cand}
+            onChange={(e) => setCand(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && apply()}
+            placeholder="http://localhost:3000  (blank = sample)"
+            className="mb-3 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:ring-2 focus:ring-ring/20"
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setProd("");
+                setCand("");
+                onApply("", "");
+                setOpen(false);
+              }}
+            >
+              Use sample
+            </Button>
+            <Button variant="brand" size="xs" onClick={apply}>
+              Apply
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The board — a kanban of the migration's pages by lane, plus the two off-lane
  *  strips (globals that block every page, and components no sampled page uses). */
 function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: string) => void }) {
@@ -86,7 +204,7 @@ function BoardView({ board, onOpen }: { board: BoardData | null; onOpen: (path: 
         {lanes.map((lane) => {
           const cards = board.lanes[lane] ?? [];
           return (
-            <div key={lane} className="flex w-72 shrink-0 flex-col rounded-xl border border-border bg-card/50">
+            <div key={lane} className="flex min-w-[164px] flex-1 flex-col rounded-xl border border-border bg-card/50">
               <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
                 <span className="text-sm font-semibold">{LANE_LABEL[lane] ?? lane}</span>
                 <Badge variant="secondary" className="text-[10px]">
@@ -224,10 +342,10 @@ function Starting({ meta }: { meta: { phase?: string; stage?: string } | null })
 
 export function App() {
   const [dark, setDark] = useState(true);
-  const [nav, setNav] = useState("page");
+  const [nav, setNav] = useState("overview");
   const [source, setSource] = useState<Source>("sample");
   const [pages, setPages] = useState<PageSummary[]>([]);
-  const [path, setPath] = useState("/new-in-roseira-jacquard");
+  const [path, setPath] = useState("/colecao/feminino");
   const [page, setPage] = useState<PageData | null>(null);
   const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
   const [meta, setMeta] = useState<{
@@ -253,15 +371,19 @@ export function App() {
       setMeta(s);
       const planReady = ctx.hasPlan || !ctx.reachable; // real plan, or offline→sample
       setWaiting(ctx.reachable && !ctx.hasPlan);
-      if (planReady && !loaded) {
-        loaded = true;
+      if (planReady) {
+        // Re-poll every tick so the board reflects the migration writing the plan
+        // (pages moving lanes as components settle) — not just a one-time snapshot.
         const { source, pages, board } = await loadBoard();
         if (!ok) return;
         setSource(source);
         setPages(pages);
         setBoard(board);
-        setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
-      } else if (!planReady) {
+        if (!loaded) {
+          loaded = true; // only seed the selected page once, so re-polls don't yank it
+          setPath((cur) => (pages.length && !pages.some((p) => p.path === cur) ? pages[0]!.path : cur));
+        }
+      } else {
         loaded = false; // plan not there yet; reload when it appears
       }
     };
@@ -298,6 +420,16 @@ export function App() {
     setNav("page");
   }
 
+  // Point the compare panes at real sites (or clear back to sample). Persisted so
+  // the 5s context poll keeps the choice; applied immediately for a live swap.
+  function applySources(prod: string, cand: string) {
+    setUrlOverride({ prod: prod || undefined, cand: cand || undefined });
+    setUrls({
+      prodUrl: prod || "/sample/prod.html",
+      candUrl: cand || (prod ? prod : "/sample/cand.html"),
+    });
+  }
+
   return (
     <TooltipProvider delayDuration={0}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
@@ -330,11 +462,13 @@ export function App() {
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="hidden items-center gap-1.5 font-mono md:flex">
-              <span className="size-2 rounded-full bg-chart-1" />
-              {hostOf(urls.prodUrl)}
-            </span>
+          <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <SourceEditor
+              prodUrl={urls.prodUrl}
+              candUrl={urls.candUrl}
+              live={source === "live"}
+              onApply={applySources}
+            />
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
             </Button>
@@ -343,6 +477,8 @@ export function App() {
 
         {waiting && nav !== "activity" ? (
           <Starting meta={meta} />
+        ) : nav === "overview" ? (
+          <OverviewView board={board} onOpenPage={openPage} />
         ) : nav === "board" ? (
           <BoardView board={board} onOpen={openPage} />
         ) : nav === "page" ? (
