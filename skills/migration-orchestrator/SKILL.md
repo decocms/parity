@@ -53,7 +53,7 @@ itself). Resolve it once, at the start of every turn:
 ## Plan file — the single source of truth for components
 
 The component list and each component's porting `status` live in ONE place:
-`<target.dir>/.parity/migration-plan.json`, produced by `parity migrate`. The
+`<target.dir>/.parity/migration-plan.json`, produced by `parity capture`. The
 state file does **not** duplicate it. Once `target.dir` exists (`repo-setup`),
 copy the plan there and treat that path as canonical for the rest of the run
 (it survives a resume — see `/parity:resume`).
@@ -348,15 +348,15 @@ often has NO pending real work — the value is the `parity → triage → fix` 
 not porting. Say so to the user.
 
 1. If `source.repo` exists: run
-   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl>`
+   `parity capture --source <dir> --source-kind <source.kind> --url <prodUrl>`
    via `runner` to get `migration-plan.json`. Passing `--source-kind` stops a found
    repo from being silently re-sniffed back to `live-only` on a detection miss.
-2. **Only when `source.confirmed === "live-only"`**: run `parity migrate --url <prodUrl>`.
+2. **Only when `source.confirmed === "live-only"`**: run `parity capture --url <prodUrl>`.
    If `confirmed` is anything else — `null` included — the source gate never ran: go
    back to `discovery` and climb the ladder. Never reach for `--url` alone just
    because `source.repo` happens to be null. A capture-only plan costs the run every
    real class string the source repo was holding.
-3. `parity migrate` writes `migration-plan.json` (all rows `status: "pending"`)
+3. `parity capture` writes `migration-plan.json` (all rows `status: "pending"`)
    under its `--out` dir (`./parity-migrate/<host>/`). Once `target.dir` exists,
    bring it to the canonical `<target.dir>/.parity/migration-plan.json` with
    **`parity plan merge <out dir> --dir <target.dir>/.parity`** — never `cp`. A

@@ -1287,11 +1287,15 @@ function buildVisualDeepDiveCommand(page: VisualDiffPage): string {
  * to actually FIX a specific divergence — we default the selector to `body`
  * so it works without the user needing to pick one upfront. They can rerun
  * with a tighter selector when they spot the bad region.
+ *
+ * `parity section --all` (issue #415) — `fix` is the deprecated name for
+ * the same signal bundle; this is the only place in the product that still
+ * recommended it.
  */
 function buildVisualFixCommand(page: VisualDiffPage): string {
   const prodUrl = page.prodUrl;
   const candUrl = page.candUrl;
-  return `parity fix --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
+  return `parity section --all --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
 }
 
 function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: boolean): string {

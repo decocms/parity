@@ -54,6 +54,15 @@ import { getPackageVersion } from "./util/version.ts";
 
 const program = new Command();
 
+/**
+ * Printed by every deprecated command name before it delegates to the same
+ * handler as its replacement. The old name keeps working — no removals — but
+ * every run says so, once, on stderr. Issue #415.
+ */
+function deprecatedNotice(oldCmd: string, newCmd: string): void {
+  console.error(`⚠ \`parity ${oldCmd}\` is deprecated — use \`parity ${newCmd}\` instead.`);
+}
+
 program
   .name("parity")
   .description("E2E parity validator + migration capture for site migrations")
@@ -338,7 +347,8 @@ program
     new Command("unset").argument("<name>", "Baseline name to remove").action((name) => {
       process.exit(baselineUnset(name));
     }),
-  );
+  )
+  .addCommand(buildCompareCommand("diff", false));
 
 program
   .command("list")
@@ -843,15 +853,27 @@ program
     );
   });
 
-program
-  .command("compare")
-  .argument("<runId>", "Run ID to compare")
-  .requiredOption("--against <name>", "Baseline name to compare against")
-  .option("--output <dir>", "Output directory", "./parity-output")
-  .description("Compare a run against a baseline")
-  .action((runId, opts) => {
-    process.exit(compareCommand(runId, opts.against, opts.output));
-  });
+/**
+ * `compare` compares a run against a saved *baseline*, not two sites — the
+ * name promised the wrong comparison. Canonical form now lives under
+ * `baseline diff`, where the data already lives; `compare` stays registered
+ * as a deprecated top-level alias. Issue #415.
+ */
+function buildCompareCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .argument("<runId>", "Run ID to compare")
+    .requiredOption("--against <name>", "Baseline name to compare against")
+    .option("--output <dir>", "Output directory", "./parity-output")
+    .description(
+      `${deprecated ? "[deprecated: use `parity baseline diff`] " : ""}Compare a run against a baseline`,
+    )
+    .action((runId, opts) => {
+      if (deprecated) deprecatedNotice("compare", "baseline diff");
+      process.exit(compareCommand(runId, opts.against, opts.output));
+    });
+}
+
+program.addCommand(buildCompareCommand("compare", true));
 
 program
   .command("pr")
@@ -877,13 +899,18 @@ program
     );
   });
 
-program
+const cacheTopCommand = program
   .command("cache")
   .description(
     "Cache analysis focused on cand. Crawls N pages (lighter than `vitals`: no screenshots, no vitals, no scroll), groups requests by category, lists MISS-asset opportunities.",
   )
   .option("--prod <url>", "Production URL (optional reference)")
-  .requiredOption("--cand <url>", "Candidate URL (foco)")
+  // Not `.requiredOption()`: `cache` now has a subcommand (`probe`), and
+  // commander validates a parent's requiredOptions before it even looks at
+  // which subcommand was requested — `parity cache probe --url X` would
+  // wrongly demand `--cand` too. Validated by hand in the action instead,
+  // which only runs when `cache` itself (no subcommand) is invoked.
+  .option("--cand <url>", "Candidate URL (foco)")
   .option(
     "--urls <list-or-file>",
     "Comma-separated paths or .txt file (1/line). Overrides sitemap.",
@@ -900,40 +927,59 @@ program
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
+    if (!opts.cand) {
+      cacheTopCommand.error("required option '--cand <url>' not specified");
+    }
     process.exit(await cacheCommand(opts));
   });
 
-program
-  .command("cache-gap")
-  .description(
-    "Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.",
-  )
-  .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
-  .option("--limit <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
-  .option(
-    "--pages <n>",
-    "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
-    (v) => Number(v),
-  )
-  .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
-  .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
-  .option("--settle <ms>", "Delay between priming and measuring (covers ctx.waitUntil)", (v) => Number(v), 3000)
-  .option("--deep <n>", "Routes carried into the differential phase", (v) => Number(v), 5)
-  .option("--decorations <list>", "utm,gclid,srsltid,skuId,nonce", "utm,gclid,srsltid,skuId,nonce")
-  .option("--loaders", "Probe loaders via /deco/invoke (default: on iff --dir given)")
-  .option("--dir <path>", "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props")
-  .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
-  .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
-  .option("--loader-cache-bytes <n>", "Byte cap used for the eviction estimate", (v) => Number(v), 33554432)
-  .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 4)
-  .option("--max-requests <n>", "Hard ceiling; aborts and writes a partial report", (v) => Number(v), 1500)
-  .option("--ua <string>", "Desktop user-agent override")
-  .option("--output <dir>", "Output directory", "./parity-output")
-  .option("--json", "Print a one-line JSON summary", false)
-  .option("--open", "Open the HTML report when done", false)
-  .action(async (opts) => {
-    process.exit(await cacheGapCommand(opts));
-  });
+/**
+ * "cache-gap" of what? It probes the cache KEY on the candidate worker —
+ * no browser — so it lives as `cache probe`, a subcommand of `cache` (the
+ * other cache question: is this thing cacheable at all). `cache-gap` stays
+ * registered as a deprecated top-level alias. Issue #415.
+ */
+function buildCacheProbeCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .description(
+      `${deprecated ? "[deprecated: use `parity cache probe`] " : ""}Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.`,
+    )
+    .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
+    .option("--limit <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
+    .option(
+      "--pages <n>",
+      "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
+      (v) => Number(v),
+    )
+    .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
+    .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
+    .option(
+      "--settle <ms>",
+      "Delay between priming and measuring (covers ctx.waitUntil)",
+      (v) => Number(v),
+      3000,
+    )
+    .option("--deep <n>", "Routes carried into the differential phase", (v) => Number(v), 5)
+    .option("--decorations <list>", "utm,gclid,srsltid,skuId,nonce", "utm,gclid,srsltid,skuId,nonce")
+    .option("--loaders", "Probe loaders via /deco/invoke (default: on iff --dir given)")
+    .option("--dir <path>", "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props")
+    .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
+    .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
+    .option("--loader-cache-bytes <n>", "Byte cap used for the eviction estimate", (v) => Number(v), 33554432)
+    .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 4)
+    .option("--max-requests <n>", "Hard ceiling; aborts and writes a partial report", (v) => Number(v), 1500)
+    .option("--ua <string>", "Desktop user-agent override")
+    .option("--output <dir>", "Output directory", "./parity-output")
+    .option("--json", "Print a one-line JSON summary", false)
+    .option("--open", "Open the HTML report when done", false)
+    .action(async (opts) => {
+      if (deprecated) deprecatedNotice("cache-gap", "cache probe");
+      process.exit(await cacheGapCommand(opts));
+    });
+}
+
+cacheTopCommand.addCommand(buildCacheProbeCommand("probe", false));
+program.addCommand(buildCacheProbeCommand("cache-gap", true));
 
 program
   .command("vitals")
@@ -1214,6 +1260,15 @@ program
     "After building the bundle, invoke Claude (needs ANTHROPIC_API_KEY) and print a 1-paragraph 'what I understood' summary. Does NOT generate a patch. Implies --prompt.",
     false,
   )
+  .option(
+    "--all",
+    "Turn on every diagnostic facet at once (html + screenshot + computed-styles + heatmap + css-source + prompt + llm-summary) — the pixel-perfect debug shortcut formerly known as `parity fix`. Issue #415.",
+    false,
+  )
+  .option(
+    "--no-llm",
+    "With --all, skip the LLM call (still writes the markdown bundle). Use when offline or to avoid API costs.",
+  )
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
@@ -1225,13 +1280,13 @@ program
         cand: opts.cand,
         selector: opts.selector,
         candSelector: opts.candSelector,
-        outputHtml: opts.outputHtml,
-        screenshot: opts.screenshot,
-        computedStyles: opts.computedStyles,
-        heatmap: opts.heatmap,
-        cssSource: opts.cssSource,
-        prompt: opts.prompt,
-        llmSummary: opts.llmSummary,
+        outputHtml: opts.all ? true : opts.outputHtml,
+        screenshot: opts.all ? true : opts.screenshot,
+        computedStyles: opts.all ? true : opts.computedStyles,
+        heatmap: opts.all ? true : opts.heatmap,
+        cssSource: opts.all ? true : opts.cssSource,
+        prompt: opts.all ? true : opts.prompt,
+        llmSummary: opts.all ? Boolean(opts.llm) : opts.llmSummary,
         viewport: opts.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
@@ -1243,7 +1298,7 @@ program
 program
   .command("fix")
   .description(
-    "Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
+    "[deprecated: use `parity section --all`] Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
   )
   .requiredOption("--prod <url>", "Production URL (source of truth)")
   .requiredOption("--cand <url>", "Candidate URL (migrated)")
@@ -1262,6 +1317,7 @@ program
   )
   .option("--pt", "Tell the LLM to respond in Brazilian Portuguese. Issue #67.")
   .action(async (opts) => {
+    deprecatedNotice("fix", "section --all");
     if (opts.pt) {
       const { setLlmLanguage } = await import("./llm/client.ts");
       setLlmLanguage("pt");
@@ -1318,72 +1374,86 @@ program
     );
   });
 
-program
-  .command("migrate")
-  .description(
-    "Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.",
-  )
-  .requiredOption("--url <url>", "Site to migrate from")
-  .option(
-    "--pages <list>",
-    'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
-  )
-  .option(
-    "--components <list>",
-    "Comma-separated role allowlist, e.g. header,footer,nav,shelf,minicart. Default: all detected.",
-  )
-  .option("--target <name>", "Target playbook to append to the prompt (e.g. faststore)")
-  .option(
-    "--viewport <viewport>",
-    "Primary viewport for component capture: mobile | desktop | tablet",
-    "mobile",
-  )
-  .option(
-    "--viewports <list>",
-    "Comma-separated viewports for theme + site screenshots (e.g. mobile,desktop). Default: --viewport only.",
-  )
-  .option(
-    "--sample <spec>",
-    "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
-  )
-  .option("--format <fmt>", "md | json | both", "both")
-  .option(
-    "--source <dir>",
-    "Path to the source repo. When set, the component inventory is read from CODE (exhaustive, exact names) and the VTEX-IO runtime scrape is gated on the source actually being VTEX IO. Without it, everything comes from the live capture (original behaviour).",
-  )
-  .option(
-    "--source-kind <kind>",
-    "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
-  )
-  .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
-  .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
-  .option("--open", "Open the generated index.html visual report in the browser", false)
-  .option(
-    "--no-llm",
-    "Skip the optional LLM component-relabeling pass (heuristic detection always runs regardless).",
-  )
-  .option("--json", "Emit one-line JSON instead of pretty text", false)
-  .action(async (opts) => {
-    process.exit(
-      await migrateCommand({
-        url: opts.url,
-        pages: opts.pages,
-        components: opts.components,
-        target: opts.target,
-        source: opts.source,
-        sourceKind: opts.sourceKind,
-        viewport: opts.viewport,
-        viewports: opts.viewports,
-        sample: opts.sample,
-        format: opts.format,
-        outDir: opts.out,
-        refresh: opts.refresh,
-        open: opts.open,
-        noLlm: !opts.llm,
-        json: opts.json,
-      }),
-    );
-  });
+/**
+ * `migrate` sounds like it changes code — it scrapes a site and writes a
+ * folder. It doesn't touch a line of code, and the name collided with
+ * `/parity:migrate` (the slash command that runs the whole 14-phase
+ * migration): same name, incomparable scopes. Canonical name is now
+ * `capture` — the command already prints "phase 1 theme+assets: scraping"
+ * and writes `capture.json`, so the code knew the right name all along.
+ * `migrate` stays registered as a deprecated top-level alias. Issue #415.
+ */
+function buildCaptureCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .description(
+      `${deprecated ? "[deprecated: use `parity capture`] " : ""}Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.`,
+    )
+    .requiredOption("--url <url>", "Site to capture from")
+    .option(
+      "--pages <list>",
+      'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
+    )
+    .option(
+      "--components <list>",
+      "Comma-separated role allowlist, e.g. header,footer,nav,shelf,minicart. Default: all detected.",
+    )
+    .option("--target <name>", "Target playbook to append to the prompt (e.g. faststore)")
+    .option(
+      "--viewport <viewport>",
+      "Primary viewport for component capture: mobile | desktop | tablet",
+      "mobile",
+    )
+    .option(
+      "--viewports <list>",
+      "Comma-separated viewports for theme + site screenshots (e.g. mobile,desktop). Default: --viewport only.",
+    )
+    .option(
+      "--sample <spec>",
+      "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
+    )
+    .option("--format <fmt>", "md | json | both", "both")
+    .option(
+      "--source <dir>",
+      "Path to the source repo. When set, the component inventory is read from CODE (exhaustive, exact names) and the VTEX-IO runtime scrape is gated on the source actually being VTEX IO. Without it, everything comes from the live capture (original behaviour).",
+    )
+    .option(
+      "--source-kind <kind>",
+      "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
+    )
+    .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
+    .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
+    .option("--open", "Open the generated index.html visual report in the browser", false)
+    .option(
+      "--no-llm",
+      "Skip the optional LLM component-relabeling pass (heuristic detection always runs regardless).",
+    )
+    .option("--json", "Emit one-line JSON instead of pretty text", false)
+    .action(async (opts) => {
+      if (deprecated) deprecatedNotice("migrate", "capture");
+      process.exit(
+        await migrateCommand({
+          url: opts.url,
+          pages: opts.pages,
+          components: opts.components,
+          target: opts.target,
+          source: opts.source,
+          sourceKind: opts.sourceKind,
+          viewport: opts.viewport,
+          viewports: opts.viewports,
+          sample: opts.sample,
+          format: opts.format,
+          outDir: opts.out,
+          refresh: opts.refresh,
+          open: opts.open,
+          noLlm: !opts.llm,
+          json: opts.json,
+        }),
+      );
+    });
+}
+
+program.addCommand(buildCaptureCommand("capture", false));
+program.addCommand(buildCaptureCommand("migrate", true));
 
 program
   .command("learned")
@@ -1404,4 +1474,10 @@ program
       }),
   );
 
-program.parseAsync(process.argv);
+// Guarded so tests can `import { program } from "./cli.ts"` and drive it
+// directly (parseAsync + mocked commands) without the import itself invoking
+// a real CLI run. Issue #415.
+export { program };
+if (import.meta.main) {
+  program.parseAsync(process.argv);
+}

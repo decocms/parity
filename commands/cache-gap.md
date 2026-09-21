@@ -6,8 +6,10 @@ repeated-request probe over plain HTTP — no browser — so it needs volume, an
 is candidate-only by design (there is no `--prod`).
 
 Not the same as `/parity:validate`'s `cache` module: `parity cache` asks whether
-static assets are cacheable by the browser/CDN; `cache-gap` asks whether the
-worker's own HTML and loader caches actually HIT, and what breaks their keys.
+static assets are cacheable by the browser/CDN; `parity cache probe` (issue
+#415 — `parity cache-gap` is a deprecated alias for the same command) asks
+whether the worker's own HTML and loader caches actually HIT, and what breaks
+their keys.
 
 Load `skills/knowledge/perf/edge-caching.md` before interpreting the output —
 the entry-size section is what makes the loader numbers actionable.

@@ -60,7 +60,7 @@ For agents driving `parity` in a loop, the stable surface is:
 | Drive a CI/CD pipeline | `parity pr --prod X --preview Y --github` | Markdown comment + `$GITHUB_STEP_SUMMARY` |
 | Drill into one issue | `parity explain <runId> <issueId>` | LLM deep-dive (needs key) |
 | Build a paste-ready prompt | `parity prompt <runId>` | Markdown ready for Claude/ChatGPT |
-| Generate visual-fix bundle | `parity fix --prod X --cand Y --selector S` | Markdown + screenshots + computed-styles diff |
+| Generate visual-fix bundle | `parity section --all --prod X --cand Y --selector S` | Markdown + screenshots + computed-styles diff |
 
 See [`docs/cli.md`](./docs/cli.md) for every command, [`docs/checks.md`](./docs/checks.md) for every check.
 See [`docs/reports.md`](./docs/reports.md) for the HTML outputs and the two report template kits.

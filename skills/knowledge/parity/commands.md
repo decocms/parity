@@ -81,15 +81,18 @@ parity cache --cand <candUrl> --cand-only
 Fast crawl grouping requests by caching opportunity — catches a migrated build
 shipping uncached assets. `--cand-only` skips the prod comparison.
 
-## `parity cache-gap` — what breaks the worker's cache key (cand-only)
+## `parity cache probe` — what breaks the worker's cache key (cand-only)
+
+`parity cache-gap` is a deprecated alias for this (issue #415) — still works,
+prints a warning naming `cache probe`.
 
 ```
-parity cache-gap --url <candUrl> --limit 20
-parity cache-gap --url <candUrl> --dir <repoPath> --loaders --limit 0
+parity cache probe --url <candUrl> --limit 20
+parity cache probe --url <candUrl> --dir <repoPath> --loaders --limit 0
 ```
 
 `--pages` is always a list of paths everywhere in parity (`run`/`audit`/
-`extract`/`migrate`); `cache`/`cache-gap` take the page COUNT via `--limit <n>`
+`extract`/`capture`); `cache`/`cache probe` take the page COUNT via `--limit <n>`
 instead (`--pages <n>` still works there but is deprecated — see issue #413).
 
 Repeated-request probe over plain HTTP, no browser. Three phases: measures the
