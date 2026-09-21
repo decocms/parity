@@ -26,7 +26,7 @@ import {
   type Platform,
   type SiteProfile,
   detectPlatform,
-  profileForPlatform,
+  detectSiteProfile,
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
@@ -531,18 +531,15 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv);
-    profile = earlyProdHtml
-      ? profileForPlatform(detectPlatform({ url: opts.prod, html: earlyProdHtml }))
-      : "commerce";
+    profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
   }
   const isContentProfile = profile === "content";
+  let moduleDropReason: string | undefined;
   if (isContentProfile && !opts.only && !opts.skip) {
     opts.only = "seo,visual,vitals,cache,console,html,network";
-    console.log(
-      chalk.dim(
-        "  profile: content → skipping e2e module (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force",
-      ),
-    );
+    moduleDropReason =
+      "profile: content → e2e module dropped (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force";
+    console.log(chalk.yellow(`  INCONCLUSIVE: ${moduleDropReason}`));
   }
 
   const selection = resolveSelection({ only: opts.only, skip: opts.skip });
@@ -1444,6 +1441,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       moduleVerdicts.length > 0
         ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
         : computeVerdict(checks, allIssues, { pagesAnalyzed });
+    // Record a module an automatic profile decision dropped so a report
+    // reader — human or agent — can tell "e2e was not run" apart from "e2e
+    // found nothing" (#409, #417: inconclusive is a state, not an absence).
+    if (moduleDropReason) {
+      verdict.modulesSkipped = [{ module: "e2e", reason: moduleDropReason }];
+    }
 
     // Score trend vs the last completed run against the same host pair AND
     // (when this run used module selection) the same module set — a run
