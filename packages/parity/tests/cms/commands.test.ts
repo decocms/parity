@@ -184,6 +184,21 @@ describe("cms push — guardrails", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("keeps the authoring ids an Admin-built entry depends on", async () => {
+    // Regression: `toDataPlaneShape` used to run unconditionally and strip `id`/`$position`. The
+    // storefront kept rendering — the data plane wants an array anyway — and the Admin editor threw
+    // a client-side exception on every page it touched. 22 live entries before anyone noticed.
+    const { calls, call } = server();
+    await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+
+    const commit = calls.find((c) => c.path.includes("/commits"))!;
+    const sections = (commit.body as { data: { sections: { values: Record<string, unknown> } } }).data
+      .sections;
+    expect(Array.isArray(sections)).toBe(false);
+    expect(sections.values["1"]).toMatchObject({ id: 1, $position: 0 });
+  });
+
+
   it("recusa nome de branch — so id enderec,a uma branch", async () => {
     const { calls, call } = server();
     const code = await cmsPushCommand({ file: fixture(), branch: "test", yes: true }, call);
@@ -213,9 +228,19 @@ describe("cms push — guardrails", () => {
     expect(post?.path).toContain(`/branches/${BRANCH}/commits`);
   });
 
-  it("commita sections como array posicional — dict sobrevive ao round-trip e some no data plane (#349)", async () => {
+  // Este teste usava o fixture padrao, que tem `id`/`$position`, e afirmava que o push os jogava
+  // fora. Era o bug escrito como asserção: passava verde enquanto 22 entries de producao ficavam
+  // inabriveis no Admin. O caso do #349 e uma entry SEM id — e so essa que pode ser achatada.
+  it("commita sections como array posicional quando a entry nao tem id a perder (#349)", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    const code = await cmsPushCommand(
+      {
+        file: fixture({ data: { sections: { values: { "0": { $componentKey: "HeroSwiper" } } } } }),
+        yes: true,
+        author: "a@b.com",
+      },
+      call
+    );
     expect(code).toBe(0);
     const body = calls.find((c) => c.method === "POST")?.body as { data: { sections: unknown } };
     expect(body.data.sections).toEqual([{ $componentKey: "HeroSwiper" }]);

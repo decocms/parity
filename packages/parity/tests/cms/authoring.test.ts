@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   collectionToArray,
+  isAuthoredCollection,
+  localeSwitch,
   sectionsOf,
   summarizeSections,
   toDataPlaneShape,
@@ -79,5 +81,46 @@ describe("toDataPlaneShape", () => {
 
   it("deixa um array ja flat como esta, so recursando nos itens", () => {
     expect(toDataPlaneShape([{ values: { a: { id: 1, x: 2 } } }])).toEqual([[{ x: 2 }]]);
+  });
+});
+
+describe("isAuthoredCollection", () => {
+  it("is true for a collection the Admin built — it has ids to lose", () => {
+    expect(
+      isAuthoredCollection({
+        $fnType: "collection",
+        values: { "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" } },
+      })
+    ).toBe(true);
+  });
+
+  it("is false for one `parity cms create` made — dict-shaped with nothing to lose", () => {
+    expect(
+      isAuthoredCollection({ $fnType: "collection", values: { "0": { $componentKey: "HeroSwiper" } } })
+    ).toBe(false);
+  });
+
+  it("is false for an array, a leaf and a locale switch", () => {
+    expect(isAuthoredCollection([{ $componentKey: "HeroSwiper" }])).toBe(false);
+    expect(isAuthoredCollection("https://cdn/x.png")).toBe(false);
+    expect(isAuthoredCollection(localeSwitch("x"))).toBe(false);
+  });
+});
+
+describe("toDataPlaneShape must not run on authored entries", () => {
+  // The regression: it strips `id`/`$position`, the storefront keeps rendering because the data
+  // plane wanted an array anyway, and the Admin editor then throws on that page. 22 live entries.
+  it("would strip the ids the editor keys sections by", () => {
+    const authored = {
+      sections: {
+        $fnType: "collection",
+        values: { "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" } },
+      },
+    };
+    const converted = toDataPlaneShape(authored) as { sections: Record<string, unknown>[] };
+    expect(Array.isArray(converted.sections)).toBe(true);
+    expect(converted.sections[0]).not.toHaveProperty("id");
+    // ...which is exactly why the guard has to be checked first.
+    expect(isAuthoredCollection(authored.sections)).toBe(true);
   });
 });

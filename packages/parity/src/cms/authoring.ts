@@ -82,6 +82,12 @@ export function summarizeSections(data: Record<string, unknown> | undefined): st
  * the data plane and keep working either way; entries `create` makes are not, and commit fine while
  * rendering nothing. Writing the positional-array shape is what fixes that (see #349).
  *
+ * DO NOT call this on an entry the Admin authored — gate it behind `isAuthoredCollection`. Dropping
+ * `id` there destroys the section's identity in the editor: the storefront keeps rendering, because
+ * the data plane wanted an array anyway, and then `content-platform-ui` throws a client-side
+ * exception the moment anyone opens the page. Content that renders and cannot be edited is the
+ * worst of the three outcomes, and it is invisible to every check that looks at the site.
+ *
  * `globalSections` is the one confirmed exception: it already stores collections as
  * `{$fnType, values}` and the data plane converts that shape itself. Callers must skip this
  * transform for that content type — extend the exclusion if another one turns up.
@@ -115,4 +121,21 @@ export function localeSwitch<T>(value: T): Record<string, unknown> {
     defaultCase: value,
     configurationSourceType: "contexts",
   };
+}
+
+/**
+ * Whether this collection was authored in the Admin — dict-shaped AND carrying the `id`/`$position`
+ * that `toDataPlaneShape` would strip.
+ *
+ * The distinction the transform needs: an entry `parity cms create` made is dict-shaped with
+ * nothing to lose and renders nothing until it is an array; an entry a person built has ids, works
+ * today, and must keep them. When the two disagree, preserve what you were given.
+ */
+export function isAuthoredCollection(node: unknown): boolean {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  const values = (node as { values?: unknown }).values;
+  if (!values || typeof values !== "object") return false;
+  return Object.values(values as Record<string, Record<string, unknown> | null>).some(
+    (item) => item != null && (item.id !== undefined || item.$position !== undefined)
+  );
 }

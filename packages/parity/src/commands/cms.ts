@@ -39,6 +39,7 @@ import {
   undoEntry,
 } from "../cms/client.ts";
 import {
+  isAuthoredCollection,
   localeSwitch,
   sectionsOf,
   summarizeSections,
@@ -71,8 +72,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 const DICT_SHAPE_CONTENT_TYPES = new Set(["globalSections"]);
 
+/**
+ * Convert to the data-plane shape ONLY for an entry that is not already authored. Sections that
+ * arrived with an `id` were built in the Admin: converting them commits fine, keeps the storefront
+ * rendering, and leaves the editor throwing a client-side exception on that page. See
+ * `isAuthoredCollection`.
+ */
 function withDataPlaneShape(contentType: string, data: Record<string, unknown>): Record<string, unknown> {
   if (DICT_SHAPE_CONTENT_TYPES.has(contentType)) return data;
+  if (isAuthoredCollection(data.sections)) return data;
   return toDataPlaneShape(data) as Record<string, unknown>;
 }
 
