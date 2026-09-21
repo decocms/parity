@@ -426,6 +426,17 @@ which takes `Authorization: Bearer` and rejects the cookie:
 So `src/cms/media.ts` sends the cookie plus the appKey pair when it is set, and lets each app take
 what it understands. A 401 means the toolbelt token expired — `vtex login`.
 
+`rehost` checks the gallery before uploading — same filename, same byte count means the file is
+already here and its URL is reused. A recipe listing and its 16 detail pages share the same photos,
+so without that check one job would put every picture in the gallery 17 times. The lookup has one
+trap: `filters` must travel as a typed `$filters: ContentsFiltersInput` variable. Inlining the
+filter literal and passing just the name as `$name: String!` answers `GraphQL validation failed`,
+which reads like a broken query and is really the wrong variable shape.
+
+Deleting a gallery item, for when one slips through: `deleteContent(input: {contentId})`, and it
+needs a selection set — `DeleteContentPayload` is an object, so a bare `deleteContent(input: $i)`
+is another `GraphQL validation failed`.
+
 The Admin itself reaches step 1 through a proxy (`media-gallery-beta.admin.vtex.com/api/proxy/file-manager`,
 `PUT` with the raw bytes and the name in a `filename` header). Going straight to the gateway skips
 the proxy and behaves the same.

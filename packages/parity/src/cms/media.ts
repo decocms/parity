@@ -155,9 +155,57 @@ export async function registerInGallery(
 }
 
 /**
- * Both steps, deduped by content hash so re-running a rehost does not fill the gallery with copies
- * of the same picture. The cache is per-process: a second `parity cms media rehost` re-uploads,
- * which is the cheap correct-either-way choice.
+ * The gallery item with this exact name and byte size, if one is already there. Without this,
+ * rehosting a second entry that shares an image with the first silently adds a duplicate — a
+ * recipe listing and its 16 detail pages use the same photos, so one job would have put every
+ * picture in the gallery 17 times.
+ *
+ * Name plus size, rather than a hash: the gallery stores both and stores no hash, and two
+ * different images that share a filename AND a byte count is not a case worth a second round trip.
+ */
+async function galleryUrlFor(cfg: CmsConfig, filename: string, size: number): Promise<string | null> {
+  // `filters` has to travel as a typed variable. Inlining the filter literal and passing only the
+  // name as `$name: String!` answers `GraphQL validation failed` — which reads like a broken query
+  // and is really the wrong variable shape.
+  const body = {
+    query: `query($filters: ContentsFiltersInput) {
+      contents(first: 25, filters: $filters) @context(provider: "${ADMIN_CMS}") {
+        edges { node { variants { edges { node { configurationDataSets { configurations { data } } } } } } }
+      }
+    }`,
+    variables: { filters: { builderId: { value: "cms" }, name: { value: filename } } },
+  };
+  try {
+    const res = await fetch(gatewayUrl(cfg), {
+      method: "POST",
+      headers: { ...authHeaders(cfg), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    const parsed = (await res.json()) as {
+      data?: { contents?: { edges?: { node?: { variants?: { edges?: { node?: { configurationDataSets?: { configurations?: { data?: { url?: string; name?: string; size?: number } }[] }[] } }[] } } }[] } };
+    };
+    for (const edge of parsed.data?.contents?.edges ?? []) {
+      for (const variant of edge.node?.variants?.edges ?? []) {
+        for (const set of variant.node?.configurationDataSets ?? []) {
+          for (const conf of set.configurations ?? []) {
+            const d = conf.data;
+            if (d?.url && d.name === filename && d.size === size) return d.url;
+          }
+        }
+      }
+    }
+    return null;
+  } catch {
+    // A failed lookup must not fail the upload — worst case is a duplicate gallery item.
+    return null;
+  }
+}
+
+/**
+ * Both steps, skipping the upload when this account already has the file — checked against the
+ * gallery, so it holds across runs, and against a per-process hash so a repeated image inside one
+ * run costs nothing at all.
  */
 export function putMedia(cfg: CmsConfig): MediaPutter {
   const seen = new Map<string, string>();
@@ -165,6 +213,11 @@ export function putMedia(cfg: CmsConfig): MediaPutter {
     const digest = createHash("sha256").update(file.bytes).digest("hex");
     const hit = seen.get(digest);
     if (hit) return hit;
+    const existing = await galleryUrlFor(cfg, file.filename, file.bytes.byteLength);
+    if (existing) {
+      seen.set(digest, existing);
+      return existing;
+    }
     const fileUrl = await uploadToFileManager(cfg, file);
     await registerInGallery(cfg, {
       fileUrl,
@@ -217,7 +270,9 @@ export function foreignMedia(refs: MediaRef[], account: string): MediaRef[] {
 function filenameFor(url: string): string {
   try {
     const base = new URL(url, "https://x").pathname.split("/").filter(Boolean).pop() ?? "image";
-    return decodeURIComponent(base).replace(/[^\w.\- ]/g, "_").slice(-80) || "image";
+    // Keep accents: this name is what shows in the Admin's picker, and "Albóndigas.jpg" turning
+    // into "Alb_ndigas.jpg" makes the gallery unsearchable for the person who has to pick it.
+    return decodeURIComponent(base).replace(/[/\\?%*:|"<>]/g, "_").slice(-80) || "image";
   } catch {
     return "image";
   }

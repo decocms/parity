@@ -75,7 +75,20 @@ describe("rehostMedia", () => {
     expect(collectMediaUrls(data).every((r) => r.url === OWN)).toBe(true);
   });
 
-  it("leaves an unreachable source alone and says why", async () => {
+it("keeps accents in the uploaded name — that name is what the Admin's picker shows", async () => {
+    const uploaded: string[] = [];
+    await rehostMedia(entry("https://cdn.old.com/files/7%20-%20Alb%C3%B3ndigas.jpg"), {
+      fetchBytes: fetchOk,
+      put: async (f) => {
+        uploaded.push(f.filename);
+        return OWN;
+      },
+      account: "electroluxecfaststore",
+    });
+    expect(uploaded).toEqual(["7 - Albóndigas.jpg"]);
+  });
+
+    it("leaves an unreachable source alone and says why", async () => {
     const { data, report } = await rehostMedia(entry(AZURE), {
       fetchBytes: fetchDead,
       put: async () => OWN,
