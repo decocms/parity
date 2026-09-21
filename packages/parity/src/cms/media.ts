@@ -218,7 +218,10 @@ export function putMedia(cfg: CmsConfig): MediaPutter {
       seen.set(digest, existing);
       return existing;
     }
-    const fileUrl = await uploadToFileManager(cfg, file);
+    // One retry. Rehosting a store is hundreds of uploads and the gateway drops one now and then —
+    // 1 in 131 on the run this was written for, with an error that says nothing useful
+    // ("Cannot read properties of undefined"). The same bytes and name succeeded immediately after.
+    const fileUrl = await uploadToFileManager(cfg, file).catch(() => uploadToFileManager(cfg, file));
     await registerInGallery(cfg, {
       fileUrl,
       filename: file.filename,
