@@ -78,7 +78,7 @@ mechanism, don't design a new one per migration.
 ## Bootstrapping a site's content (the part the template doesn't ship)
 
 The template ships zero decofiles on purpose — content is per-site. This is
-where `parity migrate`'s VTEX IO capture pays off: it already reads
+where `parity capture`'s VTEX IO capture pays off: it already reads
 `window.__RUNTIME__` on every captured page and writes `blocks.json` with
 each block's **resolved content** (banner images/text/links/shelf config)
 plus downloaded content images. Emit that as `.deco/blocks/*.json` shaped to

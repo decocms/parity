@@ -60,7 +60,7 @@ survives even nested inside a lower-priority generic container) — see
 
 ### Repeated-component collapse
 
-`extract` and `parity migrate` run the exact same detector, and both
+`extract` and `parity capture` run the exact same detector, and both
 collapse near-identical repeated components (e.g. every `<li>` inside a
 carousel, or a row of shelves) to one representative **before** the
 expensive per-component capture — same `structuralSignatures` +

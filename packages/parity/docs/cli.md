@@ -10,20 +10,20 @@
 | `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
 | `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
-| `parity cache-gap` | Cand-only cache-gap probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase |
+| `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. `parity cache-gap` is a deprecated alias |
 | `parity serve` | Local HTTP server with iframe proxy so side-by-side tab works for any site |
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
-| `parity compare` | Compare a run against a baseline |
-| `parity baseline` | Manage baselines (`set`, `list`, `unset`) |
+| `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
+| `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
-| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles |
-| `parity fix` | Pixel-perfect bundle: heatmap + CSS source + LLM-ready Markdown prompt |
+| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles. `--all` turns on every facet (heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
+| `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
 | `parity plan page` | Per-page worksheet: what to build, what to validate, what is deliberately divergent, with a runnable `parity section` per checkable component (`--cand`, `--json`) |
 | `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
@@ -182,13 +182,13 @@ even if the candidate's path changes again later.
 ### `--pages` is always a list of paths (issue #413)
 
 `--pages` means "a comma-separated list of paths" on every command that takes
-it — `run`, `audit`, `extract`, `migrate`. A bare number (e.g. `--pages 20`) is
+it — `run`, `audit`, `extract`, `capture`. A bare number (e.g. `--pages 20`) is
 rejected up front with an error naming `--limit` — it used to be silently read
 as the literal path `/20`, which produced a plausible-looking but bogus
-report on a 404 page. `extract`/`migrate` additionally accept the
+report on a 404 page. `extract`/`capture` additionally accept the
 `category-auto`/`pdp-auto` auto-discovery tokens alongside literal paths.
 
-`cache` and `cache-gap` are the exception: they crawl the sitemap and take a
+`cache` and `cache probe` are the exception: they crawl the sitemap and take a
 page **count**, not a list, spelled `--limit <n>` (matching `parity vitals
 --limit`). Those two commands still accept `--pages <n>` as a deprecated
 spelling for one release cycle — it keeps working, but prints a warning
@@ -340,7 +340,7 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   plp/pdp), and skips CEP. Every scope decision is printed, never silent.
 - **Auto-detection** — when `--profile` is omitted, the profile is derived from
   the prod home page's HTML and platform. The commerce **backend** is checked
-  first (the same live-stack classifier `migrate` uses): a deco/custom
+  first (the same live-stack classifier `capture` uses): a deco/custom
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`
   regardless of what host it's on — a deco storefront on a `.deco.site` host
   in front of VTEX is commerce, not content (issue #409). Only when no
@@ -367,10 +367,10 @@ The visual prompt focuses *only* on visual diffs, references the screenshot path
 
 ## Pixel-perfect fix loop
 
-When `parity run` flags a section but you want the LLM to actually patch it, `parity fix` bundles every signal into one Markdown prompt:
+When `parity run` flags a section but you want the LLM to actually patch it, `parity section --all` bundles every signal into one Markdown prompt (`--all` turns on HTML diff + screenshot + computed-styles + heatmap + CSS source + prompt + LLM summary at once — the shortcut formerly named `parity fix`; that name still works and prints a deprecation notice):
 
 ```bash
-parity fix \
+parity section --all \
   --prod https://www.example.com \
   --cand https://example.deco-cx.workers.dev \
   --selector 'header'
@@ -392,14 +392,14 @@ become hashed CSS Modules, `data-fs-*` attributes replace utility classes. Pass
 the candidate's own selector so the cand side resolves at all:
 
 ```bash
-parity fix \
+parity section --all \
   --prod https://www.electrolux.com.ec \
   --cand http://localhost:3000 \
   --selector '.vtex-store-components-3-x-container' \
   --cand-selector '[data-fs-product-shelf]'
 ```
 
-Both `parity section` and `parity fix` accept it; it defaults to `--selector`.
+`parity section` accepts `--cand-selector` with or without `--all`; it defaults to `--selector`.
 When the two differ, the generated prompt states both selectors and tells the
 LLM to compare rendered output and computed styles rather than class names —
 otherwise it reads the expected port divergence as the bug to fix.

@@ -1,8 +1,13 @@
-# `parity migrate` — phased, AI-ready migration capture
+# `parity capture` — phased, AI-ready migration capture
+
+> Canonical name is `capture` (issue #415) — the command scrapes a site and
+> writes a folder, it doesn't touch a line of code, and the old name `migrate`
+> collided with `/parity:migrate`, the slash command that runs the whole
+> 14-phase migration. `parity migrate` still works as a deprecated alias.
 
 ## Why
 
-`parity extract` snapshots a site's components. `parity migrate` goes further:
+`parity extract` snapshots a site's components. `parity capture` goes further:
 it runs a **phased migration capture** over one live storefront and produces a
 **target-agnostic, token-lean bundle + prompt** for a migration agent — theme,
 classified pages, and per-component detail (suggested Tailwind classes,
@@ -16,7 +21,7 @@ its work in what the site actually renders.
 ## Usage
 
 ```bash
-parity migrate --url https://loja.com \
+parity capture --url https://loja.com \
   [--pages /,category-auto,pdp-auto] \
   [--components header,footer,nav,shelf,minicart] \
   [--target faststore] \
@@ -153,7 +158,7 @@ source of truth; the `faststore` playbook spells this out.
 
 ### Starter theme per target
 
-Every target declares its own starter theme in `src/migrate/targets/index.ts`, and `migrate` writes
+Every target declares its own starter theme in `src/migrate/targets/index.ts`, and `capture` writes
 whichever the `--target` resolves to:
 
 | target | file | shape |
@@ -428,10 +433,10 @@ learned-selectors.json
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running
-`parity migrate` again therefore **would** wipe every recorded decision — and with the plan
+`parity capture` again therefore **would** wipe every recorded decision — and with the plan
 committed, that wipe lands as a diff nobody wrote.
 
-`migrate` now merges instead: the fresh capture owns the row *set*, the previous plan owns the
+`capture` now merges instead: the fresh capture owns the row *set*, the previous plan owns the
 *decisions*. It prints how many were carried, and warns by name when a component that had a
 decision is no longer in the capture — a decision disappearing should never be silent.
 
@@ -464,7 +469,7 @@ reading only the capture still sees them and ports them from the source code.
 
 ## VTEX IO stores (block tree)
 
-When the site is a VTEX IO storefront, `migrate` reads the store's **real
+When the site is a VTEX IO storefront, `capture` reads the store's **real
 declarative block tree** from `window.__RUNTIME__` (the render-runtime
 serialized into the page) **on every captured page** (home + PLP + PDP +
 institutional), merging them by treePath — so the whole store's content is
@@ -489,7 +494,7 @@ additive — DOM capture still runs and remains the target-agnostic fallback.
 
 ## Relationship to `extract`
 
-`migrate` reuses `extract`'s capture primitives (`detectComponents`,
+`capture` reuses `extract`'s capture primitives (`detectComponents`,
 `extractComponent`, `section-capture`) and adds the theme phase, the Tailwind
 IR, interaction/e2e capture, page classification, resume, and the target
 playbook. `extract` stays the lower-level, single-snapshot command.

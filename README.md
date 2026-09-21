@@ -13,7 +13,7 @@ migration, and the Claude Code plugin that runs one.
 compares two URLs and reports UI, functional, SEO, visual and Web Vitals deltas
 with an LLM-ranked HTML report and a 0–100 score.
 
-**Migration** answers "what do I have to build?" — `parity migrate` captures a
+**Migration** answers "what do I have to build?" — `parity capture` captures a
 live storefront (theme, pages, components) into a target-agnostic bundle an
 agent can build from, whether or not the source code still exists.
 
