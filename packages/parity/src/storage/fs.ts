@@ -9,7 +9,6 @@ export interface RunPaths {
   screenshotsDir: string;
   harDir: string;
   tracesDir: string;
-  consoleDir: string;
   runLog: string;
 }
 
@@ -26,16 +25,9 @@ export function createRunDir(outputDir: string, runId: string): RunPaths {
     screenshotsDir: join(runDir, "screenshots"),
     harDir: join(runDir, "har"),
     tracesDir: join(runDir, "traces"),
-    consoleDir: join(runDir, "console"),
     runLog: join(runDir, "run.log"),
   };
-  for (const dir of [
-    paths.runDir,
-    paths.screenshotsDir,
-    paths.harDir,
-    paths.tracesDir,
-    paths.consoleDir,
-  ]) {
+  for (const dir of [paths.runDir, paths.screenshotsDir, paths.harDir, paths.tracesDir]) {
     mkdirSync(dir, { recursive: true });
   }
   return paths;
@@ -50,7 +42,6 @@ export function getRunPaths(outputDir: string, runId: string): RunPaths {
     screenshotsDir: join(runDir, "screenshots"),
     harDir: join(runDir, "har"),
     tracesDir: join(runDir, "traces"),
-    consoleDir: join(runDir, "console"),
     runLog: join(runDir, "run.log"),
   };
 }

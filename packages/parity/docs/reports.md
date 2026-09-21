@@ -1,15 +1,15 @@
 # Reports
 
-Every parity command that produces HTML writes **one self-contained file** — CSS, JS and
-screenshots inlined — so a report can be attached to an email or dropped on a static host
-without carrying an asset folder.
+CSS and JS are always inlined. Whether **screenshots** are inlined too — and so whether the
+`.html` file is safe to email or drop on a static host by itself — depends on which command wrote
+it:
 
-| Output | Written by | Shape |
-| --- | --- | --- |
-| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dark dashboard, sidebar + tab per module |
-| `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle |
-| `<outDir>/report.html` | `parity migrate` | Light card stack: theme, assets, block mapping, per-page inventory |
-| `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways |
+| Output | Written by | Shape | Self-contained? |
+| --- | --- | --- | --- |
+| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dark dashboard, sidebar + tab per module | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
+| `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle | Yes — screenshots are base64 data URIs (`src/report/benchmark-html.ts`) |
+| `<outDir>/report.html` | `parity migrate` | Light card stack: theme, assets, block mapping, per-page inventory | Yes — screenshots are base64 data URIs (`src/migrate/exporters/html.ts`) |
+| `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways | Yes — carries no screenshots at all, just text/metrics (`src/report/deck-html.ts`) |
 
 Distinguish a `run` report from a `benchmark` report by the `<title>`.
 

@@ -303,8 +303,11 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   if (c.accepted.asIs.length) {
     console.log(chalk.gray(`  divergence accepted: ${c.accepted.asIs.join(", ")}`));
   }
-  if (c.settled.length) {
-    console.log(chalk.gray(`  no work needed: ${c.settled.join(", ")}`));
+  if (c.settledByStatus.done.length) {
+    console.log(chalk.green(`  ported and validated: ${c.settledByStatus.done.join(", ")}`));
+  }
+  if (c.settledByStatus.skipped.length) {
+    console.log(chalk.gray(`  skipped: ${c.settledByStatus.skipped.join(", ")}`));
   }
   for (const r of c.remaining) {
     const tag = r.status === "partial" ? chalk.yellow("partial") : chalk.red("pending");

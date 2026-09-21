@@ -40,7 +40,6 @@ describe("createRunDir + getRunPaths", () => {
     expect(existsSync(p.screenshotsDir)).toBe(true);
     expect(existsSync(p.harDir)).toBe(true);
     expect(existsSync(p.tracesDir)).toBe(true);
-    expect(existsSync(p.consoleDir)).toBe(true);
   });
 
   it("getRunPaths returns same paths without creating", () => {
