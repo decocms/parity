@@ -63,8 +63,8 @@ export function runAuditForPage(capture: PageCapture): PageAuditResult {
   pushSafe(issues, "audit-network", () =>
     auditNetwork(pageKey, capture.finalUrl || capture.url, capture.network),
   );
-  pushSafe(issues, "audit-images", () => auditImages(pageKey, capture.html));
-  pushSafe(issues, "audit-seo", () => auditSeo(pageKey, capture.html));
+  pushSafe(issues, "audit-images", () => auditImages(pageKey, capture.html ?? ""));
+  pushSafe(issues, "audit-seo", () => auditSeo(pageKey, capture.html ?? ""));
 
   return {
     pageKey,

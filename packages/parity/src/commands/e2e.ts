@@ -19,7 +19,7 @@ import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { loadLearned, saveLearned } from "../learned/repo.ts";
 import { isLlmAvailable } from "../llm/client.ts";
 import { renderAuditHtmlReport } from "../report/audit-render.ts";
-import { createRunDir, newRunId } from "../storage/fs.ts";
+import { createRunDir, newRunId, writeRunReportJson } from "../storage/fs.ts";
 import type {
   CheckResult,
   FlowCapture,
@@ -327,27 +327,19 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     durationMs,
   });
   writeFileSync(paths.reportHtml, html, "utf8");
-  writeFileSync(
-    paths.reportJson,
-    `${JSON.stringify(
-      {
-        runId,
-        mode: "e2e",
-        url: opts.url,
-        flows,
-        viewports,
-        cep: rc.cep,
-        timestamp: new Date(startedAt).toISOString(),
-        durationMs,
-        ...enriched,
-        flowCaptures: allFlows,
-        flowChecks: flowCheckResults,
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
+  writeRunReportJson(paths.runDir, {
+    runId,
+    mode: "e2e",
+    url: opts.url,
+    flows,
+    viewports,
+    cep: rc.cep,
+    timestamp: new Date(startedAt).toISOString(),
+    durationMs,
+    ...enriched,
+    flowCaptures: allFlows,
+    flowChecks: flowCheckResults,
+  });
 
   if (opts.json) {
     console.log(

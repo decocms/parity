@@ -88,7 +88,7 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
 function navLinks(page: PageCapture): NavLink[] {
   const out: NavLink[] = [];
   try {
-    const $ = cheerio.load(page.html);
+    const $ = cheerio.load(page.html ?? "");
     $("header a[href], nav a[href]").each((_, el) => {
       const href = $(el).attr("href")?.trim();
       if (!href) return;
@@ -104,7 +104,7 @@ function navLinks(page: PageCapture): NavLink[] {
 function deadAnchors(page: PageCapture): string[] {
   const dead: string[] = [];
   try {
-    const $ = cheerio.load(page.html);
+    const $ = cheerio.load(page.html ?? "");
     const seen = new Set<string>();
     $("header a[href^='#'], nav a[href^='#']").each((_, el) => {
       const href = $(el).attr("href")?.trim();

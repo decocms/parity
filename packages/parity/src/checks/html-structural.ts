@@ -9,8 +9,8 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const issues: Issue[] = [];
 
   for (const pair of pairs) {
-    const prodSnap = snapshotDom(pair.prod.html);
-    const candSnap = snapshotDom(pair.cand.html);
+    const prodSnap = snapshotDom(pair.prod.html ?? "");
+    const candSnap = snapshotDom(pair.cand.html ?? "");
     const diff = diffDom(prodSnap, candSnap, { countTolerance: 2 });
 
     // Split the count deltas: structural tags (h1/forms/buttons/…) are a

@@ -79,7 +79,7 @@ function countFontRequests(network: NetworkEntry[]): { total: number; sample: st
 /** Best-effort read of the declared font-family from inline CSS / `--font-*` vars. */
 function declaredFamilies(page: PageCapture): string | null {
   try {
-    const $ = cheerio.load(page.html);
+    const $ = cheerio.load(page.html ?? "");
     const css = $("style").text();
     const m = css.match(/--font-[\w-]*:\s*([^;}]+)/) || css.match(/font-family:\s*([^;}]+)/);
     return m?.[1] ? m[1].trim().replace(/["']/g, "") : null;

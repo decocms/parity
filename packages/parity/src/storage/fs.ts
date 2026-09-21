@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
 
 export interface RunPaths {
@@ -55,9 +56,33 @@ export function getRunPaths(outputDir: string, runId: string): RunPaths {
   };
 }
 
-export function writeRunReportJson(runDir: string, run: Run): string {
+/**
+ * Drops `pages[].html` before serialization. The raw HTML is only needed
+ * while checks run against the in-memory report object (html-structural,
+ * meta-seo, image-health, …); nothing reads it back from report.json
+ * afterwards, and it was ~88 MB / 95% of a full run's file (issue #411).
+ * Returns a shallow copy — the caller's in-memory object (and its later
+ * checks) keep `html`. Generic over anything shaped like `{ flowCaptures }`
+ * so both `parity run`'s `Run` and `parity e2e`'s ad-hoc report object go
+ * through the same strip.
+ */
+function stripCaptureHtml<T extends { flowCaptures?: FlowCapture[] }>(run: T): T {
+  if (!run.flowCaptures) return run;
+  return {
+    ...run,
+    flowCaptures: run.flowCaptures.map((flow) => ({
+      ...flow,
+      pages: flow.pages.map(({ html: _html, ...page }) => page),
+    })),
+  };
+}
+
+export function writeRunReportJson<T extends { flowCaptures?: FlowCapture[] }>(
+  runDir: string,
+  run: T,
+): string {
   const path = join(runDir, "report.json");
-  writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`, "utf8");
+  writeFileSync(path, `${JSON.stringify(stripCaptureHtml(run), null, 2)}\n`, "utf8");
   return path;
 }
 

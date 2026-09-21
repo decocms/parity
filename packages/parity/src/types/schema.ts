@@ -137,7 +137,16 @@ export const PageCapture = z.object({
   viewport: Viewport,
   side: Side,
   durationMs: z.number(),
-  html: z.string(),
+  /**
+   * Raw page HTML, used by checks (html-structural, meta-seo, image-health,
+   * etc.) while the run is in progress. NOT persisted to report.json —
+   * `writeRunReportJson` strips it before serializing, since 96 pages'
+   * worth was ~88 MB (95% of the file) and nothing reads it back after the
+   * checks that consume it have run. Capture it standalone via
+   * `parity html --url`. Optional here only so `Run.parse` still accepts
+   * report.json files written after that strip. Issue #411.
+   */
+  html: z.string().optional(),
   /** Representative value per metric — the median across runs when captured with `runs > 1`, else the single sample. */
   vitals: WebVitals,
   /** Full per-metric stats (median/p75/min/max + raw samples), present only when captured with `runs > 1`. Issue #179. */

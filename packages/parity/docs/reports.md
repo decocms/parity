@@ -13,6 +13,14 @@ without carrying an asset folder.
 
 Distinguish a `run` report from a `benchmark` report by the `<title>`.
 
+## `report.json` does not keep raw page HTML
+
+`flowCaptures[].pages[].html` is only kept in memory while checks run (html-structural,
+meta-seo, image-health, …); `writeRunReportJson` strips it before writing `report.json`
+to disk. A full run's raw HTML across ~96 pages was ~88 MB, 95% of the file, and no
+reader — `report`, `prompt`, `explain`, `compare`, `report.html` itself — ever read it
+back. Need a page's raw HTML? Capture it standalone with `parity html --url <url>`.
+
 ## Template kits
 
 Two copy-paste kits live in [`templates/`](../templates). Neither is imported by the CLI — they
