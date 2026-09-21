@@ -87,7 +87,7 @@ interface Icons {
 
 function extractIcons(page: PageCapture): Icons {
   try {
-    const $ = cheerio.load(page.html);
+    const $ = cheerio.load(page.html ?? "");
     const icon =
       $('link[rel~="icon"]').first().attr("href")?.trim() ||
       $('link[rel="apple-touch-icon"]').first().attr("href")?.trim() ||

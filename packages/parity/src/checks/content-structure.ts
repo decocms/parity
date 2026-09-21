@@ -95,8 +95,8 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
 
   for (const [prodPage, candPage] of pairs) {
     const path = pathOf(prodPage.url);
-    const a = readStructure(prodPage.html);
-    const b = readStructure(candPage.html);
+    const a = readStructure(prodPage.html ?? "");
+    const b = readStructure(candPage.html ?? "");
 
     // Nothing to compare against: prod is a stub too, so the candidate is not behind.
     if (a.chars < 500) continue;

@@ -67,6 +67,11 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
 }
 ```
 
+`flowCaptures[].pages[].html` (the raw page HTML each check consumes while the run
+is live) is **not** persisted — a full run's captures were 88 MB of it, 95% of the
+file, and nothing reads it back afterwards (issue #411). Need the raw HTML for a
+specific URL? Capture it standalone with `parity html --url <url>`.
+
 To programmatically decide if a migration is ready:
 
 ```ts

@@ -1057,8 +1057,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       const prodPdp = findPdpCapture(allFlowCaptures, "prod");
       const candPdp = findPdpCapture(allFlowCaptures, "cand");
       if (prodPdp && candPdp) {
-        const fpProd = fingerprintPdp(prodPdp.html);
-        const fpCand = fingerprintPdp(candPdp.html);
+        const fpProd = fingerprintPdp(prodPdp.html ?? "");
+        const fpCand = fingerprintPdp(candPdp.html ?? "");
         const verdict = await matchPdps(fpProd, fpCand);
         if (verdict !== "same") {
           spinner.warn(

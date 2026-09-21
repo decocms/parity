@@ -81,6 +81,56 @@ describe("writeRunReportJson / writeRunReportHtml + loadRun", () => {
     writeFileSync(p.reportJson, JSON.stringify({ not: "a run" }));
     expect(() => loadRun(dir.path, "bad")).toThrow();
   });
+
+  // Issue #411: a full run's report.json was 93 MB, 95% of it raw page
+  // HTML that no post-run reader (report/prompt/explain/compare/loadRun)
+  // ever reads back — it's only needed by checks while the run is live.
+  it("drops pages[].html on disk but keeps it on the in-memory run", () => {
+    const p = createRunDir(dir.path, "run-html");
+    const bigHtml = "<html>".padEnd(50_000, "x");
+    const run = makeRun({
+      id: "run-html",
+      flowCaptures: [
+        {
+          flow: "homepage",
+          side: "cand",
+          viewport: "mobile",
+          totalDurationMs: 100,
+          pages: [
+            {
+              url: "https://cand.example.com/",
+              finalUrl: "https://cand.example.com/",
+              status: 200,
+              viewport: "mobile",
+              side: "cand",
+              durationMs: 50,
+              html: bigHtml,
+              vitals: { lcp: null, cls: null, inp: null, fcp: null, ttfb: null },
+              console: [],
+              network: [],
+              screenshotPath: "screenshots/home.png",
+            },
+          ],
+        },
+      ],
+    });
+
+    writeRunReportJson(p.runDir, run);
+
+    // The in-memory object is untouched — checks running before this
+    // write still see `html` (writeRunReportJson must strip, not mutate).
+    expect(run.flowCaptures[0]?.pages[0]?.html).toBe(bigHtml);
+
+    const onDisk = readFileSync(p.reportJson, "utf8");
+    expect(onDisk).not.toContain(bigHtml);
+    expect(onDisk).not.toContain('"html"');
+
+    // Everything else about the page capture still round-trips.
+    const loaded = loadRun(dir.path, "run-html");
+    const loadedPage = loaded.flowCaptures[0]?.pages[0];
+    expect(loadedPage?.url).toBe("https://cand.example.com/");
+    expect(loadedPage?.html).toBeUndefined();
+  });
 });
 
 describe("listRuns", () => {
