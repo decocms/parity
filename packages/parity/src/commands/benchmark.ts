@@ -17,7 +17,7 @@ import { type Platform, detectPlatform, detectSiteProfile } from "../learned/pla
 import { loadLearned } from "../learned/repo.ts";
 import { isLlmAvailable, providerLabel } from "../llm/client.ts";
 import { discoverSelectorsFromUrl, mergeDiscoveredSelectors } from "../llm/discover-selectors.ts";
-import { renderBenchmarkHtml } from "../report/benchmark-html.ts";
+import { renderBenchmarkHtml, speedupHeadline } from "../report/benchmark-html.ts";
 import { createRunDir, newRunId } from "../storage/fs.ts";
 import type { Side, Viewport } from "../types/schema.ts";
 
@@ -259,9 +259,14 @@ function printSummary(report: BenchmarkReport): void {
     if (!prod || !cand) continue;
     console.log("");
     console.log(chalk.bold(`  [${viewport}] tempo total da jornada`));
-    const speedup = cand.totalMs > 0 ? prod.totalMs / cand.totalMs : 0;
+    const head = speedupHeadline(prod, cand);
+    const speedupText = !head.reliable
+      ? chalk.yellow("inconclusivo — passo(s) capado(s)/com erro, ver abaixo")
+      : head.value >= 1
+        ? chalk.green(`${head.value.toFixed(1)}× mais rápido`)
+        : chalk.yellow(`${head.value.toFixed(2)}×`);
     console.log(
-      `    Fresh ${chalk.cyan(fmt(prod.totalMs))} → TanStack ${chalk.magenta(fmt(cand.totalMs))}  ${speedup >= 1 ? chalk.green(`${speedup.toFixed(1)}× mais rápido`) : chalk.yellow(`${speedup.toFixed(2)}×`)}`,
+      `    Fresh ${chalk.cyan(fmt(prod.totalMs))} → TanStack ${chalk.magenta(fmt(cand.totalMs))}  ${speedupText}`,
     );
     for (const cs of cand.steps) {
       const ps = prod.steps.find((s) => s.step === cs.step);

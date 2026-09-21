@@ -462,3 +462,15 @@ unchanged.
 
 Broken steps (a route the candidate doesn't have, pagination that didn't advance) are
 flagged red and listed in a warning banner instead of being reported as a fake win.
+
+**A step that hit its readiness cap is marked, not measured (#408).** Each step's
+readiness signal (the product image rendering, or `load`+`networkidle` on the content
+journey) either fires before the cap or it doesn't — there's no in-between. A step
+that never got the signal is recorded `ok: false` with a note explaining it hit the
+cap, exactly like an error page or a missing route; a phase aggregated across several
+measured passes is only `ok: true` when **every** pass came back clean (one lucky pass
+among several timeouts no longer launders the phase to a pass). When either side has
+at least one such step, the report's hero number reads **"inconclusivo"** instead of a
+bare "N× faster" — the per-step times are still shown (with the failing ones red and
+the warning banner underneath), but the headline claim is withheld until every step on
+both sides actually measured something.
