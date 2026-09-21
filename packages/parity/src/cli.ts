@@ -14,6 +14,7 @@ import {
   cmsMediaScanCommand,
   cmsPullCommand,
   cmsPushCommand,
+  cmsRenameCommand,
   cmsRestoreCommand,
   cmsRmCommand,
   cmsSchemaPushCommand,
@@ -705,6 +706,21 @@ program
             allowMain: Boolean(opts.allowMain),
             json: Boolean(opts.json),
           }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("rename")
+      .description(
+        "Rename an entry. The name is all the Admin listing shows, and a duplicate that was never renamed leaves a \"<template> - Copy\" nobody can identify. Dry run unless --yes.",
+      )
+      .requiredOption("--entry <id>", "Entry id (from `parity cms ls`)")
+      .requiredOption("--name <name>", "New name")
+      .option("--yes", "Actually rename. Without it, this is a dry run.", false)
+      .option("--json", "Emit structured JSON instead of human-readable text", false)
+      .action(async (opts) => {
+        process.exit(
+          await cmsRenameCommand({ entry: opts.entry, name: opts.name, yes: Boolean(opts.yes), json: Boolean(opts.json) }),
         );
       }),
   )

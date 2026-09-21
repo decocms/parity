@@ -7,6 +7,7 @@ import {
   cmsCreateCommand,
   cmsDoctorCommand,
   cmsPushCommand,
+  cmsRenameCommand,
   cmsRestoreCommand,
   cmsSchemaPushCommand,
   cmsUndoCommand,
@@ -688,5 +689,45 @@ describe("cms create", () => {
     );
     const printed = vi.mocked(console.error).mock.calls.flat().join("\n");
     expect(printed).toMatch(/rejected payload: .*new1-rejected\.json/);
+  });
+});
+
+describe("cms rename", () => {
+  /** `ls` first, so the output can name what it is renaming instead of echoing a uuid. */
+  function renameServer(entries: { id: string; name: string; contentTypeId: string }[]) {
+    const calls: CmsRequest[] = [];
+    const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+      calls.push(req);
+      if (req.path.includes("/entries?")) return { entries } as T;
+      return {} as T;
+    };
+    return { calls, call };
+  }
+  const one = [{ id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "Landing Page - Copy", contentTypeId: "landingPage" }];
+
+  it("renames, and says what it renamed", async () => {
+    const { calls, call } = renameServer(one);
+    const code = await cmsRenameCommand({ entry: one[0]!.id, name: "Centro de Ayuda", yes: true }, call);
+    expect(code).toBe(0);
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.path).toContain(`/entries/${one[0]!.id}/rename`);
+    expect(put?.body).toEqual({ name: "Centro de Ayuda" });
+  });
+
+  it("is a dry run without --yes", async () => {
+    const { calls, call } = renameServer(one);
+    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "X" }, call)).toBe(0);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("refuses an id that is not on the account, instead of writing into the void", async () => {
+    const { calls, call } = renameServer([]);
+    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "X", yes: true }, call)).toBe(1);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("refuses an empty name", async () => {
+    const { call } = renameServer(one);
+    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "   ", yes: true }, call)).toBe(1);
   });
 });

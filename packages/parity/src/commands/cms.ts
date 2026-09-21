@@ -1117,3 +1117,42 @@ export async function cmsMediaRehostCommand(
     return fail(err);
   }
 }
+
+/**
+ * Rename an entry. The name is the only thing the Admin listing shows, and `cms create` is what
+ * usually gets it wrong: it duplicates a template and renames the copy, so a failure between the
+ * two steps — or a duplicate made in the Admin — leaves a "<template> - Copy" sitting in the list
+ * with no way to fix it from here.
+ */
+export async function cmsRenameCommand(
+  opts: { entry: string; name: string; yes?: boolean; json?: boolean },
+  call: CmsCaller = callCms
+): Promise<number> {
+  const cfg = config();
+  if (!cfg) return 1;
+  if (!UUID.test(opts.entry)) return fail(new Error(`Not an entry id: ${opts.entry}`));
+  const name = opts.name.trim();
+  if (!name) return fail(new Error("Name cannot be empty."));
+
+  try {
+    const entries = await listEntries(cfg, {}, call);
+    const entry = entries.find((e) => e.id === opts.entry);
+    if (!entry) return fail(new Error(`No entry ${opts.entry} on ${cfg.account}/${cfg.store}.`));
+
+    if (!opts.yes) {
+      console.log(chalk.yellow("dry run — nothing renamed. Pass --yes."));
+      console.log(`  ${entry.name} → ${name}  ${chalk.dim(`(${entry.contentTypeId})`)}`);
+      return 0;
+    }
+
+    await renameEntry(cfg, { entryId: opts.entry, name }, call);
+    if (opts.json) {
+      console.log(JSON.stringify({ entry: opts.entry, from: entry.name, to: name }, null, 2));
+      return 0;
+    }
+    console.log(`${chalk.green("✓")} ${entry.name} → ${name}`);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
