@@ -328,6 +328,12 @@ export interface PlanProgress {
      * difference" and "we did it better" are the two lines a stakeholder actually asks about.
      */
     accepted: { asIs: string[]; upgrade: string[] };
+    /**
+     * `settled` split by the reason, so a component that was actually ported and validated
+     * (`done`) isn't reported the same way as one nobody touched on purpose (`skipped`) —
+     * `as-is`/`upgrade` are already split out into `accepted` above.
+     */
+    settledByStatus: { done: string[]; skipped: string[] };
     /** Names still to build — `pending` + `partial` (partial flagged separately). */
     remaining: { name: string; status: ComponentStatus; scope: string; origin: ComponentOrigin }[];
   };
@@ -357,12 +363,15 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
     skipped: 0,
   };
   const settled: string[] = [];
+  const settledByStatus: PlanProgress["components"]["settledByStatus"] = { done: [], skipped: [] };
   const accepted: PlanProgress["components"]["accepted"] = { asIs: [], upgrade: [] };
   const remaining: PlanProgress["components"]["remaining"] = [];
   for (const c of plan.components) {
     compByStatus[c.status] = (compByStatus[c.status] ?? 0) + 1;
     if (c.status === "as-is") accepted.asIs.push(c.name);
     if (c.status === "upgrade") accepted.upgrade.push(c.name);
+    if (c.status === "done") settledByStatus.done.push(c.name);
+    if (c.status === "skipped") settledByStatus.skipped.push(c.name);
     if (SETTLED.has(c.status)) settled.push(c.name);
     else
       remaining.push({
@@ -390,6 +399,7 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
       total: plan.components.length,
       byStatus: compByStatus,
       settled,
+      settledByStatus,
       accepted,
       remaining,
     },

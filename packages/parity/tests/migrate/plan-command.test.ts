@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { planSetStatusCommand } from "../../src/commands/plan.ts";
+import { planSetStatusCommand, planStatusCommand } from "../../src/commands/plan.ts";
 import { type MigrationPlan, loadPlan, savePlan } from "../../src/migrate/plan.ts";
 
 function planWith(): MigrationPlan {
@@ -57,5 +57,42 @@ describe("parity plan set-status", () => {
 
   it("errors when no plan exists in the dir", () => {
     expect(planSetStatusCommand(dir, "ProductShelf", "done")).toBe(1);
+  });
+});
+
+describe("parity plan status", () => {
+  let dir: string;
+  let logSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "parity-plan-status-"));
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  it("does not call a `done` component 'no work needed' — that's the skipped ones", () => {
+    const plan = planWith();
+    plan.components[0]!.status = "done";
+    plan.components.push({
+      name: "Footer",
+      role: "footer",
+      scope: "page",
+      origin: "both",
+      status: "skipped",
+      file: null,
+    });
+    savePlan(dir, plan);
+
+    expect(planStatusCommand(dir, false)).toBe(0);
+    const lines = logSpy.mock.calls.map((c) => String(c[0]));
+
+    expect(lines.some((l) => l.includes("no work needed"))).toBe(false);
+    expect(lines.some((l) => l.includes("ProductShelf") && l.includes("ported and validated"))).toBe(
+      true,
+    );
+    expect(lines.some((l) => l.includes("Footer") && l.includes("skipped"))).toBe(true);
   });
 });
