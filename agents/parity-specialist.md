@@ -37,10 +37,16 @@ guess flags.
 | vitals | **iterating** on one page's perf (quick regression signal between edits) | `parity vitals --prod <prodUrl> --cand <candUrl> --urls <path> --no-lighthouse` |
 | vitals | **final** validation / need PageSpeed-comparable numbers + opportunities to feed `perf-optimizer` | `parity vitals --prod <prodUrl> --cand <candUrl> --urls <path>` (Lighthouse is the default) |
 | vitals | localize a vitals regression across the site | `parity vitals --prod <prodUrl> --cand <candUrl> --limit 10 --no-lighthouse` (fast sweep to find WHERE), then re-run the worst page(s) without `--no-lighthouse` |
-| cache | candidate shipping uncached assets | `parity cache --cand <candUrl> --pages 30` |
-| cache-gap | HTML hit rate low / suspected cache-key leak | `parity cache-gap --url <candUrl> --pages 20` |
-| cache-gap | loader entry sizing, eviction suspicion | `parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0` |
-| cache-gap | full sweep after a cache config change | `parity cache-gap --url <candUrl> --dir <repoPath> --pages 20 --loaders` |
+| cache | candidate shipping uncached assets | `parity cache --cand <candUrl> --limit 30` |
+| cache-gap | HTML hit rate low / suspected cache-key leak | `parity cache-gap --url <candUrl> --limit 20` |
+| cache-gap | loader entry sizing, eviction suspicion | `parity cache-gap --url <candUrl> --dir <repoPath> --loaders --limit 0` |
+| cache-gap | full sweep after a cache config change | `parity cache-gap --url <candUrl> --dir <repoPath> --limit 20 --loaders` |
+
+Note: `--pages` is always a comma-separated list of PATHS across parity
+(`run`/`audit`/`extract`/`migrate`) — never a count. `cache`/`cache-gap` take a
+count via `--limit <n>` (see issue #413). Don't reuse `--pages <n>` here just
+because it worked on `cache-gap` in a previous release — it's deprecated and
+warns.
 
 `cache` vs `cache-gap`: `cache` asks whether static assets are cacheable by the
 browser/CDN; `cache-gap` asks whether the worker's own HTML and loader caches

@@ -74,7 +74,7 @@ category worse than prod — "equal or better") and a **Agentic Navigation** com
 ## `parity cache` — CDN cache opportunities (cand-side)
 
 ```
-parity cache --cand <candUrl> --pages 30
+parity cache --cand <candUrl> --limit 30
 parity cache --cand <candUrl> --cand-only
 ```
 
@@ -84,9 +84,13 @@ shipping uncached assets. `--cand-only` skips the prod comparison.
 ## `parity cache-gap` — what breaks the worker's cache key (cand-only)
 
 ```
-parity cache-gap --url <candUrl> --pages 20
-parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0
+parity cache-gap --url <candUrl> --limit 20
+parity cache-gap --url <candUrl> --dir <repoPath> --loaders --limit 0
 ```
+
+`--pages` is always a list of paths everywhere in parity (`run`/`audit`/
+`extract`/`migrate`); `cache`/`cache-gap` take the page COUNT via `--limit <n>`
+instead (`--pages <n>` still works there but is deprecated — see issue #413).
 
 Repeated-request probe over plain HTTP, no browser. Three phases: measures the
 edge hit rate per route; then re-requests each proven-hitting route decorated

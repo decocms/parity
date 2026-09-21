@@ -21,7 +21,9 @@ Do NOT report `verdict.score` as a parity score — it is not comparable.
 Arguments:
 - `--url <url>` — candidate base URL (required)
 - `--dir <path>` — site repo root; unlocks the loader phase by reading real props from `.deco/blocks.gen.json`
-- `--pages <n>` — routes in the HTML phase, `0` skips it
+- `--limit <n>` — routes in the HTML phase, `0` skips it (`--pages <n>` still
+  works here but is deprecated — `--pages` is a path list everywhere else in
+  parity, see issue #413)
 - `--loaders` / `--loader-limit <n>` — loader phase, on by default when `--dir` is given
 - `--settle <ms>` — delay between priming and measuring; raise it if everything reads as MISS
 - `--samples <n>`, `--deep <n>`, `--decorations <list>`

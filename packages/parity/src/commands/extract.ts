@@ -13,6 +13,7 @@ import { componentDirName } from "../extract/naming.ts";
 import type { ExtractBundle, ExtractedComponent, ExtractedPage } from "../types/extract.ts";
 import { firstProductHrefFromPlpHtml } from "../engine/selector-discovery-pass.ts";
 import type { Viewport } from "../types/schema.ts";
+import { PLP_PDP_AUTO_TOKENS, parsePageList } from "../util/pages.ts";
 import { parseViewport } from "./section.ts";
 
 /**
@@ -71,9 +72,17 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
   const runDir = resolve(opts.outDir, host, runDirTimestamp);
   mkdirSync(runDir, { recursive: true });
 
+  let pageTokens: string[];
+  try {
+    pageTokens = parsePageList(opts.pages, { tokens: PLP_PDP_AUTO_TOKENS, fallback: ["/"] });
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
+    return 2;
+  }
+
   const browser = await launchBrowser({ headless: true });
   try {
-    const resolvedPages = await resolvePages(opts.url, opts.pages);
+    const resolvedPages = await resolvePages(opts.url, pageTokens);
     if (resolvedPages.length === 0) {
       console.error(chalk.red("nenhuma página resolvida a partir de --pages"));
       return 1;
@@ -173,13 +182,7 @@ function printResults(runDir: string, bundle: ExtractBundle): void {
   console.log("");
 }
 
-async function resolvePages(baseUrl: string, pagesSpec?: string): Promise<ResolvedPage[]> {
-  const tokens = (pagesSpec ?? "/")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const specs = tokens.length > 0 ? tokens : ["/"];
-
+async function resolvePages(baseUrl: string, specs: string[]): Promise<ResolvedPage[]> {
   const out: ResolvedPage[] = [];
   let cachedPlp: string | null | undefined;
   const resolvePlp = async (): Promise<string | null> => {

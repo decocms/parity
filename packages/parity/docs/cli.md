@@ -9,8 +9,8 @@
 | `parity journey` | CI-friendly: only the purchase journey, with JUnit / GitHub annotations |
 | `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
-| `parity cache` | CDN cache analysis, opportunities, request categorization |
-| `parity cache-gap` | Cand-only cache-gap probe: which decorations break the worker's cache key, which routes never cache, loader entry size |
+| `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
+| `parity cache-gap` | Cand-only cache-gap probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase |
 | `parity serve` | Local HTTP server with iframe proxy so side-by-side tab works for any site |
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity compare` | Compare a run against a baseline |
@@ -178,6 +178,28 @@ orphans instead of one comparison.
 
 The pairing key is the prod path, so `report.json` keys stay stable across runs
 even if the candidate's path changes again later.
+
+### `--pages` is always a list of paths (issue #413)
+
+`--pages` means "a comma-separated list of paths" on every command that takes
+it — `run`, `audit`, `extract`, `migrate`. A bare number (e.g. `--pages 20`) is
+rejected up front with an error naming `--limit` — it used to be silently read
+as the literal path `/20`, which produced a plausible-looking but bogus
+report on a 404 page. `extract`/`migrate` additionally accept the
+`category-auto`/`pdp-auto` auto-discovery tokens alongside literal paths.
+
+`cache` and `cache-gap` are the exception: they crawl the sitemap and take a
+page **count**, not a list, spelled `--limit <n>` (matching `parity vitals
+--limit`). Those two commands still accept `--pages <n>` as a deprecated
+spelling for one release cycle — it keeps working, but prints a warning
+pointing at `--limit`.
+
+```bash
+parity audit --url <candUrl> --pages 20        # ERROR: looks like a count; did you mean --limit 20?
+parity audit --url <candUrl> --pages /20        # OK — audits the literal path /20
+parity cache --cand <candUrl> --limit 30        # OK — crawls up to 30 sitemap pages
+parity cache --cand <candUrl> --pages 30        # OK, but deprecated — same as --limit 30
+```
 
 ### `--pages`/`--pages-file` scoping gap (issue #178)
 

@@ -72,6 +72,7 @@ import type {
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import { parsePageList, validatePageEntry } from "../util/pages.ts";
 import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
 import { serveRunAndBlock } from "./serve.ts";
 
@@ -1700,13 +1701,11 @@ function resolveExplicitPages(
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !l.startsWith("#"));
+    for (const line of lines) validatePageEntry(line, [], true);
     return lines.map(parsePagePair);
   }
   if (pagesList) {
-    const parts = pagesList
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parts = parsePageList(pagesList, { allowPairs: true, fallback: [] });
     if (parts.length === 0) return null;
     return parts.map(parsePagePair);
   }
