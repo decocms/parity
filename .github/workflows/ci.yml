@@ -8,6 +8,12 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Without a bound, a wedged step holds its runner for the 6-hour default.
+    # On 2026-09-21 a registry stall left `bun install` hung mid-download on
+    # main and on every open PR; each one sat on a runner, the pool starved,
+    # and a transient upstream blip became a repo-wide outage that also
+    # cancelled queued publishes. The whole job is ~3 minutes when healthy.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,8 +23,21 @@ jobs:
         with:
           bun-version: latest
 
+      # Bounded + retried: the failure mode is a stall, not an error. bun
+      # printed `Resolved, downloaded and extracted [42]` of 278 packages and
+      # then sat silent for 30 minutes — no timeout, no error, nothing to
+      # retry against. A per-attempt `timeout` turns that silence into an
+      # exit code, and the retry rides out a blip that a rerun-by-hand
+      # would have ridden out anyway.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 300 bun install --frozen-lockfile; then exit 0; fi
+            echo "::warning::bun install stalled or failed (attempt $attempt/3) — retrying"
+            sleep 10
+          done
+          echo "::error::bun install failed 3 times"
+          exit 1
 
       - name: Typecheck
         run: bun run check

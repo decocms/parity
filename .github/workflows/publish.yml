@@ -57,6 +57,10 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # See ci.yml for why: an unbounded step holds its runner for 6 hours, and
+    # a starved pool is how one registry stall cancelled three queued
+    # publishes on 2026-09-21. This job is ~2 minutes when healthy.
+    timeout-minutes: 20
     # workflow_dispatch exposes a branch picker; guard so it only ever runs
     # against main. Skip our own release commit as belt-and-suspenders (a
     # GITHUB_TOKEN push already won't re-trigger, but a manual re-run might).
@@ -116,8 +120,19 @@ jobs:
       - name: Upgrade npm to a version that supports OIDC trusted publishing
         run: npm install -g npm@latest
 
+      # Bounded + retried — same stall as ci.yml. A publish that hangs is
+      # worse than one that fails: `concurrency: publish-npm` queues behind
+      # it, and GitHub cancels the superseded queued runs, so those commits
+      # never publish at all.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 300 bun install --frozen-lockfile; then exit 0; fi
+            echo "::warning::bun install stalled or failed (attempt $attempt/3) — retrying"
+            sleep 10
+          done
+          echo "::error::bun install failed 3 times"
+          exit 1
 
       - name: Set version
         # Edit package.json directly. `npm version` chokes inside a workspace
