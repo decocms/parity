@@ -33,6 +33,8 @@ export interface ExtractedComponent {
   assets: ExtractedComponentAssets;
   links: ExtractedComponentLink[];
   textContent: string[];
+  /** Set when dedup collapsed this many structurally-identical siblings into this one (e.g. a carousel's `<li>`s). */
+  repeated?: number;
 }
 
 /** One resolved page (home / category-auto / pdp-auto / literal path) with its extracted components. */

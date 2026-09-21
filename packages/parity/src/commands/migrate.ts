@@ -21,7 +21,12 @@ import {
   nodeFetchBytes,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
-import { isGlobalRole, planComponentDedup, toMigratedComponent } from "../migrate/bundle.ts";
+import {
+  isGlobalRole,
+  planComponentDedup,
+  structuralSignatures,
+  toMigratedComponent,
+} from "../migrate/bundle.ts";
 import { jsonExporter } from "../migrate/exporters/json.ts";
 import { markdownExporter } from "../migrate/exporters/markdown.ts";
 import { htmlExporter } from "../migrate/exporters/html.ts";
@@ -678,34 +683,6 @@ async function discoverSitemapUrls(page: Page, baseUrl: string): Promise<string[
     return urls;
   } catch {
     return [];
-  }
-}
-
-/**
- * Cheap in-page structural signature per selector (tag + digit-free class set
- * + direct-child count). Same signature ⇒ treated as the same component for
- * dedup. Digits are stripped so hashed/utility class variants still match.
- */
-async function structuralSignatures(page: Page, selectors: string[]): Promise<string[]> {
-  try {
-    return await page.evaluate((sels: string[]) => {
-      return sels.map((s) => {
-        let el: Element | null = null;
-        try {
-          el = document.querySelector(s);
-        } catch {
-          return "";
-        }
-        if (!el) return "";
-        const cls = Array.from(el.classList)
-          .filter((c) => !/\d/.test(c))
-          .sort()
-          .join(".");
-        return `${el.tagName}|${cls}|${el.children.length}`;
-      });
-    }, selectors);
-  } catch {
-    return selectors.map(() => "");
   }
 }
 
