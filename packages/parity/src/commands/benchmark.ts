@@ -13,7 +13,7 @@ import {
 } from "../engine/benchmark.ts";
 import { launchBrowser, userAgentFor } from "../engine/browser.ts";
 import { loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform, profileForPlatform } from "../learned/platform.ts";
+import { type Platform, detectPlatform, detectSiteProfile } from "../learned/platform.ts";
 import { loadLearned } from "../learned/repo.ts";
 import { isLlmAvailable, providerLabel } from "../llm/client.ts";
 import { discoverSelectorsFromUrl, mergeDiscoveredSelectors } from "../llm/discover-selectors.ts";
@@ -89,12 +89,14 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   // Platform detection + optional LLM selector discovery on the PROD home
   // (source of truth). Tolerated to fail — degrades to defaults + learned.
   let platform: Platform = "custom";
+  let prodHomeHtml: string | undefined;
   try {
     const res = await fetch(opts.prod, {
       headers: { "User-Agent": userAgentFor(viewports[0] ?? "mobile") },
     });
     if (res.ok) {
       const html = await res.text();
+      prodHomeHtml = html;
       platform = detectPlatform({ url: opts.prod, html });
       if (opts.autoSelectors !== false && isLlmAvailable()) {
         const discovered = await discoverSelectorsFromUrl(opts.prod, html, {});
@@ -105,12 +107,13 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
     /* discovery skipped */
   }
 
-  // Journey shape: explicit --journey wins; else auto from the platform profile
-  // (content site → content journey; storefront → commerce). #251.
+  // Journey shape: explicit --journey wins; else auto from the site profile
+  // (content site → content journey; storefront → commerce). #251, #409:
+  // checks the commerce backend signal too, not just the frontend platform.
   const journey: "commerce" | "content" =
     opts.journey === "content" || opts.journey === "commerce"
       ? opts.journey
-      : profileForPlatform(platform) === "content"
+      : detectSiteProfile({ url: opts.prod, html: prodHomeHtml }) === "content"
         ? "content"
         : "commerce";
   console.log(chalk.dim(`  journey: ${journey}${opts.journey ? "" : " (auto)"}`));

@@ -533,6 +533,15 @@ export const Verdict = z.object({
    * verdicts.
    */
   modulesRun: z.array(z.string()).optional(),
+  /**
+   * Modules an automatic decision (not the user, not `--skip`) dropped from
+   * this run — e.g. `e2e` dropped because the site auto-detected as
+   * `content` profile. Distinct from a module that ran and found nothing:
+   * this is "not measured", not "measured, no issues" (#409, #417).
+   */
+  modulesSkipped: z
+    .array(z.object({ module: z.string(), reason: z.string() }))
+    .optional(),
 });
 export type Verdict = z.infer<typeof Verdict>;
 

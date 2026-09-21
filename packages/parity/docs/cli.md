@@ -317,10 +317,20 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
 - **`content`** — drops the `e2e` module, scopes flows to the **homepage** (never
   plp/pdp), and skips CEP. Every scope decision is printed, never silent.
 - **Auto-detection** — when `--profile` is omitted, the profile is derived from
-  the platform detected on the prod home page. A bare framework (`deco`) or an
-  unrecognized stack (`custom`) defaults to `content`; a failed fetch falls back
-  to `commerce` (unchanged behavior). Explicit `--profile`/`--only`/`--skip`
-  always win.
+  the prod home page's HTML and platform. The commerce **backend** is checked
+  first (the same live-stack classifier `migrate` uses): a deco/custom
+  frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`
+  regardless of what host it's on — a deco storefront on a `.deco.site` host
+  in front of VTEX is commerce, not content (issue #409). Only when no
+  backend signal is found does it fall back to the platform: a bare framework
+  (`deco`) or an unrecognized stack (`custom`) with no commerce marker
+  defaults to `content`. A failed fetch falls back to `commerce` (unchanged
+  behavior). Explicit `--profile`/`--only`/`--skip` always win.
+- **Dropped modules are recorded, not silent** — when the auto-detected
+  `content` profile drops the `e2e` module, the CLI prints a visible
+  `INCONCLUSIVE:` line (not a dim/grey log), and `report.json`'s
+  `verdict.modulesSkipped` records the module and reason. This distinguishes
+  "e2e was not run" from "e2e ran and found nothing" (issue #417).
 
 ## Visual Diff tab
 
