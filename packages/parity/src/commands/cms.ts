@@ -52,6 +52,8 @@ import {
   sessionState,
   vtexContentPluginAdvice,
 } from "../cms/session.ts";
+import { collectMediaUrls, foreignMedia, putMedia, rehostMedia } from "../cms/media.ts";
+import { type FetchBytes, nodeFetchBytes } from "../migrate/assets.ts";
 import {
   parseJsonc,
   propertyDrift,
@@ -634,6 +636,17 @@ export async function cmsPushCommand(
     const richTextRisk = richTextCombinationRisk(used);
     if (richTextRisk) console.log(`${chalk.yellow("!")} ${richTextRisk}`);
 
+    // Every CMS write goes through here, whatever produced the JSON — so this is the one place that
+    // catches content pointing at someone else's CDN. Warn, never block: plenty of live entries do
+    // this on purpose, and failing them would break migrations mid-flight.
+    const foreign = foreignImagesIn(cfg, local.data);
+    if (foreign.length > 0) {
+      const hosts = [...new Set(foreign.map((r) => new URL(r.url).hostname))].join(", ");
+      console.log(
+        `${chalk.yellow("!")} ${foreign.length} image(s) hosted off-account (${hosts}) — they rot when that host rotates a key or expires a signed URL.\n  parity cms media rehost --file ${opts.file} --yes`
+      );
+    }
+
     if (!opts.yes) {
       console.log(chalk.yellow("dry run — nothing written. Pass --yes to commit."));
       for (const line of summarizeSections(local.data)) console.log(`  ${line}`);
@@ -994,6 +1007,104 @@ export async function cmsRmCommand(
     await deleteEntry(cfg, { entryId: opts.entry }, call);
     console.log(`${chalk.green("✓")} ${opts.entry} deleted`);
     return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Image URLs in an entry that the target account does not serve. Shared by `media scan`, `media
+ * rehost` and the warning `push` prints, so all three agree on what "foreign" means.
+ */
+function foreignImagesIn(cfg: CmsConfig, data: unknown) {
+  return foreignMedia(collectMediaUrls(data), cfg.account);
+}
+
+export async function cmsMediaScanCommand(opts: {
+  file: string;
+  json?: boolean;
+}): Promise<number> {
+  const cfg = config();
+  if (!cfg) return 1;
+  const local = readPulled(opts.file);
+  if (local instanceof Error) return fail(local);
+
+  const foreign = foreignImagesIn(cfg, local.data);
+  const checked = await Promise.all(
+    foreign.map(async (ref) => {
+      const status = await fetch(ref.url, { method: "HEAD", signal: AbortSignal.timeout(15_000) })
+        .then((r) => r.status)
+        .catch(() => 0);
+      return { ...ref, status };
+    })
+  );
+
+  if (opts.json) {
+    console.log(JSON.stringify({ total: collectMediaUrls(local.data).length, foreign: checked }, null, 2));
+    return 0;
+  }
+
+  const total = collectMediaUrls(local.data).length;
+  if (checked.length === 0) {
+    console.log(`${chalk.green("✓")} ${total} image(s), all served by ${cfg.account}`);
+    return 0;
+  }
+  console.log(`${checked.length} of ${total} image(s) live on another host:`);
+  for (const r of checked) {
+    const mark = r.status === 200 ? chalk.yellow("!") : chalk.red("✗");
+    const code = r.status === 0 ? "unreachable" : String(r.status);
+    console.log(`  ${mark} ${code}  ${new URL(r.url).hostname}  ${chalk.dim(r.path)}`);
+  }
+  console.log(chalk.dim(`  fix: parity cms media rehost --file ${opts.file} --yes`));
+  // A reachable foreign image is a latent failure, not a current one — do not fail the exit code
+  // on it, or every scan of a not-yet-migrated entry looks like a broken build.
+  return checked.some((r) => r.status !== 200) ? 1 : 0;
+}
+
+export async function cmsMediaRehostCommand(
+  opts: { file: string; yes?: boolean; json?: boolean },
+  fetchBytes: FetchBytes = nodeFetchBytes
+): Promise<number> {
+  const cfg = config();
+  if (!cfg) return 1;
+  const local = readPulled(opts.file);
+  if (local instanceof Error) return fail(local);
+
+  const foreign = foreignImagesIn(cfg, local.data);
+  if (foreign.length === 0) {
+    console.log(`${chalk.green("✓")} nothing to rehost — every image is already on ${cfg.account}`);
+    return 0;
+  }
+
+  if (!opts.yes) {
+    console.log(chalk.yellow("dry run — nothing uploaded. Pass --yes to rehost."));
+    for (const r of foreign) console.log(`  ${new URL(r.url).hostname} ${chalk.dim(r.path)}`);
+    console.log(chalk.dim(`  ${foreign.length} image(s) would be uploaded to ${cfg.account} and added to the media gallery`));
+    return 0;
+  }
+
+  try {
+    const { data, report } = await rehostMedia(local.data, {
+      fetchBytes,
+      put: putMedia(cfg),
+      account: cfg.account,
+    });
+    const failed = report.filter((r) => !r.rehosted);
+    // Write even a partial result: the images that did upload are real work, and the ones that did
+    // not keep their original URL, so the file stays consistent either way.
+    writeFileSync(opts.file, `${JSON.stringify({ ...local, data }, null, 2)}\n`);
+
+    if (opts.json) {
+      console.log(JSON.stringify({ file: opts.file, report }, null, 2));
+      return failed.length > 0 ? 1 : 0;
+    }
+    for (const r of report.filter((x) => x.rehosted)) {
+      console.log(`${chalk.green("✓")} ${r.paths.length}× ${chalk.dim(r.url.slice(0, 70))}`);
+      console.log(`    → ${r.rehosted}`);
+    }
+    for (const r of failed) console.log(`${chalk.red("✗")} ${r.url.slice(0, 70)} — ${r.reason}`);
+    console.log(chalk.dim(`  ${opts.file} rewritten · next: parity cms diff --file ${opts.file}`));
+    return failed.length > 0 ? 1 : 0;
   } catch (err) {
     return fail(err);
   }

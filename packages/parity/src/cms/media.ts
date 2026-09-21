@@ -1,0 +1,279 @@
+/**
+ * Upload images to VTEX and point CMS content at them, so a migration stops shipping entries that
+ * reference the source site's CDN.
+ *
+ * `docs/cms.md` used to say this was impossible ("no API for the Media Gallery"). It is not — the
+ * earlier probe only missed that there are TWO steps, and that they do not share an auth scheme:
+ *
+ * 1. `uploadFile` on `vtex.file-manager-graphql` stores the bytes and returns a permanent public
+ *    `…vtexassets.com/assets/vtex.file-manager-graphql/images/<uuid>___<hash>.<ext>`.
+ * 2. `createContent` on `vtex.admin-cms-graphql-rc` registers that URL as a gallery item. WITHOUT
+ *    this the file is reachable but invisible in the Admin's media picker, because the picker
+ *    lists `contents(filters: {builderId: "cms"})` from step 2's app, not the File Manager.
+ *
+ * Auth is the part that costs an afternoon. The Content Platform REST API in `client.ts` takes
+ * `Authorization: Bearer` and rejects the cookie; the IO GraphQL gateway is the exact opposite.
+ * Step 1 also accepts an appKey/appToken pair, step 2 accepts nothing but a USER token:
+ *
+ *     X-VTEX-API-AppKey + AppToken     → step 1 ok, step 2 401 "No admin or user token"
+ *     Authorization: Bearer <token>    → 401 on both
+ *     VtexIdclientAutCookie: <token>   → 401 on both (header form is not the cookie)
+ *     Cookie: VtexIdclientAutCookie=…  → both ok
+ *
+ * So `authHeaders` sends the cookie and, when present, the appKey pair, and lets each app take
+ * what it understands. A 401 here means the toolbelt token expired — run `vtex login`.
+ */
+
+import { createHash } from "node:crypto";
+import type { FetchBytes } from "../migrate/assets.ts";
+import { isImageUrl } from "../migrate/vtex/content-assets.ts";
+import type { CmsConfig } from "./client.ts";
+
+/** The IO GraphQL gateway. `workspace=master` because content is never pushed to a dev workspace. */
+const GATEWAY = "_v/private/graphql/v1?workspace=master";
+const FILE_MANAGER = "vtex.file-manager-graphql@0.x";
+const ADMIN_CMS = "vtex.admin-cms-graphql-rc@1.x";
+
+export interface MediaFile {
+  bytes: Buffer;
+  filename: string;
+  mimetype: string;
+}
+
+/** Stores a file and returns its public URL. Injected so `rehostMedia` can be tested without a network. */
+export type MediaPutter = (file: MediaFile) => Promise<string>;
+
+/** Where an image URL sits inside an entry, as a dotted path, for readable scan output. */
+export interface MediaRef {
+  path: string;
+  url: string;
+}
+
+function authHeaders(cfg: CmsConfig, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const key = env.VTEX_APP_KEY;
+  const token = env.VTEX_APP_TOKEN;
+  return {
+    cookie: `VtexIdclientAutCookie=${cfg.token}`,
+    ...(key && token ? { "X-VTEX-API-AppKey": key, "X-VTEX-API-AppToken": token } : {}),
+  };
+}
+
+function gatewayUrl(cfg: CmsConfig): string {
+  return `https://${cfg.account}.myvtex.com/${GATEWAY}`;
+}
+
+/** Unwraps the gateway's envelope. Errors arrive as HTTP 200 with an `errors` array. */
+function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, what: string): T {
+  const err = body.errors?.[0]?.message;
+  if (err) {
+    const hint = /token|unauthor|forbidden/i.test(err) ? " — run `vtex login`, the toolbelt token expires daily" : "";
+    throw new Error(`${what}: ${err}${hint}`);
+  }
+  if (!body.data) throw new Error(`${what}: empty response`);
+  return body.data;
+}
+
+/** Step 1. Multipart per the GraphQL upload spec: `operations`, `map`, then the file under key `0`. */
+export async function uploadToFileManager(cfg: CmsConfig, file: MediaFile): Promise<string> {
+  const form = new FormData();
+  form.append(
+    "operations",
+    JSON.stringify({
+      query: `mutation($file: Upload!) { uploadFile(file: $file) @context(provider: "${FILE_MANAGER}") { fileUrl } }`,
+      variables: { file: null },
+    })
+  );
+  form.append("map", JSON.stringify({ "0": ["variables.file"] }));
+  form.append("0", new Blob([new Uint8Array(file.bytes)], { type: file.mimetype }), file.filename);
+
+  const res = await fetch(gatewayUrl(cfg), { method: "POST", headers: authHeaders(cfg), body: form });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`uploadFile ${file.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  const data = unwrapGraphql<{ uploadFile?: { fileUrl?: string } }>(JSON.parse(text), `uploadFile ${file.filename}`);
+  const url = data.uploadFile?.fileUrl;
+  if (!url) throw new Error(`uploadFile ${file.filename}: no fileUrl in response`);
+  return url;
+}
+
+/**
+ * Step 2. The shape is verbatim what the Admin's media gallery sends — a content with one variant,
+ * one configuration data set named `Image`, holding the URL and its metadata.
+ */
+export async function registerInGallery(
+  cfg: CmsConfig,
+  item: { fileUrl: string; filename: string; mimetype: string; size: number; alt?: string }
+): Promise<string> {
+  const body = {
+    query: `mutation($input: CreateContentInput!) {
+      createContent(input: $input) @context(provider: "${ADMIN_CMS}") { content { id } }
+    }`,
+    variables: {
+      input: {
+        contentInput: { contentName: item.filename, contentTypeId: "image", builderId: "cms" },
+        variantInput: [
+          {
+            variantConfigurationDataSet: [
+              {
+                configurationDataSetName: "Image",
+                configurations: [
+                  {
+                    configurationDataName: "Image",
+                    data: {
+                      url: item.fileUrl,
+                      name: item.filename,
+                      mimetype: item.mimetype,
+                      encoding: "",
+                      extension: "",
+                      alternativeText: item.alt ?? "",
+                      size: item.size,
+                    },
+                  },
+                ],
+              },
+            ],
+            variantSections: [],
+          },
+        ],
+      },
+    },
+  };
+
+  const res = await fetch(gatewayUrl(cfg), {
+    method: "POST",
+    headers: { ...authHeaders(cfg), "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`createContent ${item.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  const data = unwrapGraphql<{ createContent?: { content?: { id?: string } } }>(
+    JSON.parse(text),
+    `createContent ${item.filename}`
+  );
+  const id = data.createContent?.content?.id;
+  if (!id) throw new Error(`createContent ${item.filename}: no content id in response`);
+  return id;
+}
+
+/**
+ * Both steps, deduped by content hash so re-running a rehost does not fill the gallery with copies
+ * of the same picture. The cache is per-process: a second `parity cms media rehost` re-uploads,
+ * which is the cheap correct-either-way choice.
+ */
+export function putMedia(cfg: CmsConfig): MediaPutter {
+  const seen = new Map<string, string>();
+  return async (file) => {
+    const digest = createHash("sha256").update(file.bytes).digest("hex");
+    const hit = seen.get(digest);
+    if (hit) return hit;
+    const fileUrl = await uploadToFileManager(cfg, file);
+    await registerInGallery(cfg, {
+      fileUrl,
+      filename: file.filename,
+      mimetype: file.mimetype,
+      size: file.bytes.byteLength,
+    });
+    seen.set(digest, fileUrl);
+    return fileUrl;
+  };
+}
+
+/**
+ * Every image URL in an entry, with its path. Authoring wraps leaves as locale switches
+ * (see `authoring.ts`), so the walk has to descend into `defaultCase` and `cases` — a naive
+ * `typeof v === "string"` walk finds them anyway, since it recurses through plain objects.
+ */
+export function collectMediaUrls(data: unknown): MediaRef[] {
+  const out: MediaRef[] = [];
+  const walk = (node: unknown, path: string): void => {
+    if (typeof node === "string") {
+      const url = node.trim();
+      if (isImageUrl(url)) out.push({ path, url });
+    } else if (Array.isArray(node)) {
+      node.forEach((v, i) => walk(v, `${path}[${i}]`));
+    } else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) walk(v, path ? `${path}.${k}` : k);
+    }
+  };
+  walk(data, "");
+  return out;
+}
+
+/**
+ * The URLs that are not already served by the target account. Anything else — the source site's
+ * CDN, an Azure blob with a signed URL, a partner's bucket — is a link that can rot without anyone
+ * touching this store, which is exactly the failure this module exists to prevent.
+ */
+export function foreignMedia(refs: MediaRef[], account: string): MediaRef[] {
+  const own = new RegExp(`^${account}\\.vtexassets\\.com$|^${account}\\.vteximg\\.com\\.br$`, "i");
+  return refs.filter((r) => {
+    try {
+      return !own.test(new URL(r.url.startsWith("//") ? `https:${r.url}` : r.url).hostname);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function filenameFor(url: string): string {
+  try {
+    const base = new URL(url, "https://x").pathname.split("/").filter(Boolean).pop() ?? "image";
+    return decodeURIComponent(base).replace(/[^\w.\- ]/g, "_").slice(-80) || "image";
+  } catch {
+    return "image";
+  }
+}
+
+export interface RehostEntry {
+  url: string;
+  paths: string[];
+  /** The new URL, or null when the source could not be fetched — those keep the original value. */
+  rehosted: string | null;
+  reason?: string;
+}
+
+/**
+ * Fetch every foreign image, put it on the target account, and return the entry data with the URLs
+ * swapped. Unreachable sources are reported and left alone: half-rewritten content is worse than
+ * content that still points at a dead URL and says so.
+ */
+export async function rehostMedia(
+  data: unknown,
+  opts: { fetchBytes: FetchBytes; put: MediaPutter; account: string }
+): Promise<{ data: unknown; report: RehostEntry[] }> {
+  const byUrl = new Map<string, string[]>();
+  for (const ref of foreignMedia(collectMediaUrls(data), opts.account)) {
+    byUrl.set(ref.url, [...(byUrl.get(ref.url) ?? []), ref.path]);
+  }
+
+  const report: RehostEntry[] = [];
+  const swap = new Map<string, string>();
+  for (const [url, paths] of byUrl) {
+    const got = await opts.fetchBytes(url.startsWith("//") ? `https:${url}` : url);
+    if (!got) {
+      report.push({ url, paths, rehosted: null, reason: "source unreachable" });
+      continue;
+    }
+    try {
+      const rehosted = await opts.put({
+        bytes: got.buf,
+        filename: filenameFor(url),
+        mimetype: got.contentType?.split(";")[0]?.trim() || "application/octet-stream",
+      });
+      swap.set(url, rehosted);
+      report.push({ url, paths, rehosted });
+    } catch (err) {
+      report.push({ url, paths, rehosted: null, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  const replace = (node: unknown): unknown => {
+    if (typeof node === "string") return swap.get(node.trim()) ?? node;
+    if (Array.isArray(node)) return node.map(replace);
+    if (node && typeof node === "object") {
+      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, replace(v)]));
+    }
+    return node;
+  };
+
+  return { data: replace(data), report };
+}

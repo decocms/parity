@@ -378,6 +378,54 @@ Three things worth knowing:
 live site stays a human action in the Admin, where the diff is reviewable by whoever owns the
 content.
 
-**Media upload.** There is no API for the Media Gallery — seven endpoints were tried against a live
-account with a valid token and all answered 400/404. Images go through the Admin, or stay on their
-original CDN.
+## Media
+
+Content migrated from another site keeps that site's image URLs. They work on the day of the
+migration and stop working the day that host rotates a key or a signed URL expires — a recipe page
+shipped with Azure blob URLs carrying a SAS token, and every image on it went 403 once the key
+rotated. Nobody notices until someone opens the page.
+
+```
+parity cms media scan   --file <pulled.json>          # what is off-account, and what it answers now
+parity cms media rehost --file <pulled.json> --yes    # move it here, then diff + push
+```
+
+`rehost` downloads each off-account image, puts it on this account, registers it in the Admin's
+media gallery so it is selectable there like any other asset, and rewrites the pulled file. An
+image the source no longer serves is reported and left at its original URL — a half-rewritten entry
+is worse than one that still points at a dead URL and says so. `push` prints the same warning
+whenever it sees an off-account image, whatever produced the JSON.
+
+> An earlier version of this document claimed there is no API for the Media Gallery, on the
+> strength of seven endpoints that all answered 400/404. That was wrong: the probe was looking for
+> one endpoint, and there are two.
+
+**Uploading is two calls, and they do not share an auth scheme.**
+
+1. `uploadFile` on `vtex.file-manager-graphql@0.x` stores the bytes and returns a permanent public
+   `…vtexassets.com/assets/vtex.file-manager-graphql/images/<uuid>___<hash>.<ext>`.
+2. `createContent` on `vtex.admin-cms-graphql-rc@1.x` registers that URL as a gallery item. Skip it
+   and the file is reachable but **invisible in the Admin's picker** — the picker lists
+   `contents(filters: {builderId: "cms"})` from this app, not the File Manager. This is the step
+   the original probe never found.
+
+Both go to the IO GraphQL gateway, `https://{account}.myvtex.com/_v/private/graphql/v1?workspace=master`,
+routed with `@context(provider: "<app>")`. Step 1 is multipart per the GraphQL upload spec
+(`operations`, `map`, the file under key `0`).
+
+Auth is the expensive part, and it is the **opposite** of the Content Platform REST API above,
+which takes `Authorization: Bearer` and rejects the cookie:
+
+| header | step 1 | step 2 |
+|---|---|---|
+| `X-VTEX-API-AppKey` + `X-VTEX-API-AppToken` | ok | 401 `No admin or user token was provided` |
+| `Authorization: Bearer <token>` | 401 | 401 |
+| `VtexIdclientAutCookie: <token>` (as a header) | 401 | 401 |
+| `Cookie: VtexIdclientAutCookie=<token>` | ok | ok |
+
+So `src/cms/media.ts` sends the cookie plus the appKey pair when it is set, and lets each app take
+what it understands. A 401 means the toolbelt token expired — `vtex login`.
+
+The Admin itself reaches step 1 through a proxy (`media-gallery-beta.admin.vtex.com/api/proxy/file-manager`,
+`PUT` with the raw bytes and the name in a `filename` header). Going straight to the gateway skips
+the proxy and behaves the same.
