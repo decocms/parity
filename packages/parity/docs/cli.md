@@ -395,6 +395,12 @@ Selector automation flags (mirror `parity run`): `--no-auto-selectors`, `--refre
 
 Tune the add-to-cart confirmation window with `--add-to-cart-timeout <ms>` (default 3000) when the journey reports a false "add-to-cart sem confirmação" on a site that actually works — e.g. a short-lived success toast or slow TTFB. Persist it per-project as `addToCartConfirmMs` in `.parityrc.json` (issue #143). Applies to `parity run` too.
 
+**Watchdog / `--timeout <min>`:** `e2e` runs under a watchdog ceiling so a wedged browser can't hang a CI pipeline forever. By default the ceiling is *derived* from the flows you actually selected — the sum of each flow's own deadline (engine/flows/index.ts's `FLOW_DEADLINE_MS`, ~90s–420s per flow depending on how much it does) times the number of viewports, plus a fixed slack for selector discovery and report writing. Pass `--timeout <min>` to override it with an explicit ceiling in minutes. When the watchdog fires it prints `⏱ watchdog: cap de …s atingido` naming the cap that was hit, closes the browser, and writes whatever partial report was captured up to that point — it no longer force-kills the process silently (issue #412: a hardcoded 3-minute cap used to `kill -9` the CLI at exit 137, indistinguishable from an OOM kill, before any of the default flows could even finish). A hard `SIGKILL` is still the last resort if the graceful shutdown itself hangs.
+
+```bash
+parity e2e --url https://www.example.com --timeout 10   # explicit 10-minute ceiling
+```
+
 **Use `parity e2e` when** you want to validate "does this site actually work end-to-end?" — pre-launch, post-deploy, partner sites, or an agent-in-loop validating a migrated build in CI/PR where there's no prod baseline to compare against (issue #141). **Use `parity run` when** you need to detect *regressions* between two versions.
 
 > `parity run` requires both `--prod` and `--cand` (it's a prod↔cand diff). Running it with a single site (`--prod X --cand X`) is wasteful and produces a degenerate self-comparison — omit `--prod` and the CLI will point you at `parity e2e` instead.
