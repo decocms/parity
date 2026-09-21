@@ -364,10 +364,13 @@ holds a declarative tree plus token configs — so reading it buys structure, no
 components. deco/Fresh → TanStack already has a mechanical transpiler
 (`deco-migrate` in `decocms/blocks`). deco/Fresh → FastStore has none.
 
-**Honest fallback** — **done.** `scout` gained `task: "find-source"` (sibling
-sweep, then `gh search repos` in the known orgs, then the live page's own tells),
-`discovery` has it as a hard gate, and `parity capture` without `--source` runs
-the on-disk sweep itself and reports:
+**Honest fallback** — **done**, from both sides. The prompt half landed on
+`main` as #373: a real source ladder in `migration-discovery`, a HARD GATE in
+`discovery` that will not leave the phase with `source.confirmed: null`, and
+`live-only` demoted to a degraded mode the user opts into in writing. The CLI
+half is here: `scout` gained `task: "find-source"` (sibling sweep, then
+`gh search repos` in the known orgs, then the live page's own tells), and
+`parity capture` without `--source` runs the on-disk sweep itself and reports:
 
 > No source repo given. Searched `../`, `../../<org>/` and `gh search repos
 > <slug>`; found `<org>/<repo>` (137 sections, 1217 CMS blocks). Use it as the

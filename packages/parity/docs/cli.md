@@ -113,6 +113,13 @@ For an inconclusive run:
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
 
+The same rule holds one level down, in the instruments: geometry that compared
+nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
+of `clean`, `parity bench --fail-on-diff` refuses to pass on it, and
+[`parity states`](#parity-states--the-hover-and-animation-diff) exits 1 when no
+hover changed anything on either side. A green result needs the same evidence a
+red one does, at every level.
+
 ## Default behavior on `parity run` (no preset)
 
 - `flows=purchase-journey, viewports=mobile,desktop`

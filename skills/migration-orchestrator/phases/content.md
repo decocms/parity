@@ -47,10 +47,16 @@ line rather than silently skipping.
    yourself** — that is the agent's job, and keeping it there is what stops a
    half-written entry from being invisible in your context.
 
-4. **Verify the page renders it.** `parity plan page <path> --cand <url>` and a
-   `parity section --box-tree` on the page root. Content that was written but
-   does not render is the same as content that was never written, and the CMS
-   reporting success is not the same as the page showing it.
+4. **Verify the page renders it.** `parity cms push` reads the entry back after
+   the commit and reports whether the sections actually rendered, so the
+   `cms-writer`'s reply already carries that answer — read it before doing the
+   work again. What it cannot tell you is whether the page LOOKS right, which is
+   what the two commands below are for.
+
+   Run `parity plan page <path> --cand <url>` and a `parity section --box-tree`
+   on the page root. Content that was written but does not render is the same as
+   content that was never written, and the CMS reporting success is not the same
+   as the page showing it.
 
 5. **Then close the page.** `parity plan set-page-status <path> done` — `done`
    means code AND content. Leave it `code` when content could not be written,
