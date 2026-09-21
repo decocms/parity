@@ -10,7 +10,13 @@ import { jsonExporter } from "../extract/exporters/json.ts";
 import { markdownExporter } from "../extract/exporters/markdown.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import type { ExtractBundle, ExtractedComponent, ExtractedPage } from "../types/extract.ts";
+import { isGlobalRole, planComponentDedup, structuralSignatures } from "../migrate/bundle.ts";
+import type {
+  DetectedComponent,
+  ExtractBundle,
+  ExtractedComponent,
+  ExtractedPage,
+} from "../types/extract.ts";
 import { firstProductHrefFromPlpHtml } from "../engine/selector-discovery-pass.ts";
 import type { Viewport } from "../types/schema.ts";
 import { parseViewport } from "./section.ts";
@@ -48,6 +54,23 @@ interface ResolvedPage {
   url: string;
 }
 
+/**
+ * Collapse near-identical detected components (e.g. every `<li>` inside a
+ * carousel) to one representative + a repeat count — the same
+ * `planComponentDedup` pass `migrate` already runs, given here the
+ * structural signature of each candidate. Exported for unit testing since
+ * `detectComponents`/`structuralSignatures` both need a live `Page`.
+ */
+export function planExtractComponents(
+  detected: DetectedComponent[],
+  signatures: string[],
+): Array<{ component: DetectedComponent; repeated: number }> {
+  const plan = planComponentDedup(
+    detected.map((d, i) => ({ role: d.role, signature: signatures[i] ?? "" })),
+  );
+  return plan.map(({ index, repeated }) => ({ component: detected[index]!, repeated }));
+}
+
 export async function extractCommand(opts: ExtractOptions): Promise<number> {
   const viewport = parseViewport(opts.viewport);
   if (!viewport) {
@@ -82,6 +105,9 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
     let globalIndex = 0;
     const pages: ExtractedPage[] = [];
     const allComponents: ExtractedComponent[] = [];
+    // Header/footer/nav/minicart show up on every page — capture once,
+    // like `migrate` does (`seenGlobalRoles` in `capturePages`).
+    const seenGlobalRoles = new Set<string>();
 
     for (const target of resolvedPages) {
       const ctx = await newContext(browser, { viewport });
@@ -109,6 +135,14 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
           detected = detected.filter((c) => matchesAllowlist(c.role, allowlist));
         }
 
+        // Collapse structurally-identical repeated components (e.g. every
+        // `<li>` inside a carousel) BEFORE the expensive per-component
+        // extraction/screenshot — same pass `migrate` runs, and for the
+        // same reason (issue #414: 55 "components" that were really one
+        // carousel's list items).
+        const signatures = await structuralSignatures(page, detected.map((d) => d.selector));
+        const plan = planExtractComponents(detected, signatures);
+
         // One full-page screenshot per page load, reused for every
         // detected component's crop (see `section-capture.ts` doc comment
         // on `preCapturedFullPng`).
@@ -117,7 +151,11 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
           .catch(() => undefined);
 
         const pageComponents: ExtractedComponent[] = [];
-        for (const component of detected) {
+        for (const { component, repeated } of plan) {
+          const global = isGlobalRole(component.role);
+          if (global && seenGlobalRoles.has(component.role)) continue;
+          if (global) seenGlobalRoles.add(component.role);
+
           globalIndex++;
           const dirName = componentDirName(component.role, globalIndex);
           const componentDir = resolve(runDir, "components", dirName);
@@ -126,6 +164,7 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
             index: globalIndex,
             pageScreenshot,
           });
+          if (repeated > 1) extracted.repeated = repeated;
           pageComponents.push(extracted);
           allComponents.push(extracted);
         }
@@ -168,7 +207,8 @@ function printResults(runDir: string, bundle: ExtractBundle): void {
   console.log("");
   console.log(chalk.bold(`  ${bundle.components.length} component(s) detected:`));
   for (const c of bundle.components) {
-    console.log(`    ${chalk.cyan(c.role.padEnd(24))} ${chalk.dim(c.selector)}`);
+    const repeated = c.repeated && c.repeated > 1 ? chalk.dim(` ×${c.repeated}`) : "";
+    console.log(`    ${chalk.cyan(c.role.padEnd(24))} ${chalk.dim(c.selector)}${repeated}`);
   }
   console.log("");
 }

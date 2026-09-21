@@ -58,6 +58,19 @@ wins unless a candidate has a strictly higher priority (e.g. `minicart`
 survives even nested inside a lower-priority generic container) — see
 `dedupeByContainment` in `src/extract/detect-components.ts`.
 
+### Repeated-component collapse
+
+`extract` and `parity migrate` run the exact same detector, and both
+collapse near-identical repeated components (e.g. every `<li>` inside a
+carousel, or a row of shelves) to one representative **before** the
+expensive per-component capture — same `structuralSignatures` +
+`planComponentDedup` pass, shared from `src/migrate/bundle.ts`. Without
+this, a page with one 20-item carousel would surface as 20 separate
+"components" instead of one. The representative's `repeated` field (in
+`manifest.json` and the `index.md`/README tables) records how many
+identical instances it stands for. Header/footer/nav/minicart are also
+captured only once across all resolved `--pages`, matching `migrate`.
+
 ### Optional LLM refinement (v1: relabeling only)
 
 When `--no-llm` is NOT passed and an LLM provider is configured (same

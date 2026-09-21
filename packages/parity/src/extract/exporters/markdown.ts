@@ -57,12 +57,12 @@ function renderIndex(
   md("");
   md("## Components");
   md("");
-  md("| Role | Selector | Folder |");
-  md("|---|---|---|");
+  md("| Role | Selector | Folder | Repeated |");
+  md("|---|---|---|---|");
   bundle.components.forEach((c, i) => {
     const dirName = dirNames[i];
     md(
-      `| \`${c.role}\` | \`${escapePipes(c.selector)}\` | [${dirName}](./components/${dirName}/README.md) |`,
+      `| \`${c.role}\` | \`${escapePipes(c.selector)}\` | [${dirName}](./components/${dirName}/README.md) | ${c.repeated ? `×${c.repeated}` : ""} |`,
     );
   });
   md("");
