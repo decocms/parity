@@ -10,6 +10,8 @@ import {
   cmsDiffCommand,
   cmsDoctorCommand,
   cmsLsCommand,
+  cmsMediaRehostCommand,
+  cmsMediaScanCommand,
   cmsPullCommand,
   cmsPushCommand,
   cmsRestoreCommand,
@@ -606,6 +608,35 @@ program
           }),
         );
       }),
+  )
+  .addCommand(
+    new Command("media")
+      .description(
+        "Move the images an entry points at onto this account. Content migrated from another site keeps that site's CDN URLs, which stop working the day it rotates a key or a signed URL expires — and nobody notices until the page renders empty frames.",
+      )
+      .addCommand(
+        new Command("scan")
+          .description("List the entry's images that are served by another host, with the status each one answers today.")
+          .requiredOption("--file <path>", "File written by `parity cms pull`")
+          .option("--json", "Emit structured JSON instead of human-readable text", false)
+          .action(async (opts) => {
+            process.exit(await cmsMediaScanCommand({ file: opts.file, json: Boolean(opts.json) }));
+          }),
+      )
+      .addCommand(
+        new Command("rehost")
+          .description(
+            "Download each off-account image, upload it to this account's File Manager, register it in the Admin's media gallery so it is pickable there, and rewrite the pulled file to the new URLs. Dry run unless --yes. Push the file afterwards.",
+          )
+          .requiredOption("--file <path>", "File written by `parity cms pull`")
+          .option("--yes", "Actually upload and rewrite. Without it, this is a dry run.", false)
+          .option("--json", "Emit structured JSON instead of human-readable text", false)
+          .action(async (opts) => {
+            process.exit(
+              await cmsMediaRehostCommand({ file: opts.file, yes: Boolean(opts.yes), json: Boolean(opts.json) }),
+            );
+          }),
+      ),
   )
   .addCommand(
     new Command("diff")
