@@ -1207,13 +1207,13 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
       <span class="vd-badge good">${vd.pagesPassed} OK</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge bad">${vd.pagesFailed} analysis failure</span>` : ""}
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared (LLM error)</span>` : ""}
       <span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls</span>
     </div>
     <div class="vd-filters">
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="diffs" checked/> with diffs</label>
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> OK</label>
-      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> failed</label>
+      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> inconclusive</label>
       <select id="vd-viewport-filter">
         <option value="">all viewports</option>
         <option value="mobile">mobile</option>
@@ -1295,9 +1295,12 @@ function buildVisualFixCommand(page: VisualDiffPage): string {
 }
 
 function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: boolean): string {
-  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "bad" : "warn";
+  // "failed" means the vision call didn't run to completion (413/400/timeout/etc) — the page was
+  // never actually compared. That's inconclusive, not a defect, so it gets the muted pill instead
+  // of the alarm red `.bad` a real regression gets (#410).
+  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
   const verdictLabel =
-    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "FAIL" : "DIFFS";
+    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "INCONCLUSIVE" : "DIFFS";
   const diffsCount = page.differences.length;
   const sectionsMissing = page.sectionsOnlyInProd.length;
   const maxSev = page.differences.reduce<string>((best, d) => {

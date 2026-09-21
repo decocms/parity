@@ -389,7 +389,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       .filter((p) => !p.cacheHit && llmTargets.has(p))
       .map(async (p) => {
         try {
-          const diffs = await visualSemanticDiff({
+          const outcome = await visualSemanticDiff({
             prodPath: p.pair.prod.screenshotPath,
             candPath: p.pair.cand.screenshotPath,
             heatmapPath: p.heatmapWritten ? p.heatmapPath : undefined,
@@ -403,7 +403,14 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
             prodSkeletonCount: p.prodSkeletonCount,
             candSkeletonCount: p.candSkeletonCount,
           });
-          llmOutcomes.set(p, { differences: diffs ?? [] });
+          // `visualSemanticDiff` now distinguishes "looked, found nothing" from
+          // "call failed" instead of collapsing both into `null` (issue #410) —
+          // an HTTP 413/400/timeout/etc must not be laundered into an empty
+          // differences array, which `decideVerdict` would read as a clean pass.
+          llmOutcomes.set(
+            p,
+            "error" in outcome ? { error: outcome.error } : { differences: outcome.differences },
+          );
         } catch (err) {
           llmOutcomes.set(p, { error: (err as Error).message });
         }
@@ -469,6 +476,23 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         pctDiff: p.pctDiff,
         llmPromptVersion: LLM_PROMPT_VERSION,
         cachedAt: new Date().toISOString(),
+      });
+    }
+
+    if (llmError) {
+      // Surfaced as a distinct low-severity, inconclusive issue — this page was never
+      // actually compared, which is a different fact than "compared and clean" (#410).
+      issues.push({
+        id: `visual:llm-error:${p.pair.key}`,
+        severity: "low",
+        category: "visual",
+        page: p.pair.key,
+        check: "visual-regression-keyframes",
+        inconclusive: true,
+        summary: `Visual diff não comparado em ${p.pair.key}: ${llmError}`,
+        details:
+          "A chamada de visão (LLM) falhou, então esta página não foi analisada semanticamente. " +
+          'O verdict "failed" significa "não comparado", não "diferença encontrada" — não entra no cache e precisa ser reavaliado num próximo run.',
       });
     }
 
@@ -582,14 +606,17 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     ? `${results.length} par(es) comparado(s), ${pagesWithDiffs} com diffs, ${pagesPassed} OK, ${llmCallsUsed} análise(s) via LLM${cacheNote}`
     : `${results.length} par(es) comparado(s), ${pagesWithDiffs} com diffs · LLM desabilitado (set ANTHROPIC_API_KEY pra análise semântica)`;
 
+  // `pagesFailed` (LLM call errored — page never actually compared) must affect the check
+  // status the same way `summary.parityOk` already treats it, or a run where every page
+  // errored out still reports `status: "pass"` (#410).
+  const hasUnresolvedPages = pagesWithDiffs > 0 || pagesFailed > 0;
   return {
     name: "visual-regression-keyframes",
-    status:
-      pagesWithDiffs > 0
-        ? issues.some((i) => i.severity === "critical" || i.severity === "high")
-          ? "fail"
-          : "warn"
-        : "pass",
+    status: hasUnresolvedPages
+      ? issues.some((i) => i.severity === "critical" || i.severity === "high")
+        ? "fail"
+        : "warn"
+      : "pass",
     severity: "high",
     durationMs: Date.now() - start,
     summary: summaryText,

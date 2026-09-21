@@ -32,13 +32,15 @@ describe("visualSemanticDiff", () => {
     dir.cleanup();
   });
 
-  it("returns null when PNGs cannot be loaded", async () => {
+  it("returns an error outcome (not null) when PNGs cannot be loaded", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const out = await visualSemanticDiff({
       prodPath: join(dir.path, "missing-1.png"),
       candPath: join(dir.path, "missing-2.png"),
     });
-    expect(out).toBeNull();
+    expect(out).not.toBeNull();
+    expect("error" in out).toBe(true);
+    if ("error" in out) expect(out.error).toMatch(/failed to load/);
     spy.mockRestore();
   });
 
@@ -66,8 +68,10 @@ describe("visualSemanticDiff", () => {
       ],
     });
     const out = await visualSemanticDiff({ prodPath, candPath });
-    expect(out).toHaveLength(1);
-    expect(out?.[0]).toMatchObject({
+    expect("differences" in out).toBe(true);
+    if (!("differences" in out)) throw new Error("expected differences outcome");
+    expect(out.differences).toHaveLength(1);
+    expect(out.differences[0]).toMatchObject({
       type: "missing-component",
       region: "hero",
       severity: "critical",
@@ -95,18 +99,19 @@ describe("visualSemanticDiff", () => {
       ],
     });
     const out = await visualSemanticDiff({ prodPath, candPath });
-    expect(out).toHaveLength(1);
-    expect(out?.[0]?.description).toBe("ok");
+    if (!("differences" in out)) throw new Error("expected differences outcome");
+    expect(out.differences).toHaveLength(1);
+    expect(out.differences[0]?.description).toBe("ok");
   });
 
-  it("returns null when LLM call returns null", async () => {
+  it("returns an error outcome (not null) when the LLM call returns null", async () => {
     const prodPath = join(dir.path, "p.png");
     const candPath = join(dir.path, "c.png");
     tinyPng(prodPath);
     tinyPng(candPath);
     mockCreate.mockResolvedValue({ content: [{ type: "text", text: "no tool" }] });
     const out = await visualSemanticDiff({ prodPath, candPath });
-    expect(out).toBeNull();
+    expect("error" in out).toBe(true);
   });
 
   it("injects sectionsOnlyInProd into the user prompt for LLM context", async () => {
@@ -154,5 +159,33 @@ describe("visualSemanticDiff", () => {
     const content = mockCreate.mock.calls[0]?.[0]?.messages?.[0]?.content;
     const imgs = content.filter((c: { type: string }) => c.type === "image");
     expect(imgs).toHaveLength(2);
+  });
+
+  it("downscales a wide screenshot so the encoded payload stays under the size budget (#410)", async () => {
+    // High-entropy pixels so PNG's zlib deflate can't shrink this away —
+    // a stand-in for a real screenshot, which is what actually triggers the
+    // provider's 30MB HTTP 413 in the wild. Without the width downscale this
+    // image is sent at full resolution and blows way past any reasonable
+    // per-image budget.
+    const w = 1600;
+    const h = 1600;
+    const png = new PNG({ width: w, height: h });
+    for (let i = 0; i < png.data.length; i++) png.data[i] = Math.floor(Math.random() * 256);
+    const prodPath = join(dir.path, "big.png");
+    writeFileSync(prodPath, PNG.sync.write(png));
+    const candPath = join(dir.path, "small.png");
+    tinyPng(candPath);
+    mockCreate.mockResolvedValue({
+      content: [
+        { type: "tool_use", name: "report_visual_differences", input: { differences: [] } },
+      ],
+    });
+    await visualSemanticDiff({ prodPath, candPath });
+    const content = mockCreate.mock.calls[0]?.[0]?.messages?.[0]?.content;
+    const prodImage = content.find((c: { type: string }) => c.type === "image");
+    const base64Len: number = prodImage.source.data.length;
+    // 4MB raw-PNG-per-image budget inflates to ~5.5MB in base64; give the
+    // integer-factor downscale loop headroom without being tautological.
+    expect(base64Len).toBeLessThan(8 * 1024 * 1024);
   });
 });

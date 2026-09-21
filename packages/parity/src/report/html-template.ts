@@ -607,6 +607,13 @@ export const REPORT_CSS = `
     border-color: color-mix(in srgb, var(--state-info) 30%, transparent);
   }
   .vd-badge.dim { color: var(--text-muted); }
+  /* A page whose comparison failed to run (LLM error) is "not measured", not a defect —
+     muted grey like the module-status inconclusive pill, never the alarm red of .bad (#410). */
+  .vd-badge.inconclusive {
+    background: rgba(138, 147, 166, 0.15);
+    color: var(--text-muted);
+    border-color: rgba(138, 147, 166, 0.3);
+  }
   .vd-badge.sev-critical { background: var(--critical); color: white; border-color: var(--critical); }
   .vd-badge.sev-high { background: var(--high); color: white; border-color: var(--high); }
   .vd-badge.sev-medium { background: var(--medium); color: #1a1a1a; border-color: var(--medium); }
