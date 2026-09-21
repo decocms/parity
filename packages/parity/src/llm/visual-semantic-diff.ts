@@ -160,13 +160,14 @@ Cap 8 diferenças por análise — só as que mais importam.
 `.trim();
 
 /**
- * Max encoded PNG bytes (pre-base64) we'll send for a single image. A vision
- * call carries up to 3 images (prod, cand, heatmap) and the provider rejects
- * requests around 30MB post-base64 (~1.37x inflation) — budgeting per image,
- * not per call, keeps a 3-image call comfortably under that cap even when
- * all three are near it. Root cause of issue #410: `MAX_HEIGHT` crops height
- * but a full-page screenshot's WIDTH was never reduced, so a 1116×25423
- * capture still went out at full resolution and blew the 30MB ceiling.
+ * Max encoded PNG bytes (pre-base64) we'll allow for any single image in a
+ * call. A vision call carries up to 3 images (prod, cand, heatmap) and the
+ * provider rejects requests around 30MB post-base64 (~1.37x inflation) —
+ * budgeting per image, not per call, keeps a 3-image call comfortably under
+ * that cap even when all three are near it. Root cause of issue #410:
+ * `MAX_HEIGHT` cropped height but a full-page screenshot's WIDTH was never
+ * reduced, so a 1116×25423 capture still went out at full resolution and
+ * blew the 30MB ceiling.
  */
 const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Safety cap on downscale steps — good enough beats perfect here. */
@@ -183,20 +184,22 @@ function cropHeight(png: PNG, maxHeight: number): PNG {
 }
 
 /**
- * Nearest-neighbor width downscale by an integer factor (keeps every
- * `factor`-th column). Simpler than a proper resampler, but vision models
- * only need enough resolution to read layout/text — not pixel fidelity.
+ * Nearest-neighbor downscale by an integer factor, applied to BOTH
+ * dimensions equally (keeps every `factor`-th row and column). Simpler than
+ * a proper resampler, but vision models only need enough resolution to read
+ * layout/text — not pixel fidelity.
  * ponytail: naive integer-factor decimation, not a real resampler; upgrade
  * to box-filter averaging if aliasing on thin UI lines ever becomes a
  * reported problem.
  */
-function downscaleWidth(png: PNG, factor: number): PNG {
+function downscale(png: PNG, factor: number): PNG {
   if (factor <= 1) return png;
   const newWidth = Math.max(1, Math.floor(png.width / factor));
-  const out = new PNG({ width: newWidth, height: png.height });
-  for (let y = 0; y < png.height; y++) {
+  const newHeight = Math.max(1, Math.floor(png.height / factor));
+  const out = new PNG({ width: newWidth, height: newHeight });
+  for (let y = 0; y < newHeight; y++) {
     for (let x = 0; x < newWidth; x++) {
-      const srcIdx = (y * png.width + x * factor) * 4;
+      const srcIdx = ((y * factor) * png.width + x * factor) * 4;
       const dstIdx = (y * newWidth + x) * 4;
       png.data.copy(out.data, dstIdx, srcIdx, srcIdx + 4);
     }
@@ -204,20 +207,32 @@ function downscaleWidth(png: PNG, factor: number): PNG {
   return out;
 }
 
-/** Encode a PNG, downscaling the width by increasing integer factors until the encoded size fits the budget (or we hit the safety cap). */
-function encodeUnderBudget(png: PNG, maxBytes = MAX_ENCODED_BYTES): Buffer {
-  let buf = PNG.sync.write(png);
-  for (let factor = 2; buf.length > maxBytes && factor <= MAX_DOWNSCALE_FACTOR; factor++) {
-    buf = PNG.sync.write(downscaleWidth(png, factor));
+/**
+ * Pick ONE integer downscale factor for the whole call, checked against
+ * EVERY image that will be sent (prod, cand, optionally the heatmap) so all
+ * of them fit the per-image budget at that same factor.
+ *
+ * This must be a single shared factor, not one chosen independently per
+ * image (issue #422 review of #410): `visualSemanticDiff` sends prod and
+ * cand side by side and asks the model to compare them. If prod needed
+ * downscaling (large/detailed) and cand didn't (e.g. it compresses well),
+ * an independent per-image budget check would send them at DIFFERENT
+ * resolutions — manufacturing a "difference" the model would (correctly!)
+ * report despite the pages being identical. Same class of bug as #410: the
+ * check reporting something it never actually measured.
+ */
+function pickSharedDownscaleFactor(images: PNG[], maxBytes: number): number {
+  for (let factor = 1; factor <= MAX_DOWNSCALE_FACTOR; factor++) {
+    const allFit = images.every((img) => PNG.sync.write(downscale(img, factor)).length <= maxBytes);
+    if (allFit) return factor;
   }
-  return buf;
+  return MAX_DOWNSCALE_FACTOR;
 }
 
-/** Load a PNG file and return a base64-encoded buffer cropped to max height and downscaled to fit the encoded-size budget. */
-function loadCroppedPngBase64(path: string, maxHeight = MAX_HEIGHT): string {
+/** Load a PNG file and crop it to the max height — no width change yet, the shared downscale factor is applied afterwards by the caller. */
+function loadAndCropHeight(path: string, maxHeight = MAX_HEIGHT): PNG {
   const png = PNG.sync.read(readFileSync(path));
-  const cropped = png.height <= maxHeight ? png : cropHeight(png, maxHeight);
-  return encodeUnderBudget(cropped).toString("base64");
+  return png.height <= maxHeight ? png : cropHeight(png, maxHeight);
 }
 
 export interface VisualDiffInput {
@@ -318,15 +333,15 @@ export type VisualSemanticDiffResult = { differences: VisualDifference[] } | { e
 export async function visualSemanticDiff(
   input: VisualDiffInput,
 ): Promise<VisualSemanticDiffResult> {
-  let prodB64: string;
-  let candB64: string;
-  let heatmapB64: string | undefined;
+  let prodPng: PNG;
+  let candPng: PNG;
+  let heatmapPng: PNG | undefined;
   try {
-    prodB64 = loadCroppedPngBase64(input.prodPath);
-    candB64 = loadCroppedPngBase64(input.candPath);
+    prodPng = loadAndCropHeight(input.prodPath);
+    candPng = loadAndCropHeight(input.candPath);
     if (input.heatmapPath) {
       try {
-        heatmapB64 = loadCroppedPngBase64(input.heatmapPath);
+        heatmapPng = loadAndCropHeight(input.heatmapPath);
       } catch (err) {
         // Heatmap is optional — if it fails to load, drop it and proceed with 2 images.
         console.error(`[llm-visual-diff] heatmap skipped: ${(err as Error).message}`);
@@ -337,6 +352,26 @@ export async function visualSemanticDiff(
     console.error(`[llm-visual-diff] ${message}`);
     return { error: message };
   }
+
+  // One factor for the whole call — see pickSharedDownscaleFactor for why this must not be
+  // computed independently per image.
+  const imagesToScale = [prodPng, candPng, ...(heatmapPng ? [heatmapPng] : [])];
+  const factor = pickSharedDownscaleFactor(imagesToScale, MAX_ENCODED_BYTES);
+  if (factor >= MAX_DOWNSCALE_FACTOR) {
+    const stillOversized = imagesToScale.some(
+      (img) => PNG.sync.write(downscale(img, factor)).length > MAX_ENCODED_BYTES,
+    );
+    if (stillOversized) {
+      console.error(
+        `[llm-visual-diff] image still exceeds the ${MAX_ENCODED_BYTES}-byte budget after the max downscale factor (${MAX_DOWNSCALE_FACTOR}) — sending anyway, the provider may reject it`,
+      );
+    }
+  }
+  const prodB64 = PNG.sync.write(downscale(prodPng, factor)).toString("base64");
+  const candB64 = PNG.sync.write(downscale(candPng, factor)).toString("base64");
+  const heatmapB64 = heatmapPng
+    ? PNG.sync.write(downscale(heatmapPng, factor)).toString("base64")
+    : undefined;
 
   const context = `${input.pageContext ?? "a página"}${input.viewport ? ` (${input.viewport})` : ""}`;
   const contextBlock = buildContextBlock(input);

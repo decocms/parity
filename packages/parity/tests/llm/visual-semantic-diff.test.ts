@@ -188,4 +188,49 @@ describe("visualSemanticDiff", () => {
     // integer-factor downscale loop headroom without being tautological.
     expect(base64Len).toBeLessThan(8 * 1024 * 1024);
   });
+
+  it("applies the SAME downscale factor to prod and cand even when only one side exceeds the budget (#422 review of #410)", async () => {
+    // Same original dimensions on both sides (as real prod/cand screenshots of the same
+    // page/viewport would be) but very different compressibility: prod is high-entropy
+    // (incompressible, lands over budget), cand is a flat solid color (compresses to almost
+    // nothing on its own). A per-image budget check — the bug this test pins — would leave
+    // cand untouched at full resolution while prod gets decimated, so the model would be
+    // asked to compare two different resolutions and "find" a difference that isn't there.
+    const size = 1600;
+    const prodPng = new PNG({ width: size, height: size });
+    for (let i = 0; i < prodPng.data.length; i++) prodPng.data[i] = Math.floor(Math.random() * 256);
+    const prodPath = join(dir.path, "prod-big.png");
+    writeFileSync(prodPath, PNG.sync.write(prodPng));
+
+    const candPng = new PNG({ width: size, height: size });
+    for (let i = 0; i < candPng.data.length; i += 4) {
+      candPng.data[i] = 10;
+      candPng.data[i + 1] = 20;
+      candPng.data[i + 2] = 30;
+      candPng.data[i + 3] = 255;
+    }
+    const candPath = join(dir.path, "cand-solid.png");
+    writeFileSync(candPath, PNG.sync.write(candPng));
+
+    mockCreate.mockResolvedValue({
+      content: [
+        { type: "tool_use", name: "report_visual_differences", input: { differences: [] } },
+      ],
+    });
+    await visualSemanticDiff({ prodPath, candPath });
+    const content = mockCreate.mock.calls[0]?.[0]?.messages?.[0]?.content;
+    const imgs = content.filter((c: { type: string }) => c.type === "image");
+    const prodDecoded = PNG.sync.read(Buffer.from(imgs[0].source.data, "base64"));
+    const candDecoded = PNG.sync.read(Buffer.from(imgs[1].source.data, "base64"));
+
+    // Same factor applied to both, so both must come out at the same dimensions...
+    expect(candDecoded.width).toBe(prodDecoded.width);
+    expect(candDecoded.height).toBe(prodDecoded.height);
+    // ...which only happens if cand — cheap to encode on its own — got scaled down anyway
+    // to match prod's shared factor, instead of being exempted for already fitting the budget.
+    expect(candDecoded.width).toBeLessThan(size);
+    // Aspect ratio preserved: both dimensions scaled by the same factor, not width-only.
+    expect(prodDecoded.width).toBe(prodDecoded.height);
+    expect(candDecoded.width).toBe(candDecoded.height);
+  });
 });
