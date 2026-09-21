@@ -8,7 +8,7 @@ import { aggregateAudit, runAuditForPage } from "../audit/index.ts";
 import { ALL_CHECKS, type CheckContext } from "../checks/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { installVitalsCollector } from "../engine/collect.ts";
-import { runFlow } from "../engine/flows.ts";
+import { FLOW_DEADLINE_MS, runFlow } from "../engine/flows.ts";
 import {
   fetchHomeHtml,
   runSelectorDiscoveryPass,
@@ -36,6 +36,8 @@ export interface E2eCommandOptions {
   cep: string;
   /** Add-to-cart confirmation deadline in ms (overrides rc.addToCartConfirmMs). Issue #143. */
   addToCartTimeout?: number;
+  /** Watchdog ceiling override, in minutes. Default: derived from the selected flows. Issue #412. */
+  timeout?: number;
   searchTerms?: string;
   loginEmail?: string;
   loginPassword?: string;
@@ -67,6 +69,36 @@ const DEFAULT_E2E_FLOWS: FlowName[] = [
   "cart-interactions",
   "spa-navigation",
 ];
+
+/** Grace period given to a graceful shutdown before the watchdog's SIGKILL fallback fires. */
+const WATCHDOG_GRACE_MS = 15_000;
+/** Slack added on top of the flows' own deadlines for selector discovery + report writing. */
+const WATCHDOG_SLACK_MS = 90_000;
+
+/**
+ * Watchdog ceiling for a run, derived from the flows actually selected
+ * instead of a fixed constant. Flows run sequentially per viewport (see the
+ * loop in `e2eCommand`), so the budget is the sum of `FLOW_DEADLINE_MS`
+ * (engine/flows/index.ts) for the selected flows, once per viewport, plus a
+ * fixed slack. The pre-#412 hardcoded 3-minute cap was smaller than a single
+ * flow's own deadline (plp/pdp alone budget 240s each) — `e2e` with its
+ * default 7 flows was unrunnable by construction, since the watchdog always
+ * won the race before any flow finished. `--timeout <min>` overrides this.
+ */
+export function computeWatchdogMs(flows: FlowName[], viewportCount: number): number {
+  const flowBudgetMs = flows.reduce((sum, f) => sum + (FLOW_DEADLINE_MS[f] ?? 0), 0);
+  return flowBudgetMs * Math.max(1, viewportCount) + WATCHDOG_SLACK_MS;
+}
+
+/**
+ * The message printed when the watchdog fires. Naming it explicitly (and
+ * the cap that was hit) is the point: before #412 the watchdog fired a bare
+ * `kill -9`, indistinguishable from an OOM kill, which sent issue #412's
+ * triage down a memory-leak rabbit hole for three debugging sessions.
+ */
+export function formatWatchdogMessage(timeoutMs: number, graceMs: number): string {
+  return `⏱ watchdog: cap de ${Math.round(timeoutMs / 1000)}s atingido — encerrando graciosamente (fechando o browser e escrevendo o relatório parcial com o que foi capturado até aqui). Se o encerramento gracioso travar, SIGKILL em ${Math.round(graceMs / 1000)}s.`;
+}
 
 /**
  * `parity e2e` — single-site functional end-to-end. Runs the full set of
@@ -179,14 +211,39 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   // indefinitely. A pure setTimeout is unreliable here because page.screenshot()
   // against a dead Chromium can block libuv, preventing timer callbacks from
   // running. Instead we fork a tiny watchdog subprocess with its own event
-  // loop; it sends SIGKILL to this process via the OS, bypassing any JS freeze.
-  const E2E_TIMEOUT_MS = 3 * 60 * 1_000; // 3 minutes
-  const watchdogScript = `setTimeout(()=>{try{process.kill(${process.pid},9)}catch(_){}},${E2E_TIMEOUT_MS})`;
+  // loop. It first asks this process to shut down gracefully (SIGUSR2 — see
+  // `onWatchdogFired` below); only if that doesn't land within
+  // WATCHDOG_GRACE_MS does it fall back to SIGKILL, bypassing any JS freeze.
+  // Cap: derived from the flows actually selected (issue #412 — a hardcoded
+  // 3-minute cap was smaller than a single flow's own deadline, so `e2e`
+  // with its defaults could never finish before being killed).
+  const E2E_TIMEOUT_MS =
+    typeof opts.timeout === "number" && Number.isFinite(opts.timeout) && opts.timeout > 0
+      ? opts.timeout * 60_000
+      : computeWatchdogMs(flows, viewports.length);
+  const watchdogScript = `
+    const PID = ${process.pid};
+    setTimeout(() => {
+      console.error(${JSON.stringify(formatWatchdogMessage(E2E_TIMEOUT_MS, WATCHDOG_GRACE_MS))});
+      try { process.kill(PID, "SIGUSR2"); } catch (_) {}
+      setTimeout(() => {
+        console.error("[watchdog] encerramento gracioso não respondeu a tempo — SIGKILL");
+        try { process.kill(PID, 9); } catch (_) {}
+      }, ${WATCHDOG_GRACE_MS});
+    }, ${E2E_TIMEOUT_MS});
+  `;
   const watchdog = spawn(process.execPath, ["-e", watchdogScript], {
-    stdio: "ignore",
+    stdio: ["ignore", "inherit", "inherit"],
     detached: false,
   });
   watchdog.unref();
+  let watchdogTimedOut = false;
+  const onWatchdogFired = (): void => {
+    watchdogTimedOut = true;
+    if (spinner) spinner.stop();
+    console.error(chalk.red(`\n  ${formatWatchdogMessage(E2E_TIMEOUT_MS, WATCHDOG_GRACE_MS)}`));
+  };
+  process.once("SIGUSR2", onWatchdogFired);
   const onSignal = (): void => {
     watchdog.kill();
     process.exit(1);
@@ -209,9 +266,11 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
       browser = await launchBrowser({ headless: true });
     }
     for (const viewport of viewports) {
+      if (watchdogTimedOut) break;
       const ctx = await newContext(browser, { viewport });
       await installVitalsCollector(ctx);
       for (const flow of flows) {
+        if (watchdogTimedOut) break;
         if (spinner) spinner.text = `[${viewport}] flow "${flow}"…`;
         try {
           const cap = await runFlow(flow, {
@@ -247,7 +306,16 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     watchdog.kill();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    process.off("SIGUSR2", onWatchdogFired);
     await browser?.close().catch(() => undefined);
+  }
+
+  if (watchdogTimedOut && !opts.json) {
+    console.log(
+      chalk.yellow(
+        "\n  ⚠ relatório parcial — o watchdog encerrou o run antes de todos os fluxos/viewports terminarem.",
+      ),
+    );
   }
 
   // Persist learned-selectors if this run changed anything (mirrors run.ts).

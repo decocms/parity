@@ -283,6 +283,11 @@ program
     (v) => Number(v),
   )
   .option(
+    "--timeout <min>",
+    "Watchdog ceiling in minutes before the run force-stops (graceful shutdown, then SIGKILL only if that hangs). Default: derived from the selected flows' own deadlines + slack, once per viewport (issue #412).",
+    (v) => Number(v),
+  )
+  .option(
     "--search-terms <list>",
     "Comma-separated search terms to use (override LLM auto-discovery)",
   )
