@@ -26,7 +26,7 @@ Do **not** run parity for:
 | "compare these two URLs in CI"               | `parity journey --prod ... --cand ... --junit ... --github`        |
 | "find sections missing in the migration"     | `parity run --visual-pages 5` then read `report.json` `.visualDiff` |
 | "did web vitals regress?"                    | `parity vitals --prod ... --cand ... --limit 20`                   |
-| "is the new site missing cache?"             | `parity cache --cand ... --pages 30`                               |
+| "is the new site missing cache?"             | `parity cache --cand ... --limit 30`                               |
 | "I want an LLM prompt with all the issues"   | `parity prompt <runId>` (writes Markdown to stdout)                |
 | "explain this specific issue"                | `parity explain <runId> <issueId>` (needs `ANTHROPIC_API_KEY`)     |
 | "does THIS single site actually work?"       | `parity e2e --url ... --flows ...` (no comparison — pre-launch / partner audit) |

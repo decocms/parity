@@ -72,6 +72,7 @@ import type {
   ThemeBundle,
 } from "../types/migrate.ts";
 import type { Viewport } from "../types/schema.ts";
+import { PLP_PDP_AUTO_TOKENS, parsePageList } from "../util/pages.ts";
 import { parseViewport } from "./section.ts";
 
 /**
@@ -137,6 +138,16 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   const format = normalizeFormat(opts.format);
   if (!format) {
     console.error(chalk.red(`--format inválido: ${opts.format} (use md|json|both)`));
+    return 2;
+  }
+  let pageTokens: string[];
+  try {
+    pageTokens = parsePageList(opts.pages, {
+      tokens: PLP_PDP_AUTO_TOKENS,
+      fallback: ["/", "category-auto", "pdp-auto"],
+    });
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
     return 2;
   }
   let playbook: string | undefined;
@@ -320,7 +331,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
-        resolvedPages = await resolvePages(page, opts.url, opts.pages, homeHtml, platform);
+        resolvedPages = await resolvePages(page, opts.url, pageTokens, homeHtml, platform);
         sitemapUrls = await discoverSitemapUrls(page, opts.url);
       } finally {
         await page.close().catch(() => undefined);
@@ -615,16 +626,10 @@ async function capturePages(
 async function resolvePages(
   page: Page,
   baseUrl: string,
-  pagesSpec: string | undefined,
+  tokens: string[],
   homeHtml: string,
   platform: Platform,
 ): Promise<ResolvedPage[]> {
-  // Default to the canonical e-commerce trio: home + a PLP + a PDP.
-  const tokens = (pagesSpec ?? "/,category-auto,pdp-auto")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
   const out: ResolvedPage[] = [];
   // PLP comes from the home HTML we already loaded via the browser — no fetch.
   const plp = pickPlpFromHomeHtml(homeHtml, baseUrl);

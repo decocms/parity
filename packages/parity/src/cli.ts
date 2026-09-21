@@ -240,7 +240,11 @@ program
   )
   .requiredOption("--url <url>", "Base URL (e.g. https://miess-tanstack.deco-cx.workers.dev)")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
-  .option("--pages <list>", "Comma-separated paths to audit (default: /)", "/")
+  .option(
+    "--pages <list>",
+    'Comma-separated paths to audit, e.g. "/,/account" (default: /). A bare number is rejected — that\'s the count flag on `cache`/`cache-gap` (--limit), not a path. Issue #413.',
+    "/",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report after the run completes", false)
   .option("--json", "Emit one-line JSON instead of pretty text", false)
@@ -884,7 +888,12 @@ program
     "--urls <list-or-file>",
     "Comma-separated paths or .txt file (1/line). Overrides sitemap.",
   )
-  .option("--pages <n>", "Max pages to crawl from sitemap", (v) => Number(v), 30)
+  .option("--limit <n>", "Max pages to crawl from sitemap", (v) => Number(v), 30)
+  .option(
+    "--pages <n>",
+    "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
+    (v) => Number(v),
+  )
   .option("--viewports <list>", "mobile,desktop", "mobile")
   .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 6)
   .option("--cand-only", "Skip prod entirely (faster, no comparison)", false)
@@ -900,7 +909,12 @@ program
     "Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.",
   )
   .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
-  .option("--pages <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
+  .option("--limit <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
+  .option(
+    "--pages <n>",
+    "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
+    (v) => Number(v),
+  )
   .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
   .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
   .option("--settle <ms>", "Delay between priming and measuring (covers ctx.waitUntil)", (v) => Number(v), 3000)
