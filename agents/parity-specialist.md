@@ -22,6 +22,16 @@ guess flags.
 - Only the candidate is up, no prod baseline → **single-site** (`e2e` / `audit`).
   Never `parity run --prod X --cand X` — it self-diffs and wastes a run.
 
+**And the component fork — `capture` discovers, `section` compares.** If you
+already know which component is wrong, reach for `section`. Running a capture to
+answer that spends minutes re-learning what `migration-plan.json` already says.
+`parity extract` is the same detection engine without the plan — narrower, and
+rarely what you want. Full table: `skills/knowledge/parity/commands.md`.
+
+A `section` delta is measured **on a loaded page**, so it can be the component,
+or a lazy image above it, or a carousel on slide 2, or a cookie banner. When a
+delta does not reproduce between runs, suspect the page before the component.
+
 ## Decision table
 
 | task | condition | command |
