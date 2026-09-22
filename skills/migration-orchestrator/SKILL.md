@@ -87,6 +87,14 @@ parity plan notes      [--page <path>] [--post "<text>"] [--json]    --dir <targ
 
 Name matching is case- and separator-insensitive (`product-shelf` == `ProductShelf`).
 
+**Which instrument, when.** `parity capture` **discovers** — it is how the plan
+exists in the first place, and it is not how you answer "why does this component
+look different". That is `parity section`, against the selector you already know
+from the plan. Re-capturing to find a known-bad component costs minutes to
+re-learn what the plan already says. `parity extract` is the same detection
+engine without the plan; prefer `capture`. Full table for the specialist:
+`skills/knowledge/parity/commands.md`.
+
 **"Not equal to prod" is three different things.** Treating them as one is how a
 run turns into a queue of findings nobody wants:
 

@@ -13,6 +13,28 @@ The `parity-specialist` picks ONE of these per turn; the `runner` executes it.
 - Never fake single-site with `parity run --prod X --cand X` — it self-diffs and
   wastes a run. `run` now rejects a missing `--prod`.
 
+## The other fork: which component instrument
+
+Three commands touch a single component and they are not interchangeable. Picking
+the wrong one costs a full capture and a round of "is it the component or the
+page?".
+
+| Question you have | Command | What it gives you |
+| --- | --- | --- |
+| *Which components exist on this site?* | `parity capture` | Inventory. Detects components across the sitemap and writes `migration-plan.json` — the contract the whole migration runs on. Run once per site, resumable. |
+| *Same, but I only want one page's components, no plan* | `parity extract` | Same detection engine, single snapshot, no plan and no theme. Narrower; prefer `capture` unless you explicitly do not want a plan. |
+| *Why does THIS component look different?* | `parity section` | Compares one selector on both sides **where the site puts it** — HTML diff, screenshots, computed styles, heatmap, and with `--prompt` a bundle the `fixer` reads. |
+
+**`capture` discovers, `section` compares.** If you already know which component
+is wrong, you want `section`; running a capture to answer that is minutes spent
+to re-learn what the plan already says.
+
+The confounder to know about: `section` measures the component **on a loaded
+page**, so a difference can be the component, or a lazy image above it that had
+not loaded, or a carousel on slide 2, or a cookie banner shifting everything
+down. When a `section` delta does not reproduce between runs, suspect the page
+before suspecting the component.
+
 ## `parity run` — the main loop command
 
 ```
