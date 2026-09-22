@@ -40,7 +40,7 @@ Five properties the agent needs, each with the gap in the way.
 | P2 | **Work accumulates.** The second migration of a given stack pair, or a given brand, starts further along than the first. | Nothing accumulates. The plan is per-target, `learned/` holds per-host selectors, target templates are copied at scaffold time with no path back. |
 | P3 | **Fidelity covers behaviour, not just the static frame.** Hover, focus, transitions, keyframes, scroll effects. | Interaction capture is declared-only — rule presence and computed shorthands. Nothing is hovered, clicked or scrubbed. |
 | P4 | **A page can be judged in isolation.** | Every comparison runs on a whole loaded page, so a component is measurable only where the site puts it, in whatever state the page happens to be in. |
-| P5 | **Anyone can run it end to end, and the number means something.** | An 814-line orchestrator skill, source discovery that silently falls back, a `runner` contract parsed by taking the last `{…}` of prose, no score-variance measurement, and commerce-shaped checks firing on content sites. |
+| P5 | **Anyone can run it end to end, and the number means something.** | An 856-line orchestrator skill, a `runner` contract parsed by taking the last `{…}` of prose, and no score-variance measurement. Two of the original five are closed: source discovery now hard-gates before falling back to `live-only` (#373), and commerce-shaped checks are scoped by `--profile` (#255, hole closed by #418). |
 
 P1, P3 and P4 are one problem seen from three angles: the tool cannot measure
 what a person can see. P2 is separate and is the only thing that makes a
@@ -215,7 +215,7 @@ components. deco/Fresh → TanStack already has a mechanical transpiler
 **Honest fallback (one day).** `scout` gains `task: "find-source"`: a
 sibling-directory sweep for the slug derived from the prod host, then
 `gh search repos` in the known orgs, then the live page's own tells (an org/repo
-path in a script URL, a source map, the runtime's account id). `parity migrate`
+path in a script URL, a source map, the runtime's account id). `parity capture`
 without `--source` reports what it found and asks:
 
 > No source repo given. Searched `../`, `../../<org>/` and `gh search repos
@@ -302,12 +302,17 @@ likely failure mode.
 
 ### 4.7 · Trust in the number (P5)
 
-- `parity run --repeat N` reporting per-check variance, so a flaky check is
-  identifiable instead of folklore. The ROADMAP already documents cold-start
-  variance being read as a slow page.
-- Site profiles (`commerce` / `content` / `catalog-only`) gating which of the 43
-  checks fire (`NEXT.md` #254/#255). A content site has no PDP; reporting one as
-  missing costs the score its authority.
+- Per-check variance, so a flaky check is identifiable instead of folklore.
+  `--runs <n>` already repeats and takes the median in `run`, `audit` and
+  `vitals` — the gap is reporting the spread, not repeating. #274 has the
+  measured case: prod drifting ~1.7x between runs of the same command, which
+  makes a single run useless for attributing a change to the candidate.
+- ~~Site profiles gating which checks fire (#254/#255).~~ **Shipped.**
+  `--profile commerce|content` scopes modules, flows and CEP. #409/#418 then
+  closed the hole in it: a deco storefront in front of VTEX was being profiled
+  as `content`, which silently dropped the whole `e2e` module — 0 criticals
+  reported on a store that had 10. `catalog-only` is still unbuilt; add it only
+  if a run needs it.
 - Provenance on every issue: which check, which sample, which side, which
   artifact. Mostly true today. Make the report refuse a claim without a receipt.
 - Replace the `runner` prose-with-a-JSON-tail contract with a written file or a
@@ -316,16 +321,19 @@ likely failure mode.
 
 ### What to cut
 
-- **The 814-line orchestrator** (P5). "Never load more than one skill reference
+- **The 856-line orchestrator** (P5). "Never load more than one skill reference
   per turn" is a symptom. Split into a ~150-line phase router plus one skill per
   phase, loaded on entry.
 - **The elected theme, when config tokens exist.** `theme.ts` elects colors by
   frequency from the DOM. With a Tailwind config or platform style configs
   available that is a third competing token set, and `target-tanstack-deco`
   already warns that three parallel token sets is worse than none.
-- **Commerce-shaped checks on non-commerce sites.** See site profiles.
-- **`parity extract` versus `parity migrate`.** Two commands, one capture engine,
-  overlapping docs. Make `extract` internal or make the difference load-bearing.
+- ~~**Commerce-shaped checks on non-commerce sites.**~~ **Cut** — see site profiles in §4.7.
+- ~~**`parity extract` versus `parity capture`.**~~ **Half done.** #414 measured
+  the difference — on the same page `extract` returned 55 components (every
+  carousel `<li>` its own "component", all `name: undefined`) against `capture`'s
+  10 named ones — and gave `extract` the same collapsing pass. The two commands
+  still share one capture engine; making `extract` internal is still open.
 
 ## 5. Sequencing
 
@@ -440,7 +448,7 @@ unflattering number; a figure nobody can back does more damage than a modest one
 | 1 | Every component, inventoried | Your live store, read page by page: components, content, tokens, selectors. You get the list before anyone writes code. |
 | 2 | Built on a library, not from scratch | Sections your brand already has come from a library that grows with every migration. The second store starts further along than the first. |
 | 3 | Your content comes with it | Every published block moves with its schema, editable by a non-developer on day one. |
-| 4 · wide | Proven, not asserted | 43 checks — UI, functional, SEO, visual, console, network, cache, Web Vitals — on every commit, production against candidate, with a 0–100 score that only rises when something is actually fixed. |
+| 4 · wide | Proven, not asserted | 45 checks — UI, functional, SEO, visual, console, network, cache, Web Vitals — on every commit, production against candidate, with a 0–100 score that only rises when something is actually fixed. |
 | 5 | Down to the pixel | A box-tree diff, not an impression. `margin-top: 32 → 24`. Hover, focus and animation compared as behaviour. |
 | 6 | Tests included | Every ported component ships with an e2e spec generated from your live site's own behaviour. |
 | 7 | Faster than what you had | The performance pass is part of the migration, not a follow-up project. |
@@ -491,7 +499,17 @@ narrower: it proves the result matches, and it shows the proof.
    Salesforce Commerce and VTEX Legacy each need a `Source` adapter, and adding
    one changes Arc 2's scope. Worth deciding from demand rather than
    opportunistically.
-5. **Does the loop keep running after go-live?** `parity pr` in CI already works
+5. **What is the isolated-component command called?** §4.1 calls it
+   `parity bench`, and `parity benchmark` already exists as the user-journey
+   timing report. On `parity/09-bench` the repo carries
+   `src/commands/bench.ts` and `src/commands/benchmark.ts` side by side. The two
+   measure unrelated things and the names are three characters apart — the exact
+   failure #415 ("command names that say what they do") spent a PR removing
+   elsewhere, and the test it used applies: *would an agent that read only the
+   name pick the wrong one?* Here it would. `parity component` and
+   `parity section --bench` are both free. Deciding before the stack lands is
+   cheap; after it, the rename touches ~19 branches.
+6. **Does the loop keep running after go-live?** `parity pr` in CI already works
    as a post-migration regression gate. If that is a supported use, it deserves
    its own documented path rather than being a side effect of the migration
    tooling.
