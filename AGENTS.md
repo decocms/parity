@@ -37,9 +37,9 @@ which one you are changing.
 ```
 packages/parity/src/
   cli.ts            commander wiring; every command is a file in commands/
-  commands/         one file per CLI verb (run, migrate, plan, section, vitals, cms…)
+  commands/         one file per CLI verb (run, capture, plan, section, vitals, cms…)
   engine/           browser, capture, flows/, selectors, normalize, verdict, lighthouse
-  checks/           43 checks — one file each, registered in checks/index.ts
+  checks/           45 checks — one file each, registered in checks/index.ts
   diff/             pairwise comparators (dom, visual, network, cache, vitals, sitemap…)
   audit/            single-site absolute checks (console, images, network, seo, vitals)
   migrate/          the capture: theme, assets, interactions, plan, sources/, targets/, vtex/
@@ -51,7 +51,7 @@ packages/parity/src/
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
 
 root/
-  skills/migration-orchestrator/SKILL.md   the phase machine — entry point, 814 lines
+  skills/migration-orchestrator/SKILL.md   the phase machine — entry point, 856 lines
   skills/migration-discovery|parity-validation|issue-loop|stakeholder-report/
   skills/source-*/  · skills/target-*/     per-stack playbooks, loaded by explicit path
   skills/knowledge/**                      vendorized framework knowledge (see below)

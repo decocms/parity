@@ -6,8 +6,8 @@ that measures a migration, and the Claude Code plugin that runs one.
 
 | Path | What it is |
 | --- | --- |
-| [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 43 checks, migration capture, per-page planning, reports. Published to npm. |
-| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 16 skills, 12 subagents, 6 slash commands. No build step; Markdown + YAML read directly by Claude Code. |
+| [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
+| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 10 skills, 12 subagents, 6 slash commands. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---
 
@@ -57,7 +57,7 @@ production on real storefronts, with per-migration write-ups in
 compares two URLs and reports UI, functional, SEO, visual, console, network,
 cache and Web Vitals deltas with an LLM-ranked HTML report and a 0–100 score.
 
-**Migration** answers *"what do I have to build?"* — `parity migrate` captures a
+**Migration** answers *"what do I have to build?"* — `parity capture` captures a
 live storefront (theme, assets, pages, components, VTEX block tree with real CMS
 content) into a target-agnostic bundle an agent can build from, and reconciles it
 against the source repo when one exists.
@@ -70,13 +70,13 @@ build green → triage → fix → measure → repeat, until the score converges
 ## The CLI surface
 
 ```
-run  audit  e2e  benchmark  compare  section  vitals  cache  cache-gap  console
+run  audit  e2e  benchmark  section  vitals  cache  cache probe  console
   ↑ measure
 
-migrate  extract  plan  cms
+capture  extract  plan  cms
   ↑ capture, reconcile, author
 
-report  prompt  explain  fix  pr  serve  list  baseline  learned  check  html  css-trace  journey
+report  prompt  explain  pr  serve  list  baseline  baseline diff  learned  check  html  css-trace  journey
   ↑ read, explain, ship
 ```
 
@@ -84,8 +84,8 @@ The four that carry the weight:
 
 | Command | What it does |
 | --- | --- |
-| `parity run --prod X --cand Y` | The comparison. 43 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 by any critical. |
-| `parity migrate --url X [--source <dir>]` | Phased capture: theme + brand assets + icons → sitemap classification → per-component HTML/computed-styles/screenshot/Tailwind/interaction-hints/e2e-selectors. Resumable per host. Writes `migration-plan.json`. |
+| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 by any critical. |
+| `parity capture --url X [--source <dir>]` | Phased capture: theme + brand assets + icons → sitemap classification → per-component HTML/computed-styles/screenshot/Tailwind/interaction-hints/e2e-selectors. Resumable per host. Writes `migration-plan.json`. |
 | `parity plan …` | The migration's spine: `status`, `page <path>` (per-page worksheet), `board` (per-page kanban, mirrorable into deco Studio), `set-status`, `verify`, `set-reference`, `notes`, `merge`. |
 | `parity section --prod X --cand Y --selector S` | One component, both sides, with computed styles + CSS source attribution. The instrument behind every "why does this look different". |
 
