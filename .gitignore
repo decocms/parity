@@ -46,9 +46,11 @@ parity-output*/
 vitals-check-output/
 .claude/
 
-# CLI Tour (docs/cli-tour). O parity-cli-tour.html (~48 MB, auto-contido) VAI
-# versionado — é o que a pessoa abre depois de clonar. runs/ e logs/ são os
-# artefatos brutos de execução: 1.7 GB, com arquivos acima do limite de 100 MB
-# por arquivo do GitHub. Regenere com os comandos do README.
+# CLI Tour (docs/cli-tour). Só a fonte é versionada: index.html (o documento)
+# e build-single.py (o empacotador). O HTML único que ele gera tem ~48 MB e
+# ficaria permanente no histórico de todo clone — fica fora, e é regerado sob
+# demanda com os comandos do README. runs/ e logs/ são os artefatos brutos de
+# execução: 1.7 GB, com arquivos acima do limite de 100 MB por arquivo.
 docs/cli-tour/runs/
 docs/cli-tour/logs/
+docs/cli-tour/parity-cli-tour.html

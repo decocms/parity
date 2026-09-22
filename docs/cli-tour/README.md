@@ -6,41 +6,44 @@ gaps encontrados ao rodar o conjunto inteiro contra um site real.
 Par usado: **`www.farmrio.com.br`** (Fresh, produção) × **`farmrio-tanstack.deco.site`**
 (TanStack, ainda não no ar). parity v0.33.0, 16/09/2026.
 
-## Comece por aqui
-
-```bash
-open docs/cli-tour/parity-cli-tour.html
-```
-
-**Um arquivo, ~48 MB, sem dependência nenhuma.** Abre offline com duplo clique e
-já traz tudo embutido: o tour, os 11 reports que o CLI gerou, as 12 saídas de
-terminal e as 2 galerias de `section`/`fix`. 25 documentos, 584 imagens.
+> **Fotografia de 16/09/2026, não a referência do CLI.** O que este tour
+> encontrou virou as issues **#408–#417**, todas fechadas — os bugs da seção
+> Gaps não existem mais, e os renomes que a seção Nomes propõe já aconteceram
+> (#415). Para o estado atual do CLI: `packages/parity/docs/cli.md`.
 
 ## O que está versionado
 
 | arquivo | o que é |
 |---|---|
-| `parity-cli-tour.html` | O entregável. Auto-contido, é o que você abre. |
-| `index.html` | A fonte do tour (PT/EN, 7 seções). Sozinho tem os botões inertes — precisa do `runs/`. |
-| `build-single.py` | Empacota `index.html` + os artefatos no HTML único. |
+| `index.html` | O documento. PT/EN, 7 seções, escrito à mão. Sozinho os 25 botões ficam inertes — eles abrem os reports, que moram em `runs/`. |
+| `build-single.py` | Empacota `index.html` + todos os artefatos num HTML único auto-contido. |
 
-## O que **não** está versionado
+## O que **não** está versionado, e por quê
 
-`runs/` e `logs/` são os artefatos brutos das execuções — 1,7 GB, com dois
-traces do Playwright acima do limite de 100 MB por arquivo do GitHub. Ficam no
-`.gitignore`; o que importa deles já está dentro do HTML único.
+`runs/` e `logs/` são os artefatos brutos das execuções: **1,7 GB**, com dois
+traces do Playwright acima do limite de 100 MB por arquivo do GitHub.
 
-## Dois perfis de imagem
+O HTML único que o `build-single.py` gera tem **~48 MB**. Ele chegou a ser
+versionado e foi removido: é um arquivo binário grande que ficaria **permanente
+no histórico de todo clone** de um repositório pequeno — caro demais para um
+documento datado. Gere sob demanda e hospede fora do git.
 
-O `build-single.py` recomprime cada screenshot e deduplica os blobs (a mesma
-imagem aparece em várias abas do report: 438 ocorrências para 118 imagens reais).
-Sem isso o arquivo passa de 1 GB e o browser não abre.
+## Gerar o HTML único
+
+Precisa do `runs/` em disco (veja "Regenerar do zero" abaixo).
 
 ```bash
-python3 build-single.py                              # ~48 MB, o que vai no repo
+cd docs/cli-tour
+python3 build-single.py                              # ~48 MB, imagens a 480px
 TOUR_MAXW=720 TOUR_QUALITY=60 \
 TOUR_OUT=/tmp/tour-hq.html python3 build-single.py   # ~116 MB, mais nítido
 ```
+
+## Por que o empacotador recomprime
+
+Ele reduz cada screenshot e **deduplica os blobs** — a mesma imagem aparece em
+várias abas do mesmo report: 438 ocorrências para 118 imagens reais. Sem as duas
+coisas o arquivo passa de 1 GB e o browser não abre.
 
 ## Regenerar do zero
 
