@@ -502,13 +502,37 @@ narrower: it proves the result matches, and it shows the proof.
 5. **What is the isolated-component command called?** §4.1 calls it
    `parity bench`, and `parity benchmark` already exists as the user-journey
    timing report. On `parity/09-bench` the repo carries
-   `src/commands/bench.ts` and `src/commands/benchmark.ts` side by side. The two
-   measure unrelated things and the names are three characters apart — the exact
-   failure #415 ("command names that say what they do") spent a PR removing
-   elsewhere, and the test it used applies: *would an agent that read only the
-   name pick the wrong one?* Here it would. `parity component` and
-   `parity section --bench` are both free. Deciding before the stack lands is
-   cheap; after it, the rename touches ~19 branches.
+   `src/commands/bench.ts` and `src/commands/benchmark.ts` side by side, three
+   characters apart, measuring unrelated things — the exact failure #415
+   ("command names that say what they do") spent a PR removing elsewhere, and
+   the test it used applies: *would an agent that read only the name pick the
+   wrong one?* Here it would.
+
+   Renaming `benchmark` instead is the more expensive half of the trade: it has
+   12 references across `agents/`, `skills/`, `commands/` and
+   `packages/parity/docs/`, plus an npm-published surface, while `bench` has 3
+   files and is unmerged. And `benchmark` does not lie — it times a journey and
+   reports it. Neither name is wrong; they are mutually confusable, which is a
+   different defect, and the tiebreaker is cost, not correctness.
+
+   Two options, both leaving `benchmark` alone:
+
+   - **`parity component`.** Own command, own inputs (`--component`, `--props`,
+     the harness route), name free and descriptive.
+   - **`parity section --bench`.** Recognises that this is `section`'s job in a
+     different setting — both compare one component on both sides, both call
+     `diffBoxTrees`, and `bench.ts` already imports `parseViewport` from
+     `section.ts`. The cost is a signature where `--component`/`--props` are
+     only valid together with `--bench`, and `--selector`/`--prod` only without.
+
+   The distinction the docs must carry either way, because it is what an agent
+   gets wrong: **`capture` discovers, `section` compares in place, the harness
+   compares in isolation.** The first two are already written down in
+   `skills/knowledge/parity/commands.md`; whichever name wins adds the third row
+   to the same table rather than inventing its own guidance.
+
+   Deciding before the stack lands is cheap; after it, the rename touches ~19
+   branches.
 6. **Does the loop keep running after go-live?** `parity pr` in CI already works
    as a post-migration regression gate. If that is a supported use, it deserves
    its own documented path rather than being a side effect of the migration
