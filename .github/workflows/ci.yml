@@ -29,11 +29,40 @@ jobs:
       # retry against. A per-attempt `timeout` turns that silence into an
       # exit code, and the retry rides out a blip that a rerun-by-hand
       # would have ridden out anyway.
+      # The store is the only thing standing between this job and the
+      # registry. On a hit, install needs no network at all — which is what
+      # turns a registry stall from fatal into survivable. `restore-keys`
+      # matters as much as `key`: a near-miss still covers almost every
+      # package, so only the changed ones have to be fetched.
+      - name: Cache bun store
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-store-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-store-${{ runner.os }}-
+
       - name: Install dependencies
         run: |
+          # Escalating back-off, not just repetition. bun opens 48 parallel
+          # connections by default; a shared runner IP being throttled
+          # stalls silently under that fan-out, which is exactly the
+          # 2026-09-21 signature (silence mid-download, no error, no
+          # timeout). Each attempt narrows the fan-out, so the retry
+          # changes the conditions instead of re-rolling the same dice.
+          # It is also self-diagnosing: if attempt 2 or 3 is the one that
+          # lands, the log has just told us the cause was concurrency.
           for attempt in 1 2 3; do
-            if timeout 300 bun install --frozen-lockfile; then exit 0; fi
-            echo "::warning::bun install stalled or failed (attempt $attempt/3) — retrying"
+            case $attempt in
+              1) flags="" ;;
+              2) flags="--network-concurrency 8" ;;
+              3) flags="--network-concurrency 2" ;;
+            esac
+            if timeout 300 bun install --frozen-lockfile $flags; then
+              echo "installed on attempt $attempt (${flags:-default concurrency})"
+              exit 0
+            fi
+            echo "::warning::bun install stalled or failed (attempt $attempt/3, ${flags:-default concurrency}) — retrying"
             sleep 10
           done
           echo "::error::bun install failed 3 times"
