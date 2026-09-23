@@ -598,6 +598,19 @@ layout, and that only shows up when somebody opens the real page.
 
 ## `parity states` — the hover and animation diff
 
+**Calibrate first: run it with prod on both sides.**
+
+```bash
+parity states --prod https://www.example.com --cand https://www.example.com --selector 'header'
+```
+
+Every finding is then noise by construction, so anything reported is the
+command's floor rather than your migration's. It is the only check that tells
+you the floor without needing you to already know the answer — and it is the
+check nobody invents for themselves, because comparing something against itself
+does not occur to you until a diff has burned you. Do it on any page you have
+not measured before.
+
 Every other comparison in the tool looks at a loaded page sitting still. That is
 most of a migration and none of the feedback that stalls one: "the header has a
 crazy hover effect", "the hover effects are not the same".
