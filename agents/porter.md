@@ -59,11 +59,16 @@ A COMMITTED set of files in the target repo. After writing, run the target's
 when all gates pass.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "notes": "<any caveats>"}`
+`PARITY_RESULT: {"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "notes": "<any caveats>"}`
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you
 skipped the source — that is a defect, not a style choice.
+
+`provenance` is `library` when you composed the component out of the target
+template's existing atoms and organisms, and `built` when you wrote it here.
+Answer honestly — it is the number that says whether the next migration of this
+brand is cheaper, and a generous reading of "library" makes that number a lie.
 
 ## Golden rules
 
