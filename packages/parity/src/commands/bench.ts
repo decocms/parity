@@ -4,6 +4,7 @@ import chalk from "chalk";
 import type { BrowserContext } from "playwright";
 import { diffBoxTrees, formatBoxTreeDiff, isGeometryClean } from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
+import { resolveAliases } from "../migrate/aliases.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { readMotion } from "../engine/motion.ts";
@@ -51,6 +52,13 @@ export interface BenchOptions {
   /** When `--prod` is a live page rather than a harness, where the component sits on it. */
   prodSelector?: string;
   candSelector?: string;
+  /**
+   * Run dir holding `migration-plan.json` — its component rows are the only
+   * place the prod-side and cand-side spellings of one component are written
+   * down, so they let the label pass pair nodes whose markup does not agree.
+   */
+  planDir?: string;
+
   viewport: string;
   wait: string;
   outDir: string;
@@ -181,6 +189,9 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
   const slug = opts.component.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase();
   const prefix = `bench-${slug}-${viewport}`;
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
@@ -215,10 +226,11 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
 
     const geometry = diffBoxTrees(prodSide.boxNodes.nodes, candSide.boxNodes.nodes, {
       truncated: prodSide.boxNodes.truncated || candSide.boxNodes.truncated,
+      aliases,
     });
     const motion =
       prodSide.motion.found && candSide.motion.found
-        ? diffMotion(prodSide.motion, candSide.motion)
+        ? diffMotion(prodSide.motion, candSide.motion, { aliases })
         : null;
 
     const clean = isGeometryClean(geometry) && (motion?.findings.length ?? 0) === 0;

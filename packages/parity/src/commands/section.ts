@@ -16,6 +16,7 @@ import {
   SECTION_STYLE_KEYS,
 } from "../engine/computed-styles.ts";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
+import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
@@ -58,6 +59,13 @@ export interface SectionOptions {
   wait: string;
   outDir: string;
   json?: boolean;
+  /**
+   * Run dir holding `migration-plan.json`. The plan's component rows name the
+   * cand-side component and its source file, which is the only place the two
+   * sides' spellings of one component are written down — so it turns
+   * `only in prod` / `only in cand` pairs into paired nodes with deltas.
+   */
+  planDir?: string;
 }
 
 /**
@@ -134,6 +142,9 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
   };
   const heatmapPath = resolve(opts.outDir, `${filePrefix}-heatmap.png`);
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
@@ -167,7 +178,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       ? computeHeatmap(prodSide, candSide, screenshotPaths, heatmapPath)
       : null;
 
-    const boxTree = computeBoxTreeDiff(prodSide, candSide);
+    const boxTree = computeBoxTreeDiff(prodSide, candSide, aliases);
 
     const bundlePaths = want.prompt
       ? await buildPromptBundle({
@@ -245,13 +256,14 @@ export interface SideData {
 function computeBoxTreeDiff(
   prodSide: SideData,
   candSide: SideData,
+  aliases?: LabelAliases,
 ): { error: string } | ReturnType<typeof diffBoxTrees> | null {
   const p = prodSide.boxTree;
   const c = candSide.boxTree;
   if (!p || !c) return null;
   if (!p.found) return { error: `prod: ${p.error}` };
   if (!c.found) return { error: `cand: ${c.error}` };
-  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated });
+  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated, aliases });
 }
 
 function printBoxTree(result: NonNullable<ReturnType<typeof computeBoxTreeDiff>>): void {
