@@ -542,3 +542,62 @@ describe("alignBoxTrees — words as the last resort", () => {
     expect(alignBoxTrees(prod, cand).pairs).toHaveLength(1);
   });
 });
+
+describe("diffBoxTrees — ranking", () => {
+  /**
+   * The PLP that motivated the tiers. The legacy page ships its whole listing
+   * in one document; the port mounts a three-page window and appends as
+   * sentinels cross. `body rect.height 53046px → 5892px` is a true statement
+   * about two pagination strategies, uninformative as parity, and structurally
+   * the biggest number on the page — and two rows below it sat a heading at
+   * twice production's size.
+   */
+  it("ranks a heading's type above a 47,000px container delta", () => {
+    const prod = [
+      node({ key: "body", rect: { x: 0, y: 0, width: 1440, height: 53046 } }),
+      node({
+        key: "body>h1[0]",
+        text: "Bazar masculino",
+        styles: { "font-size": "22px", "font-weight": "500" },
+        rect: { x: 30, y: 0, width: 222, height: 26 },
+      }),
+    ];
+    const cand = [
+      node({ key: "body", rect: { x: 0, y: 0, width: 1440, height: 5892 } }),
+      node({
+        key: "body>h1[0]",
+        text: "Bazar masculino",
+        styles: { "font-size": "48px", "font-weight": "400" },
+        rect: { x: 50, y: 0, width: 507, height: 56 },
+      }),
+    ];
+    const props = diffBoxTrees(prod, cand).deltas.map((d) => d.prop);
+    expect(props.slice(0, 2).sort()).toEqual(["font-size", "font-weight"]);
+    expect(props.indexOf("rect.height")).toBeGreaterThan(1);
+  });
+
+  // A font-size on an empty wrapper is inherited and changes nothing anybody
+  // sees, so it does not get to outrank the geometry.
+  it("does not promote type on a node with no text", () => {
+    const mk = (size: string) => [
+      node({ key: "div", styles: { "font-size": size }, rect: { x: 0, y: 0, width: 100, height: 100 } }),
+      node({ key: "div>span[0]", rect: { x: 0, y: 0, width: 100, height: 100 } }),
+    ];
+    const prod = mk("16px");
+    const cand = mk("18px");
+    cand[1] = node({ key: "div>span[0]", rect: { x: 0, y: 0, width: 400, height: 100 } });
+    const deltas = diffBoxTrees(prod, cand).deltas;
+    expect(deltas[0]?.prop).toBe("rect.width");
+  });
+
+  // Past a few hundred pixels "huge" is all the ordering left, and letting it
+  // climb buries every row that localizes a defect.
+  it("caps how far a px delta can climb", () => {
+    const big = diffBoxTrees(
+      [node({ key: "div", rect: { x: 0, y: 0, width: 100, height: 60_000 } })],
+      [node({ key: "div", rect: { x: 0, y: 0, width: 100, height: 100 } })],
+    ).deltas;
+    expect(big[0]?.weight).toBe(999);
+    expect(big[0]?.deltaPx).toBe(-59_900);
+  });
+});

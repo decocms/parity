@@ -1,0 +1,308 @@
+import chalk from "chalk";
+import type { BrowserContext } from "playwright";
+import type { BoxNode } from "../engine/box-tree.ts";
+import { readBoxTree } from "../engine/box-tree.ts";
+import { launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  scrollFullPage,
+  waitForLayoutStable,
+} from "../engine/collect.ts";
+import { canonicalLabel, type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
+import { parseViewport } from "./section.ts";
+
+/**
+ * `parity locate` — where is this element on each side, and did we find the
+ * same one?
+ *
+ * The primitive under every other comparison, exposed on its own. It exists
+ * because people keep writing it by hand, and the hand-written version is
+ * always wrong in the same way. A real one, 36 lines, picked the first element
+ * in document order with few enough children:
+ *
+ *     const el = [...document.querySelectorAll('*')].filter(e => {
+ *       if (e.children.length > 2) return false
+ *       const t = (e.textContent || '').trim()
+ *       return t.startsWith(label)
+ *     })[0]
+ *
+ * On the legacy side that landed on the inner card, on the port on the outer
+ * `<section>`. Two different elements, one label, and a table of `x / y / w / h`
+ * with no column saying which node produced it — so it read as authoritative
+ * and sent an agent after a 219px offset that did not exist.
+ *
+ * Two things make this command different from that script, and they are the
+ * whole point:
+ *
+ *  - It prints the node it matched on each side. A measurement whose subject is
+ *    unstated cannot be checked.
+ *  - It refuses when either side has more than one candidate, instead of taking
+ *    the first. "I could not tell which" is a useful answer; a confident wrong
+ *    one is not.
+ *
+ * Type is reported next to geometry because type is what usually proves the
+ * defect: a heading at twice the reference's size is a defect essentially every
+ * time, where a container's width differs between two stacks constantly and
+ * legitimately.
+ */
+
+export interface LocateOptions {
+  prod: string;
+  cand: string;
+  /** Labels to find: a `data-section` value, or the text the element starts with. */
+  labels: string[];
+  /** Root to search inside. Defaults to `body`. */
+  selector?: string;
+  /** Comma-separated: `mobile`, `tablet`, `desktop`. A defect is often one breakpoint. */
+  viewports: string;
+  wait: string;
+  planDir?: string;
+  json?: boolean;
+}
+
+/** One side's answer for one label at one viewport. */
+export interface Hit {
+  key: string;
+  label: string | null;
+  tag: string;
+  rect: BoxNode["rect"];
+  fontSize: string;
+  fontWeight: string;
+  textAlign: string;
+}
+
+type SideAnswer =
+  | { found: true; hit: Hit }
+  | { found: false; reason: string; candidates?: string[] };
+
+interface LabelResult {
+  label: string;
+  viewport: string;
+  prod: SideAnswer;
+  cand: SideAnswer;
+}
+
+const hitOf = (n: BoxNode): Hit => ({
+  key: n.key,
+  label: n.label,
+  tag: n.tag,
+  rect: n.rect,
+  fontSize: n.styles["font-size"] ?? "?",
+  fontWeight: n.styles["font-weight"] ?? "?",
+  textAlign: n.styles["text-align"] ?? "?",
+});
+
+/**
+ * Candidates for a label: an attribute match first, then a text match. Text is
+ * matched on the prefix because `BoxNode.text` is truncated, and
+ * `textContent` includes descendants — which is why the ancestor chain has to
+ * collapse to its innermost member. That collapse is the fix for the
+ * `children.length > 2` heuristic: the element the text belongs to is the
+ * deepest one that still carries it, not the first one with few children.
+ */
+export function findByLabel(
+  nodes: BoxNode[],
+  label: string,
+  aliases?: LabelAliases,
+): BoxNode[] {
+  const wanted = canonicalLabel(aliases, label).toLowerCase();
+  const byAttr = nodes.filter(
+    (n) => n.label && canonicalLabel(aliases, n.label).toLowerCase() === wanted,
+  );
+  const pool = byAttr.length > 0 ? byAttr : nodes.filter((n) => matchesText(n, label));
+  return pool.filter((n) => !pool.some((o) => o !== n && o.key.startsWith(`${n.key}>`)));
+}
+
+function matchesText(n: BoxNode, label: string): boolean {
+  const t = n.text?.toLowerCase();
+  return Boolean(t?.startsWith(label.trim().toLowerCase()));
+}
+
+function answer(nodes: BoxNode[], label: string, aliases?: LabelAliases): SideAnswer {
+  const hits = findByLabel(nodes, label, aliases);
+  const only = hits.length === 1 ? hits[0] : undefined;
+  if (only) return { found: true, hit: hitOf(only) };
+  if (hits.length === 0) return { found: false, reason: "no element carries this label" };
+  return {
+    found: false,
+    reason: `${hits.length} elements carry this label — cannot tell which`,
+    candidates: hits.slice(0, 4).map((n) => n.key),
+  };
+}
+
+async function readSide(
+  browser: Awaited<ReturnType<typeof launchBrowser>>,
+  opts: { url: string; viewport: "mobile" | "tablet" | "desktop"; selector: string; waitMs: number },
+): Promise<{ nodes: BoxNode[] | null; error?: string; settle?: LayoutSettle }> {
+  const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
+  const page = await ctx.newPage();
+  try {
+    const res = await page
+      .goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      .catch((err: Error) => err);
+    if (res instanceof Error) return { nodes: null, error: `${opts.url} — ${res.message.split("\n")[0]}` };
+    if (res && res.status() >= 400) return { nodes: null, error: `${opts.url} — HTTP ${res.status()}` };
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    // Lazy sections below the fold do not exist until something scrolls past
+    // them, and an element that does not exist reads exactly like one that
+    // moved.
+    await scrollFullPage(page, 15_000).catch(() => undefined);
+    const settle = await waitForLayoutStable(page);
+    // A whole page needs a far bigger budget than a section: the caps exist to
+    // keep a section diff readable, and here the answer is one row per label.
+    const box = await readBoxTree(page, opts.selector, { maxNodes: 6_000, maxDepth: 30 });
+    if (!box.found) return { nodes: null, error: box.error, settle };
+    return { nodes: box.nodes, settle };
+  } finally {
+    await page.context().close().catch(() => undefined);
+  }
+}
+
+/**
+ * The derived row: what differs between two hits, ordered the way the box-tree
+ * diff orders its table — type, then a value change, then pixels.
+ *
+ * Printed only when both sides resolved, and printed BELOW both node lines on
+ * purpose. A delta column invites reading the number and skipping the two nodes
+ * that produced it, which is how someone comes to trust a difference between
+ * two things that are not the same thing. Here the pairing is the command's
+ * contract — a label matched unambiguously on both sides — so the number is
+ * only ever derived from a pairing the reader has already been shown.
+ */
+export function formatDelta(prod: Hit, cand: Hit): string | null {
+  const parts: string[] = [];
+  const px = (name: string, a: string, b: string) => {
+    const pa = Number.parseFloat(a);
+    const pb = Number.parseFloat(b);
+    if (!Number.isFinite(pa) || !Number.isFinite(pb) || pa === pb) return;
+    const d = Math.round((pb - pa) * 100) / 100;
+    parts.push(`${name} ${d > 0 ? "+" : ""}${d}`);
+  };
+  px("font-size", prod.fontSize, cand.fontSize);
+  px("font-weight", prod.fontWeight, cand.fontWeight);
+  if (prod.textAlign !== cand.textAlign) {
+    parts.push(`text-align ${prod.textAlign} → ${cand.textAlign}`);
+  }
+  for (const k of ["x", "y", "width", "height"] as const) {
+    px(k, String(prod.rect[k]), String(cand.rect[k]));
+  }
+  return parts.length > 0 ? parts.join("  ") : null;
+}
+
+function formatHit(h: Hit): string {
+  const { x, y, width, height } = h.rect;
+  return `x${x} y${y} w${width} h${height}  ${h.fontSize}/${h.fontWeight} ${h.textAlign}`;
+}
+
+function printResult(r: LabelResult): void {
+  const side = (name: string, a: SideAnswer) => {
+    if (a.found) {
+      console.log(`    ${name.padEnd(5)} ${a.hit.tag.padEnd(8)} ${formatHit(a.hit)}`);
+      console.log(chalk.dim(`          node: ${a.hit.key}${a.hit.label ? ` (${a.hit.label})` : ""}`));
+      return;
+    }
+    console.log(chalk.yellow(`    ${name.padEnd(5)} ${a.reason}`));
+    for (const c of a.candidates ?? []) console.log(chalk.dim(`          candidate: ${c}`));
+  };
+  console.log("");
+  console.log(chalk.bold(`  ${r.label} — ${r.viewport}`));
+  side("prod", r.prod);
+  side("cand", r.cand);
+  if (r.prod.found && r.cand.found) {
+    const delta = formatDelta(r.prod.hit, r.cand.hit);
+    console.log(`    ${"diff".padEnd(5)} ${delta ?? "identical box and type"}`);
+  }
+}
+
+export async function locateCommand(opts: LocateOptions): Promise<number> {
+  const selector = opts.selector ?? "body";
+  const waitMs = Number.parseInt(opts.wait, 10);
+  if (!Number.isFinite(waitMs) || waitMs < 0) {
+    console.error(chalk.red(`--wait inválido: ${opts.wait}`));
+    return 2;
+  }
+  if (opts.labels.length === 0) {
+    console.error(chalk.red("nenhum --label passado — o comando procura por label, não por seletor"));
+    return 2;
+  }
+  const viewports = opts.viewports.split(",").map((v) => v.trim());
+  const bad = viewports.find((v) => parseViewport(v) === null);
+  if (bad) {
+    console.error(chalk.red(`viewport inválido: ${bad} (mobile | tablet | desktop)`));
+    return 2;
+  }
+
+  const { aliases, note } = resolveAliases(opts.planDir);
+  if (note && !opts.json) console.log(chalk.dim(`  ${note}`));
+
+  const results: LabelResult[] = [];
+  const caveats: string[] = [];
+  const browser = await launchBrowser({ headless: true });
+  try {
+    for (const raw of viewports) {
+      const viewport = parseViewport(raw);
+      if (!viewport) continue;
+      const [prod, cand] = await Promise.all([
+        readSide(browser, { url: opts.prod, viewport, selector, waitMs }),
+        readSide(browser, { url: opts.cand, viewport, selector, waitMs }),
+      ]);
+      for (const [name, side] of [
+        ["prod", prod],
+        ["cand", cand],
+      ] as const) {
+        const caveat = side.settle && formatSettleCaveat(`${name} @ ${raw}`, side.settle);
+        if (caveat) caveats.push(caveat);
+      }
+      for (const label of opts.labels) {
+        results.push({
+          label,
+          viewport: raw,
+          prod: prod.nodes
+            ? answer(prod.nodes, label, aliases)
+            : { found: false, reason: prod.error ?? "prod unreadable" },
+          cand: cand.nodes
+            ? answer(cand.nodes, label, aliases)
+            : { found: false, reason: cand.error ?? "cand unreadable" },
+        });
+      }
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+
+  const unresolved = results.filter((r) => !r.prod.found || !r.cand.found);
+  if (opts.json) {
+    console.log(
+      JSON.stringify({
+        selector,
+        results: results.map((r) => ({
+          ...r,
+          delta: r.prod.found && r.cand.found ? formatDelta(r.prod.hit, r.cand.hit) : null,
+        })),
+        caveats,
+        unresolved: unresolved.length,
+      }),
+    );
+    return unresolved.length > 0 ? 1 : 0;
+  }
+
+  for (const r of results) printResult(r);
+  for (const c of caveats) console.log(chalk.yellow(`  ${c}`));
+  console.log("");
+  if (unresolved.length > 0) {
+    console.log(
+      chalk.yellow(
+        `  ${unresolved.length} of ${results.length} label×viewport pair${results.length === 1 ? "" : "s"} unresolved — those rows are not a measurement`,
+      ),
+    );
+  } else {
+    console.log(
+      chalk.green(
+        `  ${results.length} label×viewport pair${results.length === 1 ? "" : "s"} located on both sides`,
+      ),
+    );
+  }
+  return unresolved.length > 0 ? 1 : 0;
+}

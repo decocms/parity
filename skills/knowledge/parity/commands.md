@@ -119,6 +119,25 @@ LOST    hdr>nav[0]>a[2] (Sale) — prod moves [background-color, color] on hover
 
 Exits 1 on a lost effect or any motion finding, so it can gate a page's closure.
 
+## `parity locate` — is this the same element on both sides?
+
+```
+parity locate --prod <url> --cand <url> --label 'S/S Rio' --viewports mobile,tablet,desktop
+```
+
+Finds an element by `data-section` value or by the text it starts with, on both
+sides, and prints the box, the type and **the node it matched on each side**.
+Refuses when either side has more than one candidate rather than taking the
+first.
+
+Use it before reporting any "X is offset by Npx" finding. The hand-written
+version of this measurement — query all elements, filter by text, take
+`[0]` — matched an inner card on one side and an outer `<section>` on the other
+and produced a 219px offset that did not exist. A measurement whose subject is
+unstated cannot be checked, so this command always names it.
+
+Exits 1 when a label could not be located on both sides.
+
 ## `parity benchmark` — navigation-timing sign-off
 
 ```

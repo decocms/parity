@@ -50,6 +50,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
+import { locateCommand } from "./commands/locate.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { sectionCommand } from "./commands/section.ts";
@@ -1439,6 +1440,44 @@ program
         runIds,
         output: opts.output,
         scoreBudget: opts.scoreBudget,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("locate")
+  .description(
+    "Where is this element on each side? Give it a label — a data-section value or the text the element starts with — and it reports the node it matched on each side, its box and its type, at one or more viewports. It REFUSES when either side has more than one candidate instead of taking the first, which is the mistake every hand-written version of this makes. Exits 1 when any label could not be located on both sides.",
+  )
+  .requiredOption("--prod <url>", "Reference URL")
+  .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--label <text...>",
+    "A data-section/data-testid value, or the text the element starts with. Repeatable.",
+  )
+  .option("--selector <sel>", "Root to search inside", "body")
+  .option(
+    "--viewports <list>",
+    "Comma-separated: mobile, tablet, desktop. A type defect is often one breakpoint, so measuring three is how you tell a responsive rule from a broken one.",
+    "mobile,desktop",
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json, so a source-side spelling of a component resolves to the cand-side name.",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await locateCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        labels: opts.label ?? [],
+        selector: opts.selector,
+        viewports: opts.viewports,
+        wait: opts.wait,
+        planDir: opts.planDir,
         json: opts.json,
       }),
     );
