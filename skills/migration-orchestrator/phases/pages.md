@@ -9,16 +9,28 @@ A migration is not one undifferentiated pile of work. `state.stage` scopes what
 `triage` reports and what gets imported from the target's backlog, so the run
 works on the CURRENT goal instead of everything at once.
 
-**Always ask which stage they are in** — on a fresh migration too, not only when
-resuming — unless `--stage` was passed. Silently defaulting is how a team that is
-building components gets a queue of bundle-size and analytics issues: the default
-is invisible, so nobody knows why the wrong work showed up. Show the table below
-when asking, so the choice states what gets deferred.
+**`pages` is the default.** Confirm it rather than asking open-ended — show the
+table and say which one you are about to use, so a different answer is one word
+away:
+
+> Working in the `pages` stage: closing one page at a time, starting with `/`.
+> Say `components` if the target is a fresh scaffold with nothing built, or
+> `polish` if every page is already closed.
+
+Why `pages` and not `components`: with a global queue you get five issues from
+five different places and no page ever finishes, which is the state every real
+run has been complained about in. A closed page is something you can show
+someone. `components` exists for the from-zero scaffold, where there is no page
+to close yet, and `--stage` overrides in either direction.
+
+Never silently default to something the user did not see. The stage decides what
+work is even allowed to surface, so an invisible default is how the wrong queue
+shows up with nobody knowing why.
 
 | stage | goal | triage reports ONLY | explicitly deferred |
 |---|---|---|---|
-| `components` | build the missing sections | build failures, runtime errors, missing/partial components, FastStore 3-point invariant breaks | CSS tokens, i18n, CLS, perf, bundle, analytics/GTM, SEO, a11y contrast |
-| `pages` | close pages **one at a time** (see "The page loop") | above, plus pages `pending`/`code` (route missing, or content unpublished), whitelist gaps blocking a page — scoped to `state.currentPage` | same as above, plus anything belonging to another page |
+| `components` | build the missing sections — for a from-zero scaffold, where no page exists to close | build failures, runtime errors, missing/partial components, FastStore 3-point invariant breaks | CSS tokens, i18n, CLS, perf, bundle, analytics/GTM, SEO, a11y contrast |
+| `pages` **(default)** | close pages **one at a time** (see "The page loop") | above, plus pages `pending`/`code` (route missing, or content unpublished), whitelist gaps blocking a page — scoped to `state.currentPage` | same as above, plus anything belonging to another page |
 | `polish` | parity/quality pass | everything: CSS tokens, i18n, CLS/LoadingFallback, perf/bundle, analytics, SEO, a11y | — |
 
 **Why this exists.** A mature target's repo and backlog are full of polish work.
@@ -82,7 +94,16 @@ already closed.
    is by title, so two pages sharing a component would collide otherwise.
 5. `as-is` and `upgrade` rows → **no issue, ever**. They are decided. Report them
    in the round summary so the user sees they were considered, not skipped.
-6. Page closes when the worksheet returns `ready: true`. Then set the page status:
+6. Page closes on **evidence**, not on an agent saying so. All four:
+   - the worksheet returns `ready: true` (nothing left to build or validate);
+   - every component on the page has a recorded `verified` verdict;
+   - `parity section --box-tree` on the page's own root selector is clean, or its
+     remaining deltas were explicitly accepted (an `as-is` decision by the user,
+     with the numbers in the note — "close enough" without the numbers is how a
+     page reopens two rounds later);
+   - the build is green at the commit that closes it.
+
+   Then set the page status:
    `done` if content is live, `code` if the route works but the CMS has nothing
    published.
 7. Refresh the board (`parity plan board`, with `--board studio` when that is the

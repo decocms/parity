@@ -25,10 +25,25 @@ them:
    `scope: "global"` (header, footer, minicart), spawn ONE `porter` at a time.
    Sequential because they define the shared shell + tokens the pages build on,
    and a parallel porter editing the same theme/layout files would collide.
-2. **Then page components, in parallel, capped at 4 concurrent.** Once every
-   global is `done`, spawn porters for the `scope: "page"` components in batches
-   of ≤4 (page components are independent — different files, no shared globals to
-   race on).
+2. **Then page components, in parallel, capped by DISJOINT WRITE TARGETS.** Once
+   every global is `done`, spawn porters for the `scope: "page"` components — as
+   many at once as have non-overlapping file sets, not a fixed number.
+
+   The cap that matters is collision, not concurrency. Two porters writing to
+   different section directories cannot conflict however many of them there are;
+   two that both touch `theme.scss`, `src/components/index.tsx` or the CMS
+   whitelist will, even if there are only two. So group before dispatching:
+
+   - Predict each component's write set. With a source repo this is the import
+     graph of `component.file`; without one it is the target's convention for
+     where a section of that role lands, plus the shared registration files the
+     target skill names.
+   - Dispatch one batch per group of components whose write sets are pairwise
+     disjoint. Anything touching a shared registration file goes **sequentially**,
+     last, after the independent work has landed.
+   - In practice a batch of 6-8 independent sections is safe, and two components
+     that both edit the whitelist are not — the old cap of 4 got both of those
+     wrong in opposite directions.
 
 Each porter gets the component name, its `migration-plan.json` entry, the target
 conventions, **and `source_dir`** — `state.source.repo`, or null when the plan's

@@ -172,10 +172,13 @@ Two cross-phase concerns have their own file, loaded when they apply:
   `live-only` is reachable here ONLY with `source.confirmed === "live-only"` — see
   the source gate in `phases/discovery.md`.
 
-**Always ask which stage the run is in** — `components`, `pages` or `polish` —
-unless `--stage` was passed. The stage decides what `triage` is allowed to
-report; a silent default is how a team building components gets a queue of
-bundle-size issues. The table is in `phases/pages.md`.
+**The stage decides what `triage` is allowed to report**, and it defaults to
+`pages` — closing one page at a time, because a global queue means no page ever
+finishes. Confirm it with the user rather than asking open-ended, and never
+default to something they did not see. `components` is for a from-zero scaffold;
+`polish` is for a target whose pages are already closed. In `pages`,
+`state.currentPage` is required. The table and the reasoning are in
+`phases/pages.md`.
 
 ## State schema (`.parity/migration.json`)
 
@@ -205,9 +208,9 @@ bundle-size issues. The table is in `phases/pages.md`.
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
-  "stage": "components",          // components | pages | polish — scopes what triage reports
+  "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal" },  // terminal | studio — where the per-page kanban goes
-  "currentPage": null,            // stage `pages` only: the ONE page being closed right now
+  "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "budget": { "fixRounds": 6, "used": 0, "stackPrs": false },
   "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top
   "parity": { "lastScore": null, "target": 97, "reportPath": null }
