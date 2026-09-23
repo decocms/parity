@@ -33,7 +33,21 @@ import { parseViewport } from "./section.ts";
 export interface StatesOptions {
   prod: string;
   cand: string;
-  selector: string;
+  /** Shorthand: the same selector on both sides. */
+  selector?: string;
+  /**
+   * Per-side selectors, for the common case where no single string names the
+   * same component on both.
+   *
+   * On a legacy-to-modern migration the two sides frequently share nothing: a
+   * production PDP with no `<main>` at all, and a header at
+   * `body>section[9]>div[0]>header[0]` against the port's `body>header[0]`.
+   * With one selector the only string that resolves on both sides is `body`,
+   * which widens the comparison to the whole page — and that is exactly the
+   * selector where renumbering is hardest to detect. `bench` already took two;
+   * this is the same shape.
+   */
+  prodSelector?: string;
   candSelector?: string;
   viewport: string;
   wait: string;
@@ -74,21 +88,25 @@ export interface StateEffect {
   /**
    * Every change, with the node it was read on and whether it can be trusted.
    *
-   * `comparable: false` means the change was read across a DOM mutation. When a
-   * hover opens a panel INSIDE the subtree, the inserted nodes renumber sibling
-   * indices, so the same structural path resolves to a DIFFERENT element before
-   * and after — and the "change" is two unrelated elements being subtracted
-   * from each other. Measured on production: a header goes from 69 to 133
-   * descendants on hover, and the resulting `font-size` / `letter-spacing` /
+   * `comparable: false` means the path resolved to a DIFFERENT node after the
+   * hover. When a hover opens a panel inside the subtree, the inserted nodes
+   * renumber sibling indices, so the same structural path names another element
+   * before and after — and the "change" is two unrelated elements being
+   * subtracted from each other. Measured on production: a header goes from 69 to
+   * 133 descendants on hover, and the resulting `font-size` / `letter-spacing` /
    * `line-height` deltas were pure renumbering. Reading the five nav items
-   * directly showed nothing changing but `background-color` on the hovered one.
+   * directly showed nothing moving but `background-color` on the hovered one.
+   *
+   * Decided per node by fingerprint (tag + label + text), not by a subtree node
+   * count — a count is scope-sensitive, and at `--selector body` the 400-node
+   * cap clamps both reads to the same total so the guard never trips.
    *
    * The hovered element's own path is trustworthy regardless: the insertions
    * are inside or beside it, never in its ancestor chain.
    */
   changes: Array<{ node: string; prop: string; comparable: boolean }>;
-  /** Net node count the hover added to (or removed from) the subtree. */
-  subtreeMutation: number;
+  /** How many changed paths resolved to a different node after the hover. */
+  renumberedNodes: number;
 }
 
 /**
@@ -118,6 +136,8 @@ interface SideStates {
   baseError?: string;
   effects: StateEffect[];
   truncated: boolean;
+  /** node+property pairs that moved with no interaction at all. */
+  ambient: number;
 }
 
 const HOVERABLE = "a,button,summary,[role='button'],[role='menuitem'],label";
@@ -139,8 +159,26 @@ const SETTLE_RETRY_FACTOR = 4;
 async function readStateEffects(
   page: Page,
   opts: { selector: string; base: BoxNode[]; max: number; settleMs: number },
-): Promise<{ effects: StateEffect[]; truncated: boolean }> {
+): Promise<{ effects: StateEffect[]; truncated: boolean; ambient: number }> {
   const { selector, base, max, settleMs } = opts;
+  // A control read BEFORE touching anything: wait the same settle, hover
+  // nothing, and see what moved anyway.
+  //
+  // At `--selector body` an auto-advancing carousel three sections away
+  // produced ~100 `rect.offsetX` changes that were then attributed to a hover
+  // on an unrelated link. The nodes were stable and the changes were real —
+  // they simply were not caused by the interaction. Autoplaying video,
+  // marquees and anything on a timer do the same. `stabilizeCarousels` runs at
+  // load and they resume.
+  //
+  // One extra read per side, not per element, and it turns "the same node at
+  // two different times" from a confounder into a subtraction.
+  await page.waitForTimeout(settleMs);
+  const control = await readDelta(page, selector, base);
+  const ambient = new Set(
+    (control?.deltas ?? []).map((d) => `${d.key}\u0000${d.prop}`),
+  );
+
   const root = page.locator(selector).first();
   const targets = root.locator(HOVERABLE);
   const total = await targets.count().catch(() => 0);
@@ -213,26 +251,47 @@ async function readStateEffects(
     // record a no-op that the diff would read as a confident LOST.
     if (!delta) continue;
 
-    const mutated = delta.mutation !== 0;
-    const changes = delta.deltas.map((d) => ({
+    // Drop what the control read already showed moving on its own. Keyed on
+    // node AND property: a carousel moving `rect.offsetX` must not suppress a
+    // hover changing `background-color` on the same node.
+    const attributable = delta.deltas.filter(
+      (d) => !ambient.has(`${d.key}\u0000${d.prop}`),
+    );
+    const changes = attributable.map((d) => ({
       node: d.key,
       prop: d.prop,
+      // The hovered element's own path is trusted regardless: insertions land
+      // inside or beside it, never in its ancestor chain. Everything else has
+      // to prove its node is still the same node.
+      //
       // Conservative on purpose: under-claim rather than report a renumbering
       // as a defect. A false "the hover is broken" sends someone to rewrite
       // working code; a withheld finding gets found by the next selector.
-      comparable: !mutated || d.key === meta.path,
+      comparable: d.key === meta.path || delta.stable(d.key),
     }));
+    // Everything the hover did was already happening. Not an effect.
+    if (changes.length === 0) {
+      effects.push({
+        target: meta.path,
+        label: meta.label,
+        changedProps: 0,
+        properties: [],
+        changes: [],
+        renumberedNodes: 0,
+      });
+      continue;
+    }
     effects.push({
       target: meta.path,
       label: meta.label,
       changedProps: changes.length,
       properties: [...new Set(changes.map((c) => c.prop))].sort(),
       changes,
-      subtreeMutation: delta.mutation,
+      renumberedNodes: delta.renumbered,
     });
   }
 
-  return { effects, truncated: total > take };
+  return { effects, truncated: total > take, ambient: ambient.size };
 }
 
 /**
@@ -243,13 +302,45 @@ async function readStateEffects(
  * after the hover and absent before it. It was already being computed and
  * thrown away.
  */
+/**
+ * Cheap identity for a node at a given structural path: what it is and what it
+ * says. Renumbering changes at least one of these; restyling changes neither.
+ */
+const fingerprint = (n: BoxNode): string => `${n.tag}\u0000${n.label ?? ""}\u0000${n.text ?? ""}`;
+
 async function readDelta(page: Page, selector: string, base: BoxNode[]) {
   const after = await readBoxTree(page, selector);
   if (!after.found) return null;
   const diff = diffBoxTrees(base, after.nodes, { tolerancePx: 0 });
-  // Net change in node count. Non-zero means the paths shifted and only the
-  // hovered element's own key survives the comparison.
-  return { deltas: diff.deltas, mutation: after.nodes.length - base.length };
+
+  // Per-node identity, not a subtree node count.
+  //
+  // The count version was scope-sensitive in a way that failed exactly where it
+  // mattered most. `readBoxTree` caps at 400 nodes, so at `--selector body`
+  // both the resting and hovered reads clamp to 400, the delta is 0, the guard
+  // never trips, and every renumbering artifact comes back reported as a real
+  // finding — on the selector a person reaches for first, before they know the
+  // component's. Reported from a live migration: identical hover, identical
+  // elements, `header` clean and `body` confidently wrong.
+  //
+  // Comparing fingerprints instead is scope-independent: a path whose node is a
+  // different tag, label or text after the hover was renumbered, whatever the
+  // totals did.
+  const beforeAt = new Map(base.map((n) => [n.key, fingerprint(n)]));
+  const afterAt = new Map(after.nodes.map((n) => [n.key, fingerprint(n)]));
+  const stable = (key: string): boolean => {
+    const b = beforeAt.get(key);
+    const a = afterAt.get(key);
+    // A key absent from either side cannot be compared at all.
+    return b !== undefined && a !== undefined && b === a;
+  };
+
+  return {
+    deltas: diff.deltas,
+    stable,
+    renumbered: diff.deltas.filter((d) => !stable(d.key)).length,
+    truncated: after.truncated,
+  };
 }
 
 async function gatherStates(
@@ -265,9 +356,28 @@ async function gatherStates(
 ): Promise<SideStates> {
   const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
   const page = await ctx.newPage();
-  const out: SideStates = { motion: { found: false, error: "not read" }, base: null, effects: [], truncated: false };
+  const out: SideStates = {
+    motion: { found: false, error: "not read" },
+    base: null,
+    effects: [],
+    truncated: false,
+    ambient: 0,
+  };
   try {
-    await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    // Navigation failure is the single most common way to run this wrong — a
+    // dev server that is not up. It has to read as a message, not as an
+    // uncaught rejection with a stack trace, which is what it did.
+    const res = await page
+      .goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      .catch((err: Error) => err);
+    if (res instanceof Error) {
+      out.baseError = `${opts.url} não respondeu — ${res.message.split("\n")[0]}`;
+      return out;
+    }
+    if (res && res.status() >= 400) {
+      out.baseError = `${opts.url} respondeu HTTP ${res.status()}`;
+      return out;
+    }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
     await Promise.race([
@@ -282,13 +392,14 @@ async function gatherStates(
       return out;
     }
     out.base = base.nodes;
-    const { effects, truncated } = await readStateEffects(page, {
+    const { effects, truncated, ambient } = await readStateEffects(page, {
       selector: opts.selector,
       base: base.nodes,
       max: opts.maxStates,
       settleMs: opts.settleMs,
     });
     out.effects = effects;
+    out.ambient = ambient;
     out.truncated = truncated || base.truncated;
   } finally {
     await page.close().catch(() => undefined);
@@ -426,14 +537,23 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
   const waitMs = Number.parseInt(opts.wait, 10) || 0;
   const maxStates = Math.max(1, Number.parseInt(opts.maxStates ?? "12", 10) || 12);
   const settleMs = Math.max(0, Number.parseInt(opts.hoverSettle ?? "250", 10) || 250);
-  const candSelector = opts.candSelector?.trim() || opts.selector;
+  const prodSelector = opts.prodSelector?.trim() || opts.selector?.trim();
+  const candSelector = opts.candSelector?.trim() || opts.selector?.trim();
+  if (!prodSelector || !candSelector) {
+    console.error(
+      chalk.red(
+        "  informe --selector (ambos os lados) ou --prod-selector e --cand-selector",
+      ),
+    );
+    return 2;
+  }
 
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
       gatherStates(browser, {
         url: opts.prod,
-        selector: opts.selector,
+        selector: prodSelector,
         viewport,
         waitMs,
         maxStates,
@@ -468,7 +588,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
         JSON.stringify({
           prod: opts.prod,
           cand: opts.cand,
-          selector: opts.selector,
+          prodSelector,
           candSelector,
           viewport,
           motion,
@@ -527,7 +647,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       if (notComparable.length) {
         console.log(
           chalk.dim(
-            `             not comparable: [${notComparable.join(", ")}] — prod's hover restructured this subtree by ${prod.subtreeMutation > 0 ? "+" : ""}${prod.subtreeMutation} nodes, which renumbers sibling paths, so these were read on elements that may not be the same ones. Bench the component, or pick a selector whose subtree the hover does not restructure.`,
+            `             not comparable: [${notComparable.join(", ")}] — prod's hover renumbered ${prod.renumberedNodes} of the changed paths, so these were read on elements that are not the same ones before and after. Bench the component, or pick a selector whose subtree the hover does not restructure.`,
           ),
         );
       }
@@ -560,6 +680,16 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       );
     }
 
+    // Say how much was subtracted. A large ambient count means the selector
+    // contains something moving on its own, and the reader should narrow it
+    // rather than trust a quiet result.
+    if (prodSide.ambient > 0 || candSide.ambient > 0) {
+      console.log(
+        chalk.dim(
+          `  ${prodSide.ambient} prod / ${candSide.ambient} cand node+property pair(s) were moving with no interaction (carousel, autoplaying video, anything on a timer) and were subtracted. A large count means --selector contains something animating on its own; narrow it.`,
+        ),
+      );
+    }
     if (prodSide.truncated || candSide.truncated) {
       console.log(chalk.dim("  TRUNCATED — element cap hit; absence of a finding is not proof"));
     }
