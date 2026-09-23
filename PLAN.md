@@ -217,11 +217,10 @@ holds a declarative tree plus token configs — so reading it buys structure, no
 components. deco/Fresh → TanStack already has a mechanical transpiler
 (`deco-migrate` in `decocms/blocks`). deco/Fresh → FastStore has none.
 
-**Honest fallback (one day).** `scout` gains `task: "find-source"`: a
-sibling-directory sweep for the slug derived from the prod host, then
-`gh search repos` in the known orgs, then the live page's own tells (an org/repo
-path in a script URL, a source map, the runtime's account id). `parity capture`
-without `--source` reports what it found and asks:
+**Honest fallback** — **done.** `scout` gained `task: "find-source"` (sibling
+sweep, then `gh search repos` in the known orgs, then the live page's own tells),
+`discovery` has it as a hard gate, and `parity capture` without `--source` runs
+the on-disk sweep itself and reports:
 
 > No source repo given. Searched `../`, `../../<org>/` and `gh search repos
 > <slug>`; found `<org>/<repo>` (137 sections, 1217 CMS blocks). Use it as the

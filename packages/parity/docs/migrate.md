@@ -68,6 +68,7 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--target <name>` | none | Appends a target playbook to the prompt (e.g. `faststore`) |
 | `--source <dir>` | none | Path to the source repo. Reads the component inventory from CODE and prepends the source playbook to the prompt |
 | `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `live-only` |
+| `--no-source-hunt` | hunt on | Skip the on-disk sweep for a source repo when `--source` is omitted (see below) |
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
@@ -203,6 +204,41 @@ rounds and converges on "close" rather than correct. The plugin orchestrator tur
 this into a hard gate (`skills/migration-discovery/SKILL.md`, "Source repo discovery
 — a ladder, not a fallback"), where `live-only` is a mode the user opts into
 explicitly rather than a fallthrough.
+
+### The source hunt — `live-only` is no longer silent
+
+Omitting `--source` falls back to `live-only`: every component reconstructed
+from screenshots, computed styles and a suggested Tailwind translation. That is
+a legitimate mode — plenty of sites have no source repo — and it used to be
+indistinguishable from nobody having checked. One real run produced a plan
+reading "Live site only (no source code)" while the original repo sat one
+directory away with 137 sections and 1217 CMS content blocks in it.
+
+So without `--source`, `migrate` now sweeps sibling directories for a repo whose
+name matches the site's brand slug (`www.acme.com.br` → `acme`), runs the same
+`detect` used by `--source-kind`, and prints what it found:
+
+```
+No --source given, but a candidate source repo was found. Searched:
+  - /Users/me/Projects/deco-sites
+  - /Users/me/Projects
+
+Candidates, best first:
+  - /Users/me/Projects/deco-sites/acme
+      deco-fresh — exact name match; detected as deco-fresh
+
+Re-run with --source <dir> to build the plan from code instead of the capture.
+```
+
+It reports; it never adopts. Choosing a source is a decision, and a wrong one
+reconciles the plan against the wrong tree. A directory whose name ends in
+`-tanstack`, `-faststore`, `-next` or `-cand` is ranked **last** and labelled as a
+probable migration target — pointing `--source` at the candidate makes the plan
+compare it to itself and report everything as already done.
+
+Either way the result lands on the plan as `source.searched` (roots plus
+candidates), so a plan claiming "no source code" can show that it looked.
+`--no-source-hunt` skips it for scripted runs that already know.
 
 `migration-plan.json` is the machine contract every orchestration phase reads
 (instead of re-parsing `manifest.json`). It carries the source/target decision,

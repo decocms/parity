@@ -42,8 +42,13 @@ import {
 
 import { getTargetPlaybook, getTargetTheme, TARGET_NAMES } from "../migrate/targets/index.ts";
 import {
+  defaultSearchRoots,
   detectSource,
   getSource,
+  type FindSourceResult,
+  type SourceCandidate,
+  findSourceCandidates,
+  formatSourceHunt,
   liveOnly,
   SOURCE_KINDS,
   type Source,
@@ -102,6 +107,11 @@ export interface MigrateOptions {
   source?: string;
   /** Override source detection, e.g. "vtex-io" | "deco-fresh" | "live-only". */
   sourceKind?: string;
+  /**
+   * Skip the on-disk hunt for a source repo. For scripted runs that already
+   * know there is no source (and for the finder's own tests).
+   */
+  noSourceHunt?: boolean;
   refresh?: boolean;
   /** Open the generated index.html in the browser when done. */
   open?: boolean;
@@ -178,6 +188,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     }
     source = s;
   }
+  // When no --source was given, LOOK before falling back. `live-only` used to
+  // be a silent success: a plan reading "Live site only (no source code)" while
+  // the original repo sat one directory away. Recorded on the plan either way,
+  // so a claim of "no source" can show that it looked.
+  let sourceHunt: FindSourceResult | null = null;
   if (opts.source) {
     if (!existsSync(opts.source)) {
       console.error(chalk.red(`--source não encontrado: ${opts.source}`));
@@ -190,6 +205,15 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `  source: ${source.label} — ${sourceInventory.components.length} component(s) from code`,
       ),
     );
+  } else if (!opts.noSourceHunt) {
+    sourceHunt = findSourceCandidates({
+      url: opts.url,
+      roots: defaultSearchRoots(),
+    });
+    const message = formatSourceHunt(sourceHunt);
+    // A found candidate is a warning, not dim chrome — the whole point is that
+    // it should be hard to walk past.
+    console.log(sourceHunt.candidates.length > 0 ? chalk.yellow(message) : chalk.dim(message));
   }
 
   const host = safeHost(opts.url);
@@ -439,6 +463,18 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         bundle,
         source: { kind: source.kind, label: source.label, dir: opts.source ?? null },
         inventory: sourceInventory,
+        ...(sourceHunt
+          ? {
+              searched: {
+                roots: sourceHunt.roots,
+                candidates: sourceHunt.candidates.map((c: SourceCandidate) => ({
+                  dir: c.dir,
+                  kind: c.kind,
+                  why: c.why,
+                })),
+              },
+            }
+          : {}),
       }),
       loadPlan(runDir),
     );

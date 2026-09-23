@@ -15,7 +15,7 @@ fetch URLs; you do not write, run commands, or start migration work.
 - `candidate_dirs` — dirs the orchestrator already found (sibling scan, clone).
   Classify each one; do not go looking for more yourself.
 - `prod_url` — if already known
-- `task` — one of: detect-source | fingerprint-live | find-conventions |
+- `task` — one of: detect-source | fingerprint-live | find-source | find-conventions |
   find-prod-url | full-discovery
 
 ## Outputs
@@ -33,6 +33,34 @@ Fetch `prod_url` and match the markers listed in `skills/migration-discovery/SKI
 ("Live stack fingerprint"). `implies_source_repo` is `frontend !== "unknown"` — a
 framework fingerprint means the code exists somewhere, whether or not anyone has
 found it on this machine.
+
+**find-source**: `{"dir": "<abs path or null>", "kind": "vtex-io|deco-fresh|unknown", "confidence": "high|medium|low", "searched": ["<what you looked at>"], "candidates": [{"dir": "...", "why": "..."}]}`
+
+Find the ORIGINAL repo for `prod_url`. This is not the same question as
+`detect-source`, which classifies a directory you were already handed. Nobody
+hands you this one, which is why it was never asked: a migration then runs
+`live-only` — every component reconstructed from screenshots — while the real
+implementation sits on disk. Look, in this order, and stop when you have a
+confident answer:
+
+1. **Siblings on disk.** `parity migrate` already sweeps them and records the
+   result in the plan's `source.searched`; read that first rather than
+   re-deriving it.
+2. **The org's repos.** Derive the brand slug from the prod host
+   (`www.acme.com.br` → `acme`) and try `gh search repos <slug> --owner <org>`
+   for the orgs the user named plus the default storefront org. A hit can be
+   cloned into a scratch dir.
+3. **The live page's own tells.** An org/repo path inside a script URL, a
+   sourcemap `sources` entry, a build-info endpoint, or the account id in the
+   page's runtime payload.
+
+**Never guess a directory.** Return `dir: null` with the `searched` list
+populated — "we looked here and here and found nothing" is a usable answer;
+a wrong path silently reconciles the plan against the wrong tree.
+
+Reject anything whose name ends in `-tanstack`, `-faststore`, `-next` or
+`-cand`: that is the migration TARGET, and pointing `--source` at it makes the
+plan compare the candidate to itself and report everything as already done.
 
 **find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...]}`
 Read AGENTS.md, CLAUDE.md, any docs/ai-playbooks.md, and .github/skills/*/SKILL.md.

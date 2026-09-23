@@ -5,6 +5,31 @@ Not a registered skill — no always-on cost.
 
 ### discovery
 Delegate to `scout` with `task: "full-discovery"`. Merge result into state.
+
+**Find the source repo before anything else — HARD GATE.** A migration that runs
+`live-only` reconstructs every component from screenshots and a computed-style
+subset. Doing that while the original implementation is on disk is the most
+expensive mistake available in this whole flow, and it is invisible: the plan
+just reads "Live site only (no source code)" and the run proceeds cheerfully.
+
+1. Dispatch `scout` with `task: "find-source"` and `prod_url`. It sweeps sibling
+   directories, tries `gh search repos` in the known orgs, and reads the live
+   page's own tells.
+2. **A candidate found → ask, do not assume.** Show the path and what it was
+   detected as, in one message:
+
+   > Found `<dir>` (detected `deco-fresh`, 137 sections, 1217 CMS blocks). Use it
+   > as the source? `[use it / wrong repo / confirm live-only]`
+
+   On "use it": set `state.source.repo` and pass `--source <dir>` to
+   `parity migrate` in `reconcile`.
+3. **Nothing found → say what was searched, then continue.** `live-only` is a
+   legitimate answer — plenty of migrations genuinely have no source. It is only
+   a failure when nobody looked. The plan records `source.searched` so the
+   decision is auditable later.
+4. `state.source.repo` is what every later `porter` dispatch passes as
+   `source_dir`. Leaving it null when a repo exists silently downgrades every
+   port in the run.
 Ask the user: "What is the output target? (tanstack-deco / faststore-v4)" — and state
 the tradeoff: **`tanstack-deco` renders standalone from props/loaders (a blind live-only
 migration is viewable end-to-end); `faststore-v4` builds AND runs locally from code

@@ -31,4 +31,11 @@ export function detectSource(repoDir: string): Source {
 }
 
 export { liveOnly };
+export {
+  defaultSearchRoots,
+  findSourceCandidates,
+  formatSourceHunt,
+  slugFromUrl,
+} from "./find.ts";
+export type { FindSourceResult, SourceCandidate } from "./find.ts";
 export type { Source, SourceComponent, SourceInventory } from "./types.ts";
