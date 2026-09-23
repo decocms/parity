@@ -386,12 +386,24 @@ program
       .argument("<name>", "Component name (case- and separator-insensitive)")
       .argument("<status>", "pending | partial | done | as-is | upgrade | skipped")
       .option(
+        "--create <scope>",
+        "Create the row when the capture never found this component — `global` or `page`. A zero-height overlay header or a portal-rendered panel can be missed by detection, which leaves the plan unable to hold a decision about it. Recorded as origin `manual`, so it stays visible that somebody added it rather than the capture observing it.",
+      )
+      .option(
         "--dir <path>",
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
         ".parity",
       )
       .action((name, status, opts) => {
-        process.exit(planSetStatusCommand(opts.dir, name, status));
+        if (opts.create && opts.create !== "global" && opts.create !== "page") {
+          console.error("--create must be `global` or `page`");
+          process.exit(2);
+        }
+        process.exit(
+          planSetStatusCommand(opts.dir, name, status, {
+            create: opts.create as "global" | "page" | undefined,
+          }),
+        );
       }),
   )
   .addCommand(

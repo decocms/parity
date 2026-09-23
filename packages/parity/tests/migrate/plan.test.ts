@@ -724,3 +724,46 @@ describe("provenance and touches", () => {
     expect(totalTouches(base())).toBe(0);
   });
 });
+
+describe("set-status --create", () => {
+  const base = () =>
+    buildMigrationPlan({
+      bundle: bundleOf([live("footer", "global")], [{ path: "/", kind: "home" }]),
+      source: { kind: "live-only", label: "Live only", dir: null },
+      inventory: inv([]),
+    });
+
+  it("still returns null without --create, so a typo cannot invent a row", () => {
+    const plan = base();
+    expect(setComponentStatus(plan, "heaader", "done")).toBeNull();
+    expect(plan.components).toHaveLength(1);
+  });
+
+  // A capture can miss a component that exists: a zero-height overlay header
+  // was dropped by the detector's area filter on a real migration, leaving the
+  // plan unable to hold a decision about the one global whose difference was
+  // deliberate and permanent.
+  it("creates the row when asked, marked origin manual", () => {
+    const plan = base();
+    const created = setComponentStatus(plan, "header", "as-is", {
+      create: { scope: "global" },
+    });
+    expect(created).toMatchObject({ name: "header", scope: "global", origin: "manual", status: "as-is" });
+    expect(plan.components).toHaveLength(2);
+  });
+
+  it("updates an existing row rather than creating a duplicate", () => {
+    const plan = base();
+    setComponentStatus(plan, "Footer", "as-is", { create: { scope: "global" } });
+    expect(plan.components).toHaveLength(1);
+    expect(plan.components[0]?.status).toBe("as-is");
+    expect(plan.components[0]?.origin).toBe("live-only");
+  });
+
+  it("a created row participates in progress and provenance like any other", () => {
+    const plan = base();
+    setComponentStatus(plan, "header", "as-is", { create: { scope: "global" } });
+    expect(planProgress(plan).components.total).toBe(2);
+    expect(provenanceCounts(plan).unrecorded).toBe(2);
+  });
+});

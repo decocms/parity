@@ -535,6 +535,16 @@ parity plan set-provenance <name> library|built   # where the shipped component 
 parity plan touch <page>                          # one human intervention on that page
 ```
 
+`set-status` takes `--create global|page` for the case where the capture never
+found a component that exists. Detection is heuristic and can miss: a
+zero-height overlay `<header>` with absolutely-positioned children was dropped
+by an area filter on a real migration, leaving a plan with a `footer` row and no
+`header` row — so the one global whose difference was deliberate and permanent
+was the one component the plan could not record a decision about. A created row
+carries `origin: "manual"`, keeping it visible that somebody added it rather
+than the capture observing it. Without the flag a name that matches nothing
+still fails, so a typo cannot invent a row.
+
 `set-provenance` marks a component as reused from the shared target template
 (`library`) or written for this migration (`built`). Rollouts are priced on
 store N costing less than store N-1, and reuse is the only mechanism that

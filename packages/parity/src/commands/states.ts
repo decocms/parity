@@ -60,9 +60,36 @@ export interface StateEffect {
   label: string | null;
   /** Number of box-tree properties that moved when it was hovered. */
   changedProps: number;
-  /** The moved properties, deduped — the shape of the effect. */
+  /**
+   * The moved properties, deduped — the shape of the effect.
+   *
+   * **Empty means "hovered, and nothing moved".** Recording those is what lets
+   * the diff separate LOST (the element is there and does not react) from
+   * UNPAIRED (the element was never found). Without them, a prod effect with no
+   * cand counterpart is ambiguous by construction, and reporting the ambiguous
+   * case as LOST is a confident wrong finding — which costs more than a gap,
+   * because it sends someone to fix working code.
+   */
   properties: string[];
 }
+
+/**
+ * Properties that leave the selector's subtree when a component's open state
+ * renders elsewhere — a portal, a body-level overlay, a sibling of the header.
+ * A panel that opens outside the tree takes its GEOMETRY with it, so these
+ * going missing is as consistent with a scope escape as with a defect.
+ *
+ * Paint and type properties (`color`, `letter-spacing`, `font-size`) are not
+ * here: those restyle the hovered element itself, which is inside the tree
+ * whatever the panel does.
+ */
+const ESCAPES_WITH_PORTAL = (prop: string): boolean =>
+  prop.startsWith("rect.") ||
+  prop.startsWith("grid-template") ||
+  prop === "height" ||
+  prop === "width" ||
+  prop === "max-height" ||
+  prop === "min-height";
 
 interface SideStates {
   motion: MotionSnapshot | { found: false; error: string };
@@ -161,7 +188,9 @@ async function readStateEffects(
     }
     // Release the hover so the next element is measured from rest.
     await page.mouse.move(0, 0).catch(() => undefined);
-    if (!delta || delta.length === 0) continue;
+    // A read failure is not the same as "nothing moved" — drop it rather than
+    // record a no-op that the diff would read as a confident LOST.
+    if (!delta) continue;
 
     effects.push({
       target: meta.path,
@@ -242,10 +271,38 @@ async function gatherStates(
  * Labels here are the element's `data-testid`, `aria-label` or its own text, so
  * across two stacks the nav item called "New In" is the same nav item.
  */
-export function diffEffects(
-  prod: StateEffect[],
-  cand: StateEffect[],
-): { lost: StateEffect[]; added: StateEffect[]; changed: Array<{ prod: StateEffect; cand: StateEffect }> } {
+export interface EffectDiff {
+  /** Paired, and the cand element demonstrably does not react. A real defect. */
+  lost: StateEffect[];
+  /**
+   * Prod moves, and the corresponding element was never found on the cand side.
+   *
+   * NOT a defect, and kept apart from `lost` on purpose. Even with the label
+   * pass there is a third case — no path match and no unique label — and
+   * rendering it as LOST reintroduces the pairing-failure-looks-like-a-defect
+   * bug at low frequency, which is worse than at high frequency because nobody
+   * is looking for it any more. "3 lost, 2 unpaired" sends someone somewhere
+   * different from "5 lost".
+   */
+  unpaired: StateEffect[];
+  added: StateEffect[];
+  changed: Array<{
+    prod: StateEffect;
+    cand: StateEffect;
+    /** Properties prod moves and cand does not. */
+    missing: string[];
+    /** Properties cand moves and prod does not. */
+    extra: string[];
+    /**
+     * The subset of `missing` that would also disappear if the component's open
+     * state rendered outside the selector. Non-empty means "widen the selector
+     * or bench the component before calling this a defect".
+     */
+    scopeSuspect: string[];
+  }>;
+}
+
+export function diffEffects(prod: StateEffect[], cand: StateEffect[]): EffectDiff {
   const byTarget = new Map(cand.map((e) => [e.target, e]));
   // Only a unique label can disambiguate; a repeated one pairs two unrelated
   // elements and reports confident nonsense.
@@ -258,19 +315,47 @@ export function diffEffects(
   for (const [k, v] of labelSeen) if (v) byLabel.set(k, v);
 
   const lost: StateEffect[] = [];
-  const changed: Array<{ prod: StateEffect; cand: StateEffect }> = [];
+  const unpaired: StateEffect[] = [];
+  const changed: EffectDiff["changed"] = [];
   const used = new Set<StateEffect>();
 
   for (const p of prod) {
+    // Only prod elements that actually move are worth comparing; a no-op on
+    // both sides is agreement, not a finding.
+    if (p.properties.length === 0) continue;
+
     const c = byTarget.get(p.target) ?? (p.label ? byLabel.get(p.label) : undefined);
     if (!c || used.has(c)) {
-      lost.push(p);
+      unpaired.push(p);
       continue;
     }
     used.add(c);
-    if (p.properties.join(",") !== c.properties.join(",")) changed.push({ prod: p, cand: c });
+
+    if (c.properties.length === 0) {
+      // Paired, hovered, and demonstrably inert. This is the only case that
+      // earns the word "lost".
+      lost.push(p);
+      continue;
+    }
+    const missing = p.properties.filter((x) => !c.properties.includes(x));
+    const extra = c.properties.filter((x) => !p.properties.includes(x));
+    if (missing.length === 0 && extra.length === 0) continue;
+    changed.push({
+      prod: p,
+      cand: c,
+      missing,
+      extra,
+      scopeSuspect: missing.filter(ESCAPES_WITH_PORTAL),
+    });
   }
-  return { lost, added: cand.filter((c) => !used.has(c)), changed };
+
+  return {
+    lost,
+    unpaired,
+    // A cand element that moves nothing is not an ADDED effect.
+    added: cand.filter((c) => !used.has(c) && c.properties.length > 0),
+    changed,
+  };
 }
 
 export async function statesCommand(opts: StatesOptions): Promise<number> {
@@ -348,35 +433,75 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
     }
 
     console.log("");
-    console.log(chalk.bold(`  Hover effects (${prodSide.effects.length} prod / ${candSide.effects.length} cand)`));
-    if (effects.lost.length === 0 && effects.changed.length === 0 && effects.added.length === 0) {
+    console.log(
+      chalk.bold(`  Hover effects (${prodSide.effects.length} prod / ${candSide.effects.length} cand)`),
+    );
+    const nothing =
+      effects.lost.length === 0 &&
+      effects.changed.length === 0 &&
+      effects.added.length === 0 &&
+      effects.unpaired.length === 0;
+    if (nothing) {
       console.log("  clean — every hover that changes something in prod changes the same in cand");
     }
+
     for (const e of effects.lost) {
       console.log(
         chalk.red(
-          `  LOST    ${e.target}${e.label ? ` (${e.label})` : ""} — prod moves [${e.properties.join(", ")}] on hover; cand moves nothing`,
+          `  LOST     ${e.target}${e.label ? ` (${e.label})` : ""} — prod moves [${e.properties.join(", ")}]; cand's element was hovered and moved nothing`,
         ),
       );
     }
-    for (const { prod, cand } of effects.changed) {
-      // The useful half of a changed effect is what prod moves and cand does
-      // NOT: printing both full lists makes the reader diff twelve property
-      // names by eye, which is the work this command exists to remove.
-      const missing = prod.properties.filter((x) => !cand.properties.includes(x));
-      const extra = cand.properties.filter((x) => !prod.properties.includes(x));
-      const label = prod.label ? ` (${prod.label})` : "";
-      console.log(`  DIFFERS ${prod.target}${label}`);
-      if (missing.length) console.log(chalk.yellow(`            prod also moves [${missing.join(", ")}]`));
-      if (extra.length) console.log(`            cand also moves [${extra.join(", ")}]`);
+
+    for (const { prod, cand, missing, extra, scopeSuspect } of effects.changed) {
+      console.log(`  DIFFERS  ${prod.target}${prod.label ? ` (${prod.label})` : ""}`);
+      if (missing.length) {
+        console.log(chalk.yellow(`             prod also moves [${missing.join(", ")}]`));
+      }
+      if (extra.length) console.log(`             cand also moves [${extra.join(", ")}]`);
+      // Say it rather than leave it in the docs for someone to remember. These
+      // properties leave the subtree when a panel opens into a portal, so their
+      // absence is as consistent with a scope escape as with a defect.
+      if (scopeSuspect.length) {
+        console.log(
+          chalk.dim(
+            `             possible scope artifact: [${scopeSuspect.join(", ")}] would also vanish if this component's open state renders OUTSIDE --selector. Widen the selector or bench the component before treating it as a defect.`,
+          ),
+        );
+      }
     }
+
+    // Kept apart from LOST: this is "we could not find the element", not "the
+    // element does not react". Reporting it as a defect is the failure that
+    // costs more than a gap.
+    for (const e of effects.unpaired) {
+      console.log(
+        chalk.dim(
+          `  UNPAIRED ${e.target}${e.label ? ` (${e.label})` : ""} — prod moves [${e.properties.join(", ")}]; no matching element found on the cand side (not a defect — the port may have changed the element, or it is outside --selector)`,
+        ),
+      );
+    }
+
     for (const e of effects.added) {
-      console.log(`  ADDED   ${e.target} — cand moves [${e.properties.join(", ")}]; prod does not`);
+      console.log(`  ADDED    ${e.target} — cand moves [${e.properties.join(", ")}]; prod does not`);
     }
+
+    if (effects.unpaired.length > 0 && effects.lost.length === 0 && effects.changed.length === 0) {
+      console.log("");
+      console.log(
+        chalk.yellow(
+          `  ${effects.unpaired.length} prod effect(s) had no counterpart and NOTHING paired. That is a pairing failure, not a set of defects — check --selector contains the same component on both sides, and that ported roots carry data-section.`,
+        ),
+      );
+    }
+
     if (prodSide.truncated || candSide.truncated) {
       console.log(chalk.dim("  TRUNCATED — element cap hit; absence of a finding is not proof"));
     }
 
+    // `unpaired` deliberately does NOT fail: it means the comparison could not
+    // be made, and exiting 1 on it would turn every structural divergence into
+    // a red gate that people then learn to ignore.
     return effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
   } finally {
     await browser.close().catch(() => undefined);
