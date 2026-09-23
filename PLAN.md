@@ -224,7 +224,17 @@ documented in `docs/cli.md` rather than left as folklore:
    stacks constantly and legitimately. `parity locate` exists for the same
    reason: the measurement people write by hand names no node, so it cannot be
    checked, and it is wrong in the same way every time.
-10. **A declaration on several siblings is one finding, not some findings.**
+10. **The browser can lie about type.** `font-display: optional` gives a
+    zero-length swap period, so a page's first-ever view paints the fallback
+    face and never swaps — while `document.fonts.ready` resolves and
+    `check()` answers true, because the face loaded and simply went unused. One
+    heading measured 2.7% wider than production at every size with no cause on
+    the page. Every command that measures text now visits twice when a loaded
+    face declares `optional`. The tier it protects is the px one, not the type
+    one: computed `font-size` does not depend on which face painted, but
+    measured width does, and a phantom width delta is indistinguishable from a
+    real spacing regression.
+11. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the
@@ -354,10 +364,13 @@ holds a declarative tree plus token configs — so reading it buys structure, no
 components. deco/Fresh → TanStack already has a mechanical transpiler
 (`deco-migrate` in `decocms/blocks`). deco/Fresh → FastStore has none.
 
-**Honest fallback** — **done.** `scout` gained `task: "find-source"` (sibling
-sweep, then `gh search repos` in the known orgs, then the live page's own tells),
-`discovery` has it as a hard gate, and `parity capture` without `--source` runs
-the on-disk sweep itself and reports:
+**Honest fallback** — **done**, from both sides. The prompt half landed on
+`main` as #373: a real source ladder in `migration-discovery`, a HARD GATE in
+`discovery` that will not leave the phase with `source.confirmed: null`, and
+`live-only` demoted to a degraded mode the user opts into in writing. The CLI
+half is here: `scout` gained `task: "find-source"` (sibling sweep, then
+`gh search repos` in the known orgs, then the live page's own tells), and
+`parity capture` without `--source` runs the on-disk sweep itself and reports:
 
 > No source repo given. Searched `../`, `../../<org>/` and `gh search repos
 > <slug>`; found `<org>/<repo>` (137 sections, 1217 CMS blocks). Use it as the

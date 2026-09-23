@@ -3,7 +3,12 @@ import type { BrowserContext, Page } from "playwright";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
-import { formatSettleCaveat, type LayoutSettle, waitForLayoutStable } from "../engine/collect.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  reloadIfOptionalFonts,
+  waitForLayoutStable,
+} from "../engine/collect.ts";
 import { type BoxNode, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
@@ -390,6 +395,7 @@ async function gatherStates(
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    await reloadIfOptionalFonts(page, opts.waitMs);
     out.settle = await waitForLayoutStable(page);
     await Promise.race([
       stabilizeCarousels(page).catch(() => undefined),

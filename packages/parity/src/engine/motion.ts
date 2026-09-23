@@ -80,6 +80,9 @@ export interface ReadMotionOptions {
 
 const LABEL_ATTRS = ["data-section", "data-testid", "data-fs-section", "data-manifest-key", "id"];
 
+/** React's `useId` output is opaque and unstable — see `./box-tree.ts`. */
+const GENERATED_ID = /^(?::[rR][0-9a-zA-Z]*:|_[rR]_[0-9a-zA-Z_]*_)$/;
+
 /**
  * Read declared motion for the interactive elements under `selector`.
  *
@@ -108,7 +111,7 @@ export async function readMotion(
   let got: { ok: true; nodes: MotionNode[]; truncated: boolean } | { ok: false; reason: string };
   try {
     got = await page.evaluate(
-      ({ sel, maxNodes, maxDepth, labelAttrs }) => {
+      ({ sel, maxNodes, maxDepth, labelAttrs, generatedIdPattern }) => {
         try {
           const root = document.querySelector(sel);
           if (!root || !(root instanceof HTMLElement)) {
@@ -164,10 +167,13 @@ export async function readMotion(
             }
           }
 
+          const generatedId = new RegExp(generatedIdPattern);
           const labelOf = (el: Element): string | null => {
             for (const a of labelAttrs) {
               const v = el.getAttribute(a);
-              if (v) return v;
+              if (!v) continue;
+              if (a === "id" && generatedId.test(v)) continue;
+              return v;
             }
             return null;
           };
@@ -237,7 +243,13 @@ export async function readMotion(
           };
         }
       },
-      { sel: selector, maxNodes, maxDepth, labelAttrs: LABEL_ATTRS },
+      {
+        sel: selector,
+        maxNodes,
+        maxDepth,
+        labelAttrs: LABEL_ATTRS,
+        generatedIdPattern: GENERATED_ID.source,
+      },
     );
   } catch (err) {
     return {

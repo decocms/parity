@@ -113,6 +113,13 @@ For an inconclusive run:
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
 
+The same rule holds one level down, in the instruments: geometry that compared
+nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
+of `clean`, `parity bench --fail-on-diff` refuses to pass on it, and
+[`parity states`](#parity-states--the-hover-and-animation-diff) exits 1 when no
+hover changed anything on either side. A green result needs the same evidence a
+red one does, at every level.
+
 ## Default behavior on `parity run` (no preset)
 
 - `flows=purchase-journey, viewports=mobile,desktop`
@@ -585,6 +592,13 @@ Notes:
   to mount, a section that rendered empty, a `--cand-selector` typo — produces
   no deltas, and no deltas reads as agreement. `parity bench --fail-on-diff`
   treats it as not clean, so a porter's loop cannot exit through it.
+- A framework-generated `id` is not used as a label. React's `useId` output —
+  `:r0:` and `:R2m:` on React 18, `_r_2_` and `_R_1a_` on React 19 — is
+  documented as opaque and is not stable across runs: two consecutive reads of
+  the same build of the same page differed on exactly those rows, 2 out of 715.
+  Anything that diffs one run against another (`variance`, a CI comparison, a
+  before/after) would inherit that as permanent noise. An element whose only id
+  is generated falls through to the text evidence instead.
 - Caps at 400 nodes / depth 12. When a cap is hit the output says
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
@@ -635,6 +649,30 @@ Rules:
 `parity variance` is the next step from here: the band says the score moves, and
 running it on two runs of *unchanged* code proves which part of the movement was
 noise.
+
+### `font-display: optional` makes a first view lie
+
+`optional` gives the browser a zero-length swap period. On a page's first-ever
+view the font file is not cached yet, so the fallback face paints and **never
+swaps** — while `document.fonts.ready` resolves and `document.fonts.check()`
+answers true, because the face did load, it just did not get used. Nothing on
+the page contradicts you.
+
+A fresh browser therefore measures the fallback's metrics. One real heading came
+back 2.7% wider than production at every size, a text-width delta with no cause
+on the page.
+
+Which tier that lands in is worth knowing: computed `font-size` and
+`font-weight` do not depend on which face actually painted, so the type rows are
+honest either way. What a fallback face corrupts is **measured width** — the px
+tier — where a phantom delta is indistinguishable from a real spacing
+regression. Verified against a real page: a second visit changed no type row and
+no rect row on a 715-row report.
+
+So `section`, `bench`, `states` and `locate` check whether any loaded face
+declares `optional` and, if one does, visit a second time with the file cached
+before measuring. Only pages that declare it pay for the extra load, and
+`locate` says when it happened.
 
 ### Measuring at the right moment
 
@@ -792,6 +830,49 @@ where a container's width differs between two stacks constantly and
 legitimately. `--viewports` takes several because a type defect is often one
 breakpoint, and three widths is how you tell a responsive rule from a broken
 one.
+
+#### The `note` lines
+
+"Innermost element carrying the text" is the right default and it gets one shape
+wrong: when one side wraps the label in an extra element and the other does not.
+Both nodes carry the text, both are rendered, both have real boxes, so no
+refusal fires and none should — the reader is the one who knows whether the two
+elements are the same thing. What the command can do is say what looks off.
+
+Three tells, each from a real mispairing, each firing independently:
+
+- **One side's match adds no box of its own** — no padding on any side, and
+  something inside it exactly as tall. A search control nested a
+  `w-full h-[18px] pointer-events-none` button inside its pill on one side and
+  put the click target on the pill itself on the other; the reported
+  `+16w / +10h` was the pill's `px-2` and `h-7`.
+- **A box too short for its own type.** This one needs a single side: a
+  13.008px label cannot live in a 4.61px box, whatever the other side looks
+  like. That height is an inline box reporting its line box, which is what a
+  label descending into an inner `<span>` measures.
+- **Tag, width and height all disagreeing at once.** Two elements that really
+  are the same one rarely differ on all three: a `<button>` that became an
+  `<a>` still measures the same box, and a spacing regression keeps the tag.
+
+The mirror-image case is why the first tell is not enough on its own. On one
+home page `Ver Tudo` paired prod's `<button>` (72.25 × 34, holding its text
+directly) against the port's inner `<span>` (50.25 × 4.61), reporting
+`x +9  y +102.21  width -22  height -29.39` — four artifacts, with the two
+buttons byte-identical at 72.25 × 34. The descended node there is a leaf, so it
+has no same-height child, and prod's button has padding: both sides report
+adding a box of their own. The other two tells fire.
+
+For contrast, a correct pairing from the same run:
+
+```
+  ASAP — desktop
+    prod  h2  x356 y2736.88 w728 h176.72  62px/500 center
+    cand  h2  x356 y2750.25 w728 h176.72  62px/500 center
+    diff  y +13.37
+```
+
+Same tag, same width, same height to two decimals, same type, one honest
+vertical offset, no notes. That is the shape to trust on sight.
 
 Exits 1 when any label could not be located on both sides, so a loop can gate
 on it.

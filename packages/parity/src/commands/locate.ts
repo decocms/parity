@@ -6,6 +6,7 @@ import { launchBrowser, newContext } from "../engine/browser.ts";
 import {
   formatSettleCaveat,
   type LayoutSettle,
+  reloadIfOptionalFonts,
   scrollFullPage,
   waitForLayoutStable,
 } from "../engine/collect.ts";
@@ -70,6 +71,11 @@ export interface Hit {
   fontSize: string;
   fontWeight: string;
   textAlign: string;
+  /**
+   * False when this node adds no box of its own: no padding on any side, and
+   * something inside it exactly as tall. See {@link addsNoBoxOfItsOwn}.
+   */
+  contributesBox: boolean;
 }
 
 type SideAnswer =
@@ -83,7 +89,7 @@ interface LabelResult {
   cand: SideAnswer;
 }
 
-const hitOf = (n: BoxNode): Hit => ({
+const hitOf = (n: BoxNode, nodes: BoxNode[]): Hit => ({
   key: n.key,
   label: n.label,
   tag: n.tag,
@@ -91,7 +97,99 @@ const hitOf = (n: BoxNode): Hit => ({
   fontSize: n.styles["font-size"] ?? "?",
   fontWeight: n.styles["font-weight"] ?? "?",
   textAlign: n.styles["text-align"] ?? "?",
+  contributesBox: !addsNoBoxOfItsOwn(n, nodes),
 });
+
+const isZeroPx = (v: string | undefined) => !v || v === "0px";
+
+/**
+ * A node with no padding on any side and something inside it exactly as tall
+ * adds nothing to the box — it is a bare wrapper, and its rect is its content's
+ * rect.
+ *
+ * The reason to detect it: "innermost element carrying the text" is the right
+ * default and it is wrong in exactly one shape, when one side wraps the label
+ * in a bare inner element and the other does not. A real search control nested
+ * a `w-full h-[18px] pointer-events-none` button inside its pill on one side
+ * and put the click target on the pill itself on the other, so the label
+ * collapsed to the inner button against the pill — and the reported
+ * `+16w / +10h` was the pill's `px-2` and `h-7`, reported as a defect.
+ *
+ * Both nodes carry the text, both are rendered, both have real boxes, so no
+ * refusal fires and none should: this is a note, not a verdict. The reader is
+ * the one who knows whether the two elements are the same thing.
+ */
+function addsNoBoxOfItsOwn(n: BoxNode, nodes: BoxNode[]): boolean {
+  const pads = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
+  if (!pads.every((k) => isZeroPx(n.styles[k]))) return false;
+  return nodes.some(
+    (o) => o !== n && o.key.startsWith(`${n.key}>`) && Math.abs(o.rect.height - n.rect.height) <= 1,
+  );
+}
+
+/**
+ * Everything about a resolved pair that suggests the label descended into the
+ * wrong element. Notes, never verdicts: each one preserves the answer and hands
+ * the reader the doubt, which is worth more than a refusal here because the
+ * reader is the one who knows whether the two elements are the same thing.
+ *
+ * Three tells, from three real mispairings on two live pages. All three fire
+ * independently; a pair can earn more than one.
+ */
+export function pairingNotes(prod: Hit, cand: Hit): string[] {
+  const notes: string[] = [];
+
+  // 1. One side's match is a bare wrapper and the other's is not.
+  if (prod.contributesBox !== cand.contributesBox) {
+    const bare = prod.contributesBox ? "cand" : "prod";
+    const other = bare === "prod" ? "cand" : "prod";
+    notes.push(
+      `${bare}'s match adds no box of its own (no padding, and something inside it exactly as tall) while ${other}'s does — the label may have collapsed one level too far on that side, and the difference below may be ${other}'s padding. Re-run against the outer element's own id to check.`,
+    );
+  }
+
+  // 2. A box too short for its own type is a line box, not a control. This one
+  // needs only one side: a 13px label cannot live in a 4.61px box whatever the
+  // other side looks like.
+  for (const [name, hit] of [
+    ["prod", prod],
+    ["cand", cand],
+  ] as const) {
+    if (isImplausiblyShort(hit)) {
+      notes.push(
+        `${name}'s match is ${hit.rect.height}px tall with a ${hit.fontSize} font — that is an inline box reporting its line box, not the control the label belongs to. The label likely descended into an inner element on that side.`,
+      );
+    }
+  }
+
+  // 3. Tag, width and height all disagreeing at once is itself a signature. Two
+  // elements that really are the same element rarely differ on all three: a
+  // `<button>` that became an `<a>` still measures the same box, and a spacing
+  // regression keeps the tag. The artifact case differs on every axis.
+  if (
+    prod.tag !== cand.tag &&
+    Math.abs(prod.rect.width - cand.rect.width) > 1 &&
+    Math.abs(prod.rect.height - cand.rect.height) > 1
+  ) {
+    notes.push(
+      `tag, width and height all differ (${prod.tag} ${prod.rect.width}×${prod.rect.height} vs ${cand.tag} ${cand.rect.width}×${cand.rect.height}) — two elements that are genuinely the same one rarely disagree on all three at once.`,
+    );
+  }
+
+  return notes;
+}
+
+/**
+ * A rendered box shorter than its own font-size is not the box the text lives
+ * in — it is an inline box whose height came from the line box. Threshold at
+ * 0.9× so a tight line-height never trips it; a real control is at least its
+ * type tall.
+ */
+function isImplausiblyShort(hit: Hit): boolean {
+  const size = Number.parseFloat(hit.fontSize);
+  if (!Number.isFinite(size) || size <= 0) return false;
+  return hit.rect.height > 0 && hit.rect.height < size * 0.9;
+}
 
 /**
  * Candidates for a label: an attribute match first, then a text match. Text is
@@ -122,7 +220,7 @@ function matchesText(n: BoxNode, label: string): boolean {
 function answer(nodes: BoxNode[], label: string, aliases?: LabelAliases): SideAnswer {
   const hits = findByLabel(nodes, label, aliases);
   const only = hits.length === 1 ? hits[0] : undefined;
-  if (only) return { found: true, hit: hitOf(only) };
+  if (only) return { found: true, hit: hitOf(only, nodes) };
   if (hits.length === 0) return { found: false, reason: "no element carries this label" };
   return {
     found: false,
@@ -134,7 +232,7 @@ function answer(nodes: BoxNode[], label: string, aliases?: LabelAliases): SideAn
 async function readSide(
   browser: Awaited<ReturnType<typeof launchBrowser>>,
   opts: { url: string; viewport: "mobile" | "tablet" | "desktop"; selector: string; waitMs: number },
-): Promise<{ nodes: BoxNode[] | null; error?: string; settle?: LayoutSettle }> {
+): Promise<{ nodes: BoxNode[] | null; error?: string; settle?: LayoutSettle; warmed?: boolean }> {
   const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
   const page = await ctx.newPage();
   try {
@@ -148,13 +246,14 @@ async function readSide(
     // Lazy sections below the fold do not exist until something scrolls past
     // them, and an element that does not exist reads exactly like one that
     // moved.
+    const warmed = await reloadIfOptionalFonts(page, opts.waitMs);
     await scrollFullPage(page, 15_000).catch(() => undefined);
     const settle = await waitForLayoutStable(page);
     // A whole page needs a far bigger budget than a section: the caps exist to
     // keep a section diff readable, and here the answer is one row per label.
     const box = await readBoxTree(page, opts.selector, { maxNodes: 6_000, maxDepth: 30 });
-    if (!box.found) return { nodes: null, error: box.error, settle };
-    return { nodes: box.nodes, settle };
+    if (!box.found) return { nodes: null, error: box.error, settle, warmed };
+    return { nodes: box.nodes, settle, warmed };
   } finally {
     await page.context().close().catch(() => undefined);
   }
@@ -213,6 +312,9 @@ function printResult(r: LabelResult): void {
   if (r.prod.found && r.cand.found) {
     const delta = formatDelta(r.prod.hit, r.cand.hit);
     console.log(`    ${"diff".padEnd(5)} ${delta ?? "identical box and type"}`);
+    for (const note of pairingNotes(r.prod.hit, r.cand.hit)) {
+      console.log(chalk.yellow(`    note  ${note}`));
+    }
   }
 }
 
@@ -254,6 +356,11 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
       ] as const) {
         const caveat = side.settle && formatSettleCaveat(`${name} @ ${raw}`, side.settle);
         if (caveat) caveats.push(caveat);
+        if (side.warmed) {
+          caveats.push(
+            `${name} @ ${raw}: declares font-display: optional, so the first view paints the fallback face and never swaps — measured on a second visit with the font cached`,
+          );
+        }
       }
       for (const label of opts.labels) {
         results.push({
@@ -280,6 +387,7 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
         results: results.map((r) => ({
           ...r,
           delta: r.prod.found && r.cand.found ? formatDelta(r.prod.hit, r.cand.hit) : null,
+          notes: r.prod.found && r.cand.found ? pairingNotes(r.prod.hit, r.cand.hit) : [],
         })),
         caveats,
         unresolved: unresolved.length,

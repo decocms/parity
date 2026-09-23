@@ -12,7 +12,12 @@ import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { formatSettleCaveat, type LayoutSettle, waitForLayoutStable } from "../engine/collect.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  reloadIfOptionalFonts,
+  waitForLayoutStable,
+} from "../engine/collect.ts";
 import { readMotion } from "../engine/motion.ts";
 import { parseViewport } from "./section.ts";
 
@@ -140,6 +145,7 @@ async function gatherBenchSide(
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    await reloadIfOptionalFonts(page, opts.waitMs);
     side.settle = await waitForLayoutStable(page);
 
     side.boxNodes = await readBoxTree(page, opts.selector);
