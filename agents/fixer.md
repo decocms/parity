@@ -37,7 +37,8 @@ fix's branch so the fixes chain.
      --body "Closes #<issue_number>\n\nAutomated fix." --label parity-migrate
    ```
 
-Return JSON: `{"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+End your reply with one prefixed line:
+`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
 
 ## Rules
 

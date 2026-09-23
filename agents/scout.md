@@ -20,7 +20,8 @@ fetch URLs; you do not write, run commands, or start migration work.
 
 ## Outputs
 
-Return a single JSON object matching the task:
+End your reply with one prefixed line — `PARITY_RESULT: {…}` — carrying the
+object that matches the task:
 
 **detect-source**: `{"kind": "vtex-io|deco-fresh|faststore-v4|tanstack-deco|unknown", "isTarget": bool, "confidence": "high|medium|low", "evidence": ["<file that matched>", ...]}`
 `isTarget` is true for `faststore-v4` / `tanstack-deco` — those are output stacks,

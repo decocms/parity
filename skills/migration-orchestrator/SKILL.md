@@ -116,13 +116,24 @@ parity plan set-reference <name> --url <site it came from> --selector "<sel>" --
 `--note` is required. Only the **user** decides `as-is` / `upgrade` — see
 `skills/migration-orchestrator/phases/pages.md`.
 
-## Reading a `runner` reply
+## Reading a subagent reply
 
-The `runner` is a subagent — its reply is **prose that ends with a JSON line**,
-not a raw JSON payload. Parse it defensively: take the **last** `{…}` block in
-the reply and `JSON.parse` it. If there is no parseable object, re-dispatch the
-same `cmd` once (the runner is told to return only the object). Never assume the
-whole message is JSON.
+Every agent you dispatch ends its reply with **one line**, prefixed exactly:
+
+```
+PARITY_RESULT: {"ok":true,"signal":"build ok","raw":"…"}
+```
+
+Parse the **last line beginning with `PARITY_RESULT: `** and `JSON.parse` what
+follows the prefix. Never assume the whole message is JSON, and never fall back
+to "the last `{…}` in the reply" — that picked the wrong object every time an
+agent's own output contained JSON, which `parity … --json` and `gh … --json`
+always do.
+
+If no prefixed line is present, re-dispatch the same task **once**. If the second
+reply also lacks one, stop and report the step as unrunnable rather than guessing
+at the result. A silently misparsed reply is worse than a failed step: the run
+continues on a value nobody produced.
 
 ## Phase machine
 

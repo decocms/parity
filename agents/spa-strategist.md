@@ -33,10 +33,9 @@ You receive: `target_dir`, `platform` ("faststore-v4" | "tanstack-deco"),
 
 ## Output
 
-Return ONLY this JSON object — no prose, no fences. The orchestrator parses the
-last `{…}` in your reply.
+End your reply with one prefixed line — no prose, no fences:
 
-`{"routes": [{"path": "/blog", "mode": "spa", "reason": "content route, instant nav"}, {"path": "/checkout", "mode": "reload", "reason": "fresh SSR"}]}`
+`PARITY_RESULT: {"routes": [{"path": "/blog", "mode": "spa", "reason": "content route, instant nav"}, {"path": "/checkout", "mode": "reload", "reason": "fresh SSR"}]}`
 
 The `porter`/`fixer` consumes this plan and converts `<a>`→`<Link>` only on the
 `spa` routes.
