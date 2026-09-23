@@ -403,6 +403,16 @@ diverge from. parity ships no kanban.
 
 ### 4.7 · Trust in the number (P5)
 
+- **The score now publishes its band.** `parity run` prints the spread of the
+  last few comparable runs beneath the score and names any check that reported
+  differently across them, and `report.json` carries it as `scoreBand`. From a
+  live migration: 57 → 62 → 53 → 54, where one of those steps was a CSS corner
+  radius and a width class — a nine-point swing that change cannot cost, from an
+  LLM-judged check flipping warn/fail. The team abandoned the score as a
+  steering signal, which was the right response to a bare integer and the wrong
+  outcome. The spread alone would discredit real progress, so the flipping check
+  is the finding: it turns "the score is unreliable" into "this check is
+  unreliable".
 - ~~`parity run --repeat N`~~ — **done, as `parity variance <runIds...>`.**
   Consuming saved runs rather than re-capturing keeps the expensive part in
   `parity run` and lets it be pointed at runs you already have. It reports the

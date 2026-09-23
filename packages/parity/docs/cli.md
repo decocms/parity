@@ -457,6 +457,52 @@ Notes:
 - The flag is additive: `--box-tree` alone still runs the default three facets.
   `parity fix` turns it on with everything else.
 
+### The score comes with its band
+
+`parity run` prints the spread of the last few **comparable** runs under the
+score, and — the part that matters — names any check that reported differently
+across them:
+
+```
+  ⚠  parity FAIL · score 53/100  (-9 vs run anterior: 62)
+     checks: 31 pass · 4 fail · 8 skipped
+     issues: 0 critical · 3 high · 7 medium · 12 low
+     last 4 comparable runs: 53–62 (spread 9) — 1 check reported differently
+       across them: visual-regression (fail/warn)
+     ⚠ a check that reports differently across runs contributes points that do
+       not track the code — read this score as ±9 until it is stable
+```
+
+This exists because a real migration saw 57 → 62 → 53 → 54 with one CSS corner
+radius and one width class between two of those runs. A nine-point swing that
+change cannot cost, from an LLM-judged check flipping warn/fail on effectively
+identical input. The team abandoned the score as a steering signal — which was
+the correct response to a bare integer, and the wrong outcome.
+
+The **spread** is honest but blunt: it mixes real improvement with noise, so on
+its own it would discredit real progress. The **flipping check** is the evidence
+of noise specifically, and naming it turns "the score is unreliable" into "this
+check is unreliable", which someone can act on.
+
+Rules:
+
+- Comparability is the same as the score trend's — same host pair, same score
+  version, same module set. A spread across runs that measured different things
+  is a number that means nothing while looking authoritative.
+- Silent on a first run, and silent when the spread is under 3 points with
+  nothing flipping.
+- **A flip shows at any spread.** It says the number is not measuring the code,
+  which a reader needs before quoting it.
+- A check added or removed between runs is not a flip. It differs for a reason
+  that is not instability, and reporting it would send someone to debug working
+  code.
+- Also on `report.json` as `scoreBand`, so a dashboard can render the band
+  rather than the bare integer.
+
+`parity variance` is the next step from here: the band says the score moves, and
+running it on two runs of *unchanged* code proves which part of the movement was
+noise.
+
 ## `parity variance` — is the score trustworthy?
 
 The score is the product's central claim, so its worst failure is moving when
