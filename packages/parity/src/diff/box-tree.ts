@@ -140,6 +140,17 @@ const isHidden = (n: BoxNode) => n.styles.display === "none" || n.rect.width * n
 const substantial = (n: BoxNode) => n.rect.width >= 8 && n.rect.height >= 8;
 
 /**
+ * The `sr-only` signature: taken out of flow and collapsed to a sliver, so the
+ * text inside is read by a screen reader and never seen. Its box carries no
+ * layout information, which is the point of it.
+ */
+function isVisuallyHidden(n: BoxNode): boolean {
+  const pos = n.styles.position;
+  if (pos !== "absolute" && pos !== "fixed") return false;
+  return n.rect.width <= 1 || n.rect.height <= 1;
+}
+
+/**
  * Two sanity checks on a pairing that rests on position alone. Neither applies
  * to an anchored pairing: when a label proves the identity, a box that collapsed
  * or lost its text is the defect being hunted and gets reported as one. It is
@@ -154,6 +165,42 @@ const substantial = (n: BoxNode) => n.rect.width >= 8 && n.rect.height >= 8;
 function sameKindOfBox(p: BoxNode, c: BoxNode): boolean {
   if (isHidden(p) !== isHidden(c) && (substantial(p) || substantial(c))) return false;
   if (Boolean(p.text) !== Boolean(c.text)) return false;
+  if (textsDisagree(p, c)) return false;
+  return true;
+}
+
+/** Words long enough to identify something. Prices and punctuation drop out. */
+function contentTokens(n: BoxNode): Set<string> {
+  const out = new Set<string>();
+  for (const w of (n.text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (w.length >= 3) out.add(w);
+  }
+  return out;
+}
+
+/**
+ * Two boxes whose text has no word in common are not the same element, however
+ * well their positions line up.
+ *
+ * This is the residue the other guards miss. Prod's action cluster began with a
+ * 32px icon button where the port's began with its 180px search pill: same
+ * paired parent, same path segment, both rendered, both carrying text. Every
+ * structural check passed and the report read `rect.width 32px → 180px`, which
+ * is worse than an absurd number because it looks like a defect someone should
+ * fix. The only evidence available was the words inside — one said "Buscar",
+ * the other named a different action.
+ *
+ * Both sides must have tokens, so a pairing is never refused for text one side
+ * simply does not have (`text` is already truncated at 40 chars, and a
+ * container inherits its descendants' text). Overlap of a single word is
+ * enough — truncation and a stray nested label must not break a good pairing.
+ */
+function textsDisagree(p: BoxNode, c: BoxNode): boolean {
+  const pt = contentTokens(p);
+  if (pt.size === 0) return false;
+  const ct = contentTokens(c);
+  if (ct.size === 0) return false;
+  for (const w of pt) if (ct.has(w)) return false;
   return true;
 }
 
@@ -458,6 +505,24 @@ export function diffBoxTrees(
 
   const deltas: BoxDelta[] = [];
   for (const [p, c] of pairs) {
+    // A visually-hidden node's box is a technique, not a layout: `sr-only` is a
+    // 1px absolutely-positioned element holding the label a sighted user reads
+    // off an icon instead. Comparing its geometry against a rendered box
+    // produces four or five rows — width, position, overflow, white-space —
+    // that are all one fact, and the fact is worth one row.
+    if (isVisuallyHidden(p) !== isVisuallyHidden(c)) {
+      const hiddenOnProd = isVisuallyHidden(p);
+      deltas.push({
+        key: p.key,
+        label: p.label,
+        prop: "visually-hidden",
+        prod: hiddenOnProd ? "yes" : "no",
+        cand: hiddenOnProd ? "no" : "yes",
+        deltaPx: null,
+        weight: STRUCTURAL_CHANGE_WEIGHT,
+      });
+      continue;
+    }
     const pAll = { ...p.styles, ...rectProps(p) };
     const cAll = { ...c.styles, ...rectProps(c) };
     for (const prop of Object.keys(pAll)) {

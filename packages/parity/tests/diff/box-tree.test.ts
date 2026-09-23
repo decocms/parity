@@ -437,3 +437,108 @@ describe("alignBoxTrees — a pairing needs a paired parent", () => {
     expect(formatBoxTreeDiff(diff)).toContain("only in prod (Header/Menu)");
   });
 });
+
+describe("diffBoxTrees — nodes whose box is a technique", () => {
+  // From a real header: prod's icon button carries an `sr-only` label, the port
+  // renders a 180px pill with the text visible. The old output was five rows —
+  // width, position, overflow, white-space, and the parent's width — for one
+  // fact.
+  it("collapses an sr-only label into one row", () => {
+    const prod = [
+      node({
+        key: "button>span[0]",
+        styles: { position: "absolute", overflow: "hidden", "white-space": "nowrap" },
+        rect: { x: 0, y: 0, width: 1, height: 1 },
+        text: "Buscar",
+      }),
+    ];
+    const cand = [
+      node({
+        key: "button>span[0]",
+        styles: { position: "static", overflow: "visible", "white-space": "normal" },
+        rect: { x: 0, y: 0, width: 46.73, height: 20 },
+        text: "Buscar",
+      }),
+    ];
+    const deltas = diffBoxTrees(prod, cand).deltas;
+    expect(deltas.map((d) => d.prop)).toEqual(["visually-hidden"]);
+    expect(deltas[0]).toMatchObject({ prod: "yes", cand: "no" });
+  });
+
+  it("compares two sr-only labels normally", () => {
+    const sr = (over: Partial<BoxNode>) =>
+      node({
+        key: "button>span[0]",
+        styles: { position: "absolute", color: "rgb(0, 0, 0)" },
+        rect: { x: 0, y: 0, width: 1, height: 1 },
+        ...over,
+      });
+    const deltas = diffBoxTrees(
+      [sr({})],
+      [sr({ styles: { position: "absolute", color: "rgb(255, 255, 255)" } })],
+    ).deltas;
+    expect(deltas.map((d) => d.prop)).toEqual(["color"]);
+  });
+});
+
+describe("alignBoxTrees — words as the last resort", () => {
+  /**
+   * The residue every structural guard misses: prod's action cluster begins
+   * with a 32px icon button where the port's begins with a 180px search pill.
+   * Same paired parent, same path segment, both rendered, both carrying text —
+   * and `rect.width 32px → 180px` reads as a defect worth fixing.
+   */
+  const cluster = () => ({
+    prod: [
+      node({ key: "div" }),
+      node({
+        key: "div>button[0]",
+        rect: { x: 0, y: 0, width: 32, height: 32 },
+        text: "Minha conta",
+      }),
+      node({
+        key: "div>button[1]",
+        rect: { x: 40, y: 0, width: 164, height: 18 },
+        text: "Buscar",
+      }),
+    ],
+    cand: [
+      node({ key: "div" }),
+      node({
+        key: "div>button[0]",
+        rect: { x: 0, y: 0, width: 180, height: 28 },
+        text: "Buscar",
+      }),
+    ],
+  });
+
+  it("refuses two boxes whose text shares no word", () => {
+    const { prod, cand } = cluster();
+    const pairs = alignBoxTrees(prod, cand).pairs;
+    expect(pairs.find(([p]) => p.key === "div>button[0]")).toBeUndefined();
+  });
+
+  it("pairs the two search triggers on their words instead", () => {
+    const { prod, cand } = cluster();
+    const row = alignBoxTrees(prod, cand).pairs.find(([p]) => p.key === "div>button[1]");
+    expect(row?.[1].key).toBe("div>button[0]");
+    // And the real defect survives to the report: +16px wide, +10px tall.
+    const deltas = diffBoxTrees(prod, cand).deltas;
+    expect(deltas.find((d) => d.prop === "rect.width")?.deltaPx).toBe(16);
+  });
+
+  // Truncation at 40 chars and a stray nested label must not break a good
+  // pairing, so one shared word is enough.
+  it("keeps a pairing that shares a single word", () => {
+    const prod = [node({ key: "div>p[0]", text: "Frete grátis acima de" })];
+    const cand = [node({ key: "div>p[0]", text: "Frete grátis para todo o Brasil acima de" })];
+    expect(alignBoxTrees(prod, cand).pairs).toHaveLength(1);
+  });
+
+  // Short strings carry no identity: two prices are not evidence of anything.
+  it("does not refuse a pairing over text with no words in it", () => {
+    const prod = [node({ key: "div>b[0]", text: "R$ 10" })];
+    const cand = [node({ key: "div>b[0]", text: "R$ 12" })];
+    expect(alignBoxTrees(prod, cand).pairs).toHaveLength(1);
+  });
+});

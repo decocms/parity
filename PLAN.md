@@ -204,7 +204,15 @@ documented in `docs/cli.md` rather than left as folklore:
    measured against a nav row, 18 of 25 rows in one report. `--plan-dir` reads `migration-plan.json` for the two sides'
    spellings of one component, which is the only place they are written down
    together.
-8. **A declaration on several siblings is one finding, not some findings.**
+8. **The measurement moment is part of the comparison.** A legacy storefront
+   renders its product grid server-side; the port fetches shopper-dependent
+   data in the browser. A fixed `--wait` tuned to the first measures the second
+   before its cells exist — one page reported a 51,000px height regression that
+   was entirely *looked too early*. `section`, `bench` and `states` now wait for
+   height and element count to stop changing, and say so when they gave up
+   rather than printing the number silently. Moving rendering from server to
+   client is what a migration does, so this is the common case.
+9. **A declaration on several siblings is one finding, not some findings.**
    `transition-colors` was reported on three elements and sat on several more,
    all carrying the identical declaration; patching the named ones left the rest
    animating. Findings now group by declaration and name every element in the

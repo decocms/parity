@@ -7,6 +7,7 @@ import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { formatSettleCaveat, type LayoutSettle, waitForLayoutStable } from "../engine/collect.ts";
 import { readMotion } from "../engine/motion.ts";
 import { parseViewport } from "./section.ts";
 
@@ -104,6 +105,8 @@ interface BenchSide {
   motion: Awaited<ReturnType<typeof readMotion>>;
   screenshotPath?: string;
   error?: string;
+  /** Whether the component stopped growing before it was measured. */
+  settle?: LayoutSettle;
 }
 
 async function gatherBenchSide(
@@ -132,6 +135,7 @@ async function gatherBenchSide(
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    side.settle = await waitForLayoutStable(page);
 
     side.boxNodes = await readBoxTree(page, opts.selector);
     side.motion = await readMotion(page, opts.selector);
@@ -244,6 +248,7 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
       geometry,
       motion,
       screenshots: { prod: prodSide.screenshotPath ?? null, cand: candSide.screenshotPath ?? null },
+      settle: { prod: prodSide.settle ?? null, cand: candSide.settle ?? null },
     };
 
     const resultPath = resolve(opts.outDir, `${prefix}.json`);
@@ -258,6 +263,13 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
       console.log(chalk.dim(`  cand ${candUrl}`));
       console.log("");
       for (const line of formatBoxTreeDiff(geometry).split("\n")) console.log(`  ${line}`);
+      for (const [name, data] of [
+        ["prod", prodSide],
+        ["cand", candSide],
+      ] as const) {
+        const caveat = data.settle && formatSettleCaveat(name, data.settle);
+        if (caveat) console.log(chalk.yellow(`  ${caveat}`));
+      }
       if (motion) {
         console.log("");
         for (const line of formatMotionDiff(motion).split("\n")) console.log(`  ${line}`);

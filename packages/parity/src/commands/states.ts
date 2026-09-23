@@ -3,6 +3,7 @@ import type { BrowserContext, Page } from "playwright";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
+import { formatSettleCaveat, type LayoutSettle, waitForLayoutStable } from "../engine/collect.ts";
 import { type BoxNode, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
@@ -145,6 +146,8 @@ interface SideStates {
   truncated: boolean;
   /** node+property pairs that moved with no interaction at all. */
   ambient: number;
+  /** Whether the page stopped growing before it was measured. */
+  settle?: LayoutSettle;
 }
 
 const HOVERABLE = "a,button,summary,[role='button'],[role='menuitem'],label";
@@ -387,6 +390,7 @@ async function gatherStates(
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    out.settle = await waitForLayoutStable(page);
     await Promise.race([
       stabilizeCarousels(page).catch(() => undefined),
       new Promise<void>((r) => setTimeout(r, 3_000)),
@@ -608,9 +612,18 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
           prodEffects: prodSide.effects,
           candEffects: candSide.effects,
           truncated: prodSide.truncated || candSide.truncated,
+          settle: { prod: prodSide.settle, cand: candSide.settle },
         }),
       );
       return effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
+    }
+
+    for (const [name, data] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      const caveat = data.settle && formatSettleCaveat(name, data.settle);
+      if (caveat) console.log(chalk.yellow(`  ${caveat}`));
     }
 
     console.log("");

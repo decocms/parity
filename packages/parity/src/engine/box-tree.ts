@@ -71,6 +71,15 @@ export const BOX_TREE_KEYS: ReadonlyArray<string> = [
 /** Attributes that identify a node across two different stacks, best first. */
 const LABEL_ATTRS = ["data-section", "data-testid", "data-fs-section", "data-manifest-key", "id"];
 
+/**
+ * Tags with no layout box. `getBoundingClientRect` still answers for them —
+ * with whatever the layout engine happens to have — so on one real PLP 41 of
+ * the reported rows were `script` nodes, including
+ * `body>script[1] rect.offsetY 318px → -20px  -338`. Large numbers about
+ * elements that do not render, sorted above everything real.
+ */
+const NON_RENDERED = ["script", "style", "link", "meta", "template", "noscript", "title", "head"];
+
 export interface BoxNode {
   /** Structural path from the subtree root, e.g. `header>div[0]>a[2]`. */
   key: string;
@@ -142,7 +151,7 @@ export async function readBoxTree(
     | { ok: false; reason: string };
   try {
     got = await page.evaluate(
-      ({ sel, keys, maxDepth, maxNodes, skipZeroArea, labelAttrs }) => {
+      ({ sel, keys, maxDepth, maxNodes, skipZeroArea, labelAttrs, skipTags }) => {
         try {
           const root = document.querySelector(sel);
           if (!root || !(root instanceof HTMLElement)) {
@@ -160,6 +169,7 @@ export async function readBoxTree(
             return null;
           };
 
+          const skip = new Set(skipTags);
           const walk = (el: Element, path: string, depth: number) => {
             if (nodes.length >= maxNodes) {
               truncated = true;
@@ -196,6 +206,7 @@ export async function readBoxTree(
             const perTag: Record<string, number> = {};
             for (const child of Array.from(el.children)) {
               const t = child.tagName.toLowerCase();
+              if (skip.has(t)) continue;
               const i = perTag[t] ?? 0;
               perTag[t] = i + 1;
               walk(child, `${path}>${t}[${i}]`, depth + 1);
@@ -211,7 +222,15 @@ export async function readBoxTree(
           };
         }
       },
-      { sel: selector, keys, maxDepth, maxNodes, skipZeroArea, labelAttrs: LABEL_ATTRS },
+      {
+        sel: selector,
+        keys,
+        maxDepth,
+        maxNodes,
+        skipZeroArea,
+        labelAttrs: LABEL_ATTRS,
+        skipTags: NON_RENDERED,
+      },
     );
   } catch (err) {
     return {
