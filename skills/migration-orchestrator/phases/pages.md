@@ -101,6 +101,9 @@ already closed.
      remaining deltas were explicitly accepted (an `as-is` decision by the user,
      with the numbers in the note — "close enough" without the numbers is how a
      page reopens two rounds later);
+   - `parity states` on the page's interactive components reports no LOST hover
+     effect and no `missing-transition`. Layout parity with dead hovers reads as
+     finished and is not: it is the complaint that arrives after sign-off;
    - the build is green at the commit that closes it.
 
    Then set the page status:

@@ -22,6 +22,7 @@
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
+| `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -419,6 +420,66 @@ Notes:
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
   `parity fix` turns it on with everything else.
+
+## `parity states` — the hover and animation diff
+
+Every other comparison in the tool looks at a loaded page sitting still. That is
+most of a migration and none of the feedback that stalls one: "the header has a
+crazy hover effect", "the hover effects are not the same".
+
+There was no instrument for it. `parity migrate`'s interaction capture says so
+in its own header — *"'Light' = NO live exercising"* — it records that a `:hover`
+rule exists and what the computed `transition` shorthand is, and stops.
+`@keyframes` bodies are never read, and the theme keeps motion as two bags of
+scalars with no attachment to the elements using them.
+
+```bash
+parity states \
+  --prod https://www.example.com \
+  --cand http://localhost:3000 \
+  --selector 'header'
+```
+
+Two deterministic signals.
+
+**Declared motion**, per interactive element: `transition-property`, duration,
+delay and easing as longhands, plus `animation-*` and the resolved `@keyframes`
+bodies the animation names point at.
+
+```
+  hdr>nav[0]>a[0]   missing-transition   prod transitions color, background-color over 300ms; cand has no transition (the change is instant)
+  hdr>nav[0]>a[0]   property-set         transitioned properties differ: prod [color, background-color] vs cand [color]
+  hdr>button[0]     duration             transition duration 300ms → 150ms
+```
+
+**Hover effects**: hover each interactive element in turn, re-read the
+component's box tree, and diff against the resting frame. The difference *is* the
+effect, as numbers — so comparing prod's set of effects to cand's says which ones
+did not survive the port.
+
+```
+  Hover effects (7 prod / 5 cand)
+  LOST    hdr>nav[0]>a[2] (Sale) — prod moves [background-color, color] on hover; cand moves nothing
+  DIFFERS hdr>a[0] — prod [color, text-decoration-line] vs cand [color]
+  ADDED   hdr>button[1] — cand moves [transform]; prod does not
+```
+
+Notes:
+
+- **Animation names are not compared, keyframe steps are.** Names differ across
+  stacks as a matter of course — a hashed CSS-module name against a Tailwind one
+  — so comparing them would report every ported animation as broken.
+- **A zero-duration transition is not a transition.** `transition-property: color`
+  with `0s` declares the property and never animates it, which is most of a
+  Tailwind site; counting it would report a lost transition on every such
+  element.
+- Hovering is sequential and capped (`--max-states`, default 12). Hover is
+  stateful — the previous one has to be released before the next read means
+  anything — and a mega-nav has hundreds of links sharing one hover rule.
+- A missing transition outranks any timing nuance. A lost effect is a lost
+  effect; 50ms is a feel.
+- Exits 1 when prod has an effect cand lost, or when there is any motion
+  finding — so it can gate a loop.
 
 ## Pixel-perfect fix loop
 

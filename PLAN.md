@@ -121,23 +121,25 @@ which needs per-section box trees captured during collect — a capture-pipeline
 change rather than a new instrument. The instrument is what a porter and a
 `fixer` need today.
 
-**States and motion.** `captureInteractions` already enumerates every interactive
-descendant, then stops. Extend it:
+**States and motion** — **done** (`parity states`). `captureInteractions`
+enumerated every interactive descendant and stopped there. What shipped:
 
-- Pull the real cascade with CDP `CSS.getMatchedStylesForNode` for the component
-  subtree, plus `CSS.getStyleSheetText` for any `@keyframes` named by an
-  `animation-name`. Diff rule by rule. `SECTION_STYLE_KEYS` stays as the cheap
-  path for the visibility checks it was built for.
-- Screenshot a state matrix per component: `default`, `hover:<sel>`,
-  `focus-visible:<sel>`, `active:<sel>`, plus adapter-declared composite states
-  like `open:megamenu`. Capped and cached the way visual verdicts already are.
-- Scrub the page at N scroll offsets, diff each component root's class list and
-  computed transform. Covers reveal animations, parallax, sticky-header shrink.
+- **Declared motion** per interactive element: transition and animation
+  longhands plus the resolved `@keyframes` bodies. Read from the CSSOM rather
+  than CDP — `getComputedStyle` already resolves the cascade for these, and
+  which *rule* produced a value is what `--css-source` is for. Animation names
+  are not compared (they differ across stacks by nature); the keyframe steps
+  are.
+- **Hover effects** measured as box-tree deltas rather than screenshots: hover
+  each interactive element, re-read the tree, and the difference from rest *is*
+  the effect. Comparing prod's set of effects to cand's says which ones did not
+  survive. This reuses §4.1's box tree instead of adding a screenshot matrix to
+  eyeball.
 
-New checks `interaction-state-parity` and `motion-parity`; new command
-`parity states`. A fixer then receives *"cand's nav-item hover transitions
-`color` in 150ms ease; prod transitions `color, background-color` in 300ms
-cubic-bezier(.4,0,.2,1) and adds a 1px underline via ::after"*.
+Still open: `focus-visible` / `active` / composite states (`open:megamenu`), the
+scroll-offset scrub for reveal animations and sticky-header shrink, and surfacing
+either signal as a check inside `parity run`. Hover is the state the feedback was
+always about, and it is the one that gates a page now.
 
 **Component isolation.** A `__parity/bench` harness route each target adapter can
 scaffold — one route, `?component=X&props=<base64>`, no Storybook, no new

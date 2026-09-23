@@ -76,6 +76,29 @@ something is wrong; this tells you what and by how much, deterministically and
 with no LLM call. It is the difference between "the top margin is wrong" and a
 line a `fixer` can act on. 1px differences are dropped as rounding noise.
 
+## `parity states` — hover, focus and animation parity
+
+```
+parity states --prod <prod+path> --cand <cand+path> --selector '<sel>'
+parity states ... --selector '<prodSel>' --cand-selector '<candSel>' --json
+```
+
+Reach for this the moment the feedback is about *behaviour* rather than layout —
+"the hover is different", "the menu animation is gone", "it feels instant now".
+`--box-tree` compares the resting frame; this compares what the component does.
+
+Two signals. **Declared motion**: transitions and animations as longhands per
+interactive element, plus the resolved `@keyframes` bodies (names are NOT
+compared — they differ across stacks by nature; the steps are). **Hover
+effects**: hovers each interactive element, re-reads the box tree, and reports
+which effects prod has that cand lost:
+
+```
+LOST    hdr>nav[0]>a[2] (Sale) — prod moves [background-color, color] on hover; cand moves nothing
+```
+
+Exits 1 on a lost effect or any motion finding, so it can gate a page's closure.
+
 ## `parity benchmark` — navigation-timing sign-off
 
 ```
