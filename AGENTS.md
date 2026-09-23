@@ -51,7 +51,8 @@ packages/parity/src/
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
 
 root/
-  skills/migration-orchestrator/SKILL.md   the phase machine — entry point, 856 lines
+  skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines
+  skills/migration-orchestrator/phases/*.md  one file per phase, loaded by path
   skills/migration-discovery|parity-validation|issue-loop|stakeholder-report/
   skills/source-*/  · skills/target-*/     per-stack playbooks, loaded by explicit path
   skills/knowledge/**                      vendorized framework knowledge (see below)
