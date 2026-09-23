@@ -300,8 +300,10 @@ CSP so arbitrary sites render in an iframe), `plan board` / `plan page` /
 `plan notes`, and `board/studio.ts`, which already speaks JSON-RPC to Studio's
 `/mcp/self`.
 
-`parity mcp` exposes the migration as an MCP server — thin wrappers over what the
-CLI already computes, no new logic:
+`parity mcp` — **done.** Exposes the migration as an MCP server over stdio, as
+thin wrappers over what the CLI already computes, with no new logic. Writes are
+off by default (`--allow-writes`), because an MCP client can call anything the
+server lists and the plan is committed state. Ten tools:
 
 | Tool | Returns |
 | --- | --- |
@@ -309,11 +311,15 @@ CLI already computes, no new logic:
 | `PLAN_BOARD` | the per-page kanban with lanes and blockers |
 | `PAGE_WORKSHEET` | one page's components by disposition, with ready commands |
 | `COMPONENT_DIFF` | box tree, state matrix, screenshots for one component |
-| `AGENT_ACTIVITY` | which agent is on which component, elapsed, last commit |
-| `BENCH_COMPONENT` | run the bench, return deltas |
-| `RUN_PARITY` / `SET_STATUS` / `POST_NOTE` | drive the loop |
+| `RUN_LIST` / `RUN_REPORT` | saved runs, and one run's verdict with its receipts |
+| `SET_STATUS` / `SET_PAGE_STATUS` / `SET_PROVENANCE` / `TOUCH` | drive the loop (writes) |
 
-Four views, rendered as a Studio custom app:
+Still open: `AGENT_ACTIVITY` (needs the orchestrator to report progress
+somewhere the CLI can read), `BENCH_COMPONENT` (running a browser inside an MCP
+call needs a think about timeouts), and `POST_NOTE`.
+
+The four views below are a **rendering** job for whatever host consumes the
+server, not parity's to build:
 
 - **Board** — pages by lane: built, blocked, accepted `as-is`, deliberately
   `upgrade`.
@@ -331,11 +337,13 @@ Four views, rendered as a Studio custom app:
 behind one URL. Studio already exposes `SANDBOX_START` / `SANDBOX_DELETE`, so a
 hosted cockpit lets a client watch and accept with nothing installed.
 
-**Ownership.** parity owns the engine and the MCP surface; Studio owns the
-rendering. parity does not ship its own kanban UI; Studio does not re-implement
-migration logic. `board/studio.ts` is already that seam. Agreeing this before
-building matters more than the views themselves — a second, divergent board is the
-likely failure mode.
+**Ownership — resolved by the shape rather than by a decision.** parity owns the
+engine and the MCP surface; the host owns the rendering. The server needs no
+agreement with anyone: it is parity's own data over a standard protocol, and
+building it is what makes the view a small piece of work instead of a
+reimplementation. The lane rules, dispositions and taxonomy stay in
+`plan.ts`, derived rather than stored, so there is nothing for a second board to
+diverge from. parity ships no kanban.
 
 ### 4.7 · Trust in the number (P5)
 
@@ -534,8 +542,11 @@ narrower: it proves the result matches, and it shows the proof.
 
 ## 9. Open questions
 
-1. **Who owns the cockpit UI?** The engine-versus-rendering split needs agreement
-   with the Studio team before anything is built.
+1. ~~**Who owns the cockpit UI?**~~ — **answered by building the server half.**
+   `parity mcp` is parity's own data over a standard protocol and needed no
+   agreement. What is left is a rendering job in whichever host consumes it,
+   with the lane rules staying on this side so there is nothing to diverge
+   from.
 2. **Does `transpile` belong to parity or `blocks-cli`?** `deco-migrate` already
    lives in `decocms/blocks`. The second pair probably extends it.
 3. **Who owns the shared component library?** A return path from client migrations

@@ -50,6 +50,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
+import { mcpCommand } from "./commands/mcp.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
 import { varianceCommand } from "./commands/variance.ts";
@@ -1334,6 +1335,37 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("mcp")
+  .description(
+    "Expose the migration over MCP on stdio: state, plan status, the per-page board, a page worksheet, saved run verdicts, and (with --allow-writes) the status/provenance/touch verbs. Thin wrappers over what the CLI already computes — no second brain. This is a server, not a UI: rendering a board is a job for whatever host consumes MCP, and keeping the lane rules here is what stops a second implementation of them drifting somewhere else.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option(
+    "--cand-url <url>",
+    "Candidate base URL, so worksheets and boards can build runnable commands",
+  )
+  .option(
+    "--allow-writes",
+    "Let the mutating tools run. Off by default: an MCP client can call anything the server lists, and the plan is committed state.",
+    false,
+  )
+  .action(async (opts) => {
+    process.exit(
+      await mcpCommand({
+        dir: opts.dir,
+        output: opts.output,
+        candUrl: opts.candUrl,
+        allowWrites: opts.allowWrites,
       }),
     );
   });
