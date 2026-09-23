@@ -121,6 +121,19 @@ export interface MigrationPlan {
      * Optional so plans written before it exists still load.
      */
     searched?: { roots: string[]; candidates: { dir: string; kind: string; why: string }[] };
+    /**
+     * Summary of `source-project.json` — the per-component detail read out of
+     * the source repo. The detail itself is a separate artifact because the
+     * plan is committed and has to stay small; this is what a reader needs to
+     * know it exists. Optional so plans written before it still load.
+     */
+    project?: {
+      file: string;
+      components: number;
+      pages: number;
+      tokenFiles: string[];
+      withPropsSchema: number;
+    };
   };
   target: { name: string | null };
   pages: PlanPage[];
@@ -142,6 +155,8 @@ export function buildMigrationPlan(input: {
   inventory: SourceInventory;
   /** Result of the on-disk source hunt, when one ran. See `MigrationPlan.source.searched`. */
   searched?: { roots: string[]; candidates: { dir: string; kind: string; why: string }[] };
+  /** Summary of the source-project read, when one ran. See `MigrationPlan.source.project`. */
+  project?: MigrationPlan["source"]["project"];
 }): MigrationPlan {
   const { bundle, source, inventory } = input;
 
@@ -192,6 +207,7 @@ export function buildMigrationPlan(input: {
       dir: source.dir,
       notes: inventory.notes,
       ...(input.searched ? { searched: input.searched } : {}),
+      ...(input.project ? { project: input.project } : {}),
     },
     target: { name: bundle.target ?? null },
     pages: bundle.pages.map((p) => ({

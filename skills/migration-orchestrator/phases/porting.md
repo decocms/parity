@@ -46,8 +46,9 @@ them:
      wrong in opposite directions.
 
 Each porter gets the component name, its `migration-plan.json` entry, the target
-conventions, **and `source_dir`** — `state.source.repo`, or null when the plan's
-source is `live-only`. Passing it is not optional: the porter's first rule is to
+conventions, **`source_dir`** — `state.source.repo`, or null when the plan's
+source is `live-only` — and the path to `source-project.json` when the plan's
+`source.project` names one. Passing it is not optional: the porter's first rule is to
 open `component.file` and translate it, and without `source_dir` it cannot, so it
 falls back to redrawing from the capture. That is the difference between a
 translation and a guess. When a porter signals done, mark it via `runner`:

@@ -96,6 +96,7 @@ parity-migrate/
     index.md            # LEAN tier: theme + assets + component map + notes
     MIGRATION_PROMPT.md # LEAN tier: agent instructions (+ source & target playbooks)
     migration-plan.json # machine contract: source/target + reconciled components
+    source-project.json # --source only: per-component file/imports/Props block, token files, CMS page compositions
     custom-theme.scss   # --target faststore: brand tokens → --fs-* (starter)
     blocks.json         # VTEX IO only: raw block tree from window.__RUNTIME__
     component-map.json  # VTEX IO only: block → FastStore component (+ custom-component)
@@ -204,6 +205,48 @@ rounds and converges on "close" rather than correct. The plugin orchestrator tur
 this into a hard gate (`skills/migration-discovery/SKILL.md`, "Source repo discovery
 — a ladder, not a fallback"), where `live-only` is a mode the user opts into
 explicitly rather than a fallthrough.
+
+### `source-project.json` — what the source repo actually contains
+
+`--source` used to contribute component NAMES and nothing else: the inventory is
+`{name, file, role, scope}` plus some notes. The implementation, the exported
+`Props` interface that IS the CMS schema, the import graph, the design-token
+config and the published CMS content were all on disk and none of them were
+read — so a porter with the source one directory away still worked from a
+screenshot and a 35-key computed-style subset.
+
+With `--source`, `migrate` now also writes `source-project.json`:
+
+| Field | What |
+| --- | --- |
+| `components[name].file` | the file that defines it |
+| `components[name].propsBlock` | the exported `Props` interface / type, **verbatim** |
+| `components[name].imports` | local modules it pulls in, resolved to repo-relative paths |
+| `components[name].externalImports` | package and framework specifiers (which the target replaces, not ports) |
+| `tokenFiles` | the real token config (`tailwind.config.ts`, `styles/configs/*.json`, …) |
+| `pages[]` | published CMS pages: route, section order, and each section's prop KEYS |
+| `totals` | counts BEFORE any cap, so a truncated read cannot read as complete |
+
+It does **not** parse TypeScript. It locates and surfaces: which file defines a
+component, which local files that file pulls in, the verbatim text of its `Props`
+block, where the tokens live, and what the CMS has published. The porter has Read
+and Grep and is far better at reading code than a regex is — its problem was
+never capability, it was not being told the files exist.
+
+Two details that matter:
+
+- **`propsBlock` is brace-counted, not regex-matched to the first `}`.** A schema
+  with a nested object (every non-trivial deco section) ends at the first brace
+  for a regex, and the truncated result LOOKS complete — so the porter silently
+  designs the missing half itself.
+- **Page sections record prop KEYS, never values.** The values are the client's
+  content and run to megabytes; the keys are what a porter needs so the
+  translated schema has somewhere to put them. The values move separately, via
+  `parity cms`.
+
+It is a separate artifact rather than plan fields because the plan is committed
+and has to stay small (a real 20-component plan is ~8 KB). The plan carries the
+summary and the filename in `source.project`.
 
 ### The source hunt — `live-only` is no longer silent
 

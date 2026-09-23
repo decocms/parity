@@ -46,6 +46,8 @@ import {
   detectSource,
   getSource,
   type FindSourceResult,
+  type SourceProject,
+  readSourceProject,
   type SourceCandidate,
   findSourceCandidates,
   formatSourceHunt,
@@ -193,6 +195,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   // the original repo sat one directory away. Recorded on the plan either way,
   // so a claim of "no source" can show that it looked.
   let sourceHunt: FindSourceResult | null = null;
+  let sourceProject: SourceProject | null = null;
   if (opts.source) {
     if (!existsSync(opts.source)) {
       console.error(chalk.red(`--source não encontrado: ${opts.source}`));
@@ -205,6 +208,12 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `  source: ${source.label} — ${sourceInventory.components.length} component(s) from code`,
       ),
     );
+    // Names alone were all a source repo ever contributed. Read the detail too:
+    // which file defines each component, what it imports, the verbatim `Props`
+    // block (which on deco IS the CMS schema), where the real token config
+    // lives, and what the CMS has published per page.
+    sourceProject = readSourceProject(opts.source, sourceInventory.components);
+    for (const note of sourceProject.notes) console.log(chalk.dim(`  ${note}`));
   } else if (!opts.noSourceHunt) {
     sourceHunt = findSourceCandidates({
       url: opts.url,
@@ -475,11 +484,39 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
               },
             }
           : {}),
+        ...(sourceProject
+          ? {
+              project: {
+                file: "source-project.json",
+                components: sourceProject.totals.components,
+                pages: sourceProject.totals.pages,
+                tokenFiles: sourceProject.tokenFiles,
+                withPropsSchema: Object.values(sourceProject.components).filter(
+                  (d) => d.propsBlock,
+                ).length,
+              },
+            }
+          : {}),
       }),
       loadPlan(runDir),
     );
     const plan = merged.plan;
     savePlan(runDir, plan);
+
+    // The project detail is a separate artifact on purpose. The plan is
+    // committed and has to stay small (a real 20-component plan is ~8 KB); a
+    // repo's Props blocks and page compositions are orders of magnitude bigger
+    // and are regenerable from the source repo. The plan carries the summary
+    // and the path.
+    if (sourceProject) {
+      const projectPath = resolve(runDir, "source-project.json");
+      writeFileSync(projectPath, `${JSON.stringify(sourceProject, null, 2)}\n`, "utf8");
+      console.log(
+        chalk.dim(
+          `  source-project.json — ${sourceProject.totals.components} component detail(s), ${sourceProject.totals.pages} CMS page(s), ${sourceProject.tokenFiles.length} token file(s)`,
+        ),
+      );
+    }
     if (merged.carried.length) {
       console.log(
         chalk.gray(`  plan: carried ${merged.carried.length} recorded decision(s) forward`),
