@@ -320,10 +320,17 @@ likely failure mode.
 
 ### 4.7 · Trust in the number (P5)
 
-- Per-check variance, so a flaky check is identifiable instead of folklore.
-  `--runs <n>` already repeats and takes the median in `run`, `audit` and
-  `vitals` — the gap is reporting the spread, not repeating. #274 has the
-  measured case: prod drifting ~1.7x between runs of the same command, which
+- ~~`parity run --repeat N`~~ — **done, as `parity variance <runIds...>`.**
+  Consuming saved runs rather than re-capturing keeps the expensive part in
+  `parity run` and lets it be pointed at runs you already have. It reports the
+  score spread and, more usefully, WHICH checks reported differently: the spread
+  is the symptom, the named check is the cause. Status flips outrank count
+  wobbles and are disqualifying at any budget; runs of different host pairs or
+  score versions are refused rather than averaged.
+- Site profiles (`commerce` / `content` / `catalog-only`) gating which of the 43
+  checks fire (`NEXT.md` #254/#255). A content site has no PDP; reporting one as
+  missing costs the score its authority. #274 has the measured
+  case it answers: prod drifting ~1.7x between runs of the same command, which
   makes a single run useless for attributing a change to the candidate.
 - ~~Site profiles gating which checks fire (#254/#255).~~ **Shipped.**
   `--profile commerce|content` scopes modules, flows and CEP. #409/#418 then

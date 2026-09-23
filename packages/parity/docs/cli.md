@@ -24,6 +24,7 @@
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
+| `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -421,6 +422,50 @@ Notes:
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
   `parity fix` turns it on with everything else.
+
+## `parity variance` — is the score trustworthy?
+
+The score is the product's central claim, so its worst failure is moving when
+nothing changed. Nothing measured that: a run reported a number, the next run
+reported a different one, and there was no way to separate a real regression
+from a flaky check. `docs/ROADMAP-1.0.md` records one instance read the wrong way
+round — cold-start variance on a route taken for a slow page, with a transform
+written for it.
+
+```bash
+parity run --prod ... --cand ...        # twice, against unchanged code
+parity variance <runIdA> <runIdB> --score-budget 1
+```
+
+```
+runs      run-a, run-b
+scores    90, 84  (spread 6, budget 1)
+
+unstable checks (identical code, different result):
+  FLIP    spa-navigation — status flips pass / fail
+  wobble  network-summary — issue count varies 3, 5
+
+UNSTABLE — a score change on this pair cannot yet be attributed to the code
+```
+
+The spread is the symptom; the named check is the cause. A check whose status
+flips between two runs of the same code is not measuring the code, and every
+score it contributes to is unfalsifiable until it is named — which is why this
+reports per-check instability rather than a single "±3 points".
+
+- **A status FLIP outranks a count wobble.** A flip changes the verdict; a
+  wobble only nudges the score. A flip means unstable at any budget.
+- **Runs of different host pairs, or different score versions, are refused**
+  rather than reported as unstable. A spread between two different sites is not
+  variance, it is a mistake, and averaging it would manufacture a reassuring
+  number out of an error.
+- **A check that ran in one run and not another is listed separately.** That is
+  module selection or an unmet precondition, not noise — calling it flaky sends
+  someone debugging code that behaved correctly.
+- Exits 0 stable, 1 unstable, 2 not comparable.
+
+It consumes saved runs rather than capturing, so the expensive part stays in
+`parity run` and this can be pointed at runs you already have.
 
 ## `parity bench` — one component, in isolation
 
