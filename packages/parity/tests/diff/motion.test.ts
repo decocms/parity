@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { diffMotion, formatMotionDiff, isMotionClean } from "../../src/diff/motion.ts";
+import {
+  diffMotion,
+  formatMotionDiff,
+  groupMotionFindings,
+  isMotionClean,
+  type MotionDiff,
+  type MotionFinding,
+} from "../../src/diff/motion.ts";
 import type { KeyframesRule, MotionNode, MotionSnapshot } from "../../src/engine/motion.ts";
 
 const noMotion = {
@@ -212,5 +219,90 @@ describe("formatMotionDiff", () => {
 
   it("flags truncation rather than implying a clean bill", () => {
     expect(formatMotionDiff(diffMotion(snap([], true), snap([])))).toContain("TRUNCATED");
+  });
+});
+
+describe("groupMotionFindings", () => {
+  const f = (key: string, kind: MotionFinding["kind"], detail: string, weight = 50): MotionFinding => ({
+    key,
+    label: null,
+    kind,
+    detail,
+    weight,
+  });
+
+  // The element cap names only some of a sibling set, and a reader patches what
+  // is named. On a real migration `transition-colors` was reported on three
+  // elements and sat on several more — the desktop row, the nav container, the
+  // account/wishlist/bag pills — all carrying the identical declaration.
+  // Patching the named ones left the rest animating, and the team found the
+  // siblings by hand.
+  it("groups the identical declaration across siblings", () => {
+    const groups = groupMotionFindings([
+      f("a", "extra-transition", "cand transitions color; prod does not"),
+      f("b", "extra-transition", "cand transitions color; prod does not"),
+      f("c", "extra-transition", "cand transitions color; prod does not"),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.keys).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps different declarations apart", () => {
+    const groups = groupMotionFindings([
+      f("a", "extra-transition", "cand transitions color; prod does not"),
+      f("b", "extra-transition", "cand transitions width; prod does not"),
+    ]);
+    expect(groups).toHaveLength(2);
+  });
+
+  it("orders by weight, then by group size, then stably", () => {
+    const groups = groupMotionFindings([
+      f("z", "duration", "duration 300ms -> 150ms", 20),
+      f("a", "missing-transition", "prod transitions color; cand has none", 100),
+      f("b", "missing-transition", "prod transitions color; cand has none", 100),
+    ]);
+    expect(groups[0]?.kind).toBe("missing-transition");
+    expect(groups[0]?.keys).toEqual(["a", "b"]);
+  });
+});
+
+describe("formatMotionDiff — grouping", () => {
+  const mk = (findings: MotionFinding[]): MotionDiff => ({ matched: 5, findings, truncated: false });
+
+  it("names every element in a group, not just the first", () => {
+    const out = formatMotionDiff(
+      mk([
+        { key: "row", label: null, kind: "extra-transition", detail: "cand transitions color", weight: 70 },
+        { key: "nav", label: null, kind: "extra-transition", detail: "cand transitions color", weight: 70 },
+        { key: "pill", label: null, kind: "extra-transition", detail: "cand transitions color", weight: 70 },
+      ]),
+    );
+    expect(out).toContain("row (+2 more)");
+    expect(out).toContain("also: nav");
+    expect(out).toContain("also: pill");
+  });
+
+  // "div has no counterpart" repeated eight times is not eight findings, the
+  // elements in it are unrelated to each other, and the box-tree diff already
+  // reports structural divergence properly. Printing them here buried the
+  // motion findings only this diff can produce.
+  it("collapses structural rows to a count and points at the box tree", () => {
+    const out = formatMotionDiff(
+      mk([
+        { key: "a", label: null, kind: "only-in-prod", detail: "div has no counterpart", weight: 40 },
+        { key: "b", label: null, kind: "only-in-prod", detail: "div has no counterpart", weight: 40 },
+        { key: "c", label: null, kind: "extra-transition", detail: "cand transitions color", weight: 70 },
+      ]),
+    );
+    expect(out).toContain("2 element(s) had no counterpart");
+    expect(out).toContain("see the box-tree diff");
+    expect(out).not.toContain("also: b");
+  });
+
+  it("says so when the only findings were structural", () => {
+    const out = formatMotionDiff(
+      mk([{ key: "a", label: null, kind: "only-in-prod", detail: "div has no counterpart", weight: 40 }]),
+    );
+    expect(out).toContain("no motion differences on paired elements");
   });
 });
