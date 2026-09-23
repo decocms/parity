@@ -410,6 +410,38 @@ not a nicety — the two sides are different stacks, so they agree on
 Without it, a real cross-stack comparison reports the whole subtree as
 unmatched.
 
+### When the alignment fails, and what to do about it
+
+Both passes can miss. On a real deco/Fresh → FastStore header the numbers came
+back:
+
+```
+matched 7 · only in prod 63 · only in cand 55
+```
+
+The two headers have genuinely different wrapper markup and neither side carried
+`data-section` on most nodes, so the structural pass could not pair them and the
+label pass had nothing to work with. **The rows it does report are then
+untrustworthy**: a path that happens to exist on both sides may be two unrelated
+elements, and `rect.width 1380px → 0px` is far more likely a mispairing than a
+regression.
+
+Read `matched` against `only in prod` / `only in cand` before reading the
+deltas. If `matched` is small, the table is noise. Three ways out, best first:
+
+1. **Put `data-section="<Namespace/Name>"` on every ported section root.** The
+   porter contract already requires it; the label pass is what turns a
+   structurally divergent pair into a matched one.
+2. **Use a tighter selector.** One component at a time beats a whole header:
+   less wrapper divergence to survive.
+3. **Use [`parity bench`](#parity-bench--one-component-in-isolation)** once the
+   harness route exists. Isolation removes the wrapper divergence entirely,
+   which is the point of it.
+
+Signal still gets through a bad alignment — the same run surfaced
+`header: position fixed → sticky`, which is real and was worth knowing. Just do
+not read the magnitudes until `matched` says you can.
+
 Notes:
 
 - Differences of 1px or less are dropped. That is subpixel rounding and

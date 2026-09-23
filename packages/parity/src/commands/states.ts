@@ -73,10 +73,9 @@ const HOVERABLE = "a,button,summary,[role='button'],[role='menuitem'],label";
  */
 async function readStateEffects(
   page: Page,
-  selector: string,
-  base: BoxNode[],
-  max: number,
+  opts: { selector: string; base: BoxNode[]; max: number },
 ): Promise<{ effects: StateEffect[]; truncated: boolean }> {
+  const { selector, base, max } = opts;
   const root = page.locator(selector).first();
   const targets = root.locator(HOVERABLE);
   const total = await targets.count().catch(() => 0);
@@ -86,29 +85,42 @@ async function readStateEffects(
   for (let i = 0; i < take; i++) {
     const el = targets.nth(i);
     const meta = await el
-      .evaluate((node: Element) => {
-        // Rebuild the same structural path the readers use, so an effect can be
-        // attributed to a row of the box-tree/motion tables.
-        const parts: string[] = [];
-        let cur: Element | null = node;
-        while (cur?.parentElement) {
-          const t = cur.tagName.toLowerCase();
-          let idx = 0;
-          for (const sib of Array.from(cur.parentElement.children)) {
-            if (sib === cur) break;
-            if (sib.tagName.toLowerCase() === t) idx++;
+      .evaluate(
+        (node: Element, sel: string) => {
+          // Rebuild the same structural path the box-tree and motion readers
+          // use, so an effect can be attributed to a row of THEIR tables. Both
+          // of those walk down FROM the selector, so this has to walk up and
+          // STOP there: walking to `document` instead produced
+          // `body[0]>section[3]>div[0]>header[0]>…` against their
+          // `header>…`, and the two tables could not be cross-referenced at
+          // all — which was the entire reason for rebuilding the path here.
+          const root = document.querySelector(sel);
+          const parts: string[] = [];
+          let cur: Element | null = node;
+          while (cur && cur !== root) {
+            const parent: Element | null = cur.parentElement;
+            if (!parent) break;
+            const t = cur.tagName.toLowerCase();
+            let idx = 0;
+            for (const sib of Array.from(parent.children)) {
+              if (sib === cur) break;
+              if (sib.tagName.toLowerCase() === t) idx++;
+            }
+            parts.unshift(`${t}[${idx}]`);
+            cur = parent;
           }
-          parts.unshift(`${t}[${idx}]`);
-          cur = cur.parentElement;
-        }
-        return {
-          path: parts.join(">"),
-          label:
-            node.getAttribute("data-testid") ??
-            node.getAttribute("aria-label") ??
-            ((node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30) || null),
-        };
-      })
+          // The readers prefix the root's own tag; match that exactly.
+          const rootTag = root?.tagName.toLowerCase();
+          return {
+            path: rootTag ? [rootTag, ...parts].join(">") : parts.join(">"),
+            label:
+              node.getAttribute("data-testid") ??
+              node.getAttribute("aria-label") ??
+              ((node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30) || null),
+          };
+        },
+        opts.selector,
+      )
       .catch(() => null);
     if (!meta) continue;
 
@@ -168,12 +180,11 @@ async function gatherStates(
       return out;
     }
     out.base = base.nodes;
-    const { effects, truncated } = await readStateEffects(
-      page,
-      opts.selector,
-      base.nodes,
-      opts.maxStates,
-    );
+    const { effects, truncated } = await readStateEffects(page, {
+      selector: opts.selector,
+      base: base.nodes,
+      max: opts.maxStates,
+    });
     out.effects = effects;
     out.truncated = truncated || base.truncated;
   } finally {
