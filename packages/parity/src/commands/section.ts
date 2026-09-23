@@ -15,7 +15,9 @@ import {
   type ComputedStylesResult,
   SECTION_STYLE_KEYS,
 } from "../engine/computed-styles.ts";
+import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
+import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
 import {
   invokeUnderstandingSummary,
@@ -38,6 +40,12 @@ export interface SectionOptions {
   outputHtml?: boolean;
   screenshot?: boolean;
   computedStyles?: boolean;
+  /**
+   * Walk the selector's whole subtree on both sides and report numeric box
+   * deltas (`margin-top: 32 → 24`). Additive — never counts as a "facet asked",
+   * so `--box-tree` alone still runs the default three facets.
+   */
+  boxTree?: boolean;
   /** Run pixelmatch + bounding-box analysis on the two screenshots. */
   heatmap?: boolean;
   /** For every divergent computed-style property, resolve which CSS rule produces it. */
@@ -108,6 +116,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     screenshot: facetsAsked ? Boolean(opts.screenshot) : true,
     styles: facetsAsked ? Boolean(opts.computedStyles) : true,
     heatmap: Boolean(opts.heatmap),
+    boxTree: Boolean(opts.boxTree),
     cssSource: Boolean(opts.cssSource),
     prompt: Boolean(opts.prompt) || Boolean(opts.llmSummary),
     llmSummary: Boolean(opts.llmSummary),
@@ -137,6 +146,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
         wantStyles: want.styles,
         wantHtml: want.html,
         wantCssSource: want.cssSource,
+        wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.prod,
       }),
       gatherSide(browser, {
@@ -148,6 +158,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
         wantStyles: want.styles,
         wantHtml: want.html,
         wantCssSource: want.cssSource,
+        wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.cand,
       }),
     ]);
@@ -155,6 +166,8 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     const heatmap = want.heatmap
       ? computeHeatmap(prodSide, candSide, screenshotPaths, heatmapPath)
       : null;
+
+    const boxTree = computeBoxTreeDiff(prodSide, candSide);
 
     const bundlePaths = want.prompt
       ? await buildPromptBundle({
@@ -192,6 +205,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
           screenshotPaths: want.screenshot ? screenshotPaths : null,
           heatmap: heatmap?.analysis ?? null,
           heatmapPath: heatmap?.wrote ? heatmapPath : null,
+          boxTree: boxTree ?? null,
           bundle: bundlePaths,
           llmSummary,
         }),
@@ -199,6 +213,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       return verdict(prodSide, candSide);
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
+    if (boxTree) printBoxTree(boxTree);
     if (heatmap) printHeatmap(heatmap, heatmapPath);
     if (bundlePaths) printBundlePaths(bundlePaths);
     if (llmSummary) printLlmSummary(llmSummary);
@@ -217,6 +232,38 @@ export interface SideData {
   /** Map<property, CssSource | null> when --css-source was on. */
   cssSources?: Map<string, CssSource | null>;
   cssSourceError?: string;
+  /** Subtree box snapshot when --box-tree was on. */
+  boxTree?: BoxTreeResult | BoxTreeNotFound;
+}
+
+/**
+ * Diff the two subtree snapshots, or explain why there is nothing to diff.
+ * Returns null when `--box-tree` was off; returns an `error` when one side's
+ * read failed, because "no deltas" and "we never read the cand side" must not
+ * print the same way.
+ */
+function computeBoxTreeDiff(
+  prodSide: SideData,
+  candSide: SideData,
+): { error: string } | ReturnType<typeof diffBoxTrees> | null {
+  const p = prodSide.boxTree;
+  const c = candSide.boxTree;
+  if (!p || !c) return null;
+  if (!p.found) return { error: `prod: ${p.error}` };
+  if (!c.found) return { error: `cand: ${c.error}` };
+  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated });
+}
+
+function printBoxTree(result: NonNullable<ReturnType<typeof computeBoxTreeDiff>>): void {
+  console.log("");
+  console.log(chalk.bold("  Box tree"));
+  if ("error" in result) {
+    console.log(chalk.yellow(`  não foi possível comparar — ${result.error}`));
+    return;
+  }
+  for (const line of formatBoxTreeDiff(result).split("\n")) {
+    console.log(`  ${line}`);
+  }
 }
 
 async function gatherSide(
@@ -230,6 +277,7 @@ async function gatherSide(
     wantScreenshot: boolean;
     wantStyles: boolean;
     wantCssSource: boolean;
+    wantBoxTree: boolean;
     screenshotPath: string;
   },
 ): Promise<SideData> {
@@ -291,6 +339,10 @@ async function gatherSide(
     result.styles = artifacts.styles;
     result.cssSources = artifacts.cssSources;
     result.cssSourceError = artifacts.cssSourceError;
+
+    if (opts.wantBoxTree) {
+      result.boxTree = await readBoxTree(page, opts.selector);
+    }
 
     if (opts.wantScreenshot) {
       await captureSectionScreenshot(page, opts.selector, opts.screenshotPath).then((err) => {

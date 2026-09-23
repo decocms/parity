@@ -21,7 +21,7 @@
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
-| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles. `--all` turns on every facet (heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
+| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -365,6 +365,61 @@ When `--visual-pages > 0` AND an LLM provider is configured, the report's **Visu
 
 The visual prompt focuses *only* on visual diffs, references the screenshot paths, and includes migration-specific guidance (register section in `setup.ts`, loader shape drift, useDevice hydration, etc).
 
+### `--box-tree` — the numeric geometry diff
+
+`--computed-styles` reads a fixed 35-key subset from the **one** element the
+selector matched. That answers "did this section render at roughly the right
+size". It cannot answer "why does this header look a little off", because the
+answer is usually eight pixels on a child four levels down.
+
+`--box-tree` walks the selector's whole subtree on both sides and reports the
+differences as numbers, biggest first:
+
+```bash
+parity section \
+  --prod https://www.example.com \
+  --cand http://localhost:3000 \
+  --selector 'header' --box-tree
+```
+
+```
+node                        property      prod → cand
+header                      rect.height   72px → 64px    -8
+header>div[0]               margin-top    32px → 24px    -8
+header>div[0]               justify-self  center → start
+header>nav[0]>a[0]          margin-left   40px → 32px    -8
+header>div[1]>img[0]        object-fit    cover → contain
+header>nav[1]               —             only in prod (Header/Submenu)
+```
+
+Deterministic: no LLM, no token cost, and two runs on unchanged pages print
+identically — so a fix loop can gate on it. Longhand properties
+(`margin-top`, not `margin`) so every difference has a magnitude to sort by.
+
+How the two trees are paired, and why it matters: nodes match on a structural
+path (`header>div[0]>a[2]`, indexed among same-tag siblings so one extra
+wrapper does not renumber everything after it). Whatever is left over then
+matches on a **unique** `data-section` / `data-testid` / `id`. The label pass is
+not a nicety — the two sides are different stacks, so they agree on
+`data-section="Header/Menu"` and agree on almost none of the wrapper markup.
+Without it, a real cross-stack comparison reports the whole subtree as
+unmatched.
+
+Notes:
+
+- Differences of 1px or less are dropped. That is subpixel rounding and
+  font-metric noise between two engines rendering the same thing; a real spacing
+  regression is never 1px.
+- A value change with no magnitude (`flex-direction: row → column`,
+  `object-fit: cover → contain`) is ranked above a typical spacing miss, because
+  it breaks the component in a way no px delta describes.
+- Rects are relative to the subtree root, so a shift *above* the component does
+  not smear a delta across every node inside it.
+- Caps at 400 nodes / depth 12. When a cap is hit the output says
+  `TRUNCATED — absence of a delta is not proof`.
+- The flag is additive: `--box-tree` alone still runs the default three facets.
+  `parity fix` turns it on with everything else.
+
 ## Pixel-perfect fix loop
 
 When `parity run` flags a section but you want the LLM to actually patch it, `parity section --all` bundles every signal into one Markdown prompt (`--all` turns on HTML diff + screenshot + computed-styles + heatmap + CSS source + prompt + LLM summary at once — the shortcut formerly named `parity fix`; that name still works and prints a deprecation notice):
@@ -380,6 +435,7 @@ Writes (under `./parity-output/sections/`):
 
 - `section-<hash>-{prod,cand}.png` — locator screenshots, carousels stabilized
 - `section-<hash>-heatmap.png` — pixelmatch with bounding-box analysis
+- the box-tree delta table, printed to stdout (see `--box-tree` above)
 - `section-<hash>-bundle.json` — machine-readable bundle (deltas + sources + bboxes)
 - `section-<hash>-prompt.md` — paste-ready Markdown with embedded images, computed-style deltas, CSS source per property, HTML diff, and an opinionated "summarize what you understand first, no code yet" instruction
 

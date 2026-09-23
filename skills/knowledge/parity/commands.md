@@ -55,11 +55,26 @@ parity run --prod <prodUrl> --cand <candUrl> --pages-file <path>   # cross-path 
 ```
 parity section --prod <prod+path> --cand <cand+path> --selector '<sel>' --prompt
 parity section ... --selector '<prodSel>' --cand-selector '<candSel>' --prompt
+parity section ... --selector '<sel>' --box-tree
 ```
 
 Focused HTML + screenshot + computed-style diff of a single section. `--prompt`
 emits a `*-bundle.json` + `*-prompt.md` the `fixer` reads directly. Use
 `--cand-selector` when the ported component's selector differs.
+
+**`--box-tree` when the component "looks a little off".** Walks the whole
+subtree on both sides and prints numeric deltas, biggest first:
+
+```
+header>div[0]         margin-top    32px → 24px    -8
+header>div[0]         justify-self  center → start
+header>div[1]>img[0]  object-fit    cover → contain
+```
+
+Reach for this instead of another screenshot round. A screenshot pair tells you
+something is wrong; this tells you what and by how much, deterministically and
+with no LLM call. It is the difference between "the top margin is wrong" and a
+line a `fixer` can act on. 1px differences are dropped as rounding noise.
 
 ## `parity benchmark` — navigation-timing sign-off
 

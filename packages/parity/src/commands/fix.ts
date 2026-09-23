@@ -43,6 +43,7 @@ export async function fixCommand(opts: FixOptions): Promise<number> {
     outputHtml: true,
     screenshot: true,
     computedStyles: true,
+    boxTree: true,
     heatmap: true,
     cssSource: true,
     prompt: true,
