@@ -26,6 +26,7 @@
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
+| `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |

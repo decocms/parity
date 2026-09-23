@@ -50,6 +50,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
+import { cockpitCommand } from "./commands/cockpit.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
@@ -1335,6 +1336,42 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("cockpit")
+  .description(
+    "Serve the migration on a local page: the per-page board, a page worksheet, the box-tree and motion deltas from `parity bench`, and the latest run's verdict. Reads artifacts already on disk — nothing new is computed, and the lane rules stay in the plan so the page cannot disagree with the CLI. Local, single-user, read-only.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option("--bench-dir <dir>", "Directory holding bench-*.json", "./parity-output/bench")
+  .option("--prod <url>", "Production URL, to show the side-by-side panes")
+  .option("--cand <url>", "Candidate URL, to show the side-by-side panes")
+  .option("--port <port>", "Port to bind (default: an open one)")
+  .option(
+    "--host <host>",
+    "Interface to bind. Defaults to loopback: the server is unauthenticated, reads the repo, and proxies arbitrary URLs with frame protections stripped.",
+    "127.0.0.1",
+  )
+  .option("--no-open", "Do not open a browser")
+  .action(async (opts) => {
+    process.exit(
+      await cockpitCommand({
+        dir: opts.dir,
+        output: opts.output,
+        benchDir: opts.benchDir,
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        port: opts.port,
+        host: opts.host,
+        open: opts.open,
       }),
     );
   });

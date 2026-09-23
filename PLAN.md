@@ -330,20 +330,26 @@ Still open: `AGENT_ACTIVITY` (needs the orchestrator to report progress
 somewhere the CLI can read), `BENCH_COMPONENT` (running a browser inside an MCP
 call needs a think about timeouts), and `POST_NOTE`.
 
-The four views below are a **rendering** job for whatever host consumes the
-server, not parity's to build:
+**A local cockpit shipped too** (`parity cockpit`, `docs/cockpit.md`): board,
+page worksheet, component deltas and run verdict on one page, reading artifacts
+already on disk. Local, single-user, read-only — the dev-time instrument, as
+distinct from the client-facing board, which stays a rendering job over the MCP
+server. Both call the same functions in `plan.ts`, where lanes and dispositions
+are derived rather than stored, so the two cannot disagree about what "done"
+means.
 
-- **Board** — pages by lane: built, blocked, accepted `as-is`, deliberately
-  `upgrade`.
-- **Now** — each running agent, its component, elapsed time, last commit, current
-  gate.
-- **Diff** — prod and candidate side by side through the existing proxy,
-  scroll-synced, component under work outlined, box-tree delta table beside it,
-  state-matrix strip below.
+The four views below are the shape either surface renders:
+
+- **Board** — pages by lane, plus the shell and no-page strips. ✅ in the cockpit.
+- **Now** — each running agent, its component, elapsed time, last commit,
+  current gate. Still open: needs the orchestrator to report progress somewhere
+  readable.
+- **Diff** — the box-tree delta table, motion findings, and prod/candidate side
+  by side through the existing proxy. ✅ in the cockpit, minus scroll-sync and
+  the component outline.
 - **Accept** — click a region on either side, leave a note anchored to
-  `{page, selector}`. It lands in `plan notes`, which the orchestrator already
-  reads at the start of every page cycle and turns into a decision or an issue.
-  Page acceptance happens here.
+  `{page, selector}`, landing in `plan notes`. Still open, and it is the one
+  that needs the client-facing surface rather than the local one.
 
 `parity up` boots the source dev server, the target dev server and the cockpit
 behind one URL. Studio already exposes `SANDBOX_START` / `SANDBOX_DELETE`, so a
