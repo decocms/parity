@@ -15,27 +15,36 @@ import {
   syncBoardToStudio,
 } from "../board/studio.ts";
 import {
-  type ComponentStatus,
-  type Disposition,
-  type PageColumn,
-  type PageStatus,
   loadPlan,
   mergePlanDecisions,
   pagePlan,
   planBoard,
   planProgress,
+  provenanceCounts,
+  recordTouch,
   savePlan,
+  setComponentProvenance,
   setComponentReference,
   setComponentStatus,
   setComponentVerified,
   setPageBoardItemId,
   setPageStatus,
+  totalTouches,
+  type ComponentStatus,
+  type Disposition,
+  type PageColumn,
+  type PageStatus,
 } from "../migrate/plan.ts";
 
 const STATUSES: ComponentStatus[] = ["pending", "partial", "done", "as-is", "upgrade", "skipped"];
 const PAGE_STATUSES: PageStatus[] = ["pending", "code", "done", "skipped"];
 
-export function planSetStatusCommand(dir: string, name: string, status: string): number {
+export function planSetStatusCommand(
+  dir: string,
+  name: string,
+  status: string,
+  opts: { create?: "global" | "page" } = {},
+): number {
   if (!STATUSES.includes(status as ComponentStatus)) {
     console.error(chalk.red(`Invalid status "${status}". Use one of: ${STATUSES.join(", ")}`));
     return 1;
@@ -45,10 +54,26 @@ export function planSetStatusCommand(dir: string, name: string, status: string):
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const component = setComponentStatus(plan, name, status as ComponentStatus);
+  const existed = plan.components.length;
+  const component = setComponentStatus(
+    plan,
+    name,
+    status as ComponentStatus,
+    opts.create ? { create: { scope: opts.create } } : {},
+  );
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
+    console.error(
+      chalk.yellow(
+        "A capture can miss a component that exists — a zero-height overlay header, a portal-rendered panel. Add it with --create global|page if this is one of those, so the plan can hold a decision about it.",
+      ),
+    );
     return 1;
+  }
+  if (plan.components.length > existed) {
+    console.log(
+      chalk.yellow(`  + created ${component.name} (${opts.create}, origin: manual) — not from the capture`),
+    );
   }
   savePlan(dir, plan);
   console.log(`${chalk.green("✓")} ${component.name} → ${status}`);
@@ -172,7 +197,7 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 1;
   }
   const existing = loadPlan(dir);
-  const { plan, carried, droppedWithDecisions } = mergePlanDecisions(fresh, existing);
+  const { plan, carried, keptUncaptured } = mergePlanDecisions(fresh, existing);
   savePlan(dir, plan);
 
   if (!existing) {
@@ -180,10 +205,10 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 0;
   }
   console.log(`${chalk.green("✓")} merged into ${dir} — ${carried.length} decision(s) kept`);
-  if (droppedWithDecisions.length) {
+  if (keptUncaptured.length) {
     console.log(
       chalk.yellow(
-        `  no longer in the capture, decisions lost: ${droppedWithDecisions.join(", ")}`,
+        `  kept although no longer in the capture: ${keptUncaptured.join(", ")}`,
       ),
     );
   }
@@ -277,8 +302,17 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   }
   const p = planProgress(plan);
 
+  const provenance = provenanceCounts(plan);
+  const touches = totalTouches(plan);
+
   if (asJson) {
-    console.log(JSON.stringify({ url: plan.url, target: plan.target.name, ...p }, null, 2));
+    console.log(
+      JSON.stringify(
+        { url: plan.url, target: plan.target.name, ...p, provenance, touches },
+        null,
+        2,
+      ),
+    );
     return 0;
   }
 
@@ -302,6 +336,19 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   }
   if (c.accepted.asIs.length) {
     console.log(chalk.gray(`  divergence accepted: ${c.accepted.asIs.join(", ")}`));
+  }
+  // The two run-level numbers the plan can answer, printed with the inventory
+  // because they are what says whether the NEXT migration will be cheaper —
+  // and neither is derivable from the component statuses.
+  if (provenance.library > 0 || provenance.built > 0) {
+    const unrecorded =
+      provenance.unrecorded > 0 ? chalk.dim(`, ${provenance.unrecorded} unrecorded`) : "";
+    console.log(
+      `  reuse: ${chalk.green(`${provenance.library} from the library`)}, ${provenance.built} written here${unrecorded}`,
+    );
+  }
+  if (touches > 0) {
+    console.log(chalk.dim(`  human touches: ${touches} across this migration`));
   }
   if (c.settledByStatus.done.length) {
     console.log(chalk.green(`  ported and validated: ${c.settledByStatus.done.join(", ")}`));
@@ -514,5 +561,67 @@ export async function planNotesCommand(
       '\nThese are PROPOSALS. Apply with `parity plan set-reference` / `set-status`, then confirm with `parity plan notes --page <path> --post "<what you did>"`.\n',
     ),
   );
+  return 0;
+}
+
+const PROVENANCES = ["library", "built"] as const;
+
+/**
+ * `parity plan set-provenance <name> <library|built>`.
+ *
+ * A multi-store rollout is priced on store N costing less than store N-1, and
+ * the only mechanism that delivers that is reuse. Nothing recorded whether
+ * reuse happened, so "the next one is cheaper" was an assertion. The porter
+ * reports which it did; this writes it down.
+ */
+export function planSetProvenanceCommand(dir: string, name: string, provenance: string): number {
+  if (!PROVENANCES.includes(provenance as (typeof PROVENANCES)[number])) {
+    console.error(
+      chalk.red(`Invalid provenance "${provenance}". Use one of: ${PROVENANCES.join(", ")}`),
+    );
+    return 1;
+  }
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  const component = setComponentProvenance(
+    plan,
+    name,
+    provenance as (typeof PROVENANCES)[number],
+  );
+  if (!component) {
+    console.error(chalk.red(`No component matching "${name}" in the plan`));
+    return 1;
+  }
+  savePlan(dir, plan);
+  console.log(`${chalk.green("✓")} ${component.name} → ${provenance}`);
+  return 0;
+}
+
+/**
+ * `parity plan touch <page>` — count one human intervention.
+ *
+ * The metric that decides whether the loop is converging is how often a person
+ * has to point at a defect the tooling did not surface. One real page took
+ * fourteen rounds of pasted screenshots. A counter is enough: the magnitude is
+ * the signal, not the transcript.
+ */
+export function planTouchCommand(dir: string, page: string, opts: { json?: boolean }): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  const count = recordTouch(plan, page);
+  savePlan(dir, plan);
+  if (opts.json) {
+    console.log(JSON.stringify({ page, touches: count, total: totalTouches(plan) }));
+  } else {
+    console.log(
+      `${chalk.green("✓")} ${page} → ${count} human touch(es); ${totalTouches(plan)} in this migration`,
+    );
+  }
   return 0;
 }

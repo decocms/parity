@@ -2,10 +2,22 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import type { BrowserContext } from "playwright";
-import { diffBoxTrees, formatBoxTreeDiff, isGeometryClean } from "../diff/box-tree.ts";
+import {
+  diffBoxTrees,
+  formatBoxTreeDiff,
+  isBoxTreeInconclusive,
+  isGeometryClean,
+} from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
+import { resolveAliases } from "../migrate/aliases.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  reloadIfOptionalFonts,
+  waitForLayoutStable,
+} from "../engine/collect.ts";
 import { readMotion } from "../engine/motion.ts";
 import { parseViewport } from "./section.ts";
 
@@ -51,6 +63,13 @@ export interface BenchOptions {
   /** When `--prod` is a live page rather than a harness, where the component sits on it. */
   prodSelector?: string;
   candSelector?: string;
+  /**
+   * Run dir holding `migration-plan.json` — its component rows are the only
+   * place the prod-side and cand-side spellings of one component are written
+   * down, so they let the label pass pair nodes whose markup does not agree.
+   */
+  planDir?: string;
+
   viewport: string;
   wait: string;
   outDir: string;
@@ -96,6 +115,8 @@ interface BenchSide {
   motion: Awaited<ReturnType<typeof readMotion>>;
   screenshotPath?: string;
   error?: string;
+  /** Whether the component stopped growing before it was measured. */
+  settle?: LayoutSettle;
 }
 
 async function gatherBenchSide(
@@ -124,6 +145,8 @@ async function gatherBenchSide(
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    await reloadIfOptionalFonts(page, opts.waitMs);
+    side.settle = await waitForLayoutStable(page);
 
     side.boxNodes = await readBoxTree(page, opts.selector);
     side.motion = await readMotion(page, opts.selector);
@@ -181,6 +204,9 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
   const slug = opts.component.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase();
   const prefix = `bench-${slug}-${viewport}`;
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
@@ -215,13 +241,18 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
 
     const geometry = diffBoxTrees(prodSide.boxNodes.nodes, candSide.boxNodes.nodes, {
       truncated: prodSide.boxNodes.truncated || candSide.boxNodes.truncated,
+      aliases,
     });
     const motion =
       prodSide.motion.found && candSide.motion.found
-        ? diffMotion(prodSide.motion, candSide.motion)
+        ? diffMotion(prodSide.motion, candSide.motion, { aliases })
         : null;
 
+    // `--fail-on-diff` is what a porter loops on, so "the harness mounted
+    // nothing" must not read as convergence: an inconclusive geometry read is
+    // not clean.
     const clean = isGeometryClean(geometry) && (motion?.findings.length ?? 0) === 0;
+    const inconclusive = isBoxTreeInconclusive(geometry);
     const result = {
       component: opts.component,
       viewport,
@@ -229,9 +260,11 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
       candUrl,
       propsFile: opts.props ?? null,
       clean,
+      inconclusive,
       geometry,
       motion,
       screenshots: { prod: prodSide.screenshotPath ?? null, cand: candSide.screenshotPath ?? null },
+      settle: { prod: prodSide.settle ?? null, cand: candSide.settle ?? null },
     };
 
     const resultPath = resolve(opts.outDir, `${prefix}.json`);
@@ -246,6 +279,13 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
       console.log(chalk.dim(`  cand ${candUrl}`));
       console.log("");
       for (const line of formatBoxTreeDiff(geometry).split("\n")) console.log(`  ${line}`);
+      for (const [name, data] of [
+        ["prod", prodSide],
+        ["cand", candSide],
+      ] as const) {
+        const caveat = data.settle && formatSettleCaveat(name, data.settle);
+        if (caveat) console.log(chalk.yellow(`  ${caveat}`));
+      }
       if (motion) {
         console.log("");
         for (const line of formatMotionDiff(motion).split("\n")) console.log(`  ${line}`);

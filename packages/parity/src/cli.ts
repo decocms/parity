@@ -38,9 +38,11 @@ import {
   planNotesCommand,
   planPageCommand,
   planSetPageStatusCommand,
+  planSetProvenanceCommand,
   planSetReferenceCommand,
   planSetStatusCommand,
   planStatusCommand,
+  planTouchCommand,
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
@@ -48,6 +50,9 @@ import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
 import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
+import { locateCommand } from "./commands/locate.ts";
+import { cockpitCommand } from "./commands/cockpit.ts";
+import { mcpCommand } from "./commands/mcp.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
 import { varianceCommand } from "./commands/variance.ts";
@@ -382,12 +387,24 @@ program
       .argument("<name>", "Component name (case- and separator-insensitive)")
       .argument("<status>", "pending | partial | done | as-is | upgrade | skipped")
       .option(
+        "--create <scope>",
+        "Create the row when the capture never found this component — `global` or `page`. A zero-height overlay header or a portal-rendered panel can be missed by detection, which leaves the plan unable to hold a decision about it. Recorded as origin `manual`, so it stays visible that somebody added it rather than the capture observing it.",
+      )
+      .option(
         "--dir <path>",
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
         ".parity",
       )
       .action((name, status, opts) => {
-        process.exit(planSetStatusCommand(opts.dir, name, status));
+        if (opts.create && opts.create !== "global" && opts.create !== "page") {
+          console.error("--create must be `global` or `page`");
+          process.exit(2);
+        }
+        process.exit(
+          planSetStatusCommand(opts.dir, name, status, {
+            create: opts.create as "global" | "page" | undefined,
+          }),
+        );
       }),
   )
   .addCommand(
@@ -497,6 +514,38 @@ program
           }),
         );
       }),
+  )
+  .addCommand(
+    new Command("set-provenance")
+      .description(
+        "Record where a shipped component came from: `library` (reused from the shared target template) or `built` (written for this migration). A multi-store rollout is priced on store N costing less than store N-1, and reuse is the only mechanism that delivers that — unrecorded, 'the next one is cheaper' stays an assertion.",
+      )
+      .argument("<name>", "Component name (case- and separator-insensitive)")
+      .argument("<provenance>", "library | built")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .action((name: string, provenance: string, o: { dir: string }) =>
+        process.exit(planSetProvenanceCommand(o.dir, name, provenance)),
+      ),
+  )
+  .addCommand(
+    new Command("touch")
+      .description(
+        "Count one human intervention against a page — a person pointing at a defect the tooling did not surface. This is the metric that says whether the loop is converging: one real page took fourteen rounds of pasted screenshots. A counter, not a log; the magnitude is the signal.",
+      )
+      .argument("<page>", "Page path, e.g. /")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .option("--json", "Emit one-line JSON instead of pretty text", false)
+      .action((page: string, o: { dir: string; json?: boolean }) =>
+        process.exit(planTouchCommand(o.dir, page, { json: o.json })),
+      ),
   )
   .addCommand(
     new Command("set-reference")
@@ -1280,10 +1329,15 @@ program
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await sectionCommand({
+        planDir: opts.planDir,
         prod: opts.prod,
         cand: opts.cand,
         selector: opts.selector,
@@ -1305,6 +1359,73 @@ program
   });
 
 program
+  .command("cockpit")
+  .description(
+    "Serve the migration on a local page: the per-page board, a page worksheet, the box-tree and motion deltas from `parity bench`, and the latest run's verdict. Reads artifacts already on disk — nothing new is computed, and the lane rules stay in the plan so the page cannot disagree with the CLI. Local, single-user, read-only.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option("--bench-dir <dir>", "Directory holding bench-*.json", "./parity-output/bench")
+  .option("--prod <url>", "Production URL, to show the side-by-side panes")
+  .option("--cand <url>", "Candidate URL, to show the side-by-side panes")
+  .option("--port <port>", "Port to bind (default: an open one)")
+  .option(
+    "--host <host>",
+    "Interface to bind. Defaults to loopback: the server is unauthenticated, reads the repo, and proxies arbitrary URLs with frame protections stripped.",
+    "127.0.0.1",
+  )
+  .option("--no-open", "Do not open a browser")
+  .action(async (opts) => {
+    process.exit(
+      await cockpitCommand({
+        dir: opts.dir,
+        output: opts.output,
+        benchDir: opts.benchDir,
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        port: opts.port,
+        host: opts.host,
+        open: opts.open,
+      }),
+    );
+  });
+
+program
+  .command("mcp")
+  .description(
+    "Expose the migration over MCP on stdio: state, plan status, the per-page board, a page worksheet, saved run verdicts, and (with --allow-writes) the status/provenance/touch verbs. Thin wrappers over what the CLI already computes — no second brain. This is a server, not a UI: rendering a board is a job for whatever host consumes MCP, and keeping the lane rules here is what stops a second implementation of them drifting somewhere else.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option(
+    "--cand-url <url>",
+    "Candidate base URL, so worksheets and boards can build runnable commands",
+  )
+  .option(
+    "--allow-writes",
+    "Let the mutating tools run. Off by default: an MCP client can call anything the server lists, and the plan is committed state.",
+    false,
+  )
+  .action(async (opts) => {
+    process.exit(
+      await mcpCommand({
+        dir: opts.dir,
+        output: opts.output,
+        candUrl: opts.candUrl,
+        allowWrites: opts.allowWrites,
+      }),
+    );
+  });
+
+program
   .command("variance")
   .description(
     "Measure whether a score change is attributable to the code. Run `parity run` twice against UNCHANGED code, then pass both run ids: this reports the score spread and, more usefully, WHICH checks reported differently. A check whose status flips between two runs of the same code is not measuring the code, and every score it contributes to is unfalsifiable until it is named. Exits 1 when unstable, 2 when the runs are not comparable.",
@@ -1319,6 +1440,44 @@ program
         runIds,
         output: opts.output,
         scoreBudget: opts.scoreBudget,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("locate")
+  .description(
+    "Where is this element on each side? Give it a label — a data-section value or the text the element starts with — and it reports the node it matched on each side, its box and its type, at one or more viewports. It REFUSES when either side has more than one candidate instead of taking the first, which is the mistake every hand-written version of this makes. Exits 1 when any label could not be located on both sides.",
+  )
+  .requiredOption("--prod <url>", "Reference URL")
+  .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--label <text...>",
+    "A data-section/data-testid value, or the text the element starts with. Repeatable.",
+  )
+  .option("--selector <sel>", "Root to search inside", "body")
+  .option(
+    "--viewports <list>",
+    "Comma-separated: mobile, tablet, desktop. A type defect is often one breakpoint, so measuring three is how you tell a responsive rule from a broken one.",
+    "mobile,desktop",
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json, so a source-side spelling of a component resolves to the cand-side name.",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await locateCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        labels: opts.label ?? [],
+        selector: opts.selector,
+        viewports: opts.viewports,
+        wait: opts.wait,
+        planDir: opts.planDir,
         json: opts.json,
       }),
     );
@@ -1349,6 +1508,10 @@ program
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "1000")
   .option("--out-dir <dir>", "Where to write screenshots + the result JSON", "./parity-output/bench")
   .option("--fail-on-diff", "Exit 1 when geometry or motion is not clean (for a convergence loop)", false)
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json — its component rows carry both sides' spellings of a component, so the label pass can pair nodes whose markup does not agree.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
@@ -1364,6 +1527,7 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         failOnDiff: opts.failOnDiff,
+        planDir: opts.planDir,
         json: opts.json,
       }),
     );
@@ -1376,27 +1540,46 @@ program
   )
   .requiredOption("--prod <url>", "Production URL (source of truth)")
   .requiredOption("--cand <url>", "Candidate URL (migrated)")
-  .requiredOption("--selector <sel>", "CSS selector for the component to compare")
+  .option(
+    "--selector <sel>",
+    "CSS selector for the component, on both sides. Shorthand for passing --prod-selector and --cand-selector the same value.",
+  )
+  .option(
+    "--prod-selector <sel>",
+    "CSS selector on the PRODUCTION side. On a legacy-to-modern migration the two sides frequently share no selector at all — a prod PDP with no <main>, a header nine levels deeper than the port's — and widening to `body` to find one string that resolves on both is the worst place to run this. Give each side its own.",
+  )
   .option(
     "--cand-selector <sel>",
-    "CSS selector on the CANDIDATE side, when the ported component no longer matches --selector. Defaults to --selector.",
+    "CSS selector on the CANDIDATE side. Defaults to --selector.",
   )
   .option(
     "--max-states <n>",
     "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
     "12",
   )
+  .option(
+    "--hover-settle <ms>",
+    "Wait after hovering before re-reading. A pure CSS transition needs none — its end state is already in the computed style on the first frame — but anything gated on a JS timer (hover intent, a debounce) needs the whole timer, and 'moves nothing' measured too early reads exactly like a broken hover. When the first read finds nothing, a second is taken at 4x this before concluding, so a site without hover-intent never pays for one.",
+    "250",
+  )
   .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await statesCommand({
+        planDir: opts.planDir,
         prod: opts.prod,
         cand: opts.cand,
         selector: opts.selector,
+        prodSelector: opts.prodSelector,
         candSelector: opts.candSelector,
         maxStates: opts.maxStates,
+        hoverSettle: opts.hoverSettle,
         viewport: opts.viewport,
         wait: opts.wait,
         json: opts.json,

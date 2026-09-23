@@ -18,7 +18,12 @@ import type { SourceComponent, SourceInventory } from "./sources/types.ts";
  *  - `live-only`   — seen live but no source file (app-provided VTEX block, or
  *                    no source repo at all).
  */
-export type ComponentOrigin = "both" | "source-only" | "live-only";
+/**
+ * Where the row came from. `manual` is the escape hatch for a component the
+ * capture missed and a human added, which keeps "somebody typed this" visible
+ * rather than letting it pass as an observation.
+ */
+export type ComponentOrigin = "both" | "source-only" | "live-only" | "manual";
 
 /**
  * Porting status, owned by the orchestrator (not `parity migrate`). Written as
@@ -104,6 +109,16 @@ export interface PlanComponent {
   reference?: ComponentReference | null;
   /** Last recorded validation, or null when the component was never checked. */
   verified?: ComponentVerification | null;
+  /**
+   * Where the shipped component came from: reused from the shared target
+   * template/library, or written for this migration.
+   *
+   * The pricing model for a multi-store rollout promises that store N costs
+   * less than store N-1, and the only mechanism that delivers that is reuse.
+   * Nothing recorded whether reuse actually happened, so "the next one is
+   * cheaper" was an assertion. Optional: absent means nobody said.
+   */
+  provenance?: "library" | "built" | null;
 }
 
 export interface MigrationPlan {
@@ -138,6 +153,18 @@ export interface MigrationPlan {
   target: { name: string | null };
   pages: PlanPage[];
   components: PlanComponent[];
+  /**
+   * Facts about the RUN rather than the site. Small and additive on purpose —
+   * the plan is committed, so this is counters, not a log.
+   */
+  telemetry?: {
+    /**
+     * Per page, how many times a person had to point at a defect the tooling
+     * did not surface. This is the metric that decides whether the loop is
+     * converging: one real page took fourteen. Keyed by page path.
+     */
+    touches?: Record<string, number>;
+  };
 }
 
 function dedupe(names: string[]): string[] {
@@ -242,8 +269,16 @@ export function buildMigrationPlan(input: {
 export function mergePlanDecisions(
   fresh: MigrationPlan,
   previous: MigrationPlan | null,
-): { plan: MigrationPlan; carried: string[]; droppedWithDecisions: string[] } {
-  if (!previous) return { plan: fresh, carried: [], droppedWithDecisions: [] };
+): {
+  plan: MigrationPlan;
+  carried: string[];
+  /** Rows kept although the fresh capture no longer sees them. */
+  keptUncaptured: string[];
+  /** @deprecated Nothing is dropped any more. Kept so callers do not break. */
+  droppedWithDecisions: string[];
+} {
+  if (!previous)
+    return { plan: fresh, carried: [], keptUncaptured: [], droppedWithDecisions: [] };
 
   const prevByKey = new Map(previous.components.map((c) => [key(c.name), c]));
   const carried: string[] = [];
@@ -254,14 +289,35 @@ export function mergePlanDecisions(
     if (prev.status !== "pending") row.status = prev.status;
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
+    if (prev.provenance) row.provenance = prev.provenance;
     if (prev.status !== "pending" || prev.reference || prev.verified) carried.push(row.name);
   }
 
+  // The capture owns the CAPTURED row set — it cannot own rows it is
+  // structurally unable to see. Two kinds have to survive it:
+  //
+  //   `origin: "manual"` — added by hand precisely BECAUSE detection missed the
+  //   component. A zero-height overlay header is the real example: created with
+  //   `plan set-status --create global`, given an `as-is` decision and a written
+  //   reason, and then deleted by the next capture, because a manual row is by
+  //   definition never in one. That made `--create` a way to record a decision
+  //   with a hidden expiry date.
+  //
+  //   Anything else carrying a decision — a status past `pending`, a reference,
+  //   a verification. Detection is heuristic and its output moves between runs;
+  //   dropping the row loses the one thing in this file no rerun can reproduce.
+  //   Warning about it was not enough: a warning scrolls past, and what it
+  //   warned about was already gone from the file on disk.
   const freshKeys = new Set(fresh.components.map((c) => key(c.name)));
-  const droppedWithDecisions = previous.components
-    .filter((c) => !freshKeys.has(key(c.name)))
-    .filter((c) => c.status !== "pending" || Boolean(c.reference) || Boolean(c.verified))
-    .map((c) => c.name);
+  const keptUncaptured: string[] = [];
+  for (const prev of previous.components) {
+    if (freshKeys.has(key(prev.name))) continue;
+    const hasDecision =
+      prev.status !== "pending" || Boolean(prev.reference) || Boolean(prev.verified);
+    if (prev.origin !== "manual" && !hasDecision) continue;
+    fresh.components.push(prev);
+    keptUncaptured.push(prev.name);
+  }
 
   const prevPages = new Map(previous.pages.map((p) => [p.path, p]));
   for (const page of fresh.pages) {
@@ -272,7 +328,19 @@ export function mergePlanDecisions(
     if (prev?.boardItemId) page.boardItemId = prev.boardItemId;
   }
 
-  return { plan: fresh, carried, droppedWithDecisions };
+  // Same rule for pages: a decided page the capture stopped sampling keeps its
+  // decision rather than reverting to unknown.
+  const freshPaths = new Set(fresh.pages.map((p) => p.path));
+  for (const prev of previous.pages) {
+    if (freshPaths.has(prev.path)) continue;
+    if (prev.status === "pending") continue;
+    fresh.pages.push(prev);
+    keptUncaptured.push(prev.path);
+  }
+
+  if (previous.telemetry) fresh.telemetry = previous.telemetry;
+
+  return { plan: fresh, carried, keptUncaptured, droppedWithDecisions: [] };
 }
 
 const PLAN_FILE = "migration-plan.json";
@@ -303,12 +371,92 @@ export function setComponentStatus(
   plan: MigrationPlan,
   name: string,
   status: ComponentStatus,
+  opts: { create?: { scope: "global" | "page"; role?: string } } = {},
+): PlanComponent | null {
+  const k = key(name);
+  const component = plan.components.find((c) => key(c.name) === k);
+  if (component) {
+    component.status = status;
+    return component;
+  }
+  if (!opts.create) return null;
+
+  // A capture can miss a component that exists — a zero-height overlay header
+  // was dropped by the detector's area filter on a real migration, leaving the
+  // plan unable to hold a decision about the one global whose difference was
+  // deliberate and permanent. `origin: "manual"` keeps that visible: it did not
+  // come from code or from the DOM, somebody added it.
+  const created: PlanComponent = {
+    name,
+    role: opts.create.role ?? name,
+    scope: opts.create.scope,
+    origin: "manual",
+    status,
+    file: null,
+    selector: null,
+    reference: null,
+    verified: null,
+  };
+  plan.components.push(created);
+  return created;
+}
+
+/**
+ * Record where a shipped component came from. Mutates in place; returns the
+ * matched row or null.
+ */
+export function setComponentProvenance(
+  plan: MigrationPlan,
+  name: string,
+  provenance: "library" | "built",
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
   if (!component) return null;
-  component.status = status;
+  component.provenance = provenance;
   return component;
+}
+
+/**
+ * Count one human intervention against a page.
+ *
+ * Deliberately a counter and not a log: the plan is committed, and the useful
+ * signal is the magnitude (one versus fourteen), not the transcript. Returns
+ * the new count.
+ */
+export function recordTouch(plan: MigrationPlan, path: string): number {
+  const page = findPage(plan, path);
+  // Unknown paths still count. A person pointing at something on a page the
+  // capture never sampled is exactly the case worth knowing about, and dropping
+  // it would make the metric flatter than reality.
+  const kk = page?.path ?? path;
+  plan.telemetry ??= {};
+  plan.telemetry.touches ??= {};
+  const next = (plan.telemetry.touches[kk] ?? 0) + 1;
+  plan.telemetry.touches[kk] = next;
+  return next;
+}
+
+/** Total human interventions across every page, or 0 when none were recorded. */
+export function totalTouches(plan: MigrationPlan): number {
+  return Object.values(plan.telemetry?.touches ?? {}).reduce((a, b) => a + b, 0);
+}
+
+/** How many settled components were reused from the library vs written here. */
+export function provenanceCounts(plan: MigrationPlan): {
+  library: number;
+  built: number;
+  unrecorded: number;
+} {
+  let library = 0;
+  let built = 0;
+  let unrecorded = 0;
+  for (const c of plan.components) {
+    if (c.provenance === "library") library++;
+    else if (c.provenance === "built") built++;
+    else unrecorded++;
+  }
+  return { library, built, unrecorded };
 }
 
 /**

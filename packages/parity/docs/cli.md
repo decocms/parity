@@ -24,7 +24,10 @@
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
+| `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
+| `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -109,6 +112,13 @@ For an inconclusive run:
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
+
+The same rule holds one level down, in the instruments: geometry that compared
+nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
+of `clean`, `parity bench --fail-on-diff` refuses to pass on it, and
+[`parity states`](#parity-states--the-hover-and-animation-diff) exits 1 when no
+hover changed anything on either side. A green result needs the same evidence a
+red one does, at every level.
 
 ## Default behavior on `parity run` (no preset)
 
@@ -399,29 +409,304 @@ Deterministic: no LLM, no token cost, and two runs on unchanged pages print
 identically — so a fix loop can gate on it. Longhand properties
 (`margin-top`, not `margin`) so every difference has a magnitude to sort by.
 
-How the two trees are paired, and why it matters: nodes match on a structural
-path (`header>div[0]>a[2]`, indexed among same-tag siblings so one extra
-wrapper does not renumber everything after it). Whatever is left over then
-matches on a **unique** `data-section` / `data-testid` / `id`. The label pass is
-not a nicety — the two sides are different stacks, so they agree on
-`data-section="Header/Menu"` and agree on almost none of the wrapper markup.
-Without it, a real cross-stack comparison reports the whole subtree as
-unmatched.
+#### How the two trees are paired
+
+Strongest evidence first, because a wrong pairing does not produce a small
+error — it produces the loudest rows in the report.
+
+1. **Anchors.** A **unique** `data-section` / `data-testid` / `id`
+   (canonicalised through `--plan-dir`, below), then a **unique** text run of
+   three characters or more. Text is deliberately tag-blind: prod's
+   `<button>New In` and the port's `<a>New In` are the same nav item, and that
+   difference is a finding, not a reason to refuse the pairing. The subtree root
+   is an anchor by construction — it is what `--selector` named.
+   `textContent` includes descendants, so a nav, its `ul`, its `li` and its
+   `button` all read as `"New In"`; when the claimants form one ancestor chain
+   it collapses to the innermost, which is the element the text belongs to.
+   Anything else duplicated is dropped.
+2. **Ancestor propagation.** Wrapper `div`s carry no label and no text, so
+   nothing identifies them directly — but if two leaves are provably the same
+   element, their parents very probably are too. Each anchor's chain is walked
+   up in lockstep while the tags agree, and down through only children. The
+   nearest claim to an anchor wins, and a node two anchors claim differently at
+   the same distance is dropped: disagreement is evidence the chains do not
+   correspond, not a tie to break.
+3. **Descent from a paired parent.** Children are matched by their own path
+   segment (`div[0]` — the tag plus its index among same-tag siblings),
+   relative to the pair rather than by absolute path, so once an anchor bridges
+   an extra wrapper on one side the whole subtree below it keeps pairing. Where
+   the two structures agree this is identical to matching on the absolute path.
+
+A **parent**, not merely an ancestor, has to be paired for step 3 to offer a
+child a pairing. The difference is not academic: prod's 900px full-screen menu
+scrim and the port's 28px desktop nav row both sat at `header>div[0]>div[0]`
+with an unpaired parent, and accepting the subtree root three levels up as the
+justifying ancestor produced 18 of the 25 rows in that report — a scrim
+measured against a nav row.
+
+Three sanity checks apply to any pairing that rests on position rather than on
+a label:
+
+- A rendered box is not the same element as a collapsed one.
+- A box carrying text is not the same element as a box carrying none.
+- Two boxes whose text shares no word are not the same element. Both sides must
+  have words of three characters or more, and one word in common is enough, so
+  truncation at 40 characters and a stray nested label do not break a good
+  pairing.
+
+None of them applies to an anchored pairing — when a label proves the identity,
+a box that collapsed or lost its text is the defect being hunted and gets
+reported as one. It is position that never justifies the claim.
+
+That last check is the residue the structural rules cannot reach. One header's
+action cluster began with a 32px icon button on prod where the port began with
+its 180px search pill: same paired parent, same path segment, both rendered,
+both carrying text. Every structural guard passed and the report read
+`rect.width 32px → 180px`, which is worse than an absurd number because it looks
+like a defect worth fixing. The only evidence available was the words inside.
+
+**Why the order is not "path first".** Two stacks laid a header out in the
+opposite order — prod `div[0]>div[1]>div[0]` desktop over `div[0]>div[0]`
+mobile, the port the reverse. The paths collide, so prod's visible desktop row
+paired against the port's `display: none` mobile one:
+
+```
+header>div[0]>div[1]>div[0]        rect.width   1380px → 0px   -1380
+header>div[0]>div[0]               rect.height   900px → 28px   -872
+header>div[0]>div[1]>div[0]        display      flex → none
+header>div[0]>div[0]               display      block → flex
+```
+
+Every one of those is an artifact of one index collision, and they sort to the
+top because a mispairing produces bigger numbers than any real defect — burying
+the two true findings (`position: fixed → sticky`, a `margin-left` inset). The
+label pass alone would not have saved it: both nodes are unlabelled wrappers
+inside one section. The leaf text did, propagated back up the chain.
+
+#### `--plan-dir` — the spelling table
+
+The two sides write the same component's identity differently:
+
+```
+prod (deco)       data-manifest-key="site/sections/Hero/HeroBannerV2.tsx"
+                  data-section="Hero/HeroBannerV2.tsx"
+cand (FastStore)  data-fs-section="HeroSlideshow"
+```
+
+Nothing in the markup connects those three strings. `migration-plan.json` does:
+the row's `name` is the cand-side component and its `file` is the source path.
+
+```bash
+parity section --prod … --cand … --selector 'header' --box-tree \
+  --plan-dir ./parity-output/migrate-example-com
+```
+
+```
+  plan aliases: 61 spellings from 24 component rows
+```
+
+Every spelling maps to one canonical id, and a spelling two rows both claim is
+dropped rather than guessed. Also accepted by `parity bench` and
+`parity states`. Without it, unlabelled nodes fall through to the path pass —
+the command behaves exactly as it did before the flag existed.
+
+### When the alignment fails, and what to do about it
+
+Every pass can miss. On a real deco/Fresh → FastStore header the numbers came
+back:
+
+```
+matched 7 · only in prod 63 · only in cand 55
+```
+
+The two headers have genuinely different wrapper markup and neither side carried
+`data-section` on most nodes, so the path pass could not pair them and the
+anchors had nothing to work with. **The rows it does report are then
+untrustworthy**: a path that happens to exist on both sides may be two unrelated
+elements, and `rect.width 1380px → 0px` is far more likely a mispairing than a
+regression.
+
+A node reported `wrapper only in prod — its contents paired` is not a missing
+element: the port dropped a wrapper and kept what was inside it, which is a
+normal outcome between two stacks. Plain `only in prod` is the one worth
+chasing.
+
+Read `matched` against `only in prod` / `only in cand` before reading the
+deltas. If `matched` is small, the table is noise. Three ways out, best first:
+
+1. **Put `data-section="<Namespace/Name>"` on every ported section root.** The
+   porter contract already requires it; the anchor pass is what turns a
+   structurally divergent pair into a matched one, and one anchor pulls its
+   whole wrapper chain in with it.
+   Pass `--plan-dir` so the two sides' spellings resolve to each other.
+2. **Use a tighter selector.** One component at a time beats a whole header:
+   less wrapper divergence to survive.
+3. **Use [`parity bench`](#parity-bench--one-component-in-isolation)** once the
+   harness route exists. Isolation removes the wrapper divergence entirely,
+   which is the point of it.
+
+Signal still gets through a bad alignment — the same run surfaced
+`header: position fixed → sticky`, which is real and was worth knowing. Just do
+not read the magnitudes until `matched` says you can.
 
 Notes:
 
+- `<script>`, `<style>`, `<link>` and the other non-rendered tags are skipped.
+  `getBoundingClientRect` answers for them with whatever the engine happens to
+  hold, and on one real PLP 41 of the reported rows were `script` nodes —
+  `body>script[1] rect.offsetY 318px → -20px  -338`, large numbers about
+  elements that do not render.
+- A node that is visually hidden on one side and rendered on the other collapses
+  to a single `visually-hidden: yes → no` row. `sr-only` is a 1px
+  absolutely-positioned element holding the label a sighted user reads off an
+  icon; its width, position, overflow and white-space are one fact, and one row
+  is what that fact deserves.
 - Differences of 1px or less are dropped. That is subpixel rounding and
   font-metric noise between two engines rendering the same thing; a real spacing
   regression is never 1px.
-- A value change with no magnitude (`flex-direction: row → column`,
-  `object-fit: cover → contain`) is ranked above a typical spacing miss, because
-  it breaks the component in a way no px delta describes.
+- Ranking is three tiers, because magnitude alone ranks a report backwards.
+  **Type** on a node that carries text (`font-size`, `font-weight`,
+  `line-height`, `letter-spacing`, `text-transform`, `text-align`) outranks any
+  px delta: nobody arrives at the wrong type by a strategy decision, whereas
+  container geometry differs between two stacks constantly and legitimately.
+  Then a **value change** with no magnitude (`flex-direction: row → column`,
+  `object-fit: cover → contain`), which breaks a component in a way no px delta
+  describes. Then **px deltas**, ordered by magnitude but capped: past a few
+  hundred pixels "huge" is all the ordering left.
+
+  What the tiers are for: on one PLP the loudest row was
+  `body rect.height 53046px → 5892px` — the legacy page ships its whole listing
+  in one document, the port mounts a three-page window and appends as sentinels
+  cross. A true statement about two pagination strategies, uninformative as
+  parity, and structurally guaranteed to be the biggest number on the page. Two
+  rows below it sat a heading at twice production's size and the wrong weight,
+  shipped four hours earlier and "verified" against the port's own previous
+  rendering. The signal was in the table; the ranking buried it.
+- A `font-size` difference on a node with no text is inherited and changes
+  nothing anybody sees, so it stays in the px tier.
 - Rects are relative to the subtree root, so a shift *above* the component does
   not smear a delta across every node inside it.
+- A diff of nothing against nothing reports
+  `geometry: INCONCLUSIVE — 1 node(s) paired, so nothing was compared`, never
+  `clean`. Both selectors matching a bare wrapper — a harness route that failed
+  to mount, a section that rendered empty, a `--cand-selector` typo — produces
+  no deltas, and no deltas reads as agreement. `parity bench --fail-on-diff`
+  treats it as not clean, so a porter's loop cannot exit through it.
+- A framework-generated `id` is not used as a label. React's `useId` output —
+  `:r0:` and `:R2m:` on React 18, `_r_2_` and `_R_1a_` on React 19 — is
+  documented as opaque and is not stable across runs: two consecutive reads of
+  the same build of the same page differed on exactly those rows, 2 out of 715.
+  Anything that diffs one run against another (`variance`, a CI comparison, a
+  before/after) would inherit that as permanent noise. An element whose only id
+  is generated falls through to the text evidence instead.
 - Caps at 400 nodes / depth 12. When a cap is hit the output says
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
   `parity fix` turns it on with everything else.
+
+### The score comes with its band
+
+`parity run` prints the spread of the last few **comparable** runs under the
+score, and — the part that matters — names any check that reported differently
+across them:
+
+```
+  ⚠  parity FAIL · score 53/100  (-9 vs run anterior: 62)
+     checks: 31 pass · 4 fail · 8 skipped
+     issues: 0 critical · 3 high · 7 medium · 12 low
+     last 4 comparable runs: 53–62 (spread 9) — 1 check reported differently
+       across them: visual-regression (fail/warn)
+     ⚠ a check that reports differently across runs contributes points that do
+       not track the code — read this score as ±9 until it is stable
+```
+
+This exists because a real migration saw 57 → 62 → 53 → 54 with one CSS corner
+radius and one width class between two of those runs. A nine-point swing that
+change cannot cost, from an LLM-judged check flipping warn/fail on effectively
+identical input. The team abandoned the score as a steering signal — which was
+the correct response to a bare integer, and the wrong outcome.
+
+The **spread** is honest but blunt: it mixes real improvement with noise, so on
+its own it would discredit real progress. The **flipping check** is the evidence
+of noise specifically, and naming it turns "the score is unreliable" into "this
+check is unreliable", which someone can act on.
+
+Rules:
+
+- Comparability is the same as the score trend's — same host pair, same score
+  version, same module set. A spread across runs that measured different things
+  is a number that means nothing while looking authoritative.
+- Silent on a first run, and silent when the spread is under 3 points with
+  nothing flipping.
+- **A flip shows at any spread.** It says the number is not measuring the code,
+  which a reader needs before quoting it.
+- A check added or removed between runs is not a flip. It differs for a reason
+  that is not instability, and reporting it would send someone to debug working
+  code.
+- Also on `report.json` as `scoreBand`, so a dashboard can render the band
+  rather than the bare integer.
+
+`parity variance` is the next step from here: the band says the score moves, and
+running it on two runs of *unchanged* code proves which part of the movement was
+noise.
+
+### `font-display: optional` makes a first view lie
+
+`optional` gives the browser a zero-length swap period. On a page's first-ever
+view the font file is not cached yet, so the fallback face paints and **never
+swaps** — while `document.fonts.ready` resolves and `document.fonts.check()`
+answers true, because the face did load, it just did not get used. Nothing on
+the page contradicts you.
+
+A fresh browser therefore measures the fallback's metrics. One real heading came
+back 2.7% wider than production at every size, a text-width delta with no cause
+on the page.
+
+Which tier that lands in is worth knowing: computed `font-size` and
+`font-weight` do not depend on which face actually painted, so the type rows are
+honest either way. What a fallback face corrupts is **measured width** — the px
+tier — where a phantom delta is indistinguishable from a real spacing
+regression. Verified against a real page: a second visit changed no type row and
+no rect row on a 715-row report.
+
+So `section`, `bench`, `states` and `locate` check whether any loaded face
+declares `optional` and, if one does, visit a second time with the file cached
+before measuring. Only pages that declare it pay for the extra load, and
+`locate` says when it happened.
+
+### Measuring at the right moment
+
+`--wait` is a guess about how long the *other* side takes to render, and for
+this tool's central comparison the guess is systematically wrong. A legacy
+storefront renders its product grid server-side; the port fetches
+shopper-dependent data in the browser. A settle tuned to the first measures the
+second before its cells exist, and the diff reports:
+
+```
+body             rect.height  57038.11px → 5892.09px   -51146
+body>section[14] rect.height  56279.81px →   137.00px  -56142
+```
+
+A 51,000px height "regression" that is entirely *you looked too early*. Moving
+rendering from the server to the client is a normal thing for a migration to
+do, so this is the common case rather than an edge one.
+
+So `section`, `bench` and `states` all wait for the layout to stop changing
+before they measure: `document.body.scrollHeight` plus the element count —
+because a grid that fills a fixed-height container changes the second and not
+the first — sampled every 200ms until three identical readings, with an 8s
+budget. A longer fixed wait would be slower for everyone and still a guess.
+
+When the budget runs out the command measures anyway and says so, next to the
+numbers rather than in a log line above them:
+
+```
+  cand: layout still changing after 8000ms (height 5892px) — measured anyway,
+        so a large rect delta may be a timing artifact
+```
+
+`parity bench` records the same in `bench-<component>-<viewport>.json` under
+`settle`.
 
 ## `parity variance` — is the score trustworthy?
 
@@ -467,6 +752,131 @@ reports per-check instability rather than a single "±3 points".
 It consumes saved runs rather than capturing, so the expensive part stays in
 `parity run` and this can be pointed at runs you already have.
 
+## `parity locate` — where is this element on each side?
+
+The primitive under every other comparison, on its own. It exists because
+people keep writing it by hand and the hand-written version is wrong in the
+same way every time. A real one, 36 lines:
+
+```js
+const el = [...document.querySelectorAll('*')].filter(e => {
+  if (e.children.length > 2) return false
+  const t = (e.textContent || '').trim()
+  return t.startsWith(label)
+})[0]
+```
+
+On the legacy side that landed on the inner card; on the port, on the outer
+`<section>`. Two different elements, one label, and a table of `x / y / w / h`
+with no column saying which node produced each row — so it read as
+authoritative and sent an agent after a 219px offset that did not exist.
+
+```bash
+parity locate \
+  --prod https://www.example.com \
+  --cand http://localhost:3000 \
+  --label 'S/S Rio' --label 'Bazar masculino' \
+  --viewports mobile,tablet,desktop
+```
+
+```
+  Bazar masculino — desktop
+    prod  h1        x30 y1840 w221.61 h26  22px/500 left
+          node: body>section[14]>div[1]>h1[0]
+    cand  h1        x50 y980 w519.84 h56  48px/400 start
+          node: body>section[14]>div[1]>div[0]>h1[0]
+    diff  font-size +26  font-weight -100  text-align left → start  x +20  y -860  width +298.23  height +30
+```
+
+The `diff` row is derived, ordered the way the box-tree diff orders its table —
+type, then a value change, then pixels — and it prints **below** both node
+lines. A delta column invites reading the number and skipping the two nodes
+that produced it, which is how someone comes to trust a difference between two
+things that are not the same thing. Here the pairing is the command's contract,
+so a number only ever appears under a pairing the reader has already been
+shown.
+
+`y` is in there because a vertical offset is the thing a hand-rolled `x/w/h`
+table cannot see. On one real heading it changed sign across viewports — a
+second defect in the same element, invisible to the script that found the
+first.
+
+Two things make it different from the script, and they are the whole point:
+
+- **It prints the node it matched on each side.** A measurement whose subject
+  is unstated cannot be checked.
+- **It refuses when either side has more than one candidate**, instead of
+  taking the first:
+
+  ```
+    Adicionar — desktop
+      prod  24 elements carry this label — cannot tell which
+            candidate: body>section[2]>ul[0]>li[0]>button[0]
+            candidate: body>section[2]>ul[0]>li[1]>button[0]
+  ```
+
+  "I could not tell which" is a useful answer. A confident wrong one is not.
+
+A label is a `data-section` / `data-testid` value — resolved through
+[`--plan-dir`](#--plan-dir--the-spelling-table) when the two sides spell it
+differently — or the text the element starts with. Attribute matches win over
+text matches. For a text match the candidates collapse to the **innermost**
+element still carrying the text, because `textContent` includes descendants;
+that collapse is what replaces the `children.length > 2` heuristic.
+
+Type is printed next to geometry because type is usually what proves the
+defect: a heading at twice the reference's size is a defect nearly every time,
+where a container's width differs between two stacks constantly and
+legitimately. `--viewports` takes several because a type defect is often one
+breakpoint, and three widths is how you tell a responsive rule from a broken
+one.
+
+#### The `note` lines
+
+"Innermost element carrying the text" is the right default and it gets one shape
+wrong: when one side wraps the label in an extra element and the other does not.
+Both nodes carry the text, both are rendered, both have real boxes, so no
+refusal fires and none should — the reader is the one who knows whether the two
+elements are the same thing. What the command can do is say what looks off.
+
+Three tells, each from a real mispairing, each firing independently:
+
+- **One side's match adds no box of its own** — no padding on any side, and
+  something inside it exactly as tall. A search control nested a
+  `w-full h-[18px] pointer-events-none` button inside its pill on one side and
+  put the click target on the pill itself on the other; the reported
+  `+16w / +10h` was the pill's `px-2` and `h-7`.
+- **A box too short for its own type.** This one needs a single side: a
+  13.008px label cannot live in a 4.61px box, whatever the other side looks
+  like. That height is an inline box reporting its line box, which is what a
+  label descending into an inner `<span>` measures.
+- **Tag, width and height all disagreeing at once.** Two elements that really
+  are the same one rarely differ on all three: a `<button>` that became an
+  `<a>` still measures the same box, and a spacing regression keeps the tag.
+
+The mirror-image case is why the first tell is not enough on its own. On one
+home page `Ver Tudo` paired prod's `<button>` (72.25 × 34, holding its text
+directly) against the port's inner `<span>` (50.25 × 4.61), reporting
+`x +9  y +102.21  width -22  height -29.39` — four artifacts, with the two
+buttons byte-identical at 72.25 × 34. The descended node there is a leaf, so it
+has no same-height child, and prod's button has padding: both sides report
+adding a box of their own. The other two tells fire.
+
+For contrast, a correct pairing from the same run:
+
+```
+  ASAP — desktop
+    prod  h2  x356 y2736.88 w728 h176.72  62px/500 center
+    cand  h2  x356 y2750.25 w728 h176.72  62px/500 center
+    diff  y +13.37
+```
+
+Same tag, same width, same height to two decimals, same type, one honest
+vertical offset, no notes. That is the shape to trust on sight.
+
+Exits 1 when any label could not be located on both sides, so a loop can gate
+on it.
+
 ## `parity bench` — one component, in isolation
 
 Every other comparison happens on a whole loaded page, so a component is only
@@ -488,6 +898,14 @@ parity bench --component Header \
   --prod https://www.example.com --prod-selector 'header' \
   --cand http://localhost:3000
 ```
+
+`--plan-dir <dir>` reads `migration-plan.json` so the two sides' spellings of
+the component resolve to each other — see
+[`--plan-dir`](#--plan-dir--the-spelling-table).
+
+A run that compared nothing — the harness returned a bare wrapper on both
+sides — is `inconclusive`, not clean, and `--fail-on-diff` exits 1 on it. The
+run JSON carries the flag.
 
 It runs the box-tree diff and the motion diff on the isolated component, writes
 `bench-<component>-<viewport>.json` plus a screenshot per side, and with
@@ -518,6 +936,19 @@ layout, and that only shows up when somebody opens the real page.
 
 ## `parity states` — the hover and animation diff
 
+**Calibrate first: run it with prod on both sides.**
+
+```bash
+parity states --prod https://www.example.com --cand https://www.example.com --selector 'header'
+```
+
+Every finding is then noise by construction, so anything reported is the
+command's floor rather than your migration's. It is the only check that tells
+you the floor without needing you to already know the answer — and it is the
+check nobody invents for themselves, because comparing something against itself
+does not occur to you until a diff has burned you. Do it on any page you have
+not measured before.
+
 Every other comparison in the tool looks at a loaded page sitting still. That is
 most of a migration and none of the feedback that stalls one: "the header has a
 crazy hover effect", "the hover effects are not the same".
@@ -542,15 +973,31 @@ delay and easing as longhands, plus `animation-*` and the resolved `@keyframes`
 bodies the animation names point at.
 
 ```
-  hdr>nav[0]>a[0]   missing-transition   prod transitions color, background-color over 300ms; cand has no transition (the change is instant)
+  hdr>nav[0]>a[0]   missing-transition   prod transitions color, background-color over 300ms; cand's node has no transition, and no descendant of it declares one either
   hdr>nav[0]>a[0]   property-set         transitioned properties differ: prod [color, background-color] vs cand [color]
   hdr>button[0]     duration             transition duration 300ms → 150ms
+  hdr>panel[0]      moved-to-descendant  prod transitions opacity over 300ms on this node; cand declares it on a DESCENDANT instead (opacity over 200ms). The effect exists — the node carrying it differs.
+      cand node: hdr>div[0]>div[2]>panel[0]
 ```
+
+A finding names the **cand** node too whenever label pairing matched across
+divergent structure. Without it the reader cannot check which element was read,
+which is how a finding gets believed about the wrong one. Motion pairs labels
+before paths — see
+[how the two trees are paired](#how-the-two-trees-are-paired) — and takes the
+same `--plan-dir`.
 
 **Hover effects**: hover each interactive element in turn, re-read the
 component's box tree, and diff against the resting frame. The difference *is* the
 effect, as numbers — so comparing prod's set of effects to cand's says which ones
 did not survive the port.
+
+When no hover changed anything on either side, the verdict is
+`INCONCLUSIVE — no hover changed anything on either side, so nothing was
+exercised`, and the command exits 1. "Every hover that changes something in prod
+changes the same in cand" is vacuously true of a selector holding no
+interactive element, and the element counts are printed either way — a count
+nothing fails on is decoration.
 
 ```
   Hover effects (7 prod / 5 cand)
@@ -571,6 +1018,114 @@ Notes:
 - Hovering is sequential and capped (`--max-states`, default 12). Hover is
   stateful — the previous one has to be released before the next read means
   anything — and a mega-nav has hundreds of links sharing one hover rule.
+- **`--hover-settle` (default 250ms) matters more than it looks.** A pure CSS
+  transition needs no wait: its end state is already in the computed style on
+  the first frame. Anything gated on a JS timer needs the whole timer. A real
+  mega menu with a 120ms hover-intent delay measured as "moves nothing" at
+  60ms, and three separate agents on that migration independently concluded the
+  menu was broken before anyone suspected the probe. When the first read finds
+  nothing, a second is taken at 4× the settle before concluding — so a site
+  without hover-intent never pays for one.
+- **LOST, UNPAIRED and DIFFERS are three verdicts, not one.** `LOST` means the
+  cand element was found, hovered, and stayed inert — evidence. `UNPAIRED` means
+  no counterpart was found, which is the *absence* of evidence and not a defect.
+  Even with the label pass a third case remains (no path match, no unique
+  label), and reporting it as `LOST` would reintroduce
+  pairing-failure-looks-like-a-defect at low frequency — worse than at high
+  frequency, because nobody would be looking for it. `UNPAIRED` never fails the
+  command; when nothing paired at all, the output says so in one line instead of
+  printing a list of phantom defects.
+- **A hover that restructures the subtree invalidates the comparison, and the
+  tool says which properties it invalidated.** Measured on a production header:
+  hovering a nav item inserts 64 nodes inside `<header>` (69 descendants → 133).
+  That renumbers sibling indices, so the same structural path resolves to a
+  *different element* before and after, and the resulting `font-size` /
+  `letter-spacing` / `line-height` deltas are two unrelated elements subtracted
+  from each other. Reading the five nav items directly showed nothing changing
+  but `background-color` on the hovered one and `rect.y` by 1px.
+
+  So every property read across a mutation is quarantined:
+
+  ```
+  DIFFERS  header>…>li[1]>button[0] (Men)
+             prod also moves [rect.offsetY] on the element itself
+             not comparable: [font-size, grid-template-rows, letter-spacing,
+               line-height, margin-right, opacity, rect.height] — prod's hover
+               restructured this subtree by +64 nodes, which renumbers sibling
+               paths, so these were read on elements that may not be the same
+               ones. Bench the component, or pick a selector whose subtree the
+               hover does not restructure.
+  ```
+
+  The hovered element's own path is trusted regardless: insertions land inside
+  or beside it, never in its ancestor chain.
+
+  An earlier version of this rule split on the property's *category* — geometry
+  escapes, paint and type stay. That was a guess and it was wrong in both
+  directions: it reported five renumbering artifacts as defects, and it waved
+  off a genuine `rect.height` growth on a hovered element as "possible scope
+  artifact". The node a value was read on is the discriminator; the kind of
+  property never was.
+- **Effects pair by path, then by a unique label** (`data-testid`,
+  `aria-label`, or the element's own text). The label pass is load-bearing
+  across stacks: a migration routinely changes the ELEMENT, so a nav item that
+  was a `<button>` opening a menu becomes an `<a>` that also navigates, and no
+  amount of correct behaviour makes `li[0]>a[0]` match `li[0]>button[0]`.
+  Without it, five working hovers reported as lost and eight as added, with
+  zero changed.
+
+### Three confounders, and what the command does about each
+
+Every false positive this command has produced came from comparing two things
+that were never the same thing. Three of them, each with its own guard:
+
+| Confounder | Guard |
+| --- | --- |
+| **Not the same element.** A `<button>` that opens a menu becomes an `<a>` that also navigates. | Pairing falls back to a unique label, so "New In" matches "New In". |
+| **Not the same moment.** A 120ms hover-intent timer means an early read sees nothing. | `--hover-settle` (default 250ms), plus a second read at 4× when the first found nothing. |
+| **Not the same node.** A hover that opens a panel inside the subtree renumbers sibling indices, so one path names two different elements. | Per-node fingerprint (tag + label + text). Non-matching paths are quarantined, not reported. |
+| **Not the same cause.** A carousel three sections away advances between the two reads. | A control read: wait the same settle, hover nothing, subtract whatever moved anyway. |
+| **Not the same level.** Prod animates an outer card; the port animates the panel inside it. | Before calling a transition missing, look for it on a descendant — reported as `moved-to-descendant`, a structural difference rather than a lost effect. |
+
+That last one is why a wide selector used to be the worst place to run this. At
+`--selector body` on a real storefront, an auto-advancing carousel produced
+~100 `rect.offsetX` changes that were attributed to a hover on an unrelated
+link — stable nodes, real changes, wrong cause. The control read costs one
+extra read per side (not per element) and the output says how much it
+subtracted:
+
+```
+119 prod / 113 cand node+property pair(s) were moving with no interaction
+(carousel, autoplaying video, anything on a timer) and were subtracted. A large
+count means --selector contains something animating on its own; narrow it.
+```
+
+**Calibrate with prod against prod.** Point both sides at the same URL: every
+finding is then noise by construction, so anything reported is the command's
+floor rather than the migration's. On the storefront above that is clean at both
+`header` and `body`. Do this before trusting a run on a page you do not know,
+the same way `parity variance` calibrates the score.
+
+### The selector is the horizon
+
+Both signals only see **inside** the selector. If a component's open state
+renders somewhere else in the DOM — a portal, a sibling of the header, a
+body-level overlay — hovering the trigger changes nothing the tree can see, and
+the finding reads as a lost effect.
+
+This is not theoretical: on one migration, production's mega-menu panel lives
+inside `<header>` and the port's renders outside it. `--selector 'header'` then
+reports the reveal as missing on a candidate where it works.
+
+Two tells that you are looking at this rather than a defect:
+
+- the missing properties are all *layout* (`grid-template-rows`, `rect.height`)
+  rather than *paint* (`color`, `background-color`) — a panel that opens
+  elsewhere takes its geometry with it;
+- a longer `--hover-settle` does not change the result.
+
+Fix: use a selector that contains the panel on both sides, or bench the panel
+component directly.
 - A missing transition outranks any timing nuance. A lost effect is a lost
   effect; 50ms is a feel.
 - Exits 1 when prod has an effect cand lost, or when there is any motion

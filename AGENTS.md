@@ -83,7 +83,9 @@ root/
   `tanstack/navigation.md` are stubs managed by hand.
 - **`NEXT.md`** tracks known gaps. **`PLAN.md`** is the forward proposal —
   read it before proposing architecture, so you extend the plan instead of
-  re-deriving it.
+  re-deriving it. **`docs/deco-migrate-boundary.md`** records why the one
+  existing transpiler lives in `decocms/blocks` and what parity owns instead;
+  read it before proposing to move migration code across repos.
 
 ## Invariants — break these and a real migration fails
 
@@ -98,6 +100,39 @@ root/
 - A check that can only judge one side must **downgrade to `inconclusive`**, not
   guess. Localhost candidates render client-side in dev; prod may defer what cand
   SSRs. `src/diff/expected-divergence.ts` is where that lives.
+- **A test whose subject is an enumeration needs a floor.** `expect(offences)
+  .toEqual([])` passes having compared nothing when the scan returns nothing,
+  and `it.each(computed)` with an empty list generates zero tests — which every
+  reporter renders as a green suite, indistinguishable from "17 cases, all
+  green". `tests/plugin/manifest.test.ts` is the pattern to copy: assert
+  `agents.length` first, then iterate. `scripts/check-refs.ts` carries the same
+  floor, verified by pointing its roots at nothing and watching it go red.
+- **When you fix a guard, check whether its test asserted the broken
+  behaviour.** It usually did: the test is written by whoever wrote the code,
+  from the same mental model, and a vacuous pass is the one failure that never
+  announces itself during development. Two tests here asserted `clean` on
+  exactly the empty read that is now `inconclusive`, and one named itself for a
+  behaviour it was not exercising. A test that fights a correct fix is evidence
+  about the test, and the path of least resistance preserves the bug.
+- **An empty result must never render as a pass.** The dangerous failure is not
+  the one that produces a wrong answer, it is the one that produces the answer
+  someone was hoping for: an empty diff, a zero-finding run, a green gate. A
+  harness that mounts nothing leaves a bare wrapper on both sides and the box
+  tree has no deltas to report, which is exactly what a convergence loop is
+  waiting to hear. `isBoxTreeInconclusive` and the "nothing to compare" motion
+  verdict are the two places this is enforced; anything new that can return
+  "no differences" needs to be able to say "nothing was compared" instead.
+- **A count printed next to a verdict has to be load-bearing.** `refs ok — 0
+  files` is self-refuting — the count and the verdict contradict each other in
+  the same string — and it still read as a pass through several pastes of it.
+  Printing the number is not the guard; something failing because of the number
+  is. `check-refs` exits 1 under its floor, `isBoxTreeInconclusive` excludes the
+  empty read from clean, and `statesVerdict` fails a run that exercised nothing.
+- **An assertion is only as good as the visibility of its subject.** This is why
+  a fixture built inside its own test needs no floor while a filesystem walk
+  does: in one the input is in the file the reader is looking at, in the other it
+  is a claim about the world. Do not add floors everywhere — add them where the
+  subject is out of sight.
 - Every registered `--target` must declare a starter theme in
   `src/migrate/targets/index.ts` — a test asserts it. Two targets once emitted no
   theme at all, silently (#309).

@@ -525,6 +525,39 @@ Copying the plan between directories has the same hazard, so use the merge inste
 parity plan merge <migrate output dir> --dir <target>/.parity
 ```
 
+### Recording whether the next migration will be cheaper
+
+Two numbers the plan cannot derive from component statuses, and that decide
+whether a multi-store rollout actually gets cheaper:
+
+```bash
+parity plan set-provenance <name> library|built   # where the shipped component came from
+parity plan touch <page>                          # one human intervention on that page
+```
+
+`set-status` takes `--create global|page` for the case where the capture never
+found a component that exists. Detection is heuristic and can miss: a
+zero-height overlay `<header>` with absolutely-positioned children was dropped
+by an area filter on a real migration, leaving a plan with a `footer` row and no
+`header` row — so the one global whose difference was deliberate and permanent
+was the one component the plan could not record a decision about. A created row
+carries `origin: "manual"`, keeping it visible that somebody added it rather
+than the capture observing it. Without the flag a name that matches nothing
+still fails, so a typo cannot invent a row.
+
+`set-provenance` marks a component as reused from the shared target template
+(`library`) or written for this migration (`built`). Rollouts are priced on
+store N costing less than store N-1, and reuse is the only mechanism that
+delivers that; unrecorded, "the next one is cheaper" is an assertion nobody can
+check. `parity plan status` reports the split, and counts **unrecorded**
+separately from `built` — "nobody said" is not evidence of either.
+
+`touch` counts one occasion where a person had to point at a defect the tooling
+did not surface. One real page took fourteen. It is deliberately a counter and
+not a log: the plan is committed and the magnitude is the signal. Only the
+user's findings count — padding it with the tool's own output destroys exactly
+the thing it measures.
+
 ### `parity plan status` — the inventory
 
 ```bash

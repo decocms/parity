@@ -174,3 +174,70 @@ describe("stage defaults", () => {
     expect(pages).toContain("parity states");
   });
 });
+
+describe("content is a phase", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  // `code` — route built, build green, page renders empty — is the most common
+  // real end state of a migration and it is not done. As a footnote inside the
+  // page loop it was the point where an otherwise automated run handed a human
+  // a list of pages and a login.
+  it("the phase machine routes `content` to its own file", () => {
+    const router = read("skills", "migration-orchestrator", "SKILL.md");
+    expect(router).toContain("phases/content.md");
+    expect(router).toMatch(/build-green → content/);
+  });
+
+  it("the content phase runs per page and never publishes to main", () => {
+    const content = read("skills", "migration-orchestrator", "phases", "content.md");
+    expect(content).toContain("Per page");
+    expect(content).toContain("Never `main`");
+  });
+
+  // A placeholder that reads plausibly is worse than an empty field: the empty
+  // field gets filled, the plausible one ships.
+  it("the content phase forbids inventing content", () => {
+    const content = read("skills", "migration-orchestrator", "phases", "content.md");
+    expect(content).toContain("Do not invent content");
+  });
+
+  it("the page loop points at the phase instead of inlining it", () => {
+    const pages = read("skills", "migration-orchestrator", "phases", "pages.md");
+    expect(pages).toContain("phases/content.md");
+    expect(pages).not.toContain("dispatch `cms-writer`, one entry per call");
+  });
+});
+
+describe("transpile phase", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  it("the phase machine routes `transpile` before the porting fork", () => {
+    const router = read("skills", "migration-orchestrator", "SKILL.md");
+    expect(router).toContain("phases/transpile.md");
+    expect(router).toMatch(/→ transpile → \[migrate-script \| porting\]/);
+  });
+
+  // "No mechanical path" is a legitimate outcome for three of the four pairs,
+  // and it is not the same as nobody having looked — the same failure mode the
+  // source hunt fixed one level up.
+  it("names a path for every source, including the ones with none", () => {
+    const t = read("skills", "migration-orchestrator", "phases", "transpile.md");
+    for (const source of ["deco-fresh", "vtex-io", "live-only", "faststore"]) {
+      expect(t, source).toContain(source);
+    }
+    expect(t).toContain("by design");
+  });
+
+  // Running deco-migrate at a FastStore target emits a TanStack/blocks scaffold
+  // and produces a repo that is neither stack.
+  it("forbids running deco-migrate at a FastStore target", () => {
+    const t = read("skills", "migration-orchestrator", "phases", "transpile.md");
+    expect(t).toMatch(/do not run\s+`deco-migrate` at a FastStore target/i);
+  });
+
+  it("points at the boundary decision instead of restating it", () => {
+    const t = read("skills", "migration-orchestrator", "phases", "transpile.md");
+    expect(t).toContain("docs/deco-migrate-boundary.md");
+    expect(existsSync(resolve(root, "docs", "deco-migrate-boundary.md"))).toBe(true);
+  });
+});

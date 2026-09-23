@@ -589,6 +589,24 @@ export const RunCaveat = z.object({
 });
 export type RunCaveat = z.infer<typeof RunCaveat>;
 
+/**
+ * The band this run's score sits in, from the last few comparable runs.
+ *
+ * Published so a reader sees the number and its stability together. A score
+ * that moves nine points on a CSS corner radius is not a useful steering
+ * signal, and the fix is not to hide the movement — it is to name the check
+ * that caused it. Optional: absent on the first run against a host pair, and on
+ * runs written before it existed.
+ */
+export const ScoreBand = z.object({
+  scores: z.array(z.number()),
+  spread: z.number(),
+  priorRuns: z.number(),
+  flipping: z.array(z.object({ name: z.string(), statuses: z.array(z.string()) })),
+  worthShowing: z.boolean(),
+});
+export type ScoreBand = z.infer<typeof ScoreBand>;
+
 export const Run = z.object({
   schemaVersion: z.literal("0.1"),
   id: z.string(),
@@ -605,6 +623,8 @@ export const Run = z.object({
    * pair (and same scoreVersion), so every surface can show the score
    * trend without re-scanning the runs directory.
    */
+  /** See {@link ScoreBand}. */
+  scoreBand: ScoreBand.optional(),
   previousRun: z
     .object({
       id: z.string(),

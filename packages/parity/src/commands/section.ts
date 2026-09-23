@@ -9,13 +9,22 @@ import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import { scrollFullPage, waitForSkeletonsToResolve } from "../engine/collect.ts";
+
 import {
   type ComputedStylesNotFound,
   type ComputedStylesResult,
   SECTION_STYLE_KEYS,
 } from "../engine/computed-styles.ts";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
+import {
+  formatSettleCaveat,
+  type LayoutSettle,
+  reloadIfOptionalFonts,
+  scrollFullPage,
+  waitForLayoutStable,
+  waitForSkeletonsToResolve,
+} from "../engine/collect.ts";
+import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
@@ -58,6 +67,13 @@ export interface SectionOptions {
   wait: string;
   outDir: string;
   json?: boolean;
+  /**
+   * Run dir holding `migration-plan.json`. The plan's component rows name the
+   * cand-side component and its source file, which is the only place the two
+   * sides' spellings of one component are written down — so it turns
+   * `only in prod` / `only in cand` pairs into paired nodes with deltas.
+   */
+  planDir?: string;
 }
 
 /**
@@ -134,6 +150,9 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
   };
   const heatmapPath = resolve(opts.outDir, `${filePrefix}-heatmap.png`);
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
@@ -167,7 +186,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       ? computeHeatmap(prodSide, candSide, screenshotPaths, heatmapPath)
       : null;
 
-    const boxTree = computeBoxTreeDiff(prodSide, candSide);
+    const boxTree = computeBoxTreeDiff(prodSide, candSide, aliases);
 
     const bundlePaths = want.prompt
       ? await buildPromptBundle({
@@ -214,6 +233,15 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
     if (boxTree) printBoxTree(boxTree);
+    // Next to the numbers, not in a log line above them: a large rect delta on
+    // a page that never settled is a timing artifact until proven otherwise.
+    for (const [side, data] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      const caveat = data.settle && formatSettleCaveat(side, data.settle);
+      if (caveat) console.log(chalk.yellow(`  ${caveat}`));
+    }
     if (heatmap) printHeatmap(heatmap, heatmapPath);
     if (bundlePaths) printBundlePaths(bundlePaths);
     if (llmSummary) printLlmSummary(llmSummary);
@@ -234,6 +262,8 @@ export interface SideData {
   cssSourceError?: string;
   /** Subtree box snapshot when --box-tree was on. */
   boxTree?: BoxTreeResult | BoxTreeNotFound;
+  /** Whether the page stopped growing before it was measured. */
+  settle?: LayoutSettle;
 }
 
 /**
@@ -245,13 +275,14 @@ export interface SideData {
 function computeBoxTreeDiff(
   prodSide: SideData,
   candSide: SideData,
+  aliases?: LabelAliases,
 ): { error: string } | ReturnType<typeof diffBoxTrees> | null {
   const p = prodSide.boxTree;
   const c = candSide.boxTree;
   if (!p || !c) return null;
   if (!p.found) return { error: `prod: ${p.error}` };
   if (!c.found) return { error: `cand: ${c.error}` };
-  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated });
+  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated, aliases });
 }
 
 function printBoxTree(result: NonNullable<ReturnType<typeof computeBoxTreeDiff>>): void {
@@ -292,6 +323,9 @@ async function gatherSide(
     await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    // `--wait` is a guess about the other side's timing; this is the measurement.
+    await reloadIfOptionalFonts(page, opts.waitMs);
+    result.settle = await waitForLayoutStable(page);
 
     // Stabilize carousels BEFORE both the screenshot AND the computed-style
     // read — the issue's motivating bug involves a section that shifts

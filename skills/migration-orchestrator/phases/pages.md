@@ -40,29 +40,13 @@ right now — while "component X is not built" and "page Y has no content" never
 surface at all. Deferred items are NOT filed as issues: they stay in the backlog
 file until the stage reaches them. Say what was deferred; never silently drop it.
 
-## CMS content — dispatch to `cms-writer`
+## CMS content
 
-A page can be `code` (route built) and still be empty, because the content lives
-in the target's CMS and nobody typed it. On a FastStore v4 target that CMS is
-VTEX's Content Platform, and `parity cms` writes to it — so "waiting on CMS
-content" stops being a phase that ends in the Admin.
-
-**You do not run these commands.** Dispatch `cms-writer`, one entry per call,
-with the content type + entry id (or slug), the branch id, and the change. It
-returns `{ok, entry, commit, signal, blocked}`.
-
-Two things you own, because they are decisions and not execution:
-
-- **The branch.** Pick one working branch for the migration and pass its **id**
-  to every call. Never `main` — promoting content to the live site is a human
-  action in the Admin, where whoever owns the content reviews the diff.
-- **`blocked` replies.** The common one is authentication: the toolbelt token
-  expires in about a day, and `vtex login` opens a browser for SSO that no agent
-  can complete. When `blocked` names a login state, **stop and ask the human to
-  run the command in the message**, then resume. Do not retry, and do not accept
-  "I edited it in the Admin instead" — that is the manual work this removes.
-
-Needs `PARITY_CMS_ACCOUNT` and `PARITY_CMS_STORE`. Reference: `docs/cms.md`.
+A page can be `code` (route built) and still render empty, because the content
+lives in the target's CMS and nobody typed it. That is a phase of its own now —
+load `skills/migration-orchestrator/phases/content.md` when a page's code is
+green and its content is not. It runs per page, inside this loop, before the
+page closes.
 
 ## The page loop — `stage: pages`
 
@@ -92,6 +76,12 @@ already closed.
    record the outcome: `parity plan verify <name> pass|fail --note "<what you saw>"`.
 4. A `fail` becomes an issue. Title MUST carry the page (see `issue-loop`) — dedup
    is by title, so two pages sharing a component would collide otherwise.
+4b. **Whenever the USER points at a defect the tooling did not surface**, record
+   it before fixing it: `parity plan touch <page> --dir <target.dir>/.parity`.
+   That counter is the one number that says whether this loop is converging —
+   one real page took fourteen rounds of pasted screenshots. Do not record your
+   own findings; the metric is specifically about work the instruments missed,
+   so inflating it with tool output destroys the signal.
 5. `as-is` and `upgrade` rows → **no issue, ever**. They are decided. Report them
    in the round summary so the user sees they were considered, not skipped.
 6. Page closes on **evidence**, not on an agent saying so. All four:

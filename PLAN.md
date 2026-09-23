@@ -121,6 +121,134 @@ which needs per-section box trees captured during collect — a capture-pipeline
 change rather than a new instrument. The instrument is what a porter and a
 `fixer` need today.
 
+**Three limits found by running this against a live migration**, all now
+documented in `docs/cli.md` rather than left as folklore:
+
+0. **A pairing failure must not be reported as a defect.** `LOST`, `UNPAIRED`
+   and `DIFFERS` are now three verdicts. `LOST` requires that the cand element
+   was found, hovered and stayed inert; `UNPAIRED` is the absence of evidence
+   and never fails the command. The probe records no-op hovers precisely so the
+   two can be told apart — without them the distinction is unavailable by
+   construction. Raised by the migration session, and the right generalization
+   of the three fixes below: false positives cost more than gaps, because a gap
+   gets found by hand while a confident wrong finding sends an agent to rewrite
+   working code.
+1. **Effects must pair across a changed element type.** A migration routinely
+   turns a `<button>` that opens a menu into an `<a>` that also navigates, so
+   path-only pairing reported five working hovers as lost and eight as added,
+   with zero changed — the most misleading output the command can produce,
+   because "cand moves nothing" reads as a defect. Fixed: path, then a unique
+   label, same rule as the other two diffs.
+2. **A JS hover-intent timer needs the whole timer.** A 120ms intent delay read
+   as "moves nothing" at 60ms; three agents on that migration independently
+   concluded the menu was broken before anyone suspected the probe. Fixed:
+   `--hover-settle` (default 250ms), with a second read at 4× only when the
+   first found nothing, so a site without hover-intent pays nothing.
+3. **The selector is the horizon.** Both signals only see inside it, so a panel
+   that opens into a portal or a body-level overlay reads as a lost effect. Not
+   theoretical: prod's mega-menu panel lives inside `<header>` and the port's
+   renders outside it.
+4. **A hover that restructures the subtree invalidates the comparison.** The
+   sharpest of the four, and it came from the migration session measuring
+   production directly rather than trusting the tool. Hovering a nav item
+   inserts 64 nodes inside `<header>` (69 descendants → 133), which renumbers
+   sibling indices — so the same path resolves to a different element before and
+   after, and the `font-size`/`letter-spacing`/`line-height` deltas were two
+   unrelated elements subtracted from each other. Every property read across a
+   mutation is now quarantined, with the node count as the reason, and the
+   hovered element's own path is still trusted.
+
+   Worth recording that the first fix for this was a property-category
+   heuristic — geometry escapes a portal, paint and type stay on the element —
+   and it was wrong in both directions: five renumbering artifacts reported as
+   defects, and a genuine `rect.height` growth on a hovered element waved off.
+   The node a value was read on is the discriminator; the kind of property never
+   was. On that header the command went from 5 false positives to 0, while
+   keeping the 3 real `extra-transition` findings.
+5. **A carousel is not a hover.** The renumbering guard was keyed on a subtree
+   node count, which is scope-sensitive: at `--selector body` the 400-node cap
+   clamps both reads to the same total, so the guard never tripped and every
+   artifact came back as a confident finding — on the selector a person reaches
+   for first, before they know the component's. Now decided per node by
+   fingerprint, which is scope-independent.
+
+   Investigating that surfaced a fourth confounder underneath it: an
+   auto-advancing carousel three sections away produced ~100 `rect.offsetX`
+   changes attributed to a hover on an unrelated link. Stable nodes, real
+   changes, wrong cause. Fixed with a control read — wait the same settle,
+   hover nothing, subtract whatever moved anyway — which costs one extra read
+   per side and makes a wide selector usable. Prod-against-prod is now clean at
+   both `header` and `body`, and that is the calibration procedure the docs
+   recommend before trusting an unfamiliar page.
+6. **The transition may be one level down.** Prod animates an outer floating
+   card; the port animates the panel inside it. "cand has no transition" was
+   true of the node and false of the component — the same mistake as comparing
+   the wrong element, one level down instead of one level over. Before calling a
+   transition missing, the diff now looks for it on a descendant and reports
+   `moved-to-descendant`: a structural difference, not a lost effect. Findings
+   also name the cand node whenever label pairing crossed a structural
+   difference, because a finding that names only one side cannot be checked.
+7. **The pairing itself is the product.** Two stacks laid a header out in the
+   opposite order — desktop over mobile on one side, mobile over desktop on the
+   other — so the structural paths collided and prod's visible desktop row
+   paired against the port's `display: none` mobile one. The four largest
+   deltas in the report were all artifacts of that one collision, and they
+   sorted to the top precisely because a mispairing produces bigger numbers
+   than any real defect. Pairing now runs strongest evidence first: unique
+   labels and unique text runs as anchors, propagated up and down the wrapper
+   chains, and the structural path only where it agrees with a paired ancestor.
+   A pairing that rests on position may not claim that a rendered box and a
+   collapsed one — or a box with text and a box without — are the same element,
+   and it needs a paired *parent*, not merely a paired ancestor: accepting the
+   subtree root as the justifying ancestor let a full-screen menu scrim be
+   measured against a nav row, 18 of 25 rows in one report. `--plan-dir` reads `migration-plan.json` for the two sides'
+   spellings of one component, which is the only place they are written down
+   together.
+8. **The measurement moment is part of the comparison.** A legacy storefront
+   renders its product grid server-side; the port fetches shopper-dependent
+   data in the browser. A fixed `--wait` tuned to the first measures the second
+   before its cells exist — one page reported a 51,000px height regression that
+   was entirely *looked too early*. `section`, `bench` and `states` now wait for
+   height and element count to stop changing, and say so when they gave up
+   rather than printing the number silently. Moving rendering from server to
+   client is what a migration does, so this is the common case.
+9. **Magnitude ranks a report backwards.** On one PLP the loudest row was
+   `body rect.height 53046px → 5892px` — the legacy page ships its whole
+   listing in one document, the port mounts a three-page window. True,
+   uninformative as parity, and structurally the biggest number on the page.
+   Two rows below it sat a heading at twice production's size, shipped four
+   hours earlier and "verified" against the port's own previous rendering; three
+   separate looks at that page missed it. So type on a text-bearing node
+   outranks any px delta, and px weight is capped — nobody arrives at the wrong
+   type by a strategy decision, while container geometry differs between two
+   stacks constantly and legitimately. `parity locate` exists for the same
+   reason: the measurement people write by hand names no node, so it cannot be
+   checked, and it is wrong in the same way every time.
+10. **The browser can lie about type.** `font-display: optional` gives a
+    zero-length swap period, so a page's first-ever view paints the fallback
+    face and never swaps — while `document.fonts.ready` resolves and
+    `check()` answers true, because the face loaded and simply went unused. One
+    heading measured 2.7% wider than production at every size with no cause on
+    the page. Every command that measures text now visits twice when a loaded
+    face declares `optional`. The tier it protects is the px one, not the type
+    one: computed `font-size` does not depend on which face painted, but
+    measured width does, and a phantom width delta is indistinguishable from a
+    real spacing regression.
+11. **A declaration on several siblings is one finding, not some findings.**
+   `transition-colors` was reported on three elements and sat on several more,
+   all carrying the identical declaration; patching the named ones left the rest
+   animating. Findings now group by declaration and name every element in the
+   group, and structural `only-in-*` rows collapse to a count because the
+   box-tree diff owns those.
+
+**Known limit, measured on the same run.** Against a whole header whose two
+sides have different wrapper markup and no shared `data-section`, alignment came
+back `matched 7 · only-in-prod 63 · only-in-cand 55`, and the deltas it did
+report were partly mispairings. Read `matched` before the deltas. The fixes are
+the porter's existing `data-section` rule, a tighter selector, or the bench —
+which is the strongest argument yet for landing the harness route in the
+templates.
+
 **States and motion** — **done** (`parity states`). `captureInteractions`
 enumerated every interactive descendant and stopped there. What shipped:
 
@@ -195,9 +323,21 @@ repo with confidence and provenance per entry, growing as migrations confirm or
 correct mappings. `learned/promote.ts` already implements this lifecycle for
 selectors.
 
-**Telemetry per migration**, written to the plan: components reused versus built,
-human touches, wall clock per page, compute cost. Without these, "the next store
-is cheaper" is an assertion.
+**Telemetry per migration** — **partly done.** The plan now records the two
+numbers that cannot be derived from anything else:
+
+- `component.provenance` (`library` | `built`), set by the orchestrator from the
+  porter's own report, and reported by `parity plan status`. `unrecorded` is
+  counted separately from `built`, because "nobody said" is not evidence of
+  either.
+- `telemetry.touches[page]`, incremented via `parity plan touch <page>` whenever
+  **the user** points at a defect the instruments missed. Deliberately not
+  incremented for the tooling's own findings: the metric is about what the
+  instruments failed to surface, so padding it with tool output destroys the
+  signal.
+
+Still open: wall clock per page and compute cost per run, both of which need a
+timing hook in the orchestrator rather than a plan field.
 
 ### 4.3 · Depth-first closure (P1)
 
@@ -224,10 +364,13 @@ holds a declarative tree plus token configs — so reading it buys structure, no
 components. deco/Fresh → TanStack already has a mechanical transpiler
 (`deco-migrate` in `decocms/blocks`). deco/Fresh → FastStore has none.
 
-**Honest fallback** — **done.** `scout` gained `task: "find-source"` (sibling
-sweep, then `gh search repos` in the known orgs, then the live page's own tells),
-`discovery` has it as a hard gate, and `parity capture` without `--source` runs
-the on-disk sweep itself and reports:
+**Honest fallback** — **done**, from both sides. The prompt half landed on
+`main` as #373: a real source ladder in `migration-discovery`, a HARD GATE in
+`discovery` that will not leave the phase with `source.confirmed: null`, and
+`live-only` demoted to a degraded mode the user opts into in writing. The CLI
+half is here: `scout` gained `task: "find-source"` (sibling sweep, then
+`gh search repos` in the known orgs, then the live page's own tells), and
+`parity capture` without `--source` runs the on-disk sweep itself and reports:
 
 > No source repo given. Searched `../`, `../../<org>/` and `gh search repos
 > <slug>`; found `<org>/<repo>` (137 sections, 1217 CMS blocks). Use it as the
@@ -244,12 +387,24 @@ Read and Grep and reads code better than a regex does; its problem was not being
 told the files exist. Written as a separate artifact so the committed plan stays
 small; the plan carries the summary in `source.project`.
 
-**Still open: the `transpile` phase.** A phase between `reconcile` and `porting`
-that translates mechanically — JSX, state model, imports, schema, styling system
-— with `deco-migrate` as the first implementation and deco/Fresh → FastStore as
-the second. Capture becomes the oracle rather than the source: code says what a
-component is, capture says what it looks like, the diff says whether the
-translation held.
+**The `transpile` phase** — **landed, with the boundary decided.** A phase
+between `reconcile` and `porting` that picks the mechanical path per source ×
+target pair and says plainly when there is none (three of the four pairs). It
+does not host a transpiler: `deco-migrate` stays in `decocms/blocks`, because
+its scaffold half emits files calling `@decocms/blocks` and `@decocms/tanstack`
+APIs and has to version-lock to them — moved here, those templates rot silently
+against a blocks release and the symptom is a scaffolded repo that does not
+build.
+
+Its transforms, though, are reusable and already importable: `@decocms/blocks-cli`
+publishes all 103 `scripts/migrate/**` files, so the deco/Fresh → FastStore pair
+imports the source-side transforms rather than re-deriving them. Two divergent
+copies of "Preact JSX → React JSX" is a bug that surfaces only on the migration
+that hits the case one copy fixed. Full reasoning, measurements and the
+per-transform inventory: `docs/deco-migrate-boundary.md`.
+
+Capture stays the oracle rather than the source: code says what a component is,
+capture says what it looks like, the diff says whether the translation held.
 
 **Tell the porter** — ~~one hour~~ **done.** `agents/porter.md` now opens with a
 five-tier precedence (source file → exported schema → project tokens → capture as
@@ -258,19 +413,26 @@ passes `source_dir`. A test asserts both halves, because the failure mode is
 silent: a porter with no `source_dir` redraws from the capture and reports
 success.
 
-### 4.5 · Content and schema
+### 4.5 · Content and schema — **done**
 
 Content entry is the second-largest human cost after visual judgement.
 
-- **Inherit schemas.** A deco `Props` interface is already the CMS contract.
-  Translating it is what makes a thousand content blocks portable.
-- **Make content migration a phase.** Source content → target CMS entries through
-  `parity cms` (the only sanctioned write path), on a working branch, with a human
-  promoting to live. `cms-writer` exists; the phase does not.
-- **Keep grading schema quality.** `porter` rule 10 and the triager's editability
-  checks already encode it: `@title` on every field, groups past ~8 fields, unions
-  over free strings, no hardcoded copy past ~25 chars. That is what CMS autonomy
-  for a non-developer means in practice. Report it as a number.
+- **Inherit schemas** — landed with §4.4's porter precedence: the source `Props`
+  interface is tier 2, above the capture. That is what makes a thousand content
+  blocks portable.
+- **Content migration is a phase** (`phases/content.md`), running per page
+  inside the page loop rather than as a bulk import at the end — a page whose
+  content is live can be shown to someone; a hundred half-migrated pages cannot.
+  It reads the source content out of `source-project.json` plus the decofiles,
+  maps source sections to target entries (asking whenever a field was split,
+  renamed or dropped, because a silently dropped content field is invisible
+  until the client opens the page), dispatches `cms-writer` one entry at a time,
+  and verifies the page actually renders what was written. Writing to `main` is
+  not available to it: promoting content is a human action in the Admin.
+- **Schema quality is already graded** by `porter` rule 10 and the triager's
+  editability checks — `@title` on every field, groups past ~8 fields, unions
+  over free strings, no hardcoded copy past ~25 chars. Still open: reporting it
+  as a number rather than as issues.
 
 ### 4.6 · A surface to watch and accept from (P5)
 
@@ -281,8 +443,10 @@ CSP so arbitrary sites render in an iframe), `plan board` / `plan page` /
 `plan notes`, and `board/studio.ts`, which already speaks JSON-RPC to Studio's
 `/mcp/self`.
 
-`parity mcp` exposes the migration as an MCP server — thin wrappers over what the
-CLI already computes, no new logic:
+`parity mcp` — **done.** Exposes the migration as an MCP server over stdio, as
+thin wrappers over what the CLI already computes, with no new logic. Writes are
+off by default (`--allow-writes`), because an MCP client can call anything the
+server lists and the plan is committed state. Ten tools:
 
 | Tool | Returns |
 | --- | --- |
@@ -290,36 +454,58 @@ CLI already computes, no new logic:
 | `PLAN_BOARD` | the per-page kanban with lanes and blockers |
 | `PAGE_WORKSHEET` | one page's components by disposition, with ready commands |
 | `COMPONENT_DIFF` | box tree, state matrix, screenshots for one component |
-| `AGENT_ACTIVITY` | which agent is on which component, elapsed, last commit |
-| `BENCH_COMPONENT` | run the bench, return deltas |
-| `RUN_PARITY` / `SET_STATUS` / `POST_NOTE` | drive the loop |
+| `RUN_LIST` / `RUN_REPORT` | saved runs, and one run's verdict with its receipts |
+| `SET_STATUS` / `SET_PAGE_STATUS` / `SET_PROVENANCE` / `TOUCH` | drive the loop (writes) |
 
-Four views, rendered as a Studio custom app:
+Still open: `AGENT_ACTIVITY` (needs the orchestrator to report progress
+somewhere the CLI can read), `BENCH_COMPONENT` (running a browser inside an MCP
+call needs a think about timeouts), and `POST_NOTE`.
 
-- **Board** — pages by lane: built, blocked, accepted `as-is`, deliberately
-  `upgrade`.
-- **Now** — each running agent, its component, elapsed time, last commit, current
-  gate.
-- **Diff** — prod and candidate side by side through the existing proxy,
-  scroll-synced, component under work outlined, box-tree delta table beside it,
-  state-matrix strip below.
+**A local cockpit shipped too** (`parity cockpit`, `docs/cockpit.md`): board,
+page worksheet, component deltas and run verdict on one page, reading artifacts
+already on disk. Local, single-user, read-only — the dev-time instrument, as
+distinct from the client-facing board, which stays a rendering job over the MCP
+server. Both call the same functions in `plan.ts`, where lanes and dispositions
+are derived rather than stored, so the two cannot disagree about what "done"
+means.
+
+The four views below are the shape either surface renders:
+
+- **Board** — pages by lane, plus the shell and no-page strips. ✅ in the cockpit.
+- **Now** — each running agent, its component, elapsed time, last commit,
+  current gate. Still open: needs the orchestrator to report progress somewhere
+  readable.
+- **Diff** — the box-tree delta table, motion findings, and prod/candidate side
+  by side through the existing proxy. ✅ in the cockpit, minus scroll-sync and
+  the component outline.
 - **Accept** — click a region on either side, leave a note anchored to
-  `{page, selector}`. It lands in `plan notes`, which the orchestrator already
-  reads at the start of every page cycle and turns into a decision or an issue.
-  Page acceptance happens here.
+  `{page, selector}`, landing in `plan notes`. Still open, and it is the one
+  that needs the client-facing surface rather than the local one.
 
 `parity up` boots the source dev server, the target dev server and the cockpit
 behind one URL. Studio already exposes `SANDBOX_START` / `SANDBOX_DELETE`, so a
 hosted cockpit lets a client watch and accept with nothing installed.
 
-**Ownership.** parity owns the engine and the MCP surface; Studio owns the
-rendering. parity does not ship its own kanban UI; Studio does not re-implement
-migration logic. `board/studio.ts` is already that seam. Agreeing this before
-building matters more than the views themselves — a second, divergent board is the
-likely failure mode.
+**Ownership — resolved by the shape rather than by a decision.** parity owns the
+engine and the MCP surface; the host owns the rendering. The server needs no
+agreement with anyone: it is parity's own data over a standard protocol, and
+building it is what makes the view a small piece of work instead of a
+reimplementation. The lane rules, dispositions and taxonomy stay in
+`plan.ts`, derived rather than stored, so there is nothing for a second board to
+diverge from. parity ships no kanban.
 
 ### 4.7 · Trust in the number (P5)
 
+- **The score now publishes its band.** `parity run` prints the spread of the
+  last few comparable runs beneath the score and names any check that reported
+  differently across them, and `report.json` carries it as `scoreBand`. From a
+  live migration: 57 → 62 → 53 → 54, where one of those steps was a CSS corner
+  radius and a width class — a nine-point swing that change cannot cost, from an
+  LLM-judged check flipping warn/fail. The team abandoned the score as a
+  steering signal, which was the right response to a bare integer and the wrong
+  outcome. The spread alone would discredit real progress, so the flipping check
+  is the finding: it turns "the score is unreliable" into "this check is
+  unreliable".
 - ~~`parity run --repeat N`~~ — **done, as `parity variance <runIds...>`.**
   Consuming saved runs rather than re-capturing keeps the expensive part in
   `parity run` and lets it be pointed at runs you already have. It reports the
@@ -515,10 +701,16 @@ narrower: it proves the result matches, and it shows the proof.
 
 ## 9. Open questions
 
-1. **Who owns the cockpit UI?** The engine-versus-rendering split needs agreement
-   with the Studio team before anything is built.
-2. **Does `transpile` belong to parity or `blocks-cli`?** `deco-migrate` already
-   lives in `decocms/blocks`. The second pair probably extends it.
+1. ~~**Who owns the cockpit UI?**~~ — **answered by building the server half.**
+   `parity mcp` is parity's own data over a standard protocol and needed no
+   agreement. What is left is a rendering job in whichever host consumes it,
+   with the lane rules staying on this side so there is nothing to diverge
+   from.
+2. ~~**Does `transpile` belong to parity or `blocks-cli`?**~~ — **decided:**
+   the phase is parity's, the transpiler stays in `blocks-cli`, and the second
+   pair imports its transforms. `docs/deco-migrate-boundary.md` has the
+   reasoning and the one non-blocking ask on `blocks` (declare the transforms in
+   `exports`). Still unbuilt: the deco/Fresh → FastStore pair itself.
 3. **Who owns the shared component library?** A return path from client migrations
    into `deco-sites/storefront-faststore` needs a reviewer with authority over
    that template and a rule for what is brand-specific and stays out.
