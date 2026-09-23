@@ -107,3 +107,32 @@ describe("subagent reply contract", () => {
     expect(router).toContain("PARITY_RESULT: ");
   });
 });
+
+describe("porter source precedence", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  // A run that ports from screenshots while the implementation sits on disk
+  // produces something that looks close at one viewport in one state, and a
+  // person then spends hours pointing at what is wrong. The porter used to be
+  // handed `component.file` and never told to open it, so this asserts both
+  // halves of the fix: the porter is told, and the orchestrator passes what it
+  // needs to obey.
+  it("porter is told to translate the source file, not the capture", () => {
+    const porter = read("agents", "porter.md");
+    expect(porter).toContain("source_dir");
+    expect(porter).toMatch(/open that file and\s+translate it/);
+    expect(porter, "the capture must be described as the oracle, not the source").toMatch(
+      /the oracle/,
+    );
+  });
+
+  it("every porter dispatch point passes source_dir", () => {
+    for (const file of [
+      ["skills", "migration-orchestrator", "phases", "porting.md"],
+      ["skills", "migration-orchestrator", "phases", "pages.md"],
+      ["skills", "migration-orchestrator", "SKILL.md"],
+    ]) {
+      expect(read(...file), file.join("/")).toContain("source_dir");
+    }
+  });
+});

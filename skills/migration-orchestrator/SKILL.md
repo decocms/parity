@@ -221,7 +221,8 @@ path of any extra reference in the agent prompt, not in its own context.
 
 ## Conventions discipline
 
-When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include the
+When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
+`source_dir` (`state.source.repo`, or null for `live-only`) plus the
 `conventions.rules` and `conventions.gates` from state. The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.

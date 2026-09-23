@@ -30,10 +30,12 @@ them:
    of ≤4 (page components are independent — different files, no shared globals to
    race on).
 
-Each porter gets the component name + its `migration-plan.json` entry + target
-conventions + **`source: {kind, repo}` from state** — without that the porter cannot
-open the original component and falls back to reconstructing it from the capture.
-When a porter signals done, mark it via `runner`:
+Each porter gets the component name, its `migration-plan.json` entry, the target
+conventions, **and `source_dir`** — `state.source.repo`, or null when the plan's
+source is `live-only`. Passing it is not optional: the porter's first rule is to
+open `component.file` and translate it, and without `source_dir` it cannot, so it
+falls back to redrawing from the capture. That is the difference between a
+translation and a guess. When a porter signals done, mark it via `runner`:
 `parity plan set-status <name> done --dir <target.dir>/.parity`.
 
 **Check the porter's `source_file` in its reply.** A component whose plan row has a

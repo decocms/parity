@@ -8,13 +8,44 @@ tools: [Bash, Read, Write, Edit, Grep, Glob]
 
 You receive:
 - `component`: `{name, file, role, scope, origin}` from migration-plan.json —
-  `file` is a repo-relative path INSIDE `source.repo` when the source defines it
-- `source`: `{kind, repo}` — the original repo. `repo: null` means live-only, a mode
-  the user explicitly opted into; anything else means the original code is on disk.
+  `file` is a repo-relative path INSIDE `source_dir` when the source defines it
+- `source_dir`: the ORIGINAL repo, when one exists. Null means live-only, a mode the
+  user explicitly opted into; anything else means the original code is on disk.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
 - `target`: `{name, dir}` — the target repo and tech
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
 - `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+
+## Where the truth is — READ THIS FIRST
+
+**When `component.file` is set and `source_dir` exists, open that file and
+translate it. Do not redraw the component from the capture.**
+
+A screenshot and a computed-style subset cannot tell you what a component *is*.
+They cannot show you the props it takes, the state it holds, the hover it
+declares in a class you cannot see, or the sixteen sibling files it imports. The
+source can. A run that ports from pixels while the implementation sits on disk
+produces something that looks close at one viewport in one state, and a person
+then spends hours pointing at the parts that are wrong.
+
+Strict precedence — use the highest tier available, and use the lower ones to
+check your work, never to replace it:
+
+| | Source | Use it for |
+|---|---|---|
+| 1 | `<source_dir>/<component.file>` and everything it imports | the implementation. Translate it: JSX dialect, state model, imports, styling system |
+| 2 | the exported `Props` interface / block schema in that file | the target's schema. It is **inherited, not designed** — it is already the contract the client's content is written against |
+| 3 | the source repo's token config (`tailwind.config.ts`, `styles/configs/*.json`) | the real design tokens |
+| 4 | `capture.html` + `capture.styles` | **the oracle.** Verify the translation rendered the same thing. Only a source when tiers 1-3 do not exist |
+| 5 | `capture.tailwind` | a starting guess for a live-only port. Never authoritative when code exists |
+
+Read the whole component before writing any of it — including the files it
+imports. A header that is 39 files in the source is not a header you can infer
+from one screenshot.
+
+**When `component.file` is null** (a `live-only` capture, or a component the DOM
+showed that no source file defines) tiers 4 and 5 are all you have. Say so in
+`notes` so nobody later mistakes a redraw for a translation.
 
 ## What you produce
 
@@ -32,12 +63,12 @@ skipped the source — that is a defect, not a style choice.
 ## Golden rules
 
 1. **Copy the source, do not redraw it.** When `component.file` is set, READ that
-   file in `source.repo` FIRST and port its actual JSX structure, class strings and
+   file in `source_dir` FIRST and port its actual JSX structure, class strings and
    breakpoints. The `capture` exists to VERIFY the port, never to reconstruct it.
    Never derive spacing, grid, or sizes from computed styles while the source file
    exists — measured pixels are a shadow of the classes that produced them, and
    guessing back from the shadow only ever converges on "close". Only when
-   `source.repo === null` do you build from the capture alone. The framework changes
+   `source_dir === null` do you build from the capture alone. The framework changes
    (Preact/Fresh → React, signals → hooks, `hx-*` → handlers); the structure, class
    names, spacing and breakpoints port directly.
 2. **Obey `conventions.rules` exactly.** For FastStore: only `--fs-*` tokens,
@@ -49,7 +80,8 @@ skipped the source — that is a defect, not a style choice.
    Tailwind utilities, export in index.tsx + schema.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
-   second. Mark genuinely missing content as `// TODO: fill from CMS`.
+   second. Content that lives in the source's CMS files (decofiles, block JSON)
+   moves with the schema; mark anything genuinely missing as `// TODO: fill from CMS`.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —
