@@ -142,7 +142,8 @@ file**, by explicit path, on entry to that phase.
 
 ```
 discovery → reconcile → repo-setup → template-bootstrap → workflows
-→ [migrate-script | porting] → build-green → nav-strategy → triage → fix → parity
+→ [migrate-script | porting] → build-green → content → nav-strategy
+→ triage → fix → parity
 → [loop back to triage if score < target] → performance → benchmark → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
@@ -155,6 +156,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `repo-setup`, `template-bootstrap` | `skills/migration-orchestrator/phases/repo-setup.md` |
 | `workflows` | `skills/migration-orchestrator/phases/workflows.md` |
 | `migrate-script`, `porting`, `build-green`, `nav-strategy` | `skills/migration-orchestrator/phases/porting.md` |
+| `content` | `skills/migration-orchestrator/phases/content.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
 | `parity`, `performance`, `benchmark` | `skills/migration-orchestrator/phases/parity.md` |
 
@@ -162,7 +164,7 @@ Two cross-phase concerns have their own file, loaded when they apply:
 
 | Concern | Load |
 | --- | --- |
-| `state.stage` semantics, the page loop, CMS content | `skills/migration-orchestrator/phases/pages.md` |
+| `state.stage` semantics and the page loop | `skills/migration-orchestrator/phases/pages.md` |
 | Which parity command to run | `skills/parity-validation/SKILL.md` |
 
 **Decision at the porting fork:**

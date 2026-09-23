@@ -270,19 +270,26 @@ passes `source_dir`. A test asserts both halves, because the failure mode is
 silent: a porter with no `source_dir` redraws from the capture and reports
 success.
 
-### 4.5 · Content and schema
+### 4.5 · Content and schema — **done**
 
 Content entry is the second-largest human cost after visual judgement.
 
-- **Inherit schemas.** A deco `Props` interface is already the CMS contract.
-  Translating it is what makes a thousand content blocks portable.
-- **Make content migration a phase.** Source content → target CMS entries through
-  `parity cms` (the only sanctioned write path), on a working branch, with a human
-  promoting to live. `cms-writer` exists; the phase does not.
-- **Keep grading schema quality.** `porter` rule 10 and the triager's editability
-  checks already encode it: `@title` on every field, groups past ~8 fields, unions
-  over free strings, no hardcoded copy past ~25 chars. That is what CMS autonomy
-  for a non-developer means in practice. Report it as a number.
+- **Inherit schemas** — landed with §4.4's porter precedence: the source `Props`
+  interface is tier 2, above the capture. That is what makes a thousand content
+  blocks portable.
+- **Content migration is a phase** (`phases/content.md`), running per page
+  inside the page loop rather than as a bulk import at the end — a page whose
+  content is live can be shown to someone; a hundred half-migrated pages cannot.
+  It reads the source content out of `source-project.json` plus the decofiles,
+  maps source sections to target entries (asking whenever a field was split,
+  renamed or dropped, because a silently dropped content field is invisible
+  until the client opens the page), dispatches `cms-writer` one entry at a time,
+  and verifies the page actually renders what was written. Writing to `main` is
+  not available to it: promoting content is a human action in the Admin.
+- **Schema quality is already graded** by `porter` rule 10 and the triager's
+  editability checks — `@title` on every field, groups past ~8 fields, unions
+  over free strings, no hardcoded copy past ~25 chars. Still open: reporting it
+  as a number rather than as issues.
 
 ### 4.6 · A surface to watch and accept from (P5)
 
