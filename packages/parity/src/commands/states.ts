@@ -539,6 +539,24 @@ export function diffEffects(prod: StateEffect[], cand: StateEffect[]): EffectDif
   };
 }
 
+/**
+ * Did this run measure anything at all?
+ *
+ * A hover that moved nothing on either side and a declared-motion pass with no
+ * paired element are both zero findings, and neither is evidence of parity —
+ * which is what a selector holding no interactive element produces. The element
+ * counts are printed either way, and a count nothing fails on is decoration a
+ * reader's eye skips exactly when it matters most.
+ */
+export function statesVerdict(counts: {
+  prodEffects: number;
+  candEffects: number;
+  motionMatched: number;
+}): { exercised: boolean; inconclusive: boolean } {
+  const exercised = counts.prodEffects > 0 || counts.candEffects > 0;
+  return { exercised, inconclusive: !exercised && counts.motionMatched === 0 };
+}
+
 export async function statesCommand(opts: StatesOptions): Promise<number> {
   const viewport = parseViewport(opts.viewport);
   if (!viewport) {
@@ -598,11 +616,18 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
         : null;
     const effects = diffEffects(prodSide.effects, candSide.effects);
 
+    const { exercised, inconclusive } = statesVerdict({
+      prodEffects: prodSide.effects.length,
+      candEffects: candSide.effects.length,
+      motionMatched: motion?.matched ?? 0,
+    });
+
     if (opts.json) {
       console.log(
         JSON.stringify({
           prod: opts.prod,
           cand: opts.cand,
+          inconclusive,
           prodSelector,
           candSelector,
           viewport,
@@ -615,7 +640,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
           settle: { prod: prodSide.settle, cand: candSide.settle },
         }),
       );
-      return effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
+      return inconclusive || effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
     }
 
     for (const [name, data] of [
@@ -644,7 +669,18 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       effects.changed.length === 0 &&
       effects.added.length === 0 &&
       effects.unpaired.length === 0;
-    if (nothing) {
+    // "every hover that changes something in prod changes the same in cand" is
+    // vacuously true when no hover changed anything on either side — which is
+    // what a selector holding no interactive element produces. The count is
+    // already printed above; a count nothing fails on is decoration a reader's
+    // eye skips exactly when it matters.
+    if (nothing && !exercised) {
+      console.log(
+        chalk.yellow(
+          "  INCONCLUSIVE — no hover changed anything on either side, so nothing was exercised. Check the selector holds an interactive element.",
+        ),
+      );
+    } else if (nothing) {
       console.log("  clean — every hover that changes something in prod changes the same in cand");
     }
 
@@ -720,8 +756,9 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
 
     // `unpaired` deliberately does NOT fail: it means the comparison could not
     // be made, and exiting 1 on it would turn every structural divergence into
-    // a red gate that people then learn to ignore.
-    return effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
+    // a red gate that people then learn to ignore. `inconclusive` DOES fail —
+    // a run that exercised nothing is not a green gate.
+    return inconclusive || effects.lost.length > 0 || (motion?.findings.length ?? 0) > 0 ? 1 : 0;
   } finally {
     await browser.close().catch(() => undefined);
   }

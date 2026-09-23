@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import type { BrowserContext } from "playwright";
-import { diffBoxTrees, formatBoxTreeDiff, isGeometryClean } from "../diff/box-tree.ts";
+import {
+  diffBoxTrees,
+  formatBoxTreeDiff,
+  isBoxTreeInconclusive,
+  isGeometryClean,
+} from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
@@ -237,7 +242,11 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
         ? diffMotion(prodSide.motion, candSide.motion, { aliases })
         : null;
 
+    // `--fail-on-diff` is what a porter loops on, so "the harness mounted
+    // nothing" must not read as convergence: an inconclusive geometry read is
+    // not clean.
     const clean = isGeometryClean(geometry) && (motion?.findings.length ?? 0) === 0;
+    const inconclusive = isBoxTreeInconclusive(geometry);
     const result = {
       component: opts.component,
       viewport,
@@ -245,6 +254,7 @@ export async function benchCommand(opts: BenchOptions): Promise<number> {
       candUrl,
       propsFile: opts.props ?? null,
       clean,
+      inconclusive,
       geometry,
       motion,
       screenshots: { prod: prodSide.screenshotPath ?? null, cand: candSide.screenshotPath ?? null },
