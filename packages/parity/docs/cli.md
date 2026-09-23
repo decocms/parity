@@ -23,6 +23,7 @@
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
+| `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -420,6 +421,55 @@ Notes:
   `TRUNCATED — absence of a delta is not proof`.
 - The flag is additive: `--box-tree` alone still runs the default three facets.
   `parity fix` turns it on with everything else.
+
+## `parity bench` — one component, in isolation
+
+Every other comparison happens on a whole loaded page, so a component is only
+measurable where the site puts it, in whatever state the page happens to be in.
+That makes a difference expensive to attribute: a shifted card might be the card,
+or a lazy image above it that had not loaded, or the carousel sitting on slide 2,
+or the cookie banner. Each round of "is it the component or the page?" costs a
+full capture and a person looking at two screenshots.
+
+```bash
+# two-sided: both dev servers running, same props
+parity bench --component Header \
+  --prod http://localhost:8000 \
+  --cand http://localhost:3000 \
+  --props ./header.props.json
+
+# one-sided: before a source dev server exists
+parity bench --component Header \
+  --prod https://www.example.com --prod-selector 'header' \
+  --cand http://localhost:3000
+```
+
+It runs the box-tree diff and the motion diff on the isolated component, writes
+`bench-<component>-<viewport>.json` plus a screenshot per side, and with
+`--fail-on-diff` exits 1 when either is dirty — so a porter can loop on it.
+
+**The harness is one route, not a Storybook**:
+`/__parity/bench?component=<name>&props=<base64 json>`, rendering only that
+component inside a `data-parity-bench` wrapper. A target adds it once and
+resolves the name through the registry it already has; there is no per-component
+registration to keep in sync, which is the part of a component explorer that
+rots. Contract, guard and a reference implementation per target:
+[`skills/knowledge/parity/bench-harness.md`](../../../skills/knowledge/parity/bench-harness.md).
+
+**A side with an explicit selector is a live page; a side without one is a
+harness.** That is what makes the one-sided mode work before the source repo's
+dev server exists — and the two-sided mode is the only way to isolate the
+ORIGINAL component at all, since a live page cannot be asked to render one
+component on its own.
+
+**Props are base64'd** because real props carry `&`, `#`, `+` and `=` — URLs,
+query strings, hex colors. As a raw query string half the object silently
+disappears, and the symptom is "the component renders wrong in the bench only".
+
+Prefer real prop values over invented ones. `source-project.json` records which
+sections each published page composes and their prop keys; the source decofiles
+carry the values. A component fed placeholder content converges on placeholder
+layout, and that only shows up when somebody opens the real page.
 
 ## `parity states` — the hover and animation diff
 

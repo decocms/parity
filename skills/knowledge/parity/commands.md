@@ -76,6 +76,26 @@ something is wrong; this tells you what and by how much, deterministically and
 with no LLM call. It is the difference between "the top margin is wrong" and a
 line a `fixer` can act on. 1px differences are dropped as rounding noise.
 
+## `parity bench` — one component, isolated
+
+```
+parity bench --component <Name> --prod <source harness> --cand <target harness> --props <file>
+parity bench --component <Name> --prod <live url> --prod-selector '<sel>' --cand <target harness>
+```
+
+The tightest loop available to a `porter`: mounts the component alone at
+`/__parity/bench`, runs the box-tree and motion diffs on it, and with
+`--fail-on-diff` exits 1 until it is clean. Seconds per run, so it is the check
+to use WHILE writing a component rather than after.
+
+It needs the harness route in the target —
+`skills/knowledge/parity/bench-harness.md` has the contract and a reference
+implementation. Without it, fall back to `parity section --box-tree` on the real
+page and accept that a difference may be the page rather than the component.
+
+Feed it real props from the source CMS, not placeholders: a component fed
+placeholder content converges on placeholder layout.
+
 ## `parity states` — hover, focus and animation parity
 
 ```
