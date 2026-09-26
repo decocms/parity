@@ -318,19 +318,24 @@ The zero-tolerance gate and the `qa` agent shipped and were run against a live
 migration (farmrio prod × candidate). These are the findings that survived that
 run and the review that followed it, none of them blocking, all of them real.
 
-### 16a. Six copies of the page-stabilization sequence
+### 16a. Shared `settlePage` — DONE
 
-`goto → networkidle → wait → reloadIfOptionalFonts → waitForLayoutStable →
-stabilizeCarousels → scrollFullPage → waitForSkeletonsToResolve` now exists in
-`commands/heatmap.ts`, `commands/section.ts`, `commands/states.ts`,
-`extract/extract-component.ts`, `migrate.ts` (twice), `engine/collect.ts` and
-`engine/flows/shared.ts`.
+`settlePage(page, opts)` lives in `engine/collect.ts`; the five hand-copied
+variants are gone (`section`, `states`, `heatmap`, `migrate` ×2). Navigation
+stays with the caller — they use different timeouts and disagree about what an
+HTTP error means, and folding that in would make it a second, worse `goto`.
 
-This matters more than ordinary duplication because **noise reduction is the
-main open problem for the gate**, and every improvement to it has to land in six
-places or five of them stay noisy. Extract `settlePage(page, {waitMs,
-scrollBudget})` into `engine/collect.ts` before doing any more stabilization
-work — otherwise the work is done six times or not at all.
+Every step is opt-OUT, not opt-in: the safe default is to wait longer, and a
+caller skipping one has to say so — which is also what makes the real
+differences between the call sites readable instead of guesswork. `states`
+never scrolls (it measures hover on one component), `migrate` skips the font
+reload and the layout-stable read (it predates both, and turning them on is a
+behaviour change for someone measuring capture stability, not for the
+extraction that moved the code), `section` scrolls only when it will screenshot,
+and `heatmap` scrolls only when the target is below the fold.
+
+Also removed a `sleep` helper in `migrate.ts` that the extraction left with no
+callers.
 
 ### 16b. Web Animations + media freeze — DONE
 
@@ -461,12 +466,11 @@ to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-1. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
-   through the in-page hook without it, so this is hygiene that makes the NEXT
-   stabilization change cheap, not a blocker for one.
-3. **Tests 4a–4d** — catch regressions in the new code.
-4. **15** (sync-skills at root) — convenience, low risk.
-5. **Everything else** in any order.
+**§16 is closed except 16d–16g**, which are the smaller confirmed findings.
+
+1. **Tests 4a–4d** — catch regressions in the new code.
+2. **15** (sync-skills at root) — convenience, low risk.
+3. **16d–16g** and everything else, in any order.
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)
