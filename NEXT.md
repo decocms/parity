@@ -332,18 +332,55 @@ places or five of them stay noisy. Extract `settlePage(page, {waitMs,
 scrollBudget})` into `engine/collect.ts` before doing any more stabilization
 work — otherwise the work is done six times or not at all.
 
-### 16b. `stabilizeCarousels` does not touch the Web Animations API
+### 16b. Web Animations + media freeze — DONE
 
-It stubs `setInterval`/`setTimeout` and pokes Swiper/Splide/slick/KeenSlider.
-Anything driven by `element.animate()` or a CSS animation with a JS-driven
-`currentTime` is untouched — and that is most modern carousels and scroll
-effects. `document.getAnimations().forEach(a => { a.currentTime = 0; a.pause() })`
-is three lines. Pausing `<video>` and pinning `Math.random`/`Date.now` in the
-same init script are the obvious neighbours. Do it inside 16a's `settlePage`.
+Shipped inside the in-page hook (`engine/carousel-stabilizer.ts`), not inside a
+shared `settlePage`: the hook is what all seven call sites already invoke, so
+putting it there reached every one of them with no call-site change. That
+**inverts 16a's dependency** — 16a is now hygiene, not a prerequisite.
 
-Measured motivation: the farmrio home page differs from ITSELF by 23.3% of the
-frame across two captures 600ms apart, which is over the mask's coverage ceiling
-and therefore unmeasurable. The tipbar alone changes 98% of its own pixels.
+Verified against farmrio: 3 Web Animations entries pinned to frame 0 and paused,
+1 media element paused and rewound, and the element's computed styles identical
+across two reads 600ms apart.
+
+**It did not fix the case that motivated it.** The Alert Tipbar still reads as
+100% unstable against itself, for a different reason entirely — see 16h. The
+"the tipbar is animated" reading in the original write-up was wrong; the
+animations were real but they were not what moved those pixels.
+
+Still open from the original idea: pinning `Math.random` / `Date.now`.
+
+### 16h. `position: fixed` elements are captured unreliably
+
+Found while verifying 16b. `captureSectionScreenshot` takes a full-page
+screenshot and crops it by `boundingBox()`. For a `position: fixed` element the
+two do not agree, and the crop can land on blank space.
+
+Reproduced on farmrio's promo bar (`.alert-component`, `position: fixed`,
+`top: 0`): the FIRST capture comes out white, the second comes out correct. That
+is the whole of the "98% / 100% unstable" noise-floor reading on that element —
+not animation, not the page moving, just one capture that missed.
+
+What the probes ruled out:
+- Not a repaint delay: two `requestAnimationFrame`s before the capture changes
+  nothing.
+- Not the scroll position alone: `boundingBox()` reports `y: 0` and
+  `window.scrollY` reports `0` at capture time, and the pixel at that
+  coordinate is still white on the first capture.
+- The page also **fights a scroll reset** — `window.scrollTo(0, 0)` followed by
+  400ms leaves `scrollY` at 229, so "scroll to top first" is not a one-liner
+  either.
+
+Why it matters beyond the gate: every sticky header and every promo bar on a
+storefront is `position: fixed` or `sticky`, and this affects `parity section`
+and `parity extract` identically — the same family as the device-pixel-ratio
+crop bug in #433, and found the same way.
+
+Worth measuring next: whether `page.locator(sel).screenshot()` (Playwright
+crops it itself, in the same coordinate space it painted) is correct here where
+the full-page-plus-crop path is not. The full-page path exists to preserve
+Tailwind/@media/global CSS context (issue #51), so if the locator path is
+correct this becomes a choice per element rather than a rewrite.
 
 ### 16c. The default sweep is too slow for a per-component loop
 
@@ -420,11 +457,14 @@ to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-1. **16a + 16b** (shared `settlePage`, freeze the Web Animations API) — these
-   two are the difference between the pixel gate being usable on a full page and
-   not, and 16a has to come first or the fix lands in one of six places.
+1. **16h** (`position: fixed` capture) — a wrong crop is worse than a noisy one:
+   it produces a confident verdict about pixels nobody looked at, and it hits
+   every storefront's sticky header. Same family as #433.
 2. **16c** (sweep default) — the gate is dispatched in a loop; 2–3 min per call
    is what makes people stop dispatching it.
+3. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
+   through the in-page hook without it, so this is hygiene that makes the NEXT
+   stabilization change cheap, not a blocker for one.
 3. **Tests 4a–4d** — catch regressions in the new code.
 4. **15** (sync-skills at root) — convenience, low risk.
 5. **Everything else** in any order.
