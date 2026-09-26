@@ -1,0 +1,456 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PNG } from "pngjs";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  DEFAULT_VIEWPORTS,
+  EXIT_DIFFERS,
+  EXIT_IDENTICAL,
+  EXIT_INCONCLUSIVE,
+  type HeatmapSide,
+  type HeatmapViewportResult,
+  type ViewportSpec,
+  aggregateVerdict,
+  artifactPaths,
+  exitCodeFor,
+  imageHostDelta,
+  judgePair,
+  parseViewports,
+} from "../../src/commands/heatmap.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+/**
+ * The gate's rules, pinned without a browser.
+ *
+ * `judgePair` exists as a seam precisely so these can be asserted: every one of
+ * them is a way the command could quietly answer "identical" about a comparison
+ * it never made, which is the only failure here that nobody notices.
+ */
+
+function makePng(path: string, w: number, h: number, fill: [number, number, number]): void {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (w * y + x) << 2;
+      png.data[idx] = fill[0];
+      png.data[idx + 1] = fill[1];
+      png.data[idx + 2] = fill[2];
+      png.data[idx + 3] = 255;
+    }
+  }
+  writeFileSync(path, PNG.sync.write(png));
+}
+
+/** Same as `makePng`, then flips exactly one pixel to a different colour. */
+function makePngWithOnePixelOff(
+  path: string,
+  w: number,
+  h: number,
+  fill: [number, number, number],
+): void {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (w * y + x) << 2;
+      png.data[idx] = fill[0];
+      png.data[idx + 1] = fill[1];
+      png.data[idx + 2] = fill[2];
+      png.data[idx + 3] = 255;
+    }
+  }
+  png.data[0] = 255 - fill[0];
+  png.data[1] = 255 - fill[1];
+  png.data[2] = 255 - fill[2];
+  writeFileSync(path, PNG.sync.write(png));
+}
+
+/** Solid fill with a rectangular patch of the inverse colour. */
+function makePngWithPatch(
+  path: string,
+  w: number,
+  h: number,
+  fill: [number, number, number],
+  patch: { x: number; y: number; w: number; h: number },
+): void {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (w * y + x) << 2;
+      const inside = x >= patch.x && x < patch.x + patch.w && y >= patch.y && y < patch.y + patch.h;
+      png.data[idx] = inside ? 255 - fill[0] : fill[0];
+      png.data[idx + 1] = inside ? 255 - fill[1] : fill[1];
+      png.data[idx + 2] = inside ? 255 - fill[2] : fill[2];
+      png.data[idx + 3] = 255;
+    }
+  }
+  writeFileSync(path, PNG.sync.write(png));
+}
+
+const SPEC: ViewportSpec = { label: "desktop", viewport: "desktop", size: null };
+
+function side(over: Partial<HeatmapSide> = {}): HeatmapSide {
+  return {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "loaded",
+    ...over,
+  };
+}
+
+function result(over: Partial<HeatmapViewportResult>): HeatmapViewportResult {
+  return {
+    label: "desktop",
+    width: null,
+    height: null,
+    verdict: "identical",
+    prod: side(),
+    cand: side(),
+    size: { prod: null, cand: null, matched: true },
+    diffPixels: 0,
+    pctDiff: 0,
+    noiseFloorPixels: 0,
+    maskedCoverage: 0,
+    boundingBox: null,
+    hotspots: [],
+    findings: [],
+    heatmapPath: null,
+    ...over,
+  };
+}
+
+describe("parseViewports", () => {
+  it("resolves named presets", () => {
+    const specs = parseViewports("mobile,tablet,desktop");
+    expect(Array.isArray(specs)).toBe(true);
+    expect(specs as ViewportSpec[]).toEqual([
+      { label: "mobile", viewport: "mobile", size: null },
+      { label: "tablet", viewport: "tablet", size: null },
+      { label: "desktop", viewport: "desktop", size: null },
+    ]);
+  });
+
+  it("resolves WxH literals and picks the UA from the width", () => {
+    const specs = parseViewports("360x800,1920x1080") as ViewportSpec[];
+    expect(specs).toEqual([
+      { label: "360x800", viewport: "mobile", size: { width: 360, height: 800 } },
+      { label: "1920x1080", viewport: "desktop", size: { width: 1920, height: 1080 } },
+    ]);
+  });
+
+  it("errors on a malformed entry instead of skipping it", () => {
+    // A dropped entry shrinks the sweep silently, so the run would report a
+    // pass over screen sizes nobody looked at.
+    expect(parseViewports("mobile,1920X1O80,desktop")).toMatch(/invalid viewport: '1920X1O80'/);
+  });
+
+  it("errors on an empty list", () => {
+    expect(parseViewports("  ,  ")).toMatch(/is empty/);
+  });
+
+  it("the shipped default parses and covers mobile through to a very large screen", () => {
+    const specs = parseViewports(DEFAULT_VIEWPORTS) as ViewportSpec[];
+    expect(specs.length).toBe(6);
+    const widths = specs.map((s) => s.size?.width).filter((w): w is number => w != null);
+    expect(Math.max(...widths)).toBeGreaterThanOrEqual(2560);
+    expect(specs.some((s) => s.viewport === "mobile")).toBe(true);
+  });
+});
+
+describe("aggregateVerdict", () => {
+  it("one differing viewport out of six fails the whole sweep", () => {
+    const results = [
+      ...Array.from({ length: 5 }, (_, i) => result({ label: `v${i}`, verdict: "identical" })),
+      result({ label: "1024x768", verdict: "differs", diffPixels: 400 }),
+    ];
+    const agg = aggregateVerdict(results);
+    expect(agg.verdict).toBe("differs");
+    expect(agg.reason).toContain("1024x768");
+  });
+
+  it("differs beats inconclusive — a real finding outranks an unread one", () => {
+    const agg = aggregateVerdict([
+      result({ label: "a", verdict: "inconclusive", reason: "fontes carregando" }),
+      result({ label: "b", verdict: "differs", diffPixels: 2 }),
+    ]);
+    expect(agg.verdict).toBe("differs");
+  });
+
+  it("one inconclusive viewport is never a pass", () => {
+    const results = [
+      ...Array.from({ length: 5 }, (_, i) => result({ label: `v${i}`, verdict: "identical" })),
+      result({ label: "mobile", verdict: "inconclusive", reason: "seletor casou 0 elementos" }),
+    ];
+    const agg = aggregateVerdict(results);
+    expect(agg.verdict).toBe("inconclusive");
+    expect(agg.reason).toContain("mobile");
+  });
+
+  it("an empty sweep is inconclusive, not identical", () => {
+    // The floor. A sweep that compared nothing has established nothing, and
+    // "identical" here would be a green gate produced by doing no work.
+    expect(aggregateVerdict([]).verdict).toBe("inconclusive");
+  });
+
+  it("all clean is identical", () => {
+    expect(aggregateVerdict([result({}), result({ label: "mobile" })]).verdict).toBe("identical");
+  });
+});
+
+describe("exitCodeFor", () => {
+  it("maps each verdict to a distinct code", () => {
+    expect(exitCodeFor("identical")).toBe(EXIT_IDENTICAL);
+    expect(exitCodeFor("differs")).toBe(EXIT_DIFFERS);
+    expect(exitCodeFor("inconclusive")).toBe(EXIT_INCONCLUSIVE);
+    expect(new Set([EXIT_IDENTICAL, EXIT_DIFFERS, EXIT_INCONCLUSIVE]).size).toBe(3);
+  });
+});
+
+describe("judgePair", () => {
+  let dir: { path: string; cleanup: () => void };
+  let paths: ReturnType<typeof artifactPaths>;
+  beforeEach(() => {
+    dir = makeTmpDir();
+    paths = artifactPaths(dir.path, "t", "desktop");
+  });
+  afterEach(() => dir.cleanup());
+
+  it("byte-identical screenshots are identical", () => {
+    makePng(paths.prod, 40, 40, [120, 120, 120]);
+    makePng(paths.prodRepeat, 40, 40, [120, 120, 120]);
+    makePng(paths.cand, 40, 40, [120, 120, 120]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("identical");
+    expect(r.diffPixels).toBe(0);
+  });
+
+  it("ONE differing pixel fails — zero tolerance is real, not just configured", () => {
+    makePng(paths.prod, 40, 40, [120, 120, 120]);
+    makePng(paths.prodRepeat, 40, 40, [120, 120, 120]);
+    makePngWithOnePixelOff(paths.cand, 40, 40, [120, 120, 120]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("differs");
+    expect(r.diffPixels).toBe(1);
+    // The default 50px hotspot floor would have hidden this one; the gate and
+    // the hotspot list have to agree or the comment contradicts the verdict.
+    expect(r.hotspots.length).toBe(1);
+  });
+
+  it("different dimensions are inconclusive, NOT a pass by cropping", () => {
+    // The whole reason this file exists: a cand 20px shorter scores zero on the
+    // intersection, and zero used to read as parity.
+    makePng(paths.prod, 40, 60, [10, 10, 10]);
+    makePng(paths.prodRepeat, 40, 60, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.verdict).not.toBe("identical");
+    expect(r.reason).toMatch(/different dimensions/);
+    expect(r.size.matched).toBe(false);
+  });
+
+  it("a missing cand screenshot is inconclusive, never identical", () => {
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: null, error: "seletor não casou nenhum elemento" }),
+      prodRepeatScreenshot: null,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toContain("cand");
+  });
+
+  it("a selector matching two elements is inconclusive", () => {
+    // `.first()` would silently pick a different element on each side, and a
+    // comparison of the wrong pair looks exactly like one of the right pair.
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod, selector: ".card", matches: 2 }),
+      cand: side({ screenshot: paths.cand, selector: ".card", matches: 1 }),
+      prodRepeatScreenshot: null,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/matched 2 elements/);
+  });
+
+  it("a mismatched deviceScaleFactor is inconclusive", () => {
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod, devicePixelRatio: 2 }),
+      cand: side({ screenshot: paths.cand, devicePixelRatio: 1 }),
+      prodRepeatScreenshot: null,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/deviceScaleFactor/);
+  });
+
+  it("fonts still loading is inconclusive", () => {
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand, fontsStatus: "loading" }),
+      prodRepeatScreenshot: null,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/fonts were still loading/);
+  });
+
+  it("masks the pixels prod could not reproduce, and still fails the rest", () => {
+    // The wall version of this rule made a live storefront home page
+    // permanently unmeasurable over one animated tipbar, and a gate that can
+    // never pass gets switched off. The mask is derived from prod's own failure
+    // to reproduce itself — nobody chose those pixels — so it excludes them
+    // without becoming the tolerance knob this command refuses to have.
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePngWithOnePixelOff(paths.prodRepeat, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [200, 200, 200]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("differs");
+    expect(r.maskedCoverage).toBeGreaterThan(0);
+    // the masked region is a fraction of the frame, not the whole verdict
+    expect(r.diffPixels).toBeGreaterThan(1000);
+  });
+
+  it("masking cannot rescue a candidate — only the noisy pixels are excluded", () => {
+    // One noisy pixel in prod must not excuse a defect anywhere else.
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePngWithOnePixelOff(paths.prodRepeat, 40, 40, [10, 10, 10]);
+    makePngWithPatch(paths.cand, 40, 40, [10, 10, 10], { x: 20, y: 20, w: 4, h: 4 });
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("differs");
+    expect(r.diffPixels).toBe(16);
+  });
+
+  it("too much of the frame in motion is inconclusive, not a masked pass", () => {
+    // Masking most of the page and calling the remainder identical is the
+    // empty-read failure in a new costume.
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePngWithPatch(paths.prodRepeat, 40, 40, [10, 10, 10], { x: 0, y: 0, w: 40, h: 20 });
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.verdict).not.toBe("identical");
+    expect(r.reason).toMatch(/could not reproduce/);
+    expect(r.maskedCoverage).toBeGreaterThan(0.2);
+  });
+
+  it("a stable prod records a zero noise floor and lets the verdict stand", () => {
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePng(paths.prodRepeat, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.noiseFloorPixels).toBe(0);
+    expect(r.verdict).toBe("identical");
+  });
+
+  it("an unreadable screenshot is inconclusive rather than a crash or a pass", () => {
+    writeFileSync(join(dir.path, "broken.png"), "not a png");
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: join(dir.path, "broken.png") }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: join(dir.path, "broken.png"),
+    });
+    expect(r.verdict).toBe("inconclusive");
+  });
+});
+
+describe("imageHostDelta", () => {
+  it("says WHICH side each divergent host is on", () => {
+    // The direction is the actionable half: a host only prod has is content the
+    // candidate did not bring across; a host only cand has is usually a
+    // placeholder still in place. A flat symmetric difference hides that, and
+    // the reader has to go look both up.
+    expect(imageHostDelta(["a.cdn", "shared.io"], ["shared.io", "placehold.co"])).toEqual({
+      onlyProd: ["a.cdn"],
+      onlyCand: ["placehold.co"],
+    });
+  });
+
+  it("is empty on both sides when the providers match", () => {
+    expect(imageHostDelta(["shared.io"], ["shared.io"])).toEqual({ onlyProd: [], onlyCand: [] });
+  });
+});
+
+describe("the reason points at the cause, not at a symptom", () => {
+  let dir: { path: string; cleanup: () => void };
+  let paths: ReturnType<typeof artifactPaths>;
+  beforeEach(() => {
+    dir = makeTmpDir();
+    paths = artifactPaths(dir.path, "t", "desktop");
+  });
+  afterEach(() => dir.cleanup());
+
+  it("blames the selector, not the missing screenshot it caused", () => {
+    // A selector matching nothing produces no screenshot, and reporting the
+    // screenshot sends the reader hunting a capture bug that is not there.
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod, selector: "h1", matches: 1 }),
+      cand: side({ screenshot: null, selector: ".nope", matches: 0 }),
+      prodRepeatScreenshot: null,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/matched 0 elements/);
+  });
+});

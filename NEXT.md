@@ -312,14 +312,122 @@ packages/parity` first, which is easy to forget.
 
 ---
 
+## 16. `parity heatmap` — what the first real run left open
+
+The zero-tolerance gate and the `qa` agent shipped and were run against a live
+migration (farmrio prod × candidate). These are the findings that survived that
+run and the review that followed it, none of them blocking, all of them real.
+
+### 16a. Six copies of the page-stabilization sequence
+
+`goto → networkidle → wait → reloadIfOptionalFonts → waitForLayoutStable →
+stabilizeCarousels → scrollFullPage → waitForSkeletonsToResolve` now exists in
+`commands/heatmap.ts`, `commands/section.ts`, `commands/states.ts`,
+`extract/extract-component.ts`, `migrate.ts` (twice), `engine/collect.ts` and
+`engine/flows/shared.ts`.
+
+This matters more than ordinary duplication because **noise reduction is the
+main open problem for the gate**, and every improvement to it has to land in six
+places or five of them stay noisy. Extract `settlePage(page, {waitMs,
+scrollBudget})` into `engine/collect.ts` before doing any more stabilization
+work — otherwise the work is done six times or not at all.
+
+### 16b. `stabilizeCarousels` does not touch the Web Animations API
+
+It stubs `setInterval`/`setTimeout` and pokes Swiper/Splide/slick/KeenSlider.
+Anything driven by `element.animate()` or a CSS animation with a JS-driven
+`currentTime` is untouched — and that is most modern carousels and scroll
+effects. `document.getAnimations().forEach(a => { a.currentTime = 0; a.pause() })`
+is three lines. Pausing `<video>` and pinning `Math.random`/`Date.now` in the
+same init script are the obvious neighbours. Do it inside 16a's `settlePage`.
+
+Measured motivation: the farmrio home page differs from ITSELF by 23.3% of the
+frame across two captures 600ms apart, which is over the mask's coverage ceiling
+and therefore unmeasurable. The tipbar alone changes 98% of its own pixels.
+
+### 16c. The default sweep is too slow for a per-component loop
+
+Six viewports × (networkidle ≤8s + wait 2s + carousels ≤3s + `scrollFullPage`
+30s budget + skeletons ≤5s), sides in parallel, viewports sequential —
+2–3 minutes per invocation. `phases/pages.md` dispatches `qa` per `validate`
+row and `phases/triage-fix.md` again per PR with up to 3 fix cycles. On a
+50-component plan that is hours per round.
+
+Make the default `mobile,desktop` with the six-entry sweep behind
+`--viewports all`, and skip `scrollFullPage` in `--selector` mode when the
+element's box already sits within the first viewport.
+
+### 16d. Page mode cannot attribute below the box-tree caps
+
+`readBoxTree(page, "body")` uses the defaults `maxNodes: 400`, `maxDepth: 12`. A
+storefront `<body>` blows both, so every page-mode run is `truncated: true` and
+only the top of the page can be named; everything below is `unattributed`.
+
+Two related holes in `diff/box-tree.ts` that the gate makes visible:
+- `diffBoxTrees` caps at `maxDeltas: 200` and **does not fold that cap into
+  `truncated`**, so a hotspot whose owning delta was sliced off reports "no
+  box-tree delta explains it" — a false negative the disclaimer does not cover.
+- Deltas of ≤1px are dropped. The gate fails on a single pixel, so a 1px offset
+  fails the verdict and is invisible to the explainer.
+
+### 16e. The mask coverage ceiling is a guess
+
+`MAX_MASK_COVERAGE = 0.2` in `diff/noise-mask.ts`, with a 2px dilation. The one
+real data point is farmrio's home at 23.3% — just over, so still inconclusive.
+Both numbers need calibrating against several sites before anyone trusts them.
+Note the dilation grew that page's raw noise from 1.83M to 2.99M px (+64%),
+which is a large share of the ceiling decision.
+
+### 16f. The noise floor misses server-side variance
+
+The second prod capture is `+600ms` on the SAME page, which catches carousels,
+lazy content and animation but not a different banner on a fresh request — and
+on a storefront that is a large share of the real variance. A second navigation
+would catch it, at one extra page load per viewport on prod only. Cheap relative
+to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
+
+### 16g. Smaller, all confirmed
+
+- **Naming.** `parity heatmap` (a command that decides) sits one word away from
+  `parity section --heatmap` (a flag that renders an artifact) in the table
+  agents pick commands from — `skills/knowledge/parity/commands.md`.
+- **Overlap with `parity variance`.** Both answer "is this change attributable
+  to the code?" by measuring the same thing twice, with two vocabularies
+  (`comparable`/`scoreBudget` vs `noiseFloorPixels`/`maskedCoverage`). At
+  minimum `heatmap` should emit its noise number in a shape `variance` reads.
+- **`parity plan verify` has two slots for three verdicts.** `inconclusive`
+  collapses to `fail`, losing the distinction the gate exists to preserve. Add
+  `blocked`/`unmeasured`.
+- **No `/parity:` command for the gate.** `commands/validate.md` already takes
+  `--selector`; a `--gate` flag dispatching `qa` is the natural home.
+- **No test that `subagent_type: "X"` resolves to `agents/X.md`.**
+  `check-refs` validates paths, not agent names, and
+  `tests/plugin/manifest.test.ts` asserts two literal strings — a typo in a
+  third file is not caught. A scan over `skills/**` cross-checked against
+  `readdirSync("agents")`, with the `agents.length` floor the file already uses.
+- **`judgePair` has no minimum-area floor.** A `--selector` landing on a
+  collapsed wrapper on both sides yields a 1×1 match and exit 0. The repo
+  enforces the analogous floor in `isBoxTreeInconclusive`.
+- **Full-page capture clipping is unchecked.** Chromium tops out near 16384px.
+  Pinning `deviceScaleFactor: 1` moved that ceiling far out, but nothing
+  compares the captured height to `document.scrollHeight` — and both sides
+  clipping identically reads as parity.
+
+---
+
 ## Priority order for a follow-up PR
 
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-1. **Tests 4a–4d** — catch regressions in the new code.
-2. **15** (sync-skills at root) — convenience, low risk.
-3. **Everything else** in any order.
+1. **16a + 16b** (shared `settlePage`, freeze the Web Animations API) — these
+   two are the difference between the pixel gate being usable on a full page and
+   not, and 16a has to come first or the fix lands in one of six places.
+2. **16c** (sweep default) — the gate is dispatched in a loop; 2–3 min per call
+   is what makes people stop dispatching it.
+3. **Tests 4a–4d** — catch regressions in the new code.
+4. **15** (sync-skills at root) — convenience, low risk.
+5. **Everything else** in any order.
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)

@@ -222,6 +222,15 @@ function missingBrowserError(cause: unknown): Error {
 
 export interface ContextOptions {
   viewport: Viewport;
+  /**
+   * Exact pixel size, overriding the preset's. The preset still supplies the
+   * UA / isMobile / hasTouch, because those are what a site branches on to pick
+   * a layout — a 1024x768 context carrying a Pixel 7 UA gets served the mobile
+   * page at tablet width, which is not a breakpoint anyone ships. Used by
+   * `parity heatmap` to sweep intermediate widths without widening the
+   * `Viewport` enum, which the whole `report.json` schema is keyed on.
+   */
+  viewportSize?: { width: number; height: number };
   harPath?: string;
   tracesDir?: string;
   /** Force cohort/A-B cookies to a stable bucket */
@@ -288,6 +297,7 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
   const baseContext = VIEWPORT_PRESETS[opts.viewport];
   const ctx = await browser.newContext({
     ...baseContext,
+    ...(opts.viewportSize ? { viewport: opts.viewportSize, screen: opts.viewportSize } : {}),
     ...(opts.deviceScaleFactor != null ? { deviceScaleFactor: opts.deviceScaleFactor } : {}),
     // `full` (not `minimal`) so the downloaded HAR carries the complete
     // request waterfall + per-entry `timings` a HAR viewer/DevTools needs to

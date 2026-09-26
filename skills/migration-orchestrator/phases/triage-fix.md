@@ -48,10 +48,44 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
 1. Spawn `fixer` with the issue body and `base_branch: <target default branch>`
    → it creates a commit + PR off `main`.
 2. Run `runner` with the build command to catch regressions.
-3. **Review gate.** Spawn `reviewer` with the PR number + conventions. If
+3. **Review gate (code).** Spawn `reviewer` with the PR number + conventions. If
    `approved: false`, re-spawn the `fixer` with the `blockers` and repeat (max 2
    review cycles per issue, then escalate the issue to the user).
-4. **Merge gate.** Only a reviewer-approved PR merges:
+3b. **QA gate (pixels).** Invoke the Task tool with `subagent_type: "qa"`,
+   passing `scope`, `name`, `prod_url`, `cand_url` (**the PR's preview deploy**),
+   `selector`, `target_dir`, `plan_dir`, `pr` and `repo`. It posts the verdict
+   and the diff images on the PR itself. Same loop as step 3: `approved: false`
+   → re-spawn the `fixer` with its `findings`, max 2 cycles, then escalate.
+
+   `cand_url` must be the PR's preview, never localhost: the dev server is on
+   the base branch and would measure code the PR has not applied — the same
+   reason step 4 refuses to advance on an unmerged fix.
+
+   Why both: `reviewer` reads the diff and `qa` looks at the page. Clean code
+   that renders wrong passes the first and fails the second, and it is the
+   failure a client notices. A `qa` verdict of `inconclusive` is NOT a pass —
+   it means nothing was measured, and it blocks exactly like a rejection.
+
+   **Record both gates in `state.gates[<pr>]`** as they resolve. Without it a
+   compaction or a `/parity:resume` re-enters `fix` with no memory of whether
+   QA ran, and "only a PR approved by BOTH gates merges" becomes a claim with no
+   evidence — where the path of least resistance is to merge.
+
+   **When a finding is `image-source`**, do not send a fixer at it. Both sides
+   pulling images from different CDNs is one infrastructure decision, not a
+   per-component defect, and dispatching it per component turns day one of a
+   migration into an escalation storm — after which somebody stops running the
+   gate, which is worse than not having it. Report it ONCE to the user as a
+   migration-wide blocker, name the two hosts, and say plainly that pixel parity
+   is unreachable until it is resolved. Anything the user then decides to accept
+   is an `as-is` decision and theirs to make.
+
+   **When QA escalates**, say what happens to the round: the PR stays open, the
+   issue keeps its label, it is named in the round summary as deferred, and the
+   round advances with that issue excluded. An escalation with no stated exit
+   stalls the phase.
+4. **Merge gate.** Merge only when `state.gates[<pr>].review === "approved"`
+   **and** `state.gates[<pr>].qa === "identical"`:
    - `gh pr merge <pr> --squash --auto` when auto-merge is enabled.
    - If branch protection blocks auto-merge, **pause and ask the user to merge**
      — do NOT continue to `parity` against an unmerged fix (the dev server would
@@ -70,8 +104,12 @@ fix and its preview deploy shows all fixes together**. Process issues
 2. Spawn `fixer` with the issue body and `base_branch: <base>` → commit + PR
    **based on `<base>`** (the fixer passes `--base`). Append `{issue, pr, branch,
    base}` to `state.stack`.
-3. Build check + **review gate** exactly as merge mode (reviewer sees only the
-   incremental diff against `<base>` — the right unit to review).
+3. Build check + **the review gate** exactly as merge mode — the `reviewer` sees
+   only the incremental diff against `<base>`, which is the right unit to review.
+   **The QA gate does not run per-PR here.** A stacked PR's preview contains its
+   own fix plus every fix beneath it, so a `differs` there is not attributable to
+   that PR, and with no merge gate the verdict would block nothing anyway. QA
+   runs once, at `stack-review`, against the top branch.
 4. **No merge gate.** Leave the PR open. Do NOT merge, do NOT delete branches.
 5. Do NOT restore HEAD to `main` between issues — the next fixer branches off the
    previous fix branch to continue the chain.
@@ -81,8 +119,11 @@ interleave stack mode with the merge-gated `parity` loop — with nothing merged
 a re-score would measure unpatched code.
 
 ### stack-review  *(stack mode only)*
-The top branch (`state.stack[last].branch`) is the cumulative candidate. Report
-to the user:
+The top branch (`state.stack[last].branch`) is the cumulative candidate — so
+this is where the QA gate belongs in stack mode. Dispatch `qa` against the top
+PR's preview before reporting, and include its verdict below; a stack that is
+about to be landed in one go deserves one pixel verdict on what will actually
+ship. Report to the user:
 - The ordered stack (issue → PR → branch), bottom to top.
 - The **top PR's preview URL** — that deploy contains ALL the fixes together
   (Cloudflare Workers Builds / the platform's per-PR preview). This is the "one

@@ -21,6 +21,7 @@
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
+| `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all` |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
@@ -1130,6 +1131,111 @@ component directly.
   effect; 50ms is a feel.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
   finding — so it can gate a loop.
+
+## `parity heatmap` — the zero-tolerance gate
+
+`parity section` explains a difference. `parity heatmap` decides whether there
+is one. Different questions, so they are different commands — and only this one
+is safe to gate on, because it answers the same way twice and there is no flag
+that changes the answer.
+
+```bash
+# Whole page, every viewport
+parity heatmap --prod https://www.example.com --cand http://localhost:3000
+
+# One section, with the ported selector on the candidate side
+parity heatmap \
+  --prod https://www.example.com \
+  --cand http://localhost:3000 \
+  --selector '.vtex-store-components-3-x-container' \
+  --cand-selector '[data-fs-product-shelf]' \
+  --json
+```
+
+**Three verdicts, and the third one matters most.**
+
+| Verdict | Exit | Meaning |
+| --- | --- | --- |
+| `identical` | 0 | Zero differing pixels, at every viewport in the sweep. |
+| `differs` | 1 | At least one pixel differs somewhere. |
+| `inconclusive` | 2 | Two comparable things were not compared. **This is not a pass.** |
+
+A run goes `inconclusive` when any of these is true, and each is a case that
+used to read as success:
+
+- **The two screenshots are different sizes.** `diffScreenshots` crops to the
+  intersection, so a candidate 200px shorter than prod scores zero on the part
+  that overlaps. That is the largest difference there is and the number cannot
+  show it.
+- **The selector matched zero or several elements** on either side. Several is
+  the quiet one: `.first()` then picks whichever the DOM happens to order first,
+  and the two sides can silently land on different elements.
+- **`deviceScaleFactor` differs** between the sides. The same screen rasterised
+  at 1× and 2× never matches pixel for pixel.
+- **Fonts had not finished loading** (`document.fonts.status !== "loaded"`). The
+  fallback face renders, so the pixels differ while the computed styles agree.
+- **Prod could not reproduce enough of the frame.** Before comparing anything,
+  the command captures prod twice and diffs those. Whatever moved between two
+  reads of one URL did not move because of the candidate, so those pixels are
+  **masked out** of the comparison and everything else is still held to zero.
+  The mask is derived, not granted — nobody picked those pixels; prod nominated
+  them by failing to reproduce them, which is what keeps this from being the
+  tolerance knob the command refuses to have. Past 20% coverage the remainder is
+  not worth a verdict and the run is `inconclusive` with the percentage as the
+  reason. A missing second capture is also `inconclusive`: the floor is the
+  licence to demand zero, so a run without one has not earned the demand.
+
+**Viewport sweep.** `--viewports` takes a comma-separated list; each entry is a
+preset (`mobile`, `tablet`, `desktop`) or a literal `<width>x<height>`. Default:
+
+```
+mobile,tablet,1024x768,desktop,1920x1080,2560x1440
+```
+
+Every entry must be clean. One differing viewport fails the whole run — a
+breakpoint that only breaks at 1024px is invisible to a mobile-only check. A
+malformed entry is an argument error, not a skipped size: a sweep that quietly
+shrank would report a pass over screens nobody looked at.
+
+**What it tells the fixer.** Each hotspot is resolved to the element under it.
+The context is pinned to `deviceScaleFactor: 1`, so box-tree rects (CSS pixels)
+and heatmap coordinates (buffer pixels) are the same unit and can be joined
+directly. The command reports a typed finding — `offset`,
+`typography`, `color`, `spacing`, `size`, `image-source`, `missing`, `extra`, or
+`unattributed` when the box tree cannot say:
+
+```
+✗ 1920x1080   1234 differing pixels in 2 region(s)
+    [offset] logo (header>a[0]) sits 5px further left than prod (rect.offsetX: 24px → 19px) at 24,18 — 96×32.
+    [typography] h1 at 320,140 — 480×44: font-weight: 400 → 600.
+```
+
+`offset` comes from the box tree's own `rect.offsetX`/`rect.offsetY` deltas, so
+it names the element and the exact px and it still works when the pixels are not
+byte-identical — which is when you need it.
+
+`image-source` is the one finding a fixer cannot fix in CSS. Different image
+hosts mean different recompression, and pixel parity is unreachable until both
+sides use the same provider.
+
+**Why no tolerance flag.** The visual-regression check inside `parity run`
+passes `maxPctDiff: 999` deliberately — its verdict comes from an LLM and the
+percentage is context. Here the number *is* the verdict, so a knob that moves it
+is a knob that erases it. Antialiasing, font rasterisation and image
+recompression are causes to chase, and the command names them; they are not
+tolerances to grant.
+
+**Publishing to a PR (`--pr <n>`).** Uploads the failing viewports' diff images
+and posts (or edits) one comment with the verdict, the images and the findings,
+in English. Images go to `github.com/user-attachments/assets/…` — the only URL
+GitHub renders inline in a private repo, since its camo proxy cannot
+authenticate to `raw.githubusercontent.com`. The upload is undocumented, so the
+returned URL is verified with an **authenticated** `HEAD` (no redirect
+following) before it is embedded; anything that fails degrades to numbers and
+local paths. **None of it can change the verdict or the exit code.**
+
+`parity run` still produces its own heatmaps for the report's Visual Diff tab.
+Nothing was removed from it — this is an additional, stricter instrument.
 
 ## Pixel-perfect fix loop
 

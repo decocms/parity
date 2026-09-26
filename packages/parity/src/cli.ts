@@ -53,6 +53,7 @@ import { benchCommand } from "./commands/bench.ts";
 import { locateCommand } from "./commands/locate.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { mcpCommand } from "./commands/mcp.ts";
+import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { statesCommand } from "./commands/states.ts";
 import { varianceCommand } from "./commands/variance.ts";
@@ -1268,6 +1269,55 @@ program
         cand: opts.cand,
         viewports: opts.viewports,
         page: opts.page,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("heatmap")
+  .description(
+    "Is the candidate PIXEL-IDENTICAL to prod — yes, no, or 'nothing was compared'. Zero tolerance, no LLM, no flag to loosen it: one differing pixel fails. Sweeps mobile→2560px so a broken breakpoint cannot hide at the one size you checked, and captures prod twice first so a page that is not identical to itself reports its own noise floor instead of blaming the candidate. Use `parity section` to find out WHY something differs; use this to decide WHETHER it does.",
+  )
+  .requiredOption("--prod <url>", "Production URL (the reference)")
+  .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--selector <sel>",
+    "Compare only this section instead of the whole page. Without it the comparison is full-page.",
+  )
+  .option(
+    "--cand-selector <sel>",
+    "Selector on the CANDIDATE side, when the ported component no longer answers to --selector. Defaults to --selector.",
+  )
+  .option(
+    "--viewports <list>",
+    "Comma-separated. Each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>. Every entry must be clean for the run to pass.",
+    DEFAULT_VIEWPORTS,
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--pr <number>",
+    "Publish the verdict as a PR comment, with the diff images inline. Reporting only — a failure to publish never changes the verdict or the exit code.",
+  )
+  .option("--repo <owner/name>", "Repo for --pr. Defaults to whatever `gh` infers from the cwd.")
+  .option(
+    "--out-dir <dir>",
+    "Where to write the screenshots and heatmaps",
+    "./parity-output/heatmap",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await heatmapCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        selector: opts.selector,
+        candSelector: opts.candSelector,
+        viewports: opts.viewports,
+        wait: opts.wait,
+        pr: opts.pr,
+        repo: opts.repo,
+        outDir: opts.outDir,
         json: opts.json,
       }),
     );

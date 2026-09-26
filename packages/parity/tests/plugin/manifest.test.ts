@@ -241,3 +241,55 @@ describe("transpile phase", () => {
     expect(existsSync(resolve(root, "docs", "deco-migrate-boundary.md"))).toBe(true);
   });
 });
+
+describe("the QA gate", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  // A PR can pass lint, pass types, pass review, and render a visibly wrong
+  // page — the `reviewer` reads a diff, and a diff does not have pixels in it.
+  // Both gates have to exist, and they have to be described as different jobs,
+  // or the next person collapses them back into one.
+  it("is a distinct agent from the code reviewer", () => {
+    const qa = read("agents", "qa.md");
+    expect(qa).toMatch(/^---[\s\S]*?\nname:\s*qa\b/m);
+    expect(qa).toContain("PARITY_RESULT: {");
+    expect(qa).toContain("parity heatmap");
+  });
+
+  it("fails CLOSED — the reviewer's fail-open posture is wrong for pixels", () => {
+    // `reviewer.md` approves when it cannot read the diff, deliberately. An
+    // approval the QA did not measure is the one outcome this agent exists to
+    // prevent, so the opposite rule has to be written down where it is read.
+    const qa = read("agents", "qa.md");
+    expect(qa).toMatch(/fail closed/i);
+    expect(qa).toMatch(/inconclusive/i);
+  });
+
+  it("is not granted the file-editing tools — a QA that can fix stops rejecting", () => {
+    // Narrow on purpose: this asserts the TOOL GRANT, not that the agent cannot
+    // write a file. It has `Bash`, so of course it can. The claim being pinned
+    // is that nobody quietly adds Write/Edit to the front matter and turns the
+    // gate into a fixer.
+    const front = read("agents", "qa.md").split("---")[1] ?? "";
+    const tools = /tools:\s*\[([^\]]*)\]/.exec(front)?.[1];
+    expect(tools, "qa.md declares a tools list").toBeTruthy();
+    const granted = (tools as string).split(",").map((t) => t.trim());
+    expect(granted).toContain("Read");
+    expect(granted).not.toContain("Write");
+    expect(granted).not.toContain("Edit");
+  });
+
+  it("is dispatched at both gates: per component, and before a merge", () => {
+    expect(read("skills", "migration-orchestrator", "phases", "pages.md")).toContain(
+      'subagent_type: "qa"',
+    );
+    expect(read("skills", "migration-orchestrator", "phases", "triage-fix.md")).toContain(
+      'subagent_type: "qa"',
+    );
+  });
+
+  it("an inconclusive verdict is stated as a block, never a pass", () => {
+    const triage = read("skills", "migration-orchestrator", "phases", "triage-fix.md");
+    expect(triage).toMatch(/`inconclusive` is NOT a pass/);
+  });
+});
