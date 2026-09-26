@@ -23,7 +23,11 @@ page?".
 | --- | --- | --- |
 | *Which components exist on this site?* | `parity capture` | Inventory. Detects components across the sitemap and writes `migration-plan.json` — the contract the whole migration runs on. Run once per site, resumable. |
 | *Same, but I only want one page's components, no plan* | `parity extract` | Same detection engine, single snapshot, no plan and no theme. Narrower; prefer `capture` unless you explicitly do not want a plan. |
+| *Is this pixel-identical to prod?* | `parity heatmap` | The gate. Zero tolerance, every viewport from mobile to 2560px, no LLM. Answers `identical` / `differs` / `inconclusive` — and `inconclusive` (different sizes, selector matched ≠1, fonts not loaded, prod not stable against itself) is **not** a pass. Each hotspot comes back named: which element, which property, how many px. |
 | *Why does THIS component look different?* | `parity section` | Compares one selector on both sides **where the site puts it** — HTML diff, screenshots, computed styles, heatmap, and with `--prompt` a bundle the `fixer` reads. |
+
+**`heatmap` decides, `section` explains, `capture` discovers.** Gate a loop on
+`heatmap`; reach for `section` once it has told you something is wrong.
 
 **`capture` discovers, `section` compares.** If you already know which component
 is wrong, you want `section`; running a capture to answer that is minutes spent

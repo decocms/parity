@@ -71,9 +71,23 @@ already closed.
 2. `build` rows → one `porter` each (same fork as `porting`, and pass
    `source_dir` the same way). Flip each with
    `parity plan set-status <name> done` when it lands.
-3. `validate` rows → run the `command` the worksheet already built for you (it is
-   a ready `parity section` invocation, pointed at the row's reference), then
-   record the outcome: `parity plan verify <name> pass|fail --note "<what you saw>"`.
+3. `validate` rows → **make sure the candidate is serving the current code
+   first** (the `qa` agent cannot verify that for you outside a PR: `pull` and
+   restart the dev server via `runner` if anything landed since the last round).
+   Then invoke the Task tool with `subagent_type: "qa"`, passing:
+   `scope: "component"`, `name`, the row's `selector`, `prod_url`, `cand_url`,
+   `target_dir`, `plan_dir`. The plan has no cand-side selector — pass
+   `cand_selector` only if a porter reported one.
+
+   It runs `parity heatmap` (zero tolerance, every viewport), looks at the diff
+   images, records `parity plan verify` itself, and returns `approved` or not.
+   **Do not re-run `plan verify` after it** — it already did, and a second write
+   with a different note is how the plan starts disagreeing with itself.
+
+   The worksheet's own `command` is still the right thing to run by hand when
+   you want to UNDERSTAND a delta — `parity section` explains, `parity heatmap`
+   decides. And a `qa` verdict of `inconclusive` is not a pass: it means nothing
+   was measured, so the row stays open.
 4. A `fail` becomes an issue. Title MUST carry the page (see `issue-loop`) — dedup
    is by title, so two pages sharing a component would collide otherwise.
 4b. **Whenever the USER points at a defect the tooling did not surface**, record

@@ -20,6 +20,10 @@ vi.mock("../../src/commands/cache.ts", () => ({ cacheCommand: vi.fn(async () => 
 vi.mock("../../src/commands/compare.ts", () => ({ compareCommand: vi.fn(() => 0) }));
 vi.mock("../../src/commands/section.ts", () => ({ sectionCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/fix.ts", () => ({ fixCommand: vi.fn(async () => 0) }));
+vi.mock("../../src/commands/heatmap.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/commands/heatmap.ts")>()),
+  heatmapCommand: vi.fn(async () => 0),
+}));
 
 // Commander's Command instances carry option state across repeated
 // `parseAsync` calls on the same object (a boolean flag left unset in a
@@ -35,8 +39,9 @@ async function loadProgram() {
   const { compareCommand } = await import("../../src/commands/compare.ts");
   const { sectionCommand } = await import("../../src/commands/section.ts");
   const { fixCommand } = await import("../../src/commands/fix.ts");
+  const { heatmapCommand, DEFAULT_VIEWPORTS } = await import("../../src/commands/heatmap.ts");
   const { program } = await import("../../src/cli.ts");
-  return { migrateCommand, cacheGapCommand, cacheCommand, compareCommand, sectionCommand, fixCommand, program };
+  return { migrateCommand, cacheGapCommand, cacheCommand, compareCommand, sectionCommand, fixCommand, heatmapCommand, DEFAULT_VIEWPORTS, program };
 }
 
 async function run(program: Awaited<ReturnType<typeof loadProgram>>["program"], args: string[]) {
@@ -174,5 +179,63 @@ describe("command names that do not lie (#415)", () => {
       expect(fixCommand).toHaveBeenCalledTimes(1);
       expect(notices()).toMatch(/`parity fix` is deprecated.*`parity section --all`/);
     });
+  });
+});
+
+/**
+ * `heatmap` is its own verb, not a facet of `section`. The two answer different
+ * questions — `section` explains a difference, `heatmap` decides whether there
+ * is one — and an agent picking a command reads only the name (issue #415).
+ */
+describe("heatmap is a standalone command", () => {
+  let exitSpy: { mockRestore: () => void };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  });
+  afterEach(() => exitSpy.mockRestore());
+
+  it("routes to the heatmap handler with no deprecation notice", async () => {
+    const { program, heatmapCommand } = await loadProgram();
+    await run(program, ["heatmap", "--prod", "https://prod.example.com", "--cand", "https://cand.example.com"]);
+    expect(heatmapCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("sweeps every viewport by default — a single size is how a broken breakpoint passes", async () => {
+    const { program, heatmapCommand, DEFAULT_VIEWPORTS } = await loadProgram();
+    await run(program, ["heatmap", "--prod", "https://prod.example.com", "--cand", "https://cand.example.com"]);
+    const opts = (heatmapCommand as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
+    expect(opts.viewports).toBe(DEFAULT_VIEWPORTS);
+    expect(DEFAULT_VIEWPORTS.split(",").length).toBeGreaterThan(1);
+  });
+
+  it("passes --selector through, so section mode is reachable", async () => {
+    const { program, heatmapCommand } = await loadProgram();
+    await run(program, [
+      "heatmap",
+      "--prod",
+      "https://prod.example.com",
+      "--cand",
+      "https://cand.example.com",
+      "--selector",
+      "header",
+      "--cand-selector",
+      "[data-fs-header]",
+    ]);
+    const opts = (heatmapCommand as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
+    expect(opts).toMatchObject({ selector: "header", candSelector: "[data-fs-header]" });
+  });
+
+  it("exposes no flag that loosens the tolerance", async () => {
+    const { program } = await loadProgram();
+    const cmd = program.commands.find((c) => c.name() === "heatmap");
+    // Floor first. Without it, deleting or renaming the command leaves `flags`
+    // as "" — which matches nothing, and the assertion below goes green having
+    // inspected no command at all.
+    expect(cmd, "heatmap command is registered").toBeDefined();
+    const flags = (cmd?.options ?? []).map((o) => o.long);
+    expect(flags.length, "heatmap declares options").toBeGreaterThan(5);
+    expect(flags.join(" ")).not.toMatch(/threshold|tolerance|max-pct|min-region/);
   });
 });
