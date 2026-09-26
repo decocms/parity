@@ -10,7 +10,9 @@ import type { Page } from "playwright";
  * end up screenshot at different frames → "Hero banner completamente
  * diferente" critical false positive (issue #22).
  *
- * Strategy in two layers:
+ * Strategy in two layers (and see the in-page hook for what each one reaches —
+ * layer 1 misses `element.animate()` entirely, which is why the hook also pins
+ * the Web Animations API and media elements):
  *  1. INIT SCRIPT (loaded once per BrowserContext): runs before any page JS,
  *     stubs `setInterval`/`setTimeout` callbacks that mutate carousel state,
  *     and provides a global `window.__parityStabilizeCarousels()` hook.
@@ -47,7 +49,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
    * so the harness can log how many were stabilized.
    */
   window.__parityStabilizeCarousels = function () {
-    var counts = { swiper: 0, splide: 0, slick: 0, keenSlider: 0, generic: 0 };
+    var counts = { swiper: 0, splide: 0, slick: 0, keenSlider: 0, generic: 0, animations: 0, media: 0 };
 
     // 1. Swiper — most common in Deco sites. Two ways to find instances:
     //    - element.swiper (newer versions)
@@ -124,7 +126,46 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
       }
     } catch (_) {}
 
-    // 6. Set the freeze flag so future auto-advance ticks bail out (libs
+    // 6. Web Animations API — everything above is library-specific or
+    //    setInterval-driven, and neither reaches an animation started with
+    //    element.animate() or a CSS animation whose currentTime the page
+    //    drives. That is most modern scroll effects and a good share of
+    //    hand-rolled carousels: they slip through 1-5 entirely and land in a
+    //    different frame on each capture.
+    //
+    //    Pinning to 0 rather than just pausing, so two captures of the same
+    //    page agree on WHICH frame, not merely that it stopped moving.
+    //    Infinite animations report a null/Infinity duration, so currentTime
+    //    is set before the pause and failures are per-animation.
+    try {
+      if (typeof document.getAnimations === 'function') {
+        var anims = document.getAnimations();
+        for (var a = 0; a < anims.length; a++) {
+          try {
+            anims[a].currentTime = 0;
+            anims[a].pause();
+            counts.animations++;
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
+    // 7. Media elements. A <video> with autoplay is a slideshow by another
+    //    name, and the screenshot's animations:disabled does not touch it.
+    //    Seek to 0 for the same reason as above.
+    try {
+      var media = document.querySelectorAll('video, audio');
+      for (var m = 0; m < media.length; m++) {
+        try {
+          media[m].pause();
+          if (media[m].currentTime > 0) media[m].currentTime = 0;
+          media[m].autoplay = false;
+          counts.media++;
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    // 8. Set the freeze flag so future auto-advance ticks bail out (libs
     //    that check this flag before mutating slide index).
     window.__parityCarouselStop = true;
     return counts;
@@ -138,6 +179,10 @@ export interface StabilizeResult {
   slick: number;
   keenSlider: number;
   generic: number;
+  /** Web Animations API entries pinned to frame 0 and paused. */
+  animations: number;
+  /** `<video>`/`<audio>` elements paused and seeked to 0. */
+  media: number;
   total: number;
 }
 
@@ -159,6 +204,8 @@ export async function stabilizeCarousels(page: Page): Promise<StabilizeResult> {
     slick: 0,
     keenSlider: 0,
     generic: 0,
+    animations: 0,
+    media: 0,
     total: 0,
   };
   try {
@@ -176,7 +223,9 @@ export async function stabilizeCarousels(page: Page): Promise<StabilizeResult> {
       (counts.splide ?? 0) +
       (counts.slick ?? 0) +
       (counts.keenSlider ?? 0) +
-      (counts.generic ?? 0);
+      (counts.generic ?? 0) +
+      (counts.animations ?? 0) +
+      (counts.media ?? 0);
     if (total > 0) {
       // Repaint settle — the slide-pin may animate to 0 over 1-2 frames
       // even when we passed { duration: 0 }, since libraries often queue
@@ -189,6 +238,8 @@ export async function stabilizeCarousels(page: Page): Promise<StabilizeResult> {
       slick: counts.slick ?? 0,
       keenSlider: counts.keenSlider ?? 0,
       generic: counts.generic ?? 0,
+      animations: counts.animations ?? 0,
+      media: counts.media ?? 0,
       total,
     };
   } catch {
