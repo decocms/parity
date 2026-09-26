@@ -350,37 +350,35 @@ animations were real but they were not what moved those pixels.
 
 Still open from the original idea: pinning `Math.random` / `Date.now`.
 
-### 16h. `position: fixed` elements are captured unreliably
+### 16h. `position: fixed` elements are captured unreliably — DONE
 
-Found while verifying 16b. `captureSectionScreenshot` takes a full-page
-screenshot and crops it by `boundingBox()`. For a `position: fixed` element the
-two do not agree, and the crop can land on blank space.
+`captureSectionScreenshot` took a full-page screenshot and cropped it by
+`boundingBox()`. For a viewport-anchored element the two do not agree: the page
+coordinates the box reports and the place a full-page capture paints the element
+depend on the scroll offset at capture time. A live storefront's promo bar came
+out BLANK on the first capture and correct on the second, and that — not
+animation — was the whole of its "98% / 100% unstable against itself" reading.
 
-Reproduced on farmrio's promo bar (`.alert-component`, `position: fixed`,
-`top: 0`): the FIRST capture comes out white, the second comes out correct. That
-is the whole of the "98% / 100% unstable" noise-floor reading on that element —
-not animation, not the page moving, just one capture that missed.
+Two things were wrong and both had to be fixed:
 
-What the probes ruled out:
-- Not a repaint delay: two `requestAnimationFrame`s before the capture changes
-  nothing.
-- Not the scroll position alone: `boundingBox()` reports `y: 0` and
-  `window.scrollY` reports `0` at capture time, and the pixel at that
-  coordinate is still white on the first capture.
-- The page also **fights a scroll reset** — `window.scrollTo(0, 0)` followed by
-  400ms leaves `scrollY` at 229, so "scroll to top first" is not a one-liner
-  either.
+1. **Wrong tool.** `locator.screenshot()` clips in the space Playwright painted,
+   so it is right where the crop is wrong. Measured on three elements of one
+   page: `fixed` → the two paths DIFFER (crop blank, locator correct);
+   `relative`, 104px → byte-identical; `static`, 783px → differ by one pixel of
+   height, from rounding a fractional box. So nothing is traded away by
+   preferring the locator. The `preCapturedFullPng` crop path is kept for
+   `extract` (N components, one screenshot), but a fixed/sticky element falls
+   back to the locator even there.
 
-Why it matters beyond the gate: every sticky header and every promo bar on a
-storefront is `position: fixed` or `sticky`, and this affects `parity section`
-and `parity extract` identically — the same family as the device-pixel-ratio
-crop bug in #433, and found the same way.
+2. **Wrong moment.** For a viewport-anchored element the SCROLL POSITION IS
+   PART OF ITS STATE. The settle sequence ends with `scrollFullPage`, and a
+   hide-on-scroll bar is gone by then — the second attempt photographed the
+   hero image the bar had been covering. Fixed by pinning to the top first, and
+   asking repeatedly: one `scrollTo(0, 0)` is not enough, a real page sat at
+   229px four hundred milliseconds after being told to go to zero.
 
-Worth measuring next: whether `page.locator(sel).screenshot()` (Playwright
-crops it itself, in the same coordinate space it painted) is correct here where
-the full-page-plus-crop path is not. The full-page path exists to preserve
-Tailwind/@media/global CSS context (issue #51), so if the locator path is
-correct this becomes a choice per element rather than a rewrite.
+Result: the element went from 100% unstable (unmeasurable at any tolerance,
+forever) to `identical`, 0 pixels, against itself.
 
 ### 16c. The default sweep is too slow for a per-component loop
 
@@ -457,12 +455,9 @@ to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-1. **16h** (`position: fixed` capture) — a wrong crop is worse than a noisy one:
-   it produces a confident verdict about pixels nobody looked at, and it hits
-   every storefront's sticky header. Same family as #433.
-2. **16c** (sweep default) — the gate is dispatched in a loop; 2–3 min per call
+1. **16c** (sweep default) — the gate is dispatched in a loop; 2–3 min per call
    is what makes people stop dispatching it.
-3. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
+2. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
    through the in-page hook without it, so this is hygiene that makes the NEXT
    stabilization change cheap, not a blocker for one.
 3. **Tests 4a–4d** — catch regressions in the new code.
