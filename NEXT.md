@@ -420,21 +420,44 @@ Three fixes:
   routinely silent about exactly what the verdict was rejecting for. Left alone
   for the human-facing commands, where 0.5px rows are noise.
 
-### 16e. The mask coverage ceiling is a guess
+### 16e. The mask coverage ceiling — measured once more, still a guess
 
-`MAX_MASK_COVERAGE = 0.2` in `diff/noise-mask.ts`, with a 2px dilation. The one
-real data point is farmrio's home at 23.3% — just over, so still inconclusive.
-Both numbers need calibrating against several sites before anyone trusts them.
-Note the dilation grew that page's raw noise from 1.83M to 2.99M px (+64%),
-which is a large share of the ceiling decision.
+`MAX_MASK_COVERAGE = 0.2` with a 2px dilation. Data after 16b/16h/#433 landed,
+on one site:
 
-### 16f. The noise floor misses server-side variance
+| subject | masked coverage |
+| --- | --- |
+| a section (`header`) | **0.0%** |
+| the home page | 11.5% on one run, 19.4% on another |
 
-The second prod capture is `+600ms` on the SAME page, which catches carousels,
-lazy content and animation but not a different banner on a fresh request — and
-on a storefront that is a large share of the real variance. A second navigation
-would catch it, at one extra page load per viewport on prod only. Cheap relative
-to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
+The section reading is the one that matters most and it is clean. The page
+readings straddle uncomfortably close to the ceiling, and they move by eight
+points between runs — so 20% is neither obviously right nor obviously wrong,
+and picking a different number off one site would be replacing a guess with a
+guess. Needs several sites before anyone touches it.
+
+Worth remembering when it is touched: dilation is a large share of the number
+(it grew one page's raw noise from 1.83M to 2.99M px, +64%).
+
+### 16f. Server-side variance in the noise floor — MEASURED, NOT BUILDING
+
+The idea was to make prod's second capture a fresh navigation rather than
+`+600ms` on the same page, so the mask would also cover rotating banners and
+other server-side variance. Measured both ways on the same site:
+
+| subject | same page, +600ms | fresh navigation |
+| --- | --- | --- |
+| a section | 0.0% | 0.0% |
+| the home page | 11.5% | **11.2%** |
+
+The fresh navigation is not better. It is three tenths of a point *lower*,
+which is noise, not signal — so the premise does not hold here, and the cost is
+a whole extra page load per viewport on every dispatch of a command that runs
+in a loop.
+
+Not building it. Revisit only if a site turns up where a banner demonstrably
+rotates per request; the measurement above is the thing to re-run there, and it
+takes ten minutes.
 
 ### 16g. Smaller findings — mostly DONE
 
@@ -476,11 +499,21 @@ could not look" keeps the row open.
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-**§16 is closed except 16d–16g**, which are the smaller confirmed findings.
+**§16 is closed.** Everything in it is either shipped, or measured and
+deliberately not built (16f), or waiting on data nobody has yet (16e). Two
+judgement calls are left and they belong to a person, not a queue: the
+command's **name**, and whether `heatmap`'s noise number and `parity variance`
+should become one concept.
+
+What the chain of §16 fixes bought, on the site it was all measured against:
+its home page went from **unmeasurable** (23.3% of the frame in motion, over
+the ceiling, inconclusive forever) to measurable — and immediately reported a
+candidate **1198px shorter than prod**, which no amount of tolerance tuning
+would ever have surfaced.
 
 1. **Tests 4a–4d** — catch regressions in the new code.
 2. **15** (sync-skills at root) — convenience, low risk.
-3. **16d–16g** and everything else, in any order.
+3. **Everything else** in any order.
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)
