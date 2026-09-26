@@ -139,3 +139,20 @@ export function applyMask(pngPath: string, mask: NoiseMask, outPath: string): vo
   }
   writeFileSync(outPath, PNG.sync.write(png));
 }
+
+/**
+ * Width and height straight out of the IHDR chunk — no decode.
+ *
+ * Used to compare two images' sizes before doing anything expensive with
+ * them. Returns null for anything that is not a readable PNG header, which
+ * the caller reports rather than guesses around.
+ */
+export function readPngSize(pngPath: string): { width: number; height: number } | null {
+  try {
+    const head = readFileSync(pngPath).subarray(0, 24);
+    if (head.length < 24) return null;
+    return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+  } catch {
+    return null;
+  }
+}

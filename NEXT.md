@@ -380,17 +380,23 @@ Two things were wrong and both had to be fixed:
 Result: the element went from 100% unstable (unmeasurable at any tolerance,
 forever) to `identical`, 0 pixels, against itself.
 
-### 16c. The default sweep is too slow for a per-component loop
+### 16c. Sweep default — DONE
 
-Six viewports × (networkidle ≤8s + wait 2s + carousels ≤3s + `scrollFullPage`
-30s budget + skeletons ≤5s), sides in parallel, viewports sequential —
-2–3 minutes per invocation. `phases/pages.md` dispatches `qa` per `validate`
-row and `phases/triage-fix.md` again per PR with up to 3 fix cycles. On a
-50-component plan that is hours per round.
+Default is now `mobile,desktop`; `--viewports all` expands to the six. Measured
+on a live storefront section: **90s for the full sweep, 36s for the default**.
 
-Make the default `mobile,desktop` with the six-entry sweep behind
-`--viewports all`, and skip `scrollFullPage` in `--selector` mode when the
-element's box already sits within the first viewport.
+Two changes got there. The default itself, and skipping the 30s `scrollFullPage`
+when the target section is already inside the first viewport — it has already
+loaded, so scrolling the whole document to photograph a header was pure cost,
+paid twice per viewport on every dispatch. Page mode still always scrolls.
+
+`phases/pages.md` now asks for `--viewports all` at page closure, which is the
+moment worth paying for it.
+
+Found while measuring: masking ran BEFORE the prod/cand size comparison, so a
+candidate of a different size made `applyMask` throw and the run reported
+"prod's self-check failed" — blaming the reference for the candidate's defect,
+on the single most important verdict this command gives. Fixed and tested.
 
 ### 16d. Page mode cannot attribute below the box-tree caps
 
@@ -455,9 +461,7 @@ to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
 Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
 agent, resume command, root AGENTS.md, TanStack template). Remaining:
 
-1. **16c** (sweep default) — the gate is dispatched in a loop; 2–3 min per call
-   is what makes people stop dispatching it.
-2. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
+1. **16a** (shared `settlePage`) — demoted. 16b reached all seven call sites
    through the in-page hook without it, so this is hygiene that makes the NEXT
    stabilization change cheap, not a blocker for one.
 3. **Tests 4a–4d** — catch regressions in the new code.

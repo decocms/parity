@@ -1191,11 +1191,23 @@ used to read as success:
   licence to demand zero, so a run without one has not earned the demand.
 
 **Viewport sweep.** `--viewports` takes a comma-separated list; each entry is a
-preset (`mobile`, `tablet`, `desktop`) or a literal `<width>x<height>`. Default:
+preset (`mobile`, `tablet`, `desktop`) or a literal `<width>x<height>`.
 
 ```
-mobile,tablet,1024x768,desktop,1920x1080,2560x1440
+default:            mobile,desktop
+--viewports all:    mobile,tablet,1024x768,desktop,1920x1080,2560x1440
 ```
+
+Two by default, not six. One screen size is how a broken breakpoint passes a
+gate — but this command is dispatched in a loop (per component, then per PR,
+then per fix cycle), and each viewport is a full navigate-and-settle on both
+sides. Measured on a live storefront section: **36s for the default, 90s for
+`all`**. Ask for `all` when closing a page; leave the default in the loop.
+
+A section already inside the first viewport skips the 30s full-page scroll —
+it has already loaded, and scrolling the whole document to photograph a header
+was the single most expensive step in the capture. Page mode always scrolls:
+there the subject *is* everything below the fold.
 
 Every entry must be clean. One differing viewport fails the whole run — a
 breakpoint that only breaks at 1024px is invisible to a mobile-only check. A

@@ -79,7 +79,7 @@ already closed.
    `target_dir`, `plan_dir`. The plan has no cand-side selector — pass
    `cand_selector` only if a porter reported one.
 
-   It runs `parity heatmap` (zero tolerance, every viewport), looks at the diff
+   It runs `parity heatmap` (zero tolerance), looks at the diff
    images, records `parity plan verify` itself, and returns `approved` or not.
    **Do not re-run `plan verify` after it** — it already did, and a second write
    with a different note is how the plan starts disagreeing with itself.
@@ -108,7 +108,11 @@ already closed.
    - `parity states` on the page's interactive components reports no LOST hover
      effect and no `missing-transition`. Layout parity with dead hovers reads as
      finished and is not: it is the complaint that arrives after sign-off;
-   - the build is green at the commit that closes it.
+   - the build is green at the commit that closes it;
+   - and the page's own components pass `qa` with `--viewports all`. The
+     per-component loop runs two viewports to stay fast; closing a page is the
+     moment to pay for the full sweep, because a breakpoint that only breaks at
+     1024px is invisible to both of them.
 
    Then set the page status:
    `done` if content is live, `code` if the route works but the CMS has nothing

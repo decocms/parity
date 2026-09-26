@@ -42,7 +42,9 @@ rejecting.
      --selector '<selector>' --json
    ```
    Add `--cand-selector` only if you were given one. Omit both to compare the
-   whole page. With a `pr`, add `--pr <pr> --repo <repo>` so the verdict and the
+   whole page. The default sweep is two viewports, which is what a per-component
+   loop can afford; add `--viewports all` when you were told this is a page
+   being closed. With a `pr`, add `--pr <pr> --repo <repo>` so the verdict and the
    diff images land on the PR — `--repo` is not optional, because you are not
    running inside the target repo and `gh` would otherwise guess wrong.
 

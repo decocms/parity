@@ -5,7 +5,7 @@ import type { Browser, Page } from "playwright";
 import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
-import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask } from "../diff/noise-mask.ts";
+import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
@@ -151,11 +151,27 @@ export interface ViewportSpec {
 }
 
 /**
- * Mobile through to a very large desktop, with the intermediates where
- * storefront breakpoints actually sit. One screen size is how a broken
- * breakpoint passes a gate.
+ * The full sweep: mobile through to a very large desktop, with the
+ * intermediates where storefront breakpoints actually sit. Reached by the
+ * literal `all`.
  */
-export const DEFAULT_VIEWPORTS = "mobile,tablet,1024x768,desktop,1920x1080,2560x1440";
+export const ALL_VIEWPORTS = "mobile,tablet,1024x768,desktop,1920x1080,2560x1440";
+
+/**
+ * What a bare invocation runs.
+ *
+ * Two, not six. One screen size is how a broken breakpoint passes a gate — but
+ * this command is dispatched in a LOOP (once per component in the page loop,
+ * again per PR in the fix loop, up to three times with fix cycles), and each
+ * viewport costs a full navigate-and-settle on both sides. Six of them is
+ * two to three minutes per call, which on a fifty-component plan is hours per
+ * round, and the honest consequence of that is people stop dispatching the
+ * gate. A gate that gets switched off catches nothing.
+ *
+ * `--viewports all` when you want the sweep, and the phase that closes a page
+ * should ask for it.
+ */
+export const DEFAULT_VIEWPORTS = "mobile,desktop";
 
 /** Below this width a site is being served its mobile layout, so use the mobile UA. */
 const MOBILE_UA_MAX_WIDTH = 767;
@@ -167,7 +183,7 @@ const MOBILE_UA_MAX_WIDTH = 767;
  * nobody looked at.
  */
 export function parseViewports(raw: string): ViewportSpec[] | string {
-  const entries = raw
+  const entries = (raw.trim() === "all" ? ALL_VIEWPORTS : raw)
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
@@ -531,6 +547,36 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
       };
     }
 
+    // Size check BEFORE masking, not after. The mask is built from prod's two
+    // captures, so applying it to a candidate of a different size throws —
+    // and that throw used to surface as "prod's self-check failed", blaming
+    // the reference for the candidate's defect. Different dimensions is its
+    // own verdict and it is the most important one this command gives.
+    const candSize = readPngSize(cand.screenshot as string);
+    if (!candSize) {
+      return {
+        ...base,
+        noiseFloorPixels,
+        maskedCoverage,
+        verdict: "inconclusive",
+        reason: "the candidate screenshot could not be read",
+      };
+    }
+    if (candSize.width !== mask.width || candSize.height !== mask.height) {
+      return {
+        ...base,
+        size: {
+          prod: [mask.width, mask.height],
+          cand: [candSize.width, candSize.height],
+          matched: false,
+        },
+        noiseFloorPixels,
+        maskedCoverage,
+        verdict: "inconclusive",
+        reason: `different dimensions (prod ${mask.width}×${mask.height}, cand ${candSize.width}×${candSize.height}) — the comparison would only look at the intersection`,
+      };
+    }
+
     if (mask.masked > 0) {
       // Strike the moving pixels out of BOTH sides and compare the copies. The
       // mask is derived from prod's own failure to reproduce itself, not chosen
@@ -734,15 +780,23 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       stabilizeCarousels(page).catch(() => undefined),
       new Promise<void>((r) => setTimeout(r, 3_000)),
     ]);
-    const scrollBudget = 30_000;
-    await Promise.race([
-      scrollFullPage(page, scrollBudget).catch(() => undefined),
-      new Promise<void>((r) => setTimeout(r, scrollBudget + 2_000)),
-    ]);
-    await Promise.race([
-      waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-      new Promise<void>((r) => setTimeout(r, 5_000)),
-    ]);
+    // The full-page scroll exists to trigger lazy sections, and it owns a 30s
+    // budget — the single most expensive step in a capture. A section that is
+    // already inside the first viewport has already loaded, so scrolling the
+    // whole document to photograph a header is pure cost, paid twice a
+    // viewport, on every dispatch. Page mode still needs it: there the subject
+    // IS everything below the fold.
+    if (!(await isAlreadyOnScreen(page, args.selector))) {
+      const scrollBudget = 30_000;
+      await Promise.race([
+        scrollFullPage(page, scrollBudget).catch(() => undefined),
+        new Promise<void>((r) => setTimeout(r, scrollBudget + 2_000)),
+      ]);
+      await Promise.race([
+        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
+        new Promise<void>((r) => setTimeout(r, 5_000)),
+      ]);
+    }
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
@@ -795,6 +849,31 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     await ctx.close().catch(() => undefined);
   }
   return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * Is the comparison's subject wholly inside the first viewport already?
+ *
+ * Only ever true in section mode, and only for an element that resolves to
+ * exactly one node with a box above the fold. Anything uncertain — no
+ * selector, no match, several matches, no box, an evaluate that throws —
+ * answers `false` and pays for the scroll, because the cost of scrolling when
+ * you did not need to is seconds and the cost of not scrolling when you did is
+ * a screenshot of a skeleton.
+ */
+async function isAlreadyOnScreen(page: Page, selector: string | null): Promise<boolean> {
+  if (!selector) return false;
+  try {
+    const loc = page.locator(selector);
+    if ((await loc.count()) !== 1) return false;
+    const box = await loc.first().boundingBox({ timeout: 2_000 });
+    if (!box) return false;
+    const viewport = page.viewportSize();
+    if (!viewport) return false;
+    return box.y >= 0 && box.y + box.height <= viewport.height;
+  } catch {
+    return false;
+  }
 }
 
 /**
