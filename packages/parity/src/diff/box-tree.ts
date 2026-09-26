@@ -628,7 +628,13 @@ export function diffBoxTrees(
     onlyInProd: onlyInProd.map(brief("prod")),
     onlyInCand: onlyInCand.map(brief("cand")),
     deltas: deltas.slice(0, maxDeltas),
-    truncated: opts.truncated ?? false,
+    // The delta cap counts as truncation. It did not, and that was a false
+    // negative the disclaimer did not cover: a caller that resolves a visual
+    // difference to a node and finds no delta for it would read "nothing
+    // explains this" when the explanation had merely been sliced off the end
+    // of a sorted list. `truncated` is the one flag saying absence is not
+    // proof, so every way of producing absence has to set it.
+    truncated: (opts.truncated ?? false) || deltas.length > maxDeltas,
   };
 }
 

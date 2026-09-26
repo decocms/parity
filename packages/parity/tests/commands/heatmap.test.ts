@@ -10,6 +10,7 @@ import {
   EXIT_INCONCLUSIVE,
   type HeatmapSide,
   type HeatmapViewportResult,
+  MIN_COMPARABLE_PIXELS,
   type ViewportSpec,
   aggregateVerdict,
   artifactPaths,
@@ -512,5 +513,84 @@ describe("the reason points at the cause, not at a symptom", () => {
     });
     expect(r.verdict).toBe("inconclusive");
     expect(r.reason).toMatch(/matched 0 elements/);
+  });
+});
+
+describe("floors on what counts as a verdict", () => {
+  let dir: { path: string; cleanup: () => void };
+  let paths: ReturnType<typeof artifactPaths>;
+  beforeEach(() => {
+    dir = makeTmpDir();
+    paths = artifactPaths(dir.path, "t", "desktop");
+  });
+  afterEach(() => dir.cleanup());
+
+  it("a tiny crop is inconclusive, not a pass", () => {
+    // A selector landing on a collapsed wrapper — an sr-only label, a
+    // zero-height flex child — trivially matches on both sides and used to
+    // return 0 and exit 0. A green verdict produced by comparing almost
+    // nothing is the failure this command exists to refuse.
+    makePng(paths.prod, 4, 4, [10, 10, 10]);
+    makePng(paths.prodRepeat, 4, 4, [10, 10, 10]);
+    makePng(paths.cand, 4, 4, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.verdict).not.toBe("identical");
+    expect(r.reason).toMatch(/only 16 pixels were compared/);
+  });
+
+  it("the floor is a real threshold, not 0", () => {
+    expect(MIN_COMPARABLE_PIXELS).toBeGreaterThan(1);
+  });
+
+  it("an ordinary section clears the floor", () => {
+    makePng(paths.prod, 40, 40, [10, 10, 10]);
+    makePng(paths.prodRepeat, 40, 40, [10, 10, 10]);
+    makePng(paths.cand, 40, 40, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("identical");
+  });
+});
+
+describe("counts that would argue with their own verdict", () => {
+  it("does not print '0 pixels in total' next to `differs`", () => {
+    // A count and a verdict that contradict each other in one sentence let the
+    // reader believe whichever half suits them.
+    const agg = aggregateVerdict([
+      result({ label: "desktop", verdict: "differs", diffPixels: null }),
+    ]);
+    expect(agg.verdict).toBe("differs");
+    expect(agg.reason).not.toMatch(/0 pixels/);
+  });
+
+  it("does print the count when there is one", () => {
+    const agg = aggregateVerdict([
+      result({ label: "desktop", verdict: "differs", diffPixels: 1234 }),
+    ]);
+    expect(agg.reason).toContain("1234 pixels");
+  });
+});
+
+describe("parseViewports rejects a repeated entry", () => {
+  it("because both runs would write to the same artifact paths", () => {
+    expect(parseViewports("mobile,desktop,mobile")).toMatch(/appears twice/);
+  });
+
+  it("and the shipped defaults contain no repeats", () => {
+    for (const list of [DEFAULT_VIEWPORTS, ALL_VIEWPORTS]) {
+      expect(Array.isArray(parseViewports(list)), list).toBe(true);
+    }
   });
 });
