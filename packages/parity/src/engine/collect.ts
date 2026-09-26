@@ -5,9 +5,9 @@ import type {
   PageCapture,
   Side,
   Viewport,
+  WebVitalStat,
   WebVitals,
   WebVitalsStats,
-  WebVitalStat,
 } from "../types/schema.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 
@@ -130,7 +130,9 @@ async function captureVitalsSample(
 ): Promise<WebVitals | null> {
   const page = await context.newPage();
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs }).catch(() => undefined);
+    await page
+      .goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs })
+      .catch(() => undefined);
     await page
       .waitForLoadState("networkidle", { timeout: Math.min(4_000, timeoutMs) })
       .catch(() => undefined);
@@ -378,8 +380,7 @@ async function responseToEntry(resp: Response): Promise<NetworkEntry> {
   // buffer binary assets just to count bytes.
   const contentLength = parseIntOrNull(headers["content-length"]);
   const bytes =
-    contentLength ??
-    (isSmallTextResource(req.resourceType()) ? await safeBodySize(resp) : null);
+    contentLength ?? (isSmallTextResource(req.resourceType()) ? await safeBodySize(resp) : null);
   return {
     url: resp.url(),
     method: req.method(),
@@ -448,6 +449,95 @@ export const SKELETON_SELECTOR =
   "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
 
 /**
+ * Bring a freshly navigated page to a state two captures of it can agree on.
+ *
+ * Every capture path in this repo runs some prefix of the same sequence —
+ * `parity section`, `states`, `heatmap`, `capture`/`migrate` — and they had
+ * drifted into five hand-copied variants. That is not just repetition: noise
+ * reduction is the open problem for pixel comparison, so every improvement to
+ * settling had to be applied five times or four of them stayed noisy.
+ *
+ * The steps are all opt-out rather than opt-in, because the safe default is to
+ * wait longer, and a caller skipping one should have to say so. The existing
+ * callers differ for real reasons and pass flags accordingly: `states` never
+ * scrolls (it measures hover on one component, and scrolling is pure cost),
+ * `migrate` skips the font reload and the layout-stable read (it predates
+ * both), and `section` scrolls only when it is going to take a screenshot.
+ *
+ * Navigation stays with the caller: they use different timeouts and disagree
+ * about what an HTTP error means, and folding that in here would make this a
+ * second, worse `goto`.
+ */
+export interface SettlePageOptions {
+  /** Extra ms to wait before measuring anything. */
+  waitMs?: number;
+  /** Reload when only optional fonts were still pending. */
+  fonts?: boolean;
+  /** Wait for the document to stop growing, and report whether it did. */
+  layoutStable?: boolean;
+  /** Pin carousels, freeze animations, pause media. */
+  stabilize?: boolean;
+  /** Scroll the whole document so lazy content loads. */
+  scroll?: boolean;
+  scrollBudgetMs?: number;
+  /** Wait for skeletons to resolve. Defaults to whatever `scroll` is. */
+  skeletons?: boolean;
+}
+
+export interface SettlePageResult {
+  /** Present when `layoutStable` ran — lets a caller say it gave up. */
+  settle?: LayoutSettle;
+}
+
+export async function settlePage(
+  page: Page,
+  opts: SettlePageOptions = {},
+): Promise<SettlePageResult> {
+  const {
+    waitMs = 0,
+    fonts = true,
+    layoutStable = true,
+    stabilize = true,
+    scroll = true,
+    scrollBudgetMs = 30_000,
+    skeletons = scroll,
+  } = opts;
+
+  const out: SettlePageResult = {};
+  if (waitMs > 0) await page.waitForTimeout(waitMs);
+  // `waitMs` is a guess about the other side's timing; this is the measurement.
+  if (fonts) await reloadIfOptionalFonts(page, waitMs);
+  if (layoutStable) out.settle = await waitForLayoutStable(page);
+
+  // Before the screenshot AND before any computed-style read: the motivating
+  // bug for this step is a section that shifts between visible and invisible
+  // mid-rotation, which moves both. Capped so a wedged page cannot hang here.
+  if (stabilize) {
+    await Promise.race([
+      stabilizeCarousels(page).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 3_000)),
+    ]);
+  }
+
+  // Issue #51: lazy content and Tailwind JIT classes only resolve once the
+  // page has scrolled and the skeletons have settled. Without it a capture can
+  // catch a frame where the candidate still shows its SSR placeholder.
+  if (scroll) {
+    await Promise.race([
+      scrollFullPage(page, scrollBudgetMs).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, scrollBudgetMs + 2_000)),
+    ]);
+  }
+  if (skeletons) {
+    await Promise.race([
+      waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 5_000)),
+    ]);
+  }
+  return out;
+}
+
+/**
  * Poll the page until skeleton placeholders disappear (or `maxMs` elapses).
  *
  * Heavy storefronts (VTEX intelligent search shelves, Shopify collection
@@ -503,10 +593,7 @@ const SETTLE_INTERVAL_MS = 200;
  * and never silently succeeds: when the budget runs out the caller gets
  * `stable: false` and is expected to say so next to the numbers.
  */
-export async function waitForLayoutStable(
-  page: Page,
-  maxMs = 8_000,
-): Promise<LayoutSettle> {
+export async function waitForLayoutStable(page: Page, maxMs = 8_000): Promise<LayoutSettle> {
   const start = Date.now();
   const sample = () =>
     page
@@ -523,7 +610,8 @@ export async function waitForLayoutStable(
     const now = await sample();
     samples++;
     if (!now) break;
-    repeats = last && now.height === last.height && now.elements === last.elements ? repeats + 1 : 0;
+    repeats =
+      last && now.height === last.height && now.elements === last.elements ? repeats + 1 : 0;
     last = now;
     if (repeats + 1 >= SETTLE_SAMPLES) {
       return { stable: true, heightPx: now.height, waitedMs: Date.now() - start, samples };

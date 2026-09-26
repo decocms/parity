@@ -3,15 +3,9 @@ import type { BrowserContext, Page } from "playwright";
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { diffMotion, formatMotionDiff } from "../diff/motion.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
-import {
-  formatSettleCaveat,
-  type LayoutSettle,
-  reloadIfOptionalFonts,
-  waitForLayoutStable,
-} from "../engine/collect.ts";
+import { formatSettleCaveat, type LayoutSettle, settlePage } from "../engine/collect.ts";
 import { type BoxNode, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
 import { type MotionSnapshot, readMotion } from "../engine/motion.ts";
 import { parseViewport } from "./section.ts";
 
@@ -394,13 +388,9 @@ async function gatherStates(
       return out;
     }
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
-    await reloadIfOptionalFonts(page, opts.waitMs);
-    out.settle = await waitForLayoutStable(page);
-    await Promise.race([
-      stabilizeCarousels(page).catch(() => undefined),
-      new Promise<void>((r) => setTimeout(r, 3_000)),
-    ]);
+    // No scroll: this measures hover on one component, so walking the whole
+    // document is cost with nothing bought.
+    out.settle = (await settlePage(page, { waitMs: opts.waitMs, scroll: false })).settle;
 
     out.motion = await readMotion(page, opts.selector);
     const base = await readBoxTree(page, opts.selector);

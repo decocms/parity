@@ -8,30 +8,22 @@ import { analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
 
+import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
+import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
+import { type LayoutSettle, formatSettleCaveat, settlePage } from "../engine/collect.ts";
 import {
   type ComputedStylesNotFound,
   type ComputedStylesResult,
   SECTION_STYLE_KEYS,
 } from "../engine/computed-styles.ts";
-import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
-import {
-  formatSettleCaveat,
-  type LayoutSettle,
-  reloadIfOptionalFonts,
-  scrollFullPage,
-  waitForLayoutStable,
-  waitForSkeletonsToResolve,
-} from "../engine/collect.ts";
-import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
-import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
 import {
   invokeUnderstandingSummary,
   isUnderstandingAvailable,
 } from "../llm/section-understanding.ts";
+import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface SectionOptions {
@@ -322,39 +314,14 @@ async function gatherSide(
   try {
     await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
-    // `--wait` is a guess about the other side's timing; this is the measurement.
-    await reloadIfOptionalFonts(page, opts.waitMs);
-    result.settle = await waitForLayoutStable(page);
-
-    // Stabilize carousels BEFORE both the screenshot AND the computed-style
-    // read — the issue's motivating bug involves a section that shifts
-    // between visible/invisible mid-rotation. Cap at 3s so we never wedge.
-    await Promise.race([
-      stabilizeCarousels(page).catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
-    ]);
-
-    // Issue #51: lazy-loaded content + Tailwind JIT classes only resolve
-    // after the page has scrolled and skeletons have settled. Without this,
-    // `locator.screenshot()` (or even fullPage + crop) of a section above
-    // the fold can grab a frame where the cand still shows the SSR drawer
-    // open and Tailwind utility classes haven't been computed.
-    //
-    // Budget: ~37s worst-case per side (30s scroll + 5s skeleton + 2s
-    // race margin). Because `gatherSide` runs prod and cand in parallel,
-    // wall-clock impact on the `parity section` command is ~37s, not 74s.
-    if (opts.wantScreenshot) {
-      const scrollBudget = 30_000;
-      await Promise.race([
-        scrollFullPage(page, scrollBudget).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, scrollBudget + 2_000)),
-      ]);
-      await Promise.race([
-        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-      ]);
-    }
+    // Budget: ~37s worst-case per side when a screenshot is wanted (30s scroll
+    // + 5s skeleton + 2s race margin). `gatherSide` runs prod and cand in
+    // parallel, so the wall-clock cost is ~37s, not 74s.
+    const settled = await settlePage(page, {
+      waitMs: opts.waitMs,
+      scroll: opts.wantScreenshot,
+    });
+    result.settle = settled.settle;
 
     // Per-selector reads (HTML/computed-styles/CSS-source) live in the
     // shared `captureSectionArtifacts` primitive (M5 extraction) — this

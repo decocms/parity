@@ -9,13 +9,7 @@ import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../di
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import {
-  reloadIfOptionalFonts,
-  scrollFullPage,
-  waitForLayoutStable,
-  waitForSkeletonsToResolve,
-} from "../engine/collect.ts";
+import { settlePage } from "../engine/collect.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
@@ -773,30 +767,15 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
   try {
     await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-    if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
-    await reloadIfOptionalFonts(page, args.waitMs);
-    await waitForLayoutStable(page);
-    await Promise.race([
-      stabilizeCarousels(page).catch(() => undefined),
-      new Promise<void>((r) => setTimeout(r, 3_000)),
-    ]);
-    // The full-page scroll exists to trigger lazy sections, and it owns a 30s
-    // budget — the single most expensive step in a capture. A section that is
-    // already inside the first viewport has already loaded, so scrolling the
-    // whole document to photograph a header is pure cost, paid twice a
-    // viewport, on every dispatch. Page mode still needs it: there the subject
-    // IS everything below the fold.
-    if (!(await isAlreadyOnScreen(page, args.selector))) {
-      const scrollBudget = 30_000;
-      await Promise.race([
-        scrollFullPage(page, scrollBudget).catch(() => undefined),
-        new Promise<void>((r) => setTimeout(r, scrollBudget + 2_000)),
-      ]);
-      await Promise.race([
-        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-        new Promise<void>((r) => setTimeout(r, 5_000)),
-      ]);
-    }
+    // The full-page scroll owns a 30s budget and is the most expensive step in
+    // a capture. A section already inside the first viewport has loaded
+    // already, so scrolling the whole document to photograph a header is pure
+    // cost, paid twice a viewport on every dispatch. Page mode always scrolls:
+    // there the subject IS everything below the fold.
+    await settlePage(page, {
+      waitMs: args.waitMs,
+      scroll: !(await isAlreadyOnScreen(page, args.selector)),
+    });
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");

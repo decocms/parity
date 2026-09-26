@@ -6,8 +6,7 @@ import type { Page } from "playwright";
 import { pickPlpFromHomeHtml } from "../checks/plp-pagination.ts";
 import { parseSitemap } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import { scrollFullPage, waitForSkeletonsToResolve } from "../engine/collect.ts";
+import { settlePage } from "../engine/collect.ts";
 import { firstProductHref } from "../migrate/pdp-discovery.ts";
 import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
@@ -273,12 +272,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
           // Scroll to trigger lazy sections (footer etc.) BEFORE the screenshot
           // + theme scrape, so below-the-fold content isn't blank.
-          await Promise.race([stabilizeCarousels(page).catch(() => undefined), sleep(3_000)]);
-          await Promise.race([scrollFullPage(page, 30_000).catch(() => undefined), sleep(32_000)]);
-          await Promise.race([
-            waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-            sleep(5_000),
-          ]);
+          // `fonts`/`layoutStable` off to preserve what this path has always
+          // done — it predates both. Turning them on is a behaviour change
+          // that belongs with someone measuring capture stability, not with
+          // the extraction that moved this code.
+          await settlePage(page, { fonts: false, layoutStable: false });
           samples.push(await scrapeThemeSamples(page));
           const shot = resolve(runDir, "screenshots", `${vp}.png`);
           await page
@@ -614,12 +612,7 @@ async function capturePages(
     try {
       await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-      await Promise.race([stabilizeCarousels(page).catch(() => undefined), sleep(3_000)]);
-      await Promise.race([scrollFullPage(page, 30_000).catch(() => undefined), sleep(32_000)]);
-      await Promise.race([
-        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-        sleep(5_000),
-      ]);
+      await settlePage(page, { fonts: false, layoutStable: false });
 
       let detected = await detectComponents(page, { llm: cfg.llm });
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
@@ -922,6 +915,3 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolveTimeout) => setTimeout(resolveTimeout, ms));
-}
