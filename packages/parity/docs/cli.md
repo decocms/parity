@@ -1170,6 +1170,11 @@ used to read as success:
 - **The selector matched zero or several elements** on either side. Several is
   the quiet one: `.first()` then picks whichever the DOM happens to order first,
   and the two sides can silently land on different elements.
+
+  A `position: fixed` or `sticky` element is captured through
+  `locator.screenshot()` with the page pinned to the top first, because for
+  those the scroll position is part of the element's state — a hide-on-scroll
+  promo bar is simply not there once the settle pass has scrolled the page.
 - **`deviceScaleFactor` differs** between the sides. The same screen rasterised
   at 1× and 2× never matches pixel for pixel.
 - **Fonts had not finished loading** (`document.fonts.status !== "loaded"`). The
