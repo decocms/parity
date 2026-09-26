@@ -1160,6 +1160,12 @@ parity heatmap \
 | `differs` | 1 | At least one pixel differs somewhere. |
 | `inconclusive` | 2 | Two comparable things were not compared. **This is not a pass.** |
 
+Also `inconclusive`: a crop under 100 pixels (a selector on a collapsed wrapper
+matches trivially on both sides, and a green verdict from comparing almost
+nothing is the failure this command refuses), and a full-page capture that hit
+Chromium's ~16384px screenshot ceiling — both sides clip identically, so the
+pixel count cannot show that the lower half of the page was never photographed.
+
 A run goes `inconclusive` when any of these is true, and each is a case that
 used to read as success:
 

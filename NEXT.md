@@ -403,18 +403,22 @@ candidate of a different size made `applyMask` throw and the run reported
 "prod's self-check failed" — blaming the reference for the candidate's defect,
 on the single most important verdict this command gives. Fixed and tested.
 
-### 16d. Page mode cannot attribute below the box-tree caps
+### 16d. Box-tree caps and the explainer's tolerance — DONE
 
-`readBoxTree(page, "body")` uses the defaults `maxNodes: 400`, `maxDepth: 12`. A
-storefront `<body>` blows both, so every page-mode run is `truncated: true` and
-only the top of the page can be named; everything below is `unattributed`.
-
-Two related holes in `diff/box-tree.ts` that the gate makes visible:
-- `diffBoxTrees` caps at `maxDeltas: 200` and **does not fold that cap into
-  `truncated`**, so a hotspot whose owning delta was sliced off reports "no
-  box-tree delta explains it" — a false negative the disclaimer does not cover.
-- Deltas of ≤1px are dropped. The gate fails on a single pixel, so a 1px offset
-  fails the verdict and is invisible to the explainer.
+Three fixes:
+- **The delta cap now counts as truncation.** `diffBoxTrees` sliced to
+  `maxDeltas: 200` without setting `truncated`, so a hotspot whose owning delta
+  fell off the end reported "no box-tree delta explains it" — a false negative
+  the disclaimer did not cover. `truncated` is the one flag that says absence
+  is not proof, so every way of producing absence has to set it.
+- **Page mode reads a bigger tree.** `<body>` blows the 400-node / depth-12
+  defaults on any storefront. `heatmap` passes 4000/25 in page mode only: the
+  tree is transient (it never reaches the JSON), and an unattributed hotspot
+  costs the fixer a whole investigation round.
+- **`tolerancePx: 0` for the explainer.** The default drops deltas of ≤1px
+  while the gate fails a verdict on one differing pixel, so the explainer was
+  routinely silent about exactly what the verdict was rejecting for. Left alone
+  for the human-facing commands, where 0.5px rows are noise.
 
 ### 16e. The mask coverage ceiling is a guess
 
@@ -432,34 +436,37 @@ on a storefront that is a large share of the real variance. A second navigation
 would catch it, at one extra page load per viewport on prod only. Cheap relative
 to `scrollFullPage`; worth doing once 16a/16b have cut the in-page noise.
 
-### 16g. Smaller, all confirmed
+### 16g. Smaller findings — mostly DONE
 
+Done:
+- **No minimum comparable area.** A selector landing on a collapsed wrapper gave
+  a crop of a handful of pixels that matched trivially, and the gate returned 0
+  and exit 0 — a green verdict from comparing almost nothing. Floor at 100px,
+  the analogue of `isBoxTreeInconclusive`.
+- **Full-page clipping unchecked.** Chromium's screenshot surface tops out near
+  16384px and clips silently, and both sides clip identically — so a page whose
+  lower half was never photographed came back clean. The captured height is now
+  compared to `scrollHeight × dpr`.
+- **`differs (0 pixels in total)`.** A count that argued with the verdict beside
+  it. The number is only printed when it supports the sentence.
+- **Duplicate `--viewports` entries** shared artifact paths, so the second run
+  overwrote the first's images while both verdicts still pointed at the file.
+  Now an argument error.
+- **No test that `subagent_type` resolves.** There is one: it walks `skills/`
+  and `commands/`, cross-checks every dispatch against `agents/`, and has a
+  floor so an empty scan cannot pass (verified by pointing it at nothing).
+
+Still open:
 - **Naming.** `parity heatmap` (a command that decides) sits one word away from
   `parity section --heatmap` (a flag that renders an artifact) in the table
-  agents pick commands from — `skills/knowledge/parity/commands.md`.
-- **Overlap with `parity variance`.** Both answer "is this change attributable
-  to the code?" by measuring the same thing twice, with two vocabularies
-  (`comparable`/`scoreBudget` vs `noiseFloorPixels`/`maskedCoverage`). At
-  minimum `heatmap` should emit its noise number in a shape `variance` reads.
+  agents pick commands from.
+- **Overlap with `parity variance`.** Both answer "is this attributable to the
+  code?" by measuring the same thing twice, with two vocabularies. At minimum
+  `heatmap` should emit its noise number in a shape `variance` reads.
 - **`parity plan verify` has two slots for three verdicts.** `inconclusive`
-  collapses to `fail`, losing the distinction the gate exists to preserve. Add
-  `blocked`/`unmeasured`.
-- **No `/parity:` command for the gate.** `commands/validate.md` already takes
-  `--selector`; a `--gate` flag dispatching `qa` is the natural home.
-- **No test that `subagent_type: "X"` resolves to `agents/X.md`.**
-  `check-refs` validates paths, not agent names, and
-  `tests/plugin/manifest.test.ts` asserts two literal strings — a typo in a
-  third file is not caught. A scan over `skills/**` cross-checked against
-  `readdirSync("agents")`, with the `agents.length` floor the file already uses.
-- **`judgePair` has no minimum-area floor.** A `--selector` landing on a
-  collapsed wrapper on both sides yields a 1×1 match and exit 0. The repo
-  enforces the analogous floor in `isBoxTreeInconclusive`.
-- **Full-page capture clipping is unchecked.** Chromium tops out near 16384px.
-  Pinning `deviceScaleFactor: 1` moved that ceiling far out, but nothing
-  compares the captured height to `document.scrollHeight` — and both sides
-  clipping identically reads as parity.
+  collapses to `fail`. The `qa` agent puts the real verdict in the note as a
+  workaround; the schema should carry it.
 
----
 
 ## Priority order for a follow-up PR
 

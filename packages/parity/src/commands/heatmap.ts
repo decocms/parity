@@ -183,8 +183,14 @@ export function parseViewports(raw: string): ViewportSpec[] | string {
     .filter((s) => s.length > 0);
   if (entries.length === 0) return "--viewports is empty";
 
+  const seen = new Set<string>();
   const specs: ViewportSpec[] = [];
   for (const entry of entries) {
+    // Artifact paths are keyed on the label, so a repeated entry would have
+    // the second run overwrite the first's images while the report still
+    // points both verdicts at the same file.
+    if (seen.has(entry)) return `viewport '${entry}' appears twice in --viewports`;
+    seen.add(entry);
     const named = parseViewport(entry);
     if (named) {
       specs.push({ label: entry, viewport: named, size: null });
@@ -224,9 +230,13 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
   const differing = results.filter((r) => r.verdict === "differs");
   if (differing.length > 0) {
     const total = differing.reduce((sum, r) => sum + (r.diffPixels ?? 0), 0);
+    // `differs (0 pixels in total)` is a count that argues with the verdict
+    // beside it, and a reader believes whichever half suits them. Only print
+    // the number when it supports the sentence.
+    const count = total > 0 ? ` (${total} pixels in total)` : "";
     return {
       verdict: "differs",
-      reason: `${differing.length}/${results.length} viewports differ (${total} pixels in total): ${differing
+      reason: `${differing.length}/${results.length} viewports differ${count}: ${differing
         .map((r) => r.label)
         .join(", ")}`,
     };
@@ -242,6 +252,21 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
   }
   return { verdict: "identical" };
 }
+
+/**
+ * Below this many pixels, "identical" is not a finding about the page.
+ *
+ * A selector that lands on a collapsed wrapper — an `sr-only` label, a zero-
+ * height flex child, a `display: contents` node whose box is a sliver — gives
+ * a crop of a handful of pixels that trivially match on both sides, and the
+ * gate returns 0 and exit 0. That is a green verdict produced by comparing
+ * almost nothing, which is the failure this whole command is built to refuse;
+ * `isBoxTreeInconclusive` enforces the analogous floor for the box tree.
+ *
+ * 100px is about a 10x10 icon: small enough that no real section trips it,
+ * large enough that no degenerate match passes.
+ */
+export const MIN_COMPARABLE_PIXELS = 100;
 
 export const EXIT_IDENTICAL = 0;
 export const EXIT_DIFFERS = 1;
@@ -622,6 +647,18 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
     };
   }
 
+  const comparedPixels = diff.width * diff.height;
+  if (comparedPixels < MIN_COMPARABLE_PIXELS) {
+    return {
+      ...base,
+      size,
+      noiseFloorPixels,
+      maskedCoverage,
+      verdict: "inconclusive",
+      reason: `only ${comparedPixels} pixels were compared (${diff.width}×${diff.height}) — the selector resolves to something too small to be a verdict about the page`,
+    };
+  }
+
   // `minComponentPixels: 1` — the default 50px floor exists to keep
   // anti-aliasing specks out of an LLM's way. Here a speck is a failure, so a
   // hotspot list that hid it would disagree with the verdict beside it.
@@ -673,7 +710,14 @@ function explainHotspots(
   const c = candBoxTree;
   const paired =
     p?.found && c?.found
-      ? diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated })
+      ? diffBoxTrees(p.nodes, c.nodes, {
+          truncated: p.truncated || c.truncated,
+          // Zero, not the default 1px. This command fails a verdict on a single
+          // differing pixel, so an explainer that discards sub-pixel deltas
+          // would routinely report "no delta explains this" about exactly the
+          // differences the verdict was rejecting for.
+          tolerancePx: 0,
+        })
       : null;
 
   return attributeHotspots({
@@ -790,13 +834,28 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       else side.screenshot = args.outPath;
     } else {
       await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
+      const clipped = await wasClipped(page, args.outPath);
+      if (clipped) {
+        side.error = clipped;
+        return { side, repeatScreenshot, repeatError: clipped, boxTree };
+      }
       side.screenshot = args.outPath;
     }
 
     // Read AFTER the screenshot, against the same root the crop used, so the
     // node rects and the hotspot coordinates share an origin. That shared
     // origin is the whole reason a hotspot can be resolved to an element.
-    boxTree = await readBoxTree(page, args.selector ?? "body").catch(() => undefined);
+    // Page mode walks `<body>`, which blows the 400-node / depth-12 defaults on
+    // any storefront — leaving only the top of the page nameable and every
+    // hotspot below it "unattributed". Raised for this command specifically:
+    // the tree is transient (it never reaches the JSON, see CaptureResult) and
+    // an unattributed hotspot costs the fixer a whole investigation round,
+    // which is worth more than the nodes cost to read.
+    boxTree = await readBoxTree(
+      page,
+      args.selector ?? "body",
+      args.selector ? {} : { maxNodes: 4_000, maxDepth: 25 },
+    ).catch(() => undefined);
 
     side.imageHosts = await readImageHosts(page, args.selector);
 
@@ -828,6 +887,32 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     await ctx.close().catch(() => undefined);
   }
   return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * Did the full-page capture reach the bottom of the document?
+ *
+ * Chromium's screenshot surface tops out near 16384px, and it clips silently.
+ * Pinning `deviceScaleFactor: 1` moved that ceiling a long way out, but a tall
+ * storefront home page can still pass it — and BOTH sides clip identically, so
+ * the comparison comes back clean about a page whose lower half was never
+ * photographed. Nothing in the pixel count can show that; only this can.
+ *
+ * Returns the reason when the capture fell short, `null` when it did not.
+ */
+async function wasClipped(page: Page, pngPath: string): Promise<string | null> {
+  try {
+    const expected = await page.evaluate(
+      () => document.documentElement.scrollHeight * window.devicePixelRatio,
+    );
+    const actual = readPngSize(pngPath)?.height;
+    if (!actual || !expected) return null;
+    // A few pixels of rounding is normal; a shortfall past that is the ceiling.
+    if (actual >= expected - 4) return null;
+    return `the full-page capture stopped at ${actual}px of ${Math.round(expected)}px — the page is taller than the screenshot surface, so its lower part was never compared`;
+  } catch {
+    return null;
+  }
 }
 
 /**

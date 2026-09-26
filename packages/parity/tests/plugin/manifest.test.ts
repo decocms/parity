@@ -20,16 +20,23 @@ describe("plugin manifests", () => {
     // Claude Code auto-loads hooks/hooks.json by convention. Referencing it via
     // manifest.hooks too triggers a "Duplicate hooks file" load error on install.
     expect(existsSync(resolve(root, "hooks", "hooks.json")), "hooks/hooks.json").toBe(true);
-    expect(plugin.hooks, "plugin.json must NOT re-reference the conventional hooks file").toBeUndefined();
+    expect(
+      plugin.hooks,
+      "plugin.json must NOT re-reference the conventional hooks file",
+    ).toBeUndefined();
   });
 
   it("wires the PreToolUse(Bash) runner gate to an existing script", () => {
     const hooks = readJson("hooks/hooks.json").hooks;
-    const bashGate = (hooks.PreToolUse ?? []).find((h: { matcher?: string }) => h.matcher === "Bash");
+    const bashGate = (hooks.PreToolUse ?? []).find(
+      (h: { matcher?: string }) => h.matcher === "Bash",
+    );
     expect(bashGate, "PreToolUse Bash matcher").toBeTruthy();
     const cmd = bashGate.hooks[0].command as string;
     expect(cmd).toContain("require-runner.mjs");
-    expect(existsSync(resolve(root, "hooks", "require-runner.mjs")), "require-runner.mjs").toBe(true);
+    expect(existsSync(resolve(root, "hooks", "require-runner.mjs")), "require-runner.mjs").toBe(
+      true,
+    );
   });
 
   it("marketplace.json matches the Claude Code catalog schema", () => {
@@ -145,9 +152,7 @@ describe("stage defaults", () => {
   // opt-in one, so the default was quietly producing the failure mode the page
   // loop exists to prevent.
   it("the state schema defaults the stage to pages", () => {
-    expect(read("skills", "migration-orchestrator", "SKILL.md")).toMatch(
-      /"stage":\s*"pages"/,
-    );
+    expect(read("skills", "migration-orchestrator", "SKILL.md")).toMatch(/"stage":\s*"pages"/);
   });
 
   it("the page loop marks pages as the default and says why", () => {
@@ -291,5 +296,49 @@ describe("the QA gate", () => {
   it("an inconclusive verdict is stated as a block, never a pass", () => {
     const triage = read("skills", "migration-orchestrator", "phases", "triage-fix.md");
     expect(triage).toMatch(/`inconclusive` is NOT a pass/);
+  });
+});
+
+describe("every dispatched agent exists", () => {
+  // `check-refs` validates PATHS, not agent names, and the assertions above
+  // name two files literally — a typo in a third is not caught by either. A
+  // `subagent_type` that resolves to nothing does not error at runtime: the
+  // orchestrator dispatches into the void and the phase quietly does nothing.
+  const agentFiles = new Set(
+    readdirSync(resolve(root, "agents"))
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => f.replace(/\.md$/, "")),
+  );
+
+  function dispatches(): { file: string; agent: string }[] {
+    const out: { file: string; agent: string }[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(resolve(root, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(rel);
+        else if (entry.name.endsWith(".md")) {
+          const text = readFileSync(resolve(root, rel), "utf8");
+          for (const m of text.matchAll(/subagent_type:\s*"([a-z-]+)"/g)) {
+            out.push({ file: rel, agent: m[1] as string });
+          }
+        }
+      }
+    };
+    walk("skills");
+    walk("commands");
+    return out;
+  }
+
+  const found = dispatches();
+
+  it("finds the dispatches at all", () => {
+    // The floor. An empty scan would make the assertion below vacuous, and a
+    // vacuous green is indistinguishable from a real one.
+    expect(agentFiles.size).toBeGreaterThan(10);
+    expect(found.length).toBeGreaterThan(5);
+  });
+
+  it.each(found.map((d) => [d.file, d.agent]))("%s dispatches %s, which exists", (_file, agent) => {
+    expect(agentFiles.has(agent as string)).toBe(true);
   });
 });
