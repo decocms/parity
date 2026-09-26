@@ -463,9 +463,12 @@ Still open:
 - **Overlap with `parity variance`.** Both answer "is this attributable to the
   code?" by measuring the same thing twice, with two vocabularies. At minimum
   `heatmap` should emit its noise number in a shape `variance` reads.
-- **`parity plan verify` has two slots for three verdicts.** `inconclusive`
-  collapses to `fail`. The `qa` agent puts the real verdict in the note as a
-  workaround; the schema should carry it.
+Done since: **`parity plan verify` carries three verdicts.** `inconclusive`
+collapses no longer. Found while wiring it: `disposition()` settled a row on
+ANY recorded verification, so an `inconclusive` would have dropped off the
+worksheet having compared nothing — the exact outcome the page loop refuses. A
+`fail` still settles (it becomes an issue, which is somewhere else); only "we
+could not look" keeps the row open.
 
 
 ## Priority order for a follow-up PR

@@ -82,10 +82,12 @@ rejecting.
 
 6. Record the outcome when you were given a `plan_dir` — you own this write, the
    orchestrator does not repeat it:
-   `parity plan verify <name> pass|fail --note "<one line>" --dir <plan_dir>`
-   `verify` has two slots and you have three verdicts: `identical` → `pass`,
-   everything else → `fail`, and put the actual verdict in the note so
-   "we measured a defect" and "we could not measure" stay distinguishable.
+   `parity plan verify <name> pass|fail|inconclusive --note "<one line>" --dir <plan_dir>`
+   The three map straight across: `identical` → `pass`, `differs` → `fail`,
+   `inconclusive` → `inconclusive`. Do not collapse the third into `fail` — a
+   `fail` settles the row and becomes an issue for a fixer, while an
+   `inconclusive` keeps it on the worksheet, which is right, because nothing
+   was measured and there is no defect to send anyone after yet.
 
 ## Rules
 

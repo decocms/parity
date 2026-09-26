@@ -85,7 +85,7 @@ Never hand-edit the JSON. Flip a component's status through the CLI, via `runner
 
 ```
 parity plan set-status <name> <pending|partial|done|as-is|upgrade|skipped> --dir <target.dir>/.parity
-parity plan verify     <name> <pass|fail> [--note "<what you saw>"] --dir <target.dir>/.parity
+parity plan verify     <name> <pass|fail|inconclusive> [--note "<what you saw>"] --dir <target.dir>/.parity
 parity plan page       <path> --cand <cand url> --json              --dir <target.dir>/.parity
 parity plan board      [--board studio] [--repo <owner/name>] [--fixes <file>]  --dir <target.dir>/.parity
 parity plan notes      [--page <path>] [--post "<text>"] [--json]    --dir <target.dir>/.parity
