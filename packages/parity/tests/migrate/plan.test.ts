@@ -360,6 +360,37 @@ describe("pagePlan — disposition per component", () => {
     expect(page?.tasks?.find((t) => t.name === "a")?.disposition).toBe("validate");
   });
 
+  it("does NOT settle a row whose check came back inconclusive", () => {
+    // `inconclusive` is the instrument saying it could not read this one, not
+    // a verdict about the component. Settling on it drops the row off the
+    // worksheet having compared nothing — the outcome the page loop refuses:
+    // "nothing was measured, so the row stays open".
+    const plan = planWith(["a", "b"]);
+    setComponentStatus(plan, "a", "done");
+    setComponentStatus(plan, "b", "done");
+    setComponentVerified(plan, "a", "inconclusive", "2026-08-21T00:00:00.000Z");
+    setComponentVerified(plan, "b", "fail", "2026-08-21T00:00:00.000Z");
+
+    const page = pagePlan(plan, "/p");
+    expect(page?.tasks?.find((t) => t.name === "a")?.disposition).toBe("validate");
+    // A `fail` DOES settle the row — it becomes an issue, which is somewhere
+    // else. Only "we could not look" keeps it on the worksheet.
+    expect(page?.tasks?.find((t) => t.name === "b")?.disposition).toBe("settled");
+    expect(page?.ready).toBe(false);
+  });
+
+  it("records the verdict it was given, all three of them", () => {
+    const plan = planWith(["a", "b", "c"]);
+    for (const [name, verdict] of [
+      ["a", "pass"],
+      ["b", "fail"],
+      ["c", "inconclusive"],
+    ] as const) {
+      const got = setComponentVerified(plan, name, verdict, "2026-08-21T00:00:00.000Z");
+      expect(got?.verified?.verdict).toBe(verdict);
+    }
+  });
+
   it("classifies as-is with no task and skipped as settled", () => {
     const plan = planWith(["a", "b"]);
     setComponentStatus(plan, "a", "as-is");

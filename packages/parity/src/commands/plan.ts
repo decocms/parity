@@ -158,8 +158,11 @@ export function planVerifyCommand(
   verdict: string,
   opts: { note?: string; at?: string },
 ): number {
-  if (verdict !== "pass" && verdict !== "fail") {
-    console.error(chalk.red(`Invalid verdict "${verdict}". Use pass or fail.`));
+  // `inconclusive` is not a milder `fail`. It says the instrument could not
+  // read this, which is what a reader needs in order to go fix the instrument
+  // instead of dispatching a fixer at a defect nobody has demonstrated.
+  if (verdict !== "pass" && verdict !== "fail" && verdict !== "inconclusive") {
+    console.error(chalk.red(`Invalid verdict "${verdict}". Use pass, fail or inconclusive.`));
     return 1;
   }
   const plan = loadPlan(dir);
@@ -179,7 +182,12 @@ export function planVerifyCommand(
     return 1;
   }
   savePlan(dir, plan);
-  const mark = verdict === "pass" ? chalk.green("✓") : chalk.red("✗");
+  const mark =
+    verdict === "pass"
+      ? chalk.green("✓")
+      : verdict === "inconclusive"
+        ? chalk.yellow("?")
+        : chalk.red("✗");
   console.log(`${mark} ${component.name} → ${verdict} (against ${component.verified?.against})`);
   return 0;
 }

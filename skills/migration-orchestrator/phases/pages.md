@@ -80,7 +80,9 @@ already closed.
    `cand_selector` only if a porter reported one.
 
    It runs `parity heatmap` (zero tolerance), looks at the diff
-   images, records `parity plan verify` itself, and returns `approved` or not.
+   images, records `parity plan verify` itself (`pass` / `fail` /
+   `inconclusive` — the third keeps the row on the worksheet instead of
+   settling it), and returns `approved` or not.
    **Do not re-run `plan verify` after it** — it already did, and a second write
    with a different note is how the plan starts disagreeing with itself.
 

@@ -342,7 +342,7 @@ difference as intended, and it reclassifies rather than silences.)
 Record the outcome of a comparison with:
 
 ```bash
-parity plan verify <name> pass|fail [--note "<what was seen>"]
+parity plan verify <name> pass|fail|inconclusive [--note "<what was seen>"]
 ```
 
 `against` is derived from the row (`reference` when one is set, otherwise

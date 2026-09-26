@@ -59,10 +59,21 @@ export interface ComponentReference {
   note: string;
 }
 
-/** One recorded validation. `against` is what makes a pass meaningful. */
+/**
+ * One recorded validation. `against` is what makes a pass meaningful.
+ *
+ * Three verdicts, not two. `inconclusive` is "we could not measure this" and it
+ * is a different fact from "we measured it and it is wrong": the first needs an
+ * instrument fixed or a selector corrected, the second needs a fixer. Folding
+ * it into `fail` sends a fixer after a defect nobody has demonstrated, and —
+ * worse in the other direction — makes a row that was never checked look
+ * exactly like one that was.
+ */
+export type VerificationVerdict = "pass" | "fail" | "inconclusive";
+
 export interface ComponentVerification {
   at: string;
-  verdict: "pass" | "fail";
+  verdict: VerificationVerdict;
   against: "prod" | "reference";
   note?: string;
 }
@@ -647,7 +658,12 @@ function disposition(c: PlanComponent): Disposition {
   if (c.status === "pending" || c.status === "partial") return "build";
   if (c.status === "skipped") return "settled";
   if (c.status === "as-is") return "as-is";
-  if (c.verified) return "settled";
+  // A recorded verdict settles the row — but `inconclusive` is not a verdict
+  // about the component, it is the instrument saying it could not read this
+  // one. Settling on it would drop the row off the worksheet having compared
+  // nothing, which is exactly the outcome the page loop refuses: "nothing was
+  // measured, so the row stays open".
+  if (c.verified && c.verified.verdict !== "inconclusive") return "settled";
   // `upgrade` is only checkable when someone said what to check it against.
   if (c.status === "upgrade") return c.reference ? "validate" : "upgrade";
   return "validate";
@@ -821,7 +837,7 @@ export function planBoard(plan: MigrationPlan, candUrl?: string): Board {
 export function setComponentVerified(
   plan: MigrationPlan,
   name: string,
-  verdict: "pass" | "fail",
+  verdict: VerificationVerdict,
   at: string,
   note?: string,
 ): PlanComponent | null {

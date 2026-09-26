@@ -593,7 +593,10 @@ program
         "Record that a component was actually compared against its reference. A `done` row with no verification only means the code exists.",
       )
       .argument("<name>", "Component name (case- and separator-insensitive)")
-      .argument("<verdict>", "pass | fail")
+      .argument(
+        "<verdict>",
+        "pass | fail | inconclusive. `inconclusive` means the comparison could not be made (wrong element count, different sizes, an unstable reference) — the row stays open rather than settling, because nothing was measured.",
+      )
       .option("--note <text>", "What was seen")
       .option("--at <iso>", "Timestamp (default: now)")
       .option(
