@@ -123,7 +123,12 @@ export async function captureSectionScreenshot(
     if (!box || box.width <= 0 || box.height <= 0) {
       return `seletor '${selector}' não tem boundingBox visível`;
     }
-    const cropped = cropPngBuffer(fullPng, box);
+    // `box` is CSS pixels, `fullPng` is device pixels. Read the ratio from the
+    // page rather than from the context options: a caller can pass a
+    // `preCapturedFullPng` taken under a different context, and a site can
+    // change the effective ratio with a `<meta viewport>` or zoom.
+    const dpr = await page.evaluate(() => window.devicePixelRatio).catch(() => 1);
+    const cropped = cropPngBuffer(fullPng, box, dpr);
     await writeFile(outPath, cropped);
     return null;
   } catch (err) {
