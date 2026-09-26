@@ -1291,7 +1291,7 @@ program
   )
   .option(
     "--viewports <list>",
-    "Comma-separated. Each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>. Every entry must be clean for the run to pass.",
+    "Comma-separated; each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>, and every entry must be clean for the run to pass. `all` expands to the full sweep (mobile→2560px) — worth it to close a page, too slow to put in a per-component loop, which is why it is not the default.",
     DEFAULT_VIEWPORTS,
   )
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")

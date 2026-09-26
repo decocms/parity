@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ALL_VIEWPORTS,
   DEFAULT_VIEWPORTS,
   EXIT_DIFFERS,
   EXIT_IDENTICAL,
@@ -151,12 +152,32 @@ describe("parseViewports", () => {
     expect(parseViewports("  ,  ")).toMatch(/is empty/);
   });
 
-  it("the shipped default parses and covers mobile through to a very large screen", () => {
-    const specs = parseViewports(DEFAULT_VIEWPORTS) as ViewportSpec[];
+  it("`all` expands to the full sweep, mobile through to a very large screen", () => {
+    const specs = parseViewports("all") as ViewportSpec[];
     expect(specs.length).toBe(6);
     const widths = specs.map((s) => s.size?.width).filter((w): w is number => w != null);
     expect(Math.max(...widths)).toBeGreaterThanOrEqual(2560);
     expect(specs.some((s) => s.viewport === "mobile")).toBe(true);
+  });
+
+  it("the default is small, and still covers both ends", () => {
+    // This command runs in a loop — per component, then per PR, then per fix
+    // cycle. Six viewports there is hours per round, and the consequence of
+    // that is people stop dispatching the gate.
+    const specs = parseViewports(DEFAULT_VIEWPORTS) as ViewportSpec[];
+    expect(specs.length).toBeGreaterThan(1);
+    expect(specs.length).toBeLessThan(4);
+    expect(specs.some((s) => s.viewport === "mobile")).toBe(true);
+    expect(specs.some((s) => s.viewport === "desktop")).toBe(true);
+  });
+
+  it("the default is a strict subset of the full sweep", () => {
+    // Or `all` is not a superset of what a bare run checked, and widening the
+    // sweep could paradoxically drop a size.
+    const all = new Set((parseViewports(ALL_VIEWPORTS) as ViewportSpec[]).map((s) => s.label));
+    for (const s of parseViewports(DEFAULT_VIEWPORTS) as ViewportSpec[]) {
+      expect(all.has(s.label), s.label).toBe(true);
+    }
   });
 });
 
@@ -363,6 +384,45 @@ describe("judgePair", () => {
     });
     expect(r.verdict).toBe("differs");
     expect(r.diffPixels).toBe(16);
+  });
+
+  it("reports different dimensions as such, not as a failed self-check", () => {
+    // The mask is built from prod's two captures, so applying it to a
+    // differently-sized candidate throws — and that throw used to surface as
+    // "prod's self-check failed", blaming the reference for the candidate's
+    // defect. Different dimensions is its own verdict and the most important
+    // one this command gives.
+    makePng(paths.prod, 40, 104, [10, 10, 10]);
+    makePng(paths.prodRepeat, 40, 104, [10, 10, 10]);
+    makePng(paths.cand, 40, 64, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/different dimensions/);
+    expect(r.reason).not.toMatch(/self-check/);
+    expect(r.size).toEqual({ prod: [40, 104], cand: [40, 64], matched: false });
+  });
+
+  it("still reports different dimensions when prod is noisy too", () => {
+    // Both conditions at once: the size verdict must not be swallowed by the
+    // mask path it sits inside.
+    makePng(paths.prod, 40, 104, [10, 10, 10]);
+    makePngWithPatch(paths.prodRepeat, 40, 104, [10, 10, 10], { x: 0, y: 0, w: 6, h: 6 });
+    makePng(paths.cand, 40, 64, [10, 10, 10]);
+    const r = judgePair({
+      spec: SPEC,
+      paths,
+      prod: side({ screenshot: paths.prod }),
+      cand: side({ screenshot: paths.cand }),
+      prodRepeatScreenshot: paths.prodRepeat,
+    });
+    expect(r.verdict).toBe("inconclusive");
+    expect(r.reason).toMatch(/different dimensions/);
   });
 
   it("too much of the frame in motion is inconclusive, not a masked pass", () => {
