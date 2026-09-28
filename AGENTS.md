@@ -152,6 +152,12 @@ root/
   extra reference *paths* in the agent prompt instead.
 - When dispatching `porter` or `fixer`, always pass the **target repo's**
   `conventions.rules` + `gates`. Parity's conventions are not the target's.
+- **`source.snapshot` is written once and never overwritten.** It is the source
+  commit the migration was cut from, recorded in `discovery`. The store keeps
+  shipping while we port; that SHA is the only way `source-drift` can tell which
+  of its changes the target already has. A reconcile round advances
+  `source.reconciledTo`, never `snapshot` — refreshing the cut on a resume
+  silently discards everything between the real start and now.
 - `as-is` and `upgrade` are **user decisions**. An agent that sets them itself is
   how a real gap disappears from view.
 - Deferred work is **said out loud**, never silently dropped. `stage` and the

@@ -70,6 +70,11 @@ const ENTRIES: SyncEntry[] = [
     path: "target/tanstack-deco/SKILL.md",
   },
   {
+    dest: "skills/tools-reconcile-snapshot/SKILL.md",
+    repo: "decocms/migrations",
+    path: "tools/reconcile-snapshot/SKILL.md",
+  },
+  {
     dest: "skills/knowledge/known-issues/SKILL.md",
     repo: "decocms/migrations",
     path: "knowledge/known-issues/SKILL.md",
@@ -78,6 +83,13 @@ const ENTRIES: SyncEntry[] = [
     dest: "skills/knowledge/known-issues/references",
     repo: "decocms/migrations",
     path: "knowledge/known-issues/references",
+    dir: true,
+  },
+  // Same basenames, flat here; nested under references/ upstream.
+  {
+    dest: "skills/knowledge/perf",
+    repo: "decocms/migrations",
+    path: "knowledge/perf/references",
     dir: true,
   },
   {

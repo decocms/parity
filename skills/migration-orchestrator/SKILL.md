@@ -150,7 +150,7 @@ file**, by explicit path, on entry to that phase.
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → transpile → [migrate-script | porting] → build-green → content → nav-strategy
 → triage → fix → parity
-→ [loop back to triage if score < target] → performance → benchmark → done
+→ [loop back to triage if score < target] → performance → benchmark → source-drift → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 ```
@@ -166,6 +166,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `content` | `skills/migration-orchestrator/phases/content.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
 | `parity`, `performance`, `benchmark` | `skills/migration-orchestrator/phases/parity.md` |
+| `source-drift` | `skills/migration-orchestrator/phases/source-drift.md` |
 
 Two cross-phase concerns have their own file, loaded when they apply:
 
@@ -205,7 +206,18 @@ default to something they did not see. `components` is for a from-zero scaffold;
     "liveKind": null,             // frontend fingerprinted from prod HTML — proof a repo exists
     "evidence": [],               // markers/files that proved kind + liveKind
     "confirmed": null,            // "repo" | "live-only" — live-only ONLY from the user's own words
-    "prodUrl": "https://..."
+    "prodUrl": "https://...",
+    // The source commit this migration was cut from. Set ONCE, in discovery,
+    // the moment source.repo is confirmed — and NEVER overwritten, not even on
+    // a resume that finds a newer HEAD. The store keeps shipping while we port;
+    // this SHA is the only thing that says which of its changes we already
+    // have. Lose it and "what changed since we started" becomes a guess, and a
+    // guess too recent silently drops every source change older than it.
+    "snapshot": null,             // { "sha", "branch", "recordedAt", "dirty" }
+    // Where the last finished source-drift round left us. The next round diffs
+    // from here (falling back to snapshot.sha). Advancing THIS, never snapshot,
+    // is what keeps the original cut recoverable.
+    "reconciledTo": null          // { "sha", "at", "report" }
   },
   "target": {
     "name": "faststore-v4",       // tanstack-deco | faststore-v4

@@ -9,6 +9,7 @@ The **parity** plugin is active. It orchestrates site migrations end-to-end.
 | `/parity:migrate` | Start or resume a migration for a site |
 | `/parity:status` | Show the current phase and score of an active migration |
 | `/parity:validate` | Run parity (prod × cand) on demand and report the score |
+| `/parity:reconcile` | Bring source-repo changes since the migration cut into the target |
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
 | `/parity:report` | Build a stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Find cache gaps on the candidate worker — key leaks, routes that never cache, loader entry size |
@@ -32,4 +33,4 @@ main-thread bash is denied with a reminder to dispatch to `runner` instead
 Migration state lives in `.parity/migration.json` in the TARGET repo being
 migrated — not in this repo. Phases: discovery → reconcile → repo-setup →
 template-bootstrap → workflows → (migrate-script | porting) → build-green →
-nav-strategy → triage → fix → parity → performance → benchmark → done.
+nav-strategy → triage → fix → parity → performance → benchmark → source-drift → done.

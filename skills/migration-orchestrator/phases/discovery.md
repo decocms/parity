@@ -23,6 +23,30 @@ just reads "Live site only (no source code)" and the run proceeds cheerfully.
 
    On "use it": set `state.source.repo` and pass `--source <dir>` to
    `parity migrate` in `reconcile`.
+
+   **Then record the cut commit — before any porting, in the same turn.** The
+   store keeps shipping while the migration runs, often for weeks, and at the
+   end its changes have to be brought over (`source-drift`). That is only
+   possible if we know which commit we started from. Via `runner`:
+
+   ```
+   git -C <dir> fetch --quiet
+   git -C <dir> rev-parse HEAD
+   git -C <dir> rev-parse --abbrev-ref HEAD
+   git -C <dir> rev-list --count HEAD..@{upstream}
+   git -C <dir> status --porcelain
+   ```
+
+   Write `state.source.snapshot = { sha, branch, recordedAt, dirty }`.
+   - **Already set? Leave it.** A resume that finds a newer HEAD must not
+     "refresh" it — that silently discards everything between the real cut
+     and now. `snapshot` is written exactly once per migration.
+   - **Behind upstream** (count > 0): say so and ask before recording. Cutting
+     from a stale clone means starting the migration already behind the store.
+   - **Dirty**: record `dirty: true` and tell the user — uncommitted changes in
+     the source are not captured by a SHA, so they cannot be reconciled later.
+   - **`live-only`**: there is no commit to record. Say it out loud: drift for
+     this migration can only be caught by re-capturing prod, never by diff.
 3. **Nothing found → say what was searched, then continue.** `live-only` is a
    legitimate answer — plenty of migrations genuinely have no source. It is only
    a failure when nobody looked. The plan records `source.searched` so the

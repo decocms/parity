@@ -36,6 +36,29 @@ re-litigated per-migration.
 > user-facing identifier with code and tests behind it; renaming it is a
 > breaking change, and a separate decision from naming the playbook.
 
+## The package that makes this target work
+
+**`@decocms/nextjs`** — "Deco framework binding for Next.js App Router", in
+`decocms/blocks` at `packages/nextjs`. This is what makes decofiles render
+under Next; without it you have FastStore on Next.js and no Deco CMS, which
+is the other target.
+
+Four surfaces, composed: `/config` (`withDeco(nextConfig)` — the rewrites and
+`transpilePackages` the admin protocol needs), `/routeHandlers`
+(`createDecoRouteHandlers` — one catch-all for decofile read/reload, meta
+schema, invoke, live previews), the root export (`createDecoPreviewPage` —
+RSC live previews, including `"use client"` sections), and `/setup`
+(`createNextSetup` — the Next analogue of `createSiteSetup` +
+`createAdminSetup` + `import.meta.glob`).
+
+Its README in `decocms/blocks` is the wiring recipe and is meant to be copied
+verbatim, not paraphrased — read it there rather than trusting a summary
+here, which is how the two drift.
+
+It is the Next.js sibling of `@decocms/tanstack`, which is the equivalent for
+the `tanstack-deco` target. Same idea, different framework — if you know one,
+you can read the other.
+
 ## Bootstrapping
 
 Scaffolding the repo and seeding its CMS content is a procedure, not a
