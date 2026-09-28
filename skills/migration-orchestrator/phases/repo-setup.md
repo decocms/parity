@@ -56,9 +56,9 @@ GitHub repo with a remote, not a loose local tree.
   `sdk`/`ui`, no `@faststore/cli`/`core` — Deco CMS decofiles as the content
   source). Clone, copy the tree, re-init git, set the new remote. Then set
   `discovery.config.js`'s `api.storeId` (public, client-bundled — not a
-  secret) to the source VTEX account. See `target-faststore-next/SKILL.md`
+  secret) to the source VTEX account. See `skills/target-faststore-deco-file/SKILL.md`
   for the full bootstrap, including the ADR on when this target applies vs
   `faststore-v4` — **don't guess between the two**, it's a discovery-time
   decision, not a migration-time one.
-Load skill `skills/target-faststore-v4/SKILL.md`, `skills/target-faststore-next/SKILL.md`,
+Load skill `skills/target-faststore-v4/SKILL.md`, `skills/target-faststore-deco-file/SKILL.md`,
 or `skills/target-tanstack-deco/SKILL.md`.

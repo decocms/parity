@@ -101,7 +101,7 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   WebOps production installs skip devDependencies; (2) branch names must not
   contain a second `/` (dependabot.yml's `separator: "-"` exists for this).
   Staging validation happens on the WebOps-provisioned preview domain;
-  `src/proxy.ts`'s reverse-proxy pattern (see `target-faststore-next/SKILL.md`)
+  `src/proxy.ts`'s reverse-proxy pattern (see `skills/target-faststore-deco-file/SKILL.md`)
   supports a route-by-route cutover instead of an all-or-nothing DNS switch.
 
 ⚠️ The "never create a deploy workflow / delete if present" rule is EXCLUSIVE to

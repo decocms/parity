@@ -164,7 +164,7 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 
 Source and target playbooks are separate skills, loaded by explicit path:
 `source-deco-fresh`, `source-vtex-io` × `target-tanstack-deco`,
-`target-faststore-v4`, `target-faststore-next`. Vendorized framework knowledge
+`target-faststore-v4`, `target-faststore-deco-file`. Vendorized framework knowledge
 lives under `skills/knowledge/**` and is synced from `decocms/blocks`.
 
 ---

@@ -1,21 +1,21 @@
 ---
-name: target-faststore-next
-description: Target playbook for FastStore Next — Next.js App Router on @faststore/api/sdk/ui (no @faststore/cli/core) + Deco CMS decofiles. Load when porting TO faststore-next from any source, or when a VTEX target's client wants the Deco CMS as their content source instead of the VTEX Headless CMS.
+name: target-faststore-deco-file
+description: Target playbook for FastStore on Next.js with Deco decofiles — Next.js App Router on @faststore/api/sdk/ui (no @faststore/cli/core), content authored as decofiles. Load when porting TO faststore-deco-file from any source, or when a VTEX target's client wants the Deco CMS as their content source instead of the VTEX Headless CMS.
 ---
 
-# Target: FastStore Next
+# Target: FastStore on Next.js + Deco decofiles
 
 Source of truth: `CLAUDE.md` in the target repo (ALWAYS read it first if
 present — it overrides everything here). This skill fills the gap when absent.
 
 ## Two FastStore targets exist by design — pick one at discovery, not mid-migration
 
-`faststore-v4` (`skills/target-faststore-v4/SKILL.md`) and `faststore-next`
+`faststore-v4` (`skills/target-faststore-v4/SKILL.md`) and `faststore-deco-file`
 (this skill) are **not** a legacy/current pair or competing defaults. Which
 one a client gets is a decision made once, at discovery, based on who owns
 content:
 
-| | `faststore-v4` | `faststore-next` (this skill) |
+| | `faststore-v4` | `faststore-deco-file` (this skill) |
 |---|---|---|
 | Build tool | `@faststore/cli` (`.faststore/` merge layer) | Plain Next.js — no CLI/core |
 | Content source | VTEX Headless CMS (`cms/faststore/*.jsonc`) | Deco CMS/Studio (`.deco/blocks/*.json`) |
@@ -29,62 +29,18 @@ model is a different repo shape, not a config flag. See the ADR in
 `decocms/context` for the standing decision record; don't let this get
 re-litigated per-migration.
 
-## Bootstrapping the target repo
+> **The CLI still calls this target `faststore-next`.** This skill was renamed
+> to say what separates it from `faststore-v4` (where content is authored),
+> but `parity migrate --target` takes the old name — `--target faststore-next`
+> — and so does the `platform` field the triager reads. The flag is a
+> user-facing identifier with code and tests behind it; renaming it is a
+> breaking change, and a separate decision from naming the playbook.
 
-Scaffold by **copying the code** from **`deco-sites/faststore-next-template`**
-(the generic form of `deco-sites/faststore-fila`'s platform layer — same
-copy/re-init model as the other two targets). Clone it, copy the tree,
-re-init git, set the new remote. It ships: `src/app/` App Router structure,
-`src/sdk/gallery/` (PLP pagination + ISR, with its own boundary tests — don't
-reinvent this), `src/proxy.ts` (gradual-cutover reverse-proxy pattern, see
-below), `src/sdk/deco/` (CMS bootstrap), VTEX GraphQL resolvers in
-`src/customizations/src/graphql/vtex/`, **native Synerise resolvers**
-(`.../thirdParty/synerise*.ts` + `src/sdk/synerise/` + the CSR-only rendering
-rule), observability (OTel), and the WebOps deploy accommodations (see
-Hard rules). See `TEMPLATE.md` in that repo for the exact TODO list —
-grep for `TODO_` after cloning.
+## Bootstrapping
 
-The repo itself (does it exist? create it private?) is `repo-setup` step 0 in
-`skills/migration-orchestrator/SKILL.md` — check before copying anything.
-
-Do NOT start from the bare `vtex-sites/starter.store` — it has none of the
-above, and re-deriving the PLP pagination/ISR mechanics or the WebOps
-accommodations from scratch is exactly the work this template exists to
-short-circuit (they took a production incident history to get right).
-
-**Config the store**: recover the source VTEX account (the `*.vtexassets.com`
-subdomain in `blocks.json`, or the account id from `window.__RUNTIME__` on a
-live vtex-io source) and set `discovery.config.js`'s `api.storeId` — this
-value is PUBLIC (client-bundled), not secret. Fill in `storeUrl`/
-`checkoutUrl`/`loginUrl`/`accountUrl` from the source's real domains.
-
-**Rendering does NOT need the client's VTEX account for CMS content** — that
-is the structural difference from `faststore-v4`. Page/section content comes
-from `.deco/blocks/*.json` (Deco CMS), read at build/request time by this
-app's own runtime; VTEX and Synerise are commerce/search data sources, not
-the CMS. A build is green with just code AND renders correctly with just
-code — decofiles are what turn it into a real site (see "Bootstrapping a
-site's content" below).
-
-**Gradual cutover via `proxy.ts`**: this target's reverse-proxy pattern lets
-the new site go live on the client's domain one route at a time instead of
-an all-or-nothing switch — `resolveProxyOrigin(pathname)` returns an origin
-for any path not yet migrated, and the request is proxied whole to the
-legacy VTEX IO origin. Start with everything proxied except the pages
-actually ported; shrink the proxied set as porting completes. This is how
-Fila validated in a WebOps staging environment before cutover — reuse the
-mechanism, don't design a new one per migration.
-
-## Bootstrapping a site's content (the part the template doesn't ship)
-
-The template ships zero decofiles on purpose — content is per-site. This is
-where `parity capture`'s VTEX IO capture pays off: it already reads
-`window.__RUNTIME__` on every captured page and writes `blocks.json` with
-each block's **resolved content** (banner images/text/links/shelf config)
-plus downloaded content images. Emit that as `.deco/blocks/*.json` shaped to
-match this target's section registry (`src/sections/<Path>.tsx` — the file
-path IS the Studio block key, see the 3-point-equivalent rule below), not as
-`faststore-v4`'s `cms/faststore/*.jsonc` CMS schema shape.
+Scaffolding the repo and seeding its CMS content is a procedure, not a
+decision — it lives in [`references/bootstrapping.md`](./references/bootstrapping.md).
+Read it before creating the target repo.
 
 ## The porting checklist for EVERY section (this target's equivalent of the 3-point invariant)
 
@@ -163,7 +119,8 @@ WebOps builds this repo directly from `discovery.config.js` + `package.json`
 scripts — there is no Cloudflare Workers Builds app and no deploy workflow
 to create (that rule is `tanstack-deco`-specific). Do not add a `deploy.yml`.
 Staging validation happens on the WebOps-provisioned preview domain before
-DNS cutover; use the `proxy.ts` gradual-cutover pattern (above) for a
+DNS cutover; use the `proxy.ts` gradual-cutover pattern (see
+[`references/bootstrapping.md`](./references/bootstrapping.md)) for a
 route-by-route rollout instead of an all-or-nothing switch.
 
 ## The bench harness route

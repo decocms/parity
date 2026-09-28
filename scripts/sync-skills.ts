@@ -10,8 +10,8 @@
  * Large files (hydration-fixes, navigation) stay as stubs — pull manually.
  */
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 interface SyncEntry {
   /** Destination path in this repo. */
@@ -22,9 +22,64 @@ interface SyncEntry {
   path: string;
   /** If true, skip when --check finds drift (stubs managed manually). */
   stub?: boolean;
+  /**
+   * Sync every `.md` under `path` instead of a single file, with `dest` as the
+   * destination directory.
+   *
+   * Listing a growing directory file-by-file fails the wrong way: someone adds
+   * a reference upstream, nobody adds the line here, and the plugin quietly
+   * ships without knowledge that exists — no drift, no warning, because a file
+   * we never ask for cannot disagree with us. `knowledge/known-issues` is
+   * explicitly designed to grow one subject at a time, so it is listed as a
+   * directory and the gap closes itself.
+   */
+  dir?: boolean;
 }
 
 const ENTRIES: SyncEntry[] = [
+  // Stack playbooks — authored in decocms/migrations, vendorized here so the
+  // plugin still works for anyone without decocms org access.
+  {
+    dest: "skills/source-deco-fresh/SKILL.md",
+    repo: "decocms/migrations",
+    path: "source/deco-fresh/SKILL.md",
+  },
+  {
+    dest: "skills/source-vtex-io/SKILL.md",
+    repo: "decocms/migrations",
+    path: "source/vtex-io/SKILL.md",
+  },
+  {
+    dest: "skills/target-faststore-deco-file/SKILL.md",
+    repo: "decocms/migrations",
+    path: "target/faststore-deco-file/SKILL.md",
+  },
+  {
+    dest: "skills/target-faststore-deco-file/references/bootstrapping.md",
+    repo: "decocms/migrations",
+    path: "target/faststore-deco-file/references/bootstrapping.md",
+  },
+  {
+    dest: "skills/target-faststore-v4/SKILL.md",
+    repo: "decocms/migrations",
+    path: "target/faststore-v4/SKILL.md",
+  },
+  {
+    dest: "skills/target-tanstack-deco/SKILL.md",
+    repo: "decocms/migrations",
+    path: "target/tanstack-deco/SKILL.md",
+  },
+  {
+    dest: "skills/knowledge/known-issues/SKILL.md",
+    repo: "decocms/migrations",
+    path: "knowledge/known-issues/SKILL.md",
+  },
+  {
+    dest: "skills/knowledge/known-issues/references",
+    repo: "decocms/migrations",
+    path: "knowledge/known-issues/references",
+    dir: true,
+  },
   {
     dest: "skills/knowledge/tanstack/jsx-migration.md",
     repo: "decocms/blocks",
@@ -92,43 +147,111 @@ const ENTRIES: SyncEntry[] = [
 const checkOnly = process.argv.includes("--check");
 const root = new URL("..", import.meta.url).pathname;
 let drifted = 0;
+let unreachable = 0;
+let compared = 0;
+
+function fetchFile(repo: string, path: string): string {
+  const b64 = execSync(`gh api repos/${repo}/contents/${path} --jq '.content'`, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  return Buffer.from(b64, "base64").toString("utf8");
+}
+
+/** The `.md` filenames directly under an upstream directory. */
+function listDir(repo: string, path: string): string[] {
+  const out = execSync(`gh api repos/${repo}/contents/${path} --jq '.[].name'`, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return out.split("\n").filter((n) => n.endsWith(".md"));
+}
+
+/** Compare one upstream file against its vendored copy, or write it. */
+function syncOne(repo: string, upstreamPath: string, dest: string) {
+  let upstream: string;
+  try {
+    upstream = fetchFile(repo, upstreamPath);
+  } catch {
+    console.warn(`  UNREACHABLE ${dest} — could not fetch ${repo}:${upstreamPath}`);
+    unreachable++;
+    return;
+  }
+  compared++;
+
+  const destAbs = join(root, dest);
+  if (existsSync(destAbs)) {
+    const local = readFileSync(destAbs, "utf8");
+    if (local === upstream) {
+      if (!checkOnly) console.log(`  ok    ${dest}`);
+      return;
+    }
+    if (checkOnly) {
+      console.log(`  DRIFT ${dest}`);
+      drifted++;
+      return;
+    }
+  }
+  mkdirSync(dirname(destAbs), { recursive: true });
+  writeFileSync(destAbs, upstream, "utf8");
+  console.log(`  wrote ${dest}`);
+}
 
 for (const entry of ENTRIES) {
   if (entry.stub) {
     if (checkOnly) console.log(`  [stub] ${entry.dest} — managed manually`);
     continue;
   }
-  const destAbs = join(root, entry.dest);
-  let upstream: string;
-  try {
-    const b64 = execSync(
-      `gh api repos/${entry.repo}/contents/${entry.path} --jq '.content'`,
-      { encoding: "utf8" },
-    ).trim();
-    upstream = Buffer.from(b64, "base64").toString("utf8");
-  } catch {
-    console.warn(`  WARN: could not fetch ${entry.repo}:${entry.path}`);
+
+  if (entry.dir) {
+    let names: string[];
+    try {
+      names = listDir(entry.repo, entry.path);
+    } catch {
+      console.warn(`  UNREACHABLE ${entry.dest}/ — could not list ${entry.repo}:${entry.path}`);
+      unreachable++;
+      continue;
+    }
+    // An upstream directory that lists nothing is not "in sync", it is a
+    // directory we failed to read — the same silent pass a fetch failure used
+    // to produce, one level up.
+    if (names.length === 0) {
+      console.warn(`  UNREACHABLE ${entry.dest}/ — upstream listed 0 markdown files`);
+      unreachable++;
+      continue;
+    }
+    for (const name of names) {
+      syncOne(entry.repo, `${entry.path}/${name}`, `${entry.dest}/${name}`);
+    }
     continue;
   }
 
-  if (existsSync(destAbs)) {
-    const local = readFileSync(destAbs, "utf8");
-    if (local === upstream) {
-      if (!checkOnly) console.log(`  ok   ${entry.dest}`);
-      continue;
-    }
-    if (checkOnly) {
-      console.log(`  DRIFT ${entry.dest}`);
-      drifted++;
-      continue;
-    }
-  }
+  syncOne(entry.repo, entry.path, entry.dest);
+}
 
-  writeFileSync(destAbs, upstream, "utf8");
-  console.log(`  wrote ${entry.dest}`);
+/**
+ * A fetch that failed used to print a warning and let the run exit 0, so
+ * `--check` reported "no drift" having compared nothing — which is exactly
+ * what an expired `gh` token looks like. An unreachable upstream is an
+ * unknown, not an agreement, and this gate exists to refuse that specific
+ * green tick.
+ */
+if (unreachable > 0) {
+  console.error(
+    `\n${unreachable} upstream path(s) unreachable — nothing was compared for those. ` +
+      `This is not "no drift"; check \`gh auth status\` and org access.`,
+  );
+  process.exit(1);
+}
+
+if (compared === 0) {
+  console.error("\nCompared 0 files. Either ENTRIES is empty or every fetch failed — treat as a failure.");
+  process.exit(1);
 }
 
 if (checkOnly && drifted > 0) {
   console.error(`\n${drifted} file(s) drifted. Run without --check to update.`);
   process.exit(1);
 }
+
+console.log(`\n${checkOnly ? "checked" : "synced"} ${compared} file(s) — no drift`);
