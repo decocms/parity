@@ -166,11 +166,12 @@ whichever the `--target` resolves to:
 | target | file | shape |
 | --- | --- | --- |
 | `faststore` / `faststore-v4` | `custom-theme.scss` | SCSS `--fs-*` tokens — `@faststore/cli` mandates that contract |
-| `faststore-next` | `theme.css` | Tailwind v4 `@theme` block |
+| `faststore-deco-file` | `theme.css` | Tailwind v4 `@theme` block |
+| `faststore-next` | — | Deprecated spelling of `faststore-deco-file`; still resolves |
 | `tanstack` / `tanstack-deco` | `theme.css` | Tailwind v4 `@theme` block |
 
 The declaration lives in the registry rather than in the command on purpose: theme generation used
-to be hardcoded to the v4 target, so `--target faststore-next` and `--target tanstack-deco` produced
+to be hardcoded to the v4 target, so `--target faststore-deco-file` and `--target tanstack-deco` produced
 **no theme at all, silently** (#309). A target may legitimately have none — but then it says so in
 the registry instead of a caller forgetting it, and a test asserts every registered target declares
 one.

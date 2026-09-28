@@ -42,12 +42,19 @@ const TANSTACK_DECO: Target = {
 
 export const TARGETS: Record<string, Target> = {
   // Bare "faststore" stays an alias for v4 (@faststore/cli) — the older,
-  // better-established target. "faststore-next" needs its own explicit
+  // better-established target. The decofile target needs its own explicit
   // key; it must never inherit the bare alias, or every existing
   // `--target faststore` invocation silently starts resolving a different
   // playbook.
   faststore: FASTSTORE_V4,
   "faststore-v4": FASTSTORE_V4,
+  "faststore-deco-file": FASTSTORE_NEXT,
+  // Deprecated spelling of the same target, kept resolving on purpose.
+  // "next" named what this shares with faststore-v4 (both are FastStore);
+  // the current name says what separates them, which is where content is
+  // authored. Dropping the old key would not just break a typed command —
+  // `.parity/migration.json` stores `platform` verbatim, so an in-flight
+  // migration would fail to resume against the target it was started on.
   "faststore-next": FASTSTORE_NEXT,
   tanstack: TANSTACK_DECO,
   "tanstack-deco": TANSTACK_DECO,

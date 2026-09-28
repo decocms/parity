@@ -10,7 +10,7 @@ Read-only over the target **and** the source repo — the source is the referenc
 what a component IS; the target is what actually got built. You receive:
 `target_dir`, `source_root` (`state.source.repo`; null only in live-only mode),
 `build_ok` (bool), `dev_log_path` (opt),
-`conventions`, `platform` ("faststore-v4" | "faststore-next" | "tanstack-deco"),
+`conventions`, `platform` ("faststore-v4" | "faststore-deco-file" | "tanstack-deco"),
 `stage` ("components" | "pages" | "polish", default "components"),
 `plan_path` (`.parity/migration-plan.json`), and — when `stage === "pages"` —
 `page` (the one page path being closed) plus `page_components` (its component
