@@ -1,6 +1,6 @@
 ---
 name: knowledge-known-issues
-description: Cumulative checklist of problems already hit in Fresh/Deno to TanStack Start migrations (and the @decocms/start 7.x package split), by subject. Each entry carries a "fix no framework" status -- corrigido, parcial, sem fix, or nao-se-aplica -- verified against decocms/blocks history rather than against the description of the problem. Load the reference for the symptom you are seeing, or walk all of them as a pre-go-live validation pass.
+description: Cumulative checklist of problems already hit in Fresh/Deno to TanStack Start migrations (and the @decocms/start 7.x package split), by subject. Each entry carries a "fix no framework" status -- fixed, partial, no fix, or does-not-apply -- verified against decocms/blocks history rather than against the description of the problem. Load the reference for the symptom you are seeing, or walk all of them as a pre-go-live validation pass.
 ---
 
 # Migration known issues

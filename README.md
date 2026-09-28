@@ -107,7 +107,7 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 
 ## The plugin surface
 
-Six slash commands, one orchestrator, twelve specialists.
+Seven slash commands, one orchestrator, fourteen specialists.
 
 | Command | What it does |
 | --- | --- |
@@ -117,13 +117,14 @@ Six slash commands, one orchestrator, twelve specialists.
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
 | `/parity:report` | Stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Probe the candidate worker's edge-cache gaps |
+| `/parity:reconcile` | Bring source changes made since the migration cut into the target |
 
 **The phase machine** (`skills/migration-orchestrator/SKILL.md`, the entry point):
 
 ```
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → [migrate-script | porting] → build-green → nav-strategy → triage → fix → parity
-→ [loop to triage while score < target] → performance → benchmark → done
+→ [loop to triage while score < target] → performance → benchmark → source-drift → done
 
 fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 ```
@@ -140,6 +141,8 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 | `triager` | Sonnet | Surveys the repo, returns issue drafts scoped to the current stage |
 | `fixer` | Sonnet | Resolves ONE GitHub issue → commit + PR |
 | `reviewer` | Sonnet | Approves or blocks a PR before merge |
+| `qa` | Sonnet | Pixel-identical gate on a PR's preview deploy — fails closed |
+| `reconciler` | Sonnet | Ports ONE source change made after the cut, without undoing hand-fixes |
 | `fallbacker` | Sonnet | Sizes a `LoadingFallback` to prod's real measured rect |
 | `perf-optimizer` | Sonnet | Applies the transform catalog to Lighthouse opportunities |
 | `cms-writer` | Sonnet | The only agent that writes to the target's CMS |
