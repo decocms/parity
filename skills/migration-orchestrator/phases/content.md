@@ -41,6 +41,12 @@ line rather than silently skipping.
    before writing. A silently dropped content field is invisible until the
    client opens the page.
 
+   Before the first write of the migration, have `runner` take a snapshot:
+   `parity cms export --branch main`, and record the directory it prints as
+   `cms.snapshot`. It is the only record of what the client's entries said
+   before we touched them, and every file in it is a `restore` input. Skip it
+   on a resume that already has one.
+
 3. **Write one entry per dispatch.** Dispatch `cms-writer` with the content type
    + entry id (or slug), the branch id, and the change. It returns
    `{ok, entry, commit, signal, blocked}`. **You do not run `parity cms`
@@ -65,14 +71,18 @@ line rather than silently skipping.
 ## Two things you own, because they are decisions and not execution
 
 - **The branch.** Pick one working branch for the migration and pass its **id**
-  to every call. Never `main`: promoting content to the live site is a human
+  to every call. If there is none yet, have `runner` create it —
+  `parity cms branch create "<site> migration" --yes` prints the id — and
+  record it as `cms.branchId` in `.parity/migration.json` so a resume reuses
+  it. Never `main`: promoting content to the live site is a human
   action in the Admin, where whoever owns the content reviews the diff. A
   migration that publishes content itself has taken a decision that was not
   offered to it.
 
-- **`blocked` replies.** The common one is authentication: the toolbelt token
-  expires in about a day, and `vtex login` opens a browser for SSO no agent can
-  complete. When `blocked` names a login state, **stop and ask the human to run
+- **`blocked` replies.** The common one is authentication: the first
+  `parity cms login` opens a browser for SSO no agent can complete. After it,
+  sessions renew themselves, so a login block mid-migration means the renewal
+  failed — not just that a day passed. When `blocked` names a login state, **stop and ask the human to run
   the command in the message**, then resume. Do not retry it, and do not accept
   "I edited it in the Admin instead" — that is precisely the manual work this
   removes, and accepting it once means the next hundred pages are manual too.
@@ -87,5 +97,5 @@ line rather than silently skipping.
 - **Do not migrate content for a component still `pending`.** The schema it
   would be written against does not exist yet.
 
-Needs `PARITY_CMS_ACCOUNT` and `PARITY_CMS_STORE`. Reference:
-`packages/parity/docs/cms.md`.
+Needs a `parity cms login <account>` (a human completes the SSO), or
+`VTEX_CMS_ACCOUNT` + `VTEX_CMS_STORE`. Reference: `packages/vtex-cms/README.md`.

@@ -249,6 +249,9 @@ default to something they did not see. `components` is for a from-zero scaffold;
     "rules": [],
     "gates": []
   },
+  // The Content Platform branch the content phase writes to, and the snapshot
+  // taken before its first write. Created once; a resume reuses both.
+  "cms": { "branchId": null, "snapshot": null },  // snapshot: the `parity cms export` dir
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).

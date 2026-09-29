@@ -78,7 +78,7 @@ export function summarizeSections(data: Record<string, unknown> | undefined): st
  *
  * Why this exists: the data-plane parser that the storefront reads does
  * `Array.isArray(rawSections) ? … : []` — a dict survives the authoring round-trip but is silently
- * discarded there. Entries that pre-date `parity cms create` happen to already be "list" shape on
+ * discarded there. Entries that pre-date `vtex-cms create` happen to already be "list" shape on
  * the data plane and keep working either way; entries `create` makes are not, and commit fine while
  * rendering nothing. Writing the positional-array shape is what fixes that (see #349).
  *
@@ -127,7 +127,7 @@ export function localeSwitch<T>(value: T): Record<string, unknown> {
  * Whether this collection was authored in the Admin — dict-shaped AND carrying the `id`/`$position`
  * that `toDataPlaneShape` would strip.
  *
- * The distinction the transform needs: an entry `parity cms create` made is dict-shaped with
+ * The distinction the transform needs: an entry `vtex-cms create` made is dict-shaped with
  * nothing to lose and renders nothing until it is an array; an entry a person built has ids, works
  * today, and must keep them. When the two disagree, preserve what you were given.
  */
@@ -136,6 +136,6 @@ export function isAuthoredCollection(node: unknown): boolean {
   const values = (node as { values?: unknown }).values;
   if (!values || typeof values !== "object") return false;
   return Object.values(values as Record<string, Record<string, unknown> | null>).some(
-    (item) => item != null && (item.id !== undefined || item.$position !== undefined)
+    (item) => item != null && (item.id !== undefined || item.$position !== undefined),
   );
 }

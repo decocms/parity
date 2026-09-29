@@ -89,27 +89,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NEXT=$(node -e '
-            const cp = require("node:child_process");
-            const local = require("./packages/parity/package.json").version;
-            let npmv = "0.0.0";
-            try {
-              const o = cp.execSync("npm view @decocms/parity version", {
-                encoding: "utf8", stdio: ["pipe", "pipe", "ignore"],
-              }).trim();
-              if (o) npmv = o;
-            } catch {}
-            const parts = (v) => v.split("-")[0].split(".").map(Number);
-            const cmp = (a, b) => {
-              const A = parts(a), B = parts(b);
-              for (let i = 0; i < 3; i++) if ((A[i]||0) !== (B[i]||0)) return (A[i]||0) - (B[i]||0);
-              return 0;
-            };
-            let next;
-            if (cmp(local, npmv) > 0) next = local;             // intentional minor/major bump
-            else { const p = parts(npmv); p[2]++; next = p.join("."); }  // auto-patch
-            console.log(next);
-          ')
+          NEXT=$(node .github/scripts/next-version.cjs packages/parity)
           echo "next=$NEXT" >> "$GITHUB_OUTPUT"
           echo "tag=v$NEXT" >> "$GITHUB_OUTPUT"
           echo "Publishing @decocms/parity@$NEXT"
@@ -134,18 +114,34 @@ jobs:
           echo "::error::bun install failed 3 times"
           exit 1
 
+      # vtex-cms goes first: parity's published package.json depends on it by version, so that
+      # version has to exist on npm before parity's does. Same version rule as parity's (see the
+      # header) — the helper is shared so the two can never disagree about it.
+      - name: Publish @decocms/vtex-cms
+        id: vtexcms
+        shell: bash
+        working-directory: packages/vtex-cms
+        run: |
+          set -euo pipefail
+          NEXT=$(node ../../.github/scripts/next-version.cjs .)
+          node ../../.github/scripts/set-version.cjs package.json "$NEXT"
+          bun run build
+          npm publish
+          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "Published @decocms/vtex-cms@$NEXT"
+
       - name: Set version
         # Edit package.json directly. `npm version` chokes inside a workspace
         # member ("Cannot read properties of null (reading 'matches')"), so we
         # write the field ourselves — no git tag, formatting preserved.
+        #
+        # The same pass pins `@decocms/vtex-cms` to what the previous step just
+        # published: `workspace:*` means nothing outside this repo, and `npm
+        # publish` ships it verbatim, which makes the package uninstallable.
         run: |
-          node -e '
-            const fs = require("node:fs");
-            const p = "packages/parity/package.json";
-            const j = JSON.parse(fs.readFileSync(p, "utf8"));
-            j.version = process.argv[1];
-            fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
-          ' "${{ steps.version.outputs.next }}"
+          node .github/scripts/set-version.cjs packages/parity/package.json \
+            "${{ steps.version.outputs.next }}" \
+            "@decocms/vtex-cms=^${{ steps.vtexcms.outputs.next }}"
 
       - name: Build
         working-directory: packages/parity
@@ -200,7 +196,7 @@ jobs:
           # packages/parity/package.json in the tree — npm already has it and it
           # is never committed. Drop it here: a dirty tree makes the rebase below
           # abort with "cannot pull with rebase", which is what broke v0.33.9.
-          git checkout -- packages/parity/package.json
+          git checkout -- packages/parity/package.json packages/vtex-cms/package.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .claude-plugin/plugin.json

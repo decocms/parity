@@ -41,12 +41,23 @@
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
 | `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed. Types: `phase-change`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
+| `parity cms login` | Sign into VTEX (browser SSO, no toolbelt needed) and remember the account and store — the session renews itself after that |
+| `parity cms whoami` | Account, store and session the next command will use — no request; exit 1 if a human has to log in |
+| `parity cms export` | Every entry of the store on one branch to a directory — the snapshot before a migration writes |
+| `parity cms branch ls\|create\|rm\|validate` | Branches from the terminal — the same calls the Admin makes, with the checks the Admin applies (the API applies none) |
+| `parity cms import <dir>` | `push` every entry file in a directory onto a branch, skipping the unchanged ones — the way back from `export` |
+| `parity cms open` | Print (and at a terminal, open) the Admin URL for an entry on a branch |
+| `parity cms stores` · `status` · `log` · `locales` · `schema ls` | Read-only views of what the Admin shows: stores, what a branch would change on merge, an entry's history (`pull --version-id` fetches a past version for `restore`), locales, published schema versions |
 | `parity cms doctor` | Sections the repo declares vs. published on the account — catches the silent "commits fine, renders nothing" failure |
 | `parity cms ls` | List Content Platform entries, or branches with `--branches` |
 | `parity cms pull` | Write one entry to a local JSON file, in the authoring shape |
 | `parity cms diff` | Compare a pulled file against the branch it came from |
 | `parity cms push` | Commit a pulled file back — dry run unless `--yes`, never `main` by default |
-| `parity cms undo` | Drop an entry's changes on a branch |
+| `parity cms rm` | Delete an entry — with `--branch`, marked for deletion on merge (reviewable); without, everywhere now |
+| `parity cms undo` | Deprecated — deletes rather than reverts; use `rm` or `restore` |
+
+`parity cms` is the standalone [`vtex-cms`](../../vtex-cms/README.md) CLI (`@decocms/vtex-cms`)
+mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Missing selectors (#72)
 

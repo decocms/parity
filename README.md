@@ -7,6 +7,7 @@ that measures a migration, and the Claude Code plugin that runs one.
 | Path | What it is |
 | --- | --- |
 | [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
+| [`packages/vtex-cms`](./packages/vtex-cms) | **`@decocms/vtex-cms`** — read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Published to npm. |
 | root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 10 skills, 12 subagents, 6 slash commands. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---
@@ -102,8 +103,8 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 [`cli.md`](./packages/parity/docs/cli.md) (every command),
 [`checks.md`](./packages/parity/docs/checks.md) (every check),
 [`migrate.md`](./packages/parity/docs/migrate.md) (capture + the plan contract),
-[`cms.md`](./packages/parity/docs/cms.md), [`reports.md`](./packages/parity/docs/reports.md),
-[`config.md`](./packages/parity/docs/config.md).
+[`reports.md`](./packages/parity/docs/reports.md),
+[`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`packages/vtex-cms/README.md`](./packages/vtex-cms/README.md).
 
 ## The plugin surface
 

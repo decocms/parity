@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { CmsContentType } from "../../src/cms/client.ts";
+import type { ContentType } from "../src/client.ts";
 import {
   localComponentSchemas,
   parseJsonc,
   propertyDrift,
   publishedComponentSchemas,
   suggestNextSchemaVersion,
-} from "../../src/cms/schema.ts";
+} from "../src/schema-drift.ts";
 
 /** A repo with cms/faststore/components/*.jsonc, JSONC quirks (comments, trailing commas) included. */
 function repoWithComponents(files: Record<string, string>): string {
@@ -22,7 +22,11 @@ function repoWithComponents(files: Record<string, string>): string {
   return dir;
 }
 
-function published(componentKey: string, properties: string[], required: string[] = []): CmsContentType {
+function published(
+  componentKey: string,
+  properties: string[],
+  required: string[] = [],
+): ContentType {
   return {
     properties: {
       sections: {
@@ -136,7 +140,12 @@ describe("propertyDrift", () => {
     });
     const drift = propertyDrift({ landingPage: published("BannerFull", ["title"]) }, repo);
     expect(drift).toEqual([
-      { contentType: "landingPage", componentKey: "BannerFull", missingProps: ["overlay"], newlyRequiredProps: [] },
+      {
+        contentType: "landingPage",
+        componentKey: "BannerFull",
+        missingProps: ["overlay"],
+        newlyRequiredProps: [],
+      },
     ]);
   });
 
@@ -148,7 +157,10 @@ describe("propertyDrift", () => {
         "required": ["variant"],
       }`,
     });
-    const drift = propertyDrift({ landingPage: published("ElectroluxServices", ["variant"], []) }, repo);
+    const drift = propertyDrift(
+      { landingPage: published("ElectroluxServices", ["variant"], []) },
+      repo,
+    );
     expect(drift).toEqual([
       {
         contentType: "landingPage",

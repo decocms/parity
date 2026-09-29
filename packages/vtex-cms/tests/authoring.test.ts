@@ -7,7 +7,7 @@ import {
   summarizeSections,
   toDataPlaneShape,
   unwrapValue,
-} from "../../src/cms/authoring.ts";
+} from "../src/authoring.ts";
 
 const swtch = (value: unknown) => ({
   $fnType: "switch",
@@ -70,7 +70,10 @@ describe("toDataPlaneShape", () => {
   });
 
   it("tira id e $position de cada item convertido", () => {
-    const out = toDataPlaneShape({ values: { a: { id: "a", $position: 0, x: 1 } } }) as Record<string, unknown>[];
+    const out = toDataPlaneShape({ values: { a: { id: "a", $position: 0, x: 1 } } }) as Record<
+      string,
+      unknown
+    >[];
     expect(out).toEqual([{ x: 1 }]);
   });
 
@@ -89,14 +92,19 @@ describe("isAuthoredCollection", () => {
     expect(
       isAuthoredCollection({
         $fnType: "collection",
-        values: { "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" } },
-      })
+        values: {
+          "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" },
+        },
+      }),
     ).toBe(true);
   });
 
   it("is false for one `parity cms create` made — dict-shaped with nothing to lose", () => {
     expect(
-      isAuthoredCollection({ $fnType: "collection", values: { "0": { $componentKey: "HeroSwiper" } } })
+      isAuthoredCollection({
+        $fnType: "collection",
+        values: { "0": { $componentKey: "HeroSwiper" } },
+      }),
     ).toBe(false);
   });
 
@@ -114,7 +122,9 @@ describe("toDataPlaneShape must not run on authored entries", () => {
     const authored = {
       sections: {
         $fnType: "collection",
-        values: { "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" } },
+        values: {
+          "1787581807213": { id: 1787581807213, $position: 0, $componentKey: "HeroSwiper" },
+        },
       },
     };
     const converted = toDataPlaneShape(authored) as { sections: Record<string, unknown>[] };

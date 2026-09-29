@@ -29,8 +29,9 @@ Nothing after it.
 ## The loop
 
 ```bash
-parity cms doctor --repo <target repo>     # ALWAYS first
-parity cms ls --branches                   # branch ids
+parity cms whoami                          # exit 1 → a human must log in: stop, blocked
+parity cms doctor --repo <target repo>     # ALWAYS before a write
+parity cms branch ls                       # branch ids
 parity cms pull --content-type <ct> --entry <id> --branch <branchId> --out entry.json
 # edit entry.json
 parity cms diff --file entry.json          # exit 1 when it differs — that is expected
@@ -67,9 +68,11 @@ the page is wanted, that is a `blocked`, not a judgement call.
 
 ## Stop conditions — report, do not work around
 
-**Not logged in.** The commands tell you which state it is (toolbelt missing,
-logged out, expired, wrong account) and print the command to run. `vtex login`
-opens a browser for SSO and you cannot complete it. Return
+**Not logged in.** The commands tell you which state it is (logged out,
+expired past renewal, wrong account) and print the command to run —
+`parity cms login <account>`, which opens a browser for SSO and you cannot
+complete it. (A session that merely expired renews itself; you only see this
+when it cannot.) Return
 `blocked: "<the message>"` and stop. Do not retry.
 
 **Stale baseHash.** Someone edited between your pull and your push. Pull again
@@ -94,12 +97,22 @@ see above. The Admin's own create form is broken on FastStore accounts.)
 - **Do not invent content.** If a field has no source, leave it and say so in
   `signal`. Placeholder copy in a client's CMS is worse than an empty field,
   because nobody knows it is fake.
-- Rollback is `parity cms undo --entry <id> --branch <branchId> --yes`. The
-  remote is backed up under `parity-output/cms-backups/` before every write.
+- Rollback is `parity cms restore --file <backup> --yes` (or, with no local
+  backup, `parity cms log` + `pull --version-id` + `push`) — never `undo`, which
+  deletes the entry. The remote is backed up under `vtex-cms-output/backups/`
+  before every write, and `push` prints the exact restore command.
+- To delete an entry, `parity cms rm --entry <id> --branch <branchId>`: it is
+  marked for deletion on the branch and stays live until a human merges. It
+  refuses entries it cannot safely mark (see its error) — report those.
+- To hand a page to a human, `parity cms open --entry <id> --branch <branchId> --print`
+  gives the Admin URL. Put it in `signal`.
+- Before reporting `ok`, `parity cms status --branch <branchId>` should list the
+  entry you wrote as `new` or `changed`. If it does not, the commit did not land
+  where you think — report that, not success.
 
 ## Token rules
 
 - `| tail -40` anything that can run long.
 - Never paste an entry's JSON into your reply — it is thousands of lines. Report
   the section summary the commands already print.
-- Full reference is `docs/cms.md`. Read it only if a command surprises you.
+- Full reference is `packages/vtex-cms/README.md`. Read it only if a command surprises you.

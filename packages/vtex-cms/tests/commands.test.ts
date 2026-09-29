@@ -2,16 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CmsCaller, CmsConfig, CmsRequest } from "../../src/cms/client.ts";
-import {
-  cmsCreateCommand,
-  cmsDoctorCommand,
-  cmsPushCommand,
-  cmsRenameCommand,
-  cmsRestoreCommand,
-  cmsSchemaPushCommand,
-  cmsUndoCommand,
-} from "../../src/commands/cms.ts";
+import type { Config, ManageCaller, ManageRequest } from "../src/client.ts";
+import { pushCommand, restoreCommand } from "../src/commands/entries.ts";
+import { createCommand, renameCommand, undoCommand } from "../src/commands/pages.ts";
+import { doctorCommand, schemaPushCommand } from "../src/commands/schema.ts";
 
 const BRANCH = "4e3779e5-4065-423d-939f-aaa8675e83cb";
 
@@ -36,8 +30,8 @@ function fixture(overrides: Record<string, unknown> = {}): string {
 
 /** Answers the two GETs push makes before writing, then records the commit. */
 function server(opts: { remoteHash?: string; published?: string[] } = {}) {
-  const calls: CmsRequest[] = [];
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const calls: ManageRequest[] = [];
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     if (req.path.includes("content-types")) {
       const anyOf = (opts.published ?? ["HeroSwiper"]).map((k) => ({ $componentKey: k }));
@@ -52,28 +46,36 @@ function server(opts: { remoteHash?: string; published?: string[] } = {}) {
 }
 
 beforeEach(() => {
-  process.env.PARITY_CMS_ACCOUNT = "acme";
-  process.env.PARITY_CMS_STORE = "store1";
-  process.env.PARITY_CMS_TOKEN = "tok";
+  process.env.VTEX_CMS_ACCOUNT = "acme";
+  process.env.VTEX_CMS_STORE = "store1";
+  process.env.VTEX_CMS_TOKEN = "tok";
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
-  process.env.PARITY_CMS_ACCOUNT = undefined;
-  process.env.PARITY_CMS_STORE = undefined;
-  process.env.PARITY_CMS_TOKEN = undefined;
+  // `= undefined` would store the string "undefined", which the env fallback reads as a value.
+  delete process.env.VTEX_CMS_ACCOUNT;
+  delete process.env.VTEX_CMS_STORE;
+  delete process.env.VTEX_CMS_TOKEN;
   vi.restoreAllMocks();
 });
 
 /** Answers listEntries (storeId discovery), the schema registry root, and content-types. */
 function doctorServer(opts: { storeIds?: string[]; schemaId?: string } = {}) {
-  const calls: CmsRequest[] = [];
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const calls: ManageRequest[] = [];
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     if (req.path.includes("entries?")) {
       const ids = opts.storeIds ?? ["store1"];
-      return { entries: ids.map((storeId, i) => ({ id: `e${i}`, name: "x", contentTypeId: "home", storeId })) } as T;
+      return {
+        entries: ids.map((storeId, i) => ({
+          id: `e${i}`,
+          name: "x",
+          contentTypeId: "home",
+          storeId,
+        })),
+      } as T;
     }
     if (req.path.endsWith("content-types")) return {} as T;
     if (req.path.includes("/schemas/")) return { $id: opts.schemaId ?? "acme.store1@1.0.0" } as T;
@@ -82,27 +84,27 @@ function doctorServer(opts: { storeIds?: string[]; schemaId?: string } = {}) {
   return { calls, call };
 }
 
-describe("cms doctor", () => {
-  it("passa quando o storeId das entries bate com PARITY_CMS_STORE", async () => {
+describe("doctor", () => {
+  it("passa quando o storeId das entries bate com VTEX_CMS_STORE", async () => {
     const { call } = doctorServer({ storeIds: ["store1"] });
-    expect(await cmsDoctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
+    expect(await doctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
   });
 
-  it("acusa PARITY_CMS_STORE errado — a conta usa outro storeId", async () => {
+  it("acusa VTEX_CMS_STORE errado — a conta usa outro storeId", async () => {
     const { call } = doctorServer({ storeIds: ["electrolux"] });
-    const code = await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
+    const code = await doctorCommand({ repo: "/nonexistent", json: true }, call);
     expect(code).toBe(1);
   });
 
   it("nao acusa nada quando a conta ainda nao tem entries", async () => {
     const { call } = doctorServer({ storeIds: [] });
-    expect(await cmsDoctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
+    expect(await doctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
   });
 
   it("expoe o $id do schema publicado no json", async () => {
     const { call } = doctorServer({ schemaId: "acme.store1@2.3.0" });
     const logSpy = vi.spyOn(console, "log");
-    await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
+    await doctorCommand({ repo: "/nonexistent", json: true }, call);
     const printed = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
     expect(printed.schemaId).toBe("acme.store1@2.3.0");
   });
@@ -118,13 +120,17 @@ function repoWithSchema(schema: Record<string, unknown> = { properties: {} }): s
 
 /** Answers content-types (empty, so no drift) and registry calls (versions + publish). */
 function schemaPushServer(opts: { versions?: { version: string }[] } = {}) {
-  const cmsCalls: CmsRequest[] = [];
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const cmsCalls: ManageRequest[] = [];
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     cmsCalls.push(req);
     return {} as T;
   };
   const registryCalls: { path: string; init?: { method?: string; body?: unknown } }[] = [];
-  const registryCall = async <T>(_c: CmsConfig, path: string, init?: { method?: "GET" | "PUT"; body?: unknown }) => {
+  const registryCall = async <T>(
+    _c: Config,
+    path: string,
+    init?: { method?: "GET" | "PUT"; body?: unknown },
+  ) => {
     registryCalls.push({ path, init });
     if (path.endsWith("/versions")) return (opts.versions ?? []) as T;
     return {} as T;
@@ -132,17 +138,17 @@ function schemaPushServer(opts: { versions?: { version: string }[] } = {}) {
   return { cmsCalls, registryCalls, call, registryCall };
 }
 
-describe("cms schema push", () => {
+describe("schema push", () => {
   it("e dry run por padrao: nao publica sem --yes", async () => {
     const { registryCalls, call, registryCall } = schemaPushServer();
-    const code = await cmsSchemaPushCommand({ repo: repoWithSchema() }, call, registryCall);
+    const code = await schemaPushCommand({ repo: repoWithSchema() }, call, registryCall);
     expect(code).toBe(0);
     expect(registryCalls.some((c) => c.init?.method === "PUT")).toBe(false);
   });
 
   it("sugere 1.0.0 quando a conta nao tem nada publicado, e publica com --yes", async () => {
     const { registryCalls, call, registryCall } = schemaPushServer();
-    const code = await cmsSchemaPushCommand({ repo: repoWithSchema(), yes: true }, call, registryCall);
+    const code = await schemaPushCommand({ repo: repoWithSchema(), yes: true }, call, registryCall);
     expect(code).toBe(0);
     const put = registryCalls.find((c) => c.init?.method === "PUT");
     expect(put?.path).toBe("acme.store1@1.0.0");
@@ -150,8 +156,14 @@ describe("cms schema push", () => {
   });
 
   it("usa --version quando informado, em vez de sugerir", async () => {
-    const { registryCalls, call, registryCall } = schemaPushServer({ versions: [{ version: "1.0.0" }] });
-    await cmsSchemaPushCommand({ repo: repoWithSchema(), version: "2.0.0", yes: true }, call, registryCall);
+    const { registryCalls, call, registryCall } = schemaPushServer({
+      versions: [{ version: "1.0.0" }],
+    });
+    await schemaPushCommand(
+      { repo: repoWithSchema(), version: "2.0.0", yes: true },
+      call,
+      registryCall,
+    );
     const put = registryCalls.find((c) => c.init?.method === "PUT");
     expect(put?.path).toBe("acme.store1@2.0.0");
   });
@@ -159,28 +171,35 @@ describe("cms schema push", () => {
   it("nao deleta o schema.json local depois de publicar", async () => {
     const repo = repoWithSchema();
     const { call, registryCall } = schemaPushServer();
-    await cmsSchemaPushCommand({ repo, yes: true }, call, registryCall);
+    await schemaPushCommand({ repo, yes: true }, call, registryCall);
     expect(existsSync(join(repo, "cms", "faststore", "schema.json"))).toBe(true);
   });
 
   it("recusa quando nao ha schema.json pra ler", async () => {
     const { call, registryCall } = schemaPushServer();
-    const code = await cmsSchemaPushCommand({ repo: mkdtempSync(join(tmpdir(), "parity-empty-")) }, call, registryCall);
+    const code = await schemaPushCommand(
+      { repo: mkdtempSync(join(tmpdir(), "parity-empty-")) },
+      call,
+      registryCall,
+    );
     expect(code).toBe(1);
   });
 });
 
-describe("cms push — guardrails", () => {
+describe("push — guardrails", () => {
   it("e dry run por padrao: nao commita sem --yes", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture() }, call);
+    const code = await pushCommand({ file: fixture() }, call);
     expect(code).toBe(0);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("recusa main sem --allow-main, antes de qualquer rede", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture({ branchId: "main" }), author: "a@b.com", yes: true }, call);
+    const code = await pushCommand(
+      { file: fixture({ branchId: "main" }), author: "a@b.com", yes: true },
+      call,
+    );
     expect(code).toBe(1);
     expect(calls).toHaveLength(0);
   });
@@ -190,40 +209,39 @@ describe("cms push — guardrails", () => {
     // storefront kept rendering — the data plane wants an array anyway — and the Admin editor threw
     // a client-side exception on every page it touched. 22 live entries before anyone noticed.
     const { calls, call } = server();
-    await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
 
     const commit = calls.find((c) => c.path.includes("/commits"))!;
-    const sections = (commit.body as { data: { sections: { values: Record<string, unknown> } } }).data
-      .sections;
+    const sections = (commit.body as { data: { sections: { values: Record<string, unknown> } } })
+      .data.sections;
     expect(Array.isArray(sections)).toBe(false);
     expect(sections.values["1"]).toMatchObject({ id: 1, $position: 0 });
   });
 
-
   it("recusa nome de branch — so id enderec,a uma branch", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture(), branch: "test", yes: true }, call);
+    const code = await pushCommand({ file: fixture(), branch: "test", yes: true }, call);
     expect(code).toBe(1);
     expect(calls).toHaveLength(0);
   });
 
   it("recusa baseHash velho em vez de sobrescrever a edic,ao de outro", async () => {
     const { calls, call } = server({ remoteHash: "hash2" });
-    const code = await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    const code = await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("recusa section que a conta nao publicou — commitaria e renderizaria nada", async () => {
     const { calls, call } = server({ published: ["CategoryBlocks"] });
-    const code = await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    const code = await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("commita quando tudo passa", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
+    const code = await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, call);
     expect(code).toBe(0);
     const post = calls.find((c) => c.method === "POST");
     expect(post?.path).toContain(`/branches/${BRANCH}/commits`);
@@ -234,13 +252,13 @@ describe("cms push — guardrails", () => {
   // inabriveis no Admin. O caso do #349 e uma entry SEM id — e so essa que pode ser achatada.
   it("commita sections como array posicional quando a entry nao tem id a perder (#349)", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand(
+    const code = await pushCommand(
       {
         file: fixture({ data: { sections: { values: { "0": { $componentKey: "HeroSwiper" } } } } }),
         yes: true,
         author: "a@b.com",
       },
-      call
+      call,
     );
     expect(code).toBe(0);
     const body = calls.find((c) => c.method === "POST")?.body as { data: { sections: unknown } };
@@ -249,9 +267,9 @@ describe("cms push — guardrails", () => {
 
   it("globalSections e a excecao confirmada: mantem o dict, ja funciona assim no data plane", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand(
+    const code = await pushCommand(
       { file: fixture({ contentType: "globalSections" }), yes: true, author: "a@b.com" },
-      call
+      call,
     );
     expect(code).toBe(0);
     const body = calls.find((c) => c.method === "POST")?.body as { data: { sections: unknown } };
@@ -261,11 +279,13 @@ describe("cms push — guardrails", () => {
 
 /** Answers listEntries (for the content-type lookup), last-version (for the backup) and the undo DELETE. */
 function undoServer() {
-  const calls: CmsRequest[] = [];
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const calls: ManageRequest[] = [];
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     if (req.path.includes("entries?")) {
-      return { entries: [{ id: "e1", name: "Home", contentTypeId: "home", storeId: "store1" }] } as T;
+      return {
+        entries: [{ id: "e1", name: "Home", contentTypeId: "home", storeId: "store1" }],
+      } as T;
     }
     if (req.path.includes("last-version")) return { ...pulled } as T;
     return undefined as T;
@@ -287,7 +307,7 @@ const richTextPlusOther = {
  * sections — the delivery plane drops a `sections` that is not a flat array. `push` now reads the
  * entry back from delivery and refuses to call that a success.
  */
-describe("cms push — verifies the content actually rendered (#349)", () => {
+describe("push — verifies the content actually rendered (#349)", () => {
   const withSlug = {
     slug: { $fnType: "switch", defaultCase: "/cuida" },
     sections: { values: { "1": { id: 1, $position: 0, $componentKey: "HeroSwiper" } } },
@@ -296,8 +316,13 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
   it("passes when the data plane returns the sections as an array", async () => {
     const { call } = server();
     const delivery = async () => ({ slug: "/cuida", sections: [{ $componentKey: "HeroSwiper" }] });
-    const code = await cmsPushCommand(
-      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+    const code = await pushCommand(
+      {
+        file: fixture({ data: withSlug, branchId: "main" }),
+        yes: true,
+        allowMain: true,
+        author: "a@b.com",
+      },
       call,
       delivery as never,
     );
@@ -307,20 +332,32 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
   it("fails loudly when the data plane returns sections as a dict — the silent-render bug", async () => {
     const { call } = server();
     const delivery = async () => ({ slug: "/cuida", sections: { values: {} } });
-    const code = await cmsPushCommand(
-      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+    const code = await pushCommand(
+      {
+        file: fixture({ data: withSlug, branchId: "main" }),
+        yes: true,
+        allowMain: true,
+        author: "a@b.com",
+      },
       call,
       delivery as never,
     );
     expect(code).toBe(1);
-    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toMatch(/render it as zero sections/);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toMatch(
+      /render it as zero sections/,
+    );
   });
 
   it("fails when the data plane returns an empty array but sections were pushed", async () => {
     const { call } = server();
     const delivery = async () => ({ slug: "/cuida", sections: [] });
-    const code = await cmsPushCommand(
-      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+    const code = await pushCommand(
+      {
+        file: fixture({ data: withSlug, branchId: "main" }),
+        yes: true,
+        allowMain: true,
+        author: "a@b.com",
+      },
       call,
       delivery as never,
     );
@@ -334,7 +371,7 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
       called = true;
       return {};
     };
-    const code = await cmsPushCommand(
+    const code = await pushCommand(
       { file: fixture({ data: withSlug }), yes: true, author: "a@b.com" },
       call,
       delivery as never,
@@ -350,7 +387,7 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
       called = true;
       return {};
     };
-    const code = await cmsPushCommand(
+    const code = await pushCommand(
       { file: fixture({ branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
       call,
       delivery as never,
@@ -364,8 +401,13 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
     const delivery = async () => {
       throw new Error("GET x: HTTP 503 upstream");
     };
-    const code = await cmsPushCommand(
-      { file: fixture({ data: withSlug, branchId: "main" }), yes: true, allowMain: true, author: "a@b.com" },
+    const code = await pushCommand(
+      {
+        file: fixture({ data: withSlug, branchId: "main" }),
+        yes: true,
+        allowMain: true,
+        author: "a@b.com",
+      },
       call,
       delivery as never,
     );
@@ -373,28 +415,38 @@ describe("cms push — verifies the content actually rendered (#349)", () => {
   });
 });
 
-describe("cms push — RichText VALIDATION_ERROR (#348)", () => {
+describe("push — RichText VALIDATION_ERROR (#348)", () => {
   it("avisa no dry run quando RichText esta ao lado de outra section", async () => {
     const { call } = server({ published: ["RichText", "ElectroluxServices"] });
     const logSpy = vi.spyOn(console, "log");
-    await cmsPushCommand({ file: fixture({ data: richTextPlusOther }) }, call);
+    await pushCommand({ file: fixture({ data: richTextPlusOther }) }, call);
     expect(logSpy.mock.calls.flat().join("\n")).toContain("RichText alongside another section");
   });
 
   it("nao avisa quando RichText esta sozinho", async () => {
     const { call } = server({ published: ["RichText"] });
     const logSpy = vi.spyOn(console, "log");
-    await cmsPushCommand({ file: fixture({ data: { sections: { values: { "1": { id: 1, $componentKey: "RichText" } } } } }) }, call);
+    await pushCommand(
+      {
+        file: fixture({
+          data: { sections: { values: { "1": { id: 1, $componentKey: "RichText" } } } },
+        }),
+      },
+      call,
+    );
     expect(logSpy.mock.calls.flat().join("\n")).not.toContain("alongside another section");
   });
 
   it("enriquece um VALIDATION_ERROR do commit com a pista do RichText, sem inventar uma causa certa", async () => {
     const { call } = server({ published: ["RichText", "ElectroluxServices"] });
-    const failing: CmsCaller = async (cfg, req) => {
+    const failing: ManageCaller = async (cfg, req) => {
       if (req.method === "POST") throw new Error('HTTP 400 {"error":{"code":"VALIDATION_ERROR"}}');
       return call(cfg, req);
     };
-    const code = await cmsPushCommand({ file: fixture({ data: richTextPlusOther }), yes: true, author: "a@b.com" }, failing);
+    const code = await pushCommand(
+      { file: fixture({ data: richTextPlusOther }), yes: true, author: "a@b.com" },
+      failing,
+    );
     expect(code).toBe(1);
     const errSpy = vi.mocked(console.error);
     expect(errSpy.mock.calls.flat().join("\n")).toContain("known to answer VALIDATION_ERROR");
@@ -402,56 +454,59 @@ describe("cms push — RichText VALIDATION_ERROR (#348)", () => {
 
   it("nao mexe num VALIDATION_ERROR sem RichText no meio", async () => {
     const { call } = server();
-    const failing: CmsCaller = async (cfg, req) => {
+    const failing: ManageCaller = async (cfg, req) => {
       if (req.method === "POST") throw new Error('HTTP 400 {"error":{"code":"VALIDATION_ERROR"}}');
       return call(cfg, req);
     };
-    await cmsPushCommand({ file: fixture(), yes: true, author: "a@b.com" }, failing);
+    await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, failing);
     const errSpy = vi.mocked(console.error);
     expect(errSpy.mock.calls.flat().join("\n")).not.toContain("RichText");
   });
 });
 
-describe("cms undo — guardrails", () => {
+describe("undo — guardrails", () => {
   it("e dry run por padrao", async () => {
     const { calls, call } = server();
-    expect(await cmsUndoCommand({ entry: "e1", branch: BRANCH }, call)).toBe(0);
+    expect(await undoCommand({ entry: "e1", branch: BRANCH }, call)).toBe(0);
     expect(calls).toHaveLength(0);
   });
 
   it("recusa main sem --allow-main", async () => {
     const { calls, call } = server();
-    expect(await cmsUndoCommand({ entry: "e1", branch: "main", yes: true }, call)).toBe(1);
+    expect(await undoCommand({ entry: "e1", branch: "main", yes: true }, call)).toBe(1);
     expect(calls).toHaveLength(0);
   });
 
   it("recusa deletar sem --allow-delete, mesmo com --yes", async () => {
     const { calls, call } = undoServer();
-    const code = await cmsUndoCommand({ entry: "e1", branch: BRANCH, yes: true }, call);
+    const code = await undoCommand({ entry: "e1", branch: BRANCH, yes: true }, call);
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
   it("faz backup antes de deletar, com --allow-delete", async () => {
     const { calls, call } = undoServer();
-    const code = await cmsUndoCommand({ entry: "e1", branch: BRANCH, yes: true, allowDelete: true }, call);
+    const code = await undoCommand(
+      { entry: "e1", branch: BRANCH, yes: true, allowDelete: true },
+      call,
+    );
     expect(code).toBe(0);
     expect(calls.some((c) => c.path.includes("last-version"))).toBe(true);
     expect(calls.some((c) => c.method === "DELETE" && c.path.includes("/undo"))).toBe(true);
   });
 });
 
-describe("cms restore", () => {
+describe("restore", () => {
   it("e dry run por padrao: nao commita sem --yes", async () => {
     const { calls, call } = server();
-    const code = await cmsRestoreCommand({ file: fixture() }, call);
+    const code = await restoreCommand({ file: fixture() }, call);
     expect(code).toBe(0);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("recomita contra o baseHash atual, nao o do backup", async () => {
     const { calls, call } = server({ remoteHash: "hash-current" });
-    const code = await cmsRestoreCommand({ file: fixture(), author: "a@b.com", yes: true }, call);
+    const code = await restoreCommand({ file: fixture(), author: "a@b.com", yes: true }, call);
     expect(code).toBe(0);
     const post = calls.find((c) => c.method === "POST")?.body as { baseHash: string };
     expect(post.baseHash).toBe("hash-current");
@@ -470,9 +525,9 @@ function createServer(
     withContent?: string[];
     noPublishedSchema?: boolean;
     switchLeaves?: boolean;
-  } = {}
+  } = {},
 ) {
-  const calls: CmsRequest[] = [];
+  const calls: ManageRequest[] = [];
   let duplicated = false;
   const existing = (opts.existing ?? ["Landing Page"]).map((name, i) => ({
     id: `src${i}`,
@@ -480,7 +535,7 @@ function createServer(
     contentTypeId: "landingPage",
     storeId: "store1",
   }));
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     if (req.path.includes("content-types")) {
       return { landingPage: { $singleton: Boolean(opts.singleton) } } as T;
@@ -494,7 +549,12 @@ function createServer(
       return undefined as T;
     }
     if (req.path.includes("entries?")) {
-      const copy = { id: "new1", name: "Landing Page - Copy", contentTypeId: "landingPage", storeId: "store1" };
+      const copy = {
+        id: "new1",
+        name: "Landing Page - Copy",
+        contentTypeId: "landingPage",
+        storeId: "store1",
+      };
       return { entries: duplicated ? [...existing, copy] : existing } as T;
     }
     if (req.path.includes("last-version")) {
@@ -517,7 +577,10 @@ function createServer(
           };
       const full = {
         slug: { $fnType: "switch", defaultCase: "/tyc" },
-        sections: { $fnType: "array", values: { "1": { id: 1, $position: 0, $componentKey: "Hero" } } },
+        sections: {
+          $fnType: "array",
+          values: { "1": { id: 1, $position: 0, $componentKey: "Hero" } },
+        },
       };
       return { baseHash: "h0", data: filled ? full : blank } as T;
     }
@@ -530,28 +593,31 @@ function createServer(
   return { calls, call };
 }
 
-describe("cms push — author", () => {
+describe("push — author", () => {
   it("recusa author que nao e email, antes de commitar", async () => {
     const { calls, call } = server();
-    const code = await cmsPushCommand({ file: fixture(), author: "parity", yes: true }, call);
+    const code = await pushCommand({ file: fixture(), author: "parity", yes: true }, call);
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 });
 
-describe("cms create", () => {
+describe("create", () => {
   it("e dry run por padrao: nao duplica sem --yes", async () => {
     const { calls, call } = createServer();
-    const code = await cmsCreateCommand({ contentType: "landingPage", slug: "/x", branch: BRANCH }, call);
+    const code = await createCommand(
+      { contentType: "landingPage", slug: "/x", branch: BRANCH },
+      call,
+    );
     expect(code).toBe(0);
     expect(calls.some((c) => c.path.includes("/duplicate"))).toBe(false);
   });
 
   it("recusa main sem --allow-main, antes de qualquer rede", async () => {
     const { calls, call } = createServer();
-    const code = await cmsCreateCommand(
+    const code = await createCommand(
       { contentType: "landingPage", slug: "/x", branch: "main", author: "a@b.com", yes: true },
-      call
+      call,
     );
     expect(code).toBe(1);
     expect(calls).toHaveLength(0);
@@ -559,25 +625,35 @@ describe("cms create", () => {
 
   it("recusa slug que nao comeca com barra", async () => {
     const { calls, call } = createServer();
-    const code = await cmsCreateCommand({ contentType: "landingPage", slug: "x", branch: BRANCH, author: "a@b.com", yes: true }, call);
+    const code = await createCommand(
+      { contentType: "landingPage", slug: "x", branch: BRANCH, author: "a@b.com", yes: true },
+      call,
+    );
     expect(code).toBe(1);
     expect(calls).toHaveLength(0);
   });
 
   it("recusa singleton, que ja tem sua unica entry", async () => {
     const { call } = createServer({ singleton: true });
-    const code = await cmsCreateCommand(
+    const code = await createCommand(
       { contentType: "landingPage", slug: "/x", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+      call,
     );
     expect(code).toBe(1);
   });
 
   it("recusa nome que ja existe, para nao criar pagina duplicada", async () => {
     const { calls, call } = createServer({ existing: ["Preguntas Frecuentes"] });
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/x", name: "Preguntas Frecuentes", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/x",
+        name: "Preguntas Frecuentes",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.path.includes("/duplicate"))).toBe(false);
@@ -585,9 +661,16 @@ describe("cms create", () => {
 
   it("duplica, renomeia e commita o slug", async () => {
     const { calls, call } = createServer();
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", name: "FAQ", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        name: "FAQ",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(0);
     expect(calls.find((c) => c.path.includes("/rename"))?.body).toEqual({ name: "FAQ" });
@@ -605,9 +688,15 @@ describe("cms create", () => {
 
   it("recusa copiar uma entry que responde um slug: a copia nasce em main na mesma rota", async () => {
     const { calls, call } = createServer({ withContent: ["src0"] });
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.path.includes("/duplicate"))).toBe(false);
@@ -615,9 +704,16 @@ describe("cms create", () => {
 
   it("recusa --from apontando para uma entry que responde um slug", async () => {
     const { calls, call } = createServer({ withContent: ["src0"] });
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, from: "src0", author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        branch: BRANCH,
+        from: "src0",
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.path.includes("/duplicate"))).toBe(false);
@@ -625,9 +721,15 @@ describe("cms create", () => {
 
   it("apaga a copia se o commit falhar, para nao deixar pagina pela metade", async () => {
     const { calls, call } = createServer({ commitFails: true });
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(1);
     expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith("/entries/new1"))).toBe(true);
@@ -641,9 +743,16 @@ describe("cms create", () => {
    */
   it("derives the new page's data from the copied entry rather than synthesizing it", async () => {
     const { calls, call } = createServer();
-    const code = await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", name: "FAQ", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    const code = await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        name: "FAQ",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     expect(code).toBe(0);
     const body = calls.find((c) => c.path.endsWith("/commits"))?.body as {
@@ -660,9 +769,16 @@ describe("cms create", () => {
 
   it("keeps the locale-switch envelope on an account that uses it", async () => {
     const { calls, call } = createServer({ switchLeaves: true });
-    await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", name: "FAQ", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        name: "FAQ",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     const body = calls.find((c) => c.path.endsWith("/commits"))?.body as {
       data: { slug: { $fnType?: string; defaultCase?: string } };
@@ -673,9 +789,15 @@ describe("cms create", () => {
 
   it("sends no schemaBinding — the platform assigns the published one itself", async () => {
     const { calls, call } = createServer();
-    await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     const body = calls.find((c) => c.path.endsWith("/commits"))?.body as Record<string, unknown>;
     expect(body).not.toHaveProperty("schemaBinding");
@@ -683,31 +805,46 @@ describe("cms create", () => {
 
   it("saves the rejected payload when the commit fails, since VALIDATION_ERROR names no field", async () => {
     const { call } = createServer({ commitFails: true });
-    await cmsCreateCommand(
-      { contentType: "landingPage", slug: "/cuida/faq", branch: BRANCH, author: "a@b.com", yes: true },
-      call
+    await createCommand(
+      {
+        contentType: "landingPage",
+        slug: "/cuida/faq",
+        branch: BRANCH,
+        author: "a@b.com",
+        yes: true,
+      },
+      call,
     );
     const printed = vi.mocked(console.error).mock.calls.flat().join("\n");
     expect(printed).toMatch(/rejected payload: .*new1-rejected\.json/);
   });
 });
 
-describe("cms rename", () => {
+describe("rename", () => {
   /** `ls` first, so the output can name what it is renaming instead of echoing a uuid. */
   function renameServer(entries: { id: string; name: string; contentTypeId: string }[]) {
-    const calls: CmsRequest[] = [];
-    const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+    const calls: ManageRequest[] = [];
+    const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
       calls.push(req);
       if (req.path.includes("/entries?")) return { entries } as T;
       return {} as T;
     };
     return { calls, call };
   }
-  const one = [{ id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "Landing Page - Copy", contentTypeId: "landingPage" }];
+  const one = [
+    {
+      id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      name: "Landing Page - Copy",
+      contentTypeId: "landingPage",
+    },
+  ];
 
   it("renames, and says what it renamed", async () => {
     const { calls, call } = renameServer(one);
-    const code = await cmsRenameCommand({ entry: one[0]!.id, name: "Centro de Ayuda", yes: true }, call);
+    const code = await renameCommand(
+      { entry: one[0]!.id, name: "Centro de Ayuda", yes: true },
+      call,
+    );
     expect(code).toBe(0);
     const put = calls.find((c) => c.method === "PUT");
     expect(put?.path).toContain(`/entries/${one[0]!.id}/rename`);
@@ -716,18 +853,18 @@ describe("cms rename", () => {
 
   it("is a dry run without --yes", async () => {
     const { calls, call } = renameServer(one);
-    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "X" }, call)).toBe(0);
+    expect(await renameCommand({ entry: one[0]!.id, name: "X" }, call)).toBe(0);
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
   it("refuses an id that is not on the account, instead of writing into the void", async () => {
     const { calls, call } = renameServer([]);
-    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "X", yes: true }, call)).toBe(1);
+    expect(await renameCommand({ entry: one[0]!.id, name: "X", yes: true }, call)).toBe(1);
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
   it("refuses an empty name", async () => {
     const { call } = renameServer(one);
-    expect(await cmsRenameCommand({ entry: one[0]!.id, name: "   ", yes: true }, call)).toBe(1);
+    expect(await renameCommand({ entry: one[0]!.id, name: "   ", yes: true }, call)).toBe(1);
   });
 });

@@ -59,6 +59,11 @@ jobs:
         working-directory: packages/parity
         run: bunx vitest run --changed origin/${{ github.base_ref }}
 
+      - name: Test vtex-cms (changed only)
+        if: github.event_name == 'pull_request'
+        working-directory: packages/vtex-cms
+        run: bunx vitest run --changed origin/${{ github.base_ref }}
+
       - name: Test (all)
         if: github.event_name != 'pull_request'
         run: bun run test
