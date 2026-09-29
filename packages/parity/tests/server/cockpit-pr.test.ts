@@ -6,6 +6,8 @@ import { saveSettings } from "../../src/server/cockpit-settings.js";
 import {
   autoMergePrs,
   autoOpenPrs,
+  baselineWaiver,
+  failingSpecsFromLog,
   foldChecks,
   openPr,
   prPlan,
@@ -236,5 +238,106 @@ describe("cockpit tasks — wait for every check, then merge", () => {
 
   it("zero checks is not green", () => {
     expect(foldChecks([])).toMatchObject({ total: 0, passed: 0, failed: 0, pending: 0 });
+  });
+});
+
+describe("cockpit tasks — a red check the base branch already has", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  const env0 = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env0 };
+    tmp?.cleanup();
+  });
+
+  const cypressLog = (specs: string[]) =>
+    specs
+      .map((s) => `  ^[[90m│^[[39m ^[[31m✖^[[39m  ^[[0m${s}^[[0m   ^[[90m01:37^[[39m`)
+      .join("\n");
+
+  it("reads failing specs from a run log, colour codes and all", () => {
+    expect(failingSpecsFromLog(cypressLog(["b.test.js", "a.test.js"]))).toEqual([
+      "a.test.js",
+      "b.test.js",
+    ]);
+    expect(failingSpecsFromLog("Error: something broke")).toBeNull();
+  });
+
+  // a gh that answers: merged PRs into develop, each PR's checks, each run's log
+  function fakeGh(cfg: { baseRed: number; ours: string[]; theirs: string[] | null }) {
+    tmp = makeTmpDir();
+    const bin = join(tmp.path, "bin");
+    mkdirSync(bin);
+    const merged = JSON.stringify(
+      [1, 2, 3, 4, 5].map((n) => ({ number: n, headRefName: `feature/${n}` })),
+    );
+    const checks = (red: boolean, run: number) =>
+      JSON.stringify([
+        {
+          name: "Cypress",
+          state: red ? "FAILURE" : "SUCCESS",
+          link: `https://x/actions/runs/${run}/job/1`,
+        },
+      ]);
+    writeFileSync(join(tmp.path, "merged.json"), merged);
+    for (let n = 1; n <= 5; n++)
+      writeFileSync(join(tmp.path, `checks-${n}.json`), checks(n <= cfg.baseRed, 100 + n));
+    writeFileSync(join(tmp.path, "checks-42.json"), checks(true, 142));
+    writeFileSync(join(tmp.path, "log-142"), cypressLog(cfg.ours));
+    writeFileSync(join(tmp.path, "log-101"), cfg.theirs ? cypressLog(cfg.theirs) : "no summary");
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+case "$1 $2" in
+  "pr list") cat "${tmp.path}/merged.json" ;;
+  "pr checks") cat "${tmp.path}/checks-$3.json" ;;
+  "run view") cat "${tmp.path}/log-$3" ;;
+esac
+`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  }
+
+  it("waives a check broken on the base with the same failing specs", () => {
+    const env = fakeGh({
+      baseRed: 5,
+      ours: ["datalayer.test.js"],
+      theirs: ["datalayer.test.js", "home.test.js"],
+    });
+    const w = baselineWaiver("acme/shop", 42, "develop", "Cypress", env);
+    expect(w.waived).toBe(true);
+    expect(w.why).toMatch(/5\/5 recent PRs into develop/);
+  });
+
+  it("blocks a new failing spec, a check that is fine on the base, and an unreadable log", () => {
+    expect(
+      baselineWaiver(
+        "acme/shop",
+        42,
+        "develop",
+        "Cypress",
+        fakeGh({ baseRed: 5, ours: ["new.test.js"], theirs: ["old.test.js"] }),
+      ).why,
+    ).toMatch(/new failures not on develop: new.test.js/);
+    tmp.cleanup();
+    expect(
+      baselineWaiver(
+        "acme/shop",
+        42,
+        "develop",
+        "Cypress",
+        fakeGh({ baseRed: 1, ours: ["a.test.js"], theirs: ["a.test.js"] }),
+      ).waived,
+    ).toBe(false);
+    tmp.cleanup();
+    expect(
+      baselineWaiver(
+        "acme/shop",
+        42,
+        "develop",
+        "Cypress",
+        fakeGh({ baseRed: 5, ours: ["a.test.js"], theirs: null }),
+      ).why,
+    ).toMatch(/could not read/);
   });
 });

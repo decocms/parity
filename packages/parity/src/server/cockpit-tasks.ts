@@ -373,6 +373,7 @@ function deliveryRule(planDir: string, task: Task): string {
       ? `This repo's flow: work goes into \`${base}\`; \`${s.releaseBase}\` only receives release PRs — never open a task PR into \`${s.releaseBase}\`.`
       : "",
     `Then wait for EVERY check on the PR: have \`runner\` run \`gh pr checks <number>\` about once a minute (one call per turn — no \`--watch\`, which outlives a command's time limit) until none is pending. When all passed and at least one ran, merge it: \`gh pr merge <number> --${s.mergeMethod ?? "merge"}\` — this repo's merge method. Never \`--admin\`, never bypass a failing or missing check. Zero checks after 10 minutes is not green: do not merge, report it.`,
+    `A failing check blocks the merge unless it is the base branch's, not yours: it failed on at least 3 of the last 5 PRs merged into \`${s.prBase ?? "the base"}\`, and every spec failing here also failed on the latest of those. Then merge, and first comment on the PR which check you waived and that evidence. If you cannot read the failing specs on both sides, it is not waivable.`,
     "If a check fails: have `runner` fetch the failing job's log (`gh run view <run-id> --log-failed`), dispatch `fixer` with it on the same branch, push, and wait for all checks again — at most 2 CI rounds, then stop and report which check still fails. Never deploy.",
     "If QA did not pass, do not open a PR — report why.",
     'Final line: PARITY_RESULT: {"ok": boolean, "branch": string|null, "pr_url": string|null, "merged": boolean, "qa": "pass"|"fail"|"not-run", "summary": string}',
@@ -1070,6 +1071,105 @@ export function foldChecks(
   return out;
 }
 
+/** A reply that is not the JSON list we asked for reads as empty — which the
+ *  waiver treats as unreadable, so it blocks — never as an exception that
+ *  stops the sweep for every other task. */
+function parseListOr(raw: string): never[] {
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? (v as never[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The spec files a failed run names (Cypress/Jest/Vitest summaries), or null
+ *  when the log names none — "could not read it" must not pass as "same". */
+export function failingSpecsFromLog(log: string): string[] | null {
+  // Both forms of an ANSI colour code: the escape byte, and the literal
+  // "^[[31m" text GitHub's log view writes instead of it.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching the ESC byte is the point
+  const clean = log.replace(/\x1b\[[0-9;]*m/g, "").replace(/\^\[\[[0-9;]*m/g, "");
+  const specs = new Set<string>();
+  for (const m of clean.matchAll(/(?:✖|✗|×|FAIL)\s+([\w./-]+\.(?:cy|test|spec)\.[jt]sx?)/g))
+    specs.add(m[1] as string);
+  return specs.size ? [...specs].sort() : null;
+}
+
+/**
+ * Whether a red check is the base branch's, not this PR's: it failed on most
+ * of the last PRs merged into the base, and every spec failing here also
+ * failed on the latest of those. Anything unreadable blocks — a waiver is a
+ * claim with evidence, or it is not given. Returns the evidence line.
+ */
+export function baselineWaiver(
+  repo: string,
+  prNumber: number,
+  base: string,
+  check: string,
+  env: NodeJS.ProcessEnv,
+): { waived: boolean; why: string } {
+  const gh = (...a: string[]) => {
+    try {
+      return execFileSync("gh", a, {
+        encoding: "utf8",
+        timeout: 60_000,
+        env,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      return "";
+    }
+  };
+  const runOf = (n: number) => {
+    const rows = parseListOr(
+      gh("pr", "checks", String(n), "--repo", repo, "--json", "name,state,link") || "[]",
+    ) as Array<{ name: string; state: string; link: string }>;
+    const row = rows.find((r) => r.name === check);
+    return row ? { state: row.state, run: row.link.match(/runs\/(\d+)/)?.[1] ?? null } : null;
+  };
+  const merged = (
+    parseListOr(
+      gh(
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--base",
+        base,
+        "--state",
+        "merged",
+        "--limit",
+        "8",
+        "--json",
+        "number,headRefName",
+      ) || "[]",
+    ) as Array<{ number: number; headRefName: string }>
+  )
+    .filter((p) => !/^(release|hotfix)\//.test(p.headRefName) && p.headRefName !== "main")
+    .slice(0, 5);
+  const base5 = merged.map((p) => ({ n: p.number, r: runOf(p.number) }));
+  const redOnBase = base5.filter((b) => b.r && b.r.state === "FAILURE");
+  if (redOnBase.length < 3)
+    return {
+      waived: false,
+      why: `${check} failed on ${redOnBase.length}/${base5.length} recent PRs into ${base} — not a known-broken check`,
+    };
+  const specsOf = (run: string | null | undefined) =>
+    run ? failingSpecsFromLog(gh("run", "view", run, "--repo", repo, "--log-failed")) : null;
+  const ours = specsOf(runOf(prNumber)?.run);
+  const theirs = specsOf(redOnBase[0]?.r?.run);
+  if (!ours || !theirs)
+    return { waived: false, why: `${check}: could not read the failing specs on both sides` };
+  const extra = ours.filter((x) => !theirs.includes(x));
+  if (extra.length)
+    return { waived: false, why: `${check}: new failures not on ${base}: ${extra.join(", ")}` };
+  return {
+    waived: true,
+    why: `${check} also fails on ${redOnBase.length}/${base5.length} recent PRs into ${base} (${redOnBase.map((b) => `#${b.n}`).join(", ")}), with the same failing specs as #${redOnBase[0]?.n}: ${ours.join(", ")}`,
+  };
+}
+
 /**
  * The other half of "a done task ends merged": when the run is over and its
  * PR is open, merge it once every check passed (at least one), or send the
@@ -1088,18 +1188,40 @@ export function autoMergePrs(planDir: string): void {
     const pr = prInfo(branch, wt, dir, true, true);
     if (!pr || pr.state !== "OPEN") continue;
     const at = new Date().toISOString();
-    if (pr.checks.total > 0 && pr.checks.pending === 0 && pr.checks.failed === 0) {
-      const s = effectiveSettings(planDir, targetDir(planDir));
+    const s = effectiveSettings(planDir, targetDir(planDir));
+    const env = { ...process.env, ...ghEnv(s.githubUser) };
+    // Red checks that are the base branch's, not this PR's (the reviewer's rule).
+    const waivers =
+      pr.checks.pending === 0 && pr.checks.failed > 0 && s.prBase
+        ? pr.checks.failing.map((c) => ({
+            check: c,
+            ...baselineWaiver(remoteRepo(wt) ?? "", pr.number, s.prBase as string, c, env),
+          }))
+        : [];
+    const allWaived = waivers.length > 0 && waivers.every((w) => w.waived);
+    if (pr.checks.total > 0 && pr.checks.pending === 0 && (pr.checks.failed === 0 || allWaived)) {
       try {
+        if (allWaived) {
+          const body = [
+            "Merging with a failing check that is already failing on the base branch — not introduced by this PR:",
+            ...waivers.map((w) => `- ${w.why}`),
+          ].join("\n");
+          execFileSync("gh", ["pr", "comment", String(pr.number), "--body", body], {
+            cwd: wt,
+            encoding: "utf8",
+            timeout: 60_000,
+            env,
+          });
+        }
         execFileSync("gh", ["pr", "merge", String(pr.number), `--${s.mergeMethod ?? "merge"}`], {
           cwd: wt,
           encoding: "utf8",
           timeout: 60_000,
-          env: { ...process.env, ...ghEnv(s.githubUser) },
+          env,
         });
         writeFileSync(
           join(dir, "pr-merge.json"),
-          JSON.stringify({ at, ok: true, number: pr.number }),
+          JSON.stringify({ at, ok: true, number: pr.number, waived: waivers }),
         );
       } catch (err) {
         writeFileSync(
@@ -1113,7 +1235,14 @@ export function autoMergePrs(planDir: string): void {
       retryTask(
         planDir,
         t.id,
-        `CI failed on PR #${pr.number}: ${pr.checks.failing.join(", ")}. Read the failing job logs, fix on the same branch, push, wait for every check, then merge.`,
+        `CI failed on PR #${pr.number}: ${pr.checks.failing.join(", ")}.${
+          waivers.length
+            ? ` Not waivable: ${waivers
+                .filter((w) => !w.waived)
+                .map((w) => w.why)
+                .join("; ")}.`
+            : ""
+        } Read the failing job logs, fix on the same branch, push, wait for every check, then merge.`,
       );
     }
   }
