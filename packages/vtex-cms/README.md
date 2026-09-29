@@ -75,6 +75,9 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 
 | Command | What it does |
 |---|---|
+| `vtex-cms login <account>` | `vtex login`, plus the store id — saved so no env is needed after |
+| `vtex-cms whoami` | Account, store and session the next command will use, and where each came from. No request; exit 1 if a human has to log in |
+| `vtex-cms export --branch <id>` | Every entry of the store to a directory, one `pull`-shaped file each — the snapshot to take before writing anything |
 | `vtex-cms doctor` | Sections the repo declares vs. sections published on the account |
 | `vtex-cms schema push` | Upload `cms/faststore/schema.json` to the registry as a new version |
 | `vtex-cms ls` | Entries, or branches with `--branches` |
@@ -184,6 +187,22 @@ that has to remember `--dry-run` eventually will not.
 5. **Unpublished sections refused**, with the `doctor` message.
 6. **The remote is backed up** to `vtex-cms-output/backups/<entryId>-<hash>.json` before writing —
    `push` before committing, `undo` before deleting.
+
+## `export` — snapshot before the first write
+
+`push` backs up the one entry it is about to overwrite. A migration overwrites many, and the only
+record of what they said before is whatever someone thought to pull first. `export` pulls all of
+them:
+
+```bash
+vtex-cms export --branch main          # → vtex-cms-output/export/main-<timestamp>/
+```
+
+Each file is exactly what `pull` writes, so any one of them is a `restore --file` input. The
+listing is account-wide, so entries of other stores are skipped; if that leaves nothing, it fails
+and names the stores it did see — an empty export is almost always a wrong store id, not an empty
+store. One entry failing does not stop the rest, but it does make the exit code 1, and
+`index.json` says which.
 
 ## Rollback: `restore`, not `undo`
 

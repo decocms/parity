@@ -42,6 +42,8 @@
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
 | `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed. Types: `phase-change`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
 | `parity cms login` | Run `vtex login` and remember the account and its store id — the rest of `parity cms` needs no env after it |
+| `parity cms whoami` | Account, store and session the next command will use — no request; exit 1 if a human has to log in |
+| `parity cms export` | Every entry of the store on one branch to a directory — the snapshot before a migration writes |
 | `parity cms doctor` | Sections the repo declares vs. published on the account — catches the silent "commits fine, renders nothing" failure |
 | `parity cms ls` | List Content Platform entries, or branches with `--branches` |
 | `parity cms pull` | Write one entry to a local JSON file, in the authoring shape |

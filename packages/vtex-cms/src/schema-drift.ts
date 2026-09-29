@@ -15,7 +15,7 @@ import type { ContentType, SchemaVersionRow } from "./client.ts";
  * Component keys a content type accepts, read from the published schema. Deliberately regex-free:
  * the registry hands back real JSON.
  */
-export function publishedComponentKeys(contentType: ContentType | undefined): string[] {
+function publishedComponentKeys(contentType: ContentType | undefined): string[] {
   const items = (contentType?.properties?.sections as Record<string, unknown> | undefined)?.items as
     | Record<string, unknown>
     | undefined;
@@ -29,7 +29,7 @@ export function publishedComponentKeys(contentType: ContentType | undefined): st
  * Those files are JSONC with trailing commas, so they are scanned rather than parsed — pulling in
  * a JSON5 dependency to read one array of `$ref` strings is not worth it.
  */
-export function localComponentKeys(repoDir: string, contentType: string): string[] | null {
+function localComponentKeys(repoDir: string, contentType: string): string[] | null {
   const dir = join(repoDir, "cms", "faststore", "pages");
   if (!existsSync(dir)) return null;
   const wanted = `cms_content_type__${contentType.toLowerCase()}.jsonc`;

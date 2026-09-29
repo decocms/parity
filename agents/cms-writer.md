@@ -29,7 +29,8 @@ Nothing after it.
 ## The loop
 
 ```bash
-parity cms doctor --repo <target repo>     # ALWAYS first
+parity cms whoami                          # exit 1 → a human must log in: stop, blocked
+parity cms doctor --repo <target repo>     # ALWAYS before a write
 parity cms ls --branches                   # branch ids
 parity cms pull --content-type <ct> --entry <id> --branch <branchId> --out entry.json
 # edit entry.json

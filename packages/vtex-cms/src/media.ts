@@ -66,7 +66,7 @@ const GATEWAY = "_v/private/graphql/v1?workspace=master";
 const FILE_MANAGER = "vtex.file-manager-graphql@0.x";
 const ADMIN_CMS = "vtex.admin-cms-graphql-rc@1.x";
 
-export interface MediaFile {
+interface MediaFile {
   bytes: Buffer;
   filename: string;
   mimetype: string;
@@ -108,7 +108,7 @@ function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, w
 }
 
 /** Step 1. Multipart per the GraphQL upload spec: `operations`, `map`, then the file under key `0`. */
-export async function uploadToFileManager(cfg: Config, file: MediaFile): Promise<string> {
+async function uploadToFileManager(cfg: Config, file: MediaFile): Promise<string> {
   const form = new FormData();
   form.append(
     "operations",
@@ -141,7 +141,7 @@ export async function uploadToFileManager(cfg: Config, file: MediaFile): Promise
  * Step 2. The shape is verbatim what the Admin's media gallery sends — a content with one variant,
  * one configuration data set named `Image`, holding the URL and its metadata.
  */
-export async function registerInGallery(
+async function registerInGallery(
   cfg: Config,
   item: { fileUrl: string; filename: string; mimetype: string; size: number; alt?: string },
 ): Promise<string> {

@@ -1,15 +1,18 @@
-/** `login`: the toolbelt's SSO plus the store id it does not know about. */
+/** `login` and `whoami`: getting a session, and knowing whether you still have one. */
 
 import chalk from "chalk";
+import { homedir } from "node:os";
 import {
   type Config,
   type ManageCaller,
   callManage,
   listEntries,
+  resolveTarget,
   saveTarget,
+  savedTargetFile,
   tokenFromVtexSession,
 } from "../client.ts";
-import { runVtexLogin, sessionAdvice, vtexBin } from "../session.ts";
+import { describeSession, runVtexLogin, sessionAdvice, sessionState, vtexBin } from "../session.ts";
 import { fail } from "./shared.ts";
 
 /**
@@ -73,4 +76,71 @@ export async function loginCommand(
     chalk.dim(`  saved to ${file} — VTEX_CMS_ACCOUNT / VTEX_CMS_STORE still override it`),
   );
   return 0;
+}
+
+/** Which knob a target value came from — so "wrong store" can be traced to the thing that set it. */
+function sourceOf(
+  field: "ACCOUNT" | "STORE",
+  value: string | undefined,
+  env: NodeJS.ProcessEnv,
+  home: string,
+): string | null {
+  if (env[`VTEX_CMS_${field}`]) return `VTEX_CMS_${field}`;
+  if (env[`PARITY_CMS_${field}`]) return `PARITY_CMS_${field} (deprecated name)`;
+  return value ? savedTargetFile(home) : null;
+}
+
+/**
+ * Who the next command will act as, without making a request.
+ *
+ * The question an agent actually has before a write is "do I need a human?" — and the answer is
+ * local: the target is set or it is not, the token has an `exp` or it is gone. `doctor` answers
+ * the network half. Exit 1 whenever the next command would refuse, so this can gate a script.
+ */
+export function whoamiCommand(
+  opts: { json?: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+  now: number = Date.now(),
+): number {
+  const { account, store } = resolveTarget(env, home);
+  const state = sessionState(account, env, home, now);
+  const ready =
+    Boolean(account && store) && (state.status === "ok" || state.status === "env-token");
+  const advice = !account
+    ? "No account. Run `vtex-cms login <account>`."
+    : !store
+      ? `No store id for ${account}. Run \`vtex-cms login ${account}\`, or set VTEX_CMS_STORE.`
+      : sessionAdvice(state, account) || null;
+  const result = {
+    ready,
+    account: account ?? null,
+    store: store ?? null,
+    accountFrom: sourceOf("ACCOUNT", account, env, home),
+    storeFrom: sourceOf("STORE", store, env, home),
+    session: state.status,
+    login: "session" in state ? state.session.login : null,
+    expiresAt:
+      "session" in state && state.session.expiresAt
+        ? new Date(state.session.expiresAt * 1000).toISOString()
+        : null,
+    advice,
+  };
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return ready ? 0 : 1;
+  }
+  const mark = (ok: boolean) => (ok ? chalk.green("✓") : chalk.red("✗"));
+  console.log(
+    `${mark(Boolean(account))} account ${account ?? "—"} ${chalk.dim(result.accountFrom ?? "")}`,
+  );
+  console.log(
+    `${mark(Boolean(store))} store   ${store ?? "—"} ${chalk.dim(result.storeFrom ?? "")}`,
+  );
+  const session = describeSession(state);
+  console.log(
+    `${mark(state.status === "ok" || state.status === "env-token")} session ${session || state.status}`,
+  );
+  if (advice) console.log(chalk.yellow(advice));
+  return ready ? 0 : 1;
 }

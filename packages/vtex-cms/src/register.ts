@@ -11,7 +11,8 @@ import {
   pushCommand,
   restoreCommand,
 } from "./commands/entries.ts";
-import { loginCommand } from "./commands/login.ts";
+import { exportCommand } from "./commands/export.ts";
+import { loginCommand, whoamiCommand } from "./commands/login.ts";
 import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
 import { createCommand, renameCommand, rmCommand, undoCommand } from "./commands/pages.ts";
 import { doctorCommand, schemaPushCommand } from "./commands/schema.ts";
@@ -33,6 +34,36 @@ export function registerCommands(cmd: Command): Command {
         )
         .action(async (account, opts) => {
           process.exit(await loginCommand({ account, store: opts.store }));
+        }),
+    )
+    .addCommand(
+      new Command("whoami")
+        .description(
+          "Show the account, store and session the next command will use, and where each came from (env or saved login). No request is made. Exit 1 when the next command would refuse — i.e. a human needs to log in.",
+        )
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action((opts) => {
+          process.exit(whoamiCommand({ json: Boolean(opts.json) }));
+        }),
+    )
+    .addCommand(
+      new Command("export")
+        .description(
+          "Write every entry of the store, as it is on one branch, to a directory — one file per entry in the shape `pull` writes, plus index.json. Read-only. Run it before a migration writes anything: each file is a valid `restore --file` input.",
+        )
+        .requiredOption("--branch <id>", "Branch id, or main")
+        .option("--content-type <name>", "Only this content type")
+        .option("--out <dir>", "Directory (default: vtex-cms-output/export/<branch>-<timestamp>/)")
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await exportCommand({
+              branch: opts.branch,
+              contentType: opts.contentType,
+              out: opts.out,
+              json: Boolean(opts.json),
+            }),
+          );
         }),
     )
     .addCommand(

@@ -15,10 +15,12 @@ describe("registerCommands", () => {
 
   it("monta a arvore inteira", () => {
     // Floor first: an empty tree would pass every per-command check below.
-    expect(all.length).toBeGreaterThanOrEqual(14);
+    expect(all.length).toBeGreaterThanOrEqual(16);
     expect(all).toEqual(
       expect.arrayContaining([
         "login",
+        "whoami",
+        "export",
         "doctor",
         "schema push",
         "ls",

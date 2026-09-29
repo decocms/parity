@@ -41,6 +41,11 @@ line rather than silently skipping.
    before writing. A silently dropped content field is invisible until the
    client opens the page.
 
+   Before the first write of the migration, have `runner` take a snapshot:
+   `parity cms export --branch main`. It is the only record of what the
+   client's entries said before we touched them, and every file in it is a
+   `restore` input.
+
 3. **Write one entry per dispatch.** Dispatch `cms-writer` with the content type
    + entry id (or slug), the branch id, and the change. It returns
    `{ok, entry, commit, signal, blocked}`. **You do not run `parity cms`
