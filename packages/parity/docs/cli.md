@@ -37,6 +37,11 @@
 | `parity plan page` | Per-page worksheet: what to build, what to validate, what is deliberately divergent, with a runnable `parity section` per checkable component (`--cand`, `--json`) |
 | `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
 | `parity plan notes` | Read the client's comments off the Studio cards (the input channel), or `--post` a confirmation back (`--page`, `--json`) |
+| `parity studio tasks` | List the Studio task board, most urgent first; done/archived/merged hidden unless `--all` (`--status`, `--repo`, `--type`, `--search`, `--limit`, `--json`) |
+| `parity studio show <task>` | One task in full — description, linked PRs, open comments. `<task>` is the board number (`#471`) or the id |
+| `parity studio take <task>` | Move a triage/todo task to `in_progress` and comment who took it. Dry run unless `--yes`; refuses a column with a board automation unless `--allow-automation` |
+| `parity studio move <task> <column>` | Move a task to any column the board has (`--comment` says why). Same guards as `take` |
+| `parity studio comment <task> <body>` | Comment on a task, prefixed `[parity]` so `plan notes` never reads it back as client input |
 | `parity plan set-reference` | Point a component's comparison at a non-prod reference and record why it diverges — keeps an intentional improvement from being reported as a defect on every run |
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
