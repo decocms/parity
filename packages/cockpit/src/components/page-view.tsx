@@ -5,7 +5,7 @@ import { Spinner } from "@ui/components/spinner.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { Panel } from "./panel.tsx";
-import { type CockpitEvent, loadEvents, postNote, subscribeEvents } from "../lib/api.ts";
+import { type CockpitEvent, createTask, loadEvents, postNote, subscribeEvents } from "../lib/api.ts";
 import { deriveComponents } from "../lib/progress.ts";
 import { type ComponentBench, type PageData, dirtyFirst } from "../data/components.ts";
 
@@ -186,12 +186,19 @@ export function PageView({
       setNotes((prev) => [n, ...prev]);
       setTab("notes"); // jump to Notes so the captured note is visible
       // Persist to .parity/notes.jsonl (+ emit a live event) via the daemon.
+      if (n.run) {
+        createTask({ ...n, page: page.path, prodUrl, candUrl }).then((r) => {
+          setToast("error" in r ? `Task not started: ${r.error}` : "Task started — capturing both sides, then the orchestrator runs → Tasks");
+          window.setTimeout(() => setToast(null), 5000);
+        });
+        return;
+      }
       postNote({ page: page.path, side: n.side, selector: n.selector, text: n.text }).then((saved) => {
         setToast(saved ? "Note saved to .parity/notes.jsonl → Activity" : "Note captured (no daemon running)");
         window.setTimeout(() => setToast(null), 3200);
       });
     },
-    [page.path],
+    [page.path, prodUrl, candUrl],
   );
 
   // Stable iframe URLs — recomputed only when the site or page actually changes,

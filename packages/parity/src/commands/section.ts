@@ -56,6 +56,12 @@ export interface SectionOptions {
   /** Invoke Claude (Vision) with the bundle and print the 1-paragraph summary. */
   llmSummary?: boolean;
   viewport: string;
+  /**
+   * Exact frame size, over the preset's (the preset still picks UA/isMobile).
+   * `--task` sets it to what the reviewer's pane measured: the note was made at
+   * that size, and a preset height can put a 100vh hero on a different page.
+   */
+  viewportSize?: { width: number; height: number };
   wait: string;
   outDir: string;
   json?: boolean;
@@ -151,6 +157,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       gatherSide(browser, {
         url: opts.prod,
         viewport,
+        viewportSize: opts.viewportSize,
         waitMs,
         selector: opts.selector,
         wantScreenshot: want.screenshot,
@@ -163,6 +170,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       gatherSide(browser, {
         url: opts.cand,
         viewport,
+        viewportSize: opts.viewportSize,
         waitMs,
         selector: candSelector,
         wantScreenshot: want.screenshot,
@@ -294,6 +302,7 @@ async function gatherSide(
   opts: {
     url: string;
     viewport: Viewport;
+    viewportSize?: { width: number; height: number };
     waitMs: number;
     selector: string;
     wantHtml: boolean;
@@ -304,7 +313,10 @@ async function gatherSide(
     screenshotPath: string;
   },
 ): Promise<SideData> {
-  const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
+  const ctx: BrowserContext = await newContext(browser, {
+    viewport: opts.viewport,
+    ...(opts.viewportSize ? { viewportSize: opts.viewportSize } : {}),
+  });
   const page = await ctx.newPage();
   const result: SideData = {
     html: null,

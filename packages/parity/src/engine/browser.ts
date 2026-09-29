@@ -54,7 +54,10 @@ export function userAgentFor(viewport: Viewport): string {
  * catalog (or drops `Pixel 7` entirely on older versions) and guarantees
  * device-segmented edge caches see a real mobile UA.
  */
-const VIEWPORT_PRESETS: Record<Viewport, BrowserContextOptions> = {
+// Exported for the guard that keeps the cockpit's device frames on these same
+// sizes: a reviewer reporting at one width and QA verifying at another is a
+// pass at the wrong breakpoint.
+export const VIEWPORT_PRESETS: Record<Viewport, BrowserContextOptions> = {
   mobile: {
     ...devices["Pixel 7"],
     userAgent: USER_AGENT_BY_VIEWPORT.mobile,

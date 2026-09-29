@@ -22,8 +22,8 @@ export function Panel({
 }) {
   return (
     <section className={`overflow-hidden rounded-xl border border-border bg-card ${className}`}>
-      <div className="flex items-center gap-2 px-3 py-2.5">
-        <h3 className="text-sm font-semibold">{title}</h3>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+        <h3 className="min-w-0 text-sm font-semibold break-words">{title}</h3>
         {badge}
         {actions && <div className="ml-auto flex items-center gap-1.5">{actions}</div>}
       </div>

@@ -3,15 +3,14 @@
 # pages / components from the real plan), the events daemon (live SSE), and the
 # panel. No fabricated data: everything shown is a projection of what's on disk.
 #
-#   bash scripts/demo-real-up.sh                       # defaults to the osklen migration
 #   bash scripts/demo-real-up.sh <repo-with-.parity> [PROD_URL] [CAND_URL]
 set -euo pipefail
 
-REPO="${1:-/Users/danielfurtado/conductor/repos/osklen}"
+REPO="${1:?usage: demo-real-up.sh <repo-with-.parity> <prod-url> [cand-url]}"
 DIR="$REPO/.parity"
 OUTPUT="$REPO/parity-output"
 BENCH="$OUTPUT/bench"
-PROD="${2:-https://www.osklen.com.br}"
+PROD="${2:?prod URL required}"
 # The real candidate dev server (start it first: `cd <repo> && bun run dev`).
 # It's a work-in-progress migration — renders real pages from real CMS blocks +
 # VTEX data, honestly half-built. Falls back to mirroring prod if it isn't up.

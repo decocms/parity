@@ -53,10 +53,18 @@ export type ComponentStatus = "pending" | "partial" | "done" | "as-is" | "upgrad
  * from a forgotten gap six months later.
  */
 export interface ComponentReference {
+  /** A reference SITE to validate against; "" when there is none (a design only). */
   url: string;
   /** Selector on the reference site; falls back to the component's captured selector. */
   selector: string | null;
   note: string;
+  /**
+   * A design (a Figma link) the upgrade should follow. Kept apart from `url`:
+   * `url` is what `parity section --prod` loads, and a design file there makes
+   * QA pixel-diff the candidate against Figma's app shell. Optional so plans
+   * written before it still load.
+   */
+  design?: string | null;
 }
 
 /**
@@ -116,6 +124,12 @@ export interface PlanComponent {
   file: string | null;
   /** Captured CSS selector on the SOURCE side — feeds `parity section --selector`. */
   selector?: string | null;
+  /**
+   * The selector was pointed out by a person (the cockpit's "pick on prod"),
+   * not detected. A re-capture keeps it: the detector is what got it wrong —
+   * a whole page for a banner, a 100×10 link for a footer.
+   */
+  selectorPinned?: boolean;
   /** Non-prod reference for this component. See {@link ComponentReference}. */
   reference?: ComponentReference | null;
   /** Last recorded validation, or null when the component was never checked. */
@@ -301,6 +315,10 @@ export function mergePlanDecisions(
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
     if (prev.provenance) row.provenance = prev.provenance;
+    if (prev.selectorPinned && prev.selector) {
+      row.selector = prev.selector;
+      row.selectorPinned = true;
+    }
     if (prev.status !== "pending" || prev.reference || prev.verified) carried.push(row.name);
   }
 
@@ -654,7 +672,7 @@ function shellQuote(value: string): string {
   return /^[\w./:=-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-function disposition(c: PlanComponent): Disposition {
+export function disposition(c: PlanComponent): Disposition {
   if (c.status === "pending" || c.status === "partial") return "build";
   if (c.status === "skipped") return "settled";
   if (c.status === "as-is") return "as-is";
@@ -665,7 +683,9 @@ function disposition(c: PlanComponent): Disposition {
   // measured, so the row stays open".
   if (c.verified && c.verified.verdict !== "inconclusive") return "settled";
   // `upgrade` is only checkable when someone said what to check it against.
-  if (c.status === "upgrade") return c.reference ? "validate" : "upgrade";
+  // A design alone is not something `parity section` can load, so it does not
+  // make the row checkable — it tells the porter what to build.
+  if (c.status === "upgrade") return c.reference?.url ? "validate" : "upgrade";
   return "validate";
 }
 
@@ -700,8 +720,8 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
       counts[d] += 1;
 
       const selector = c.reference?.selector ?? c.selector ?? null;
-      const refUrl = c.reference?.url ?? plan.url;
-      const kind: "prod" | "reference" = c.reference ? "reference" : "prod";
+      const refUrl = c.reference?.url || plan.url;
+      const kind: "prod" | "reference" = c.reference?.url ? "reference" : "prod";
       const checkable = d === "validate" && Boolean(selector) && Boolean(candUrl);
 
       tasks.push({
@@ -845,7 +865,7 @@ export function setComponentVerified(
   const component = plan.components.find((c) => key(c.name) === k);
   if (!component) return null;
   // What it was checked against follows from the row, so a caller cannot get the pair wrong.
-  const against: ComponentVerification["against"] = component.reference ? "reference" : "prod";
+  const against: ComponentVerification["against"] = component.reference?.url ? "reference" : "prod";
   component.verified = { at, verdict, against, ...(note ? { note } : {}) };
   return component;
 }

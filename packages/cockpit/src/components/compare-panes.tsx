@@ -14,21 +14,46 @@ import {
 } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
-import { checkEmbeddable } from "../lib/api.ts";
+// The one pairing engine — `parity pair` and `parity section --task` run the
+// same code, so what a reviewer clicks is what QA compares.
+import {
+  type PairSnapshot,
+  findByName,
+  matchSignature,
+  signatureOf,
+} from "../../../parity/src/engine/pair.ts";
 
-/** Logical device frames — fixed pixel sizes scaled to fit, à la Studio's preview. */
+/** Logical device frames — fixed pixel sizes scaled to fit, à la Studio's preview.
+ *  The SAME sizes as parity's VIEWPORT_PRESETS (engine/browser.ts: Pixel 7,
+ *  iPad Mini, 1440×900): a note reported here is verified by `parity section
+ *  --viewport <name>`, and a different width there is a different breakpoint.
+ *  tests/cockpit/devices.test.ts fails when the two drift. */
 const DEVICES = {
-  mobile: { w: 412, h: 823, label: "Mobile", Icon: Phone02 },
-  tablet: { w: 1024, h: 1366, label: "Tablet", Icon: Tablet01 },
-  desktop: { w: 1280, h: 800, label: "Desktop", Icon: Monitor04 },
+  mobile: { w: 412, h: 839, label: "Mobile", Icon: Phone02 },
+  tablet: { w: 768, h: 1024, label: "Tablet", Icon: Tablet01 },
+  desktop: { w: 1440, h: 900, label: "Desktop", Icon: Monitor04 },
 } as const;
 type Device = keyof typeof DEVICES;
 type Side = "prod" | "cand";
+
+/** One side of the click, measured in the live pane: the engine's snapshot
+ *  plus where it was and how the cockpit was scaling it. */
+export interface ElementSnapshot extends Omit<PairSnapshot, "viewport"> {
+  url: string;
+  viewport: PairSnapshot["viewport"] & { scale: number };
+}
 
 export interface AnchoredNote {
   side: Side;
   selector: string;
   text: string;
+  device: Device;
+  /** The same element on the other side, when one could be found. */
+  counterpart: string | null;
+  matchedBy: "text" | "image" | "position" | null;
+  /** Hand the note to the orchestrator instead of only saving it. */
+  run: boolean;
+  context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
 }
 
 /** Where a click landed, in viewport coordinates, plus what it hit. */
@@ -37,21 +62,21 @@ interface Pick {
   selector: string;
   x: number;
   y: number;
+  counterpart: string | null;
+  matchedBy: "text" | "image" | "position" | null;
+  context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
 }
 
-/** Absolute URLs go through the cockpit's `/proxy` (strips X-Frame-Options/CSP,
- *  serves same-origin so annotate + scroll-sync keep working); relative paths
- *  (the bundled samples) load directly. */
-// Embed the URL directly when the site allows it (deco storefronts list
-// localhost in their CSP `frame-ancestors`): it renders natively and stays
-// navigable. For sites that refuse framing, fall back to the proxy (strips the
-// headers so at least the shell renders). Direct embed is cross-origin so it
-// can't be scripted — annotate + synced scroll only work on same-origin frames
-// (the sample pages, or a proxied frame).
-type FrameMode = "embed" | "proxy";
-function frameSrc(url: string, mode: FrameMode): string {
-  if (/^https?:\/\//.test(url) && mode === "proxy") return `/proxy?url=${encodeURIComponent(url)}`;
-  return url;
+// Absolute URLs always go through the cockpit's `/proxy`. A direct embed is
+// cross-origin, and the browser refuses to let us script it — synced scroll,
+// annotate and focus all silently die on that pane. The proxy serves both sites
+// same-origin, and keeps links inside itself (see proxy-server's origin shim).
+// `viewport=mobile` makes the proxy send a mobile UA: stacks that pick the
+// layout on the server (VTEX IO does) never re-render on a width change alone.
+function frameSrc(url: string, device: Device): string {
+  if (!/^https?:\/\//.test(url)) return url;
+  const vp = device === "desktop" ? "" : "&viewport=mobile";
+  return `/proxy?url=${encodeURIComponent(url)}${vp}`;
 }
 
 /** Host shown in each frame's chrome bar. */
@@ -63,30 +88,46 @@ function hostOf(url: string): string {
   }
 }
 
-/** A short CSS-ish breadcrumb for a clicked element — what the note is anchored to. */
-function describe(el: Element): string {
-  const parts: string[] = [];
-  let node: Element | null = el;
-  for (let depth = 0; node && depth < 3; depth++) {
-    let seg = node.tagName.toLowerCase();
-    if (node.id) seg += `#${node.id}`;
-    else if (typeof node.className === "string" && node.className.trim()) {
-      seg += `.${node.className.trim().split(/\s+/).join(".")}`;
-    }
-    parts.unshift(seg);
-    node = node.parentElement;
+/**
+ * Put an element in the middle of ITS OWN frame. Not `scrollIntoView`: on a
+ * same-origin iframe that also scrolls every ancestor — the cockpit page
+ * itself jumps, which reads as the whole screen flickering.
+ */
+function centerIn(el: Element) {
+  const win = el.ownerDocument.defaultView;
+  if (!win) return;
+  const r = el.getBoundingClientRect();
+  const top = win.scrollY + r.top - Math.max(0, (win.innerHeight - r.height) / 2);
+  win.scrollTo({ top: Math.max(0, top), behavior: "instant" as ScrollBehavior });
+}
+
+/** Outline an element; `ms = 0` keeps it — a paired component stays marked
+ *  while someone compares the two sides. */
+function flash(el: Element, ms = 2500) {
+  const h = el as HTMLElement;
+  const prev = h.style.outline;
+  h.style.outline = "2px solid #A595FF";
+  h.style.outlineOffset = "-1px";
+  if (ms) {
+    setTimeout(() => {
+      h.style.outline = prev;
+    }, ms);
   }
-  return parts.join(" > ");
 }
 
 interface PaneProps {
   side: Side;
   url: string;
   device: Device;
+  /** Exact frame width over the device's; the device still picks the UA. */
+  width: number | null;
   annotate: boolean;
   /** Extra context shown in the chrome bar (e.g. the target stack on the cand). */
   sublabel?: string;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
+  /** The other pane's frame, where the counterpart is looked up. */
+  otherRef: React.RefObject<HTMLIFrameElement | null>;
+  otherUrl: string;
   focus: string | null;
   onScroll: (from: Side, top: number, left: number) => void;
   onPick: (pick: Pick) => void;
@@ -99,7 +140,7 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   try {
     const el = frame.contentDocument?.querySelector<HTMLElement>(selector);
     if (!el) return;
-    el.scrollIntoView({ block: "start" });
+    centerIn(el);
     const prev = el.style.outline;
     el.style.outline = "2px solid #A595FF";
     el.style.outlineOffset = "-1px";
@@ -111,27 +152,12 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll, onPick, onEnter }: PaneProps) {
+function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
-  const [mode, setMode] = useState<FrameMode>("embed");
-  const { w, h, label } = DEVICES[device];
-
-  // Pick embed vs proxy per URL: embed if the site allows framing, else proxy.
-  useEffect(() => {
-    let ok = true;
-    if (/^https?:\/\//.test(url)) {
-      checkEmbeddable(url).then((embed) => {
-        if (ok) setMode(embed ? "embed" : "proxy");
-      });
-    } else {
-      setMode("embed");
-    }
-    return () => {
-      ok = false;
-    };
-  }, [url]);
+  const { h, label } = DEVICES[device];
+  const w = width ?? DEVICES[device].w;
 
   // Scale to fit the device WIDTH, then stretch the logical height so the frame
   // fills the pane vertically (shows more of the page) instead of a short box
@@ -142,9 +168,12 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
     const ro = new ResizeObserver(() => {
       const availW = wrap.clientWidth - 32;
       const availH = wrap.clientHeight - 32 - 30; // padding + chrome bar
-      const s = Math.max(0.1, Math.min(availW / w, 1));
-      setScale(s);
-      setFrameH(Math.max(h, availH / s)); // never shorter than the device height
+      const s = Math.round(Math.max(0.1, Math.min(availW / w, 1)) * 1000) / 1000;
+      // Sub-pixel changes are noise from the observer itself; ignoring them
+      // keeps a resize from feeding back into another one.
+      setScale((prev) => (Math.abs(prev - s) < 0.002 ? prev : s));
+      const fh = Math.floor(Math.max(h, (availH - 2) / s)); // never shorter than the device height
+      setFrameH((prev) => (Math.abs(prev - fh) < 2 ? prev : fh));
     });
     ro.observe(wrap);
     return () => ro.disconnect();
@@ -153,6 +182,10 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
   // Same-origin frames (sample pages / a same-origin candidate) unlock synced
   // scroll + focus. A cross-origin real site renders and navigates natively but
   // can't be scripted — degrade silently, never hide the frame.
+  const onScrollRef = useRef(onScroll);
+  onScrollRef.current = onScroll;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   const wire = useCallback(() => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -165,12 +198,22 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
         s.textContent = "html{scroll-behavior:auto !important}";
         d.head.appendChild(s);
       }
-      win?.addEventListener("scroll", () => onScroll(side, win.scrollY, win.scrollX), { passive: true });
-      focusIn(frame, focus);
+      // A device switch reloads both frames; the browser restores one to its old
+      // offset and not the other, and the panes start out of step.
+      if (win) {
+        win.history.scrollRestoration = "manual";
+        win.scrollTo(0, 0);
+      }
+      // Through the ref: this listener outlives every re-render until the next
+      // load, so a captured `onScroll` would keep the `synced` value of load time.
+      win?.addEventListener("scroll", () => onScrollRef.current(side, win.scrollY, win.scrollX), {
+        passive: true,
+      });
+      focusIn(frame, focusRef.current);
     } catch {
       /* cross-origin embed — native render, no scripting */
     }
-  }, [frameRef, onScroll, side, focus]);
+  }, [frameRef, side]);
 
   // Selecting a different component scrolls this frame to it.
   useEffect(() => {
@@ -200,11 +243,31 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
       e.preventDefault();
       e.stopPropagation();
       const rect = frame!.getBoundingClientRect();
+      const target = e.target as Element;
+      const sig = signatureOf(target, doc!);
+      if (!sig) return;
+      let match: ReturnType<typeof matchSignature> = null;
+      let otherDoc: Document | null = null;
+      try {
+        otherDoc = otherRef.current?.contentDocument ?? null;
+        if (otherDoc) match = matchSignature({ words: sig.words, imageKey: sig.imageKey, point: { x: e.clientX, y: e.clientY } }, otherDoc);
+      } catch {
+        /* other pane not scriptable */
+      }
+      const found = match && otherDoc?.querySelector(match.snapshot.selector);
+      if (found) flash(found);
+      const other = side === "prod" ? "cand" : "prod";
+      const at = (snap: PairSnapshot, u: string): ElementSnapshot => ({ ...snap, url: u, viewport: { ...snap.viewport, scale } });
+      const context: Pick["context"] = { [side]: at(sig.snapshot, url) };
+      if (match) context[other] = at(match.snapshot, otherUrl);
       onPick({
+        context,
         side,
-        selector: describe(e.target as Element),
+        selector: sig.snapshot.selector,
         x: rect.left + e.clientX * scale,
         y: rect.top + e.clientY * scale,
+        counterpart: match?.snapshot.selector ?? null,
+        matchedBy: match?.by ?? null,
       });
     };
     doc.addEventListener("click", onClick, true);
@@ -212,13 +275,17 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
       doc.getElementById(STYLE_ID)?.remove();
       doc.removeEventListener("click", onClick, true);
     };
-  }, [annotate, frameRef, onPick, scale, side]);
+  }, [annotate, frameRef, otherRef, otherUrl, url, onPick, scale, side]);
 
   return (
     <div
       ref={wrapRef}
       onPointerEnter={() => onEnter(side)}
-      className="relative flex min-w-0 flex-1 items-start justify-center overflow-auto p-4"
+      // overflow-hidden, not auto: the frame scrolls itself. With `auto`, the
+      // fitted frame's height made a scrollbar appear, which narrowed the pane,
+      // which shrank the scale, which removed the scrollbar — a resize loop
+      // that shook both panes several times a second.
+      className="relative flex min-w-0 flex-1 items-start justify-center overflow-hidden p-4"
     >
       {
         // A browser-window frame around the native embed of the real site.
@@ -234,17 +301,12 @@ function Pane({ side, url, device, annotate, sublabel, frameRef, focus, onScroll
                 {sublabel}
               </Badge>
             )}
-            {mode === "proxy" && (
-              <span className="rounded bg-muted-foreground/15 px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
-                proxied
-              </span>
-            )}
             <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/70">{side}</span>
           </div>
           <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
             <iframe
               ref={frameRef}
-              src={frameSrc(url, mode)}
+              src={frameSrc(url, device)}
               title={side}
               onLoad={wire}
               aria-label={`${side} · ${label}`}
@@ -272,7 +334,7 @@ function NoteCard({
   onClose,
 }: {
   pick: Pick;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string, run: boolean) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -300,12 +362,25 @@ function NoteCard({
           <Badge variant="outline" className="border-special/40 text-[10px] text-special">
             {pick.side}
           </Badge>
-          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={pick.selector}>
             {pick.selector}
           </code>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
             <XClose className="size-3.5" />
           </button>
+        </div>
+        <div className="mb-2 text-[11px] text-muted-foreground">
+          {pick.counterpart ? (
+            <>
+              {pick.side === "prod" ? "cand" : "prod"} counterpart{" "}
+              <span className={pick.matchedBy === "position" ? "text-warning" : "text-success"}>
+                {pick.matchedBy === "position" ? "guessed by position" : "matched by content"}
+              </span>{" "}
+              — highlighted
+            </>
+          ) : (
+            <span className="text-warning">no counterpart found on the other side — the agent will locate it</span>
+          )}
         </div>
         <textarea
           autoFocus
@@ -314,7 +389,7 @@ function NoteCard({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (draft.trim()) onSubmit(draft.trim());
+              if (draft.trim()) onSubmit(draft.trim(), false);
             }
             if (e.key === "Escape") onClose();
           }}
@@ -325,8 +400,16 @@ function NoteCard({
           <Button variant="ghost" size="xs" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="brand" size="xs" onClick={() => draft.trim() && onSubmit(draft.trim())}>
-            Add note
+          <Button variant="outline" size="xs" onClick={() => draft.trim() && onSubmit(draft.trim(), false)}>
+            Save note
+          </Button>
+          <Button
+            variant="brand"
+            size="xs"
+            title="Screenshot both sides, then start the orchestrator on this element — it ends with QA"
+            onClick={() => draft.trim() && onSubmit(draft.trim(), true)}
+          >
+            Fix with agents
           </Button>
         </div>
       </div>
@@ -335,20 +418,45 @@ function NoteCard({
   );
 }
 
+export interface PairResult {
+  prod: string | null;
+  cand: string | null;
+  by: "text" | "image" | "position" | null;
+  /** Where the element on the starting side came from. */
+  via?: "selector" | "name";
+  error?: string;
+}
+
 function ComparePanesImpl({
   prodUrl,
   candUrl,
   candLabel,
   focusSelector = null,
   onNote,
+  pairFrom = null,
+  onPaired,
+  pickSide = null,
+  onPickElement,
 }: {
   prodUrl: string;
   candUrl: string;
   candLabel?: string;
   focusSelector?: string | null;
   onNote: (n: AnchoredNote) => void;
+  /** Find this element on its side, its counterpart on the other, and show both.
+   *  `name` is the fallback when the selector matches nothing plausible;
+   *  `trust` (a person pinned it) skips the plausibility check. */
+  pairFrom?: { side: Side; selector: string | null; name?: string; trust?: boolean } | null;
+  onPaired?: (r: PairResult) => void;
+  /** While set, a click on this side picks the element instead of opening a note. */
+  pickSide?: Side | null;
+  onPickElement?: (side: Side, r: PairResult) => void;
 }) {
   const [device, setDevice] = useState<Device>("desktop");
+  // Bugs live at breakpoints between the presets (a grid that wraps at 1280
+  // and not at 1440). The note records the real width; `parity section --task`
+  // replays it exactly.
+  const [width, setWidth] = useState<number | null>(null);
   const [compare, setCompare] = useState(true);
   const [single, setSingle] = useState<Side>("cand");
   const [synced, setSynced] = useState(true);
@@ -370,9 +478,12 @@ function ComparePanesImpl({
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, pick]);
 
+  // Programmatic scrolls (pairing puts each element in view on its own) must
+  // not be mirrored — the mirror would drag the other pane off its element.
+  const quietUntil = useRef(0);
   const onScroll = useCallback(
     (from: Side, top: number, left: number) => {
-      if (!synced || !compare) return;
+      if (!synced || !compare || Date.now() < quietUntil.current) return;
       // The pane under the pointer is the driver; the other frame's scroll
       // events (from the mirror below) are ignored, so they can't bounce back.
       if (driver.current == null) driver.current = from;
@@ -386,6 +497,173 @@ function ComparePanesImpl({
     },
     [synced, compare],
   );
+
+  const handlePick = useCallback(
+    (p: Pick) => {
+      if (pickSide && p.side === pickSide && onPickElement) {
+        onPickElement(p.side, {
+          prod: p.side === "prod" ? p.selector : p.counterpart,
+          cand: p.side === "cand" ? p.selector : p.counterpart,
+          by: p.matchedBy,
+        });
+        return;
+      }
+      setPick(p);
+    },
+    [pickSide, onPickElement],
+  );
+
+  // Pair once both frames are loaded: the element on its side, then its
+  // counterpart by the shared engine — the same code `parity pair` runs.
+  useEffect(() => {
+    if (!pairFrom) return;
+    let tries = 0;
+    const src = () => (pairFrom.side === "prod" ? prodRef : candRef).current?.contentDocument ?? null;
+    const dst = () => (pairFrom.side === "prod" ? candRef : prodRef).current?.contentDocument ?? null;
+    const holds: number[] = [];
+    let warmed: "no" | "warming" | "yes" = "no";
+    // Lazy sections (a VTEX footer) do not exist until scrolled to: walk both
+    // frames to the bottom and back first — what `settlePage` does in the CLI
+    // before it measures anything.
+    const warm = async (docs: Document[]) => {
+      warmed = "warming";
+      await Promise.all(
+        docs.map(async (d) => {
+          const w = d.defaultView;
+          if (!w) return;
+          for (let y = 0; y < d.documentElement.scrollHeight; y += w.innerHeight * 0.8) {
+            quietUntil.current = Date.now() + 1000;
+            w.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
+            await new Promise((r) => setTimeout(r, 180));
+          }
+          w.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+        }),
+      );
+      warmed = "yes";
+    };
+    const t = window.setInterval(() => {
+      tries += 1;
+      try {
+        let a = src() as Document;
+        let b = dst() as Document;
+        if (!a || !b || a.readyState !== "complete" || b.readyState !== "complete") return;
+        if (warmed === "no") {
+          void warm([a, b]);
+          return;
+        }
+        if (warmed === "warming") return;
+        // The capture's selector is a positional guess; take it only when it
+        // matches something the size of a component, else go by the name.
+        const plausible = (x: Element | null) => {
+          if (!x) return false;
+          if (pairFrom.trust) return true;
+          const r = x.getBoundingClientRect();
+          return r.width >= 40 && r.height >= 20 && r.height <= (a.defaultView?.innerHeight ?? 900) * 3;
+        };
+        let via: PairResult["via"] = "selector";
+        let el: Element | null = pairFrom.selector ? a.querySelector(pairFrom.selector) : null;
+        let flipped = false;
+        if (!plausible(el)) {
+          const byName = pairFrom.name ? findByName(pairFrom.name, a) : null;
+          el = byName ? a.querySelector(byName) : null;
+          via = "name";
+          // Not on this side by name either: try the other side and pair back.
+          if (!el && pairFrom.name) {
+            const other = findByName(pairFrom.name, b);
+            if (other) {
+              [a, b] = [b, a];
+              el = a.querySelector(other);
+              flipped = true;
+            }
+          }
+        }
+        if (!el) {
+          if (tries > 20) {
+            window.clearInterval(t);
+            onPaired?.({
+              prod: null,
+              cand: null,
+              by: null,
+              error: `could not find it on ${pairFrom.side} — neither the selector nor the name “${pairFrom.name ?? ""}” match`,
+            });
+          }
+          return;
+        }
+        window.clearInterval(t);
+        quietUntil.current = Date.now() + 1500;
+        centerIn(el);
+        flash(el, 0);
+        const sig = signatureOf(el, a);
+        // Same document offset on the other side, so a positional fallback lands near it.
+        b.defaultView?.scrollTo(0, a.defaultView?.scrollY ?? 0);
+        const r = el.getBoundingClientRect();
+        let m = sig
+          ? matchSignature(
+              { words: sig.words, imageKey: sig.imageKey, size: sig.size, point: { x: r.left + r.width / 2, y: r.top + 20 } },
+              b,
+            )
+          : null;
+        // A named region (footer, header) is found by its name on the other
+        // side too; that beats a text match that grabbed a much bigger box.
+        const named = pairFrom.name ? findByName(pairFrom.name, b) : null;
+        const namedEl = named ? b.querySelector(named) : null;
+        if (namedEl) {
+          const area = (x: Element) => {
+            const q = x.getBoundingClientRect();
+            return q.width * q.height;
+          };
+          const textEl = m ? b.querySelector(m.snapshot.selector) : null;
+          if (!textEl || m?.by === "position" || area(textEl) > area(namedEl) * 2) {
+            const snap = signatureOf(namedEl, b)?.snapshot;
+            if (snap) m = { by: "text", snapshot: snap, ambiguous: 0 };
+          }
+        }
+        const found = m ? b.querySelector(m.snapshot.selector) : null;
+        if (found) {
+          centerIn(found);
+          flash(found, 0);
+        }
+        // Lazy sections keep loading after "complete" and push the element
+        // down — a footer centred once ends up off-screen. Re-centre a few
+        // times, and stop the moment the person scrolls or clicks themselves.
+        let moved = false;
+        const stop = () => {
+          moved = true;
+        };
+        for (const doc of [a, b]) {
+          doc.addEventListener("wheel", stop, { once: true, passive: true });
+          doc.addEventListener("pointerdown", stop, { once: true });
+          doc.addEventListener("keydown", stop, { once: true });
+        }
+        for (const ms of [400, 1200, 2500, 4500, 7000]) {
+          holds.push(
+            window.setTimeout(() => {
+              if (moved) return;
+              quietUntil.current = Date.now() + 800;
+              centerIn(el);
+              if (found) centerIn(found);
+            }, ms),
+          );
+        }
+        const mine = sig?.snapshot.selector ?? pairFrom.selector ?? null;
+        const theirs = m?.snapshot.selector ?? null;
+        const start = flipped ? (pairFrom.side === "prod" ? "cand" : "prod") : pairFrom.side;
+        onPaired?.({
+          prod: start === "prod" ? mine : theirs,
+          cand: start === "cand" ? mine : theirs,
+          by: m?.by ?? null,
+          via,
+          ...(m ? {} : { error: "no counterpart found on the other side" }),
+        });
+      } catch {
+        /* a frame is mid-navigation; try again */
+      }
+    }, 1000);
+    return () => {
+      window.clearInterval(t);
+      for (const h of holds) window.clearTimeout(h);
+    };
+  }, [pairFrom?.side, pairFrom?.selector, pairFrom?.name, pairFrom?.trust, device, width, prodUrl, candUrl, onPaired]);
 
   const showProd = compare || single === "prod";
   const showCand = compare || single === "cand";
@@ -428,17 +706,46 @@ function ComparePanesImpl({
           {(Object.keys(DEVICES) as Device[]).map((d) => {
             const { Icon, label } = DEVICES[d];
             return (
-              <button key={d} type="button" title={label} className={seg} data-active={device === d} onClick={() => setDevice(d)}>
+              <button
+                key={d}
+                type="button"
+                title={`${label} · ${DEVICES[d].w}px`}
+                className={seg}
+                data-active={device === d && width === null}
+                onClick={() => {
+                  setDevice(d);
+                  setWidth(null);
+                }}
+              >
                 <Icon className="size-3.5" />
               </button>
             );
           })}
         </div>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground" title="Exact frame width (the device above still sets the user agent)">
+          <input
+            type="number"
+            min={320}
+            max={2560}
+            step={10}
+            placeholder={String(DEVICES[device].w)}
+            value={width ?? ""}
+            onChange={(e) => setWidth(e.target.value ? Number(e.target.value) : null)}
+            className="h-6 w-16 rounded border border-input bg-background px-1.5 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring/20"
+          />
+          px
+        </label>
 
         <div className="ml-auto flex items-center gap-1.5">
           {compare && (
-            <Button variant={synced ? "secondary" : "ghost"} size="xs" onClick={() => setSynced((s) => !s)}>
-              <Columns03 className="size-3.5" /> Synced scroll
+            <Button
+              variant={synced ? "special" : "ghost"}
+              size="xs"
+              aria-pressed={synced}
+              title={synced ? "Scrolling one pane scrolls the other — click to unlink" : "Panes scroll independently — click to link"}
+              onClick={() => setSynced((s) => !s)}
+            >
+              <Columns03 className="size-3.5" /> {synced ? "Synced scroll · on" : "Synced scroll · off"}
             </Button>
           )}
           <Button variant={annotate ? "special" : "ghost"} size="xs" onClick={() => setAnnotate((a) => !a)}>
@@ -457,11 +764,14 @@ function ComparePanesImpl({
             side="prod"
             url={prodUrl}
             device={device}
-            annotate={annotate}
+            width={width}
+            annotate={annotate || pickSide === "prod"}
             frameRef={prodRef}
+            otherRef={candRef}
+            otherUrl={candUrl}
             focus={focusSelector}
             onScroll={onScroll}
-            onPick={setPick}
+            onPick={handlePick}
             onEnter={(s) => {
               driver.current = s;
             }}
@@ -473,12 +783,15 @@ function ComparePanesImpl({
             side="cand"
             url={candUrl}
             device={device}
-            annotate={annotate}
+            width={width}
+            annotate={annotate || pickSide === "cand"}
             sublabel={candLabel}
             frameRef={candRef}
+            otherRef={prodRef}
+            otherUrl={prodUrl}
             focus={focusSelector}
             onScroll={onScroll}
-            onPick={setPick}
+            onPick={handlePick}
             onEnter={(s) => {
               driver.current = s;
             }}
@@ -490,8 +803,17 @@ function ComparePanesImpl({
         <NoteCard
           pick={pick}
           onClose={() => setPick(null)}
-          onSubmit={(text) => {
-            onNote({ side: pick.side, selector: pick.selector, text });
+          onSubmit={(text, run) => {
+            onNote({
+              side: pick.side,
+              selector: pick.selector,
+              text,
+              device,
+              counterpart: pick.counterpart,
+              matchedBy: pick.matchedBy,
+              run,
+              context: pick.context,
+            });
             setPick(null);
           }}
         />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Browser, Columns03, Edit03, Grid01, HelpCircle, Moon01, Sun, XClose } from "@untitledui/icons";
+import { Activity, Browser, Columns03, Edit03, Grid01, HelpCircle, Moon01, Sun, XClose, Zap } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { Spinner } from "@ui/components/spinner.tsx";
@@ -7,6 +7,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@ui/co
 import { ActivityView } from "./components/activity-view.tsx";
 import { OverviewView } from "./components/overview-view.tsx";
 import { PageView } from "./components/page-view.tsx";
+import { TasksView } from "./components/tasks-view.tsx";
+import { ComponentView } from "./components/component-view.tsx";
 import type { PageData } from "./data/components.ts";
 import {
   type BoardData,
@@ -34,6 +36,7 @@ const NAV = [
   { id: "board", label: "Board", Icon: Columns03 },
   { id: "page", label: "Page", Icon: Browser },
   { id: "activity", label: "Activity", Icon: Activity },
+  { id: "tasks", label: "Tasks", Icon: Zap },
 ];
 
 
@@ -147,7 +150,7 @@ function SourceEditor({
             autoFocus
             onChange={(e) => setProd(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && apply()}
-            placeholder="https://www.osklen.com.br"
+            placeholder="https://www.example.com"
             className="mb-2.5 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:ring-2 focus:ring-ring/20"
           />
           <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
@@ -343,9 +346,10 @@ function Starting({ meta }: { meta: { phase?: string; stage?: string } | null })
 export function App() {
   const [dark, setDark] = useState(true);
   const [nav, setNav] = useState("overview");
+  const [comp, setComp] = useState<string | null>(null);
   const [source, setSource] = useState<Source>("sample");
   const [pages, setPages] = useState<PageSummary[]>([]);
-  const [path, setPath] = useState("/colecao/feminino");
+  const [path, setPath] = useState("/category/women");
   const [page, setPage] = useState<PageData | null>(null);
   const [urls, setUrls] = useState({ prodUrl: "/sample/prod.html", candUrl: "/sample/cand.html" });
   const [meta, setMeta] = useState<{
@@ -475,10 +479,17 @@ export function App() {
           </div>
         </header>
 
-        {waiting && nav !== "activity" ? (
+        {waiting && nav !== "activity" && nav !== "tasks" && nav !== "component" ? (
           <Starting meta={meta} />
         ) : nav === "overview" ? (
-          <OverviewView board={board} onOpenPage={openPage} />
+          <OverviewView
+            board={board}
+            onOpenPage={openPage}
+            onOpenComponent={(n) => {
+              setComp(n);
+              setNav("component");
+            }}
+          />
         ) : nav === "board" ? (
           <BoardView board={board} onOpen={openPage} />
         ) : nav === "page" ? (
@@ -497,6 +508,17 @@ export function App() {
           )
         ) : nav === "activity" ? (
           <ActivityView />
+        ) : nav === "tasks" ? (
+          <TasksView />
+        ) : nav === "component" && comp ? (
+          <ComponentView
+            key={comp}
+            name={comp}
+            prodUrl={urls.prodUrl}
+            candUrl={urls.candUrl}
+            targetName={meta?.target?.name}
+            onBack={() => setNav("overview")}
+          />
         ) : (
           <Placeholder label={NAV.find((n) => n.id === nav)?.label ?? ""} />
         )}

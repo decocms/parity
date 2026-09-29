@@ -43,3 +43,13 @@ does.
 - Run multiple commands in one turn.
 - Suggest fixes or next steps.
 - Return partial JSON, or the object without the `PARITY_RESULT: ` prefix.
+
+## Leave nothing running
+
+Before your reply, stop every process you started — dev/preview servers,
+watchers, browsers, simulators. Several migrations run on one machine; a
+forgotten `next start` holds hundreds of MB until someone finds it. If you
+must leave one up on purpose (the task's single preview server, which the
+orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
+your PARITY_RESULT. Anything else still running in a task's worktree when the
+run ends is killed by the cockpit — do not rely on that to clean up for you.

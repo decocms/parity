@@ -44,6 +44,10 @@ const STRIPPED_REQUEST_HEADERS = new Set([
   "origin",
 ]);
 
+/** What `scrollTo` pages reported, newest last. Module-level: one process
+ *  drives one Simulator at a time (`parity ios` holds a lock). */
+export const scrollBeacons: Array<{ ok: boolean; selector: string; rect: string | null }> = [];
+
 export interface ServerHandle {
   port: number;
   url: string;
@@ -119,7 +123,24 @@ async function handleRequest(
     }
     const viewport = reqUrl.searchParams.get("viewport");
     const forceMobile = viewport === "mobile";
-    return proxyRequest(req, res, target, { forceMobile });
+    return proxyRequest(req, res, target, {
+      forceMobile,
+      scrollTo: reqUrl.searchParams.get("scrollTo") ?? undefined,
+    });
+  }
+
+  // The scrollTo shim reports whether it found its element — a tool that can
+  // only take screenshots (the iOS Simulator) must not compare two page
+  // bottoms as if they were the component.
+  if (path === "/__parity/scrolled") {
+    scrollBeacons.push({
+      ok: reqUrl.searchParams.get("ok") === "1",
+      selector: reqUrl.searchParams.get("sel") ?? "",
+      rect: reqUrl.searchParams.get("rect"),
+    });
+    res.statusCode = 204;
+    res.end();
+    return;
   }
 
   // Health
@@ -196,7 +217,7 @@ export async function proxyRequest(
   req: IncomingMessage,
   res: ServerResponse,
   targetUrl: string,
-  opts: { forceMobile?: boolean } = {},
+  opts: { forceMobile?: boolean; scrollTo?: string } = {},
 ): Promise<void> {
   let target: URL;
   try {
@@ -234,11 +255,23 @@ export async function proxyRequest(
   }
   headers.host = target.host;
 
+  // Bodies are forwarded: the origin shim routes the page's own API calls
+  // (GraphQL, session, cart — mostly POST) through here.
+  const method = req.method ?? "GET";
+  let reqBody: ArrayBuffer | undefined;
+  if (method !== "GET" && method !== "HEAD") {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const buf = Buffer.concat(chunks);
+    reqBody = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+  }
+
   let upstream: Response;
   try {
     upstream = await fetch(target.toString(), {
-      method: req.method ?? "GET",
+      method,
       headers,
+      body: reqBody,
       redirect: "follow",
     });
   } catch (err) {
@@ -269,7 +302,9 @@ export async function proxyRequest(
   const contentType = upstream.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
     const buf = await upstream.text();
-    const baseTag = `<base href="${escapeAttr(target.toString())}">`;
+    const baseTag = `<base href="${escapeAttr(target.toString())}">${originShim(target)}${
+      opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
+    }`;
     let html = buf;
     if (opts.forceMobile) {
       const viewportMeta = `<meta name="viewport" content="width=375, initial-scale=1">`;
@@ -307,6 +342,53 @@ export async function proxyRequest(
     /* tolerated */
   }
   res.end();
+}
+
+/**
+ * `<base>` fixes relative URLs in markup, not the page's idea of where it
+ * lives. A client runtime that builds URLs from its canonical origin (VTEX IO's
+ * render-runtime does) calls `history.replaceState("https://prod/…")`, which
+ * throws a SecurityError in a document served from 127.0.0.1 — and that throw
+ * unmounts the whole app: the SSR paint flashes, then the frame goes white.
+ * Dropping the URL keeps the state push harmless; the frame's address bar is
+ * never shown anyway. The site's calls to its own origin — relative ones
+ * resolve against `<base>`, others are built from `location.origin` — are sent
+ * back through this proxy: straight to the real origin they fail CORS, and a
+ * Next.js router answers a failed `/_next/data` fetch with a hard navigation
+ * to the real site, dropping the frame out of the proxy.
+ * A clicked link re-enters the proxy (keeping `viewport`) rather than loading
+ * the real site in the frame, which would be cross-origin again — and the
+ * cockpit's synced scroll/annotate would go dead on that pane without a word.
+ * Client-side router navigations are untouched; they stay in this document.
+ *
+ * First, though, the frame's own URL is rewritten from `/proxy?url=…` to the
+ * target's path. Left alone, a client router compares `location` with the
+ * route it was rendered for, sees `/proxy`, and hard-navigates to it — resolved
+ * against `<base>`, i.e. the real site, which bounces a FastStore preview to its
+ * password page. Same origin, so the browser allows it; the cost is that a
+ * reload of the frame lands on the cockpit, which re-sets `src` anyway.
+ */
+function originShim(target: URL): string {
+  const o = JSON.stringify(target.origin);
+  const here = JSON.stringify(target.pathname + target.search + target.hash);
+  return `<script>(function(){var O=${o},L=location.origin,V=new URLSearchParams(location.search).get("viewport");
+try{history.replaceState(history.state,"",L+${here})}catch(e){}function x(u){try{return new URL(u,document.baseURI).origin!==L}catch(e){return false}}
+["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(s,t,u){return u!=null&&x(u)?f.call(this,s,t):f.apply(this,arguments)}});
+function r(u){try{if(/^(data|blob):/.test(u))return u;var p=new URL(u,document.baseURI);if(p.origin===L&&p.pathname!=="/proxy")p=new URL(p.pathname+p.search,O);return p.origin===O?L+"/proxy?url="+encodeURIComponent(p.href):u}catch(e){return u}}
+var F=window.fetch;if(F)window.fetch=function(i,n){return F.call(this,typeof i==="string"||i instanceof URL?r(String(i)):i,n)};
+var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(String(u));return X.apply(this,arguments)};
+document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0])return;e.preventDefault();location.href="/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
+}
+
+/**
+ * `scrollTo=<selector>`: once loaded, walk the page down (lazy sections — a
+ * VTEX footer — do not exist until scrolled to), then centre and outline the
+ * element. For tools that can load a URL but cannot script the page, like the
+ * iOS Simulator's Safari driven by `parity ios`. Gives up after 15s.
+ */
+function scrollToShim(selector: string): string {
+  const sel = JSON.stringify(selector).replace(/</g, "\\u003c");
+  return `<script>addEventListener("load",function(){var S=${sel},t0=Date.now(),y=0;function f(){var e=null;try{e=document.querySelector(S)}catch(x){return}function b(ok,r){try{navigator.sendBeacon(location.origin+"/__parity/scrolled?ok="+ok+"&sel="+encodeURIComponent(S)+(r?"&rect="+[r.left,r.top,r.width,r.height,devicePixelRatio].map(Math.round).join(","):""))}catch(x){}}if(e){var r=e.getBoundingClientRect();scrollTo(0,scrollY+r.top-Math.max(0,(innerHeight-r.height)/2));e.style.outline="3px solid #A595FF";e.style.outlineOffset="-2px";setTimeout(function(){b(1,e.getBoundingClientRect())},300);return}if(Date.now()-t0>15000){scrollTo(0,0);b(0);return}y+=innerHeight*0.8;scrollTo(0,y);setTimeout(f,250)}setTimeout(f,500)})</script>`;
 }
 
 function escapeAttr(s: string): string {

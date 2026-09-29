@@ -26,7 +26,7 @@ and "via X" below all mean exactly one thing:
 > the plan entry). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
-`fixer`, `reviewer`, `qa`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
+`fixer`, `reviewer`, `qa`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
 `cms-writer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 

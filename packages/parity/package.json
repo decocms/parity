@@ -77,11 +77,12 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "cheerio": "^1.0.0",
     "@types/node": "^22.10.0",
     "@types/pixelmatch": "^5.2.6",
     "@types/pngjs": "^6.0.5",
     "@vitest/coverage-v8": "^2.1.8",
+    "cheerio": "^1.0.0",
+    "happy-dom": "^20.14.5",
     "knip": "^6.13.1",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

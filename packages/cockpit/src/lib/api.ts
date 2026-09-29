@@ -320,3 +320,283 @@ export async function loadPage(path: string): Promise<{ source: Source; page: Pa
   }
   return { source: "sample", page: pageByPath(path) };
 }
+
+// ── Tasks: a note handed to the orchestrator (served by `parity cockpit`) ──
+
+export type TaskStatus = "capturing" | "running" | "stalled" | "done" | "failed";
+
+export interface TaskSummary {
+  id: string;
+  createdAt: string;
+  page: string;
+  side: "prod" | "cand";
+  text: string;
+  status: TaskStatus;
+  agents: number;
+  result: { ok: boolean; text: string; costUsd?: number; durationMs?: number } | null;
+  /** Set once someone opened a PR for the run's branch. */
+  prUrl?: string | null;
+}
+
+export interface TaskAgent {
+  id: string;
+  type: string;
+  description: string;
+  model?: string;
+  /** The agent's own final words, as it reported back. */
+  summary?: string;
+  /** What the orchestrator told it. */
+  prompt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  status: "running" | "done" | "failed";
+  result?: unknown;
+}
+
+export interface TaskStep {
+  actor: string;
+  /** The dispatch this step belongs to; absent = the orchestrator itself. */
+  agent?: string;
+  kind: "text" | "tool" | "result";
+  text: string;
+  isError?: boolean;
+}
+
+export interface TaskDetail {
+  task: TaskSummary & {
+    selector: string;
+    counterpart: string | null;
+    matchedBy: "text" | "position" | null;
+    device: string;
+    shots: { prod: string | null; cand: string | null };
+    captureError?: string;
+    sessionId: string;
+    worktree?: string;
+    base?: { ref: string; sha: string };
+  };
+  status: TaskStatus;
+  /** 1 = the first run; each retry adds one. */
+  attempt?: number;
+  /** Why the automatic PR could not be opened, when it could not. */
+  prError?: string | null;
+  /** What its agents left running in the worktree — RAM on this machine. */
+  processes?: Array<{ pid: number; rssMb: number; command: string }>;
+  /** The orchestrator's model, from the stream's init line. */
+  model?: string;
+  /** Why a run is not "done", in words — shown, never inferred. */
+  reason?: string;
+  delivery: {
+    branch: string;
+    base?: string;
+    repo: string;
+    commits: string[];
+    diffStat: string;
+    files: string[];
+    prUrl: string | null;
+  } | null;
+  exit: number | null;
+  steps: TaskStep[];
+  agents: TaskAgent[];
+  result: TaskSummary["result"];
+  stderr?: string;
+  prompt: string | null;
+  brief: string | null;
+  sizes: string | null;
+  context: { prod?: TaskSnapshot; cand?: TaskSnapshot } | null;
+}
+
+export interface TaskSnapshot {
+  selector: string;
+  url: string;
+  viewport: { width: number; height: number; dpr: number; scale: number };
+  scrollY: number;
+  rect: { x: number; y: number; width: number; height: number };
+  styles: Record<string, string>;
+  children: Array<{ tag: string; width: number; height: number }>;
+  childCount: number;
+  text: string;
+  html: string;
+}
+
+export async function createTask(note: Record<string, unknown>): Promise<{ id: string } | { error: string }> {
+  try {
+    const r = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(note),
+    });
+    const body = await r.json();
+    return r.ok ? body : { error: body?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: `cockpit unreachable (${(err as Error).message})` };
+  }
+}
+
+/** Continue a run from where it stopped — same session, plus what changed. */
+export async function retryTask(id: string, note?: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/retry`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(note ? { note } : {}),
+    });
+    if (r.ok) return { ok: true };
+    const body = await r.json().catch(() => ({}));
+    return { error: body?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: `cockpit unreachable (${(err as Error).message})` };
+  }
+}
+
+/** Stop a run and everything running in its worktree. */
+export async function stopTask(id: string): Promise<{ stopped: number } | { error: string }> {
+  try {
+    const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    const b = await r.json().catch(() => ({}));
+    return r.ok ? b : { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: `cockpit unreachable (${(err as Error).message})` };
+  }
+}
+
+export const loadTasks = () => getJson<TaskSummary[]>("/api/tasks");
+export const loadTask = (id: string) => getJson<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`);
+
+// ── Overview: the migration, and the decisions a person makes on it ──
+
+export type ComponentStatus = "pending" | "partial" | "done" | "as-is" | "upgrade" | "skipped";
+export type PageStatus = "pending" | "code" | "done" | "skipped";
+
+export interface ReindexJob {
+  id: string;
+  startedAt: string | null;
+  status: "running" | "done" | "failed";
+  exit: number | null;
+  log: string;
+}
+
+export interface MigrationOverview {
+  source: { kind: string | null; prodUrl: string | null; repo: string | null; repoUrl: string | null };
+  target: {
+    name: string | null;
+    repo: string | null;
+    repoUrl: string | null;
+    dir: string | null;
+    /** What migration.json claims, when the checkout's remote disagrees. */
+    declaredRepo?: string | null;
+  };
+  phase: string | null;
+  stage: string | null;
+  round: number | null;
+  currentPage: string | null;
+  budget: { fixRounds?: number; used?: number; stackPrs?: boolean } | null;
+  parity: { lastScore: number | null; target?: number; reportPath?: string | null } | null;
+  gates: string[];
+  rules: number;
+  stack: Array<{ issue?: number; pr?: number; branch?: string; base?: string; prUrl: string | null; issueUrl: string | null }>;
+  capturedAt: string | null;
+  reindex: ReindexJob | null;
+  pages: Array<{ path: string; kind: string; status: PageStatus }>;
+  components: Array<{
+    name: string;
+    scope: string;
+    status: ComponentStatus;
+    verified: "pass" | "fail" | "inconclusive" | null;
+    provenance: string | null;
+  }>;
+}
+
+export const loadOverview = () => getJson<MigrationOverview>("/api/overview");
+
+async function postJson(url: string, body: unknown): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => ({}));
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: `cockpit unreachable (${(err as Error).message})` };
+  }
+}
+
+export const setComponentStatus = (
+  name: string,
+  status: ComponentStatus,
+  decision: { note?: string; url?: string; design?: string } = {},
+) => postJson("/api/plan/component", { name, status, ...decision });
+
+export const pinComponentSelector = (name: string, selector: string) =>
+  postJson("/api/plan/component/selector", { name, selector });
+
+export interface ComponentDetail {
+  name: string;
+  scope: string | null;
+  status: ComponentStatus;
+  reference: { url: string; selector: string | null; note: string; design?: string | null } | null;
+  verified: { verdict: "pass" | "fail" | "inconclusive"; against: string; at: string } | null;
+  prodSelector: string | null;
+  selectorFrom: "picked" | "plan" | "capture" | null;
+  page: string;
+  hasShot: boolean;
+  captured: { width: string | null; height: string | null } | null;
+}
+
+export const loadComponentDetail = (name: string) =>
+  getJson<ComponentDetail>(`/api/plan/component?name=${encodeURIComponent(name)}`);
+export const setPageStatus = (path: string, status: PageStatus) => postJson("/api/plan/page", { path, status });
+export const startReindex = () => postJson("/api/reindex", {});
+
+
+// ── Delivery: the one outward step, and the settings it runs with ──
+
+export interface PrPlan {
+  repo: string | null;
+  base: string;
+  branch: string;
+  account: string | null;
+  /** True when these came from reading the repo, not from saved settings. */
+  fromDetection?: boolean;
+  cutFrom: string | null;
+  rebase: boolean;
+  commits: string[];
+  status: string;
+  existing: string | null;
+}
+
+export const loadPrPlan = (id: string) => getJson<PrPlan>(`/api/tasks/${encodeURIComponent(id)}/pr`);
+
+export async function openPr(id: string, base?: string): Promise<{ url: string } | { error: string }> {
+  try {
+    const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/pr`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm: true, ...(base ? { base } : {}) }),
+    });
+    const b = await r.json().catch(() => ({}));
+    return r.ok ? b : { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: `cockpit unreachable (${(err as Error).message})` };
+  }
+}
+
+export interface SettingsView {
+  current: { githubUser?: string; prBase?: string; cutFrom?: string };
+  detected: {
+    repo: string | null;
+    branches: string[];
+    accounts: Array<{ user: string; canSee: boolean }>;
+    suggested: { githubUser: string | null; prBase: string | null; cutFrom: string };
+  };
+}
+
+export const loadSettings = () => getJson<SettingsView>("/api/settings");
+export const saveSettings = (s: { githubUser?: string; prBase?: string; cutFrom?: string }) =>
+  postJson("/api/settings", s);

@@ -99,7 +99,7 @@ export const PAGES: PageData[] = [
     ],
   },
   {
-    path: "/colecao/feminino",
+    path: "/category/women",
     kind: "plp",
     components: [
       HEADER,
@@ -125,7 +125,7 @@ export const PAGES: PageData[] = [
     ],
   },
   {
-    path: "/tenis-arpoador-soft-branco-33238-04/p",
+    path: "/sneaker-white/p",
     kind: "pdp",
     components: [
       HEADER,
