@@ -1,6 +1,6 @@
 ---
 name: qa
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Grep, Glob]
 ---
 
