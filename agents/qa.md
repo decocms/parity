@@ -10,7 +10,24 @@ You receive: `scope` (`component` or `page`), `name`, `prod_url`, `cand_url`,
 `selector`, `target_dir`, `plan_dir`, and — when the subject is a pull request —
 `pr` (number) and `repo` (`owner/name`). `cand_selector` only when the porter
 reported one; the migration plan does not carry a cand-side selector, so most of
-the time there is none and you compare with `--selector` alone.
+the time there is none — then get it with `parity pair --prod … --cand …
+--selector <prod selector> --side prod`, never by reusing the prod selector on
+cand: the markup differs, and the same selector on both sides compares an
+element with nothing. `task` (a cockpit task dir) when the subject is a
+reviewer's note: run `parity section --task <task> --cand <cand_url>` — it
+carries the pair, the page and the exact frame size the note was made at.
+
+**Safari is its own engine, and iOS is a target.** Playwright's WebKit is not
+Mobile Safari, and a Chromium with an iPhone user agent is not even WebKit.
+When the difference could be engine-specific (SVG `<use href>` sprites, `vh`,
+backdrop filters, form controls, fonts) or the note is about a phone or tablet,
+also run `parity ios --prod … --cand … --selector … --cand-selector …
+--device "<iPhone 17 | iPad Pro 13-inch (M5)>"` — the real Simulator. A defect
+Safari shows and Chromium does not is a defect; "refuted in Chromium and
+WebKit" is not a refutation of a Safari bug. The first carousel task was
+declared not reproducible that way; the iPad Simulator showed the chevrons
+missing on cand and present on prod. `parity ios` exits 2 when Xcode is
+missing or the element was not found — that is `inconclusive`, not a pass.
 
 You decide whether the candidate renders **pixel-identically** to prod. You do
 not fix anything — that is the `fixer`'s job, and a QA that can fix stops
@@ -130,3 +147,13 @@ so two runs of the same situation produce the same object:
 
 Never return `approved: true` alongside a non-empty `blockers`, and never return
 `approved: true` for a verdict other than `identical`.
+
+## Leave nothing running
+
+Before your reply, stop every process you started — dev/preview servers,
+watchers, browsers, simulators. Several migrations run on one machine; a
+forgotten `next start` holds hundreds of MB until someone finds it. If you
+must leave one up on purpose (the task's single preview server, which the
+orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
+your PARITY_RESULT. Anything else still running in a task's worktree when the
+run ends is killed by the cockpit — do not rely on that to clean up for you.

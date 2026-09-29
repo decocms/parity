@@ -48,10 +48,13 @@ import {
 import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
+import { eventCommand } from "./commands/event.ts";
 import { runCommand } from "./commands/run.ts";
 import { benchCommand } from "./commands/bench.ts";
 import { locateCommand } from "./commands/locate.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
+import { iosCommand } from "./commands/ios.ts";
+import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { sectionCommand } from "./commands/section.ts";
@@ -873,6 +876,18 @@ program
   });
 
 program
+  .command("event")
+  .argument("<type>", "Event type: phase-change | dispatch | bench | score | note | …")
+  .description(
+    "Record a migration event into <dir>/events.jsonl — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
+  .option("--data <json>", "JSON object of event fields, e.g. '{\"agent\":\"porter\",\"component\":\"hero\"}'")
+  .action((type, opts) => {
+    process.exit(eventCommand(type, opts));
+  });
+
+program
   .command("report")
   .argument("<runId>", "Run ID to open")
   .description(
@@ -1331,9 +1346,16 @@ program
   .description(
     "Focused prod×cand comparison of one section: HTML diff + screenshot + computed-styles diff, plus an opt-in numeric box-tree diff (--box-tree). No flags = all 3 facets. Designed for the 'in DOM but invisible' debug loop (issue #31).",
   )
-  .requiredOption("--prod <url>", "Production URL (base, e.g. https://www.example.com)")
-  .requiredOption("--cand <url>", "Candidate URL (base, e.g. https://example.deco-cx.workers.dev)")
-  .requiredOption("--selector <sel>", "CSS selector for the section to compare")
+  .option("--prod <url>", "Production URL (base, e.g. https://www.example.com). Required unless --task.")
+  .option(
+    "--cand <url>",
+    "Candidate URL (base, e.g. https://example.deco-cx.workers.dev). Required unless --task; with --task, pass it to point at a local build.",
+  )
+  .option("--selector <sel>", "CSS selector for the section to compare. Required unless --task.")
+  .option(
+    "--task <dir>",
+    "A cockpit task dir (.parity/tasks/<id>): takes the page, the prod/cand pair and the exact frame size the reviewer saw. Explicit flags override it.",
+  )
   .option(
     "--cand-selector <sel>",
     "CSS selector on the CANDIDATE side, when the ported component no longer matches --selector (VTEX IO class names → hashed CSS Modules, data-fs-* attributes, …). Defaults to --selector.",
@@ -1387,14 +1409,34 @@ program
     "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
   )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
-  .action(async (opts) => {
+  .action(async (opts, cmd) => {
+    let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;
+    if (opts.task) {
+      try {
+        fromTask = sectionArgsFromTask(opts.task);
+      } catch (err) {
+        console.error((err as Error).message);
+        process.exit(2);
+      }
+    }
+    const pick = <T>(flag: T | undefined, task: T | undefined) => flag ?? task;
+    const prod = pick(opts.prod, fromTask?.prod);
+    const cand = pick(opts.cand, fromTask?.cand);
+    const selector = pick(opts.selector, fromTask?.selector);
+    if (!prod || !cand || !selector) {
+      console.error("section needs --prod, --cand and --selector (or --task <dir>)");
+      process.exit(2);
+    }
+    // The task's device wins over the flag's DEFAULT, never over a flag you typed.
+    const viewportTyped = cmd.getOptionValueSource("viewport") === "cli";
     process.exit(
       await sectionCommand({
         planDir: opts.planDir,
-        prod: opts.prod,
-        cand: opts.cand,
-        selector: opts.selector,
-        candSelector: opts.candSelector,
+        prod,
+        cand,
+        selector,
+        candSelector: pick(opts.candSelector, fromTask?.candSelector),
+        ...(fromTask?.viewportSize && !viewportTyped ? { viewportSize: fromTask.viewportSize } : {}),
         outputHtml: opts.all ? true : opts.outputHtml,
         screenshot: opts.all ? true : opts.screenshot,
         computedStyles: opts.all ? true : opts.computedStyles,
@@ -1403,12 +1445,51 @@ program
         cssSource: opts.all ? true : opts.cssSource,
         prompt: opts.all ? true : opts.prompt,
         llmSummary: opts.all ? Boolean(opts.llm) : opts.llmSummary,
-        viewport: opts.viewport,
+        viewport: viewportTyped || !fromTask ? opts.viewport : fromTask.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
       }),
     );
+  });
+
+program
+  .command("ios")
+  .description(
+    "Render in REAL Mobile Safari (Xcode iOS Simulator) — one page (--url) or prod × cand (--prod/--cand, or --task <dir>) with a pixel diff. --selector scrolls the element into view first. Boots the Simulator if needed and shuts down what it booted; exit 2 when Xcode is missing (nothing measured).",
+  )
+  .option("--url <url>", "One page to render")
+  .option("--prod <url>", "Production page URL")
+  .option("--cand <url>", "Candidate page URL (a local preview works: the Simulator reaches the Mac's localhost)")
+  .option("--selector <sel>", "Element to scroll into view (prod side, or the only side)")
+  .option("--cand-selector <sel>", "Element on the candidate side, when it differs")
+  .option("--task <dir>", "A cockpit task dir: takes the page and the prod/cand pair from it")
+  .option("--device <name>", "Simulator device", "iPhone 17")
+  .option("--wait <ms>", "Wait after opening each page", "12000")
+  .option("--out-dir <dir>", "Where the screenshots go", "./parity-output/ios")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await iosCommand(opts));
+  });
+
+program
+  .command("pair")
+  .description(
+    "Given one element on one side, find the same element on the other side — the cockpit's click-to-pair, from the CLI. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes. Exit 2 on no match or an ambiguous one; pass the pair to `parity section --selector … --cand-selector …`.",
+  )
+  .requiredOption("--prod <url>", "Production page URL")
+  .requiredOption("--cand <url>", "Candidate page URL")
+  .requiredOption("--selector <sel>", "The element you have, on --side")
+  .option("--side <side>", "Which side --selector is on: prod | cand", "cand")
+  .option("--viewport <viewport>", "mobile | tablet | desktop", "desktop")
+  .option("--wait <ms>", "Extra ms after load so hydration settles", "1500")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    if (opts.side !== "prod" && opts.side !== "cand") {
+      console.error("--side must be prod or cand");
+      process.exit(2);
+    }
+    process.exit(await pairCommand(opts));
   });
 
 program

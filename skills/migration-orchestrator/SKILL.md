@@ -26,7 +26,7 @@ and "via X" below all mean exactly one thing:
 > the plan entry). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
-`fixer`, `reviewer`, `qa`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
+`fixer`, `reviewer`, `qa`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
 `cms-writer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
@@ -140,6 +140,26 @@ If no prefixed line is present, re-dispatch the same task **once**. If the secon
 reply also lacks one, stop and report the step as unrunnable rather than guessing
 at the result. A silently misparsed reply is worse than a failed step: the run
 continues on a value nobody produced.
+
+## Activity events — feed the cockpit
+
+The cockpit's live feed reads `.parity/events.jsonl` (the daemon tails it over
+SSE). Two producers fill it:
+
+- **Automatic (do nothing).** The `emit-activity` PostToolUse hook logs every
+  `parity …` command and `git commit` a subagent runs — `bench`, `run`,
+  `section`, commits — with the agent and current page. You never emit those.
+- **You, on transitions the hook can't infer.** Emit through the `runner`
+  (never bash directly), one cheap line per real transition:
+  `parity event <type> --dir <target>/.parity --data '<json>'`
+  - `phase-change` when `phase` changes — `--data '{"phase":"porting","page":"/"}'`.
+  - `score` once a parity score is known — `--data '{"page":"/","score":78,"trend":"+4"}'`.
+  - `decision` when you accept a page or turn a client note into a plan change —
+    `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
+
+Emit deliberately — a transition the user would want to see on the board, not
+every internal step. Never let an emit block the migration (the command fails
+open by design).
 
 ## Phase machine
 
