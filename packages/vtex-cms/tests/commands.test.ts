@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CmsCaller, CmsConfig, CmsRequest } from "../../src/cms/client.ts";
+import type { CmsCaller, CmsConfig, CmsRequest } from "../src/client.ts";
 import {
   cmsCreateCommand,
   cmsDoctorCommand,
@@ -11,7 +11,7 @@ import {
   cmsRestoreCommand,
   cmsSchemaPushCommand,
   cmsUndoCommand,
-} from "../../src/commands/cms.ts";
+} from "../src/commands.ts";
 
 const BRANCH = "4e3779e5-4065-423d-939f-aaa8675e83cb";
 
@@ -52,17 +52,18 @@ function server(opts: { remoteHash?: string; published?: string[] } = {}) {
 }
 
 beforeEach(() => {
-  process.env.PARITY_CMS_ACCOUNT = "acme";
-  process.env.PARITY_CMS_STORE = "store1";
-  process.env.PARITY_CMS_TOKEN = "tok";
+  process.env.VTEX_CMS_ACCOUNT = "acme";
+  process.env.VTEX_CMS_STORE = "store1";
+  process.env.VTEX_CMS_TOKEN = "tok";
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
-  process.env.PARITY_CMS_ACCOUNT = undefined;
-  process.env.PARITY_CMS_STORE = undefined;
-  process.env.PARITY_CMS_TOKEN = undefined;
+  // `= undefined` would store the string "undefined", which the env fallback reads as a value.
+  delete process.env.VTEX_CMS_ACCOUNT;
+  delete process.env.VTEX_CMS_STORE;
+  delete process.env.VTEX_CMS_TOKEN;
   vi.restoreAllMocks();
 });
 
@@ -83,12 +84,12 @@ function doctorServer(opts: { storeIds?: string[]; schemaId?: string } = {}) {
 }
 
 describe("cms doctor", () => {
-  it("passa quando o storeId das entries bate com PARITY_CMS_STORE", async () => {
+  it("passa quando o storeId das entries bate com VTEX_CMS_STORE", async () => {
     const { call } = doctorServer({ storeIds: ["store1"] });
     expect(await cmsDoctorCommand({ repo: "/nonexistent" }, call)).toBe(0);
   });
 
-  it("acusa PARITY_CMS_STORE errado — a conta usa outro storeId", async () => {
+  it("acusa VTEX_CMS_STORE errado — a conta usa outro storeId", async () => {
     const { call } = doctorServer({ storeIds: ["electrolux"] });
     const code = await cmsDoctorCommand({ repo: "/nonexistent", json: true }, call);
     expect(code).toBe(1);

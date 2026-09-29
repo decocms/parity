@@ -41,12 +41,16 @@
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
 | `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed. Types: `phase-change`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
+| `parity cms login` | Run `vtex login` and remember the account and its store id — the rest of `parity cms` needs no env after it |
 | `parity cms doctor` | Sections the repo declares vs. published on the account — catches the silent "commits fine, renders nothing" failure |
 | `parity cms ls` | List Content Platform entries, or branches with `--branches` |
 | `parity cms pull` | Write one entry to a local JSON file, in the authoring shape |
 | `parity cms diff` | Compare a pulled file against the branch it came from |
 | `parity cms push` | Commit a pulled file back — dry run unless `--yes`, never `main` by default |
 | `parity cms undo` | Drop an entry's changes on a branch |
+
+`parity cms` is the standalone [`vtex-cms`](../../vtex-cms/README.md) CLI (`@decocms/vtex-cms`)
+mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Missing selectors (#72)
 

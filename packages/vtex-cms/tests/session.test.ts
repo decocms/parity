@@ -2,7 +2,13 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sessionAdvice, sessionState, vtexCliInstalled, vtexContentPluginAdvice } from "../../src/cms/session.ts";
+import {
+  sessionAdvice,
+  sessionState,
+  vtexBin,
+  vtexCliInstalled,
+  vtexContentPluginAdvice,
+} from "../src/session.ts";
 
 /** A JWT the code only reads — the signature is never checked, so a fake payload is enough. */
 function jwt(claims: Record<string, unknown>): string {
@@ -32,13 +38,22 @@ const dead = { account: "acme", login: "a@b.c", token: jwt({ exp: NOW / 1000 - 6
 const noPath = { PATH: "" } as NodeJS.ProcessEnv;
 
 describe("sessionState", () => {
-  it("PARITY_CMS_TOKEN pula a sessao — o caminho de CI nao tem browser", () => {
+  it("VTEX_CMS_TOKEN pula a sessao — o caminho de CI nao tem browser", () => {
+    const env = { VTEX_CMS_TOKEN: "t" } as NodeJS.ProcessEnv;
+    expect(sessionState("acme", env, home(), NOW).status).toBe("env-token");
+  });
+
+  it("PARITY_CMS_TOKEN ainda vale — migracoes em andamento exportam o nome antigo", () => {
     const env = { PARITY_CMS_TOKEN: "t" } as NodeJS.ProcessEnv;
     expect(sessionState("acme", env, home(), NOW).status).toBe("env-token");
   });
 
   it("sem sessao e sem CLI, o problema e a instalacao", () => {
-    expect(sessionState("acme", noPath, home(), NOW).status).toBe("no-cli");
+    expect(sessionState("acme", noPath, home(), NOW, null).status).toBe("no-cli");
+  });
+
+  it("sem sessao mas com a toolbelt da dependencia, esta so deslogado", () => {
+    expect(sessionState("acme", noPath, home(), NOW, "/pkg/vtex/bin/run").status).toBe("logged-out");
   });
 
   it("distingue token expirado de ausente — expira em ~1 dia e o 401 e igual", () => {
@@ -61,9 +76,9 @@ describe("sessionState", () => {
 
 describe("sessionAdvice", () => {
   it("manda instalar a toolbelt quando ela nao existe", () => {
-    const advice = sessionAdvice(sessionState("acme", noPath, home(), NOW), "acme");
-    expect(advice).toContain("npm i -g vtex");
-    expect(advice).toContain("vtex login acme");
+    const advice = sessionAdvice(sessionState("acme", noPath, home(), NOW, null), "acme");
+    expect(advice).toContain("npm i -g @decocms/vtex-cms");
+    expect(advice).toContain("vtex-cms login acme");
   });
 
   it("avisa que o login abre browser — o agente nao consegue completar sozinho", () => {
@@ -74,7 +89,13 @@ describe("sessionAdvice", () => {
 
   it("na conta errada, manda logar na conta certa", () => {
     const advice = sessionAdvice(sessionState("outra", noPath, home(live), NOW), "outra");
-    expect(advice).toContain("vtex login outra");
+    expect(advice).toContain("vtex-cms login outra");
+  });
+});
+
+describe("vtexBin", () => {
+  it("acha a toolbelt instalada como dependencia, mesmo sem nada no PATH", () => {
+    expect(vtexBin(noPath)).toMatch(/vtex[\\/]bin[\\/]run$/);
   });
 });
 

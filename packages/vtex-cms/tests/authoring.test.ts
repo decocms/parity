@@ -7,7 +7,7 @@ import {
   summarizeSections,
   toDataPlaneShape,
   unwrapValue,
-} from "../../src/cms/authoring.ts";
+} from "../src/authoring.ts";
 
 const swtch = (value: unknown) => ({
   $fnType: "switch",

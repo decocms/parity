@@ -68,7 +68,7 @@ the page is wanted, that is a `blocked`, not a judgement call.
 ## Stop conditions — report, do not work around
 
 **Not logged in.** The commands tell you which state it is (toolbelt missing,
-logged out, expired, wrong account) and print the command to run. `vtex login`
+logged out, expired, wrong account) and print the command to run — `parity cms login <account>`, which
 opens a browser for SSO and you cannot complete it. Return
 `blocked: "<the message>"` and stop. Do not retry.
 
@@ -102,4 +102,4 @@ see above. The Admin's own create form is broken on FastStore accounts.)
 - `| tail -40` anything that can run long.
 - Never paste an entry's JSON into your reply — it is thousands of lines. Report
   the section summary the commands already print.
-- Full reference is `docs/cms.md`. Read it only if a command surprises you.
+- Full reference is `packages/vtex-cms/README.md`. Read it only if a command surprises you.

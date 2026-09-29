@@ -2,7 +2,7 @@
  * Upload images to VTEX and point CMS content at them, so a migration stops shipping entries that
  * reference the source site's CDN.
  *
- * `docs/cms.md` used to say this was impossible ("no API for the Media Gallery"). It is not — the
+ * The docs used to say this was impossible ("no API for the Media Gallery"). It is not — the
  * earlier probe only missed that there are TWO steps, and that they do not share an auth scheme:
  *
  * 1. `uploadFile` on `vtex.file-manager-graphql` stores the bytes and returns a permanent public
@@ -21,13 +21,42 @@
  *     Cookie: VtexIdclientAutCookie=…  → both ok
  *
  * So `authHeaders` sends the cookie and, when present, the appKey pair, and lets each app take
- * what it understands. A 401 here means the toolbelt token expired — run `vtex login`.
+ * what it understands. A 401 here means the toolbelt token expired — run `vtex-cms login`.
  */
 
 import { createHash } from "node:crypto";
-import type { FetchBytes } from "../migrate/assets.ts";
-import { isImageUrl } from "../migrate/vtex/content-assets.ts";
 import type { CmsConfig } from "./client.ts";
+
+export interface FetchedBytes {
+  buf: Buffer;
+  contentType: string | null;
+}
+
+/** Injected so tests can swap the transport for a recorder. */
+export type FetchBytes = (url: string) => Promise<FetchedBytes | null>;
+
+export async function nodeFetchBytes(url: string): Promise<FetchedBytes | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    return { buf: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get("content-type") };
+  } catch {
+    return null;
+  }
+}
+
+// Same heuristic as parity's `migrate/vtex/content-assets.ts` — copied rather than imported so this
+// package does not depend on parity. Keep the two in step if one learns a new CDN.
+const IMG_EXT = /\.(jpe?g|png|webp|gif|svg|avif)(\?|#|$)/i;
+const VTEX_ASSET = /vtexassets\.com|vteximg\.com\.br|\/arquivos\/(ids|assets)\//i;
+
+/** An absolute image URL (http(s):// or protocol-relative). */
+function isImageUrl(s: string): boolean {
+  if (typeof s !== "string") return false;
+  const v = s.trim();
+  if (!/^(https?:)?\/\//i.test(v)) return false;
+  return IMG_EXT.test(v) || VTEX_ASSET.test(v);
+}
 
 /** The IO GraphQL gateway. `workspace=master` because content is never pushed to a dev workspace. */
 const GATEWAY = "_v/private/graphql/v1?workspace=master";

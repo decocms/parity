@@ -1,16 +1,21 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CmsCaller,
   type CmsConfig,
   type CmsRequest,
   cmsConfigFromEnv,
+  resolveTarget,
+  saveTarget,
   commitEntry,
   getLastVersion,
   getSchemaMeta,
   listSchemaVersions,
   publishSchema,
   undoEntry,
-} from "../../src/cms/client.ts";
+} from "../src/client.ts";
 
 const cfg: CmsConfig = { account: "acme", store: "store1", token: "tok" };
 
@@ -38,19 +43,45 @@ describe("cmsConfigFromEnv", () => {
   it("devolve null quando falta account, store ou token", () => {
     const home = "/nonexistent-home";
     expect(cmsConfigFromEnv({} as NodeJS.ProcessEnv, home)).toBeNull();
-    expect(cmsConfigFromEnv({ PARITY_CMS_ACCOUNT: "a" } as NodeJS.ProcessEnv, home)).toBeNull();
+    expect(cmsConfigFromEnv({ VTEX_CMS_ACCOUNT: "a" } as NodeJS.ProcessEnv, home)).toBeNull();
     expect(
-      cmsConfigFromEnv({ PARITY_CMS_ACCOUNT: "a", PARITY_CMS_STORE: "s" } as NodeJS.ProcessEnv, home)
+      cmsConfigFromEnv({ VTEX_CMS_ACCOUNT: "a", VTEX_CMS_STORE: "s" } as NodeJS.ProcessEnv, home)
     ).toBeNull();
   });
 
   it("aceita token por env sem depender da sessao do vtex", () => {
     const env = {
-      PARITY_CMS_ACCOUNT: "a",
-      PARITY_CMS_STORE: "s",
-      PARITY_CMS_TOKEN: "t",
+      VTEX_CMS_ACCOUNT: "a",
+      VTEX_CMS_STORE: "s",
+      VTEX_CMS_TOKEN: "t",
     } as NodeJS.ProcessEnv;
     expect(cmsConfigFromEnv(env, "/nonexistent-home")).toEqual({ account: "a", store: "s", token: "t" });
+  });
+});
+
+describe("resolveTarget", () => {
+  function homeWith(saved?: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), "vtex-cms-home-"));
+    if (saved) saveTarget(saved as { account: string; store: string }, dir);
+    return dir;
+  }
+  const env = (o: Record<string, string>) => o as NodeJS.ProcessEnv;
+
+  it("VTEX_CMS_* ganha de PARITY_CMS_*, que ganha do que o login salvou", () => {
+    const home = homeWith({ account: "saved", store: "sv" });
+    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "v", VTEX_CMS_STORE: "vs", PARITY_CMS_ACCOUNT: "p", PARITY_CMS_STORE: "ps" }), home)).toEqual({ account: "v", store: "vs" });
+    expect(resolveTarget(env({ PARITY_CMS_ACCOUNT: "p", PARITY_CMS_STORE: "ps" }), home)).toEqual({ account: "p", store: "ps" });
+    expect(resolveTarget(env({}), home)).toEqual({ account: "saved", store: "sv" });
+  });
+
+  it("so empresta o store salvo quando ele e da mesma conta — store errado responde 200 []", () => {
+    const home = homeWith({ account: "saved", store: "sv" });
+    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "saved" }), home)).toEqual({ account: "saved", store: "sv" });
+    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "other" }), home)).toEqual({ account: "other", store: undefined });
+  });
+
+  it("sem env e sem login salvo, nao inventa alvo", () => {
+    expect(resolveTarget(env({}), homeWith())).toEqual({ account: undefined, store: undefined });
   });
 });
 

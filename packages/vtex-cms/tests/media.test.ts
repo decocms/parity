@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { localeSwitch } from "../../src/cms/authoring.ts";
-import { collectMediaUrls, foreignMedia, rehostMedia } from "../../src/cms/media.ts";
-import type { FetchBytes } from "../../src/migrate/assets.ts";
+import { localeSwitch } from "../src/authoring.ts";
+import { collectMediaUrls, foreignMedia, rehostMedia } from "../src/media.ts";
+import type { FetchBytes } from "../src/media.ts";
 
 /** The dead Cuida recipe image that prompted this module: an Azure blob with an expired SAS. */
 const AZURE =

@@ -1,5 +1,5 @@
 /**
- * `parity cms` — read and write VTEX Content Platform entries from the terminal, so migrating a
+ * `vtex-cms` — read and write VTEX Content Platform entries from the terminal, so migrating a
  * site's content stops being an afternoon in the Admin.
  *
  * Every write is a commit on a branch, carrying the `baseHash` the content was read at. That is
@@ -24,6 +24,9 @@ import {
   callDelivery,
   callRegistry,
   cmsConfigFromEnv,
+  resolveTarget,
+  saveTarget,
+  tokenFromVtexSession,
   commitEntry,
   deleteEntry,
   duplicateEntry,
@@ -37,7 +40,7 @@ import {
   publishSchema,
   renameEntry,
   undoEntry,
-} from "../cms/client.ts";
+} from "./client.ts";
 import {
   isAuthoredCollection,
   localeSwitch,
@@ -45,23 +48,34 @@ import {
   summarizeSections,
   toDataPlaneShape,
   unwrapValue,
-} from "../cms/authoring.ts";
+} from "./authoring.ts";
 import {
   describeSession,
   readVtexSession,
   sessionAdvice,
+  runVtexLogin,
   sessionState,
+  vtexBin,
   vtexContentPluginAdvice,
-} from "../cms/session.ts";
-import { collectMediaUrls, foreignMedia, putMedia, rehostMedia } from "../cms/media.ts";
-import { type FetchBytes, nodeFetchBytes } from "../migrate/assets.ts";
+} from "./session.ts";
+import {
+  type FetchBytes,
+  collectMediaUrls,
+  foreignMedia,
+  nodeFetchBytes,
+  putMedia,
+  rehostMedia,
+} from "./media.ts";
 import {
   parseJsonc,
   propertyDrift,
   schemaDrift,
   suggestNextSchemaVersion,
   unrenderableSections,
-} from "../cms/schema.ts";
+} from "./schema.ts";
+
+/** Pulled entries and backups land here, relative to where the command runs. */
+const OUTPUT = "vtex-cms-output";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -90,11 +104,12 @@ function withDataPlaneShape(contentType: string, data: Record<string, unknown>):
  * and only one of them is what the user will guess.
  */
 function config(): CmsConfig | null {
-  const account = process.env.PARITY_CMS_ACCOUNT;
-  const store = process.env.PARITY_CMS_STORE;
+  const { account, store } = resolveTarget();
   if (!account || !store) {
     console.error(
-      chalk.red("Missing target. Set PARITY_CMS_ACCOUNT and PARITY_CMS_STORE (the store id, not the account).")
+      chalk.red(
+        "Missing target. Run `vtex-cms login <account>`, or set VTEX_CMS_ACCOUNT and VTEX_CMS_STORE (the store id, not the account)."
+      )
     );
     return null;
   }
@@ -105,7 +120,7 @@ function config(): CmsConfig | null {
   }
   const cfg = cmsConfigFromEnv();
   if (!cfg) {
-    console.error(chalk.red("Could not read a VTEX token. Run `vtex login` or set PARITY_CMS_TOKEN."));
+    console.error(chalk.red("Could not read a VTEX token. Run `vtex-cms login` or set VTEX_CMS_TOKEN."));
   }
   return cfg;
 }
@@ -179,7 +194,7 @@ export function newPageData(
  * could not see what `create` sends).
  */
 function writeRejectedPayload(entryId: string, body: unknown): string {
-  const out = join("parity-output", "cms-backups", `${entryId}-rejected.json`);
+  const out = join(OUTPUT, "backups", `${entryId}-rejected.json`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(body, null, 2)}\n`);
   return out;
@@ -187,7 +202,7 @@ function writeRejectedPayload(entryId: string, body: unknown): string {
 
 /** Same backup shape `push` writes before committing — the one thing standing between a mistake and the Admin. */
 function writeBackup(version: CmsVersion): string {
-  const backup = join("parity-output", "cms-backups", `${version.entryId}-${version.baseHash.slice(0, 12)}.json`);
+  const backup = join(OUTPUT, "backups", `${version.entryId}-${version.baseHash.slice(0, 12)}.json`);
   mkdirSync(dirname(backup), { recursive: true });
   writeFileSync(backup, `${JSON.stringify(version, null, 2)}\n`);
   return backup;
@@ -296,7 +311,7 @@ function resolveAuthor(explicit: string | undefined): string | Error {
  * different branch entirely. Only ids address a branch, and `main` is the one name that resolves.
  */
 function resolveBranch(branch: string | undefined, allowMain: boolean): string | Error {
-  if (!branch) return new Error("--branch <id> is required. `parity cms ls --branches` lists them.");
+  if (!branch) return new Error("--branch <id> is required. `vtex-cms ls --branches` lists them.");
   if (branch === "main") {
     return allowMain
       ? "main"
@@ -304,7 +319,7 @@ function resolveBranch(branch: string | undefined, allowMain: boolean): string |
   }
   if (!UUID.test(branch)) {
     return new Error(
-      `"${branch}" is not a branch id. Branch names do not address a branch — pass the uuid from \`parity cms ls --branches\`.`
+      `"${branch}" is not a branch id. Branch names do not address a branch — pass the uuid from \`vtex-cms ls --branches\`.`
     );
   }
   return branch;
@@ -316,17 +331,17 @@ export async function cmsDoctorCommand(
 ): Promise<number> {
   const cfg = config();
   if (!cfg) return 1;
-  const session = describeSession(sessionState(process.env.PARITY_CMS_ACCOUNT));
+  const session = describeSession(sessionState(cfg.account));
   const pluginAdvice = vtexContentPluginAdvice();
   try {
     // Account-wide — no `store` in the path — so every entry's own `storeId` is a ground truth for
-    // what PARITY_CMS_STORE should be. A wrong value answers 200 [] for schema/entry lookups alike,
+    // what the store id should be. A wrong value answers 200 [] for schema/entry lookups alike,
     // so this is the one check that actually catches it (see #324).
     const entries = await listEntries(cfg, {}, call);
     const storesInUse = [...new Set(entries.map((e) => e.storeId).filter(Boolean))];
     const storeMismatch =
       storesInUse.length > 0 && !storesInUse.includes(cfg.store)
-        ? `PARITY_CMS_STORE is "${cfg.store}", but entries on this account use ${storesInUse.map((s) => `"${s}"`).join(", ")}. A wrong store id answers 200 with empty results instead of an error.`
+        ? `The store is "${cfg.store}", but entries on this account use ${storesInUse.map((s) => `"${s}"`).join(", ")}. A wrong store id answers 200 with empty results instead of an error.`
         : null;
 
     const schema = await getSchemaMeta(cfg, call).catch(() => null);
@@ -403,7 +418,7 @@ export async function cmsDoctorCommand(
  * `doctor` diagnoses a missing/drifted schema; this is the command that closes it. Reads the schema
  * file `faststore cms-sync` / `vtex content generate-schema` already produces
  * (`cms/faststore/schema.json`) and uploads it to the registry directly — the interactive CLI wraps
- * the same registry (see `cms/client.ts`'s `publishSchema` docstring for where the endpoints came
+ * the same registry (see `client.ts`'s `publishSchema` docstring for where the endpoints came
  * from), but under a non-TTY it silently takes its defaults and exits having uploaded nothing, which
  * is the exact failure mode `doctor` exists to prevent.
  *
@@ -515,7 +530,7 @@ export async function cmsPullCommand(
       { contentType: opts.contentType, entryId: opts.entry, branchId: branch },
       call
     );
-    const out = opts.out ?? join("parity-output", "cms", `${opts.contentType}-${opts.entry}.json`);
+    const out = opts.out ?? join(OUTPUT, "entries", `${opts.contentType}-${opts.entry}.json`);
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify(version, null, 2)}\n`);
     if (opts.json) {
@@ -623,7 +638,7 @@ export async function cmsPushCommand(
     if (unrenderable.length > 0) {
       return fail(
         new Error(
-          `${unrenderable.join(", ")} not published on this account — the commit would succeed and render nothing. Upload the schema first (\`faststore cms-sync\`), or run \`parity cms doctor\`.`
+          `${unrenderable.join(", ")} not published on this account — the commit would succeed and render nothing. Upload the schema first (\`faststore cms-sync\`), or run \`vtex-cms doctor\`.`
         )
       );
     }
@@ -651,7 +666,7 @@ export async function cmsPushCommand(
     if (foreign.length > 0) {
       const hosts = [...new Set(foreign.map((r) => new URL(r.url).hostname))].join(", ");
       console.log(
-        `${chalk.yellow("!")} ${foreign.length} image(s) hosted off-account (${hosts}) — they rot when that host rotates a key or expires a signed URL.\n  parity cms media rehost --file ${opts.file} --yes`
+        `${chalk.yellow("!")} ${foreign.length} image(s) hosted off-account (${hosts}) — they rot when that host rotates a key or expires a signed URL.\n  vtex-cms media rehost --file ${opts.file} --yes`
       );
     }
 
@@ -676,7 +691,7 @@ export async function cmsPushCommand(
         entryName: local.entryName,
         baseHash: local.baseHash,
         data: withDataPlaneShape(local.contentType, local.data),
-        message: opts.message ?? "parity cms push",
+        message: opts.message ?? "vtex-cms push",
         author,
         identifierKeys: local.identifierKeys,
         searchKeywords: local.searchKeywords,
@@ -698,14 +713,14 @@ export async function cmsPushCommand(
     console.log(`${chalk.green("✓")} commit ${commit.id} on ${branch}`);
     console.log(
       chalk.dim(
-        `  rollback: parity cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
+        `  rollback: vtex-cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
       )
     );
     console.log(chalk.dim(`  backup:   ${backup}`));
     if (rendered.ok === false) {
       return fail(
         new Error(
-          `${rendered.reason}\n  The commit succeeded — this content is live and renders as nothing. Restore with:\n  parity cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
+          `${rendered.reason}\n  The commit succeeded — this content is live and renders as nothing. Restore with:\n  vtex-cms restore --file ${backup} --branch ${branch}${branch === "main" ? " --allow-main" : ""} --yes`
         )
       );
     }
@@ -721,7 +736,7 @@ export async function cmsPushCommand(
 }
 
 /**
- * Re-commits a backup file (the shape `push`/`undo` write to `parity-output/cms-backups/`) against
+ * Re-commits a backup file (the shape `push`/`undo` write to `vtex-cms-output/backups/`) against
  * the entry's *current* head. This is the actual non-destructive rollback: unlike `undo`, it only
  * ever adds a commit, so it works even after the entry has moved on since the backup was taken.
  */
@@ -762,7 +777,7 @@ export async function cmsRestoreCommand(
         entryName: backup.entryName,
         baseHash: head.baseHash,
         data: backup.data,
-        message: opts.message ?? `parity cms restore ${opts.file}`,
+        message: opts.message ?? `vtex-cms restore ${opts.file}`,
         author,
         identifierKeys: backup.identifierKeys,
         searchKeywords: backup.searchKeywords,
@@ -784,7 +799,7 @@ export async function cmsRestoreCommand(
  * Calls the platform's `undo` endpoint, which is a delete when the entry has one version — every
  * entry `create` makes. Requires `--allow-delete` on top of `--allow-main` on purpose: the wording
  * elsewhere ("rollback", "revert") promised something reversible, and this isn't it. For an actual
- * rollback, see `parity cms restore`. A backup is written first regardless, same as `push`.
+ * rollback, see `vtex-cms restore`. A backup is written first regardless, same as `push`.
  */
 export async function cmsUndoCommand(
   opts: { entry: string; branch?: string; contentType?: string; yes?: boolean; allowMain?: boolean; allowDelete?: boolean },
@@ -805,7 +820,7 @@ export async function cmsUndoCommand(
   if (!opts.allowDelete) {
     return fail(
       new Error(
-        "cms undo destroys the entry, it does not revert it — pass --allow-delete to confirm, or use `parity cms restore` for a non-destructive rollback."
+        "cms undo destroys the entry, it does not revert it — pass --allow-delete to confirm, or use `vtex-cms restore` for a non-destructive rollback."
       )
     );
   }
@@ -970,7 +985,7 @@ export async function cmsCreateCommand(
         entryName: name,
         baseHash: head,
         data: newPageData(copyHead?.data, { slug: opts.slug, name }),
-        message: opts.message ?? `parity cms create ${opts.slug}`,
+        message: opts.message ?? `vtex-cms create ${opts.slug}`,
         author,
         identifierKeys: null,
         searchKeywords: null,
@@ -986,8 +1001,8 @@ export async function cmsCreateCommand(
         return 0;
       }
       console.log(`${chalk.green("✓")} ${opts.slug} — entry ${entryId}, commit ${commit.id} on ${branch}`);
-      console.log(chalk.dim(`  fill it:  parity cms pull --entry ${entryId} --content-type ${opts.contentType} --branch ${branch}`));
-      console.log(chalk.dim(`  undo it:  parity cms rm --entry ${entryId} --yes`));
+      console.log(chalk.dim(`  fill it:  vtex-cms pull --entry ${entryId} --content-type ${opts.contentType} --branch ${branch}`));
+      console.log(chalk.dim(`  undo it:  vtex-cms rm --entry ${entryId} --yes`));
       return 0;
     } catch (err) {
       // The copy is real content on main the moment it exists. Leaving a half-made page behind is
@@ -1063,7 +1078,7 @@ export async function cmsMediaScanCommand(opts: {
     const code = r.status === 0 ? "unreachable" : String(r.status);
     console.log(`  ${mark} ${code}  ${new URL(r.url).hostname}  ${chalk.dim(r.path)}`);
   }
-  console.log(chalk.dim(`  fix: parity cms media rehost --file ${opts.file} --yes`));
+  console.log(chalk.dim(`  fix: vtex-cms media rehost --file ${opts.file} --yes`));
   // A reachable foreign image is a latent failure, not a current one — do not fail the exit code
   // on it, or every scan of a not-yet-migrated entry looks like a broken build.
   return checked.some((r) => r.status !== 200) ? 1 : 0;
@@ -1111,7 +1126,7 @@ export async function cmsMediaRehostCommand(
       console.log(`    → ${r.rehosted}`);
     }
     for (const r of failed) console.log(`${chalk.red("✗")} ${r.url.slice(0, 70)} — ${r.reason}`);
-    console.log(chalk.dim(`  ${opts.file} rewritten · next: parity cms diff --file ${opts.file}`));
+    console.log(chalk.dim(`  ${opts.file} rewritten · next: vtex-cms diff --file ${opts.file}`));
     return failed.length > 0 ? 1 : 0;
   } catch (err) {
     return fail(err);
@@ -1155,4 +1170,64 @@ export async function cmsRenameCommand(
   } catch (err) {
     return fail(err);
   }
+}
+
+/**
+ * `vtex login` plus the one thing it does not know: the store id. Every other command needs both,
+ * and the store is the one people get wrong — it is not the account, and a wrong one answers
+ * `200 []` instead of an error (#324).
+ *
+ * So without `--store`, read it off the account's own entries (the same account-wide read `doctor`
+ * trusts) and only accept an unambiguous answer. Zero entries is not "no store", it is "cannot
+ * tell"; several is a choice for the human.
+ */
+export async function loginCommand(
+  opts: { account: string; store?: string },
+  deps: {
+    login?: (account: string) => number;
+    call?: CmsCaller;
+    home?: string;
+  } = {}
+): Promise<number> {
+  const login =
+    deps.login ??
+    ((account: string) => {
+      const bin = vtexBin();
+      if (!bin) {
+        console.error(chalk.red(sessionAdvice({ status: "no-cli" }, account)));
+        return 1;
+      }
+      return runVtexLogin(bin, account);
+    });
+  const code = login(opts.account);
+  if (code !== 0) return fail(new Error(`vtex login ${opts.account} exited ${code}.`));
+
+  let store = opts.store;
+  if (!store) {
+    const token = tokenFromVtexSession(deps.home);
+    if (!token) return fail(new Error("Logged in, but no session token was written. Run it again."));
+    // `listEntries` is account-wide — no store in its path — which is exactly why it can answer this.
+    const cfg: CmsConfig = { account: opts.account, store: "", token };
+    try {
+      const entries = await listEntries(cfg, {}, deps.call ?? callCms);
+      const stores = [...new Set(entries.map((e) => e.storeId).filter(Boolean))];
+      if (stores.length !== 1) {
+        return fail(
+          new Error(
+            stores.length === 0
+              ? `${opts.account} has no entries to read a store id from. Pass --store <id>.`
+              : `${opts.account} has entries in ${stores.map((s) => `"${s}"`).join(", ")}. Pass --store <id>.`
+          )
+        );
+      }
+      store = stores[0]!;
+    } catch (err) {
+      return fail(err);
+    }
+  }
+
+  const file = saveTarget({ account: opts.account, store }, deps.home);
+  console.log(`${chalk.green("✓")} ${opts.account} · store ${store}`);
+  console.log(chalk.dim(`  saved to ${file} — VTEX_CMS_ACCOUNT / VTEX_CMS_STORE still override it`));
+  return 0;
 }

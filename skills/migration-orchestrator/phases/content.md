@@ -87,5 +87,5 @@ line rather than silently skipping.
 - **Do not migrate content for a component still `pending`.** The schema it
   would be written against does not exist yet.
 
-Needs `PARITY_CMS_ACCOUNT` and `PARITY_CMS_STORE`. Reference:
-`packages/parity/docs/cms.md`.
+Needs a `parity cms login <account>` (a human completes the SSO), or
+`VTEX_CMS_ACCOUNT` + `VTEX_CMS_STORE`. Reference: `packages/vtex-cms/README.md`.

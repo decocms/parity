@@ -9,7 +9,7 @@
  * `content-assets.json` are a bundle artifact for humans; nothing downstream reads them.
  *
  * Getting content images onto the target account is a separate step, on the entry rather than on
- * the block tree: `parity cms media rehost` (see `../../cms/media.ts`).
+ * the block tree: `parity cms media rehost` (the `@decocms/vtex-cms` package, `src/media.ts`).
  *
  * `collectImageRefs` and `rewriteBlockUrls` are pure (unit-tested); `downloadContentImages` does
  * the browser-routed I/O.

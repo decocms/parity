@@ -1,0 +1,316 @@
+/**
+ * The command tree, built onto whatever `Command` the caller hands in. `vtex-cms` mounts it at the
+ * root; parity mounts the same tree under `parity cms`, so the two can never drift apart.
+ */
+
+import { Command } from "commander";
+import {
+  cmsCreateCommand,
+  cmsDiffCommand,
+  cmsDoctorCommand,
+  cmsLsCommand,
+  cmsMediaRehostCommand,
+  cmsMediaScanCommand,
+  cmsPullCommand,
+  cmsPushCommand,
+  cmsRenameCommand,
+  cmsRestoreCommand,
+  cmsRmCommand,
+  cmsSchemaPushCommand,
+  cmsUndoCommand,
+  loginCommand,
+} from "./commands.ts";
+
+export const DESCRIPTION =
+  "Read and write VTEX Content Platform entries — the CMS behind FastStore v4. Every write is a commit on a branch carrying the baseHash it was read at, so a concurrent edit fails the commit instead of silently winning. Start with `login <account>`; VTEX_CMS_ACCOUNT / VTEX_CMS_STORE / VTEX_CMS_TOKEN override what it saved.";
+
+export function registerCommands(cmd: Command): Command {
+  return cmd
+    .addCommand(
+      new Command("login")
+        .description(
+          "Log into a VTEX account (runs the bundled `vtex login`, which opens a browser for SSO) and remember the account and its store id for every other command. Without --store, reads it off the account's entries and fails rather than guess if there is not exactly one.",
+        )
+        .argument("<account>", "VTEX account, e.g. mystore")
+        .option(
+          "--store <id>",
+          "Store id inside the account (default: discovered from its entries)",
+        )
+        .action(async (account, opts) => {
+          process.exit(await loginCommand({ account, store: opts.store }));
+        }),
+    )
+    .addCommand(
+      new Command("doctor")
+        .description(
+          "Compare the sections the repo declares against the ones published on the account. A section that exists in code but was never uploaded commits fine and renders nothing — this is the check that catches it.",
+        )
+        .option("--repo <path>", "Repo holding cms/faststore/pages/", ".")
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(await cmsDoctorCommand({ repo: opts.repo, json: Boolean(opts.json) }));
+        }),
+    )
+    .addCommand(
+      new Command("schema").description("Manage the published schema registry.").addCommand(
+        new Command("push")
+          .description(
+            "Upload cms/faststore/schema.json to the registry as a new version. Dry run unless --yes; never deletes the local file.",
+          )
+          .option("--repo <path>", "Repo holding cms/faststore/schema.json", ".")
+          .option("--version <semver>", "Version to publish (default: next minor bump)")
+          .option("--yes", "Actually publish. Without it, this is a dry run.", false)
+          .option("--json", "Emit structured JSON instead of human-readable text", false)
+          .action(async (opts) => {
+            process.exit(
+              await cmsSchemaPushCommand({
+                repo: opts.repo,
+                version: opts.version,
+                yes: Boolean(opts.yes),
+                json: Boolean(opts.json),
+              }),
+            );
+          }),
+      ),
+    )
+    .addCommand(
+      new Command("ls")
+        .description(
+          "List entries, or branches with --branches. Branch ids are what every write needs.",
+        )
+        .option("--content-type <name>", "Filter by content type (home, landingPage, plp, ...)")
+        .option("--branches", "List branches instead of entries", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsLsCommand({
+              contentType: opts.contentType,
+              branches: Boolean(opts.branches),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("pull")
+        .description(
+          "Write one entry to a local JSON file, in the authoring shape. The file carries entryId, contentType, branch and baseHash, so push needs no flags.",
+        )
+        .requiredOption("--content-type <name>", "home, landingPage, plp, ...")
+        .requiredOption("--entry <id>", "Entry id (from `vtex-cms ls`)")
+        .requiredOption("--branch <id>", "Branch id, or main")
+        .option(
+          "--out <path>",
+          "Output file (default: vtex-cms-output/entries/<contentType>-<entry>.json)",
+        )
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsPullCommand({
+              contentType: opts.contentType,
+              entry: opts.entry,
+              branch: opts.branch,
+              out: opts.out,
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("media")
+        .description(
+          "Move the images an entry points at onto this account. Content migrated from another site keeps that site's CDN URLs, which stop working the day it rotates a key or a signed URL expires — and nobody notices until the page renders empty frames.",
+        )
+        .addCommand(
+          new Command("scan")
+            .description(
+              "List the entry's images that are served by another host, with the status each one answers today.",
+            )
+            .requiredOption("--file <path>", "File written by `vtex-cms pull`")
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (opts) => {
+              process.exit(
+                await cmsMediaScanCommand({ file: opts.file, json: Boolean(opts.json) }),
+              );
+            }),
+        )
+        .addCommand(
+          new Command("rehost")
+            .description(
+              "Download each off-account image, upload it to this account's File Manager, register it in the Admin's media gallery so it is pickable there, and rewrite the pulled file to the new URLs. Dry run unless --yes. Push the file afterwards.",
+            )
+            .requiredOption("--file <path>", "File written by `vtex-cms pull`")
+            .option("--yes", "Actually upload and rewrite. Without it, this is a dry run.", false)
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (opts) => {
+              process.exit(
+                await cmsMediaRehostCommand({
+                  file: opts.file,
+                  yes: Boolean(opts.yes),
+                  json: Boolean(opts.json),
+                }),
+              );
+            }),
+        ),
+    )
+    .addCommand(
+      new Command("diff")
+        .description(
+          "Compare a pulled file against the branch it came from. Exit 1 when they differ.",
+        )
+        .requiredOption("--file <path>", "File written by `vtex-cms pull`")
+        .option("--branch <id>", "Compare against a different branch")
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsDiffCommand({
+              file: opts.file,
+              branch: opts.branch,
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("push")
+        .description(
+          "Commit a pulled file back. Dry run unless --yes. Refuses main without --allow-main, refuses a stale baseHash, refuses sections the account cannot render, and backs the remote up before writing.",
+        )
+        .requiredOption("--file <path>", "File written by `vtex-cms pull`")
+        .option("--branch <id>", "Target branch (default: the branch in the file)")
+        .option("--message <text>", "Commit message", "vtex-cms push")
+        .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
+        .option("--yes", "Actually write. Without it, this is a dry run.", false)
+        .option("--allow-main", "Permit committing straight to main", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsPushCommand({
+              file: opts.file,
+              branch: opts.branch,
+              message: opts.message,
+              author: opts.author,
+              yes: Boolean(opts.yes),
+              allowMain: Boolean(opts.allowMain),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("create")
+        .description(
+          "Create a page at a slug, with no sections — `pull`/`push` fills it. Dry run unless --yes. The platform has no create endpoint, so this copies an existing entry of the same type and deletes the copy if anything downstream fails.",
+        )
+        .requiredOption("--content-type <id>", "Content type id, e.g. landingPage")
+        .requiredOption(
+          "--slug <path>",
+          "Route the page answers on, e.g. /cuida/preguntas-frecuentes",
+        )
+        .option("--name <text>", "Name in the Admin listing (default: the slug)")
+        .option("--branch <id>", "Branch to commit the page on")
+        .option("--from <id>", "Entry to copy (default: any entry of the same content type)")
+        .option("--message <text>", "Commit message")
+        .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
+        .option("--yes", "Actually create. Without it, this is a dry run.", false)
+        .option("--allow-main", "Permit committing straight to main", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsCreateCommand({
+              contentType: opts.contentType,
+              slug: opts.slug,
+              name: opts.name,
+              branch: opts.branch,
+              from: opts.from,
+              message: opts.message,
+              author: opts.author,
+              yes: Boolean(opts.yes),
+              allowMain: Boolean(opts.allowMain),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("rename")
+        .description(
+          'Rename an entry. The name is all the Admin listing shows, and a duplicate that was never renamed leaves a "<template> - Copy" nobody can identify. Dry run unless --yes.',
+        )
+        .requiredOption("--entry <id>", "Entry id (from `vtex-cms ls`)")
+        .requiredOption("--name <name>", "New name")
+        .option("--yes", "Actually rename. Without it, this is a dry run.", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsRenameCommand({
+              entry: opts.entry,
+              name: opts.name,
+              yes: Boolean(opts.yes),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("rm")
+        .description(
+          "Destroy an entry and every version of it, on every branch. Dry run unless --yes.",
+        )
+        .requiredOption("--entry <id>", "Entry id")
+        .option("--yes", "Actually delete. Without it, this is a dry run.", false)
+        .action(async (opts) => {
+          process.exit(await cmsRmCommand({ entry: opts.entry, yes: Boolean(opts.yes) }));
+        }),
+    )
+    .addCommand(
+      new Command("undo")
+        .description(
+          "Delete an entry outright via the platform's `undo` endpoint — NOT a revert, since an entry with one version (every entry `create` makes) has nothing to drop but itself. Use `restore` for a non-destructive rollback. Dry run unless --yes and --allow-delete.",
+        )
+        .requiredOption("--entry <id>", "Entry id")
+        .requiredOption("--branch <id>", "Branch id")
+        .option("--content-type <name>", "Skip the entry lookup used to back it up before deleting")
+        .option("--yes", "Actually delete. Without it, this is a dry run.", false)
+        .option("--allow-main", "Permit deleting on main", false)
+        .option("--allow-delete", "Confirm this destroys the entry, it does not revert it", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsUndoCommand({
+              entry: opts.entry,
+              branch: opts.branch,
+              contentType: opts.contentType,
+              yes: Boolean(opts.yes),
+              allowMain: Boolean(opts.allowMain),
+              allowDelete: Boolean(opts.allowDelete),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("restore")
+        .description(
+          "Re-commit a backup file (from `push` or `undo`, in vtex-cms-output/backups/) against the entry's current head — the actual non-destructive rollback. Dry run unless --yes.",
+        )
+        .requiredOption("--file <path>", "Backup file written by `push` or `undo`")
+        .option("--branch <id>", "Target branch (default: the branch in the file)")
+        .option("--message <text>", "Commit message")
+        .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
+        .option("--yes", "Actually write. Without it, this is a dry run.", false)
+        .option("--allow-main", "Permit committing straight to main", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await cmsRestoreCommand({
+              file: opts.file,
+              branch: opts.branch,
+              message: opts.message,
+              author: opts.author,
+              yes: Boolean(opts.yes),
+              allowMain: Boolean(opts.allowMain),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    );
+}

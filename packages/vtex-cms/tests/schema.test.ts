@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { CmsContentType } from "../../src/cms/client.ts";
+import type { CmsContentType } from "../src/client.ts";
 import {
   localComponentSchemas,
   parseJsonc,
   propertyDrift,
   publishedComponentSchemas,
   suggestNextSchemaVersion,
-} from "../../src/cms/schema.ts";
+} from "../src/schema.ts";
 
 /** A repo with cms/faststore/components/*.jsonc, JSONC quirks (comments, trailing commas) included. */
 function repoWithComponents(files: Record<string, string>): string {

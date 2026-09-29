@@ -14,9 +14,9 @@
  *    `data` plus the `baseHash` it was read at. Same call creates and updates.
  */
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const MANAGE = "api/content-platform/manage";
 const SCHEMAS = "api/content-platform/schemas";
@@ -39,7 +39,7 @@ export interface CmsRequest {
 
 /**
  * Injected so tests can record calls instead of mocking `fetch`, matching `ToolCaller` in
- * `board/studio.ts`.
+ * `board/studio.ts` in parity.
  */
 export type CmsCaller = <T>(cfg: CmsConfig, req: CmsRequest) => Promise<T>;
 
@@ -58,16 +58,67 @@ export function tokenFromVtexSession(home: string = homedir()): string | null {
 }
 
 /**
- * Returns null when anything is missing, like `studioConfigFromEnv` — the caller prints what to do
- * instead of getting a stack trace.
+ * The token from the environment. `PARITY_CMS_*` is what this CLI read while it lived inside parity;
+ * migrations in flight still export those, so they keep working as a fallback.
+ */
+export function envToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.VTEX_CMS_TOKEN ?? env.PARITY_CMS_TOKEN;
+}
+
+export interface CmsTarget {
+  account?: string;
+  store?: string;
+}
+
+/** Where `vtex-cms login` remembers the account and store, so every later call needs no env. */
+export function savedTargetFile(home: string = homedir()): string {
+  return join(home, ".config", "vtex-cms", "config.json");
+}
+
+function readSavedTarget(home: string): CmsTarget {
+  try {
+    const raw = JSON.parse(readFileSync(savedTargetFile(home), "utf8")) as Record<string, unknown>;
+    return {
+      account: typeof raw.account === "string" ? raw.account : undefined,
+      store: typeof raw.store === "string" ? raw.store : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function saveTarget(target: { account: string; store: string }, home: string = homedir()): string {
+  const file = savedTargetFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(target, null, 2)}\n`);
+  return file;
+}
+
+/**
+ * Env first (`VTEX_CMS_*`, then the old `PARITY_CMS_*`), then what `login` saved.
+ *
+ * The saved store is only borrowed when it belongs to the account in use. A store id is scoped to
+ * its account, and a wrong one answers `200 []` rather than an error (#324) — so pairing an env
+ * account with a store saved for a different one would read as "this account has no content".
+ */
+export function resolveTarget(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): CmsTarget {
+  const account = env.VTEX_CMS_ACCOUNT ?? env.PARITY_CMS_ACCOUNT;
+  const store = env.VTEX_CMS_STORE ?? env.PARITY_CMS_STORE;
+  const saved = readSavedTarget(home);
+  if (!account) return { account: saved.account, store: store ?? saved.store };
+  return { account, store: store ?? (saved.account === account ? saved.store : undefined) };
+}
+
+/**
+ * Returns null when anything is missing, like `studioConfigFromEnv` in parity — the caller prints
+ * what to do instead of getting a stack trace.
  */
 export function cmsConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir()
 ): CmsConfig | null {
-  const account = env.PARITY_CMS_ACCOUNT;
-  const store = env.PARITY_CMS_STORE;
-  const token = env.PARITY_CMS_TOKEN ?? tokenFromVtexSession(home);
+  const { account, store } = resolveTarget(env, home);
+  const token = envToken(env) ?? tokenFromVtexSession(home);
   if (!account || !store || !token) return null;
   return { account, store, token };
 }
@@ -229,8 +280,8 @@ export async function commitEntry(
 
 /**
  * Calls the platform's own `undo` endpoint. This is NOT a safe rollback: on an entry with a single
- * version — which is every entry `parity cms create` makes — dropping "the changes" and destroying
- * the entry are the same operation, and the platform does the latter. Use `parity cms restore`
+ * version — which is every entry `vtex-cms create` makes — dropping "the changes" and destroying
+ * the entry are the same operation, and the platform does the latter. Use `vtex-cms restore`
  * (re-commit a backup file with a fresh baseHash) for an actual, non-destructive revert.
  */
 export async function undoEntry(
@@ -322,7 +373,7 @@ export async function getSchemaMeta(
  * every other call in this module hits. Confirmed by reading `@vtex/cli-plugin-content`'s own
  * `upload-schema` command and its `registry.ts` module (the actual implementation behind
  * `vtex content upload-schema`), not by probing: this is the literal client that command uses, only
- * ported here so `parity cms schema push` can be non-interactive.
+ * ported here so `vtex-cms schema push` can be non-interactive.
  */
 const REGISTRY_BASE = "https://api.vtexcommercestable.com.br/api/content-platform/schemas";
 

@@ -30,6 +30,7 @@ which one you are changing.
 | Changing… | Goes in |
 | --- | --- |
 | Capture, checks, reports, the `parity` command surface | `packages/parity/` — obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must update `packages/parity/docs/` |
+| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | `packages/vtex-cms/` — its `README.md` is the reference; parity only mounts the command tree |
 | How a migration is *orchestrated* (phases, agent roles, prompts, knowledge) | root `skills/` + `agents/` + `commands/` + `hooks/` |
 
 ## Map
@@ -47,8 +48,10 @@ packages/parity/src/
   llm/              providers + one file per LLM call site; models.ts holds the tiers
   report/           HTML + deck rendering, issue grouping, prompt builders
   learned/          learned-selectors lifecycle (origin, staleness, promotion)
-  cms/              VTEX Content Platform client (the only write path to a target CMS)
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
+
+packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a target CMS);
+                        standalone bin `vtex-cms`, mounted in parity as `parity cms`
 
 root/
   skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines

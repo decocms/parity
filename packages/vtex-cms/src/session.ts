@@ -7,13 +7,16 @@
  * useless here.
  *
  * None of this can be fixed by the agent on its own: `vtex login` opens a browser for SSO. The
- * only useful thing to do is name the state precisely and hand the human one command.
+ * only useful thing to do is name the state precisely and hand the human one command — which is
+ * `vtex-cms login`, wrapping the toolbelt this package installs, so nobody has to install it first.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { envToken } from "./client.ts";
 
 export interface VtexSession {
   account: string | null;
@@ -71,6 +74,27 @@ export function vtexCliInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 }
 
 /**
+ * The toolbelt to run: the one installed as this package's dependency, else whatever `vtex` is on
+ * PATH. The dependency comes first so `login` works on a machine that never ran `npm i -g vtex` —
+ * and so a stale global install cannot shadow the version this package was tested against.
+ */
+export function vtexBin(env: NodeJS.ProcessEnv = process.env): string | null {
+  try {
+    const pkg = createRequire(import.meta.url).resolve("vtex/package.json");
+    const bin = join(dirname(pkg), "bin", "run");
+    if (existsSync(bin)) return bin;
+  } catch {
+    // not installed as a dependency — fall through to PATH
+  }
+  return vtexCliInstalled(env) ? "vtex" : null;
+}
+
+/** Runs `vtex login <account>` with the terminal attached — SSO opens a browser. Exit code out. */
+export function runVtexLogin(bin: string, account: string): number {
+  return spawnSync(bin, ["login", account], { stdio: "inherit" }).status ?? 1;
+}
+
+/**
  * `vtex content ...` fails before doing anything on some installs: the oclif user-plugin tree
  * (`~/.local/share/vtex/node_modules/@vtex/cli-plugin-content`) and the CLI itself
  * (wherever nvm put the global install) live in different roots, and the plugin's own
@@ -107,11 +131,12 @@ export function sessionState(
   expectedAccount: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
-  now: number = Date.now()
+  now: number = Date.now(),
+  cli: string | null = vtexBin(env)
 ): SessionState {
-  if (env.PARITY_CMS_TOKEN) return { status: "env-token" };
+  if (envToken(env)) return { status: "env-token" };
   const session = readVtexSession(home);
-  if (!session) return vtexCliInstalled(env) ? { status: "logged-out" } : { status: "no-cli" };
+  if (!session) return cli ? { status: "logged-out" } : { status: "no-cli" };
   if (session.expiresAt !== null && session.expiresAt * 1000 <= now) {
     return { status: "expired", session };
   }
@@ -129,25 +154,25 @@ export function sessionAdvice(state: SessionState, expectedAccount = "<account>"
   switch (state.status) {
     case "no-cli":
       return [
-        "The VTEX toolbelt is not installed, so there is no way to get a session token.",
-        "  npm i -g vtex",
-        `  vtex login ${expectedAccount}`,
+        "The VTEX toolbelt ships with vtex-cms but could not be found — the install is incomplete.",
+        "  npm i -g @decocms/vtex-cms",
+        `  vtex-cms login ${expectedAccount}`,
       ].join("\n");
     case "logged-out":
       return [
         "Not logged into VTEX.",
-        `  vtex login ${expectedAccount}`,
+        `  vtex-cms login ${expectedAccount}`,
         "  (opens a browser for SSO — a human has to complete it)",
       ].join("\n");
     case "expired":
       return [
         `VTEX session expired${state.session.login ? ` for ${state.session.login}` : ""} — the toolbelt token lasts about a day.`,
-        `  vtex login ${expectedAccount}`,
+        `  vtex-cms login ${expectedAccount}`,
       ].join("\n");
     case "wrong-account":
       return [
         `Logged into "${state.session.account}", but this run targets "${state.expected}". Wrong-account requests answer 401, which looks like a broken token.`,
-        `  vtex login ${state.expected}`,
+        `  vtex-cms login ${state.expected}`,
       ].join("\n");
     default:
       return "";
@@ -156,7 +181,7 @@ export function sessionAdvice(state: SessionState, expectedAccount = "<account>"
 
 /** Human-readable "logged in as X, N h left", for `doctor`. */
 export function describeSession(state: SessionState): string {
-  if (state.status === "env-token") return "using PARITY_CMS_TOKEN";
+  if (state.status === "env-token") return "using a token from VTEX_CMS_TOKEN";
   if (state.status !== "ok") return "";
   const { login, account, expiresAt } = state.session;
   const left =
