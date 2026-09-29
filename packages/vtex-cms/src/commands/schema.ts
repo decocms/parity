@@ -22,7 +22,7 @@ export async function doctorCommand(
   opts: { repo: string; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const session = describeSession(sessionState(cfg.account));
   const pluginAdvice = vtexContentPluginAdvice();
@@ -126,7 +126,7 @@ export async function schemaPushCommand(
   call: ManageCaller = callManage,
   registryCall: RegistryCaller = callRegistry,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
 
   const schemaPath = join(opts.repo, "cms", "faststore", "schema.json");

@@ -21,7 +21,7 @@
  *     Cookie: VtexIdclientAutCookie=…  → both ok
  *
  * So `authHeaders` sends the cookie and, when present, the appKey pair, and lets each app take
- * what it understands. A 401 here means the toolbelt token expired — run `vtex-cms login`.
+ * what it understands. A 401 here means the session expired and could not renew — run `vtex-cms login`.
  */
 
 import { createHash } from "node:crypto";
@@ -99,7 +99,7 @@ function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, w
   const err = body.errors?.[0]?.message;
   if (err) {
     const hint = /token|unauthor|forbidden/i.test(err)
-      ? " — run `vtex-cms login`, the toolbelt token expires daily"
+      ? " — the session expired and could not renew: `vtex-cms login`"
       : "";
     throw new Error(`${what}: ${err}${hint}`);
   }

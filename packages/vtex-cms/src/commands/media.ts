@@ -17,7 +17,7 @@ export async function mediaScanCommand(opts: {
   file: string;
   json?: boolean;
 }): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const local = readEntryFile(opts.file);
   if (local instanceof Error) return fail(local);
@@ -61,7 +61,7 @@ export async function mediaRehostCommand(
   fetchBytes: FetchBytes = nodeFetchBytes,
   putter: (cfg: Config) => MediaPutter = putMedia,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const local = readEntryFile(opts.file);
   if (local instanceof Error) return fail(local);

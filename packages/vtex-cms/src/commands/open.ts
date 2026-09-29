@@ -4,29 +4,15 @@
  * the thing standing between them and the page.
  */
 
-import { spawn } from "node:child_process";
 import { type ManageCaller, adminUrl, callManage, listEntries } from "../client.ts";
-import { config, fail, resolveBranch } from "./shared.ts";
-
-/** macOS `open`, Windows `start`, everything else `xdg-open`. Detached: the CLI does not wait. */
-function launch(url: string): void {
-  const [cmd, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
-  spawn(cmd, args, { stdio: "ignore", detached: true })
-    .on("error", () => {})
-    .unref();
-}
+import { config, fail, openInBrowser, resolveBranch } from "./shared.ts";
 
 export async function openCommand(
   opts: { entry?: string; branch?: string; contentType?: string; print?: boolean },
   call: ManageCaller = callManage,
-  browse: (url: string) => void = launch,
+  browse: (url: string) => void = openInBrowser,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   // Reading is fine on main — this only builds a URL.
   const branch = resolveBranch(opts.branch ?? "main", true);

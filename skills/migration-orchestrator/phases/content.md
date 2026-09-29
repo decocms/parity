@@ -79,9 +79,10 @@ line rather than silently skipping.
   migration that publishes content itself has taken a decision that was not
   offered to it.
 
-- **`blocked` replies.** The common one is authentication: the toolbelt token
-  expires in about a day, and `vtex login` opens a browser for SSO no agent can
-  complete. When `blocked` names a login state, **stop and ask the human to run
+- **`blocked` replies.** The common one is authentication: the first
+  `parity cms login` opens a browser for SSO no agent can complete. After it,
+  sessions renew themselves, so a login block mid-migration means the renewal
+  failed — not just that a day passed. When `blocked` names a login state, **stop and ask the human to run
   the command in the message**, then resume. Do not retry it, and do not accept
   "I edited it in the Admin instead" — that is precisely the manual work this
   removes, and accepting it once means the next hundred pages are manual too.

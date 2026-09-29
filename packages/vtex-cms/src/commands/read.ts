@@ -25,7 +25,7 @@ export async function storesCommand(
   opts: { json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config({ storeOptional: true });
   if (!cfg) return 1;
   try {
     const stores = await listStores(cfg, call);
@@ -59,7 +59,7 @@ export async function statusCommand(
   opts: { branch: string; all?: boolean; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, false);
   if (branch instanceof Error) return fail(branch);
@@ -119,24 +119,27 @@ export async function statusCommand(
 function historyLine(row: Record<string, unknown>): string {
   const pick = (...keys: string[]) =>
     keys.map((k) => row[k]).find((v) => typeof v === "string" && v) as string | undefined;
+  // `versionId` is what `/versions/<id>` takes; `id` is the history row's own and is not.
   const id = pick("versionId", "id", "commitId") ?? "?";
   const when = pick("createdAt", "committedAt", "updatedAt", "date") ?? "";
   const where = pick("branchName", "branchId") ?? "";
   const who = pick("author", "authorEmail") ?? "";
-  const what = pick("message") ?? "";
+  const what = [pick("type") === "merge" ? "[merge]" : "", pick("message") ?? ""]
+    .filter(Boolean)
+    .join(" ");
   return `${id}  ${chalk.dim(when)}  ${where}  ${who}  ${what}`.replace(/\s+$/, "");
 }
 
 /**
  * An entry's history, newest as the server sends it. The row shape is not pinned in this package,
  * so the text view summarizes the fields it recognizes and `--json` prints the rows untouched. Ids
- * from here are what `pull --version-id` takes.
+ * from here (`versionId`) are what `pull --version-id` takes.
  */
 export async function logCommand(
   opts: { entry: string; contentType?: string; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   try {
     const contentType =
@@ -181,7 +184,7 @@ export async function localesCommand(
   opts: { json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   try {
     const locales = await getLocalesConfig(cfg, call);
@@ -216,7 +219,7 @@ export async function schemaLsCommand(
   call: ManageCaller = callManage,
   registryCall: RegistryCaller = callRegistry,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   try {
     const [versions, resolved] = await Promise.all([

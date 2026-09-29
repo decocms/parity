@@ -34,7 +34,8 @@ function entriesIn(storeIds: string[]) {
   return { calls, call };
 }
 
-const ok = () => 0;
+const TOKEN = `h.${Buffer.from(JSON.stringify({ sub: "dev@example.com", exp: 9_999_999_999 })).toString("base64url")}.s`;
+const ok = async () => ({ token: TOKEN, refreshToken: "rt-1", login: "dev@example.com" });
 
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -84,7 +85,8 @@ describe("loginCommand", () => {
       "stores",
       "entries",
     ]);
-    expect(calls[0]!.cfg.token).toBe("tok");
+    // The discovery call uses the token the login just returned, not whatever is on disk.
+    expect(calls[0]!.cfg.token).toBe(TOKEN);
     expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8"))).toEqual({
       account: "acme",
       store: "store1",
@@ -116,10 +118,21 @@ describe("loginCommand", () => {
     expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8")).store).toBe("mine");
   });
 
-  it("vtex login falhando para tudo — nada e lido nem salvo", async () => {
+  it("login que falha nao le nem salva nada", async () => {
     const home = loggedInHome();
     const { calls, call } = entriesIn(["store1"]);
-    expect(await loginCommand({ account: "acme" }, { login: () => 1, call, home })).toBe(1);
+    expect(
+      await loginCommand(
+        { account: "acme" },
+        {
+          login: async () => {
+            throw new Error("browser closed");
+          },
+          call,
+          home,
+        },
+      ),
+    ).toBe(1);
     expect(calls).toHaveLength(0);
     expect(existsSync(savedTargetFile(home))).toBe(false);
   });

@@ -17,6 +17,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { envToken, readVtexSession } from "./session.ts";
 
 const MANAGE = "api/content-platform/manage";
 const SCHEMAS = "api/content-platform/schemas";
@@ -44,28 +45,6 @@ export interface ManageRequest {
  * `board/studio.ts` in parity.
  */
 export type ManageCaller = <T>(cfg: Config, req: ManageRequest) => Promise<T>;
-
-/**
- * The token the `vtex` toolbelt writes on `vtex login`. Reading it beats asking for a second
- * credential: whoever runs a migration is already logged into the account.
- */
-export function tokenFromVtexSession(home: string = homedir()): string | null {
-  try {
-    const raw = readFileSync(join(home, ".config", "configstore", "vtex.json"), "utf8");
-    const token = (JSON.parse(raw) as { token?: string }).token;
-    return token && token.length > 0 ? token : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The token from the environment. `PARITY_CMS_*` is what this CLI read while it lived inside parity;
- * migrations in flight still export those, so they keep working as a fallback.
- */
-export function envToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.VTEX_CMS_TOKEN ?? env.PARITY_CMS_TOKEN;
-}
 
 export interface Target {
   account?: string;
@@ -126,7 +105,7 @@ export function loadConfig(
   home: string = homedir(),
 ): Config | null {
   const { account, store } = resolveTarget(env, home);
-  const token = envToken(env) ?? tokenFromVtexSession(home);
+  const token = envToken(env) ?? (account ? readVtexSession(home, account)?.token : undefined);
   if (!account || !store || !token) return null;
   return { account, store, token };
 }
@@ -205,12 +184,28 @@ export async function listBranches(
  */
 export interface EntryFilters {
   contentType?: string;
-  /** Substring of the entry name, as the Admin's search box sends it. */
+  /** Substring of the entry name, case-insensitive. */
   name?: string;
   /** `YYYY-MM-DD` — entries updated since then (the Admin's date filter). */
   since?: string;
   /** Only entries that have a version on this branch. */
   branch?: string;
+}
+
+/**
+ * `name`, `since` and `branch` are applied here, on fields every summary carries. The Admin's entry
+ * list sends them as query params (`name`, `lastUpdated`, `branch`), but against a live account
+ * this endpoint ignored all three and answered the full list — only `contentTypes` filters
+ * server-side. Sending them anyway would make a filter that silently does nothing look like one
+ * that matched everything.
+ */
+function matches(f: EntryFilters): (e: EntrySummary) => boolean {
+  const name = f.name?.toLowerCase();
+  const since = f.since ? Date.parse(`${f.since}T00:00:00Z`) : null;
+  return (e) =>
+    (!name || e.name.toLowerCase().includes(name)) &&
+    (since === null || (e.updatedAt !== undefined && Date.parse(e.updatedAt) >= since)) &&
+    (!f.branch || Boolean(e.branches?.some((b) => b.branchId === f.branch)));
 }
 
 export async function listEntries(
@@ -226,16 +221,12 @@ export async function listEntries(
       page: String(page),
       pageSize: String(pageSize),
     });
-    // Same query keys the Admin's entry list sends. Unset filters are left out, as it does.
-    if (opts.name) params.set("name", opts.name);
-    if (opts.since) params.set("lastUpdated", opts.since);
-    if (opts.branch) params.set("branch", opts.branch);
     const res = await call<{ entries?: EntrySummary[] }>(cfg, {
       path: `${MANAGE}/${cfg.account}/entries?${params}`,
     });
     const entries = res.entries ?? [];
     all.push(...entries);
-    if (entries.length < pageSize) return all;
+    if (entries.length < pageSize) return all.filter(matches(opts));
   }
   throw new Error(
     `listEntries: still full after ${MAX_ENTRY_PAGES} pages of ${pageSize} — refusing to return a truncated list.`,

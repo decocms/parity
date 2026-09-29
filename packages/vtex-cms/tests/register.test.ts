@@ -87,10 +87,12 @@ describe("createProgram — flags reach the command that declares them", () => {
     vi.resetModules();
     const schemaPushCommand = vi.fn(async () => 0);
     const pullCommand = vi.fn(async () => 0);
+    const lsCommand = vi.fn(async () => 0);
     vi.doMock("../src/commands/schema.ts", () => ({ schemaPushCommand, doctorCommand: vi.fn() }));
     vi.doMock("../src/commands/entries.ts", async (orig) => ({
       ...(await orig<typeof import("../src/commands/entries.ts")>()),
       pullCommand,
+      lsCommand,
     }));
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -113,6 +115,10 @@ describe("createProgram — flags reach the command that declares them", () => {
         ],
         { from: "user" },
       );
+      await createProgram("0.0.0-test").parseAsync(
+        ["ls", "--name", "faq", "--since", "2026-09-01", "--branch", "b1", "--all-stores"],
+        { from: "user" },
+      );
     } finally {
       exit.mockRestore();
       log.mockRestore();
@@ -121,5 +127,38 @@ describe("createProgram — flags reach the command that declares them", () => {
     }
     expect(schemaPushCommand).toHaveBeenCalledWith(expect.objectContaining({ version: "1.2.0" }));
     expect(pullCommand).toHaveBeenCalledWith(expect.objectContaining({ version: "v1" }));
+    // Declared and not forwarded is the failure this guards: the flag parses, the command never sees it.
+    expect(lsCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "faq", since: "2026-09-01", branch: "b1", allStores: true }),
+    );
+  });
+});
+
+describe("every declared flag reaches its command", () => {
+  /**
+   * Twice a flag was declared, parsed, shown in --help — and never passed to the command (`ls
+   * --name/--since/--branch`, `pull --version-id`). Nothing fails when that happens: the command
+   * runs with the default and the output looks plausible. Read the tree's source and check each
+   * action forwards every option it declares.
+   */
+  it("nenhuma opcao declarada fica sem ser repassada", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/register.ts", import.meta.url), "utf8");
+    const checked: string[] = [];
+    const missing: string[] = [];
+    for (const block of src.split("new Command(").slice(1)) {
+      const body = block.split("new Command(")[0]!;
+      const action = body.indexOf(".action(");
+      if (action < 0) continue;
+      const name = /^"([^"]+)"/.exec(body)?.[1] ?? "?";
+      for (const [, flag] of body.matchAll(/\.(?:requiredOption|option)\(\s*"--([a-z-]+)/g)) {
+        const attr = flag!.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+        checked.push(`${name} --${flag}`);
+        if (!body.slice(action).includes(`opts.${attr}`)) missing.push(`${name} --${flag}`);
+      }
+    }
+    // Floor first: a parse that matched nothing would pass the check below vacuously.
+    expect(checked.length).toBeGreaterThan(60);
+    expect(missing).toEqual([]);
   });
 });

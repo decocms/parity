@@ -164,7 +164,7 @@ export async function lsCommand(
   },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   try {
     if (opts.branches) {
@@ -215,9 +215,8 @@ export async function lsCommand(
 /**
  * The pulled file carries entryId, contentType, branch and baseHash, so `push` needs no flags.
  *
- * With `--version-id`, the file is a past version (ids from `log`). Its baseHash is that version's, so
- * `push` would reject it as stale — which is right: it is not an edit on top of the head. `restore
- * --file` is what re-commits it, against whatever the head is now.
+ * With `--version-id` (ids from `log`), the file is the current head carrying that version's
+ * `data` — an edit that reverts to it, which `diff` and `push` handle like any other.
  */
 export async function pullCommand(
   opts: {
@@ -230,26 +229,35 @@ export async function pullCommand(
   },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, true);
   if (branch instanceof Error) return fail(branch);
   try {
+    const head = await getLastVersion(
+      cfg,
+      { contentType: opts.contentType, entryId: opts.entry, branchId: branch },
+      call,
+    );
+    // A past version is not a file `push` can take: read live, it carries no baseHash, no
+    // searchKeywords and no identifierKeys. Committing it as-is would drop the entry's search
+    // keywords — where its route comes from — and the platform would accept that without a word.
+    // So the file is the head with the old `data`: `diff` shows what reverting changes, and `push`
+    // commits it through every check, on top of the current head.
     const version = opts.version
       ? {
-          ...(await getEntryVersion(
-            cfg,
-            { contentType: opts.contentType, entryId: opts.entry, versionId: opts.version },
-            call,
-          )),
-          // Point the file at the branch it will be restored onto, not wherever the version was made.
-          branchId: branch,
+          ...head,
+          data: (
+            await getEntryVersion(
+              cfg,
+              { contentType: opts.contentType, entryId: opts.entry, versionId: opts.version },
+              call,
+            )
+          ).data,
+          inheritedFromMain: undefined,
+          fromVersion: opts.version,
         }
-      : await getLastVersion(
-          cfg,
-          { contentType: opts.contentType, entryId: opts.entry, branchId: branch },
-          call,
-        );
+      : head;
     const out =
       opts.out ??
       join(
@@ -267,7 +275,7 @@ export async function pullCommand(
     if (opts.version) {
       console.log(
         chalk.dim(
-          `  a past version — put it back with: vtex-cms restore --file ${out} --branch ${branch}`,
+          `  version ${opts.version}'s content on the current head — review: vtex-cms diff --file ${out} · put it back: vtex-cms push --file ${out}`,
         ),
       );
     }
@@ -287,7 +295,7 @@ export async function diffCommand(
   opts: { file: string; branch?: string; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const local = readEntryFile(opts.file);
   if (local instanceof Error) return fail(local);
@@ -350,7 +358,7 @@ export async function pushCommand(
   call: ManageCaller = callManage,
   deliveryCall: DeliveryCaller = callDelivery,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const local = readEntryFile(opts.file);
   if (local instanceof Error) return fail(local);
@@ -478,7 +486,7 @@ export async function restoreCommand(
   },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const backup = readEntryFile(opts.file);
   if (backup instanceof Error) return fail(backup);

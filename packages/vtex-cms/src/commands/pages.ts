@@ -113,7 +113,7 @@ export async function undoCommand(
       "! `undo` is deprecated — it deletes, it does not revert. Delete through review with `rm --entry <id> --branch <id>`, roll back with `restore --file <backup>`.",
     ),
   );
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, Boolean(opts.allowMain));
   if (branch instanceof Error) return fail(branch);
@@ -203,7 +203,7 @@ export async function createCommand(
   },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, Boolean(opts.allowMain));
   if (branch instanceof Error) return fail(branch);
@@ -394,7 +394,7 @@ export async function rmCommand(
   opts: { entry: string; branch?: string; contentType?: string; author?: string; yes?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
 
   // With a branch, deletion is a branch change: live on main until someone merges, undone like any
@@ -460,7 +460,7 @@ export async function renameCommand(
   opts: { entry: string; name: string; yes?: boolean; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   if (!UUID.test(opts.entry)) return fail(new Error(`Not an entry id: ${opts.entry}`));
   const name = opts.name.trim();

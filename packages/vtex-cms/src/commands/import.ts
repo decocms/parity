@@ -35,7 +35,7 @@ export async function importCommand(
   call: ManageCaller = callManage,
   deliveryCall: DeliveryCaller = callDelivery,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, Boolean(opts.allowMain));
   if (branch instanceof Error) return fail(branch);

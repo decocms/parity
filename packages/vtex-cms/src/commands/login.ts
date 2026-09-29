@@ -1,7 +1,8 @@
 /** `login` and `whoami`: getting a session, and knowing whether you still have one. */
 
-import chalk from "chalk";
 import { homedir } from "node:os";
+import chalk from "chalk";
+import { type Tokens, oauthLogin } from "../auth.ts";
 import {
   type Config,
   type ManageCaller,
@@ -11,10 +12,9 @@ import {
   resolveTarget,
   saveTarget,
   savedTargetFile,
-  tokenFromVtexSession,
 } from "../client.ts";
-import { describeSession, runVtexLogin, sessionAdvice, sessionState, vtexBin } from "../session.ts";
-import { fail } from "./shared.ts";
+import { describeSession, saveSession, sessionAdvice, sessionState } from "../session.ts";
+import { fail, openInBrowser } from "./shared.ts";
 
 /**
  * The account's one store, or an error naming the choices. Asks the stores endpoint the Admin's
@@ -54,42 +54,45 @@ async function discoverStore(cfg: Config, call: ManageCaller): Promise<string> {
 export async function loginCommand(
   opts: { account: string; store?: string },
   deps: {
-    login?: (account: string) => number;
+    login?: (account: string) => Promise<Tokens>;
     call?: ManageCaller;
     home?: string;
   } = {},
 ): Promise<number> {
   const login =
     deps.login ??
-    ((account: string) => {
-      const bin = vtexBin();
-      if (!bin) {
-        console.error(chalk.red(sessionAdvice({ status: "no-cli" }, account)));
-        return 1;
-      }
-      return runVtexLogin(bin, account);
-    });
-  const code = login(opts.account);
-  if (code !== 0) return fail(new Error(`vtex login ${opts.account} exited ${code}.`));
+    ((account: string) =>
+      oauthLogin(account, {
+        open: openInBrowser,
+        // Printed as well as opened: over SSH, or when the browser opens on another screen, the URL
+        // is the only way in.
+        onUrl: (url) => console.log(chalk.dim(`  opening ${url}`)),
+      }));
+  let tokens: Tokens;
+  try {
+    tokens = await login(opts.account);
+  } catch (err) {
+    return fail(err);
+  }
+  const sessionFile = saveSession(opts.account, tokens, deps.home);
 
   let store = opts.store;
   if (!store) {
-    const token = tokenFromVtexSession(deps.home);
-    if (!token)
-      return fail(new Error("Logged in, but no session token was written. Run it again."));
-    const cfg: Config = { account: opts.account, store: "", token };
-    const call = deps.call ?? callManage;
+    const cfg: Config = { account: opts.account, store: "", token: tokens.token };
     try {
-      store = await discoverStore(cfg, call);
+      store = await discoverStore(cfg, deps.call ?? callManage);
     } catch (err) {
+      console.log(chalk.dim(`  session saved to ${sessionFile}`));
       return fail(err);
     }
   }
 
   const file = saveTarget({ account: opts.account, store }, deps.home);
-  console.log(`${chalk.green("✓")} ${opts.account} · store ${store}`);
+  console.log(`${chalk.green("✓")} ${tokens.login ?? "?"} on ${opts.account} · store ${store}`);
   console.log(
-    chalk.dim(`  saved to ${file} — VTEX_CMS_ACCOUNT / VTEX_CMS_STORE still override it`),
+    chalk.dim(
+      `  saved to ${file} — VTEX_CMS_ACCOUNT / VTEX_CMS_STORE still override it${tokens.refreshToken ? "; the session renews itself" : ""}`,
+    ),
   );
   return 0;
 }
@@ -121,8 +124,10 @@ export function whoamiCommand(
 ): number {
   const { account, store } = resolveTarget(env, home);
   const state = sessionState(account, env, home, now);
-  const ready =
-    Boolean(account && store) && (state.status === "ok" || state.status === "env-token");
+  // `refreshable` is ready: the next command renews it before its first request.
+  const live =
+    state.status === "ok" || state.status === "env-token" || state.status === "refreshable";
+  const ready = Boolean(account && store) && live;
   const advice = !account
     ? "No account. Run `vtex-cms login <account>`."
     : !store
@@ -154,9 +159,7 @@ export function whoamiCommand(
     `${mark(Boolean(store))} store   ${store ?? "—"} ${chalk.dim(result.storeFrom ?? "")}`,
   );
   const session = describeSession(state);
-  console.log(
-    `${mark(state.status === "ok" || state.status === "env-token")} session ${session || state.status}`,
-  );
+  console.log(`${mark(live)} session ${session || state.status}`);
   if (advice) console.log(chalk.yellow(advice));
   return ready ? 0 : 1;
 }

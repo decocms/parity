@@ -20,7 +20,7 @@ export async function exportCommand(
   opts: { branch: string; contentType?: string; out?: string; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, true);
   if (branch instanceof Error) return fail(branch);

@@ -27,7 +27,7 @@ export async function branchLsCommand(
   opts: { json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   try {
     const branches = await listBranches(cfg, call);
@@ -49,7 +49,7 @@ export async function branchCreateCommand(
   opts: { name: string; description?: string; author?: string; yes?: boolean; json?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const name = opts.name.trim();
   if (!name) return fail(new Error("Branch name cannot be empty."));
@@ -107,7 +107,7 @@ export async function branchRmCommand(
   opts: { branch: string; author?: string; yes?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   // Never main, and no --allow-main escape: deleting the published branch is not a thing to script.
   const branch = resolveBranch(opts.branch, false);
@@ -143,7 +143,7 @@ export async function branchValidateCommand(
   opts: { branch: string },
   call: ManageCaller = callManage,
 ): Promise<number> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, false);
   if (branch instanceof Error) return fail(branch);

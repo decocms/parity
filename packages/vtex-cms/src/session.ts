@@ -1,22 +1,30 @@
 /**
  * Tell the caller exactly why the CMS is unreachable, and what to type.
  *
- * The credential is the `vtex` toolbelt session, and it is a JWT that expires in about a day. An
- * agent running a migration the next morning gets a 401 that reads like a broken endpoint. Worse,
- * being logged into the *wrong account* also answers 401 — so a raw HTTP error is close to
- * useless here.
+ * The credential is a VTEX ID session token — a JWT that lasts about a day — obtained by
+ * `vtex-cms login` (see `auth.ts`). Being logged into the *wrong account* also answers 401, so a raw
+ * HTTP error is close to useless here; this module names the state instead.
  *
- * None of this can be fixed by the agent on its own: `vtex login` opens a browser for SSO. The
- * only useful thing to do is name the state precisely and hand the human one command — which is
- * `vtex-cms login`, wrapping the toolbelt this package installs, so nobody has to install it first.
+ * Two places a session can come from, in order:
+ * 1. `~/.config/vtex-cms/sessions.json`, one entry per account, written by `vtex-cms login` — with a
+ *    refresh token, so an expired session renews itself without a browser (`refreshable`).
+ * 2. The `vtex` toolbelt's own session (`~/.config/configstore/vtex.json`), for whoever already
+ *    has it. Read-only: this package never writes another tool's files.
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
-import { envToken } from "./client.ts";
+import { dirname, join } from "node:path";
+import { type Tokens, refreshTokens } from "./auth.ts";
+
+/**
+ * The token from the environment. `PARITY_CMS_*` is what this CLI read while it lived inside parity;
+ * migrations in flight still export those, so they keep working as a fallback.
+ */
+export function envToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.VTEX_CMS_TOKEN ?? env.PARITY_CMS_TOKEN;
+}
 
 export interface VtexSession {
   account: string | null;
@@ -24,18 +32,49 @@ export interface VtexSession {
   token: string;
   /** Epoch seconds from the token's own `exp` claim, or null when it is not a readable JWT. */
   expiresAt: number | null;
+  refreshToken?: string | null;
+  source: "vtex-cms" | "toolbelt";
 }
 
 export type SessionState =
   | { status: "ok"; session: VtexSession }
   | { status: "env-token" }
-  | { status: "no-cli" }
   | { status: "logged-out" }
   | { status: "expired"; session: VtexSession }
+  /** Expired, but a refresh token can renew it with no human — `config()` does, before any request. */
+  | { status: "refreshable"; session: VtexSession }
   | { status: "wrong-account"; session: VtexSession; expected: string };
 
-function sessionFile(home: string): string {
+function toolbeltFile(home: string): string {
   return join(home, ".config", "configstore", "vtex.json");
+}
+
+export function sessionsFile(home: string = homedir()): string {
+  return join(home, ".config", "vtex-cms", "sessions.json");
+}
+
+type StoredSessions = Record<
+  string,
+  { token: string; refreshToken?: string | null; login?: string | null }
+>;
+
+function readStored(home: string): StoredSessions {
+  try {
+    const raw = JSON.parse(readFileSync(sessionsFile(home), "utf8"));
+    return raw && typeof raw === "object" ? (raw as StoredSessions) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Written 0600: it holds a refresh token, which is a long-lived credential. */
+export function saveSession(account: string, tokens: Tokens, home: string = homedir()): string {
+  const file = sessionsFile(home);
+  const all = readStored(home);
+  all[account] = { token: tokens.token, refreshToken: tokens.refreshToken, login: tokens.login };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+  return file;
 }
 
 /** The `exp` claim, without verifying the signature — this is a hint for the user, not a gate. */
@@ -53,9 +92,26 @@ function expiryOf(token: string): number | null {
   }
 }
 
-export function readVtexSession(home: string = homedir()): VtexSession | null {
+/**
+ * The session for `account`: ours first, then the toolbelt's. Without an account, the toolbelt's —
+ * the only store that says which account it is for without being asked.
+ */
+export function readVtexSession(home: string = homedir(), account?: string): VtexSession | null {
+  if (account) {
+    const ours = readStored(home)[account];
+    if (ours?.token) {
+      return {
+        token: ours.token,
+        account,
+        login: ours.login ?? null,
+        expiresAt: expiryOf(ours.token),
+        refreshToken: ours.refreshToken ?? null,
+        source: "vtex-cms",
+      };
+    }
+  }
   try {
-    const raw = JSON.parse(readFileSync(sessionFile(home), "utf8")) as Record<string, unknown>;
+    const raw = JSON.parse(readFileSync(toolbeltFile(home), "utf8")) as Record<string, unknown>;
     const token = typeof raw.token === "string" ? raw.token : "";
     if (!token) return null;
     return {
@@ -63,37 +119,28 @@ export function readVtexSession(home: string = homedir()): VtexSession | null {
       account: typeof raw.account === "string" ? raw.account : null,
       login: typeof raw.login === "string" ? raw.login : null,
       expiresAt: expiryOf(token),
+      source: "toolbelt",
     };
   } catch {
     return null;
   }
 }
 
-/** `vtex` on PATH. Without it there is no way to obtain a token at all. */
-export function vtexCliInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
-  return dirs.some((dir) => existsSync(join(dir, "vtex")));
-}
-
 /**
- * The toolbelt to run: the one installed as this package's dependency, else whatever `vtex` is on
- * PATH. The dependency comes first so `login` works on a machine that never ran `npm i -g vtex` —
- * and so a stale global install cannot shadow the version this package was tested against.
+ * Renew an expired session from its refresh token and store the result. VTEX ID rotates the
+ * refresh token on every use, so the new one is saved too — keeping the old one would make the
+ * second refresh fail.
  */
-export function vtexBin(env: NodeJS.ProcessEnv = process.env): string | null {
-  try {
-    const pkg = createRequire(import.meta.url).resolve("vtex/package.json");
-    const bin = join(dirname(pkg), "bin", "run");
-    if (existsSync(bin)) return bin;
-  } catch {
-    // not installed as a dependency — fall through to PATH
-  }
-  return vtexCliInstalled(env) ? "vtex" : null;
-}
-
-/** Runs `vtex login <account>` with the terminal attached — SSO opens a browser. Exit code out. */
-export function runVtexLogin(bin: string, account: string): number {
-  return spawnSync(bin, ["login", account], { stdio: "inherit" }).status ?? 1;
+export async function refreshSession(
+  account: string,
+  home: string = homedir(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<VtexSession> {
+  const current = readVtexSession(home, account);
+  if (!current?.refreshToken) throw new Error(`No refresh token stored for ${account}.`);
+  const tokens = await refreshTokens(account, current.refreshToken, fetchImpl);
+  saveSession(account, { ...tokens, login: tokens.login ?? current.login }, home);
+  return readVtexSession(home, account)!;
 }
 
 /**
@@ -105,7 +152,7 @@ export function runVtexLogin(bin: string, account: string): number {
  * install rather than a path problem, and the instinct (reinstall) does not fix it.
  *
  * Returns advice to print, or `null` when the plugin loads fine or `vtex` is not on PATH at all
- * (a different, already-covered failure — see `vtexCliInstalled`).
+ * (a different failure: the toolbelt is optional here, only `vtex content` needs it).
  */
 export function vtexContentPluginAdvice(
   run: (cmd: string, args: string[]) => Buffer = (cmd, args) =>
@@ -135,16 +182,17 @@ export function sessionState(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
   now: number = Date.now(),
-  cli: string | null = vtexBin(env),
 ): SessionState {
   if (envToken(env)) return { status: "env-token" };
-  const session = readVtexSession(home);
-  if (!session) return cli ? { status: "logged-out" } : { status: "no-cli" };
-  if (session.expiresAt !== null && session.expiresAt * 1000 <= now) {
-    return { status: "expired", session };
-  }
+  const session = readVtexSession(home, expectedAccount);
+  if (!session) return { status: "logged-out" };
   if (expectedAccount && session.account && session.account !== expectedAccount) {
     return { status: "wrong-account", session, expected: expectedAccount };
+  }
+  if (session.expiresAt !== null && session.expiresAt * 1000 <= now) {
+    return session.refreshToken
+      ? { status: "refreshable", session }
+      : { status: "expired", session };
   }
   return { status: "ok", session };
 }
@@ -155,12 +203,6 @@ export function sessionState(
  */
 export function sessionAdvice(state: SessionState, expectedAccount = "<account>"): string {
   switch (state.status) {
-    case "no-cli":
-      return [
-        "The VTEX toolbelt ships with vtex-cms but could not be found — the install is incomplete.",
-        "  npm i -g @decocms/vtex-cms",
-        `  vtex-cms login ${expectedAccount}`,
-      ].join("\n");
     case "logged-out":
       return [
         "Not logged into VTEX.",
@@ -169,9 +211,12 @@ export function sessionAdvice(state: SessionState, expectedAccount = "<account>"
       ].join("\n");
     case "expired":
       return [
-        `VTEX session expired${state.session.login ? ` for ${state.session.login}` : ""} — the toolbelt token lasts about a day.`,
+        `VTEX session expired${state.session.login ? ` for ${state.session.login}` : ""} — it lasts about a day${state.session.source === "toolbelt" ? ", and the toolbelt's session cannot be renewed from here" : ""}.`,
         `  vtex-cms login ${expectedAccount}`,
+        "  (once, in a browser — after that, sessions renew themselves)",
       ].join("\n");
+    case "refreshable":
+      return "";
     case "wrong-account":
       return [
         `Logged into "${state.session.account}", but this run targets "${state.expected}". Wrong-account requests answer 401, which looks like a broken token.`,
@@ -185,6 +230,8 @@ export function sessionAdvice(state: SessionState, expectedAccount = "<account>"
 /** Human-readable "logged in as X, N h left", for `doctor`. */
 export function describeSession(state: SessionState): string {
   if (state.status === "env-token") return "using a token from VTEX_CMS_TOKEN";
+  if (state.status === "refreshable")
+    return `${state.session.login ?? "?"} on ${state.session.account ?? "?"} · expired, renews on next use`;
   if (state.status !== "ok") return "";
   const { login, account, expiresAt } = state.session;
   const left =

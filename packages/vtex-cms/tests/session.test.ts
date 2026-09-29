@@ -1,12 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  readVtexSession,
+  refreshSession,
+  saveSession,
   sessionAdvice,
   sessionState,
-  vtexBin,
-  vtexCliInstalled,
+  sessionsFile,
   vtexContentPluginAdvice,
 } from "../src/session.ts";
 
@@ -14,13 +16,6 @@ import {
 function jwt(claims: Record<string, unknown>): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   return `${b64({ alg: "ES256" })}.${b64(claims)}.sig`;
-}
-
-/** A directory with a `vtex` file in it, so PATH lookup finds the toolbelt. */
-function binWithVtex(): string {
-  const dir = mkdtempSync(join(tmpdir(), "parity-bin-"));
-  writeFileSync(join(dir, "vtex"), "#!/bin/sh\n");
-  return dir;
 }
 
 function home(session?: Record<string, unknown>): string {
@@ -48,14 +43,8 @@ describe("sessionState", () => {
     expect(sessionState("acme", env, home(), NOW).status).toBe("env-token");
   });
 
-  it("sem sessao e sem CLI, o problema e a instalacao", () => {
-    expect(sessionState("acme", noPath, home(), NOW, null).status).toBe("no-cli");
-  });
-
-  it("sem sessao mas com a toolbelt da dependencia, esta so deslogado", () => {
-    expect(sessionState("acme", noPath, home(), NOW, "/pkg/vtex/bin/run").status).toBe(
-      "logged-out",
-    );
+  it("sem sessao nenhuma esta deslogado — o toolbelt nao e mais pre-requisito", () => {
+    expect(sessionState("acme", noPath, home(), NOW).status).toBe("logged-out");
   });
 
   it("distingue token expirado de ausente — expira em ~1 dia e o 401 e igual", () => {
@@ -77,14 +66,8 @@ describe("sessionState", () => {
 });
 
 describe("sessionAdvice", () => {
-  it("manda instalar a toolbelt quando ela nao existe", () => {
-    const advice = sessionAdvice(sessionState("acme", noPath, home(), NOW, null), "acme");
-    expect(advice).toContain("npm i -g @decocms/vtex-cms");
-    expect(advice).toContain("vtex-cms login acme");
-  });
-
   it("avisa que o login abre browser — o agente nao consegue completar sozinho", () => {
-    const state = sessionState("acme", { PATH: binWithVtex() } as NodeJS.ProcessEnv, home(), NOW);
+    const state = sessionState("acme", noPath, home(), NOW);
     expect(state.status).toBe("logged-out");
     expect(sessionAdvice(state, "acme")).toContain("browser");
   });
@@ -95,15 +78,57 @@ describe("sessionAdvice", () => {
   });
 });
 
-describe("vtexBin", () => {
-  it("acha a toolbelt instalada como dependencia, mesmo sem nada no PATH", () => {
-    expect(vtexBin(noPath)).toMatch(/vtex[\\/]bin[\\/]run$/);
+describe("sessoes do vtex-cms", () => {
+  const tokens = (exp: number, refreshToken: string | null = "rt-1") => ({
+    token: jwt({ exp, sub: "dev@example.com" }),
+    refreshToken,
+    login: "dev@example.com",
   });
-});
 
-describe("vtexCliInstalled", () => {
-  it("procura o binario no PATH", () => {
-    expect(vtexCliInstalled(noPath)).toBe(false);
+  it("a sessao salva pelo login ganha da do toolbelt, por conta", () => {
+    const h = home({ ...live, account: "other" });
+    saveSession("acme", tokens(NOW / 1000 + 3600), h);
+    const s = readVtexSession(h, "acme");
+    expect(s?.source).toBe("vtex-cms");
+    expect(sessionState("acme", noPath, h, NOW).status).toBe("ok");
+    // Another account still falls through to the toolbelt's session.
+    expect(readVtexSession(h, "other")?.source).toBe("toolbelt");
+  });
+
+  it("arquivo de sessao e 0600 — guarda um refresh token", () => {
+    const h = home();
+    saveSession("acme", tokens(NOW / 1000 + 3600), h);
+    expect(statSync(sessionsFile(h)).mode & 0o777).toBe(0o600);
+  });
+
+  it("expirada com refresh token e 'refreshable', sem pedir humano", () => {
+    const h = home();
+    saveSession("acme", tokens(NOW / 1000 - 60), h);
+    const state = sessionState("acme", noPath, h, NOW);
+    expect(state.status).toBe("refreshable");
+    expect(sessionAdvice(state, "acme")).toBe("");
+  });
+
+  it("expirada sem refresh token pede login", () => {
+    const h = home();
+    saveSession("acme", tokens(NOW / 1000 - 60, null), h);
+    expect(sessionState("acme", noPath, h, NOW).status).toBe("expired");
+  });
+
+  it("refreshSession grava o token novo E o refresh token rotacionado", async () => {
+    const h = home();
+    saveSession("acme", tokens(NOW / 1000 - 60, "rt-old"), h);
+    const fresh = jwt({ exp: 9_999_999_999, sub: "dev@example.com" });
+    const fake: typeof fetch = async (_u, init) => {
+      expect((init?.headers as Record<string, string>).cookie).toBe("vid_rt=rt-old");
+      const headers = new Headers();
+      headers.append("set-cookie", `VtexIdclientAutCookie=${fresh}; Path=/`);
+      headers.append("set-cookie", "vid_rt=rt-new; Path=/");
+      return new Response(JSON.stringify({ status: "Success" }), { headers });
+    };
+    const s = await refreshSession("acme", h, fake);
+    expect(s.token).toBe(fresh);
+    expect(JSON.parse(readFileSync(sessionsFile(h), "utf8")).acme.refreshToken).toBe("rt-new");
   });
 });
 

@@ -52,7 +52,7 @@ export function registerCommands(cmd: Command): Command {
     .addCommand(
       new Command("login")
         .description(
-          "Log into a VTEX account (runs the bundled `vtex login`, which opens a browser for SSO) and remember the account and its store id for every other command. Without --store, reads it off the account's entries and fails rather than guess if there is not exactly one.",
+          "Sign into a VTEX account — SSO in the browser, the VTEX ID flow the toolbelt uses, no toolbelt needed — and remember the account and its store id. The session renews itself when it expires. Without --store, asks the account for its stores and fails rather than guess if there is not exactly one.",
         )
         .argument("<account>", "VTEX account, e.g. mystore")
         .option(
@@ -313,6 +313,10 @@ export function registerCommands(cmd: Command): Command {
           process.exit(
             await lsCommand({
               contentType: opts.contentType,
+              name: opts.name,
+              since: opts.since,
+              branch: opts.branch,
+              allStores: Boolean(opts.allStores),
               branches: Boolean(opts.branches),
               json: Boolean(opts.json),
             }),

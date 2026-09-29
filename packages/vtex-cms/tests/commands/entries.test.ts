@@ -43,6 +43,11 @@ function server(
             contentTypeId: "home",
             storeId: opts.storeId ?? "store1",
             search_keywords: ["home", "/"],
+            updatedAt: "2026-09-10T00:00:00Z",
+            branches: [
+              { branchId: BRANCH, branchName: "migration" },
+              { branchId: "main", branchName: "main" },
+            ],
           },
           {
             id: "e2",
@@ -50,12 +55,15 @@ function server(
             contentTypeId: "landingPage",
             storeId: opts.storeId ?? "store1",
             search_keywords: ["/faq"],
+            updatedAt: "2026-08-01T00:00:00Z",
+            branches: [{ branchId: "main", branchName: "main" }],
           },
         ],
       } as T;
     }
+    // The shape a past version really has: no baseHash, no searchKeywords, no identifierKeys.
     if (req.path.includes("/versions/v1"))
-      return { ...version, baseHash: "old", branchId: "main" } as T;
+      return { entryId: "e1", branchId: "main", data: { old: true } } as T;
     if (req.path.includes("last-version")) {
       if (opts.missingOnBranch && !req.path.endsWith("branchId=main")) {
         throw new Error("GET …: HTTP 404 ENTRY_VERSIONS_NOT_FOUND");
@@ -68,13 +76,16 @@ function server(
 }
 
 describe("ls", () => {
-  it("manda os filtros com as chaves que o Admin usa", async () => {
-    const { calls, call } = server();
-    expect(await lsCommand({ name: "faq", since: "2026-09-01", branch: BRANCH }, call)).toBe(0);
-    const q = new URL(calls[0]!.path, "https://x").searchParams;
-    expect(q.get("name")).toBe("faq");
-    expect(q.get("lastUpdated")).toBe("2026-09-01");
-    expect(q.get("branch")).toBe(BRANCH);
+  it("filtra nome, data e branch do nosso lado — a API ignora esses parametros", async () => {
+    const { call } = server();
+    expect(await lsCommand({ name: "FA", json: true }, call)).toBe(0);
+    expect(JSON.parse(stdout()).map((e: { id: string }) => e.id)).toEqual(["e2"]);
+  });
+
+  it("--since usa o updatedAt e --branch os branches da entry", async () => {
+    const { call } = server();
+    expect(await lsCommand({ since: "2026-09-01", branch: BRANCH, json: true }, call)).toBe(0);
+    expect(JSON.parse(stdout()).map((e: { id: string }) => e.id)).toEqual(["e1"]);
   });
 
   it("--since fora do formato falha antes de listar", async () => {
@@ -145,7 +156,7 @@ describe("pull", () => {
     expect(stdout()).toContain("content read from main");
   });
 
-  it("--version grava uma versao antiga apontando pro branch de destino, pronta pro restore", async () => {
+  it("--version-id grava o head com o data da versao antiga — pronto pro diff/push", async () => {
     const out = join(tmp(), "old.json");
     const { calls, call } = server();
     expect(
@@ -154,10 +165,12 @@ describe("pull", () => {
         call,
       ),
     ).toBe(0);
-    expect(calls[0]?.path).toMatch(/\/home\/entries\/e1\/versions\/v1$/);
+    expect(calls.some((c) => /\/home\/entries\/e1\/versions\/v1$/.test(c.path))).toBe(true);
     const file = JSON.parse(readFileSync(out, "utf8"));
-    expect(file).toMatchObject({ baseHash: "old", branchId: BRANCH });
-    expect(stdout()).toContain("restore --file");
+    // Live, a past version carries no baseHash/searchKeywords: the head's are kept, only data changes.
+    expect(file).toMatchObject({ baseHash: "hash1", branchId: BRANCH, fromVersion: "v1" });
+    expect(file.data).toEqual({ old: true });
+    expect(stdout()).toContain("push --file");
   });
 
   it("recusa nome de branch — nome nao endereca branch nesta API", async () => {

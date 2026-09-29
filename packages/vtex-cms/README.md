@@ -11,11 +11,17 @@ command tree.
 ## Setup
 
 ```bash
-npm i -g @decocms/vtex-cms    # brings the VTEX toolbelt with it — no separate `npm i -g vtex`
-vtex-cms login <account>      # runs `vtex login`, then remembers the account and its store id
+npm i -g @decocms/vtex-cms    # no VTEX toolbelt needed — two runtime deps, chalk and commander
+vtex-cms login <account>      # SSO in the browser, then remembers the account and its store id
 ```
 
-`login` opens a browser for SSO, then asks the account for its stores (the list the Admin's store
+`login` is VTEX ID's own toolbelt login flow, done here: a loopback server on `127.0.0.1`, the
+Admin login page in the browser, a one-time token back (see `src/auth.ts`). It keeps the **refresh
+token** the flow returns, so when the session expires (about a day) the next command renews it
+silently — a browser is needed once, not every morning. Sessions are stored per account in
+`~/.config/vtex-cms/sessions.json` (mode 0600).
+
+After signing in, `login` asks the account for its stores (the list the Admin's store
 picker reads; entries are the fallback). With more than one, it lists them and asks for
 `--store <id>` rather than guessing: a wrong store id answers `200 []`, not an error. Account and store are saved to
 `~/.config/vtex-cms/config.json`.
@@ -26,15 +32,18 @@ Environment variables override what `login` saved, for CI or a second account:
 | --- | --- |
 | `VTEX_CMS_ACCOUNT` | the VTEX account |
 | `VTEX_CMS_STORE` | the store id inside it — **not** the account |
-| `VTEX_CMS_TOKEN` | skips the toolbelt session entirely (CI has no browser) |
+| `VTEX_CMS_TOKEN` | a token to use as-is, skipping sessions (CI has no browser) |
 
 The old `PARITY_CMS_*` names are still read, after the `VTEX_CMS_*` ones. Without a token env, the
-credential is the toolbelt session in `~/.config/configstore/vtex.json`.
+credential is the session `login` saved for the account — or, if you already use the `vtex`
+toolbelt, its session in `~/.config/configstore/vtex.json` (read, never written; it cannot be
+renewed from here).
 
 ### When it is not logged in
 
-The toolbelt token **expires in about a day**, and being logged into the *wrong account* answers
-401 exactly like an expired one. Every command tells you which of those it is before making a
+A session **expires in about a day** — renewed automatically when `login` stored a refresh token,
+not when the only session is the toolbelt's. Being logged into the *wrong account* answers 401
+exactly like an expired one. Every command tells you which of those it is before making a
 request, because a raw 401 sends people looking in the wrong place:
 
 ```
@@ -50,8 +59,8 @@ Logged into "acme", but this run targets "mystore". Wrong-account requests answe
   vtex-cms login mystore
 ```
 
-**An agent cannot resolve any of this on its own** — `login` opens a browser for SSO. Surface the
-message and let the human run it.
+**An agent cannot log in on its own** — `login` needs a human in a browser, once. Surface the
+message and let the human run it; after that, expiry is handled without them.
 
 `vtex-cms doctor` prints who you are and how long the session has left:
 
@@ -75,7 +84,7 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 
 | Command | What it does |
 |---|---|
-| `vtex-cms login <account>` | `vtex login`, plus the store id — saved so no env is needed after |
+| `vtex-cms login <account>` | SSO in the browser (no toolbelt), plus the store id — saved, and the session renews itself |
 | `vtex-cms whoami` | Account, store and session the next command will use, and where each came from. No request; exit 1 if a human has to log in |
 | `vtex-cms export --branch <id>` | Every entry of the store to a directory, one `pull`-shaped file each — the snapshot to take before writing anything |
 | `vtex-cms import <dir> --branch <id>` | `push` every file in a directory, skipping unchanged ones — the way back from `export` |
@@ -202,13 +211,16 @@ that has to remember `--dry-run` eventually will not.
 Local backups only exist for writes made from this machine. The platform keeps every version:
 
 ```bash
-vtex-cms log --entry <id>                                   # version ids
+vtex-cms log --entry <id>                                   # versionIds, newest first
 vtex-cms pull --entry <id> --content-type <ct> --branch <id> --version-id <v> --out old.json
-vtex-cms restore --file old.json --branch <id> --yes        # re-commit it on top of the head
+vtex-cms diff --file old.json                               # what reverting would change
+vtex-cms push --file old.json --yes                         # commit it, through every check
 ```
 
-A pulled past version carries that version's `baseHash`, so `push` rejects it as stale — on purpose:
-it is not an edit on top of the head. `restore` is what puts it back.
+The file is the **current head with that version's `data`**, not the raw version. Read live, a
+past version carries no `baseHash`, no `searchKeywords` and no `identifierKeys`; committing it as-is
+would drop the entry's search keywords — where its route comes from — and the platform accepts that
+without complaint. Keeping the head's metadata makes the revert an ordinary edit.
 
 ## Handing a branch over
 
@@ -518,7 +530,7 @@ which takes `Authorization: Bearer` and rejects the cookie:
 | `Cookie: VtexIdclientAutCookie=<token>` | ok | ok |
 
 So `src/media.ts` sends the cookie plus the appKey pair when it is set, and lets each app take
-what it understands. A 401 means the toolbelt token expired — `vtex-cms login`.
+what it understands. A 401 means the session expired and could not be renewed — `vtex-cms login`.
 
 `rehost` checks the gallery before uploading — same filename, same byte count means the file is
 already here and its URL is reused. A recipe listing and its 16 detail pages share the same photos,

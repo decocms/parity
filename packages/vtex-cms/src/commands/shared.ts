@@ -3,12 +3,20 @@
  * files land. Kept in one place so a guardrail cannot be applied by one command and skipped by the next.
  */
 
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import chalk from "chalk";
-import { type Config, type EntryVersion, loadConfig, resolveTarget } from "../client.ts";
+import { type Config, type EntryVersion, resolveTarget } from "../client.ts";
 import { collectMediaUrls, foreignMedia } from "../media.ts";
-import { readVtexSession, sessionAdvice, sessionState } from "../session.ts";
+import {
+  envToken,
+  readVtexSession,
+  refreshSession,
+  sessionAdvice,
+  sessionState,
+} from "../session.ts";
 
 /** Pulled entries and backups land here, relative to where the command runs. */
 export const OUTPUT = "vtex-cms-output";
@@ -20,9 +28,9 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  * that expired overnight and being logged into the wrong account all fail the same way over HTTP,
  * and only one of them is what the user will guess.
  */
-export function config(): Config | null {
+export async function config(opts: { storeOptional?: boolean } = {}): Promise<Config | null> {
   const { account, store } = resolveTarget();
-  if (!account || !store) {
+  if (!account || (!store && !opts.storeOptional)) {
     console.error(
       chalk.red(
         "Missing target. Run `vtex-cms login <account>`, or set VTEX_CMS_ACCOUNT and VTEX_CMS_STORE (the store id, not the account).",
@@ -30,12 +38,29 @@ export function config(): Config | null {
     );
     return null;
   }
-  const state = sessionState(account);
+  let state = sessionState(account);
+  // Expired with a refresh token: renew it here, before the first request, so no command ever sees
+  // the 401 and no human is asked for a browser just because a day went by.
+  if (state.status === "refreshable") {
+    try {
+      await refreshSession(account);
+      state = sessionState(account);
+    } catch (err) {
+      console.error(
+        chalk.red(
+          `Could not renew the VTEX session (${err instanceof Error ? err.message : err}).\n  vtex-cms login ${account}`,
+        ),
+      );
+      return null;
+    }
+  }
   if (state.status !== "ok" && state.status !== "env-token") {
     console.error(chalk.red(sessionAdvice(state, account)));
     return null;
   }
-  const cfg = loadConfig();
+  // Account-level reads (`stores`) run before anyone knows the store id — that is what they are for.
+  const token = envToken() ?? readVtexSession(homedir(), account)?.token;
+  const cfg = token ? { account, store: store ?? "", token } : null;
   if (!cfg) {
     console.error(
       chalk.red("Could not read a VTEX token. Run `vtex-cms login` or set VTEX_CMS_TOKEN."),
@@ -69,7 +94,8 @@ export function writeBackup(version: EntryVersion): string {
  * auditing the content. Default to whoever is logged in, since that is who the commit is really by.
  */
 export function resolveAuthor(explicit: string | undefined): string | Error {
-  const author = explicit ?? readVtexSession()?.login;
+  // Whoever holds the session for the account in use — ours if `login` made it, else the toolbelt's.
+  const author = explicit ?? readVtexSession(homedir(), resolveTarget().account)?.login;
   if (!author) {
     return new Error("Could not tell who is committing. Pass --author <email>.");
   }
@@ -115,4 +141,17 @@ export function readEntryFile(file: string): EntryVersion | Error {
  */
 export function foreignImagesIn(cfg: Config, data: unknown) {
   return foreignMedia(collectMediaUrls(data), cfg.account);
+}
+
+/** macOS `open`, Windows `start`, everything else `xdg-open`. Detached: the CLI does not wait. */
+export function openInBrowser(url: string): void {
+  const [cmd, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  spawn(cmd, args, { stdio: "ignore", detached: true })
+    .on("error", () => {})
+    .unref();
 }
