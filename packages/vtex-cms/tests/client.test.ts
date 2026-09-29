@@ -9,6 +9,7 @@ import {
   commitEntry,
   getLastVersion,
   getSchemaMeta,
+  listEntries,
   listSchemaVersions,
   loadConfig,
   publishSchema,
@@ -101,6 +102,51 @@ describe("resolveTarget", () => {
 
   it("sem env e sem login salvo, nao inventa alvo", () => {
     expect(resolveTarget(env({}), homeWith())).toEqual({ account: undefined, store: undefined });
+  });
+});
+
+describe("listEntries", () => {
+  /** An account with `total` entries, served `pageSize` at a time the way the API pages them. */
+  function account(total: number) {
+    const calls: ManageRequest[] = [];
+    const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
+      calls.push(req);
+      const q = new URL(req.path, "https://x").searchParams;
+      const page = Number(q.get("page"));
+      const size = Number(q.get("pageSize"));
+      const ids = Array.from({ length: total }, (_, i) => `e${i}`).slice(
+        (page - 1) * size,
+        page * size,
+      );
+      return {
+        entries: ids.map((id) => ({ id, name: id, contentTypeId: "home", storeId: "s" })),
+      } as T;
+    };
+    return { calls, call };
+  }
+
+  it("le todas as paginas — passava de 100 entries e o resto sumia sem aviso", async () => {
+    const { calls, call } = account(250);
+    const entries = await listEntries(cfg, {}, call);
+    expect(entries).toHaveLength(250);
+    expect(entries.at(-1)?.id).toBe("e249");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("para na primeira pagina curta, sem pedir uma pagina vazia a mais", async () => {
+    const { calls, call } = account(40);
+    expect(await listEntries(cfg, {}, call)).toHaveLength(40);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("recusa em vez de truncar quando o servidor ignora `page` e responde sempre cheio", async () => {
+    let calls = 0;
+    const full: ManageCaller = async <T>() => {
+      calls += 1;
+      return { entries: Array.from({ length: 100 }, (_, i) => ({ id: `e${i}` })) } as T;
+    };
+    await expect(listEntries(cfg, {}, full)).rejects.toThrow(/truncated/);
+    expect(calls).toBe(100);
   });
 });
 

@@ -22,6 +22,8 @@ const MANAGE = "api/content-platform/manage";
 const SCHEMAS = "api/content-platform/schemas";
 /** The delivery/data plane — what the storefront reads. See `getDeliveryEntry`. */
 const DATA = "api/content-platform/data";
+/** A ceiling, not an expectation: it exists so a server that ignores `page` cannot loop us forever. */
+const MAX_ENTRY_PAGES = 100;
 
 export interface Config {
   /** VTEX account, e.g. `electroluxecfaststore`. */
@@ -185,20 +187,38 @@ export async function listBranches(
   return call<Branch[]>(cfg, { path: `${MANAGE}/${cfg.account}/${cfg.store}/branches` });
 }
 
+/**
+ * Every entry, across as many pages as the account has.
+ *
+ * This used to read page 1 only, and nothing said so. Past 100 entries that is not a slow listing,
+ * it is a wrong one: `create` finds the copy it just made by diffing two listings, so a copy that
+ * lands on page 2 reads as "0 new entries" and is left behind on `main`; `doctor` checks the store
+ * id against the first hundred alone. Page until a short page comes back, and refuse — rather than
+ * truncate — if that never happens.
+ */
 export async function listEntries(
   cfg: Config,
   opts: { contentType?: string; pageSize?: number } = {},
   call: ManageCaller = callManage,
 ): Promise<EntrySummary[]> {
-  const params = new URLSearchParams({
-    contentTypes: opts.contentType ?? "",
-    page: "1",
-    pageSize: String(opts.pageSize ?? 100),
-  });
-  const res = await call<{ entries?: EntrySummary[] }>(cfg, {
-    path: `${MANAGE}/${cfg.account}/entries?${params}`,
-  });
-  return res.entries ?? [];
+  const pageSize = opts.pageSize ?? 100;
+  const all: EntrySummary[] = [];
+  for (let page = 1; page <= MAX_ENTRY_PAGES; page += 1) {
+    const params = new URLSearchParams({
+      contentTypes: opts.contentType ?? "",
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    const res = await call<{ entries?: EntrySummary[] }>(cfg, {
+      path: `${MANAGE}/${cfg.account}/entries?${params}`,
+    });
+    const entries = res.entries ?? [];
+    all.push(...entries);
+    if (entries.length < pageSize) return all;
+  }
+  throw new Error(
+    `listEntries: still full after ${MAX_ENTRY_PAGES} pages of ${pageSize} — refusing to return a truncated list.`,
+  );
 }
 
 /**
