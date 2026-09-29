@@ -203,9 +203,19 @@ export async function listBranches(
  * id against the first hundred alone. Page until a short page comes back, and refuse — rather than
  * truncate — if that never happens.
  */
+export interface EntryFilters {
+  contentType?: string;
+  /** Substring of the entry name, as the Admin's search box sends it. */
+  name?: string;
+  /** `YYYY-MM-DD` — entries updated since then (the Admin's date filter). */
+  since?: string;
+  /** Only entries that have a version on this branch. */
+  branch?: string;
+}
+
 export async function listEntries(
   cfg: Config,
-  opts: { contentType?: string; pageSize?: number } = {},
+  opts: EntryFilters & { pageSize?: number } = {},
   call: ManageCaller = callManage,
 ): Promise<EntrySummary[]> {
   const pageSize = opts.pageSize ?? 100;
@@ -216,6 +226,10 @@ export async function listEntries(
       page: String(page),
       pageSize: String(pageSize),
     });
+    // Same query keys the Admin's entry list sends. Unset filters are left out, as it does.
+    if (opts.name) params.set("name", opts.name);
+    if (opts.since) params.set("lastUpdated", opts.since);
+    if (opts.branch) params.set("branch", opts.branch);
     const res = await call<{ entries?: EntrySummary[] }>(cfg, {
       path: `${MANAGE}/${cfg.account}/entries?${params}`,
     });
@@ -648,4 +662,136 @@ export function adminUrl(
   const base = `https://${cfg.account}.myvtex.com/admin/content-platform/branches`;
   if (!target) return base;
   return `${base}/${target.branchId}/form/${cfg.store}/${target.contentType}/entries/${target.entryId}`;
+}
+
+/*
+ * Read-only views the Admin's Content Platform UI builds its screens from. Shapes are the ones its
+ * components read; anything it does not read is passed through untouched rather than guessed at.
+ */
+
+export interface Store {
+  id: string;
+  name?: string;
+  [key: string]: unknown;
+}
+
+/** The account's stores. What `login` should have asked from the start instead of inferring. */
+export async function listStores(
+  cfg: Pick<Config, "account" | "token">,
+  call: ManageCaller = callManage,
+): Promise<Store[]> {
+  const res = await call<unknown>(cfg as Config, {
+    path: `${MANAGE}/${cfg.account}/stores?page=1&pageSize=50`,
+  });
+  if (!Array.isArray(res)) {
+    throw new Error(`stores: expected a list, got ${res === null ? "null" : typeof res}`);
+  }
+  return res as Store[];
+}
+
+/** How an entry stands on a branch, in the Admin's own four words. */
+export type BranchEntryTag = "main" | "new" | "changed" | "deleteFromMainOnMerge";
+
+export interface BranchEntry {
+  id: string;
+  name: string;
+  tag: BranchEntryTag;
+  storeId: string;
+  contentTypeId: string;
+  [key: string]: unknown;
+}
+
+export interface BranchEntries {
+  entries: BranchEntry[];
+  totalChanges?: number;
+  totalNew?: number;
+  totalEntries?: number;
+}
+
+/**
+ * Every entry as seen from a branch, each tagged with how it differs from `main`. The totals are
+ * the server's; the list is paged the same way `listEntries` is, and for the same reason.
+ */
+export async function listBranchEntries(
+  cfg: Config,
+  args: { branchId: string; contentType?: string; pageSize?: number },
+  call: ManageCaller = callManage,
+): Promise<BranchEntries> {
+  const pageSize = args.pageSize ?? 100;
+  const out: BranchEntries = { entries: [] };
+  for (let page = 1; page <= MAX_ENTRY_PAGES; page += 1) {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (args.contentType) params.set("contentTypes", args.contentType);
+    const res = await call<Partial<BranchEntries>>(cfg, {
+      path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${args.branchId}/entries?${params}`,
+    });
+    // A missing list is not "nothing changed" — that is the answer a reviewer is hoping for, so it
+    // must never be what a malformed response produces.
+    if (!Array.isArray(res.entries))
+      throw new Error("branch entries: response has no entries list");
+    const entries = res.entries;
+    out.entries.push(...entries);
+    out.totalChanges = res.totalChanges;
+    out.totalNew = res.totalNew;
+    out.totalEntries = res.totalEntries;
+    if (entries.length < pageSize) return out;
+  }
+  throw new Error(
+    `branch entries: still full after ${MAX_ENTRY_PAGES} pages of ${pageSize} — refusing to return a truncated list.`,
+  );
+}
+
+/** An entry's commit history. The shape is not pinned — the Admin page that reads it was not available to read. */
+export async function getEntryHistory(
+  cfg: Config,
+  args: { contentType: string; entryId: string },
+  call: ManageCaller = callManage,
+): Promise<unknown> {
+  return call(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/${args.contentType}/entries/${args.entryId}/history`,
+  });
+}
+
+/**
+ * One past version of an entry. The Admin renders it with the same component it renders
+ * `last-version` with, so it is the same shape — which is what lets `pull --version-id` write a file
+ * `restore` can re-commit.
+ */
+export async function getEntryVersion(
+  cfg: Config,
+  args: { contentType: string; entryId: string; versionId: string },
+  call: ManageCaller = callManage,
+): Promise<EntryVersion> {
+  return call<EntryVersion>(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/${args.contentType}/entries/${args.entryId}/versions/${args.versionId}`,
+  });
+}
+
+export interface LocalesConfig {
+  default?: string;
+  localesList?: { id: string; name?: string; fallback?: string | null; active?: boolean }[];
+  [key: string]: unknown;
+}
+
+/** The store's locales and which one is the default — the keys every per-locale leaf is switched on. */
+export async function getLocalesConfig(
+  cfg: Config,
+  call: ManageCaller = callManage,
+): Promise<LocalesConfig> {
+  return call<LocalesConfig>(cfg, { path: `${MANAGE}/${cfg.account}/${cfg.store}/locales/config` });
+}
+
+/**
+ * Which schema the store resolves to — `{schema, binding}` — at a version, or at whatever is
+ * current when none is given. Same call the Admin makes to decide what an entry is validated against.
+ */
+export async function getSchemaResolution(
+  cfg: Config,
+  args: { version?: string } = {},
+  call: ManageCaller = callManage,
+): Promise<{ schema?: { $id?: string }; binding?: unknown }> {
+  const id = args.version
+    ? `${cfg.account}.${cfg.store}@${args.version}`
+    : `${cfg.account}.${cfg.store}`;
+  return call(cfg, { path: `${SCHEMAS}/${id}/resolution` });
 }

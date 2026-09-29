@@ -103,6 +103,9 @@ see above. The Admin's own create form is broken on FastStore accounts.)
   refuses entries it cannot safely mark (see its error) — report those.
 - To hand a page to a human, `parity cms open --entry <id> --branch <branchId> --print`
   gives the Admin URL. Put it in `signal`.
+- Before reporting `ok`, `parity cms status --branch <branchId>` should list the
+  entry you wrote as `new` or `changed`. If it does not, the commit did not land
+  where you think — report that, not success.
 
 ## Token rules
 

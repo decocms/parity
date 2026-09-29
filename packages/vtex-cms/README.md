@@ -15,9 +15,9 @@ npm i -g @decocms/vtex-cms    # brings the VTEX toolbelt with it — no separate
 vtex-cms login <account>      # runs `vtex login`, then remembers the account and its store id
 ```
 
-`login` opens a browser for SSO, then finds the store id by reading the account's entries. If they
-use more than one store, or none yet, it stops and asks for `--store <id>` rather than guessing:
-a wrong store id answers `200 []`, not an error. Account and store are saved to
+`login` opens a browser for SSO, then asks the account for its stores (the list the Admin's store
+picker reads; entries are the fallback). With more than one, it lists them and asks for
+`--store <id>` rather than guessing: a wrong store id answers `200 []`, not an error. Account and store are saved to
 `~/.config/vtex-cms/config.json`.
 
 Environment variables override what `login` saved, for CI or a second account:
@@ -82,9 +82,14 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `vtex-cms branch ls\|create\|rm\|validate` | Branches, with the checks the Admin applies before it calls |
 | `vtex-cms open --entry <id>` | The Admin URL for an entry (opened in a browser at a terminal) |
 | `vtex-cms rm --entry <id> [--branch <id>]` | Delete — through review with `--branch`, everywhere now without |
+| `vtex-cms stores` | The account's stores, marking the one in use |
+| `vtex-cms status --branch <id>` | What merging the branch would change — new, changed, marked for deletion |
+| `vtex-cms log --entry <id>` | The entry's version history on the platform; ids feed `pull --version-id` |
+| `vtex-cms locales` | The store's locales, default and fallbacks — the keys of every per-locale field |
+| `vtex-cms schema ls` | Published schema versions, with the one the store resolves to marked |
 | `vtex-cms doctor` | Sections the repo declares vs. sections published on the account |
 | `vtex-cms schema push` | Upload `cms/faststore/schema.json` to the registry as a new version |
-| `vtex-cms ls` | Entries, or branches with `--branches` |
+| `vtex-cms ls` | Entries of the store in use — `--name`, `--since YYYY-MM-DD`, `--branch`, `--content-type`, `--all-stores` |
 | `vtex-cms pull` | One entry to a local JSON file |
 | `vtex-cms diff` | A pulled file against the branch it came from |
 | `vtex-cms push` | Commit it back — dry run unless `--yes` |
@@ -191,6 +196,30 @@ that has to remember `--dry-run` eventually will not.
 5. **Unpublished sections refused**, with the `doctor` message.
 6. **The remote is backed up** to `vtex-cms-output/backups/<entryId>-<hash>.json` before writing —
    `push` before committing, `undo` before deleting.
+
+## Rollback from the platform's own history
+
+Local backups only exist for writes made from this machine. The platform keeps every version:
+
+```bash
+vtex-cms log --entry <id>                                   # version ids
+vtex-cms pull --entry <id> --content-type <ct> --branch <id> --version-id <v> --out old.json
+vtex-cms restore --file old.json --branch <id> --yes        # re-commit it on top of the head
+```
+
+A pulled past version carries that version's `baseHash`, so `push` rejects it as stale — on purpose:
+it is not an edit on top of the head. `restore` is what puts it back.
+
+## Handing a branch over
+
+```bash
+vtex-cms status --branch <id>          # what merging it would change
+vtex-cms branch validate <id>          # the Admin's pre-publish check
+vtex-cms open --branch <id> --print    # where the human publishes it
+```
+
+`status` refuses to say "nothing to merge" when the branch view came back with no entries at all —
+that is a wrong store or an empty one, not a clean branch.
 
 ## `export` — snapshot before the first write
 

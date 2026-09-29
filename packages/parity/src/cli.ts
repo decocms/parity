@@ -64,7 +64,10 @@ function deprecatedNotice(oldCmd: string, newCmd: string): void {
 program
   .name("parity")
   .description("E2E parity validator + migration capture for site migrations")
-  .version(getPackageVersion());
+  .version(getPackageVersion())
+  // Without this the root's `--version` shadows every subcommand's: `parity cms schema push
+  // --version 1.2.0` printed parity's version and exited 0, publishing nothing.
+  .enablePositionalOptions();
 
 program
   .command("run")

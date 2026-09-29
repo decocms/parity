@@ -47,6 +47,7 @@
 | `parity cms branch ls\|create\|rm\|validate` | Branches from the terminal — the same calls the Admin makes, with the checks the Admin applies (the API applies none) |
 | `parity cms import <dir>` | `push` every entry file in a directory onto a branch, skipping the unchanged ones — the way back from `export` |
 | `parity cms open` | Print (and at a terminal, open) the Admin URL for an entry on a branch |
+| `parity cms stores` · `status` · `log` · `locales` · `schema ls` | Read-only views of what the Admin shows: stores, what a branch would change on merge, an entry's history (`pull --version-id` fetches a past version for `restore`), locales, published schema versions |
 | `parity cms doctor` | Sections the repo declares vs. published on the account — catches the silent "commits fine, renders nothing" failure |
 | `parity cms ls` | List Content Platform entries, or branches with `--branches` |
 | `parity cms pull` | Write one entry to a local JSON file, in the authoring shape |

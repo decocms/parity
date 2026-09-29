@@ -27,7 +27,9 @@ function tmp(): string {
 }
 
 /** Answers branches, entries and last-version; `missingOnBranch` answers the 404 a fresh branch gives. */
-function server(opts: { remote?: Record<string, unknown>; missingOnBranch?: boolean } = {}) {
+function server(
+  opts: { remote?: Record<string, unknown>; missingOnBranch?: boolean; storeId?: string } = {},
+) {
   const calls: ManageRequest[] = [];
   const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
@@ -39,19 +41,21 @@ function server(opts: { remote?: Record<string, unknown>; missingOnBranch?: bool
             id: "e1",
             name: "Home",
             contentTypeId: "home",
-            storeId: "store1",
+            storeId: opts.storeId ?? "store1",
             search_keywords: ["home", "/"],
           },
           {
             id: "e2",
             name: "FAQ",
             contentTypeId: "landingPage",
-            storeId: "store1",
+            storeId: opts.storeId ?? "store1",
             search_keywords: ["/faq"],
           },
         ],
       } as T;
     }
+    if (req.path.includes("/versions/v1"))
+      return { ...version, baseHash: "old", branchId: "main" } as T;
     if (req.path.includes("last-version")) {
       if (opts.missingOnBranch && !req.path.endsWith("branchId=main")) {
         throw new Error("GET …: HTTP 404 ENTRY_VERSIONS_NOT_FOUND");
@@ -64,6 +68,30 @@ function server(opts: { remote?: Record<string, unknown>; missingOnBranch?: bool
 }
 
 describe("ls", () => {
+  it("manda os filtros com as chaves que o Admin usa", async () => {
+    const { calls, call } = server();
+    expect(await lsCommand({ name: "faq", since: "2026-09-01", branch: BRANCH }, call)).toBe(0);
+    const q = new URL(calls[0]!.path, "https://x").searchParams;
+    expect(q.get("name")).toBe("faq");
+    expect(q.get("lastUpdated")).toBe("2026-09-01");
+    expect(q.get("branch")).toBe(BRANCH);
+  });
+
+  it("--since fora do formato falha antes de listar", async () => {
+    const { calls, call } = server();
+    expect(await lsCommand({ since: "ontem" }, call)).toBe(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("so o store configurado por padrao, e avisa quando os outros tem entries", async () => {
+    const { call } = server({ storeId: "other" });
+    expect(await lsCommand({}, call)).toBe(0);
+    expect(stdout()).not.toMatch(/e1\s+home/);
+    expect(stdout()).toContain("--all-stores");
+    expect(await lsCommand({ allStores: true }, call)).toBe(0);
+    expect(stdout()).toMatch(/e1\s+home/);
+  });
+
   it("lista entries com o slug tirado dos search_keywords", async () => {
     expect(await lsCommand({}, server().call)).toBe(0);
     expect(stdout()).toMatch(/e1\s+home\s+\/\s+Home/);
@@ -115,6 +143,21 @@ describe("pull", () => {
     );
     expect(JSON.parse(readFileSync(out, "utf8")).branchId).toBe(BRANCH);
     expect(stdout()).toContain("content read from main");
+  });
+
+  it("--version grava uma versao antiga apontando pro branch de destino, pronta pro restore", async () => {
+    const out = join(tmp(), "old.json");
+    const { calls, call } = server();
+    expect(
+      await pullCommand(
+        { contentType: "home", entry: "e1", branch: BRANCH, version: "v1", out },
+        call,
+      ),
+    ).toBe(0);
+    expect(calls[0]?.path).toMatch(/\/home\/entries\/e1\/versions\/v1$/);
+    const file = JSON.parse(readFileSync(out, "utf8"));
+    expect(file).toMatchObject({ baseHash: "old", branchId: BRANCH });
+    expect(stdout()).toContain("restore --file");
   });
 
   it("recusa nome de branch — nome nao endereca branch nesta API", async () => {

@@ -42,12 +42,48 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/** An account whose stores endpoint answers; entries are never needed then. */
+function storesAre(stores: { id: string; name?: string }[]) {
+  const calls: CmsCall[] = [];
+  const call: ManageCaller = async <T>(cfg: Config, req: ManageRequest) => {
+    calls.push({ cfg, req });
+    if (req.path.includes("/stores?")) return stores as T;
+    throw new Error(`unexpected ${req.path}`);
+  };
+  return { calls, call };
+}
+type CmsCall = { cfg: Config; req: ManageRequest };
+
 describe("loginCommand", () => {
-  it("descobre o store quando as entries da conta usam exatamente um, e salva", async () => {
+  it("pergunta os stores direto — acha o store mesmo sem nenhuma entry ainda", async () => {
+    const home = loggedInHome();
+    const { calls, call } = storesAre([{ id: "store1", name: "Store" }]);
+    expect(await loginCommand({ account: "acme" }, { login: ok, call, home })).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8")).store).toBe("store1");
+  });
+
+  it("varios stores: lista id e nome e nao escolhe", async () => {
+    const home = loggedInHome();
+    const { call } = storesAre([
+      { id: "a", name: "Brasil" },
+      { id: "b", name: "Chile" },
+    ]);
+    expect(await loginCommand({ account: "acme" }, { login: ok, call, home })).toBe(1);
+    expect(String(vi.mocked(console.error).mock.calls[0]?.[0])).toMatch(
+      /"a" \(Brasil\), "b" \(Chile\)/,
+    );
+    expect(existsSync(savedTargetFile(home))).toBe(false);
+  });
+
+  it("sem o endpoint de stores, cai para inferir pelas entries — e salva", async () => {
     const home = loggedInHome();
     const { calls, call } = entriesIn(["store1", "store1"]);
     expect(await loginCommand({ account: "acme" }, { login: ok, call, home })).toBe(0);
-    expect(calls).toHaveLength(1);
+    expect(calls.map((c) => c.req.path.split("?")[0]?.split("/").pop())).toEqual([
+      "stores",
+      "entries",
+    ]);
     expect(calls[0]!.cfg.token).toBe("tok");
     expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8"))).toEqual({
       account: "acme",

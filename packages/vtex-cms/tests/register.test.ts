@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerCommands } from "../src/register.ts";
 
 /** Every leaf command, as the path a user types: `schema push`, `media scan`, … */
@@ -15,12 +15,17 @@ describe("registerCommands", () => {
 
   it("monta a arvore inteira", () => {
     // Floor first: an empty tree would pass every per-command check below.
-    expect(all.length).toBeGreaterThanOrEqual(22);
+    expect(all.length).toBeGreaterThanOrEqual(27);
     expect(all).toEqual(
       expect.arrayContaining([
         "login",
         "whoami",
         "export",
+        "stores",
+        "status",
+        "log",
+        "locales",
+        "schema ls",
         "import",
         "open",
         "branch ls",
@@ -74,5 +79,47 @@ describe("registerCommands", () => {
         w,
       ).toContain("--yes");
     }
+  });
+});
+
+describe("createProgram — flags reach the command that declares them", () => {
+  it("`--version` de um subcomando nao e engolido pelo --version da CLI", async () => {
+    vi.resetModules();
+    const schemaPushCommand = vi.fn(async () => 0);
+    const pullCommand = vi.fn(async () => 0);
+    vi.doMock("../src/commands/schema.ts", () => ({ schemaPushCommand, doctorCommand: vi.fn() }));
+    vi.doMock("../src/commands/entries.ts", async (orig) => ({
+      ...(await orig<typeof import("../src/commands/entries.ts")>()),
+      pullCommand,
+    }));
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { createProgram } = await import("../src/register.ts");
+      await createProgram("0.0.0-test").parseAsync(["schema", "push", "--version", "1.2.0"], {
+        from: "user",
+      });
+      await createProgram("0.0.0-test").parseAsync(
+        [
+          "pull",
+          "--content-type",
+          "home",
+          "--entry",
+          "e1",
+          "--branch",
+          "main",
+          "--version-id",
+          "v1",
+        ],
+        { from: "user" },
+      );
+    } finally {
+      exit.mockRestore();
+      log.mockRestore();
+      vi.doUnmock("../src/commands/schema.ts");
+      vi.doUnmock("../src/commands/entries.ts");
+    }
+    expect(schemaPushCommand).toHaveBeenCalledWith(expect.objectContaining({ version: "1.2.0" }));
+    expect(pullCommand).toHaveBeenCalledWith(expect.objectContaining({ version: "v1" }));
   });
 });

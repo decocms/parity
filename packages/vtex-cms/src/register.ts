@@ -22,11 +22,30 @@ import { importCommand } from "./commands/import.ts";
 import { loginCommand, whoamiCommand } from "./commands/login.ts";
 import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
 import { openCommand } from "./commands/open.ts";
+import {
+  localesCommand,
+  logCommand,
+  schemaLsCommand,
+  statusCommand,
+  storesCommand,
+} from "./commands/read.ts";
 import { createCommand, renameCommand, rmCommand, undoCommand } from "./commands/pages.ts";
 import { doctorCommand, schemaPushCommand } from "./commands/schema.ts";
 
 export const DESCRIPTION =
   "Read and write VTEX Content Platform entries — the CMS behind FastStore v4. Every write is a commit on a branch carrying the baseHash it was read at, so a concurrent edit fails the commit instead of silently winning. Start with `login <account>`; VTEX_CMS_ACCOUNT / VTEX_CMS_STORE / VTEX_CMS_TOKEN override what it saved.";
+
+/**
+ * The standalone root. `enablePositionalOptions` is load-bearing: without it the root's `--version`
+ * wins over any subcommand's, so `schema push --version 1.2.0` printed the CLI's own version and
+ * exited 0 — a publish that silently did nothing. Mounting under another root (parity) needs the
+ * same call on that root.
+ */
+export function createProgram(version: string): Command {
+  return registerCommands(
+    new Command("vtex-cms").description(DESCRIPTION).version(version).enablePositionalOptions(),
+  );
+}
 
 export function registerCommands(cmd: Command): Command {
   return cmd
@@ -180,6 +199,62 @@ export function registerCommands(cmd: Command): Command {
         }),
     )
     .addCommand(
+      new Command("stores")
+        .description(
+          "List the account's stores, marking the one in use. Store ids are what VTEX_CMS_STORE / login --store take.",
+        )
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(await storesCommand({ json: Boolean(opts.json) }));
+        }),
+    )
+    .addCommand(
+      new Command("status")
+        .description(
+          "What a branch would change if merged: new, changed and marked-for-deletion entries, as the Admin's branch view shows them. Read-only — paste it when handing a branch over.",
+        )
+        .requiredOption("--branch <id>", "Branch id")
+        .option("--all", "Also list the entries the branch leaves unchanged", false)
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await statusCommand({
+              branch: opts.branch,
+              all: Boolean(opts.all),
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("log")
+        .description(
+          "An entry's version history, from the platform — not just the local backups. Version ids feed `pull --version-id`, and `restore --file` puts one back.",
+        )
+        .requiredOption("--entry <id>", "Entry id")
+        .option("--content-type <name>", "Skip the entry lookup")
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(
+            await logCommand({
+              entry: opts.entry,
+              contentType: opts.contentType,
+              json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("locales")
+        .description(
+          "The store's locales, default and fallbacks — the keys every per-locale text field is switched on.",
+        )
+        .option("--json", "Emit structured JSON instead of human-readable text", false)
+        .action(async (opts) => {
+          process.exit(await localesCommand({ json: Boolean(opts.json) }));
+        }),
+    )
+    .addCommand(
       new Command("doctor")
         .description(
           "Compare the sections the repo declares against the ones published on the account. A section that exists in code but was never uploaded commits fine and renders nothing — this is the check that catches it.",
@@ -191,26 +266,36 @@ export function registerCommands(cmd: Command): Command {
         }),
     )
     .addCommand(
-      new Command("schema").description("Manage the published schema registry.").addCommand(
-        new Command("push")
-          .description(
-            "Upload cms/faststore/schema.json to the registry as a new version. Dry run unless --yes; never deletes the local file.",
-          )
-          .option("--repo <path>", "Repo holding cms/faststore/schema.json", ".")
-          .option("--version <semver>", "Version to publish (default: next minor bump)")
-          .option("--yes", "Actually publish. Without it, this is a dry run.", false)
-          .option("--json", "Emit structured JSON instead of human-readable text", false)
-          .action(async (opts) => {
-            process.exit(
-              await schemaPushCommand({
-                repo: opts.repo,
-                version: opts.version,
-                yes: Boolean(opts.yes),
-                json: Boolean(opts.json),
-              }),
-            );
-          }),
-      ),
+      new Command("schema")
+        .description("Manage the published schema registry.")
+        .addCommand(
+          new Command("ls")
+            .description("Published schema versions, with the one the store resolves to marked.")
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (opts) => {
+              process.exit(await schemaLsCommand({ json: Boolean(opts.json) }));
+            }),
+        )
+        .addCommand(
+          new Command("push")
+            .description(
+              "Upload cms/faststore/schema.json to the registry as a new version. Dry run unless --yes; never deletes the local file.",
+            )
+            .option("--repo <path>", "Repo holding cms/faststore/schema.json", ".")
+            .option("--version <semver>", "Version to publish (default: next minor bump)")
+            .option("--yes", "Actually publish. Without it, this is a dry run.", false)
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (opts) => {
+              process.exit(
+                await schemaPushCommand({
+                  repo: opts.repo,
+                  version: opts.version,
+                  yes: Boolean(opts.yes),
+                  json: Boolean(opts.json),
+                }),
+              );
+            }),
+        ),
     )
     .addCommand(
       new Command("ls")
@@ -218,6 +303,10 @@ export function registerCommands(cmd: Command): Command {
           "List entries, or branches with --branches. Branch ids are what every write needs.",
         )
         .option("--content-type <name>", "Filter by content type (home, landingPage, plp, ...)")
+        .option("--name <text>", "Entries whose name contains this, as the Admin's search box")
+        .option("--since <YYYY-MM-DD>", "Entries updated since this date")
+        .option("--branch <id>", "Only entries with a version on this branch")
+        .option("--all-stores", "Include entries of every store on the account", false)
         .option("--branches", "List branches instead of entries", false)
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
@@ -239,6 +328,10 @@ export function registerCommands(cmd: Command): Command {
         .requiredOption("--entry <id>", "Entry id (from `vtex-cms ls`)")
         .requiredOption("--branch <id>", "Branch id, or main")
         .option(
+          "--version-id <id>",
+          "A past version (ids from `log`) — restore it with `restore --file`",
+        )
+        .option(
           "--out <path>",
           "Output file (default: vtex-cms-output/entries/<contentType>-<entry>.json)",
         )
@@ -249,6 +342,7 @@ export function registerCommands(cmd: Command): Command {
               contentType: opts.contentType,
               entry: opts.entry,
               branch: opts.branch,
+              version: opts.versionId,
               out: opts.out,
               json: Boolean(opts.json),
             }),

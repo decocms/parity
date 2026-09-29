@@ -30,6 +30,7 @@ import {
   commitEntry,
   getContentTypes,
   getDeliveryEntry,
+  getEntryVersion,
   getLastVersion,
   listBranches,
   listEntries,
@@ -152,7 +153,15 @@ function explainCommitError(err: unknown, usedKeys: string[]): unknown {
 }
 
 export async function lsCommand(
-  opts: { contentType?: string; branches?: boolean; json?: boolean },
+  opts: {
+    contentType?: string;
+    name?: string;
+    since?: string;
+    branch?: string;
+    allStores?: boolean;
+    branches?: boolean;
+    json?: boolean;
+  },
   call: ManageCaller = callManage,
 ): Promise<number> {
   const cfg = config();
@@ -164,10 +173,34 @@ export async function lsCommand(
       else for (const b of branches) console.log(`${b.id}  ${b.name}`);
       return 0;
     }
-    const entries = await listEntries(cfg, { contentType: opts.contentType }, call);
+    if (opts.since && !/^\d{4}-\d{2}-\d{2}$/.test(opts.since)) {
+      return fail(new Error(`--since takes a date as YYYY-MM-DD, got "${opts.since}".`));
+    }
+    const listed = await listEntries(
+      cfg,
+      {
+        contentType: opts.contentType,
+        name: opts.name,
+        since: opts.since,
+        branch: opts.branch,
+      },
+      call,
+    );
+    // Scoped to the configured store unless asked otherwise: every other command acts on one store,
+    // and a listing that mixes in another store's ids invites pulling one of them. Filtered here on
+    // the entry's own `storeId` rather than by the server's `stores` param, whose value format is
+    // not pinned — a wrong guess there would answer an empty list that reads as "no entries".
+    const entries = opts.allStores ? listed : listed.filter((e) => e.storeId === cfg.store);
     if (opts.json) {
       console.log(JSON.stringify(entries, null, 2));
       return 0;
+    }
+    if (entries.length === 0 && listed.length > 0) {
+      console.log(
+        chalk.yellow(
+          `none in store "${cfg.store}" — ${listed.length} match in other stores (--all-stores lists them)`,
+        ),
+      );
     }
     for (const e of entries) {
       const slug = e.search_keywords?.find((k) => k.startsWith("/")) ?? "";
@@ -179,9 +212,22 @@ export async function lsCommand(
   }
 }
 
-/** The pulled file carries entryId, contentType, branch and baseHash, so `push` needs no flags. */
+/**
+ * The pulled file carries entryId, contentType, branch and baseHash, so `push` needs no flags.
+ *
+ * With `--version-id`, the file is a past version (ids from `log`). Its baseHash is that version's, so
+ * `push` would reject it as stale — which is right: it is not an edit on top of the head. `restore
+ * --file` is what re-commits it, against whatever the head is now.
+ */
 export async function pullCommand(
-  opts: { contentType: string; entry: string; branch: string; out?: string; json?: boolean },
+  opts: {
+    contentType: string;
+    entry: string;
+    branch: string;
+    version?: string;
+    out?: string;
+    json?: boolean;
+  },
   call: ManageCaller = callManage,
 ): Promise<number> {
   const cfg = config();
@@ -189,12 +235,28 @@ export async function pullCommand(
   const branch = resolveBranch(opts.branch, true);
   if (branch instanceof Error) return fail(branch);
   try {
-    const version = await getLastVersion(
-      cfg,
-      { contentType: opts.contentType, entryId: opts.entry, branchId: branch },
-      call,
-    );
-    const out = opts.out ?? join(OUTPUT, "entries", `${opts.contentType}-${opts.entry}.json`);
+    const version = opts.version
+      ? {
+          ...(await getEntryVersion(
+            cfg,
+            { contentType: opts.contentType, entryId: opts.entry, versionId: opts.version },
+            call,
+          )),
+          // Point the file at the branch it will be restored onto, not wherever the version was made.
+          branchId: branch,
+        }
+      : await getLastVersion(
+          cfg,
+          { contentType: opts.contentType, entryId: opts.entry, branchId: branch },
+          call,
+        );
+    const out =
+      opts.out ??
+      join(
+        OUTPUT,
+        "entries",
+        `${opts.contentType}-${opts.entry}${opts.version ? `@${opts.version}` : ""}.json`,
+      );
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify(version, null, 2)}\n`);
     if (opts.json) {
@@ -202,7 +264,14 @@ export async function pullCommand(
       return 0;
     }
     console.log(`${chalk.green("✓")} ${out}`);
-    if (version.inheritedFromMain) {
+    if (opts.version) {
+      console.log(
+        chalk.dim(
+          `  a past version — put it back with: vtex-cms restore --file ${out} --branch ${branch}`,
+        ),
+      );
+    }
+    if ("inheritedFromMain" in version && version.inheritedFromMain) {
       console.log(
         chalk.dim("  (this branch has no changes to this entry yet — content read from main)"),
       );

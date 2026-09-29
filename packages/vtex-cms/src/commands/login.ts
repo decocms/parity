@@ -7,6 +7,7 @@ import {
   type ManageCaller,
   callManage,
   listEntries,
+  listStores,
   resolveTarget,
   saveTarget,
   savedTargetFile,
@@ -14,6 +15,32 @@ import {
 } from "../client.ts";
 import { describeSession, runVtexLogin, sessionAdvice, sessionState, vtexBin } from "../session.ts";
 import { fail } from "./shared.ts";
+
+/**
+ * The account's one store, or an error naming the choices. Asks the stores endpoint the Admin's
+ * store picker reads; only when that is unavailable does it fall back to inferring from entries —
+ * which cannot see a store that has no content yet, the exact state of a fresh migration target.
+ */
+async function discoverStore(cfg: Config, call: ManageCaller): Promise<string> {
+  const named = await listStores(cfg, call).catch(() => null);
+  if (named) {
+    if (named.length === 1) return named[0]!.id;
+    throw new Error(
+      named.length === 0
+        ? `${cfg.account} has no stores. Pass --store <id>.`
+        : `${cfg.account} has ${named.length} stores: ${named.map((s) => `"${s.id}"${s.name ? ` (${s.name})` : ""}`).join(", ")}. Pass --store <id>.`,
+    );
+  }
+  // `listEntries` is account-wide — no store in its path — which is why it can answer this at all.
+  const entries = await listEntries(cfg, {}, call);
+  const stores = [...new Set(entries.map((e) => e.storeId).filter(Boolean))];
+  if (stores.length === 1) return stores[0]!;
+  throw new Error(
+    stores.length === 0
+      ? `${cfg.account} has no entries to read a store id from. Pass --store <id>.`
+      : `${cfg.account} has entries in ${stores.map((s) => `"${s}"`).join(", ")}. Pass --store <id>.`,
+  );
+}
 
 /**
  * `vtex login` plus the one thing it does not know: the store id. Every other command needs both,
@@ -50,21 +77,10 @@ export async function loginCommand(
     const token = tokenFromVtexSession(deps.home);
     if (!token)
       return fail(new Error("Logged in, but no session token was written. Run it again."));
-    // `listEntries` is account-wide — no store in its path — which is exactly why it can answer this.
     const cfg: Config = { account: opts.account, store: "", token };
+    const call = deps.call ?? callManage;
     try {
-      const entries = await listEntries(cfg, {}, deps.call ?? callManage);
-      const stores = [...new Set(entries.map((e) => e.storeId).filter(Boolean))];
-      if (stores.length !== 1) {
-        return fail(
-          new Error(
-            stores.length === 0
-              ? `${opts.account} has no entries to read a store id from. Pass --store <id>.`
-              : `${opts.account} has entries in ${stores.map((s) => `"${s}"`).join(", ")}. Pass --store <id>.`,
-          ),
-        );
-      }
-      store = stores[0]!;
+      store = await discoverStore(cfg, call);
     } catch (err) {
       return fail(err);
     }
