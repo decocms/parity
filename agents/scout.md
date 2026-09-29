@@ -1,6 +1,6 @@
 ---
 name: scout
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Read, Grep, Glob, WebFetch]
 ---
 

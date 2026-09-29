@@ -1,6 +1,6 @@
 ---
 name: fallbacker
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
