@@ -84,6 +84,48 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
+      # What this release actually changes, against the previous release tag. Three things ship
+      # from this repo and a merge usually touches one of them; the announcement should say which
+      # instead of telling everyone to update everything.
+      - name: Detect what changed
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # From the parent: on a re-run this very commit is already tagged, and would compare to itself.
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
+          changed() {
+            # No previous tag: everything is new.
+            if [ -z "$PREV" ]; then echo true; return; fi
+            git diff --quiet "$PREV" "$GITHUB_SHA" -- "$@" && echo false || echo true
+          }
+          echo "parity=$(changed packages/parity)" >> "$GITHUB_OUTPUT"
+          echo "vtexcms=$(changed packages/vtex-cms)" >> "$GITHUB_OUTPUT"
+          # Not .claude-plugin/plugin.json: every release bumps it, so it would always read "changed".
+          echo "plugin=$(changed skills agents commands hooks)" >> "$GITHUB_OUTPUT"
+          # One line per change since the last release: "#446 feat(vtex-cms): …". PRs land both as
+          # merge commits and as squashes, and the title lives in a different place in each.
+          {
+            echo "prs<<EOF"
+            for sha in $(git log --first-parent --format=%H "${PREV:+$PREV..}$GITHUB_SHA" | head -15); do
+              subj=$(git log -1 --format=%s "$sha")
+              case "$subj" in "chore(release):"*) continue ;; esac
+              if [ "$(git rev-list --parents -n1 "$sha" | wc -w)" -gt 2 ]; then
+                # Merge commit: the PR title is the first line of the body.
+                num=$(echo "$subj" | grep -o '#[0-9]\+' | head -1 || true)
+                title=$(git log -1 --format=%b "$sha" | sed -n '/./{p;q;}')
+              else
+                # Squash merge: "title (#123)" in the subject itself.
+                num=$(echo "$subj" | grep -o '(#[0-9]\+)$' | tr -d '()' || true)
+                title=$(echo "$subj" | sed 's/ (#[0-9]*)$//')
+              fi
+              echo "${num:+$num }$title"
+            done | head -10
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
       - name: Compute next version
         id: version
         shell: bash
@@ -117,17 +159,27 @@ jobs:
       # vtex-cms goes first: parity's published package.json depends on it by version, so that
       # version has to exist on npm before parity's does. Same version rule as parity's (see the
       # header) — the helper is shared so the two can never disagree about it.
+      # Only when it changed: a version per merge with no change in it is noise for everyone who
+      # installed it. Parity still pins whatever vtex-cms is current, published now or before.
       - name: Publish @decocms/vtex-cms
         id: vtexcms
         shell: bash
         working-directory: packages/vtex-cms
         run: |
           set -euo pipefail
+          if [ "${{ steps.changes.outputs.vtexcms }}" != "true" ]; then
+            CURRENT=$(npm view @decocms/vtex-cms version)
+            echo "next=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "vtex-cms unchanged since ${{ steps.changes.outputs.prev }} — pinning $CURRENT"
+            exit 0
+          fi
           NEXT=$(node ../../.github/scripts/next-version.cjs .)
           node ../../.github/scripts/set-version.cjs package.json "$NEXT"
           bun run build
           npm publish
           echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
           echo "Published @decocms/vtex-cms@$NEXT"
 
       - name: Set version
@@ -222,6 +274,11 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           VERSION: ${{ steps.version.outputs.next }}
           TAG: ${{ steps.version.outputs.tag }}
+          VTEX_CMS_VERSION: ${{ steps.vtexcms.outputs.next }}
+          VTEX_CMS_PUBLISHED: ${{ steps.vtexcms.outputs.published }}
+          PARITY_CHANGED: ${{ steps.changes.outputs.parity }}
+          PLUGIN_CHANGED: ${{ steps.changes.outputs.plugin }}
+          PRS: ${{ steps.changes.outputs.prs }}
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.version.outputs.tag }}
           # The bot avatar. Discord fetches it itself, so this has to be a public
           # URL rather than an upload — served from this repo via raw. Pointed at
@@ -252,28 +309,46 @@ jobs:
           #     commits, and `plugin update` then applies them.
           # Announcing only the npm line left plugin users with no way to get the
           # change they were just told about.
+          # Only the parts this release touched get a field, so the message answers "do I need to
+          # update anything?" at a glance. The parity CLI still publishes on every merge — the
+          # plugin's version rides on it — but only gets a field when its code changed.
           jq -n \
             --arg version "$VERSION" \
             --arg url "$RELEASE_URL" \
             --arg image "$IMAGE_URL" \
-            '{
+            --arg vtexVersion "$VTEX_CMS_VERSION" \
+            --arg vtexPublished "$VTEX_CMS_PUBLISHED" \
+            --arg parityChanged "$PARITY_CHANGED" \
+            --arg pluginChanged "$PLUGIN_CHANGED" \
+            --arg prs "$PRS" \
+            '
+            def block(s): "```\n" + s + "\n```";
+            ([ (if $parityChanged == "true" then "CLI parity" else empty end),
+               (if $vtexPublished == "true" then "vtex-cms" else empty end),
+               (if $pluginChanged == "true" then "plugin" else empty end) ]) as $parts
+            | {
                username: "parity",
                avatar_url: $image,
                embeds: [{
                  title: ("@decocms/parity v" + $version),
                  url: $url,
-                 description: "Nova versão publicada.",
+                 description: (if ($parts | length) > 0
+                   then "Atualizou: **" + ($parts | join(" · ")) + "**"
+                   else "Só manutenção — nada muda para quem usa." end),
                  color: 5814783,
-                 fields: [
-                   {
-                     name: "CLI",
-                     value: ("```\nnpm i -g @decocms/parity@" + $version + "\n```")
-                   },
-                   {
-                     name: "Plugin do Claude Code",
-                     value: "```\nclaude plugin marketplace update parity\nclaude plugin update parity@parity\n```\nReinicie o Claude Code para aplicar."
-                   }
-                 ]
+                 fields: (
+                   [ (if $prs != "" then { name: "Mudanças", value: $prs } else empty end),
+                     (if $parityChanged == "true" then
+                       { name: "CLI parity", value: block("npm i -g @decocms/parity@" + $version) }
+                      else empty end),
+                     (if $vtexPublished == "true" then
+                       { name: ("vtex-cms v" + $vtexVersion), value: block("npm i -g @decocms/vtex-cms@" + $vtexVersion) }
+                      else empty end),
+                     (if $pluginChanged == "true" then
+                       { name: "Plugin do Claude Code",
+                         value: (block("claude plugin marketplace update parity\nclaude plugin update parity@parity") + "\nReinicie o Claude Code para aplicar.") }
+                      else empty end) ]
+                 )
                }]
              }' \
             | curl -sS --fail-with-body -X POST "$DISCORD_WEBHOOK" \
