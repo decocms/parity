@@ -78,6 +78,10 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `vtex-cms login <account>` | `vtex login`, plus the store id — saved so no env is needed after |
 | `vtex-cms whoami` | Account, store and session the next command will use, and where each came from. No request; exit 1 if a human has to log in |
 | `vtex-cms export --branch <id>` | Every entry of the store to a directory, one `pull`-shaped file each — the snapshot to take before writing anything |
+| `vtex-cms import <dir> --branch <id>` | `push` every file in a directory, skipping unchanged ones — the way back from `export` |
+| `vtex-cms branch ls\|create\|rm\|validate` | Branches, with the checks the Admin applies before it calls |
+| `vtex-cms open --entry <id>` | The Admin URL for an entry (opened in a browser at a terminal) |
+| `vtex-cms rm --entry <id> [--branch <id>]` | Delete — through review with `--branch`, everywhere now without |
 | `vtex-cms doctor` | Sections the repo declares vs. sections published on the account |
 | `vtex-cms schema push` | Upload `cms/faststore/schema.json` to the registry as a new version |
 | `vtex-cms ls` | Entries, or branches with `--branches` |
@@ -85,7 +89,7 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `vtex-cms diff` | A pulled file against the branch it came from |
 | `vtex-cms push` | Commit it back — dry run unless `--yes` |
 | `vtex-cms restore` | Re-commit a backup file against the entry's current head — the real rollback |
-| `vtex-cms undo` | Delete an entry outright via the platform's `undo` endpoint — **not** a revert |
+| `vtex-cms undo` | **Deprecated.** Deletes via the platform's `undo` endpoint — **not** a revert. Use `rm` or `restore` |
 
 ### `doctor` — run this first
 
@@ -203,6 +207,34 @@ listing is account-wide, so entries of other stores are skipped; if that leaves 
 and names the stores it did see — an empty export is almost always a wrong store id, not an empty
 store. One entry failing does not stop the rest, but it does make the exit code 1, and
 `index.json` says which.
+
+## Branches, and why the checks are client-side
+
+The branch calls (`branch create`, `branch rm`, `rm --branch`) are the ones the Admin's own
+Content Platform UI sends, same paths and same bodies. What that UI also does, and the API does
+**not**, is decide whether a call makes sense: the platform accepts it and leaves whatever state
+results for the next merge to find. So every rule the Admin applies before calling is applied here
+too, and every case it would not offer is refused rather than sent:
+
+- `branch create`: name non-empty, not `main`, not already used; description at most 120
+  characters. Always a content branch (`isDev: false`) — dev branches pin a schema version and are
+  the Admin's to manage.
+- `branch rm`: never `main`, and the dry run points at `export` first — it drops every unmerged
+  change.
+- `rm --branch`: reads the entry's versions first, as the Admin does, and refuses when there is no
+  version on `main` (nothing to delete from main), when it is already marked, or when the branch
+  has unmerged changes to it (discard those first — a state the Admin never produces).
+- `branch validate` prints the Admin's pre-publish check as it comes back.
+
+**Merging is not here**, on purpose: publishing to the live store is the step all of this exists to
+leave with a human. `vtex-cms open --branch <id>` gets them to it.
+
+## `import`
+
+A loop over `push`, not a second write path: each file gets the stale check, the render check, the
+backup and the data-plane read-back that a single `push` gets. What it adds is skipping files whose
+content already matches the branch, and one summary line. An entry that moved since the file was
+read fails as stale — `restore --file` is how to put that one back regardless.
 
 ## Rollback: `restore`, not `undo`
 

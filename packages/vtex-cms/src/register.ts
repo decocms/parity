@@ -11,9 +11,17 @@ import {
   pushCommand,
   restoreCommand,
 } from "./commands/entries.ts";
+import {
+  branchCreateCommand,
+  branchLsCommand,
+  branchRmCommand,
+  branchValidateCommand,
+} from "./commands/branch.ts";
 import { exportCommand } from "./commands/export.ts";
+import { importCommand } from "./commands/import.ts";
 import { loginCommand, whoamiCommand } from "./commands/login.ts";
 import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
+import { openCommand } from "./commands/open.ts";
 import { createCommand, renameCommand, rmCommand, undoCommand } from "./commands/pages.ts";
 import { doctorCommand, schemaPushCommand } from "./commands/schema.ts";
 
@@ -62,6 +70,111 @@ export function registerCommands(cmd: Command): Command {
               contentType: opts.contentType,
               out: opts.out,
               json: Boolean(opts.json),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("branch")
+        .description("Branches: where content waits for review before a human publishes it.")
+        .addCommand(
+          new Command("ls")
+            .description("List branches — their ids are what every write needs.")
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (opts) => {
+              process.exit(await branchLsCommand({ json: Boolean(opts.json) }));
+            }),
+        )
+        .addCommand(
+          new Command("create")
+            .description(
+              "Create a content branch, the same call the Admin makes. Refuses a name already in use. Dry run unless --yes.",
+            )
+            .argument("<name>", "Branch name")
+            .option(
+              "--description <text>",
+              "Shown in the Admin's branch list (max 120 characters, as the Admin allows)",
+            )
+            .option("--author <email>", "Author (default: the logged-in VTEX user)")
+            .option("--yes", "Actually create. Without it, this is a dry run.", false)
+            .option("--json", "Emit structured JSON instead of human-readable text", false)
+            .action(async (name, opts) => {
+              process.exit(
+                await branchCreateCommand({
+                  name,
+                  description: opts.description,
+                  author: opts.author,
+                  yes: Boolean(opts.yes),
+                  json: Boolean(opts.json),
+                }),
+              );
+            }),
+        )
+        .addCommand(
+          new Command("rm")
+            .description(
+              "Drop a branch and every change on it that was not merged. Never main. Dry run unless --yes.",
+            )
+            .argument("<id>", "Branch id")
+            .option("--author <email>", "Author (default: the logged-in VTEX user)")
+            .option("--yes", "Actually drop it. Without it, this is a dry run.", false)
+            .action(async (id, opts) => {
+              process.exit(
+                await branchRmCommand({ branch: id, author: opts.author, yes: Boolean(opts.yes) }),
+              );
+            }),
+        )
+        .addCommand(
+          new Command("validate")
+            .description(
+              "Run the Admin's pre-publish validation on a branch and print its answer. Publishing itself stays in the Admin, with a human.",
+            )
+            .argument("<id>", "Branch id")
+            .action(async (id) => {
+              process.exit(await branchValidateCommand({ branch: id }));
+            }),
+        ),
+    )
+    .addCommand(
+      new Command("open")
+        .description(
+          "Print the Admin URL for an entry (or the branch list), and open it when run at a terminal.",
+        )
+        .option("--entry <id>", "Entry to open")
+        .option("--branch <id>", "Branch to open it on (default: main)")
+        .option("--content-type <name>", "Skip the entry lookup")
+        .option("--print", "Only print the URL", false)
+        .action(async (opts) => {
+          process.exit(
+            await openCommand({
+              entry: opts.entry,
+              branch: opts.branch,
+              contentType: opts.contentType,
+              print: Boolean(opts.print),
+            }),
+          );
+        }),
+    )
+    .addCommand(
+      new Command("import")
+        .description(
+          "Push every entry file in a directory (an `export`, or a folder of `pull`s) onto a branch — each through the same checks as `push`, skipping the ones that did not change. Dry run unless --yes.",
+        )
+        .argument("<dir>", "Directory of entry files")
+        .requiredOption("--branch <id>", "Target branch")
+        .option("--message <text>", "Commit message")
+        .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
+        .option("--yes", "Actually write. Without it, this is a dry run.", false)
+        .option("--allow-main", "Permit committing straight to main", false)
+        .action(async (dir, opts) => {
+          process.exit(
+            await importCommand({
+              dir,
+              branch: opts.branch,
+              message: opts.message,
+              author: opts.author,
+              yes: Boolean(opts.yes),
+              allowMain: Boolean(opts.allowMain),
             }),
           );
         }),
@@ -279,18 +392,32 @@ export function registerCommands(cmd: Command): Command {
     .addCommand(
       new Command("rm")
         .description(
-          "Destroy an entry and every version of it, on every branch. Dry run unless --yes.",
+          "Delete an entry. With --branch, through review: marked for deletion on that branch, still live until it is merged, undone like any branch change. Without --branch, outright — every version, every branch, immediately. Dry run unless --yes.",
         )
         .requiredOption("--entry <id>", "Entry id")
+        .option(
+          "--branch <id>",
+          "Delete through this branch (delete-on-merge) instead of everywhere now",
+        )
+        .option("--content-type <name>", "Skip the entry lookup (--branch only)")
+        .option("--author <email>", "Commit author for --branch (default: the logged-in VTEX user)")
         .option("--yes", "Actually delete. Without it, this is a dry run.", false)
         .action(async (opts) => {
-          process.exit(await rmCommand({ entry: opts.entry, yes: Boolean(opts.yes) }));
+          process.exit(
+            await rmCommand({
+              entry: opts.entry,
+              branch: opts.branch,
+              contentType: opts.contentType,
+              author: opts.author,
+              yes: Boolean(opts.yes),
+            }),
+          );
         }),
     )
     .addCommand(
       new Command("undo")
         .description(
-          "Delete an entry outright via the platform's `undo` endpoint — NOT a revert, since an entry with one version (every entry `create` makes) has nothing to drop but itself. Use `restore` for a non-destructive rollback. Dry run unless --yes and --allow-delete.",
+          "DEPRECATED — use `rm` (delete) or `restore` (roll back). Deletes an entry outright via the platform's `undo` endpoint — NOT a revert, since an entry with one version (every entry `create` makes) has nothing to drop but itself. Use `restore` for a non-destructive rollback. Dry run unless --yes and --allow-delete.",
         )
         .requiredOption("--entry <id>", "Entry id")
         .requiredOption("--branch <id>", "Branch id")

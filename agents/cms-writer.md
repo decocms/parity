@@ -31,7 +31,7 @@ Nothing after it.
 ```bash
 parity cms whoami                          # exit 1 → a human must log in: stop, blocked
 parity cms doctor --repo <target repo>     # ALWAYS before a write
-parity cms ls --branches                   # branch ids
+parity cms branch ls                       # branch ids
 parity cms pull --content-type <ct> --entry <id> --branch <branchId> --out entry.json
 # edit entry.json
 parity cms diff --file entry.json          # exit 1 when it differs — that is expected
@@ -95,8 +95,14 @@ see above. The Admin's own create form is broken on FastStore accounts.)
 - **Do not invent content.** If a field has no source, leave it and say so in
   `signal`. Placeholder copy in a client's CMS is worse than an empty field,
   because nobody knows it is fake.
-- Rollback is `parity cms undo --entry <id> --branch <branchId> --yes`. The
-  remote is backed up under `parity-output/cms-backups/` before every write.
+- Rollback is `parity cms restore --file <backup> --yes` — never `undo`, which
+  deletes the entry. The remote is backed up under `vtex-cms-output/backups/`
+  before every write, and `push` prints the exact restore command.
+- To delete an entry, `parity cms rm --entry <id> --branch <branchId>`: it is
+  marked for deletion on the branch and stays live until a human merges. It
+  refuses entries it cannot safely mark (see its error) — report those.
+- To hand a page to a human, `parity cms open --entry <id> --branch <branchId> --print`
+  gives the Admin URL. Put it in `signal`.
 
 ## Token rules
 

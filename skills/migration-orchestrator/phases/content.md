@@ -42,9 +42,10 @@ line rather than silently skipping.
    client opens the page.
 
    Before the first write of the migration, have `runner` take a snapshot:
-   `parity cms export --branch main`. It is the only record of what the
-   client's entries said before we touched them, and every file in it is a
-   `restore` input.
+   `parity cms export --branch main`, and record the directory it prints as
+   `cms.snapshot`. It is the only record of what the client's entries said
+   before we touched them, and every file in it is a `restore` input. Skip it
+   on a resume that already has one.
 
 3. **Write one entry per dispatch.** Dispatch `cms-writer` with the content type
    + entry id (or slug), the branch id, and the change. It returns
@@ -70,7 +71,10 @@ line rather than silently skipping.
 ## Two things you own, because they are decisions and not execution
 
 - **The branch.** Pick one working branch for the migration and pass its **id**
-  to every call. Never `main`: promoting content to the live site is a human
+  to every call. If there is none yet, have `runner` create it —
+  `parity cms branch create "<site> migration" --yes` prints the id — and
+  record it as `cms.branchId` in `.parity/migration.json` so a resume reuses
+  it. Never `main`: promoting content to the live site is a human
   action in the Admin, where whoever owns the content reviews the diff. A
   migration that publishes content itself has taken a decision that was not
   offered to it.

@@ -14,6 +14,8 @@ import {
   getContentTypes,
   getLastVersion,
   listEntries,
+  listEntryVersions,
+  markDeleteOnMerge,
   renameEntry,
   undoEntry,
 } from "../client.ts";
@@ -106,6 +108,11 @@ export async function undoCommand(
   },
   call: ManageCaller = callManage,
 ): Promise<number> {
+  console.error(
+    chalk.yellow(
+      "! `undo` is deprecated — it deletes, it does not revert. Delete through review with `rm --entry <id> --branch <id>`, roll back with `restore --file <backup>`.",
+    ),
+  );
   const cfg = config();
   if (!cfg) return 1;
   const branch = resolveBranch(opts.branch, Boolean(opts.allowMain));
@@ -343,15 +350,95 @@ export async function createCommand(
   }
 }
 
-/** Deletes an entry outright — every version, every branch. `restore` is the reversible one; `undo` is not. */
+/**
+ * Why `delete-on-merge` must not be sent for this entry, or null when it may.
+ *
+ * The platform accepts the call whatever the entry's state and leaves the result for the next
+ * merge to find — the Admin is what keeps it sane, by only offering the action on an entry it has
+ * just read the versions of. So read them too, and refuse every case that is not the plain one:
+ * - no version on `main` → there is nothing on main to delete; the entry lives only on branches.
+ * - already marked → a second mark is not idempotent-by-contract, it is just unknown.
+ * - pending changes on this branch → "edit and also delete" is a state the Admin never produces;
+ *   discard the changes first.
+ * The last rule is stricter than anything observed in the Admin. It costs one extra step on a rare
+ * case and rules out a state nobody has seen the platform merge.
+ */
+async function deleteOnMergeRefusal(
+  cfg: Config,
+  args: { entryId: string; branch: string; contentType?: string },
+  call: ManageCaller,
+): Promise<string | null> {
+  const contentType =
+    args.contentType ??
+    (await listEntries(cfg, {}, call)).find((e) => e.id === args.entryId)?.contentTypeId;
+  if (!contentType) return `No entry ${args.entryId} on ${cfg.account}/${cfg.store}.`;
+  const versions = await listEntryVersions(cfg, { contentType, entryId: args.entryId }, call);
+  if (!versions.some((v) => v.branchName === "main")) {
+    return `${args.entryId} has no version on main, so there is nothing to delete from main on merge. To drop an entry that only exists on branches: \`vtex-cms rm --entry ${args.entryId} --yes\`.`;
+  }
+  if (versions.some((v) => v.isDeleteFromMainOnMerge)) {
+    return `${args.entryId} is already marked for deletion on merge.`;
+  }
+  if (versions.some((v) => v.branchId === args.branch && v.branchName !== "main")) {
+    return `${args.entryId} has unmerged changes on ${args.branch}. Discard them in the Admin (\`vtex-cms open --entry ${args.entryId} --branch ${args.branch}\`) before marking it for deletion.`;
+  }
+  return null;
+}
+
+/**
+ * Deletes an entry. With `--branch`, through review (`delete-on-merge`); without, outright — every
+ * version, every branch, immediately. `undo` used to be the third way to delete and is deprecated
+ * in favour of this: it only ever deleted, whatever its name said.
+ */
 export async function rmCommand(
-  opts: { entry: string; yes?: boolean },
+  opts: { entry: string; branch?: string; contentType?: string; author?: string; yes?: boolean },
   call: ManageCaller = callManage,
 ): Promise<number> {
   const cfg = config();
   if (!cfg) return 1;
+
+  // With a branch, deletion is a branch change: live on main until someone merges, undone like any
+  // other change. It is the delete to reach for in a migration, so it is the one `--branch` picks.
+  if (opts.branch !== undefined) {
+    const branch = resolveBranch(opts.branch, false);
+    if (branch instanceof Error) return fail(branch);
+    try {
+      const refusal = await deleteOnMergeRefusal(
+        cfg,
+        { entryId: opts.entry, branch, contentType: opts.contentType },
+        call,
+      );
+      if (refusal) return fail(new Error(refusal));
+    } catch (err) {
+      return fail(err);
+    }
+    if (!opts.yes) {
+      console.log(
+        chalk.yellow(
+          `dry run — would mark ${opts.entry} for deletion on ${branch}. It stays live until the branch is merged. Pass --yes.`,
+        ),
+      );
+      return 0;
+    }
+    const author = resolveAuthor(opts.author);
+    if (author instanceof Error) return fail(author);
+    try {
+      await markDeleteOnMerge(cfg, { branchId: branch, entryId: opts.entry, author }, call);
+      console.log(
+        `${chalk.green("✓")} ${opts.entry} marked for deletion on ${branch} — removed from main when it merges`,
+      );
+      return 0;
+    } catch (err) {
+      return fail(err);
+    }
+  }
+
   if (!opts.yes) {
-    console.log(chalk.yellow(`dry run — would destroy ${opts.entry} on every branch. Pass --yes.`));
+    console.log(
+      chalk.yellow(
+        `dry run — would destroy ${opts.entry} on every branch, now. Pass --yes. (To delete through review instead: --branch <id>.)`,
+      ),
+    );
     return 0;
   }
   try {

@@ -156,6 +156,13 @@ export const callManage: ManageCaller = async <T>(cfg: Config, req: ManageReques
 export interface Branch {
   id: string;
   name: string;
+  description?: string | null;
+  /** Set once the branch was merged, or when a merge is scheduled for it. */
+  mergedAt?: string | null;
+  /** A dev branch pins a schema version, for trying a schema before publishing it. */
+  isDev?: boolean;
+  schemaVersion?: string | null;
+  updatedAt?: string;
 }
 
 export interface EntrySummary {
@@ -531,4 +538,114 @@ export async function getDeliveryEntry(
     cfg,
     `${DATA}/${cfg.account}/${cfg.store}/${args.contentType}/entries/slug/${slug}`,
   );
+}
+
+/*
+ * Branch lifecycle. None of this is in the public docs either; the calls below are verbatim what
+ * the Admin's Content Platform UI (content-platform-ui, a Next.js app) sends from its API module —
+ * same paths, same bodies. `isDev`/`schemaVersion` are the Admin's "dev branch" toggle, which pins
+ * the branch to a schema version; a plain content branch sends `isDev: false` and no version.
+ */
+
+export async function createBranch(
+  cfg: Config,
+  args: { name: string; description?: string; author: string },
+  call: ManageCaller = callManage,
+): Promise<Branch | null> {
+  const res = await call<Partial<Branch> | null>(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/branches`,
+    method: "POST",
+    body: {
+      name: args.name,
+      description: args.description ?? "",
+      author: args.author,
+      isDev: false,
+    },
+  });
+  // The Admin never reads the response — it refetches the list. Trust an id if one came back and
+  // let the caller find it by name otherwise, the same way `create` finds its duplicate.
+  return res && typeof res.id === "string" ? (res as Branch) : null;
+}
+
+/** Drops the branch and every unmerged change on it. The Admin sends the author in the body. */
+export async function deleteBranch(
+  cfg: Config,
+  args: { branchId: string; author: string },
+  call: ManageCaller = callManage,
+): Promise<void> {
+  await call(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${args.branchId}`,
+    method: "DELETE",
+    body: { author: args.author },
+  });
+}
+
+/** What the Admin runs before offering "publish". The response shape is not pinned here. */
+export async function validateBranch(
+  cfg: Config,
+  args: { branchId: string },
+  call: ManageCaller = callManage,
+): Promise<unknown> {
+  return call(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${args.branchId}/validate`,
+  });
+}
+
+export interface EntryVersionRow {
+  branchId: string;
+  branchName: string;
+  isDeleteFromMainOnMerge?: boolean;
+}
+
+/**
+ * Where an entry has versions — one row per branch that touched it, `main` included. The Admin
+ * reads this before every "undo changes" / "delete from main" decision, because the platform does
+ * not make those decisions itself: it accepts the call and leaves whatever state results.
+ */
+export async function listEntryVersions(
+  cfg: Config,
+  args: { contentType: string; entryId: string },
+  call: ManageCaller = callManage,
+): Promise<EntryVersionRow[]> {
+  const res = await call<unknown>(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/${args.contentType}/entries/${args.entryId}/versions`,
+  });
+  if (!Array.isArray(res)) {
+    throw new Error(
+      `versions of ${args.entryId}: expected a list, got ${res === null ? "null" : typeof res}`,
+    );
+  }
+  return res as EntryVersionRow[];
+}
+
+/**
+ * Deletion as a branch change: the entry stays live on `main` until the branch is merged, and the
+ * mark is undone like any other branch change. This is the delete a migration wants — reviewable
+ * and reversible — as opposed to `deleteEntry`, which is immediate and everywhere.
+ */
+export async function markDeleteOnMerge(
+  cfg: Config,
+  args: { branchId: string; entryId: string; author: string },
+  call: ManageCaller = callManage,
+): Promise<void> {
+  await call(cfg, {
+    path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${args.branchId}/entries/${args.entryId}/delete-on-merge`,
+    method: "POST",
+    // Verbatim the Admin's message, so the entry's history reads the same whoever marked it.
+    body: { author: args.author, message: "Marked for delete from main on merge" },
+  });
+}
+
+/**
+ * The Admin page for an entry, or for the branch list. Routes are the Admin UI's own
+ * (`/content-platform/branches/[branchId]/form/[storeId]/[content-type]/entries/[id]`), and `main`
+ * is addressed by the literal id `main`, as the UI does.
+ */
+export function adminUrl(
+  cfg: Pick<Config, "account" | "store">,
+  target?: { branchId: string; contentType: string; entryId: string },
+): string {
+  const base = `https://${cfg.account}.myvtex.com/admin/content-platform/branches`;
+  if (!target) return base;
+  return `${base}/${target.branchId}/form/${cfg.store}/${target.contentType}/entries/${target.entryId}`;
 }

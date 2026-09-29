@@ -86,7 +86,7 @@ export function resolveAuthor(explicit: string | undefined): string | Error {
  * different branch entirely. Only ids address a branch, and `main` is the one name that resolves.
  */
 export function resolveBranch(branch: string | undefined, allowMain: boolean): string | Error {
-  if (!branch) return new Error("--branch <id> is required. `vtex-cms ls --branches` lists them.");
+  if (!branch) return new Error("--branch <id> is required. `vtex-cms branch ls` lists them.");
   if (branch === "main") {
     return allowMain
       ? "main"
@@ -94,7 +94,7 @@ export function resolveBranch(branch: string | undefined, allowMain: boolean): s
   }
   if (!UUID.test(branch)) {
     return new Error(
-      `"${branch}" is not a branch id. Branch names do not address a branch — pass the uuid from \`vtex-cms ls --branches\`.`,
+      `"${branch}" is not a branch id. Branch names do not address a branch — pass the uuid from \`vtex-cms branch ls\`.`,
     );
   }
   return branch;
