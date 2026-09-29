@@ -47,7 +47,10 @@ not porting. Say so to the user.
    catches `product-shelf`↔`ProductShelf` but NOT `product-hero`↔`HeroSwiper`.
    So read the target's sections and map each plan row to its semantic equivalent
    yourself before flipping status — otherwise a mature target reads as ~2 done /
-   25 pending and you dispatch porters to re-do finished work. Rows with no target
+   25 pending and you dispatch porters to re-do finished work. A concept match must
+   also agree on **role and scope** — a page-level `product-summary` block is not a
+   shelf's `ProductSummary` card — so when two candidates fit, prefer leaving the row
+   `pending` over marking the wrong one done. Rows with no target
    equivalent stay `pending`; rows that are pure DOM plumbing → `skipped`.
 5. **Classify each page.** For every `pages[]` row, decide readiness and record
    it: `parity plan set-page-status <path> <pending|code|done|skipped> --dir
