@@ -1,5 +1,12 @@
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
 import { Command } from "commander";
+import {
+  studioCommentCommand,
+  studioMoveCommand,
+  studioShowCommand,
+  studioTakeCommand,
+  studioTasksCommand,
+} from "./commands/studio.ts";
 import { auditCommand } from "./commands/audit.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
@@ -598,6 +605,101 @@ program
       )
       .action((name, verdict, opts) => {
         process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at }));
+      }),
+  );
+
+program
+  .command("studio")
+  .description(
+    "Work the deco Studio task board: list tasks, read one, take one, move it, comment. Needs PARITY_STUDIO_URL (…/api/<org>/mcp/self) + PARITY_STUDIO_TOKEN. Writes are dry runs unless --yes.",
+  )
+  .addCommand(
+    new Command("tasks")
+      .description(
+        "List the board's tasks, most urgent first. Done, archived and merged cards are hidden unless --all or --status asks for them.",
+      )
+      .option("--status <list>", "Only these columns, comma-separated (e.g. todo,in_review)")
+      .option("--repo <owner/name>", "Only tasks on this repository")
+      .option("--type <type>", "bug | feature | chore | spike | security")
+      .option("--search <text>", "Match title or description")
+      .option("--all", "Include done, archived and merged cards", false)
+      .option("--limit <n>", "Show at most n", (v) => Number(v))
+      .option("--json", "Emit structured JSON instead of human-readable text", false)
+      .action(async (opts) => {
+        process.exit(
+          await studioTasksCommand({
+            status: opts.status,
+            repo: opts.repo,
+            type: opts.type,
+            search: opts.search,
+            all: Boolean(opts.all),
+            limit: opts.limit,
+            json: Boolean(opts.json),
+          }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("show")
+      .description("One task in full: description, linked PRs and open comments.")
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .option("--json", "Emit structured JSON instead of human-readable text", false)
+      .action(async (task, opts) => {
+        process.exit(await studioShowCommand({ task, json: Boolean(opts.json) }));
+      }),
+  )
+  .addCommand(
+    new Command("take")
+      .description(
+        "Take a task: move it to in_progress and comment who took it, so nobody starts it twice. Only from triage/todo unless --force; refuses a column with an automation unless --allow-automation. Dry run unless --yes.",
+      )
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .option("--by <name>", "Name for the comment (default: git user.name)")
+      .option("--force", "Take it even if it is past todo", false)
+      .option("--allow-automation", "Allow landing it in a column that starts the board's agent", false)
+      .option("--yes", "Actually move it. Without it, this is a dry run.", false)
+      .action(async (task, opts) => {
+        process.exit(
+          await studioTakeCommand({
+            task,
+            by: opts.by,
+            force: Boolean(opts.force),
+            allowAutomation: Boolean(opts.allowAutomation),
+            yes: Boolean(opts.yes),
+          }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("move")
+      .description(
+        "Move a task to another column (triage, todo, in_progress, in_review, approved, merged, post_deploy_validation, done, archived — whatever this board has). Refuses a column with an automation unless --allow-automation. Dry run unless --yes.",
+      )
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .argument("<column>", "Target column key")
+      .option("--comment <text>", "Also leave a comment saying why")
+      .option("--allow-automation", "Allow landing it in a column that starts the board's agent", false)
+      .option("--yes", "Actually move it. Without it, this is a dry run.", false)
+      .action(async (task, column, opts) => {
+        process.exit(
+          await studioMoveCommand({
+            task,
+            to: column,
+            comment: opts.comment,
+            allowAutomation: Boolean(opts.allowAutomation),
+            yes: Boolean(opts.yes),
+          }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("comment")
+      .description("Comment on a task, prefixed [parity] so `plan notes` never reads it back as client input. Dry run unless --yes.")
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .argument("<body>", "Comment text")
+      .option("--yes", "Actually post it. Without it, this is a dry run.", false)
+      .action(async (task, body, opts) => {
+        process.exit(await studioCommentCommand({ task, body, yes: Boolean(opts.yes) }));
       }),
   );
 
