@@ -31,7 +31,13 @@ function fakeClaude(dir: string) {
   return bin;
 }
 
-function fire(dir: string, extra: Record<string, unknown> = {}) {
+// The suite may itself run inside Conductor; its CONDUCTOR_* vars must not
+// leak into the hook under test.
+const baseEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !k.startsWith("CONDUCTOR_")),
+);
+
+function fire(dir: string, extra: Record<string, unknown> = {}, env: Record<string, string> = {}) {
   execFileSync("node", [script], {
     input: JSON.stringify({
       hook_event_name: "StopFailure",
@@ -43,10 +49,11 @@ function fire(dir: string, extra: Record<string, unknown> = {}) {
     }),
     cwd: dir,
     env: {
-      ...process.env,
+      ...baseEnv,
       PARITY_CLAUDE_BIN: fakeClaude(dir),
+      PARITY_CONDUCTOR_BIN: fakeClaude(dir),
       PARITY_PROBE_INTERVAL_MS: "10",
-      CONDUCTOR_API_KEY: "",
+      ...env,
     },
   });
 }
@@ -79,6 +86,25 @@ describe("on-limit StopFailure hook", () => {
     expect(
       JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8")).pid,
     ).toBeUndefined();
+  });
+
+  it("resumes into the same chat in a Conductor cloud workspace", async () => {
+    const dir = migrationDir("fix");
+    fire(dir, {}, { CONDUCTOR_SESSION_ID: "chat-1", CONDUCTOR_API_TOKEN: "t" });
+    expect(await waitFor(() => events(dir).some((e) => e.type === "resumed"))).toBe(true);
+    expect(events(dir).find((e) => e.type === "resumed").via).toBe("conductor");
+    expect(readFileSync(join(dir, "calls.log"), "utf8")).toContain(
+      "message create --session chat-1 --message /parity:resume",
+    );
+  });
+
+  it("skips Conductor in the desktop app, where its API cannot reach the chat", async () => {
+    const dir = migrationDir("fix");
+    const env = { CONDUCTOR_SESSION_ID: "chat-1", CONDUCTOR_API_KEY: "k", CONDUCTOR_IS_LOCAL: "1" };
+    fire(dir, {}, env);
+    expect(await waitFor(() => events(dir).some((e) => e.type === "resumed"))).toBe(true);
+    expect(events(dir).find((e) => e.type === "resumed").via).toBe("claude --bg");
+    expect(readFileSync(join(dir, "calls.log"), "utf8")).not.toContain("message create");
   });
 
   it("touches nothing when no migration is active (false-positive fixture)", () => {
@@ -115,5 +141,26 @@ describe("on-limit StopFailure hook", () => {
     const log = events(dir);
     expect(log).toHaveLength(1);
     expect(log[0].type).toBe("resume-gave-up");
+  });
+});
+
+describe("resume-notice SessionStart hook", () => {
+  const notice = resolve(root, "hooks", "resume-notice.mjs");
+  const run = (dir: string, env: Record<string, string>) =>
+    execFileSync("node", [notice], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: dir }),
+      cwd: dir,
+      env: { ...baseEnv, ...env },
+      encoding: "utf8",
+    });
+
+  it("warns in the Conductor desktop app during an active migration", () => {
+    expect(run(migrationDir("fix"), { CONDUCTOR_IS_LOCAL: "1" })).toContain("background");
+  });
+
+  it("stays silent outside Conductor, in the cloud, or with no active migration", () => {
+    expect(run(migrationDir("fix"), {})).toBe("");
+    expect(run(migrationDir("fix"), { CONDUCTOR_IS_LOCAL: "0" })).toBe("");
+    expect(run(migrationDir("done"), { CONDUCTOR_IS_LOCAL: "1" })).toBe("");
   });
 });

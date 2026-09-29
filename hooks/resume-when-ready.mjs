@@ -10,7 +10,11 @@
 //
 // Two ways back in, most faithful first:
 //   1. Conductor — `conductor message create` posts into the SAME chat, as if
-//      the user had typed it. Needs CONDUCTOR_API_KEY in the session's env.
+//      the user had typed it. Cloud workspaces only: the Conductor API does not
+//      reach the desktop app's local workspaces (CONDUCTOR_IS_LOCAL=1), so
+//      there it is skipped rather than tried and failed. Machine-launched cloud
+//      workspaces get CONDUCTOR_API_TOKEN for free; CONDUCTOR_API_KEY is a
+//      user key for the others.
 //   2. `claude --bg --resume <id>` — works anywhere (headless, terminal). If
 //      the original chat is still open this runs a copy of the session.
 
@@ -52,7 +56,8 @@ for (;;) {
 }
 
 let via = null;
-if (paused.conductorSessionId && process.env.CONDUCTOR_API_KEY) {
+const conductorToken = process.env.CONDUCTOR_API_KEY || process.env.CONDUCTOR_API_TOKEN;
+if (paused.conductorSessionId && conductorToken && process.env.CONDUCTOR_IS_LOCAL !== "1") {
   const args = ["message", "create", "--session", paused.conductorSessionId, "--message", PROMPT];
   if (run(CONDUCTOR, args, paused.cwd)) via = "conductor";
 }

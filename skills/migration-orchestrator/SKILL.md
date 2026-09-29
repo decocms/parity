@@ -178,9 +178,16 @@ Before leaving a run overnight, the operator should do two things:
   until morning, and nothing detects that. The list covers `parity`, `git`, `gh
   pr`, the package manager and the target's `gates`, and denies
   `git push --force`.
-- **Pick where it resumes.** With `CONDUCTOR_API_KEY` in the session's env it
-  resumes in the same Conductor chat. Without it, it resumes via
-  `claude --bg --resume`, which is a background copy (`claude agents` lists it).
+- **Know where it resumes.** In a Conductor **cloud** workspace it resumes in
+  the same chat. That uses `CONDUCTOR_API_TOKEN`, which machine-launched cloud
+  workspaces set automatically, or a user `CONDUCTOR_API_KEY`. Everywhere else,
+  including the Conductor desktop app, whose local workspaces the Conductor API
+  cannot reach, it resumes via `claude --bg --resume`. That session continues
+  outside the chat and has full context: `claude agents` lists it, and
+  `claude attach <id>` opens it.
+
+When the session-start briefing carries an "unattended-resume notice", tell the
+user once, in their language, where a paused run will come back.
 
 ## Phase machine
 

@@ -29,7 +29,8 @@ main-thread bash is denied with a reminder to dispatch to `runner` instead
 (subagents and non-migration sessions are unaffected).
 
 If a turn dies on a usage limit, a `StopFailure` hook pauses the migration and
-resumes it with `/parity:resume` once the limit clears. No retry click is
+resumes it with `/parity:resume` once the limit clears (in the same chat only in a
+Conductor cloud workspace; otherwise as a background session). No retry click is
 needed (see "Unattended runs" in the orchestrator skill).
 
 ## State file
