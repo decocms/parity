@@ -225,15 +225,15 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
     ])
       sh(repo, "config", k as string, v as string);
     writeFileSync(join(repo, "package.json"), "{}\n");
-    sh(repo, "add", "."),
-      sh(repo, "commit", "-qm", "one"),
-      sh(repo, "push", "-q", "origin", "main");
+    sh(repo, "add", ".");
+    sh(repo, "commit", "-qm", "one");
+    sh(repo, "push", "-q", "origin", "main");
     const stale = sh(repo, "rev-parse", "HEAD");
     // origin moves on; the reviewer's checkout stays on an old local branch
     writeFileSync(join(repo, "app.txt"), "new\n");
-    sh(repo, "add", "."),
-      sh(repo, "commit", "-qm", "two"),
-      sh(repo, "push", "-q", "origin", "main");
+    sh(repo, "add", ".");
+    sh(repo, "commit", "-qm", "two");
+    sh(repo, "push", "-q", "origin", "main");
     sh(repo, "checkout", "-q", "-b", "old", stale);
     mkdirSync(join(repo, ".parity", "tasks", "t1"), { recursive: true });
     mkdirSync(join(repo, "node_modules"));

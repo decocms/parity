@@ -894,7 +894,7 @@ export function prPlan(planDir: string, id: string, baseOverride?: string) {
   const commits = git(
     "log",
     "--format=%h %s",
-    cut ? `${cut}..${branch}` : `-1`,
+    cut ? `${cut}..${branch}` : "-1",
     ...(cut ? [] : [branch]),
   )
     .split("\n")
