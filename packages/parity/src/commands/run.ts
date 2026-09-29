@@ -1733,7 +1733,7 @@ export function parsePagePair(entry: string): PagePathPair {
  * DO NOT validate against the prod site here — invalid paths just yield 404
  * captures and surface as obvious diffs later.
  */
-function resolveExplicitPages(
+export function resolveExplicitPages(
   pagesFile: string | undefined,
   pagesList: string | undefined,
 ): PagePathPair[] | null {

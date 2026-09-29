@@ -1,5 +1,10 @@
 # Roadmap → parity 1.0.0
 
+> **Historical — not maintained since 2026-08-19.** Kept for the release criteria and the issue
+> learnings below. The 1.0.0 cut never happened: the project kept shipping 0.x patches (0.33.x as
+> of 2026-09-29) and the plan moved to migration automation. Current direction lives in
+> [`PLAN.md`](../../../PLAN.md); open work in [`NEXT.md`](../../../NEXT.md).
+>
 > Artefato de tracking do release 1.0.0. Atualizado a cada milestone.
 > Regra operacional: **nenhum milestone fecha com PR aberto**.
 

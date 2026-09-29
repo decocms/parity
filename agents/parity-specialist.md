@@ -37,7 +37,7 @@ delta does not reproduce between runs, suspect the page before the component.
 | task | condition | command |
 |---|---|---|
 | full-run | pagePairs is empty | `parity run --prod <prodUrl> --cand <candUrl> --visual-pages 5` |
-| full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages-file <path>` (write the pagePairs file first, as `prod->cand` lines) |
+| full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages "<prodPath>-><candPath>,<samePath>"` — `--pages` takes `prod->cand` pairs inline, so there is no file to write (this agent has no Write tool) |
 | full-run | fast pre-check | `parity run --prod <prodUrl> --cand <candUrl> --preset smoke` (then `--preset full` when smoke is clean) |
 | full-run | scope to one area | `parity run --prod <prodUrl> --cand <candUrl> --only <modules> --why "<reason>"` |
 | section | selector same both sides | `parity section --prod <prod+path> --cand <cand+path> --selector "<sel>" --prompt` |

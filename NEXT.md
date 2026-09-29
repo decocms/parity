@@ -29,6 +29,12 @@ contradictions, gaps, or stale references.
 
 ## 2. Agent definitions — model choices and tool sets
 
+> **Status (2026-09-29 audit):** `runner`'s JSON contract is done (`agents/runner.md` — the
+> `PARITY_RESULT:` last line, parsed by the orchestrator); `reviewer` exists; the
+> `parity-specialist` two-step is gone (`--pages` takes `prod->cand` pairs inline — the agent has
+> no Write tool). **Still open:** porter model tiering, and it should wait for bottleneck data
+> from a traced run (§5).
+
 **Why:** Model assignments in `agents/*.md` were reasonable guesses, not
 benchmarks. The wrong model on a hot path (runner too heavy, porter too light)
 burns tokens or produces bad output.
@@ -57,33 +63,48 @@ a real run.
 
 **Open items:**
 
-### 3a. `reconcile` phase — matching logic
+### 3a. `reconcile` phase — matching logic — DONE
+
+> **DONE.** `phases/reconcile.md` step 4: match by concept, and a concept match must also agree
+> on role and scope; ambiguous rows stay `pending`.
 The current description says "mark matching components as done" using
 case-insensitive name matching. This will false-positive on name collisions
 (e.g. a VTEX IO `product-summary` block vs a FastStore `ProductSummary`
 section that's actually a different component). Define a stricter matching
 policy: role + scope + approximate visual footprint from the capture.
 
-### 3b. `porting` parallelism
+### 3b. `porting` parallelism — DONE
+
+> **DONE.** `phases/porting.md`: globals one at a time, then page components in parallel only
+> when their write targets do not overlap.
 The skill says "parallel where safe, sequential when global scope dependency".
 It doesn't define the dependency graph. Globals (Navbar, Footer) must complete
 before pages that reference them. Write the actual ordering algorithm or
 simplify to: all globals first (sequential), then all page components
 (parallel, capped at 4).
 
-### 3c. `fix` phase — PR merge gate
+### 3c. `fix` phase — PR merge gate — DONE
+
+> **DONE.** `phases/triage-fix.md`: `gh pr merge --auto` when available, else pause and ask; never
+> advance to `parity` on an unmerged fix.
 Fixers create PRs but the orchestrator doesn't wait for CI or merge them before
 the next parity run. In a real project with branch protection the PRs sit open
 and the dev server stays unpatched. Add a step: after each fixer creates a PR,
 check if auto-merge is enabled; if not, pause and ask the user to merge.
 
-### 3d. `template-bootstrap` for FastStore
+### 3d. `template-bootstrap` for FastStore — OBSOLETE
+
+> **OBSOLETE.** `phases/repo-setup.md` Step 0 checks/clones/creates the repo, and FastStore now
+> copies `deco-sites/storefront-faststore` — there is no Onboarding question to stall on.
 The skill says "user must provide the repo (created via VTEX Onboarding)". This
 is correct but needs a cleaner UX: the orchestrator should detect if the target
 dir already exists and skip the question; if not, give the user the exact
 Onboarding URL and wait. Currently it would just stall.
 
-### 3e. State file location
+### 3e. State file location — DONE
+
+> **DONE.** `SKILL.md`: `target.dir` if set, else walk up to a `package.json`/git remote matching
+> `target.repo`, else ask.
 `.parity/migration.json` is created in "the TARGET repo". When the user runs
 `/parity:migrate` from a different directory (e.g. the parity repo itself), the
 file goes in the wrong place. The orchestrator should walk up from `cwd` looking
@@ -91,7 +112,12 @@ for a `package.json` that matches `target.repo`, or ask explicitly.
 
 ---
 
-## 4. Tests
+## 4. Tests — DONE
+
+> **Status (2026-09-29):** 4a–4d are all covered — `tests/migrate/plan.test.ts`,
+> `tests/migrate/sources.test.ts` (incl. `detectSource`), and `resolveExplicitPages` in
+> `tests/commands/run-page-pairs.test.ts`. The plugin layer's own guard is `check-refs` plus
+> `tests/plugin/manifest.test.ts`.
 
 **Why:** There are zero tests for the plugin layer (agents, skills, orchestrator).
 The parity CLI has 1131 tests; the plugin has none.
@@ -120,7 +146,7 @@ erroring. 4a-4d below are still open.
 - `decoFresh.inventory()` finds all `.tsx` files under `sections/` and none elsewhere.
 - `vtexIo.inventory()` parses a `.jsonc` block file correctly (strips `// comments`).
 
-### 4c. Integration test for the `run.ts` pair syntax (already partially done)
+### 4c. Integration test for the `run.ts` pair syntax — DONE
 Extend `tests/commands/run-page-pairs.test.ts` to cover:
 - A `--pages-file` with mixed simple and arrow entries produces the right `PagePathPair[]`.
 - `resolveExplicitPages` with both `pagesFile` and `pagesList` set: file wins.
@@ -133,6 +159,10 @@ Add a test that creates a temp dir with a minimal `deno.json` + `fresh.gen.ts` +
 ---
 
 ## 5. Real migration dry-run
+
+> **PARTIAL.** Real runs happened (VTEX IO → FastStore v4, #230; farmrio, #181 and §16). Not yet
+> traced end to end: deco/Fresh → TanStack through `deco-migrate` + `/parity:migrate`, with
+> per-agent time/tokens — which is what §2's porter tiering is waiting on.
 
 Before the plugin is usable, run it on an actual site:
 
@@ -149,7 +179,10 @@ Document any failures as issues in `decocms/parity` with label `plugin-dryrun`.
 
 ---
 
-## 6. FastStore v4 — template bootstrap automation
+## 6. FastStore v4 — template bootstrap automation — RESOLVED
+
+> **RESOLVED.** `phases/repo-setup.md` + `target-faststore-v4/SKILL.md`: copy
+> `deco-sites/storefront-faststore`, set the store via env or `discovery.config.js`.
 
 The current `target-faststore-v4/SKILL.md` says "user must provide the repo via
 VTEX Onboarding". Investigate whether the starter repo can be cloned and
@@ -222,7 +255,7 @@ orchestrator updates the file in-place as components are ported. Add a helper
 
 ---
 
-## 10. `reviewer` agent not written
+## 10. `reviewer` agent not written — RESOLVED
 
 **Why it matters:** The plan table included a `reviewer` agent (Sonnet, read-only,
 gates auto-merge before the benchmark phase). The orchestrator skill references it
@@ -237,7 +270,7 @@ CSS, (c) no edits to `.faststore/` or `*.gen.ts`, (d) all gates listed in
 
 ---
 
-## 11. `commands/resume.md` not written
+## 11. `commands/resume.md` not written — RESOLVED
 
 **Why it matters:** The plan listed four commands: migrate, status, validate,
 resume. `resume.md` was never created, so `/parity:resume` doesn't exist.
@@ -249,7 +282,7 @@ many turns).
 
 ---
 
-## 12. Root `AGENTS.md` / `CLAUDE.md` missing
+## 12. Root `AGENTS.md` / `CLAUDE.md` missing — RESOLVED
 
 **Why it matters:** Claude Code reads `AGENTS.md` / `CLAUDE.md` at the repo root
 to orient itself. After the monorepo move the root has none — so any agent working
@@ -297,7 +330,9 @@ source code, not captured live").
 
 ---
 
-## 15. `sync-skills` not in root workspace scripts
+## 15. `sync-skills` not in root workspace scripts — RESOLVED
+
+> **RESOLVED.** Root `package.json` has `sync-skills` and `sync-skills:check`.
 
 **Why it matters:** `sync-skills` and `sync-skills:check` were added to
 `packages/parity/package.json` but not to the root `package.json`'s scripts. From
@@ -494,26 +529,74 @@ worksheet having compared nothing — the exact outcome the page loop refuses. A
 could not look" keeps the row open.
 
 
+## 17. `vtex-cms` — what the extraction left open
+
+The Content Platform CLI moved to `packages/vtex-cms` (`@decocms/vtex-cms`, PR #446). Its read and
+branch calls are the Admin UI's own, read off its bundle, and several were verified read-only
+against a live account. What is still open:
+
+### 17a. Validate entry `data` against the schema before committing
+The platform validates almost nothing server-side; the Admin's entry **form** does, before it
+commits. `push`/`import`/`create` only check that every section is published (`unrenderableSections`)
+and read the result back from the data plane. They do not check field types, required props or
+locale keys. The form-page bundle (`/content-platform/branches/[branchId]/form/...`) was not in
+the capture that produced the branch calls — save that page's JS and port its validation.
+
+### 17b. Browser login, verified end to end
+`vtex-cms login` reimplements the toolbelt's OAuth loopback (`src/auth.ts`) and is covered against
+a faked VTEX ID. It has not yet been run against real SSO. The refresh path (`refreshtoken/admin`)
+is likewise only tested against a fake.
+
+### 17c. Response shapes not pinned
+- `branch validate` prints the pre-publish check raw; its shape has not been seen.
+- `branch create` falls back to finding the new branch by name when the POST does not echo it —
+  whether it does is unconfirmed.
+- `rm --branch` (delete-on-merge) refuses entries with pending branch changes. That rule is
+  stricter than anything observed in the Admin; relax it once the Admin's own guard is read.
+
+### 17d. Not built on purpose
+`merges` (publish a branch) and scheduled publishing (`PUT branches/{id}` with `mergedAt`) exist in
+the Admin's API. Publishing stays a human action; `open --branch` gets them to it.
+
+---
+
+## 18. Studio task board — reading it, not just writing to it
+
+`parity studio tasks|show|take|move|comment` (PR #449) made the board readable; before it,
+`plan board --board studio` only pushed parity's page cards. Open:
+
+- **Assignee.** `take` cannot set `assigneeId`: the token in use cannot list org members
+  (`ORGANIZATION_MEMBER_LIST` answered empty), so there is no reliable user id. The name goes in a
+  comment instead. Needs a "who am I" from the Studio side, or a member-list permission.
+- **Write-side lanes.** Pages still map onto five columns (`LANE_TO_STUDIO`). The board now has
+  nine (`approved`, `merged`, `post_deploy_validation`, `archived`); nothing parity does maps onto
+  them yet, and a page card should probably never claim `merged`.
+- **The orchestrator does not read the board.** A migration could take its next page from the
+  client's board instead of only publishing to it — decide whether that is a direction worth
+  having before wiring it.
+
+---
+
 ## Priority order for a follow-up PR
 
-Done: **8, 9, 14** (orchestrator plan-state loop) and **10, 11, 12, 13** (reviewer
-agent, resume command, root AGENTS.md, TanStack template). Remaining:
+**Audited 2026-09-29** — every item was checked against the code, not against its own label.
+Closed since the last pass: 3a–3e, 4a–4d, 6, 15, and §2's runner/reviewer/specialist bullets.
 
-**§16 is closed.** Everything in it is either shipped, or measured and
-deliberately not built (16f), or waiting on data nobody has yet (16e). Two
-judgement calls are left and they belong to a person, not a queue: the
-command's **name**, and whether `heatmap`'s noise number and `parity variance`
-should become one concept.
+What is actually left, most useful first:
 
-What the chain of §16 fixes bought, on the site it was all measured against:
-its home page went from **unmeasurable** (23.3% of the frame in motion, over
-the ceiling, inconclusive forever) to measurable — and immediately reported a
-candidate **1198px shorter than prod**, which no amount of tolerance tuning
-would ever have surfaced.
+1. **17a — schema validation before a CMS commit.** The platform does not validate; today a
+   wrong field type or locale key commits and breaks the page. Needs the Admin form's bundle.
+2. **§1 — skills round 2.** Nobody has read the kept skills end to end. Includes replacing the
+   two `tanstack/*` stubs with the upstream files (checked against current `@decocms/start`) and a
+   live `sync-skills:check` (needs `gh auth`).
+3. **§5 — a traced deco/Fresh → TanStack run**, with per-agent time and tokens. Unblocks §2's
+   porter tiering with data instead of a guess.
+4. **17b/17c — verify `vtex-cms login` against real SSO** and pin the unseen response shapes.
+5. **§18 — Studio board follow-ups** (assignee, the new lanes, whether the orchestrator reads it).
+6. **16e** — the heatmap mask ceiling, once more than one site has been measured.
 
-1. **Tests 4a–4d** — catch regressions in the new code.
-2. **15** (sync-skills at root) — convenience, low risk.
-3. **Everything else** in any order.
+Two calls belong to a person, not a queue: the name of the isolated-component command
+(`PLAN.md` §9.5) and whether `heatmap`'s noise number and `parity variance` become one concept.
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)

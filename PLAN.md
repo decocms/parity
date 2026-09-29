@@ -429,6 +429,12 @@ Content entry is the second-largest human cost after visual judgement.
   until the client opens the page), dispatches `cms-writer` one entry at a time,
   and verifies the page actually renders what was written. Writing to `main` is
   not available to it: promoting content is a human action in the Admin.
+- **The write path is its own package** — `@decocms/vtex-cms` (`packages/vtex-cms`,
+  mounted as `parity cms`), usable without parity or the VTEX toolbelt. Its
+  branch, export/import and history commands are the Admin UI's own API calls,
+  and because the platform validates almost nothing server-side, each repeats
+  the check the Admin makes before calling. Open: validating entry `data`
+  against the schema before a commit, as the Admin's form does (NEXT.md §17).
 - **Schema quality is already graded** by `porter` rule 10 and the triager's
   editability checks — `@title` on every field, groups past ~8 fields, unions
   over free strings, no hardcoded copy past ~25 chars. Still open: reporting it
