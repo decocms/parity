@@ -32,6 +32,17 @@
           }
         ]
       }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit|overloaded|server_error",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/on-limit.mjs\""
+          }
+        ]
+      }
     ]
   }
 }
