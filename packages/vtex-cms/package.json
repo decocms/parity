@@ -13,7 +13,13 @@
   "bugs": {
     "url": "https://github.com/decocms/parity/issues"
   },
-  "keywords": ["vtex", "faststore", "content-platform", "cms", "cli"],
+  "keywords": [
+    "vtex",
+    "faststore",
+    "content-platform",
+    "cms",
+    "cli"
+  ],
   "bin": {
     "vtex-cms": "dist/cli.js"
   },
@@ -24,7 +30,12 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "src", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "bun build src/cli.ts src/index.ts --target=node --outdir=dist --external chalk --external commander --external vtex && chmod +x dist/cli.js",
     "check": "tsc --noEmit",
@@ -32,7 +43,8 @@
     "deadcode": "knip",
     "lint": "biome lint .",
     "fmt": "biome format --write .",
-    "prepublishOnly": "bun run check && bun run build"
+    "prepublishOnly": "bun run check && bun run build",
+    "test:coverage": "vitest run --coverage.enabled --coverage.include='src/**'"
   },
   "engines": {
     "node": ">=20",

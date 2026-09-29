@@ -81,6 +81,7 @@
       "devDependencies": {
         "@biomejs/biome": "^1.9.4",
         "@types/node": "^22.10.0",
+        "@vitest/coverage-v8": "^2.1.8",
         "knip": "^6.13.1",
         "typescript": "^5.7.2",
         "vitest": "^2.1.8",
@@ -3225,8 +3226,6 @@
     "@vtex/cli-plugin-workspace/@vtex/api/ramda": ["ramda@0.26.1", "", {}, "sha512-hLWjpy7EnsDBb0p+Z3B7rPi3GDeRG5ZtiI33kJhTt+ORCd38AbAIjB/9zRIUoeTbE/AVX5ZkU7m6bznsvrf8eQ=="],
 
     "@vtex/cli-plugin-workspace/@vtex/api/semver": ["semver@5.7.2", "", { "bin": { "semver": "bin/semver" } }, "sha512-cBznnQ9KjJqU67B52RMC65CMarK2600WFnbkcaiwWq3xy/5haFJlshgnpjovMVJ+Hff49d8GEn0b87C5pDQ10g=="],
-
-    "@vtex/cli-plugin-workspace/@vtex/api/stats-lite": ["stats-lite@github:vtex/node-stats-lite#a0b5ee9", { "dependencies": { "isnumber": "~1.0.0" } }, "vtex-node-stats-lite-a0b5ee9", "sha512-vYq9l3qGgHulavN6V/K7JFhwOG/u6eiWYQwXHaClBfE3AtPBKDjaHerdvRrNDISw/c6EnIlO3VQoU4ZGWcYdnA=="],
 
     "@vtex/cli-plugin-workspace/ora/chalk": ["chalk@3.0.0", "", { "dependencies": { "ansi-styles": "^4.1.0", "supports-color": "^7.1.0" } }, "sha512-4D3B6Wf41KOYRFdszmDqMCGq5VV/uMAB273JILmO+3jAlh8X4qDtdtgCR3fxtbLEMzSx22QdhnDcJvu2u1fVwg=="],
 

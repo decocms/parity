@@ -2,8 +2,10 @@
 
 import { writeFileSync } from "node:fs";
 import chalk from "chalk";
+import type { Config } from "../client.ts";
 import {
   type FetchBytes,
+  type MediaPutter,
   collectMediaUrls,
   nodeFetchBytes,
   putMedia,
@@ -57,6 +59,7 @@ export async function mediaScanCommand(opts: {
 export async function mediaRehostCommand(
   opts: { file: string; yes?: boolean; json?: boolean },
   fetchBytes: FetchBytes = nodeFetchBytes,
+  putter: (cfg: Config) => MediaPutter = putMedia,
 ): Promise<number> {
   const cfg = config();
   if (!cfg) return 1;
@@ -83,7 +86,7 @@ export async function mediaRehostCommand(
   try {
     const { data, report } = await rehostMedia(local.data, {
       fetchBytes,
-      put: putMedia(cfg),
+      put: putter(cfg),
       account: cfg.account,
     });
     const failed = report.filter((r) => !r.rehosted);

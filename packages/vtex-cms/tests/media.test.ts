@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { localeSwitch } from "../src/authoring.ts";
-import { collectMediaUrls, foreignMedia, rehostMedia } from "../src/media.ts";
+import { collectMediaUrls, foreignMedia, putMedia, rehostMedia } from "../src/media.ts";
 import type { FetchBytes } from "../src/media.ts";
 
 /** The dead Cuida recipe image that prompted this module: an Azure blob with an expired SAS. */
@@ -114,5 +114,99 @@ describe("rehostMedia", () => {
       account: "electroluxecfaststore",
     });
     expect(calls).toBe(0);
+  });
+});
+
+describe("putMedia — o gateway GraphQL", () => {
+  const cfg = { account: "acme", store: "s", token: "tok" };
+  const file = { bytes: Buffer.from("jpegbytes"), filename: "hero.jpg", mimetype: "image/jpeg" };
+  const UPLOADED = "https://acme.vtexassets.com/assets/vtex.file-manager-graphql/images/x___1.jpg";
+
+  /** Routes each POST by the GraphQL operation it carries and records the headers it was sent with. */
+  function gateway(
+    opts: { galleryHit?: string; uploadFailures?: number; uploadError?: string } = {},
+  ) {
+    const seen: { op: string; headers: Record<string, string> }[] = [];
+    let failures = opts.uploadFailures ?? 0;
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const headers = init.headers as Record<string, string>;
+        if (init.body instanceof FormData) {
+          seen.push({ op: "upload", headers });
+          if (opts.uploadError) return json({ errors: [{ message: opts.uploadError }] });
+          if (failures-- > 0) return new Response("boom", { status: 500 });
+          return json({ data: { uploadFile: { fileUrl: UPLOADED } } });
+        }
+        const query = JSON.parse(String(init.body)).query as string;
+        if (query.includes("contents(")) {
+          seen.push({ op: "lookup", headers });
+          const data = opts.galleryHit
+            ? { url: opts.galleryHit, name: file.filename, size: file.bytes.byteLength }
+            : null;
+          const edges = data
+            ? [
+                {
+                  node: {
+                    variants: {
+                      edges: [
+                        { node: { configurationDataSets: [{ configurations: [{ data }] }] } },
+                      ],
+                    },
+                  },
+                },
+              ]
+            : [];
+          return json({ data: { contents: { edges } } });
+        }
+        seen.push({ op: "register", headers });
+        return json({ data: { createContent: { content: { id: "c1" } } } });
+      }),
+    );
+    return seen;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("procura, sobe e registra na galeria — sem o registro a imagem nao aparece no picker", async () => {
+    const seen = gateway();
+    expect(await putMedia(cfg)(file)).toBe(UPLOADED);
+    expect(seen.map((s) => s.op)).toEqual(["lookup", "upload", "register"]);
+  });
+
+  it("autentica por cookie, nunca Bearer — o gateway responde 401 ao Bearer", async () => {
+    const seen = gateway();
+    await putMedia(cfg)(file);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const s of seen) {
+      expect(s.headers.cookie).toBe("VtexIdclientAutCookie=tok");
+      expect(s.headers).not.toHaveProperty("authorization");
+    }
+  });
+
+  it("reaproveita o item que ja esta na galeria em vez de duplicar", async () => {
+    const seen = gateway({ galleryHit: UPLOADED });
+    expect(await putMedia(cfg)(file)).toBe(UPLOADED);
+    expect(seen.map((s) => s.op)).toEqual(["lookup"]);
+  });
+
+  it("os mesmos bytes duas vezes no mesmo job sobem uma vez so", async () => {
+    const seen = gateway();
+    const put = putMedia(cfg);
+    await put(file);
+    await put({ ...file, filename: "hero-copy.jpg" });
+    expect(seen.filter((s) => s.op === "upload")).toHaveLength(1);
+  });
+
+  it("tenta o upload de novo uma vez — o gateway derruba um de vez em quando", async () => {
+    const seen = gateway({ uploadFailures: 1 });
+    expect(await putMedia(cfg)(file)).toBe(UPLOADED);
+    expect(seen.filter((s) => s.op === "upload")).toHaveLength(2);
+  });
+
+  it("erro de token vem em HTTP 200 e ganha a dica de login", async () => {
+    gateway({ uploadError: "No admin or user token" });
+    await expect(putMedia(cfg)(file)).rejects.toThrow(/vtex-cms login/);
   });
 });

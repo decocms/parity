@@ -99,7 +99,7 @@ function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, w
   const err = body.errors?.[0]?.message;
   if (err) {
     const hint = /token|unauthor|forbidden/i.test(err)
-      ? " — run `vtex login`, the toolbelt token expires daily"
+      ? " — run `vtex-cms login`, the toolbelt token expires daily"
       : "";
     throw new Error(`${what}: ${err}${hint}`);
   }
