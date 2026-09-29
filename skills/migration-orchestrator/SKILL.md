@@ -161,6 +161,27 @@ Emit deliberately — a transition the user would want to see on the board, not
 every internal step. Never let an emit block the migration (the command fails
 open by design).
 
+## Unattended runs — usage limits pause, not kill
+
+When a turn dies on a usage/rate limit or an API outage, the `on-limit`
+StopFailure hook writes `.parity/paused.json` and emits `paused`. It then
+detaches `hooks/resume-when-ready.mjs`, which probes every 10 min and, once the
+limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
+`resume-gave-up` after 8h or 12 pauses in a day. You do nothing: resuming is
+just `/parity:resume`, so keep `migration.json` and the plan current, as you
+already must.
+
+Before leaving a run overnight, the operator should do two things:
+
+- **Allow the commands.** The run resumes under `acceptEdits`. A Bash command
+  missing from the target's `.claude/settings.json` `permissions.allow` stalls it
+  until morning, and nothing detects that. The list covers `parity`, `git`, `gh
+  pr`, the package manager and the target's `gates`, and denies
+  `git push --force`.
+- **Pick where it resumes.** With `CONDUCTOR_API_KEY` in the session's env it
+  resumes in the same Conductor chat. Without it, it resumes via
+  `claude --bg --resume`, which is a background copy (`claude agents` lists it).
+
 ## Phase machine
 
 Each phase's instructions live in its own file. **Load only the current phase's

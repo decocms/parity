@@ -1,0 +1,42 @@
+// Shared by every hook: locate the active migration for a directory.
+//
+// "Active" = `.parity/migration.json` in the dir or any parent, with a `phase`
+// that is not "done". Returns null on anything else — including unreadable
+// JSON — so every caller keeps failing open.
+
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export function findState(startDir) {
+  let dir = startDir;
+  while (dir && dir !== dirname(dir)) {
+    const candidate = join(dir, ".parity", "migration.json");
+    if (existsSync(candidate)) return candidate;
+    dir = dirname(dir);
+  }
+  return null;
+}
+
+export function activeMigration(startDir) {
+  const file = findState(startDir);
+  if (!file) return null;
+  try {
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    return state.phase && state.phase !== "done" ? { file, state } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Same shape as `emitEvent` in packages/parity/src/events.ts — the cockpit
+// tails this file. Never throws.
+export function emit(parityDir, type, data = {}) {
+  try {
+    appendFileSync(
+      join(parityDir, "events.jsonl"),
+      `${JSON.stringify({ ts: new Date().toISOString(), type, ...data })}\n`,
+    );
+  } catch {
+    /* an activity-log write must never break the hook that emitted it */
+  }
+}

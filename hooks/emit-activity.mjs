@@ -15,8 +15,9 @@
 // Fails OPEN and silent on anything else — an activity log must never break a
 // command or wedge a migration.
 
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { activeMigration } from "./lib/state.mjs";
 
 const done = () => process.exit(0);
 
@@ -37,28 +38,12 @@ if (typeof cmd !== "string" || !cmd.trim()) done();
 // often runs from a different repo and `cd`s into the target inside the command
 // (e.g. `cd /path/to/target && bun run build`), so check the command's `cd`
 // target first, then walk up from the tool cwd.
-function findState(startDir) {
-  let dir = startDir;
-  while (dir && dir !== dirname(dir)) {
-    const candidate = join(dir, ".parity", "migration.json");
-    if (existsSync(candidate)) return candidate;
-    dir = dirname(dir);
-  }
-  return null;
-}
 const cdMatch = cmd.match(/\bcd\s+(?:"([^"]+)"|'([^']+)'|([^\s&|;]+))/);
 const cdPath = cdMatch ? cdMatch[1] || cdMatch[2] || cdMatch[3] : null;
-const stateFile =
-  (cdPath && findState(resolve(cdPath))) || findState(input.cwd || process.cwd());
-if (!stateFile) done();
-
-let state = {};
-try {
-  state = JSON.parse(readFileSync(stateFile, "utf8"));
-} catch {
-  done();
-}
-if (!state.phase || state.phase === "done") done();
+const active =
+  (cdPath && activeMigration(resolve(cdPath))) || activeMigration(input.cwd || process.cwd());
+if (!active) done();
+const { file: stateFile, state } = active;
 
 // Classify the command into an event type. Broad enough that the live feed
 // reflects the agent actually working (builds, tests, setup, porting) — not just
