@@ -6,7 +6,8 @@ import type { FetchBytes } from "../src/media.ts";
 /** The dead Cuida recipe image that prompted this module: an Azure blob with an expired SAS. */
 const AZURE =
   "https://elxa3nsprod0015.blob.core.windows.net/servicehub-cms-files-prod/12%20-%20Strogonoff.jpg?sv=2020-08-04&sig=x";
-const OWN = "https://electroluxecfaststore.vtexassets.com/assets/vtex.file-manager-graphql/images/a___b.jpg";
+const OWN =
+  "https://electroluxecfaststore.vtexassets.com/assets/vtex.file-manager-graphql/images/a___b.jpg";
 
 /** An entry the way the Content Platform stores it: collections keyed by id, every leaf a switch. */
 function entry(...urls: string[]) {
@@ -24,13 +25,16 @@ function entry(...urls: string[]) {
               values: { "0": { id: 0, title: localeSwitch("R"), imageUrl: localeSwitch(url) } },
             },
           },
-        ])
+        ]),
       ),
     },
   };
 }
 
-const fetchOk: FetchBytes = async () => ({ buf: Buffer.from("jpegbytes"), contentType: "image/jpeg" });
+const fetchOk: FetchBytes = async () => ({
+  buf: Buffer.from("jpegbytes"),
+  contentType: "image/jpeg",
+});
 const fetchDead: FetchBytes = async () => null;
 
 describe("collectMediaUrls", () => {
@@ -75,7 +79,7 @@ describe("rehostMedia", () => {
     expect(collectMediaUrls(data).every((r) => r.url === OWN)).toBe(true);
   });
 
-it("keeps accents in the uploaded name — that name is what the Admin's picker shows", async () => {
+  it("keeps accents in the uploaded name — that name is what the Admin's picker shows", async () => {
     const uploaded: string[] = [];
     await rehostMedia(entry("https://cdn.old.com/files/7%20-%20Alb%C3%B3ndigas.jpg"), {
       fetchBytes: fetchOk,
@@ -88,7 +92,7 @@ it("keeps accents in the uploaded name — that name is what the Admin's picker 
     expect(uploaded).toEqual(["7 - Albóndigas.jpg"]);
   });
 
-    it("leaves an unreachable source alone and says why", async () => {
+  it("leaves an unreachable source alone and says why", async () => {
     const { data, report } = await rehostMedia(entry(AZURE), {
       fetchBytes: fetchDead,
       put: async () => OWN,

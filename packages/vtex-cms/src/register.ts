@@ -5,21 +5,16 @@
 
 import { Command } from "commander";
 import {
-  cmsCreateCommand,
-  cmsDiffCommand,
-  cmsDoctorCommand,
-  cmsLsCommand,
-  cmsMediaRehostCommand,
-  cmsMediaScanCommand,
-  cmsPullCommand,
-  cmsPushCommand,
-  cmsRenameCommand,
-  cmsRestoreCommand,
-  cmsRmCommand,
-  cmsSchemaPushCommand,
-  cmsUndoCommand,
-  loginCommand,
-} from "./commands.ts";
+  diffCommand,
+  lsCommand,
+  pullCommand,
+  pushCommand,
+  restoreCommand,
+} from "./commands/entries.ts";
+import { loginCommand } from "./commands/login.ts";
+import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
+import { createCommand, renameCommand, rmCommand, undoCommand } from "./commands/pages.ts";
+import { doctorCommand, schemaPushCommand } from "./commands/schema.ts";
 
 export const DESCRIPTION =
   "Read and write VTEX Content Platform entries — the CMS behind FastStore v4. Every write is a commit on a branch carrying the baseHash it was read at, so a concurrent edit fails the commit instead of silently winning. Start with `login <account>`; VTEX_CMS_ACCOUNT / VTEX_CMS_STORE / VTEX_CMS_TOKEN override what it saved.";
@@ -48,7 +43,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--repo <path>", "Repo holding cms/faststore/pages/", ".")
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
-          process.exit(await cmsDoctorCommand({ repo: opts.repo, json: Boolean(opts.json) }));
+          process.exit(await doctorCommand({ repo: opts.repo, json: Boolean(opts.json) }));
         }),
     )
     .addCommand(
@@ -63,7 +58,7 @@ export function registerCommands(cmd: Command): Command {
           .option("--json", "Emit structured JSON instead of human-readable text", false)
           .action(async (opts) => {
             process.exit(
-              await cmsSchemaPushCommand({
+              await schemaPushCommand({
                 repo: opts.repo,
                 version: opts.version,
                 yes: Boolean(opts.yes),
@@ -83,7 +78,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsLsCommand({
+            await lsCommand({
               contentType: opts.contentType,
               branches: Boolean(opts.branches),
               json: Boolean(opts.json),
@@ -106,7 +101,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsPullCommand({
+            await pullCommand({
               contentType: opts.contentType,
               entry: opts.entry,
               branch: opts.branch,
@@ -129,9 +124,7 @@ export function registerCommands(cmd: Command): Command {
             .requiredOption("--file <path>", "File written by `vtex-cms pull`")
             .option("--json", "Emit structured JSON instead of human-readable text", false)
             .action(async (opts) => {
-              process.exit(
-                await cmsMediaScanCommand({ file: opts.file, json: Boolean(opts.json) }),
-              );
+              process.exit(await mediaScanCommand({ file: opts.file, json: Boolean(opts.json) }));
             }),
         )
         .addCommand(
@@ -144,7 +137,7 @@ export function registerCommands(cmd: Command): Command {
             .option("--json", "Emit structured JSON instead of human-readable text", false)
             .action(async (opts) => {
               process.exit(
-                await cmsMediaRehostCommand({
+                await mediaRehostCommand({
                   file: opts.file,
                   yes: Boolean(opts.yes),
                   json: Boolean(opts.json),
@@ -163,7 +156,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsDiffCommand({
+            await diffCommand({
               file: opts.file,
               branch: opts.branch,
               json: Boolean(opts.json),
@@ -185,7 +178,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsPushCommand({
+            await pushCommand({
               file: opts.file,
               branch: opts.branch,
               message: opts.message,
@@ -217,7 +210,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsCreateCommand({
+            await createCommand({
               contentType: opts.contentType,
               slug: opts.slug,
               name: opts.name,
@@ -243,7 +236,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsRenameCommand({
+            await renameCommand({
               entry: opts.entry,
               name: opts.name,
               yes: Boolean(opts.yes),
@@ -260,7 +253,7 @@ export function registerCommands(cmd: Command): Command {
         .requiredOption("--entry <id>", "Entry id")
         .option("--yes", "Actually delete. Without it, this is a dry run.", false)
         .action(async (opts) => {
-          process.exit(await cmsRmCommand({ entry: opts.entry, yes: Boolean(opts.yes) }));
+          process.exit(await rmCommand({ entry: opts.entry, yes: Boolean(opts.yes) }));
         }),
     )
     .addCommand(
@@ -276,7 +269,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--allow-delete", "Confirm this destroys the entry, it does not revert it", false)
         .action(async (opts) => {
           process.exit(
-            await cmsUndoCommand({
+            await undoCommand({
               entry: opts.entry,
               branch: opts.branch,
               contentType: opts.contentType,
@@ -301,7 +294,7 @@ export function registerCommands(cmd: Command): Command {
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
-            await cmsRestoreCommand({
+            await restoreCommand({
               file: opts.file,
               branch: opts.branch,
               message: opts.message,

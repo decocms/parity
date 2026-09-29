@@ -43,7 +43,9 @@ function expiryOf(token: string): number | null {
   const payload = token.split(".")[1];
   if (!payload) return null;
   try {
-    const json = Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const json = Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
+      "utf8",
+    );
     const exp = (JSON.parse(json) as { exp?: number }).exp;
     return typeof exp === "number" ? exp : null;
   } catch {
@@ -106,7 +108,8 @@ export function runVtexLogin(bin: string, account: string): number {
  * (a different, already-covered failure — see `vtexCliInstalled`).
  */
 export function vtexContentPluginAdvice(
-  run: (cmd: string, args: string[]) => Buffer = (cmd, args) => execFileSync(cmd, args, { stdio: "pipe" })
+  run: (cmd: string, args: string[]) => Buffer = (cmd, args) =>
+    execFileSync(cmd, args, { stdio: "pipe" }),
 ): string | null {
   try {
     run("vtex", ["content", "--help"]);
@@ -132,7 +135,7 @@ export function sessionState(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
   now: number = Date.now(),
-  cli: string | null = vtexBin(env)
+  cli: string | null = vtexBin(env),
 ): SessionState {
   if (envToken(env)) return { status: "env-token" };
   const session = readVtexSession(home);

@@ -3,25 +3,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  type CmsCaller,
-  type CmsConfig,
-  type CmsRequest,
-  cmsConfigFromEnv,
-  resolveTarget,
-  saveTarget,
+  type Config,
+  type ManageCaller,
+  type ManageRequest,
   commitEntry,
   getLastVersion,
   getSchemaMeta,
   listSchemaVersions,
+  loadConfig,
   publishSchema,
+  resolveTarget,
+  saveTarget,
   undoEntry,
 } from "../src/client.ts";
 
-const cfg: CmsConfig = { account: "acme", store: "store1", token: "tok" };
+const cfg: Config = { account: "acme", store: "store1", token: "tok" };
 
 function recorder(result: unknown = {}) {
-  const calls: CmsRequest[] = [];
-  const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+  const calls: ManageRequest[] = [];
+  const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     return result as T;
   };
@@ -39,13 +39,13 @@ const commit = {
   author: "a@b.c",
 };
 
-describe("cmsConfigFromEnv", () => {
+describe("loadConfig", () => {
   it("devolve null quando falta account, store ou token", () => {
     const home = "/nonexistent-home";
-    expect(cmsConfigFromEnv({} as NodeJS.ProcessEnv, home)).toBeNull();
-    expect(cmsConfigFromEnv({ VTEX_CMS_ACCOUNT: "a" } as NodeJS.ProcessEnv, home)).toBeNull();
+    expect(loadConfig({} as NodeJS.ProcessEnv, home)).toBeNull();
+    expect(loadConfig({ VTEX_CMS_ACCOUNT: "a" } as NodeJS.ProcessEnv, home)).toBeNull();
     expect(
-      cmsConfigFromEnv({ VTEX_CMS_ACCOUNT: "a", VTEX_CMS_STORE: "s" } as NodeJS.ProcessEnv, home)
+      loadConfig({ VTEX_CMS_ACCOUNT: "a", VTEX_CMS_STORE: "s" } as NodeJS.ProcessEnv, home),
     ).toBeNull();
   });
 
@@ -55,7 +55,7 @@ describe("cmsConfigFromEnv", () => {
       VTEX_CMS_STORE: "s",
       VTEX_CMS_TOKEN: "t",
     } as NodeJS.ProcessEnv;
-    expect(cmsConfigFromEnv(env, "/nonexistent-home")).toEqual({ account: "a", store: "s", token: "t" });
+    expect(loadConfig(env, "/nonexistent-home")).toEqual({ account: "a", store: "s", token: "t" });
   });
 });
 
@@ -69,15 +69,34 @@ describe("resolveTarget", () => {
 
   it("VTEX_CMS_* ganha de PARITY_CMS_*, que ganha do que o login salvou", () => {
     const home = homeWith({ account: "saved", store: "sv" });
-    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "v", VTEX_CMS_STORE: "vs", PARITY_CMS_ACCOUNT: "p", PARITY_CMS_STORE: "ps" }), home)).toEqual({ account: "v", store: "vs" });
-    expect(resolveTarget(env({ PARITY_CMS_ACCOUNT: "p", PARITY_CMS_STORE: "ps" }), home)).toEqual({ account: "p", store: "ps" });
+    expect(
+      resolveTarget(
+        env({
+          VTEX_CMS_ACCOUNT: "v",
+          VTEX_CMS_STORE: "vs",
+          PARITY_CMS_ACCOUNT: "p",
+          PARITY_CMS_STORE: "ps",
+        }),
+        home,
+      ),
+    ).toEqual({ account: "v", store: "vs" });
+    expect(resolveTarget(env({ PARITY_CMS_ACCOUNT: "p", PARITY_CMS_STORE: "ps" }), home)).toEqual({
+      account: "p",
+      store: "ps",
+    });
     expect(resolveTarget(env({}), home)).toEqual({ account: "saved", store: "sv" });
   });
 
   it("so empresta o store salvo quando ele e da mesma conta — store errado responde 200 []", () => {
     const home = homeWith({ account: "saved", store: "sv" });
-    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "saved" }), home)).toEqual({ account: "saved", store: "sv" });
-    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "other" }), home)).toEqual({ account: "other", store: undefined });
+    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "saved" }), home)).toEqual({
+      account: "saved",
+      store: "sv",
+    });
+    expect(resolveTarget(env({ VTEX_CMS_ACCOUNT: "other" }), home)).toEqual({
+      account: "other",
+      store: undefined,
+    });
   });
 
   it("sem env e sem login salvo, nao inventa alvo", () => {
@@ -116,7 +135,7 @@ describe("commitEntry", () => {
     await commitEntry(cfg, commit, call);
     expect(calls[0]?.method).toBe("POST");
     expect(calls[0]?.path).toBe(
-      `api/content-platform/manage/acme/store1/branches/${commit.branchId}/commits`
+      `api/content-platform/manage/acme/store1/branches/${commit.branchId}/commits`,
     );
   });
 });
@@ -141,10 +160,14 @@ describe("getSchemaMeta", () => {
   });
 });
 
-/** Records calls against the registry's own `<T>(cfg, path, init)` signature — a different host than `callCms`. */
+/** Records calls against the registry's own `<T>(cfg, path, init)` signature — a different host than `callManage`. */
 function registryRecorder(result: unknown = {}) {
   const calls: { path: string; init?: { method?: string; body?: unknown } }[] = [];
-  const call = async <T>(_c: CmsConfig, path: string, init?: { method?: "GET" | "PUT"; body?: unknown }) => {
+  const call = async <T>(
+    _c: Config,
+    path: string,
+    init?: { method?: "GET" | "PUT"; body?: unknown },
+  ) => {
     calls.push({ path, init });
     return result as T;
   };
@@ -177,7 +200,9 @@ describe("listSchemaVersions", () => {
 describe("publishSchema", () => {
   it("recusa um $id sem versao explicita, antes de tocar a rede", async () => {
     const { calls, call } = registryRecorder();
-    await expect(publishSchema(cfg, { $id: "acme.store1" }, call)).rejects.toThrow(/explicit version/);
+    await expect(publishSchema(cfg, { $id: "acme.store1" }, call)).rejects.toThrow(
+      /explicit version/,
+    );
     expect(calls).toHaveLength(0);
   });
 
@@ -193,7 +218,7 @@ describe("getLastVersion", () => {
   /** A branch only carries entries somebody changed on it — the first edit always hits this. */
   function branchWithout(entryOnMain: Record<string, unknown>) {
     const paths: string[] = [];
-    const call: CmsCaller = async <T>(_c: CmsConfig, req: CmsRequest) => {
+    const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
       paths.push(req.path);
       if (req.path.includes("branchId=main")) return entryOnMain as T;
       throw new Error('HTTP 404 {"error":{"code":"ENTRY_VERSIONS_NOT_FOUND"}}');
@@ -203,18 +228,22 @@ describe("getLastVersion", () => {
 
   it("cai para main quando a branch nao tem override, marcando de onde veio", async () => {
     const { paths, call } = branchWithout({ branchId: "main", baseHash: "h", data: {} });
-    const v = await getLastVersion(cfg, { contentType: "home", entryId: "e1", branchId: "b1" }, call);
+    const v = await getLastVersion(
+      cfg,
+      { contentType: "home", entryId: "e1", branchId: "b1" },
+      call,
+    );
     expect(v.inheritedFromMain).toBe(true);
     expect(v.branchId).toBe("b1");
     expect(paths).toHaveLength(2);
   });
 
   it("nao mascara um 404 real em main — la nao ha de onde herdar", async () => {
-    const call: CmsCaller = async () => {
+    const call: ManageCaller = async () => {
       throw new Error('HTTP 404 {"error":{"code":"ENTRY_VERSIONS_NOT_FOUND"}}');
     };
     await expect(
-      getLastVersion(cfg, { contentType: "home", entryId: "e1", branchId: "main" }, call)
+      getLastVersion(cfg, { contentType: "home", entryId: "e1", branchId: "main" }, call),
     ).rejects.toThrow(/ENTRY_VERSIONS_NOT_FOUND/);
   });
 });

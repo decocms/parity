@@ -23,7 +23,7 @@ const SCHEMAS = "api/content-platform/schemas";
 /** The delivery/data plane — what the storefront reads. See `getDeliveryEntry`. */
 const DATA = "api/content-platform/data";
 
-export interface CmsConfig {
+export interface Config {
   /** VTEX account, e.g. `electroluxecfaststore`. */
   account: string;
   /** Store id inside the account, e.g. `electrolux`. Not the same thing as the account. */
@@ -31,7 +31,7 @@ export interface CmsConfig {
   token: string;
 }
 
-export interface CmsRequest {
+export interface ManageRequest {
   path: string;
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
@@ -41,7 +41,7 @@ export interface CmsRequest {
  * Injected so tests can record calls instead of mocking `fetch`, matching `ToolCaller` in
  * `board/studio.ts` in parity.
  */
-export type CmsCaller = <T>(cfg: CmsConfig, req: CmsRequest) => Promise<T>;
+export type ManageCaller = <T>(cfg: Config, req: ManageRequest) => Promise<T>;
 
 /**
  * The token the `vtex` toolbelt writes on `vtex login`. Reading it beats asking for a second
@@ -65,7 +65,7 @@ export function envToken(env: NodeJS.ProcessEnv = process.env): string | undefin
   return env.VTEX_CMS_TOKEN ?? env.PARITY_CMS_TOKEN;
 }
 
-export interface CmsTarget {
+export interface Target {
   account?: string;
   store?: string;
 }
@@ -75,7 +75,7 @@ export function savedTargetFile(home: string = homedir()): string {
   return join(home, ".config", "vtex-cms", "config.json");
 }
 
-function readSavedTarget(home: string): CmsTarget {
+function readSavedTarget(home: string): Target {
   try {
     const raw = JSON.parse(readFileSync(savedTargetFile(home), "utf8")) as Record<string, unknown>;
     return {
@@ -87,7 +87,10 @@ function readSavedTarget(home: string): CmsTarget {
   }
 }
 
-export function saveTarget(target: { account: string; store: string }, home: string = homedir()): string {
+export function saveTarget(
+  target: { account: string; store: string },
+  home: string = homedir(),
+): string {
   const file = savedTargetFile(home);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(target, null, 2)}\n`);
@@ -101,7 +104,10 @@ export function saveTarget(target: { account: string; store: string }, home: str
  * its account, and a wrong one answers `200 []` rather than an error (#324) — so pairing an env
  * account with a store saved for a different one would read as "this account has no content".
  */
-export function resolveTarget(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): CmsTarget {
+export function resolveTarget(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): Target {
   const account = env.VTEX_CMS_ACCOUNT ?? env.PARITY_CMS_ACCOUNT;
   const store = env.VTEX_CMS_STORE ?? env.PARITY_CMS_STORE;
   const saved = readSavedTarget(home);
@@ -113,21 +119,21 @@ export function resolveTarget(env: NodeJS.ProcessEnv = process.env, home: string
  * Returns null when anything is missing, like `studioConfigFromEnv` in parity — the caller prints
  * what to do instead of getting a stack trace.
  */
-export function cmsConfigFromEnv(
+export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
-  home: string = homedir()
-): CmsConfig | null {
+  home: string = homedir(),
+): Config | null {
   const { account, store } = resolveTarget(env, home);
   const token = envToken(env) ?? tokenFromVtexSession(home);
   if (!account || !store || !token) return null;
   return { account, store, token };
 }
 
-function baseUrl(cfg: CmsConfig): string {
+function baseUrl(cfg: Config): string {
   return `https://${cfg.account}.myvtex.com`;
 }
 
-export const callCms: CmsCaller = async <T>(cfg: CmsConfig, req: CmsRequest): Promise<T> => {
+export const callManage: ManageCaller = async <T>(cfg: Config, req: ManageRequest): Promise<T> => {
   const method = req.method ?? "GET";
   const res = await fetch(`${baseUrl(cfg)}/${req.path}`, {
     method,
@@ -145,12 +151,12 @@ export const callCms: CmsCaller = async <T>(cfg: CmsConfig, req: CmsRequest): Pr
   return (text ? JSON.parse(text) : {}) as T;
 };
 
-export interface CmsBranch {
+export interface Branch {
   id: string;
   name: string;
 }
 
-export interface CmsEntrySummary {
+export interface EntrySummary {
   id: string;
   name: string;
   contentTypeId: string;
@@ -160,7 +166,7 @@ export interface CmsEntrySummary {
   branches?: { branchId: string; branchName: string }[];
 }
 
-export interface CmsVersion {
+export interface EntryVersion {
   entryId: string;
   contentType: string;
   branchId: string;
@@ -172,21 +178,24 @@ export interface CmsVersion {
   data: Record<string, unknown>;
 }
 
-export async function listBranches(cfg: CmsConfig, call: CmsCaller = callCms): Promise<CmsBranch[]> {
-  return call<CmsBranch[]>(cfg, { path: `${MANAGE}/${cfg.account}/${cfg.store}/branches` });
+export async function listBranches(
+  cfg: Config,
+  call: ManageCaller = callManage,
+): Promise<Branch[]> {
+  return call<Branch[]>(cfg, { path: `${MANAGE}/${cfg.account}/${cfg.store}/branches` });
 }
 
 export async function listEntries(
-  cfg: CmsConfig,
+  cfg: Config,
   opts: { contentType?: string; pageSize?: number } = {},
-  call: CmsCaller = callCms
-): Promise<CmsEntrySummary[]> {
+  call: ManageCaller = callManage,
+): Promise<EntrySummary[]> {
   const params = new URLSearchParams({
     contentTypes: opts.contentType ?? "",
     page: "1",
     pageSize: String(opts.pageSize ?? 100),
   });
-  const res = await call<{ entries?: CmsEntrySummary[] }>(cfg, {
+  const res = await call<{ entries?: EntrySummary[] }>(cfg, {
     path: `${MANAGE}/${cfg.account}/entries?${params}`,
   });
   return res.entries ?? [];
@@ -199,13 +208,13 @@ export async function listEntries(
  * that is the normal state for the first edit of any entry on a fresh branch.
  */
 export async function getLastVersion(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { contentType: string; entryId: string; branchId: string },
-  call: CmsCaller = callCms
-): Promise<CmsVersion & { inheritedFromMain?: boolean }> {
+  call: ManageCaller = callManage,
+): Promise<EntryVersion & { inheritedFromMain?: boolean }> {
   const { contentType, entryId, branchId } = args;
   const at = (branch: string) =>
-    call<CmsVersion>(cfg, {
+    call<EntryVersion>(cfg, {
       path: `${MANAGE}/${cfg.account}/${cfg.store}/${contentType}/entries/${entryId}/last-version?branchId=${branch}`,
     });
   try {
@@ -252,14 +261,16 @@ export interface CommitResult {
  * `commits` table, which looks like an outage and is a bad request.
  */
 export async function commitEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   input: CommitInput,
-  call: CmsCaller = callCms
+  call: ManageCaller = callManage,
 ): Promise<CommitResult> {
   // `null` is the one legitimate absence: an entry that has no version yet. Missing or empty is a
   // caller that lost the hash, and committing without it would clobber whatever is there.
   if (input.baseHash === undefined || input.baseHash === "") {
-    throw new Error("commitEntry: baseHash is required — it is the lock against clobbering a concurrent edit");
+    throw new Error(
+      "commitEntry: baseHash is required — it is the lock against clobbering a concurrent edit",
+    );
   }
   return call<CommitResult>(cfg, {
     path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${input.branchId}/commits`,
@@ -285,9 +296,9 @@ export async function commitEntry(
  * (re-commit a backup file with a fresh baseHash) for an actual, non-destructive revert.
  */
 export async function undoEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { branchId: string; entryId: string },
-  call: CmsCaller = callCms
+  call: ManageCaller = callManage,
 ): Promise<void> {
   await call(cfg, {
     path: `${MANAGE}/${cfg.account}/${cfg.store}/branches/${args.branchId}/entries/${args.entryId}/undo`,
@@ -304,9 +315,9 @@ export async function undoEntry(
  * `200` with an empty body, so the caller has to diff the entry list to learn the new id.
  */
 export async function duplicateEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { entryId: string },
-  call: CmsCaller = callCms
+  call: ManageCaller = callManage,
 ): Promise<void> {
   await call(cfg, {
     path: `${MANAGE}/${cfg.account}/${cfg.store}/entries/${args.entryId}/duplicate`,
@@ -316,9 +327,9 @@ export async function duplicateEntry(
 
 /** Destroys an entry and every version of it, on every branch. The rollback for a failed create. */
 export async function deleteEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { entryId: string },
-  call: CmsCaller = callCms
+  call: ManageCaller = callManage,
 ): Promise<void> {
   await call(cfg, {
     path: `${MANAGE}/${cfg.account}/${cfg.store}/entries/${args.entryId}`,
@@ -328,9 +339,9 @@ export async function deleteEntry(
 
 /** The entry's display name in the Admin listing — not the slug, which lives in the version data. */
 export async function renameEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { entryId: string; name: string },
-  call: CmsCaller = callCms
+  call: ManageCaller = callManage,
 ): Promise<void> {
   await call(cfg, {
     path: `${MANAGE}/${cfg.account}/${cfg.store}/entries/${args.entryId}/rename`,
@@ -339,7 +350,7 @@ export async function renameEntry(
   });
 }
 
-export interface CmsContentType {
+export interface ContentType {
   $singleton?: boolean;
   identifierKeys?: string[];
   title?: string;
@@ -348,10 +359,10 @@ export interface CmsContentType {
 
 /** Lives outside `manage/` — the schema registry is a different service. */
 export async function getContentTypes(
-  cfg: CmsConfig,
-  call: CmsCaller = callCms
-): Promise<Record<string, CmsContentType>> {
-  return call<Record<string, CmsContentType>>(cfg, {
+  cfg: Config,
+  call: ManageCaller = callManage,
+): Promise<Record<string, ContentType>> {
+  return call<Record<string, ContentType>>(cfg, {
     path: `${SCHEMAS}/${cfg.account}.${cfg.store}/content-types`,
   });
 }
@@ -362,8 +373,8 @@ export async function getContentTypes(
  * registry's own host rather than this account-scoped one.
  */
 export async function getSchemaMeta(
-  cfg: CmsConfig,
-  call: CmsCaller = callCms
+  cfg: Config,
+  call: ManageCaller = callManage,
 ): Promise<{ $id?: string; [key: string]: unknown }> {
   return call<{ $id?: string }>(cfg, { path: `${SCHEMAS}/${cfg.account}.${cfg.store}` });
 }
@@ -384,17 +395,17 @@ export interface SchemaVersionRow {
   patch?: number;
 }
 
-/** Same DI shape as `CmsCaller`, for the registry's own host. */
+/** Same DI shape as `ManageCaller`, for the registry's own host. */
 export type RegistryCaller = <T>(
-  cfg: CmsConfig,
+  cfg: Config,
   path: string,
-  init?: { method?: "GET" | "PUT"; body?: unknown }
+  init?: { method?: "GET" | "PUT"; body?: unknown },
 ) => Promise<T>;
 
 export const callRegistry: RegistryCaller = async <T>(
-  cfg: CmsConfig,
+  cfg: Config,
   path: string,
-  init: { method?: "GET" | "PUT"; body?: unknown } = {}
+  init: { method?: "GET" | "PUT"; body?: unknown } = {},
 ): Promise<T> => {
   const method = init.method ?? "GET";
   const res = await fetch(`${REGISTRY_BASE}/${path}`, {
@@ -419,8 +430,8 @@ export const callRegistry: RegistryCaller = async <T>(
  * `fetchSchemaVersionsForSchema` in the CLI's own `registry.ts`.
  */
 export async function listSchemaVersions(
-  cfg: CmsConfig,
-  call: RegistryCaller = callRegistry
+  cfg: Config,
+  call: RegistryCaller = callRegistry,
 ): Promise<SchemaVersionRow[]> {
   try {
     const rows = await call<SchemaVersionRow[]>(cfg, `${cfg.account}.${cfg.store}/versions`);
@@ -438,13 +449,15 @@ export async function listSchemaVersions(
  * publish) already taken, in which case the registry itself answers the conflict.
  */
 export async function publishSchema(
-  cfg: CmsConfig,
+  cfg: Config,
   schema: Record<string, unknown>,
-  call: RegistryCaller = callRegistry
+  call: RegistryCaller = callRegistry,
 ): Promise<void> {
   const id = typeof schema.$id === "string" ? schema.$id : "";
   if (!id.includes("@")) {
-    throw new Error("publishSchema: schema.$id must include an explicit version (account.store@1.0.0).");
+    throw new Error(
+      "publishSchema: schema.$id must include an explicit version (account.store@1.0.0).",
+    );
   }
   await call(cfg, id, { method: "PUT", body: schema });
 }
@@ -467,7 +480,7 @@ export async function publishSchema(
  * Only published content is visible here, so a commit on a working branch legitimately will not
  * appear — callers must not treat that as a failure.
  */
-export type DeliveryCaller = <T>(cfg: CmsConfig, path: string) => Promise<T>;
+export type DeliveryCaller = <T>(cfg: Config, path: string) => Promise<T>;
 
 export interface DeliveryEntry {
   slug?: string;
@@ -475,7 +488,7 @@ export interface DeliveryEntry {
   [key: string]: unknown;
 }
 
-export const callDelivery: DeliveryCaller = async <T>(cfg: CmsConfig, path: string): Promise<T> => {
+export const callDelivery: DeliveryCaller = async <T>(cfg: Config, path: string): Promise<T> => {
   const res = await fetch(`https://${cfg.account}.vtexcommercestable.com.br/${path}`, {
     headers: { accept: "application/json" },
   });
@@ -487,15 +500,15 @@ export const callDelivery: DeliveryCaller = async <T>(cfg: CmsConfig, path: stri
 };
 
 export async function getDeliveryEntry(
-  cfg: CmsConfig,
+  cfg: Config,
   args: { contentType: string; slug: string },
-  call: DeliveryCaller = callDelivery
+  call: DeliveryCaller = callDelivery,
 ): Promise<DeliveryEntry> {
   // The client strips the leading slash before building this path; `/cuida` is addressed as
   // `.../entries/slug/cuida`.
   const slug = args.slug.replace(/^\//, "");
   return call<DeliveryEntry>(
     cfg,
-    `${DATA}/${cfg.account}/${cfg.store}/${args.contentType}/entries/slug/${slug}`
+    `${DATA}/${cfg.account}/${cfg.store}/${args.contentType}/entries/slug/${slug}`,
   );
 }

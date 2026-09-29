@@ -2,8 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CmsCaller, type CmsConfig, type CmsRequest, savedTargetFile } from "../src/client.ts";
-import { loginCommand } from "../src/commands.ts";
+import {
+  type Config,
+  type ManageCaller,
+  type ManageRequest,
+  savedTargetFile,
+} from "../src/client.ts";
+import { loginCommand } from "../src/commands/login.ts";
 
 /** A home where `vtex login` already wrote its session — what the injected login leaves behind. */
 function loggedInHome(): string {
@@ -14,11 +19,16 @@ function loggedInHome(): string {
 }
 
 function entriesIn(storeIds: string[]) {
-  const calls: { cfg: CmsConfig; req: CmsRequest }[] = [];
-  const call: CmsCaller = async <T>(cfg: CmsConfig, req: CmsRequest) => {
+  const calls: { cfg: Config; req: ManageRequest }[] = [];
+  const call: ManageCaller = async <T>(cfg: Config, req: ManageRequest) => {
     calls.push({ cfg, req });
     return {
-      entries: storeIds.map((storeId, i) => ({ id: `e${i}`, name: "x", contentTypeId: "home", storeId })),
+      entries: storeIds.map((storeId, i) => ({
+        id: `e${i}`,
+        name: "x",
+        contentTypeId: "home",
+        storeId,
+      })),
     } as T;
   };
   return { calls, call };
@@ -39,7 +49,10 @@ describe("loginCommand", () => {
     expect(await loginCommand({ account: "acme" }, { login: ok, call, home })).toBe(0);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.cfg.token).toBe("tok");
-    expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8"))).toEqual({ account: "acme", store: "store1" });
+    expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8"))).toEqual({
+      account: "acme",
+      store: "store1",
+    });
   });
 
   it("zero entries nao e 'sem store' — recusa em vez de salvar um alvo vazio", async () => {
@@ -60,7 +73,9 @@ describe("loginCommand", () => {
   it("--store dispensa a descoberta", async () => {
     const home = loggedInHome();
     const { calls, call } = entriesIn(["other"]);
-    expect(await loginCommand({ account: "acme", store: "mine" }, { login: ok, call, home })).toBe(0);
+    expect(await loginCommand({ account: "acme", store: "mine" }, { login: ok, call, home })).toBe(
+      0,
+    );
     expect(calls).toHaveLength(0);
     expect(JSON.parse(readFileSync(savedTargetFile(home), "utf8")).store).toBe("mine");
   });

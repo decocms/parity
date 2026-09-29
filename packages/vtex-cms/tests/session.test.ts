@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -53,7 +53,9 @@ describe("sessionState", () => {
   });
 
   it("sem sessao mas com a toolbelt da dependencia, esta so deslogado", () => {
-    expect(sessionState("acme", noPath, home(), NOW, "/pkg/vtex/bin/run").status).toBe("logged-out");
+    expect(sessionState("acme", noPath, home(), NOW, "/pkg/vtex/bin/run").status).toBe(
+      "logged-out",
+    );
   });
 
   it("distingue token expirado de ausente — expira em ~1 dia e o 401 e igual", () => {

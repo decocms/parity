@@ -7,15 +7,15 @@
  * worst failure mode available: silent.
  */
 
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CmsContentType, SchemaVersionRow } from "./client.ts";
+import type { ContentType, SchemaVersionRow } from "./client.ts";
 
 /**
  * Component keys a content type accepts, read from the published schema. Deliberately regex-free:
  * the registry hands back real JSON.
  */
-export function publishedComponentKeys(contentType: CmsContentType | undefined): string[] {
+export function publishedComponentKeys(contentType: ContentType | undefined): string[] {
   const items = (contentType?.properties?.sections as Record<string, unknown> | undefined)?.items as
     | Record<string, unknown>
     | undefined;
@@ -57,8 +57,8 @@ export interface SchemaDrift {
  * treated as a failure.
  */
 export function schemaDrift(
-  published: Record<string, CmsContentType>,
-  repoDir: string
+  published: Record<string, ContentType>,
+  repoDir: string,
 ): SchemaDrift[] {
   const drift: SchemaDrift[] = [];
   for (const [contentType, schema] of Object.entries(published)) {
@@ -77,7 +77,7 @@ export function schemaDrift(
 /** Component keys used by an entry that the account would not render. */
 export function unrenderableSections(
   usedKeys: string[],
-  contentType: CmsContentType | undefined
+  contentType: ContentType | undefined,
 ): string[] {
   const allowed = publishedComponentKeys(contentType);
   if (allowed.length === 0) return [];
@@ -176,7 +176,7 @@ export function localComponentSchemas(repoDir: string): Record<string, Component
       // skipped component is a component `doctor` silently stops checking. Under-reporting is the
       // failure mode this whole module exists to prevent.
       console.warn(
-        `  ! could not read ${file}: ${err instanceof Error ? err.message : err} — its properties are NOT being checked`
+        `  ! could not read ${file}: ${err instanceof Error ? err.message : err} — its properties are NOT being checked`,
       );
     }
   }
@@ -185,7 +185,7 @@ export function localComponentSchemas(repoDir: string): Record<string, Component
 
 /** Same shape, read from what's published — `anyOf` items already carry the full component schema. */
 export function publishedComponentSchemas(
-  contentType: CmsContentType | undefined
+  contentType: ContentType | undefined,
 ): Record<string, ComponentShape> {
   const items = (contentType?.properties?.sections as Record<string, unknown> | undefined)?.items as
     | Record<string, unknown>
@@ -217,7 +217,10 @@ export interface PropertyDrift {
  * agree on shape? A component that gained a prop is `schemaDrift`-green — the key list didn't
  * change — right up until someone authors content with it and it renders nothing.
  */
-export function propertyDrift(published: Record<string, CmsContentType>, repoDir: string): PropertyDrift[] {
+export function propertyDrift(
+  published: Record<string, ContentType>,
+  repoDir: string,
+): PropertyDrift[] {
   const local = localComponentSchemas(repoDir);
   const drift: PropertyDrift[] = [];
   for (const [contentType, schema] of Object.entries(published)) {
@@ -227,7 +230,7 @@ export function propertyDrift(published: Record<string, CmsContentType>, repoDir
       if (!remoteShape) continue; // not part of this content type, or missing entirely — schemaDrift's job
       const missingProps = localShape.properties.filter((p) => !remoteShape.properties.includes(p));
       const newlyRequiredProps = localShape.required.filter(
-        (p) => remoteShape.properties.includes(p) && !remoteShape.required.includes(p)
+        (p) => remoteShape.properties.includes(p) && !remoteShape.required.includes(p),
       );
       if (missingProps.length > 0 || newlyRequiredProps.length > 0) {
         drift.push({ contentType, componentKey, missingProps, newlyRequiredProps });
@@ -248,7 +251,8 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 export function suggestNextSchemaVersion(versions: SchemaVersionRow[]): string {
   let best: { major: number; minor: number; patch: number } | null = null;
   for (const row of versions) {
-    const parsed = typeof row.version === "string" ? SEMVER.exec(row.version.split("-")[0] ?? "") : null;
+    const parsed =
+      typeof row.version === "string" ? SEMVER.exec(row.version.split("-")[0] ?? "") : null;
     const tuple = parsed
       ? { major: Number(parsed[1]), minor: Number(parsed[2]), patch: Number(parsed[3]) }
       : row.major !== undefined && row.minor !== undefined && row.patch !== undefined

@@ -136,6 +136,6 @@ export function isAuthoredCollection(node: unknown): boolean {
   const values = (node as { values?: unknown }).values;
   if (!values || typeof values !== "object") return false;
   return Object.values(values as Record<string, Record<string, unknown> | null>).some(
-    (item) => item != null && (item.id !== undefined || item.$position !== undefined)
+    (item) => item != null && (item.id !== undefined || item.$position !== undefined),
   );
 }

@@ -25,7 +25,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { CmsConfig } from "./client.ts";
+import type { Config } from "./client.ts";
 
 export interface FetchedBytes {
   buf: Buffer;
@@ -39,7 +39,10 @@ export async function nodeFetchBytes(url: string): Promise<FetchedBytes | null> 
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return null;
-    return { buf: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get("content-type") };
+    return {
+      buf: Buffer.from(await res.arrayBuffer()),
+      contentType: res.headers.get("content-type"),
+    };
   } catch {
     return null;
   }
@@ -78,7 +81,7 @@ export interface MediaRef {
   url: string;
 }
 
-function authHeaders(cfg: CmsConfig, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+function authHeaders(cfg: Config, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const key = env.VTEX_APP_KEY;
   const token = env.VTEX_APP_TOKEN;
   return {
@@ -87,7 +90,7 @@ function authHeaders(cfg: CmsConfig, env: NodeJS.ProcessEnv = process.env): Reco
   };
 }
 
-function gatewayUrl(cfg: CmsConfig): string {
+function gatewayUrl(cfg: Config): string {
   return `https://${cfg.account}.myvtex.com/${GATEWAY}`;
 }
 
@@ -95,7 +98,9 @@ function gatewayUrl(cfg: CmsConfig): string {
 function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, what: string): T {
   const err = body.errors?.[0]?.message;
   if (err) {
-    const hint = /token|unauthor|forbidden/i.test(err) ? " — run `vtex login`, the toolbelt token expires daily" : "";
+    const hint = /token|unauthor|forbidden/i.test(err)
+      ? " — run `vtex login`, the toolbelt token expires daily"
+      : "";
     throw new Error(`${what}: ${err}${hint}`);
   }
   if (!body.data) throw new Error(`${what}: empty response`);
@@ -103,22 +108,30 @@ function unwrapGraphql<T>(body: { data?: T; errors?: { message?: string }[] }, w
 }
 
 /** Step 1. Multipart per the GraphQL upload spec: `operations`, `map`, then the file under key `0`. */
-export async function uploadToFileManager(cfg: CmsConfig, file: MediaFile): Promise<string> {
+export async function uploadToFileManager(cfg: Config, file: MediaFile): Promise<string> {
   const form = new FormData();
   form.append(
     "operations",
     JSON.stringify({
       query: `mutation($file: Upload!) { uploadFile(file: $file) @context(provider: "${FILE_MANAGER}") { fileUrl } }`,
       variables: { file: null },
-    })
+    }),
   );
   form.append("map", JSON.stringify({ "0": ["variables.file"] }));
   form.append("0", new Blob([new Uint8Array(file.bytes)], { type: file.mimetype }), file.filename);
 
-  const res = await fetch(gatewayUrl(cfg), { method: "POST", headers: authHeaders(cfg), body: form });
+  const res = await fetch(gatewayUrl(cfg), {
+    method: "POST",
+    headers: authHeaders(cfg),
+    body: form,
+  });
   const text = await res.text().catch(() => "");
-  if (!res.ok) throw new Error(`uploadFile ${file.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
-  const data = unwrapGraphql<{ uploadFile?: { fileUrl?: string } }>(JSON.parse(text), `uploadFile ${file.filename}`);
+  if (!res.ok)
+    throw new Error(`uploadFile ${file.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  const data = unwrapGraphql<{ uploadFile?: { fileUrl?: string } }>(
+    JSON.parse(text),
+    `uploadFile ${file.filename}`,
+  );
   const url = data.uploadFile?.fileUrl;
   if (!url) throw new Error(`uploadFile ${file.filename}: no fileUrl in response`);
   return url;
@@ -129,8 +142,8 @@ export async function uploadToFileManager(cfg: CmsConfig, file: MediaFile): Prom
  * one configuration data set named `Image`, holding the URL and its metadata.
  */
 export async function registerInGallery(
-  cfg: CmsConfig,
-  item: { fileUrl: string; filename: string; mimetype: string; size: number; alt?: string }
+  cfg: Config,
+  item: { fileUrl: string; filename: string; mimetype: string; size: number; alt?: string },
 ): Promise<string> {
   const body = {
     query: `mutation($input: CreateContentInput!) {
@@ -173,10 +186,11 @@ export async function registerInGallery(
     body: JSON.stringify(body),
   });
   const text = await res.text().catch(() => "");
-  if (!res.ok) throw new Error(`createContent ${item.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
+  if (!res.ok)
+    throw new Error(`createContent ${item.filename}: HTTP ${res.status} ${text.slice(0, 300)}`);
   const data = unwrapGraphql<{ createContent?: { content?: { id?: string } } }>(
     JSON.parse(text),
-    `createContent ${item.filename}`
+    `createContent ${item.filename}`,
   );
   const id = data.createContent?.content?.id;
   if (!id) throw new Error(`createContent ${item.filename}: no content id in response`);
@@ -192,7 +206,7 @@ export async function registerInGallery(
  * Name plus size, rather than a hash: the gallery stores both and stores no hash, and two
  * different images that share a filename AND a byte count is not a case worth a second round trip.
  */
-async function galleryUrlFor(cfg: CmsConfig, filename: string, size: number): Promise<string | null> {
+async function galleryUrlFor(cfg: Config, filename: string, size: number): Promise<string | null> {
   // `filters` has to travel as a typed variable. Inlining the filter literal and passing only the
   // name as `$name: String!` answers `GraphQL validation failed` — which reads like a broken query
   // and is really the wrong variable shape.
@@ -212,7 +226,23 @@ async function galleryUrlFor(cfg: CmsConfig, filename: string, size: number): Pr
     });
     if (!res.ok) return null;
     const parsed = (await res.json()) as {
-      data?: { contents?: { edges?: { node?: { variants?: { edges?: { node?: { configurationDataSets?: { configurations?: { data?: { url?: string; name?: string; size?: number } }[] }[] } }[] } } }[] } };
+      data?: {
+        contents?: {
+          edges?: {
+            node?: {
+              variants?: {
+                edges?: {
+                  node?: {
+                    configurationDataSets?: {
+                      configurations?: { data?: { url?: string; name?: string; size?: number } }[];
+                    }[];
+                  };
+                }[];
+              };
+            };
+          }[];
+        };
+      };
     };
     for (const edge of parsed.data?.contents?.edges ?? []) {
       for (const variant of edge.node?.variants?.edges ?? []) {
@@ -236,7 +266,7 @@ async function galleryUrlFor(cfg: CmsConfig, filename: string, size: number): Pr
  * gallery, so it holds across runs, and against a per-process hash so a repeated image inside one
  * run costs nothing at all.
  */
-export function putMedia(cfg: CmsConfig): MediaPutter {
+export function putMedia(cfg: Config): MediaPutter {
   const seen = new Map<string, string>();
   return async (file) => {
     const digest = createHash("sha256").update(file.bytes).digest("hex");
@@ -250,7 +280,9 @@ export function putMedia(cfg: CmsConfig): MediaPutter {
     // One retry. Rehosting a store is hundreds of uploads and the gateway drops one now and then —
     // 1 in 131 on the run this was written for, with an error that says nothing useful
     // ("Cannot read properties of undefined"). The same bytes and name succeeded immediately after.
-    const fileUrl = await uploadToFileManager(cfg, file).catch(() => uploadToFileManager(cfg, file));
+    const fileUrl = await uploadToFileManager(cfg, file).catch(() =>
+      uploadToFileManager(cfg, file),
+    );
     await registerInGallery(cfg, {
       fileUrl,
       filename: file.filename,
@@ -304,7 +336,11 @@ function filenameFor(url: string): string {
     const base = new URL(url, "https://x").pathname.split("/").filter(Boolean).pop() ?? "image";
     // Keep accents: this name is what shows in the Admin's picker, and "Albóndigas.jpg" turning
     // into "Alb_ndigas.jpg" makes the gallery unsearchable for the person who has to pick it.
-    return decodeURIComponent(base).replace(/[/\\?%*:|"<>]/g, "_").slice(-80) || "image";
+    return (
+      decodeURIComponent(base)
+        .replace(/[/\\?%*:|"<>]/g, "_")
+        .slice(-80) || "image"
+    );
   } catch {
     return "image";
   }
@@ -325,7 +361,7 @@ export interface RehostEntry {
  */
 export async function rehostMedia(
   data: unknown,
-  opts: { fetchBytes: FetchBytes; put: MediaPutter; account: string }
+  opts: { fetchBytes: FetchBytes; put: MediaPutter; account: string },
 ): Promise<{ data: unknown; report: RehostEntry[] }> {
   const byUrl = new Map<string, string[]>();
   for (const ref of foreignMedia(collectMediaUrls(data), opts.account)) {
@@ -349,7 +385,12 @@ export async function rehostMedia(
       swap.set(url, rehosted);
       report.push({ url, paths, rehosted });
     } catch (err) {
-      report.push({ url, paths, rehosted: null, reason: err instanceof Error ? err.message : String(err) });
+      report.push({
+        url,
+        paths,
+        rehosted: null,
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
