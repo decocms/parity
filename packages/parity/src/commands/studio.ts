@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import chalk from "chalk";
 import {
   PARITY_COMMENT_PREFIX,
+  STUDIO_LOGIN_HINT,
   type StudioConfig,
   type StudioTask,
   TASK_STATUSES,
@@ -39,7 +40,7 @@ function config(): StudioConfig | null {
   if (!cfg) {
     console.error(
       chalk.red(
-        "Studio not configured — set PARITY_STUDIO_URL (the org's …/api/<org>/mcp/self) and PARITY_STUDIO_TOKEN.",
+        `Studio not configured — ${STUDIO_LOGIN_HINT}. The org comes from PARITY_STUDIO_URL (…/api/<org>/mcp/self) or PARITY_STUDIO_ORG.`,
       ),
     );
   }

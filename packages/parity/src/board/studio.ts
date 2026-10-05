@@ -9,6 +9,10 @@
  * from the caller's auth context. Pointing at another org means using that org's token.
  */
 
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Board, BoardCard, PageColumn } from "../migrate/plan.ts";
 
 /**
@@ -54,16 +58,87 @@ export interface StudioConfig {
   token: string;
 }
 
+/** What the Studio CLI writes after `decocms auth login`; only the fields parity reads. */
+interface StudioSession {
+  target?: string;
+  accessToken?: string;
+  expiresAt?: number; // epoch seconds
+}
+
+export interface StudioConfigDeps {
+  readSession?: (file: string) => StudioSession | null;
+  /** Refresh an expired session in place. The CLI already knows how; reimplementing OAuth refresh here would drift. */
+  refresh?: (home: string) => void;
+  now?: () => number;
+}
+
+export const STUDIO_LOGIN_HINT =
+  "run `bunx decocms auth login` once (or set PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN)";
+
 /**
- * Read config from the environment. Returns null when unset — the caller falls back to the
+ * Resolve Studio config. Returns null when nothing is configured — the caller falls back to the
  * terminal instead of failing, because a board is a reporting nicety and must never take a
  * migration down with it.
+ *
+ * Order: `PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` win (CI, another org's token). Otherwise the
+ * session the Studio CLI (`decocms`, bin `deco`) saved at `~/deco/session.<host>.json` — the same
+ * MCP OAuth token Studio's `/mcp/self` accepts, so nobody has to mint and export a key by hand.
+ * NOT `~/.deco_auth_session.json`: that is the legacy `deco-cli` and Studio rejects it.
+ *
+ * The org comes from the URL path. Without `PARITY_STUDIO_URL` or `PARITY_STUDIO_ORG` the root
+ * endpoint is used, and Studio resolves the org only when the user belongs to exactly one.
  */
-export function studioConfigFromEnv(env: NodeJS.ProcessEnv = process.env): StudioConfig | null {
+export function studioConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: StudioConfigDeps = {},
+): StudioConfig | null {
   const url = env.PARITY_STUDIO_URL;
   const token = env.PARITY_STUDIO_TOKEN;
-  if (!url || !token) return null;
-  return { url: mcpEndpoint(url), token };
+  if (url && token) return { url: mcpEndpoint(url), token };
+
+  const host = url ? new URL(mcpEndpoint(url)).host : "studio.decocms.com";
+  const home = env.DECOCMS_HOME || join(env.HOME || homedir(), "deco");
+  const file = join(home, `session.${host}.json`);
+  const read = deps.readSession ?? readSessionFile;
+  const now = (deps.now ?? (() => Date.now() / 1000))();
+
+  let session = read(file);
+  if (!session?.accessToken) return null;
+  // 60s of slack: a token that expires mid-push fails the push, and the board is not worth a retry loop.
+  if (session.expiresAt && session.expiresAt - 60 < now) {
+    (deps.refresh ?? refreshSession)(home);
+    session = read(file);
+    if (!session?.accessToken || (session.expiresAt && session.expiresAt - 60 < now)) return null;
+  }
+
+  const origin = session.target?.replace(/\/+$/, "") || `https://${host}`;
+  const endpoint = url
+    ? mcpEndpoint(url)
+    : env.PARITY_STUDIO_ORG
+      ? `${origin}/api/${env.PARITY_STUDIO_ORG}/mcp/self`
+      : `${origin}/mcp/self`;
+  return { url: endpoint, token: session.accessToken };
+}
+
+function readSessionFile(file: string): StudioSession | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as StudioSession;
+  } catch {
+    return null;
+  }
+}
+
+function refreshSession(home: string): void {
+  try {
+    // `auth whoami` refreshes and rewrites the session file as a side effect.
+    execFileSync("bunx", ["decocms", "auth", "whoami"], {
+      env: { ...process.env, DECOCMS_HOME: home },
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+  } catch {
+    // Refresh failed: the caller sees the still-expired session and degrades to the terminal.
+  }
 }
 
 /**

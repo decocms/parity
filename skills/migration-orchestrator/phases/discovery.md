@@ -94,12 +94,22 @@ or `studio`, which mirrors one card per page into the client's deco Studio task
 board so they can watch progress without reading a terminal. Set
 `state.board.destination`.
 
-Choosing `studio` needs `PARITY_STUDIO_URL` and `PARITY_STUDIO_TOKEN` in the
-environment. **The token decides the organization** — the task board tools take no
-org parameter and resolve it from the caller's auth, so pointing at another org
-means using that org's token. Do not ask the user to paste a token into the chat;
-tell them to export the two vars and re-run. If they are unset, say so once and
-continue in `terminal` — a board is reporting, never a prerequisite.
+Choosing `studio` needs a Studio login, and nobody has to mint or export a token.
+`parity` reads the session the Studio CLI saves, so the user runs **once per
+machine**, in their own terminal:
+
+> `bunx decocms auth login`
+
+(`decocms`, not a bare `deco`: that is often the legacy `deco-cli`, whose session
+Studio rejects.) **The org comes from the URL path**: the task board tools take no
+org parameter. When the login belongs to exactly one org, nothing else is needed.
+With several, set `PARITY_STUDIO_ORG=<slug>` for the runner's commands. If a deco
+Studio MCP connector is available in the session, `ORGANIZATION_LIST` gives the
+slugs to offer; otherwise ask. Record it as `state.board.org`.
+`PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` still override the session (CI, or
+another org's token). Never ask the user to paste a token into the chat. If there is
+no session, say so once and continue in `terminal`: a board is reporting, never a
+prerequisite.
 
 **PR mode.** If the user asked to stack fixes, review one combined preview, or
 not auto-merge, set `budget.stackPrs: true` (see `fix` / `stack-review`).
