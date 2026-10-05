@@ -8,7 +8,7 @@ that measures a migration, and the Claude Code plugin that runs one.
 | --- | --- |
 | [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
 | [`packages/vtex-cms`](./packages/vtex-cms) | **`@decocms/vtex-cms`** — read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Published to npm. |
-| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 10 skills, 12 subagents, 6 slash commands. No build step; Markdown + YAML read directly by Claude Code. |
+| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 11 skills, 16 subagents, 7 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---
 
@@ -108,7 +108,7 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 
 ## The plugin surface
 
-Seven slash commands, one orchestrator, fourteen specialists.
+Seven slash commands, one orchestrator, fifteen specialists.
 
 | Command | What it does |
 | --- | --- |
@@ -147,6 +147,7 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 | `fallbacker` | Sonnet | Sizes a `LoadingFallback` to prod's real measured rect |
 | `perf-optimizer` | Sonnet | Applies the transform catalog to Lighthouse opportunities |
 | `cms-writer` | Sonnet | The only agent that writes to the target's CMS |
+| `deployer` | Sonnet | Hosts a `tanstack-deco` site on the deco control plane (`SITE_CREATE` over MCP), after the user approves |
 | `parity-specialist` | Sonnet | Read-only — picks the right parity command |
 
 **Three concepts worth knowing before reading the skills:**

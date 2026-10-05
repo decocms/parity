@@ -468,7 +468,7 @@ program
       .option("--cand <url>", "Candidate base URL — enriches cards with validation state")
       .option(
         "--board <where>",
-        "terminal (default) | studio — push one card per page to the deco Studio task board (needs PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN; falls back to terminal when unset or unreachable)",
+        "terminal (default) | studio — push one card per page to the deco Studio task board (uses the `bunx decocms auth login` session, or PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN; falls back to terminal when unset or unreachable)",
         "terminal",
       )
       .option(
@@ -611,7 +611,7 @@ program
 program
   .command("studio")
   .description(
-    "Work the deco Studio task board: list tasks, read one, take one, move it, comment. Needs PARITY_STUDIO_URL (…/api/<org>/mcp/self) + PARITY_STUDIO_TOKEN. Writes are dry runs unless --yes.",
+    "Work the deco Studio task board: list tasks, read one, take one, move it, comment. Auth: the `bunx decocms auth login` session (org via PARITY_STUDIO_ORG), or PARITY_STUDIO_URL (…/api/<org>/mcp/self) + PARITY_STUDIO_TOKEN. Writes are dry runs unless --yes.",
   )
   .addCommand(
     new Command("tasks")

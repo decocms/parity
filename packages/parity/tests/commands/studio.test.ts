@@ -139,9 +139,12 @@ describe("studio tasks", () => {
 
   it("sem Studio configurado nao chama nada", async () => {
     delete process.env.PARITY_STUDIO_TOKEN;
+    // No CLI session either: point the session lookup at a directory that cannot exist.
+    process.env.DECOCMS_HOME = "/nonexistent/parity-test-deco-home";
     const { calls, call } = board(items);
     expect(await studioTasksCommand({}, call)).toBe(1);
     expect(calls).toHaveLength(0);
+    delete process.env.DECOCMS_HOME;
   });
 });
 

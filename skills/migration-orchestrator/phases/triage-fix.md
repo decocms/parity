@@ -126,7 +126,7 @@ about to be landed in one go deserves one pixel verdict on what will actually
 ship. Report to the user:
 - The ordered stack (issue → PR → branch), bottom to top.
 - The **top PR's preview URL** — that deploy contains ALL the fixes together
-  (Cloudflare Workers Builds / the platform's per-PR preview). This is the "one
+  (the deco control plane's per-PR preview, posted by `deco-hosting[bot]`). This is the "one
   preview with everything" the stack exists for.
 - How to land it: **merge bottom-up** (PR #1 into `main` first, then retarget/
   merge #2, …). Do NOT `--delete-branch` mid-stack — deleting a base branch

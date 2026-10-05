@@ -13,27 +13,26 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `workflows` phase only **verifies** `.github/workflows/` has them and doesn't
   re-create.
 - **template scaffold (vtex-io / live-only → TanStack)**:
-  ⚠️ **NEVER create a deploy workflow for `tanstack-deco`.** Deploys are handled
-  exclusively by the **Cloudflare Workers Builds GitHub App** — no workflow files
-  needed. If a `deploy.yml` (or similar) exists in `.github/workflows/`, **delete
-  it** before the first PR via runner:
+  ⚠️ **NEVER create a deploy workflow for `tanstack-deco`.** Deploys are handled by
+  the **deco control plane**: its GitHub webhook builds every push to `main`, and its
+  builder runs `wrangler deploy` with the site's own resources. Cloudflare Workers
+  Builds is no longer the deploy path for these sites. If a `deploy.yml`,
+  `preview.yml` or `sync-secrets.yml` exists in `.github/workflows/`, **delete it**
+  before the first PR via runner:
   ```
-  rm .github/workflows/deploy.yml
-  git commit -am "remove: deploy workflow (CF Workers Builds handles this)"
+  git rm .github/workflows/deploy.yml
+  git commit -m "chore: remove deploy workflow (the deco control plane deploys on push)"
   git push
   ```
-  The app detects pushes to `main` and posts per-PR preview links via the
-  `cloudflare-workers-and-pages` bot.
 
   ⛔ **NEVER run `wrangler deploy`, and never to "unblock" a failing deploy.**
-  The template's `wrangler.jsonc` is not a placeholder file — `account_id`,
-  the `DECO_KV` / `SITES_KV` ids and the `deco-otel-tail` consumer are **real
-  resources in deco's Cloudflare account**. A local `wrangler deploy` fails
-  whenever the CLI isn't authenticated into that account, and the tempting fix —
-  deleting those keys until it succeeds — makes wrangler fall back to whatever
-  account the local token *does* own, publishing the client's site on a stranger's
-  account under a `*.workers.dev` URL nobody intended. Deploys happen **only**
-  through Workers Builds. If `wrangler deploy` fails, do not debug it: the local
+  The template's `wrangler.jsonc` is not a placeholder file: `account_id`, the
+  `DECO_KV` binding and the `deco-otel-tail` consumer point at **real resources in
+  deco's Cloudflare account**. A local `wrangler deploy` fails whenever the CLI isn't
+  authenticated into that account, and the tempting fix (deleting those keys until it
+  succeeds) makes wrangler fall back to whatever account the local token *does* own,
+  publishing the client's site on a stranger's account under a `*.workers.dev` URL
+  nobody intended. If a deploy fails, read its logs in the control plane; the local
   deploy path is not the deploy path.
 
   **Step 1 — Give the worker its own identity.** The copied template still calls
@@ -42,50 +41,36 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `"name"` (top level) and `"vars".DECO_SITE_NAME`. Leave `account_id`,
   `kv_namespaces` and `tail_consumers` untouched. Commit with the first PR.
 
-  **Step 2 — Point the site at the right deploy platform.** The site record on the
-  deco platform carries a `platform` setting that decides who deploys it; for a
-  migrated TanStack site it must be **`cfworkers-builds`**. Left unset, the legacy
-  deco deploy bot picks the site up instead — it does not work for these sites, so
-  the symptom is a deploy that keeps failing for reasons unrelated to the code. Do
-  this **before** Step 3, so the first push is already routed correctly.
+  **Step 2 — Host the site (dispatch `deployer`).** One agent replaces the old
+  manual steps (platform flag + Cloudflare "Connect to Git"). It talks to the
+  control plane through the `deco-control-plane` MCP server in the plugin's
+  `.mcp.json`. Dispatch `deployer` with `site`, `repo` (`target.repo`), `org` (the
+  Studio org that owns the site) and `target_dir`, `approved: false` first, and act
+  on its status:
 
-  Changing it is a write to deco's production platform data, so it is **not** the
-  agent's call to make unprompted: only attempt it with credentials already present
-  on the machine *and* explicit approval from the user for that specific change.
-  Otherwise — and this is the normal path — ask:
+  | status | do |
+  |---|---|
+  | `not_connected` | Ask the user to run `/mcp` once, pick `deco-control-plane` and log in with Studio. Re-dispatch when they confirm. |
+  | `no_org` | The login has no verified org. Ask which org owns the site; it may need a deco admin to add them. |
+  | `needs_approval` | Creating a site writes to deco's production platform, so it is the user's call. Show the arguments it returned and ask once. Re-dispatch with `approved: true` on yes. |
+  | `app_not_installed` | Hand the user the `installUrl` (install the deco-hosting GitHub App on the repo), then re-dispatch. |
+  | `name_taken` | The slug belongs to another org, usually the legacy site being migrated. Ask the user for the name or for a deco admin to move the site. Never pick a name yourself. |
+  | `preflight_failed` | Hand the failed checks to `builder` (usually a missing `DECO_KV` binding or `DECO_FAST_DEPLOY`), then re-dispatch. |
+  | `hosted` | Commit `wrangler.jsonc` if `wranglerEdited`, record `productionUrl` in state. |
 
-  > This site needs its platform set to `cfworkers-builds` before we connect the
-  > deploy, so the legacy deco deploy bot doesn't try to deploy it (it doesn't work
-  > for migrated sites). If you have access to the deco platform settings, set it
-  > there; otherwise ask someone on the deco team to flip it for this site.
-  >
-  > Confirm when done.
+  For `deco-fresh`, `deco-migrate` already calls `SITE_CREATE` when
+  `DECO_CONTROL_PLANE_TOKEN` and `DECO_ORG` are set. `deployer` checks `SITE_LIST`
+  first and goes straight to verification when the site exists.
 
-  **Step 3 — Connect the repo in Cloudflare (this is the whole deploy setup).**
-  Creating the Workers & Pages app pointed at the repo is the only manual step,
-  and it is the user's to do — the agent cannot and should not do it. Ask for it
-  explicitly rather than waiting to discover it's missing:
-
-  > To get a preview URL for this site, connect the repo to Cloudflare:
-  >
-  > 1. Go to https://dash.cloudflare.com → **Workers & Pages**
-  > 2. **Create application** → **Workers** → **Connect to Git**
-  > 3. Select the repository `<owner/repo>`, branch `main`
-  > 4. Leave the build settings at their defaults and click **Save and Deploy**
-  >
-  > Make sure you're in the **deco account** (top-left account switcher) — not a
-  > personal one. Confirm when done and I'll verify the deploy.
-
-  **Step 4 — Verify.**
+  **Step 3 — Verify.**
   1. Via runner: open the first PR. Wait ~3 minutes.
-  2. Via runner: `gh pr view <pr> --json comments --jq '.comments[].author.login' | grep cloudflare`
-  3. **Bot commented** → Workers Builds is live; the comment carries the preview
-     URL to hand to the client. Verify `gh secret list` has `CLOUDFLARE_API_TOKEN`
-     and `CLOUDFLARE_ACCOUNT_ID`. Phase done.
-  4. **No comment after 3 min** → the app was not connected. Re-send the Step 3
-     instructions; do not attempt a deploy on the user's behalf.
-  5. **Deploy runs but fails oddly** (errors that don't match the code) → check
-     Step 2 actually landed before assuming a code problem.
+  2. Via runner: `gh pr view <pr> --json comments --jq '.comments[].author.login' | grep deco-hosting`
+  3. **Bot commented** → the PR preview is live; the comment carries the preview URL
+     to hand to the client. Phase done.
+  4. **No comment after 3 min** → re-dispatch `deployer` for the deployment phase.
+     Previews also depend on a control-plane flag (`pr-previews`); if the site is
+     `hosted` and production deploys but previews never come, say so and use the
+     production URL instead of waiting.
 
   If richer CI (parity/perf/playwright) is wanted, import those yml from the
   blocks-cli migrate templates separately.

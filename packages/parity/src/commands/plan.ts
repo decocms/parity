@@ -11,6 +11,7 @@ import chalk from "chalk";
 import {
   fetchClientNotes,
   postParityComment,
+  STUDIO_LOGIN_HINT,
   studioConfigFromEnv,
   syncBoardToStudio,
 } from "../board/studio.ts";
@@ -470,7 +471,7 @@ export async function planBoardCommand(
     if (!cfg) {
       console.log(
         chalk.yellow(
-          "Studio board skipped — set PARITY_STUDIO_URL and PARITY_STUDIO_TOKEN. Showing the terminal board instead.\n",
+          `Studio board skipped — ${STUDIO_LOGIN_HINT}. Showing the terminal board instead.\n`,
         ),
       );
       return 0;
@@ -519,7 +520,7 @@ export async function planNotesCommand(
   const cfg = studioConfigFromEnv();
   if (!cfg) {
     console.error(
-      chalk.yellow("Studio not configured — set PARITY_STUDIO_URL and PARITY_STUDIO_TOKEN."),
+      chalk.yellow(`Studio not configured — ${STUDIO_LOGIN_HINT}.`),
     );
     return 1;
   }

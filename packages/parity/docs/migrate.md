@@ -425,11 +425,17 @@ The board covers the pages the capture **sampled**, not every URL on the site.
 #### Mirroring the board into the deco Studio
 
 ```bash
-# Full org-scoped endpoint (the org lives in the URL), or a bare host for the root endpoint:
-export PARITY_STUDIO_URL=https://studio.decocms.com/api/<org>/mcp/self
-export PARITY_STUDIO_TOKEN=<token>
+# Once per machine: log in with the Studio CLI. parity reads the session it saves
+# (~/deco/session.<host>.json) and refreshes it when it expires.
+bunx decocms auth login
+export PARITY_STUDIO_ORG=<org>   # only when your login belongs to more than one org
 parity plan board --dir <target>/.parity --board studio
 ```
+
+`PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` still win when both are set: CI, or another
+org's token. `PARITY_STUDIO_URL` alone picks the host and org and keeps the CLI session's
+token. Use `decocms`, not the bare `deco` on your PATH: that is often the legacy
+`deco-cli`, whose session Studio rejects.
 
 One card per page in the org's task board, so a client watches progress without a
 terminal. Lanes map onto the board's five fixed columns — `triage`→`triage`,

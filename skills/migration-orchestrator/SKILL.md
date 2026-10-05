@@ -27,7 +27,7 @@ and "via X" below all mean exactly one thing:
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
-`cms-writer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
+`cms-writer`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
@@ -284,7 +284,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
-  "board": { "destination": "terminal" },  // terminal | studio — where the per-page kanban goes
+  "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "budget": { "fixRounds": 6, "used": 0, "stackPrs": false },
   // Per-PR gate outcomes. Both gates must be recorded before a merge, because a
