@@ -248,7 +248,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   "phase": "discovery",           // current phase
   "round": 0,                     // triage→fix→parity iteration count
   "source": {
-    "kind": "vtex-io",            // deco-fresh | vtex-io | live-only — what the REPO is
+    "kind": "vtex-io",            // deco-fresh | vtex-io | wake | live-only — what the REPO is
     "repo": null,                 // local path to source repo, found or cloned
     "repoUrl": null,              // git URL, when cloned or supplied by the user
     "liveKind": null,             // frontend fingerprinted from prod HTML — proof a repo exists

@@ -17,7 +17,7 @@ Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
 Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
 After: advance to `build-green`.
 
-### porting (vtex-io / live-only)
+### porting (vtex-io / wake / live-only)
 Order is fixed by scope — globals are shared, so page components can reference
 them:
 

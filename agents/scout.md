@@ -23,18 +23,18 @@ fetch URLs; you do not write, run commands, or start migration work.
 End your reply with one prefixed line — `PARITY_RESULT: {…}` — carrying the
 object that matches the task:
 
-**detect-source**: `{"kind": "vtex-io|deco-fresh|faststore-v4|tanstack-deco|unknown", "isTarget": bool, "confidence": "high|medium|low", "evidence": ["<file that matched>", ...]}`
+**detect-source**: `{"kind": "vtex-io|deco-fresh|wake|faststore-v4|tanstack-deco|unknown", "isTarget": bool, "confidence": "high|medium|low", "evidence": ["<file that matched>", ...]}`
 `isTarget` is true for `faststore-v4` / `tanstack-deco` — those are output stacks,
 so the dir is a candidate, NOT the source. With `candidate_dirs`, return one such
 object per dir, keyed by dir.
 
-**fingerprint-live**: `{"frontend": "deco-fresh|vtex-io|faststore|salesforce-commerce|unknown", "htmx": bool, "evidence": ["<marker>", ...], "implies_source_repo": bool}`
+**fingerprint-live**: `{"frontend": "deco-fresh|vtex-io|faststore|salesforce-commerce|wake|unknown", "htmx": bool, "evidence": ["<marker>", ...], "implies_source_repo": bool}`
 Fetch `prod_url` and match the markers listed in `skills/migration-discovery/SKILL.md`
 ("Live stack fingerprint"). `implies_source_repo` is `frontend !== "unknown"` — a
 framework fingerprint means the code exists somewhere, whether or not anyone has
 found it on this machine.
 
-**find-source**: `{"dir": "<abs path or null>", "kind": "vtex-io|deco-fresh|unknown", "confidence": "high|medium|low", "searched": ["<what you looked at>"], "candidates": [{"dir": "...", "why": "..."}]}`
+**find-source**: `{"dir": "<abs path or null>", "kind": "vtex-io|deco-fresh|wake|unknown", "confidence": "high|medium|low", "searched": ["<what you looked at>"], "candidates": [{"dir": "...", "why": "..."}]}`
 
 Find the ORIGINAL repo for `prod_url`. This is not the same question as
 `detect-source`, which classifies a directory you were already handed. Nobody

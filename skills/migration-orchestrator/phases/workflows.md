@@ -12,7 +12,7 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `decocms/blocks` `packages/blocks-cli/scripts/migrate/templates/*-yml.ts`). Here the
   `workflows` phase only **verifies** `.github/workflows/` has them and doesn't
   re-create.
-- **template scaffold (vtex-io / live-only → TanStack)**:
+- **template scaffold (vtex-io / wake / live-only → TanStack)**:
   ⚠️ **NEVER create a deploy workflow for `tanstack-deco`.** Deploys are handled by
   the **deco control plane**: its GitHub webhook builds every push to `main`, and its
   builder runs `wrangler deploy` with the site's own resources. Cloudflare Workers

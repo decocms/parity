@@ -27,7 +27,7 @@ end in the same place — **asking the user**.
    target. Via `runner`:
    ```bash
    find "$(dirname <target.dir>)" -maxdepth 3 \
-     \( -name fresh.gen.ts -o -name manifest.json -o -name deno.json \) \
+     \( -name fresh.gen.ts -o -name manifest.json -o -name deno.json -o -path '*/Configs/settings.json' \) \
      -not -path '*/node_modules/*' | head -20
    ```
    Hand each hit's repo root to `scout detect-source` (as `candidate_dirs`) and take
@@ -75,6 +75,9 @@ in sync with it:
 - `__RUNTIME__` + `render-runtime` → `vtex-io`
 - more than 3 `data-fs-` attributes → `faststore`
 - `demandware` / `cquotient` / `dw_`+`cqcid` cookies → `salesforce-commerce`
+- `static.fbits.net/storefront-sdk` / `fbitsstatic.net/sf/bundle/` → `wake` (a Scriban
+  theme; the repo has `Pages/`, `Components/`, `Queries/` and `Configs/settings.json`).
+  `fbitsstatic.net` alone is Wake product images — commerce `wake`, frontend unknown
 
 **A framework fingerprint is proof that a source repo exists.** `unknown` is the
 only fingerprint compatible with a genuine live-only migration. Anything else means

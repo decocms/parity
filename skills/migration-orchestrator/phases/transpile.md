@@ -20,6 +20,7 @@ component a codemod could have rewritten is slower AND less faithful.
 | `deco-fresh` → `tanstack-deco` | **`deco-migrate`.** Full transpiler + scaffold. Run it. |
 | `deco-fresh` → `faststore-v4` / `faststore-next` | **Partial.** No transpiler exists. See "the partial path" below. |
 | `vtex-io` → anything | **None, by design.** VTEX IO has no per-component React source: blocks are implemented by platform apps and the repo holds a declarative tree plus token configs. There is nothing to transpile. Skip to `porting`. |
+| `wake` → anything | **None, by design.** The source is Scriban templates that Wake renders; no Scriban → JSX transpiler exists, and a template's markup is half of the component (the other half is a vanilla script in `Assets/JS`). Skip to `porting`: each porter translates its row's `file`. |
 | `live-only` → anything | **None.** There is no source. Skip to `porting`. |
 
 Say which row applies, in one line, before doing anything. "No mechanical path"

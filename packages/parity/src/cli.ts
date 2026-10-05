@@ -1691,7 +1691,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
     )
     .option(
       "--source-kind <kind>",
-      "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
+      "Override source auto-detection: deco-fresh | vtex-io | wake | live-only. Only needed when detection fails.",
     )
     .option(
       "--no-source-hunt",
