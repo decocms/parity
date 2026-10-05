@@ -304,7 +304,8 @@ private `decocms/tanstack-storefront`. `template-bootstrap` **copies its code**
 into the new repo (clone → copy tree → re-init) rather than `gh repo create
 --template`, so each migration inherits the template's latest improvements.
 Workflows: `deco-fresh` gets them from `deco-migrate` (the `migrate-script`
-phase); the template scaffold carries `deploy.yml` + Cloudflare Workers Builds.
+phase); the template scaffold gets no deploy workflow — the deco control plane
+deploys on push, set up by the `deployer` agent (`SITE_CREATE` over MCP).
 See `skills/target-tanstack-deco/SKILL.md` + the orchestrator `workflows` phase.
 
 ---
