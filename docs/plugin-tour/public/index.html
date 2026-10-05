@@ -28,6 +28,11 @@ pre{background:#14120f;color:#ecebe6;border-radius:12px;padding:16px 18px;overfl
 pre code{background:none;padding:0;font-size:inherit;color:inherit}
 pre .c{color:#8f8a80}
 pre .p{color:var(--lime)}
+pre{position:relative}
+.copy{position:absolute;top:10px;right:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#ecebe6;
+  border-radius:8px;padding:4px 10px;font:600 12px/1.4 Switzer,Helvetica,sans-serif;cursor:pointer;opacity:.75}
+.copy:hover{opacity:1;border-color:var(--lime);color:var(--lime)}
+.copy.ok{background:var(--lime);color:var(--forest);border-color:var(--lime);opacity:1}
 .dim{color:var(--faint)}
 .muted{color:var(--muted)}
 .accent{color:var(--soft)}
@@ -284,9 +289,8 @@ html[lang="pt-BR"] .en{display:none!important}
 <pre><code><span class="c"># uma vez / once</span>
 <span class="p">$</span> claude plugin marketplace add decocms/parity
 <span class="p">$</span> claude plugin install parity@parity
-<span class="c"># reinicie o Claude Code / restart Claude Code</span>
-
-<span class="c"># atualizar / update</span>
+<span class="c"># reinicie o Claude Code / restart Claude Code</span></code></pre>
+<pre><code><span class="c"># atualizar / update</span>
 <span class="p">$</span> claude plugin marketplace update parity
 <span class="p">$</span> claude plugin update parity@parity</code></pre>
         <p><span class="pt">O plugin chama <code>parity@parity</code> (marketplace <code>parity</code>, plugin <code>parity</code>). <code>claude plugin update parity</code> sozinho dá "Plugin not found".</span><span class="en">The plugin id is <code>parity@parity</code> (marketplace <code>parity</code>, plugin <code>parity</code>). A bare <code>claude plugin update parity</code> fails with "Plugin not found".</span></p>
@@ -343,7 +347,7 @@ html[lang="pt-BR"] .en{display:none!important}
       <div class="step"><span class="dot" data-i="SearchLg"></span><div><b>discovery</b><small><span class="pt">Fingerprint da loja, acha o repo de origem, grava o SHA do corte</span><span class="en">Fingerprints the store, finds the source repo, records the cut SHA</span></small><small><code>scout</code></small></div></div>
       <div class="step"><span class="dot" data-i="Columns01"></span><div><b>reconcile</b><small><span class="pt">Captura e monta o plano por página e componente</span><span class="en">Captures and builds the per-page, per-component plan</span></small><small><code>parity capture</code></small></div></div>
       <div class="step"><span class="dot" data-i="GitBranch01"></span><div><b>repo-setup</b><small><span class="pt">Cria o repo e copia o template da loja</span><span class="en">Creates the repo, copies the storefront template</span></small><small><code>runner</code></small></div></div>
-      <div class="step"><span class="dot" data-i="Rocket01"></span><div><b>workflows</b><small><span class="pt">CI/CD e deploy no Cloudflare Workers</span><span class="en">CI/CD and the Cloudflare Workers deploy</span></small><small><code>runner</code></small></div></div>
+      <div class="step"><span class="dot" data-i="Rocket01"></span><div><b>workflows</b><small><span class="pt">CI e o site no control plane da deco: deploy a cada push, preview por PR</span><span class="en">CI, and the site on the deco control plane: deploy on push, preview per PR</span></small><small><code>deployer</code></small></div></div>
       <div class="step"><span class="dot" data-i="Code02"></span><div><b>porting</b><small><span class="pt">Globais um a um, depois componentes em lotes paralelos</span><span class="en">Globals one by one, then components in parallel batches</span></small><small><code>porter</code></small></div></div>
     </div></div>
 
@@ -389,7 +393,7 @@ html[lang="pt-BR"] .en{display:none!important}
           <li><b><span class="pt">Onde fica o repo do site novo?</span><span class="en">Where is the new site's repo?</span></b><span><span class="pt">Se não existir, ele cria</span><span class="en">If missing, it creates one</span> · <code>--target-dir</code></span></li>
           <li><b><span class="pt">Board no terminal ou no deco Studio?</span><span class="en">Board in the terminal or deco Studio?</span></b><span><code>--board terminal|studio</code></span></li>
           <li><b><span class="pt">Crio <code>org/loja-tanstack</code> (privado)?</span><span class="en">Create <code>org/store-tanstack</code> (private)?</span></b><span><span class="pt">Nome, dono, visibilidade</span><span class="en">Name, owner, visibility</span></span></li>
-          <li><b><span class="pt">Conectou o repo no Cloudflare?</span><span class="en">Connected the repo in Cloudflare?</span></b><span><span class="pt">Um passo manual, ele espera</span><span class="en">One manual step; it waits</span></span></li>
+          <li><b><span class="pt">Posso criar o site no control plane?</span><span class="en">May I create the site on the control plane?</span></b><span><span class="pt">Mostra os argumentos do <code>SITE_CREATE</code> e espera seu sim: é escrita em produção</span><span class="en">Shows the <code>SITE_CREATE</code> arguments and waits for your yes: it writes to production</span></span></li>
           <li><b><span class="pt">Rodadas acabaram abaixo da meta: mais budget ou aceita?</span><span class="en">Rounds used up below target: more budget, or accept?</span></b><span><code>budget.fixRounds</code></span></li>
         </ol>
       </div>
@@ -398,9 +402,9 @@ html[lang="pt-BR"] .en{display:none!important}
         <ul class="check" style="margin-top:8px">
           <li><b><span class="pt">Repo de origem clonado e atualizado</span><span class="en">Source repo cloned and up to date</span></b><span><span class="pt">Ao lado da pasta do site novo: o scout acha sozinho e não pergunta</span><span class="en">Next to the new site's folder: scout finds it and doesn't ask</span></span></li>
           <li><b><code>gh auth login</code></b><span><span class="pt">Com permissão de escrita na org onde o repo vai nascer</span><span class="en">With write access to the org where the repo will live</span></span></li>
-          <li><b><span class="pt">Cloudflare conectado</span><span class="en">Cloudflare connected</span></b><span><span class="pt">Repo ligado no Workers Builds da conta deco, plataforma <code>cfworkers-builds</code></span><span class="en">Repo linked in the deco account's Workers Builds, platform <code>cfworkers-builds</code></span></span></li>
+          <li><b><span class="pt">Login no control plane</span><span class="en">Logged in to the control plane</span></b><span><span class="pt">No Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → login com o Studio. O agente <code>deployer</code> cria o site, liga o repo e acompanha o deploy, sem clique no Cloudflare</span><span class="en">In Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → log in with Studio. The <code>deployer</code> agent creates the site, wires the repo and follows the deploy, with no Cloudflare click</span></span></li>
           <li><b><code>parity cms login &lt;account&gt;</code></b><span><span class="pt">Se a fase de conteúdo vai escrever no CMS da VTEX</span><span class="en">If the content phase writes to the VTEX CMS</span></span></li>
-          <li><b><code>PARITY_STUDIO_URL</code> · <code>PARITY_STUDIO_TOKEN</code></b><span><span class="pt">Só se quiser o board no deco Studio</span><span class="en">Only if you want the board in deco Studio</span></span></li>
+          <li><b><code>bunx decocms auth login</code></b><span><span class="pt">Só se quiser o board no deco Studio. O parity lê essa sessão sozinho; com mais de uma org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span><span class="en">Only if you want the board in deco Studio. parity reads that session itself; with more than one org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span></span></li>
           <li><b><code>permissions.allow</code></b><span><span class="pt">Pra rodar a noite toda sem prompt: <code>parity</code>, <code>git</code>, <code>gh pr</code>, o package manager e os gates do target</span><span class="en">To run overnight without prompts: <code>parity</code>, <code>git</code>, <code>gh pr</code>, the package manager and the target's gates</span></span></li>
           <li><b><code>AGENTS.md</code> <span class="pt">no site novo</span><span class="en">in the new site</span></b><span><span class="pt">O scout lê as convenções e os gates de lá e repassa a quem porta e corrige</span><span class="en">Scout reads conventions and gates from it and hands them to porter and fixer</span></span></li>
         </ul>
@@ -418,10 +422,6 @@ html[lang="pt-BR"] .en{display:none!important}
       </div>
     </div>
 
-    <div class="callout warn">
-      <span class="pt"><b>Origem sem playbook ainda</b> (ex.: templates HTML da Wake): hoje existem playbooks de origem pra <code>deco-fresh</code> e <code>vtex-io</code>. Pra outra stack o fingerprint dá <code>unknown</code> e o caminho é <code>live-only</code>. Se a origem for virar referência só visual, é exatamente isso que você quer. O que mais pesa é o backend de commerce: carrinho, busca e produto vêm das integrações do <code>@decocms/apps</code>, então confira se a plataforma da loja está lá antes de começar.</span>
-      <span class="en"><b>A source with no playbook yet</b> (e.g. Wake's HTML templates): today there are source playbooks for <code>deco-fresh</code> and <code>vtex-io</code>. Any other stack fingerprints as <code>unknown</code> and goes <code>live-only</code>. If the old store is only a visual reference, that's exactly what you want. The heavier question is the commerce backend: cart, search and product come from <code>@decocms/apps</code> integrations, so check that the store's platform is there before you start.</span>
-    </div>
   </div>
 </section>
 
@@ -446,9 +446,9 @@ html[lang="pt-BR"] .en{display:none!important}
       </div>
       <div class="down"></div>
       <div class="layer">
-        <div class="who"><small><span class="pt">15 subagentes</span><span class="en">15 subagents</span></small><span class="pt">Especialistas</span><span class="en">Specialists</span></div>
+        <div class="who"><small><span class="pt">16 subagentes</span><span class="en">16 subagents</span></small><span class="pt">Especialistas</span><span class="en">Specialists</span></div>
         <div><div class="what"><span class="pt">Um arquivo por agente em <code>agents/*.md</code>. Sonnet onde um falso negativo custa caro; Haiku no <code>runner</code>. Toda resposta termina numa linha <code>PARITY_RESULT: {json}</code>, que o orquestrador lê.</span><span class="en">One file per agent in <code>agents/*.md</code>. Sonnet where a false negative is expensive; Haiku for <code>runner</code>. Every reply ends in a <code>PARITY_RESULT: {json}</code> line the orchestrator reads.</span></div>
-          <div class="chips"><span>scout</span><span>porter</span><span>builder</span><span>cms-writer</span><span>spa-strategist</span><span>triager</span><span>fixer</span><span>fallbacker</span><span>reviewer</span><span>qa</span><span>parity-specialist</span><span>perf-optimizer</span><span>reconciler</span><span>briefer</span></div></div>
+          <div class="chips"><span>scout</span><span>porter</span><span>builder</span><span>cms-writer</span><span>deployer</span><span>spa-strategist</span><span>triager</span><span>fixer</span><span>fallbacker</span><span>reviewer</span><span>qa</span><span>parity-specialist</span><span>perf-optimizer</span><span>reconciler</span><span>briefer</span></div></div>
       </div>
       <div class="down"></div>
       <div class="layer hi">
@@ -460,6 +460,12 @@ html[lang="pt-BR"] .en{display:none!important}
         <div class="who"><small>@decocms/parity</small><span class="pt">A CLI</span><span class="en">The CLI</span></div>
         <div><div class="what"><span class="pt">Mede, captura, planeja e reporta. Não depende do plugin: dá pra rodar à mão ou no CI.</span><span class="en">Measures, captures, plans, reports. Independent of the plugin: run it by hand or in CI.</span></div>
           <div class="chips"><span>capture</span><span>plan</span><span>run</span><span>section</span><span>heatmap</span><span>vitals</span><span>benchmark</span><span>report</span><span>cms</span><span>cockpit</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer">
+        <div class="who"><small>MCP · OAuth</small><span class="pt">Serviços deco</span><span class="en">deco services</span></div>
+        <div><div class="what"><span class="pt">O <code>deployer</code> fala com o control plane pelo MCP que vem no plugin (<code>.mcp.json</code>), com login do Studio. O board do Studio vai pela CLI, usando a sessão do <code>decocms auth login</code>. Nenhum token colado no chat.</span><span class="en">The <code>deployer</code> talks to the control plane through the MCP server the plugin ships (<code>.mcp.json</code>), logged in with Studio. The Studio board goes through the CLI, using the <code>decocms auth login</code> session. No token pasted into the chat.</span></div>
+          <div class="chips"><span>deco-control-plane · SITE_CREATE</span><span>DEPLOYMENT_LIST</span><span>Studio · TASK_BOARD_*</span></div></div>
       </div>
       <div class="down"></div>
       <div class="layer">
@@ -482,6 +488,7 @@ html[lang="pt-BR"] .en{display:none!important}
       <thead><tr><th><span class="pt">Fase</span><span class="en">Phase</span></th><th><span class="pt">Comandos</span><span class="en">Commands</span></th></tr></thead>
       <tbody>
         <tr><td>reconcile</td><td><code>parity capture --url … [--source …]</code> → <code>parity plan merge</code> · <code>plan status</code> · <code>plan board</code></td></tr>
+        <tr><td>workflows</td><td><span class="pt">MCP do control plane, via <code>deployer</code>:</span><span class="en">control-plane MCP, via <code>deployer</code>:</span> <code>IDENTITY_GET</code> · <code>SITE_LIST</code> · <code>SITE_CREATE</code> · <code>DEPLOY_PREFLIGHT</code> · <code>DEPLOYMENT_LIST</code></td></tr>
         <tr><td>porting</td><td><code>plan set-status &lt;component&gt; done</code> · <code>plan set-provenance</code></td></tr>
         <tr><td><span class="pt">loop de página</span><span class="en">page loop</span></td><td><code>plan page &lt;path&gt;</code> · <code>parity heatmap</code> · <code>parity section --box-tree</code> · <code>parity states</code> · <code>plan verify</code></td></tr>
         <tr><td>content</td><td><code>parity cms export</code> · <code>cms branch create</code> · <code>cms push</code></td></tr>
@@ -660,6 +667,30 @@ function setLang(l){
 btn.addEventListener('click', () => setLang(document.documentElement.lang === 'en' ? 'pt-BR' : 'en'));
 const q = new URLSearchParams(location.search).get('lang');
 setLang(q === 'en' || q === 'pt-BR' ? q : (localStorage.getItem('parity-plugin-tour-lang') || 'pt-BR'));
+
+// Copy buttons: copy only the commands — prompts ($, >) and comments stripped, line
+// continuations kept — so a paste runs as-is. A block with no prompt is copied whole.
+document.querySelectorAll('pre').forEach(pre => {
+  const b = document.createElement('button');
+  b.className = 'copy'; b.type = 'button';
+  const label = () => document.documentElement.lang === 'en' ? 'Copy' : 'Copiar';
+  b.textContent = label();
+  b.addEventListener('click', async () => {
+    const lines = pre.querySelector('code').innerText.split('\n');
+    const hasPrompt = lines.some(l => /^\s*[$>] /.test(l));
+    let out = [], cont = false;
+    for (const l of lines) {
+      if (/^\s*[$>] /.test(l)) { const c = l.replace(/^\s*[$>] /, '').replace(/\s+#.*$/, ''); out.push(c); cont = /\\$/.test(c); }
+      else if (cont) { out.push(l); cont = /\\$/.test(l); }
+      else if (!hasPrompt) out.push(l);
+    }
+    try { await navigator.clipboard.writeText(out.join('\n').trim()); b.textContent = '✓'; b.classList.add('ok'); }
+    catch (e) { b.textContent = '✗'; }
+    setTimeout(() => { b.textContent = label(); b.classList.remove('ok'); }, 1400);
+  });
+  pre.appendChild(b);
+});
+document.getElementById('lang').addEventListener('click', () => document.querySelectorAll('.copy').forEach(b => b.textContent = document.documentElement.lang === 'en' ? 'Copy' : 'Copiar'));
 
 const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
