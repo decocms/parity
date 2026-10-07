@@ -806,6 +806,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // BOTH sides identically, which reads as parity over a page half of which
     // was never captured. This gate compares layout, not rasterisation quality.
     deviceScaleFactor: 1,
+    hideScrollbars: true,
   });
   const page = await ctx.newPage();
   try {
@@ -818,6 +819,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // there the subject IS everything below the fold.
     await settlePage(page, {
       waitMs: args.waitMs,
+      dismissCookies: true,
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
     });
 

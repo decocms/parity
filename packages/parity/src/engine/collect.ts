@@ -10,6 +10,7 @@ import type {
   WebVitalsStats,
 } from "../types/schema.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
+import { acceptCookieBanner } from "./cookie-banner.ts";
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
 const DEBUG_START = Date.now();
@@ -477,6 +478,8 @@ export interface SettlePageOptions {
   layoutStable?: boolean;
   /** Pin carousels, freeze animations, pause media. */
   stabilize?: boolean;
+  /** Accept a visible cookie-consent banner so it does not overlap the capture. */
+  dismissCookies?: boolean;
   /** Scroll the whole document so lazy content loads. */
   scroll?: boolean;
   scrollBudgetMs?: number;
@@ -498,6 +501,7 @@ export async function settlePage(
     fonts = true,
     layoutStable = true,
     stabilize = true,
+    dismissCookies = false,
     scroll = true,
     scrollBudgetMs = 30_000,
     skeletons = scroll,
@@ -508,6 +512,7 @@ export async function settlePage(
   // `waitMs` is a guess about the other side's timing; this is the measurement.
   if (fonts) await reloadIfOptionalFonts(page, waitMs);
   if (layoutStable) out.settle = await waitForLayoutStable(page);
+  if (dismissCookies) await acceptCookieBanner(page).catch(() => undefined);
 
   // Before the screenshot AND before any computed-style read: the motivating
   // bug for this step is a section that shifts between visible and invisible
@@ -532,6 +537,16 @@ export async function settlePage(
     await Promise.race([
       waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
       new Promise<void>((r) => setTimeout(r, 5_000)),
+    ]);
+  }
+  // Pinned once more AFTER the scroll and the skeleton wait, which together can
+  // take ~35s: a 5s autoplay advances several times in that window, so the pin
+  // above is long gone by the time the screenshot fires and prod and cand end up
+  // photographed on different slides.
+  if (stabilize && (scroll || skeletons)) {
+    await Promise.race([
+      stabilizeCarousels(page).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 3_000)),
     ]);
   }
   return out;

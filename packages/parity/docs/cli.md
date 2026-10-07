@@ -1186,6 +1186,15 @@ nothing is the failure this command refuses), and a full-page capture that hit
 Chromium's ~16384px screenshot ceiling — both sides clip identically, so the
 pixel count cannot show that the lower half of the page was never photographed.
 
+**Capture normalisation (#464).** Both `heatmap` and `section` hide scrollbars
+(including the 15px a `scrollbar-gutter: stable` candidate reserves, which
+otherwise made the boxes 1425 vs 1440 wide and the verdict `inconclusive`),
+accept a visible cookie-consent banner so it cannot overlap the region, and pin
+autoplay carousels a second time *after* the scroll and skeleton wait — a 5s
+autoplay moves several times during that ~35s window, so the first pin alone left
+prod and cand on different slides. A selector that matches several elements stays
+`inconclusive` on purpose: picking one for you is the guess this command refuses.
+
 A run goes `inconclusive` when any of these is true, and each is a case that
 used to read as success:
 

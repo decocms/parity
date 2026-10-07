@@ -23,6 +23,7 @@ import { isLlmAvailable } from "../llm/client.ts";
 import { browserFetchBytes, collectSiteAssets } from "../migrate/assets.ts";
 import type { ParityRc, Side, Viewport } from "../types/schema.ts";
 import { newContext } from "./browser.ts";
+import { acceptCookieBanner } from "./cookie-banner.ts";
 import { selectVariant } from "./flows/purchase-journey.ts";
 import {
   type FlowContext,
@@ -278,18 +279,6 @@ async function navigateWithHover(
 
 // ── realistic-navigation helpers ─────────────────────────────────────────────
 
-// Cookie-consent accept buttons (OneTrust + common PT/EN variants). Dismissing
-// these is what lets the Fresh side actually navigate — a leftover consent modal
-// eats the menu click and the page never leaves home.
-const COOKIE_ACCEPT_SELECTORS = [
-  "#onetrust-accept-btn-handler",
-  'button:has-text("Accept All Cookies")',
-  'button:has-text("Aceitar todos")',
-  'button:has-text("Aceitar tudo")',
-  'button:has-text("Aceitar")',
-  'button[id*="accept" i][id*="cookie" i]',
-];
-
 // Mobile hamburger / menu triggers (aria/text-based so it generalises).
 const HAMBURGER_SELECTORS = [
   'button[aria-label*="menu" i]',
@@ -316,14 +305,7 @@ const CATEGORY_DEMOTE =
 /** Dismiss overlays AND accept the cookie banner (the FARM-navigation blocker). */
 async function dismissAll(page: import("playwright").Page, ctx: FlowContext): Promise<void> {
   await dismissOverlays(page, ctx).catch(() => undefined);
-  for (const sel of COOKIE_ACCEPT_SELECTORS) {
-    const b = page.locator(sel).first();
-    if (await b.isVisible({ timeout: 400 }).catch(() => false)) {
-      await b.click({ timeout: 1_500 }).catch(() => undefined);
-      await page.waitForTimeout(300);
-      break;
-    }
-  }
+  await acceptCookieBanner(page, { loose: true });
 }
 
 async function scrollToTop(page: import("playwright").Page): Promise<void> {

@@ -14,8 +14,7 @@ import type { Page } from "playwright";
  * layer 1 misses `element.animate()` entirely, which is why the hook also pins
  * the Web Animations API and media elements):
  *  1. INIT SCRIPT (loaded once per BrowserContext): runs before any page JS,
- *     stubs `setInterval`/`setTimeout` callbacks that mutate carousel state,
- *     and provides a global `window.__parityStabilizeCarousels()` hook.
+ *     sets the `__parityCarouselStop` flag and provides a global `window.__parityStabilizeCarousels()` hook.
  *  2. PRE-SCREENSHOT call (per shot): the test harness invokes the hook
  *     right before `page.screenshot`, forcing every known carousel back to
  *     slide 0 via the library's API (Swiper, Splide, slick) or a generic
