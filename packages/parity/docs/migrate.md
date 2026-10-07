@@ -53,6 +53,31 @@ parity capture --url https://loja.com \
    selectors**. Global roles (header/footer/nav/minicart) are captured once.
    Written to `capture.json`.
 
+### Per-viewport components (`--component-viewports`)
+
+By default components are captured at the primary viewport only. With
+`--viewports mobile,desktop --component-viewports`, Phase 3 reopens each page
+at every other viewport and reads each captured component through the **same
+selector** (no re-detection). Only what differs is kept, on the component as
+`viewportVariants`:
+
+```json
+"viewportVariants": [
+  { "viewport": "desktop", "html": "<header>…</header>", "screenshotPath": "components/header-1/desktop/screenshot.png" },
+  { "viewport": "tablet", "absent": true }
+]
+```
+
+- `html` is present only when it differs from the primary after normalisation
+  (timestamps, dynamic ids, hashed asset names, whitespace) — identical HTML is
+  stored once.
+- `screenshotPath` is present only when the bytes differ from the primary.
+- `absent` means the selector matched nothing at that viewport.
+- A viewport where nothing differs is not listed. Default output is unchanged.
+
+Files land under `components/<dir>/<viewport>/`. The flag only applies when
+Phase 3 runs — add `--refresh` if `capture.json` is already cached.
+
 ## Resume
 
 The output dir is **stable per host** (no timestamp), so a re-run skips any
@@ -70,6 +95,8 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `live-only` |
 | `--no-source-hunt` | hunt on | Skip the on-disk sweep for a source repo when `--source` is omitted (see below) |
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
+| `--viewports <list>` | `--viewport` | Viewports for theme + site screenshots; the first is the primary for component capture |
+| `--component-viewports` | off | Also capture each component at the non-primary `--viewports` (see below) |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
 | `--sample <spec>` | `plp=2,pdp=2,other=3,search=1` | Extra pages sampled from the sitemap by kind (`other` = institutional; institutional pages are preferred). Capped at 15 total pages. |

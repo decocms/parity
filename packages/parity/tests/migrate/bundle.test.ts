@@ -5,6 +5,7 @@ import {
   isGlobalRole,
   planComponentDedup,
   toMigratedComponent,
+  viewportDeltas,
 } from "../../src/migrate/bundle.ts";
 import type { ExtractedComponent } from "../../src/types/extract.ts";
 
@@ -92,6 +93,8 @@ describe("toMigratedComponent / isGlobalRole", () => {
     expect(m.tailwind).toEqual(expect.arrayContaining(["flex", "gap-4"]));
     expect(m.html).toBe("<header></header>");
     expect(m.scope).toBe("global");
+    // Default path: per-viewport capture is opt-in, so nothing is added here.
+    expect(m).not.toHaveProperty("viewportVariants");
   });
 
   it("recognizes global roles", () => {
@@ -99,5 +102,49 @@ describe("toMigratedComponent / isGlobalRole", () => {
     expect(isGlobalRole("footer-2")).toBe(true);
     expect(isGlobalRole("minicart-drawer")).toBe(true);
     expect(isGlobalRole("shelf-related")).toBe(false);
+  });
+});
+
+describe("viewportDeltas", () => {
+  const png = (s: string) => Buffer.from(s);
+  const primary = { viewport: "mobile", html: '<nav class="a">Menu</nav>', screenshot: png("M") };
+
+  it("drops a viewport whose HTML and screenshot match the primary", () => {
+    const others = [
+      // doubled whitespace only: normalises to the same HTML
+      { viewport: "tablet", html: '<nav  class="a">Menu</nav>', screenshot: png("M") },
+      { viewport: "desktop", html: '<nav class="a">Menu</nav>', screenshot: png("M") },
+    ];
+    expect(others).toHaveLength(2);
+    expect(viewportDeltas(primary, others)).toEqual([]);
+  });
+
+  it("keeps each viewport that differs, with only the parts that differ", () => {
+    const deltas = viewportDeltas(primary, [
+      { viewport: "tablet", html: '<nav class="a">Menu</nav>', screenshot: png("T") },
+      { viewport: "desktop", html: '<nav class="a">Home Shop Sale</nav>', screenshot: png("D") },
+    ]);
+    // Floor: both inputs are judged, not skipped.
+    expect(deltas).toHaveLength(2);
+    expect(deltas[0]).toEqual({ viewport: "tablet", keepScreenshot: true });
+    expect(deltas[1]).toEqual({
+      viewport: "desktop",
+      html: '<nav class="a">Home Shop Sale</nav>',
+      keepScreenshot: true,
+    });
+  });
+
+  it("keeps a text-only difference instead of collapsing it as structurally equal", () => {
+    const deltas = viewportDeltas(primary, [
+      { viewport: "desktop", html: '<nav class="a">Catalog</nav>', screenshot: png("M") },
+    ]);
+    expect(deltas).toHaveLength(1);
+    expect(deltas[0]?.html).toBe('<nav class="a">Catalog</nav>');
+    expect(deltas[0]?.keepScreenshot).toBe(false);
+  });
+
+  it("reports a selector that matched nothing as absent, never as identical", () => {
+    const deltas = viewportDeltas(primary, [{ viewport: "desktop", html: null, screenshot: null }]);
+    expect(deltas).toEqual([{ viewport: "desktop", absent: true, keepScreenshot: false }]);
   });
 });

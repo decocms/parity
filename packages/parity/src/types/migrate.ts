@@ -147,6 +147,23 @@ export interface MigratedComponent extends ExtractedComponent {
    * code, not from a capture.
    */
   synthetic?: boolean;
+  /**
+   * `--component-viewports` only: how this component differs at the other
+   * `--viewports`. A viewport is listed only when something differs from the
+   * primary capture; absent = identical HTML and screenshot.
+   */
+  viewportVariants?: ComponentViewportVariant[];
+}
+
+/** One non-primary viewport's capture of a component, kept only where it differs. */
+export interface ComponentViewportVariant {
+  viewport: string;
+  /** The primary selector matched nothing here (component not rendered at this viewport). */
+  absent?: true;
+  /** Raw HTML, present only when it differs from the primary after normalisation. */
+  html?: string;
+  /** Relative to the run dir; present only when the bytes differ from the primary screenshot. */
+  screenshotPath?: string;
 }
 
 /** One resolved page with its enriched components. */
