@@ -26,7 +26,7 @@ and "via X" below all mean exactly one thing:
 > the plan entry). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
-`fixer`, `reviewer`, `qa`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
+`fixer`, `reviewer`, `qa`, `security`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
 `cms-writer`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
@@ -37,11 +37,13 @@ bash on the main thread it is denied with a reminder to dispatch to `runner`.
 To run a command, invoke the Task tool with `subagent_type: "runner"` and pass
 the command as its `cmd`.
 
-**Two gates, and they are not the same gate.** `reviewer` reads the diff — does
+**Three gates, and they are not the same gate.** `reviewer` reads the diff — does
 this code obey the target's conventions and pass its lint/type gate. `qa` looks
 at the rendered result — is it pixel-identical to prod, at every viewport. A PR
 can be clean code and a visibly wrong page, and it used to merge. `reviewer`
-fails open (cannot read the diff → approves); `qa` fails closed.
+fails open (cannot read the diff → approves); `qa` and `security` fail closed.
+`security` reads sensitive diffs (auth, account, cart, checkout, server
+functions) for IDOR, CSRF, cacheable per-user data and leaked secrets.
 
 ## State file location
 
@@ -285,11 +287,12 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
+  "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
-  "budget": { "fixRounds": 6, "used": 0, "stackPrs": false, "maxPrFiles": 25, "maxPrLines": 800 },  // PR size cap, generated files excluded; null = off
-  // Per-PR gate outcomes. Both gates must be recorded before a merge, because a
+  "budget": { "fixRounds": 6, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off
+  // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.
-  "gates": {},                    // { "<pr>": { review, qa, qaCycles } }
+  "gates": {},                    // { "<pr>": { review, qa, qaCycles, security } }
   "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top
   "parity": { "lastScore": null, "target": 97, "reportPath": null }
 }

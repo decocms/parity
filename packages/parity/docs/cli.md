@@ -20,6 +20,7 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
+| `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task |
@@ -1299,6 +1300,30 @@ Writes (under `./parity-output/sections/`):
 - `section-<hash>-prompt.md` — paste-ready Markdown with embedded images, computed-style deltas, CSS source per property, HTML diff, and an opinionated "summarize what you understand first, no code yet" instruction
 
 If `ANTHROPIC_API_KEY` is set, the LLM is invoked automatically and prints a one-paragraph diagnosis to stdout (uses Claude Vision on the screenshots). Pass `--no-llm` to stay offline.
+
+### Pages behind a login (`--prod-storage-state` / `--cand-storage-state`)
+
+An anonymous context is redirected to `/login` on both sides, so "my account"
+would be compared as two login pages. Save a Playwright `storageState` per side
+(`context.storageState({ path })` after logging in) and pass it:
+
+```bash
+parity section --all \
+  --prod https://www.example.com/account --cand http://localhost:3000/account \
+  --selector main \
+  --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
+```
+
+Only `parity section` takes it for now. Keep the files out of git — they hold
+session cookies.
+
+### Parallel migrations on one repo (scopes)
+
+Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
+separate plan with no new flag: `parity capture … --dir .parity/account` next to
+the shared `.parity/`. Set `scope` in `migration.json` (`{ "include": [...],
+"exclude": [...] }`) and the `reviewer` blocks edits outside it. Merging scoped
+plans into one board view is not built yet.
 
 ### When the ported component has a different selector (`--cand-selector`)
 

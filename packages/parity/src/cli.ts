@@ -13,6 +13,7 @@ import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { checkCommand } from "./commands/check.ts";
+import { cssModulesCommand } from "./commands/css-modules.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
@@ -1076,6 +1077,17 @@ program
   });
 
 program
+  .command("css-modules")
+  .description(
+    "Find CSS Module classes passed as literal strings (`handle(\"a\", \"a--half\")` instead of `styles[\"a--half\"]`) — they never match the hashed name, so the style is silently dead after a migration. Exit 1 on findings, 2 when nothing was scanned (issue #388).",
+  )
+  .argument("[dir]", "Source root to scan", "src")
+  .option("--json", "Emit one-line JSON instead of human-readable text", false)
+  .action((dir, opts) => {
+    process.exit(cssModulesCommand({ dir, json: opts.json }));
+  });
+
+program
   .command("console")
   .description(
     "Single-page console capture. Boots Playwright on --url, waits for the page to settle, then prints any console errors/warnings + network failures. No LLM, no checks — designed for sub-10s debug loops (issue #31).",
@@ -1248,6 +1260,11 @@ program
     "--no-llm",
     "With --all, skip the LLM call (still writes the markdown bundle). Use when offline or to avoid API costs.",
   )
+  .option(
+    "--prod-storage-state <file>",
+    "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
+  )
+  .option("--cand-storage-state <file>", "Same, for the candidate side")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
@@ -1283,6 +1300,8 @@ program
         cand,
         selector,
         candSelector: pick(opts.candSelector, fromTask?.candSelector),
+        prodStorageState: opts.prodStorageState,
+        candStorageState: opts.candStorageState,
         ...(fromTask?.viewportSize && !viewportTyped ? { viewportSize: fromTask.viewportSize } : {}),
         outputHtml: opts.all ? true : opts.outputHtml,
         screenshot: opts.all ? true : opts.screenshot,

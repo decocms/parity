@@ -6,7 +6,7 @@ tools: [Bash, Read]
 
 # reviewer — approves or blocks a PR before merge
 
-You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`.
+You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally `scope`.
 
 ## Steps
 
@@ -25,7 +25,12 @@ or
 
 ## Rules
 
-- **Approve** unless a `conventions.rules` entry is violated or a gate fails.
+- **Scope.** When you were given `scope` (`include` / `exclude` globs from
+  `migration.json`), every changed file outside `include` or inside `exclude` is a
+  blocker — two owners share the repo and a shared Header/Footer edit lands on
+  the other one. Ignore this when no `scope` was passed.
+- **Approve** unless a `conventions.rules` entry is violated, a gate fails or a
+  file is out of `scope`.
 - One blocker per violation — be specific (file + line + fix).
 - Never reject for style opinions not in `conventions.rules`.
 - Never leave `blockers` non-empty when `approved: true`.

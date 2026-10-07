@@ -49,6 +49,10 @@ End your reply with one prefixed line:
 ## Rules
 
 - **Conventions first**: `conventions.rules` always override your own judgment.
+- **Overlays keep page width stable.** A header/content jump when a drawer, sheet
+  or modal opens is the scroll lock removing the scrollbar. Fix with
+  `html { scrollbar-gutter: stable }` (or scrollbar-width padding), not by
+  touching each overlay.
 - **Load the knowledge file that matches the symptom** before editing. Match the
   issue's symptom against a row in `skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
