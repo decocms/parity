@@ -82,4 +82,16 @@ describe("acceptCookieBanner — text-only consent buttons (#172)", () => {
     expect(await acceptCookieBanner(page)).toBe(false);
     expect(clicked).toEqual([]);
   });
+
+  it.each(["Continuar", "Fechar", "OK"])(
+    "does not click '%s' in a modal that mentions privacy/consent but not cookies",
+    async (label) => {
+      const { page, clicked } = domPage(`
+        <div class="newsletter-modal"><p>Ao continuar você aceita a política de privacidade
+          e dá seu consentimento para receber ofertas.</p>
+          <div><button id="generic">${label}</button></div></div>`);
+      expect(await acceptCookieBanner(page)).toBe(false);
+      expect(clicked).toEqual([]);
+    },
+  );
 });

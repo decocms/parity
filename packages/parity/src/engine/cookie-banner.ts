@@ -29,7 +29,10 @@ const LOOSE_ACCEPT_SELECTOR = 'button:has-text("Aceitar")';
  */
 export function clickConsentButtonByText(): boolean {
   const LABEL = /^(continuar e fechar|aceitar e fechar|continuar|fechar|entendi|ok)$/i;
-  const CONSENT = /cookie|privacidade|privacy|consent/i;
+  // Cookie wording only: "ao continuar você aceita a política de privacidade"
+  // sits on newsletter and checkout modals too, and their "Continuar"/"OK"
+  // would change the page under measurement.
+  const CONSENT = /cookie/i;
   const MAX_DEPTH = 4;
   const MAX_BANNER_TEXT = 1_500;
   for (const b of Array.from(document.querySelectorAll<HTMLElement>("button, [role='button']"))) {

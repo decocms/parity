@@ -81,8 +81,8 @@ never replacing them. Before that sweep, a cookie-consent banner is accepted:
 by known accept buttons (OneTrust and common "Aceitar todos" variants) or, for
 a plain `<div>` banner, by a text-only button (`Continuar e fechar`,
 `Continuar`, `Fechar`, `Entendi`, `OK`) — but only when a small container
-around that button mentions cookies, privacy or consent, so a "Fechar" on an
-unrelated modal is never clicked (issue #172). You usually won't need it: unnamed overlays that
+around that button mentions cookies (privacy or consent wording alone is not
+enough), so a "Fechar" or "Continuar" on an unrelated modal is never clicked (issue #172). You usually won't need it: unnamed overlays that
 actually intercept a click are handled **structurally** (issue #146) — before
 retrying a failed add-to-cart, parity checks whether the buy button is still
 the topmost element at its click point (`document.elementFromPoint`) and, if
