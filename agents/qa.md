@@ -95,6 +95,14 @@ rejecting.
      unreachable until both sides use the same image provider. That is not a CSS
      bug and a fixer sent after it will burn a round.
 
+   - **Overlays.** Heatmaps are taken with overlays closed, so they cannot see
+     this one. For each overlay trigger on the page (login sheet, minicart,
+     mobile menu) measure `document.documentElement.clientWidth` and the x of
+     a header anchor closed → open → closed. Any delta is an
+     `overlay-layout-shift` defect: the scroll lock removes the scrollbar and
+     the page widens. Name the overlay and the numbers; the fix is
+     `html { scrollbar-gutter: stable }`.
+
 5. **`identical` on every viewport → approve.**
 
 6. Record the outcome when you were given a `plan_dir` — you own this write, the

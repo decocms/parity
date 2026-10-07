@@ -87,7 +87,11 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    whitelist). **`src/components/index.tsx` MUST `export default` the
    `CUSTOM_COMPONENTS` map** (keyed by `$componentKey`), not only named exports —
    FastStore default-imports it and the build fails otherwise. For TanStack:
-   Tailwind utilities, export in index.tsx + schema.
+   Tailwind utilities, export in index.tsx + schema. **Overlays (drawer, sheet,
+   modal, minicart) must not change page width on open/close**: scroll lock removes
+   the scrollbar and the page jumps. Put `html { scrollbar-gutter: stable }` in the
+   global CSS once (or pad by the scrollbar width); never hide the scrollbar
+   without compensating.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
