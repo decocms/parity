@@ -37,6 +37,23 @@ bash on the main thread it is denied with a reminder to dispatch to `runner`.
 To run a command, invoke the Task tool with `subagent_type: "runner"` and pass
 the command as its `cmd`.
 
+## Where the truth is
+
+If `state.source.repo` is set, the implementation is on disk — and a defect
+reported on an already-ported component is a **porting task, not a measuring
+task**. You dispatch rather than read it yourself, so the job is to make sure the
+specialist does: pass the component's source path (the `source:` line on its
+worksheet row) in every `fixer`/`porter` prompt, including for `validate` rows.
+Both agents already carry the rule ("do not redraw the component from the
+capture"); it only fires if the path reaches them. Screenshots localise, the
+source specifies — the diff says which band is wrong and proves you are done, it
+never defines what the component is.
+
+When the target was built to a design spec that disagrees with prod, **ask the
+user which wins, per surface**, and put the answer in the issue and PR body so the
+next defect on that surface does not re-litigate it. Never pick silently, and
+never set `as-is`/`upgrade` for them.
+
 **Three gates, and they are not the same gate.** `reviewer` reads the diff — does
 this code obey the target's conventions and pass its lint/type gate. `qa` looks
 at the rendered result — is it pixel-identical to prod, at every viewport. A PR

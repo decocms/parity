@@ -5,6 +5,38 @@ description: How to run parity correctly for each case in a migration. Load when
 
 # Parity Validation
 
+## Before you measure anything: is the source on disk?
+
+**A parity run tells you WHERE a page is wrong. It cannot tell you what the
+component is supposed to BE.** When `state.source.repo` is set, the
+implementation exists — whoever fixes the page reads it before reading computed
+styles off production, so put its path in the `fixer`/`porter` prompt.
+
+This skill is the one that gets loaded when someone says "this page looks
+wrong", and everything below is pixels: scores, visual diffs, bundles. That
+framing is a trap on a migration whose source is a sibling directory. The
+failure it produces is specific and expensive:
+
+- measuring prod element by element to recover values the source declares as
+  literals;
+- inferring structure from a screenshot when the JSX is readable;
+- the same surface coming back from the user three and four times, each round
+  fixing the one element they pointed at.
+
+The division of labour:
+
+| | answers | authority |
+|---|---|---|
+| source file (`source_dir`) | what the component IS — structure, props, state, every class including the ones no screenshot can show | the specification |
+| parity run / screenshots | WHERE the target differs, and whether you are done | the oracle |
+
+Use both. In that order. `porter`'s own precedence table is the long form of
+this — read it (`agents/porter.md`, "Where the truth is") before a re-port.
+
+Only when there is no source (a `live-only` capture) do the captures become the
+specification, and then say so in your notes so nobody later mistakes a redraw
+for a translation.
+
 ## Command selection (delegate to `parity-specialist`)
 
 Invoke the Task tool with `subagent_type: "parity-specialist"` for the exact
