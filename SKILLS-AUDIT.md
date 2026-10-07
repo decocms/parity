@@ -37,6 +37,11 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | `knowledge/ui/interaction-fidelity.md` | written locally | Porting an interactive component — what `parity states` does not reach and the capture pipeline erases |
 | `knowledge/cms/props.md` | written locally | Section `Props` — annotations, widgets, and the shapes that break the editor's form |
 | `knowledge/security/cms-html.md` | written locally | CMS-authored HTML reaching `dangerouslySetInnerHTML` or JSON-LD |
+| `knowledge/faststore/rendering-split.md` | written locally | SSR/CSR split, App Router route groups, ISR literals |
+| `knowledge/faststore/bundle-and-sections.md` | written locally | Section shim variants, `next/dynamic` inside `'use client'`, gate ladder |
+| `knowledge/faststore/graphql-extensions.md` | written locally | typeDefs/resolvers/fragments, last-wins schema merge |
+| `knowledge/faststore/seo-metadata.md` | written locally | Metadata, the title template trap, JSON-LD, two sitemaps |
+| `knowledge/analytics/gtm-porting.md` | written locally | Tag container, consent, `dataLayer` timing |
 
 ## Dropped (out of scope for migration)
 

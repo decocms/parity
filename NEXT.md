@@ -205,10 +205,12 @@ delete rather than batch); `variant-selection.md` splits same-product
 `preload="intent"` double-fetch. `triager` check 15 now greps for the N+1
 pattern, so the doc has a consumer.
 
-Still open in the same area (no reported symptom yet, so not written):
-a SEO/head/JSON-LD knowledge doc, and analytics/GTM porting guidance —
-both confirmed absent, both currently only measured (`parity` checks), never
-explained to an agent that has to write the code.
+Both follow-ups named here are now written:
+`knowledge/faststore/seo-metadata.md` (metadata, the title-template trap, JSON-LD,
+two sitemaps, robots on preview hosts) and `knowledge/analytics/gtm-porting.md`
+(tag inventory, the load-gate vs send-gate seam, `dataLayer` timing, consent
+mechanics, the deploy-ordering invariant). Both were previously only measured by
+`parity` checks and never explained to an agent that has to write the code.
 
 ---
 

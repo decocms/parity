@@ -53,6 +53,21 @@ the whole directory. Each entry: path | when to load.
 |---|---|
 | `skills/knowledge/security/cms-html.md` | A port converts `innerHTML` to `dangerouslySetInnerHTML`, a section renders an `html`/rich-text CMS field, or JSON-LD is built from authored strings |
 
+## FastStore
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/faststore/rendering-split.md` | Porting a page/route to FastStore Next — what renders SSR vs CSR, App Router route groups, ISR literals, a listing page that hangs on first byte |
+| `skills/knowledge/faststore/bundle-and-sections.md` | Registering a ported section (sync / sync+layout / lazy), a route's initial JS too large, `unused-javascript` pointing at our own chunks |
+| `skills/knowledge/faststore/graphql-extensions.md` | Adding a field the platform API lacks, codegen errors pointing at files you did not touch, a resolver override that behaves as if unregistered |
+| `skills/knowledge/faststore/seo-metadata.md` | `generateMetadata`, a wrong or double-branded `<title>`, JSON-LD, sitemap/robots on a FastStore target |
+
+## Analytics
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/analytics/gtm-porting.md` | Carrying a tag container, pixels or a cookie banner across a migration; a third-party-scripts or analytics-beacon gap; tracking volume dropping after cutover |
+
 ## Parity
 
 | Path | When to load |
