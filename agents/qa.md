@@ -94,6 +94,10 @@ rejecting.
    - If a finding is typed `image-source`, say plainly that pixel parity is
      unreachable until both sides use the same image provider. That is not a CSS
      bug and a fixer sent after it will burn a round.
+   - A `horizontal-overflow` finding means the candidate page scrolls sideways
+     where prod does not; it names the widest offending element and its px.
+     Report that element as the defect and nothing else for that viewport —
+     every other position on the page is shifted by it.
 
    - **Overlays.** Heatmaps are taken with overlays closed, so they cannot see
      this one. For each overlay trigger on the page (login sheet, minicart,

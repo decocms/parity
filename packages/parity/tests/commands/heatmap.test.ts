@@ -10,11 +10,13 @@ import {
   EXIT_INCONCLUSIVE,
   type HeatmapSide,
   type HeatmapViewportResult,
+  type HorizontalOverflow,
   MIN_COMPARABLE_PIXELS,
   type ViewportSpec,
   aggregateVerdict,
   artifactPaths,
   exitCodeFor,
+  horizontalOverflowFinding,
   imageHostDelta,
   judgePair,
   parseViewports,
@@ -592,5 +594,81 @@ describe("parseViewports rejects a repeated entry", () => {
     for (const list of [DEFAULT_VIEWPORTS, ALL_VIEWPORTS]) {
       expect(Array.isArray(parseViewports(list)), list).toBe(true);
     }
+  });
+});
+
+describe("horizontal overflow (#464)", () => {
+  const over = (px: number, selector = "div.hero"): HorizontalOverflow => ({
+    px,
+    clientWidth: 1440,
+    widest: { selector, overflowPx: px, rect: { x: 0, y: 10, width: 1440 + px, height: 20 } },
+  });
+
+  it("cand-only overflow is a finding naming the widest element", () => {
+    const f = horizontalOverflowFinding(
+      { horizontalOverflow: null },
+      { horizontalOverflow: over(160) },
+    );
+    expect(f?.type).toBe("horizontal-overflow");
+    expect(f?.summary).toContain("`div.hero`");
+    expect(f?.summary).toContain("160px");
+    expect(f?.hotspot).toMatchObject({ x: 0, y: 10, width: 1600 });
+  });
+
+  it("cand overflowing more than prod is still cand's defect", () => {
+    const f = horizontalOverflowFinding(
+      { horizontalOverflow: over(10) },
+      { horizontalOverflow: over(40) },
+    );
+    expect(f?.summary).toContain("prod overflows 10px");
+  });
+
+  // The false positives: none of these is something the candidate broke.
+  it.each([
+    ["neither side overflows", null, null],
+    ["equal overflow on both sides", over(160), over(160, "div.other")],
+    ["prod-only overflow", over(160), null],
+    ["prod was never measured", undefined, over(160)],
+  ] as const)("%s → no finding", (_name, prod, cand) => {
+    expect(
+      horizontalOverflowFinding({ horizontalOverflow: prod }, { horizontalOverflow: cand }),
+    ).toBeNull();
+  });
+
+  describe("in judgePair", () => {
+    let dir: { path: string; cleanup: () => void };
+    let paths: ReturnType<typeof artifactPaths>;
+    beforeEach(() => {
+      dir = makeTmpDir();
+      paths = artifactPaths(dir.path, "t", "desktop");
+      makePng(paths.prod, 40, 40, [120, 120, 120]);
+      makePng(paths.prodRepeat, 40, 40, [120, 120, 120]);
+      makePng(paths.cand, 40, 40, [120, 120, 120]);
+    });
+    afterEach(() => dir.cleanup());
+
+    it("cand-only overflow differs with the overflow as its finding, even on equal pixels", () => {
+      const r = judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod, horizontalOverflow: null }),
+        cand: side({ screenshot: paths.cand, horizontalOverflow: over(160) }),
+        prodRepeatScreenshot: paths.prodRepeat,
+      });
+      expect(r.verdict).toBe("differs");
+      expect(r.findings.map((f) => f.type)).toEqual(["horizontal-overflow"]);
+    });
+
+    it("equal overflow on both sides leaves the verdict to the pixels", () => {
+      const r = judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod, horizontalOverflow: over(160) }),
+        cand: side({ screenshot: paths.cand, horizontalOverflow: over(160) }),
+        prodRepeatScreenshot: paths.prodRepeat,
+      });
+      expect(r.verdict).toBe("identical");
+      expect(r.diffPixels).toBe(0);
+    });
   });
 });

@@ -1195,6 +1195,19 @@ autoplay moves several times during that ~35s window, so the first pin alone lef
 prod and cand on different slides. A selector that matches several elements stays
 `inconclusive` on purpose: picking one for you is the guess this command refuses.
 
+**Horizontal overflow (#464).** Each side records `horizontalOverflow`
+(`scrollWidth - clientWidth` of the document, plus the `widest` element whose
+right edge passes the viewport the most — elements clipped by an `overflow`
+ancestor, like a carousel track, and `position: fixed` ones are skipped). It is
+`null` when the page fits and absent when the read failed. A candidate that
+overflows **more than prod** is `differs` with a single `horizontal-overflow`
+finding naming that element, decided before the pixels: the overflow shifts
+every position, so the pixel diff would only be offset noise. Equal overflow on
+both sides, prod-only overflow, or an unmeasured prod are not a candidate
+defect — the pixel verdict stands, and the human-readable output notes the
+overflow. Hidden scrollbars do not blind it: `scrollbar-width: none` removes the
+bar, not the scroll range.
+
 A run goes `inconclusive` when any of these is true, and each is a case that
 used to read as success:
 
@@ -1254,7 +1267,8 @@ The context is pinned to `deviceScaleFactor: 1`, so box-tree rects (CSS pixels)
 and heatmap coordinates (buffer pixels) are the same unit and can be joined
 directly. The command reports a typed finding — `offset`,
 `typography`, `color`, `spacing`, `size`, `image-source`, `missing`, `extra`, or
-`unattributed` when the box tree cannot say:
+`unattributed` when the box tree cannot say (plus the page-level
+`horizontal-overflow` above):
 
 ```
 ✗ 1920x1080   1234 differing pixels in 2 region(s)
