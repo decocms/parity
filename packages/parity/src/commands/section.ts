@@ -323,6 +323,7 @@ async function gatherSide(
     viewport: opts.viewport,
     ...(opts.viewportSize ? { viewportSize: opts.viewportSize } : {}),
     ...(opts.storageState ? { storageState: opts.storageState } : {}),
+    hideScrollbars: true,
   });
   const page = await ctx.newPage();
   const result: SideData = {
@@ -338,6 +339,7 @@ async function gatherSide(
     // parallel, so the wall-clock cost is ~37s, not 74s.
     const settled = await settlePage(page, {
       waitMs: opts.waitMs,
+      dismissCookies: true,
       scroll: opts.wantScreenshot,
     });
     result.settle = settled.settle;

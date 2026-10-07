@@ -108,3 +108,19 @@ describe("newContext / storageState", () => {
     );
   });
 });
+
+describe("newContext / hideScrollbars", () => {
+  it("injects the scrollbar-hiding style only when asked", async () => {
+    const off = makeMockContext();
+    await newContext(makeMockBrowser(off.ctx), { viewport: "desktop" });
+    const on = makeMockContext();
+    await newContext(makeMockBrowser(on.ctx), { viewport: "desktop", hideScrollbars: true });
+
+    const scripts = (c: { ctx: BrowserContext }) =>
+      (c.ctx.addInitScript as unknown as ReturnType<typeof vi.fn>).mock.calls
+        .map(([a]) => (a as { content: string }).content)
+        .filter((x) => x.includes("scrollbar-width"));
+    expect(scripts(off)).toHaveLength(0);
+    expect(scripts(on)).toHaveLength(1);
+  });
+});

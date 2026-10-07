@@ -226,6 +226,14 @@ function missingBrowserError(cause: unknown): Error {
 export interface ContextOptions {
   viewport: Viewport;
   /**
+   * Hide scrollbars, including the space `scrollbar-gutter: stable` reserves.
+   * A candidate that deliberately keeps the gutter (so overlays do not shift the
+   * layout) is 15px narrower than prod, and a pixel/box comparison of
+   * differently sized boxes can only say "inconclusive". Off by default: the
+   * overlay-layout-shift check reads `clientWidth` and must see the real gutter.
+   */
+  hideScrollbars?: boolean;
+  /**
    * Playwright `storageState` file (cookies + localStorage) for a logged-in
    * session. Pages behind a login (my account, checkout) redirect to /login for
    * an anonymous context, so without it the comparison measures the login page
@@ -347,6 +355,26 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
       } catch (e) {}
     `,
   });
+
+  if (opts.hideScrollbars) {
+    // An init script runs before the document has a root element, so appending
+    // straight away throws into the catch and the style never lands — wait for it.
+    await ctx.addInitScript({
+      content: `
+        (function () {
+          var apply = function () {
+            var style = document.createElement('style');
+            style.textContent = 'html, body, * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }';
+            document.documentElement.appendChild(style);
+          };
+          if (document.documentElement) return apply();
+          new MutationObserver(function (_, o) {
+            if (document.documentElement) { o.disconnect(); apply(); }
+          }).observe(document, { childList: true });
+        })();
+      `,
+    });
+  }
 
   // Install the carousel-stabilizer hook (issue #22). Runs before any user
   // JS so `window.__parityStabilizeCarousels()` is callable from
