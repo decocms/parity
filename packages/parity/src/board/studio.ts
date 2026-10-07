@@ -9,10 +9,36 @@
  * from the caller's auth context. Pointing at another org means using that org's token.
  */
 
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Board, BoardCard, PageColumn } from "../migrate/plan.ts";
 
-/** The task board's columns are fixed (`apps/mesh/src/tools/task-board/schema.ts`). */
+/**
+ * The columns parity WRITES pages into. The board has more (see `TaskStatus`) — delivery lanes a
+ * PR moves through after review — but a page card is never "merged": that is a PR's state, and
+ * mapping lanes onto it would claim something parity cannot know.
+ */
 export type StudioStatus = "triage" | "todo" | "in_progress" | "in_review" | "done";
+
+/**
+ * Every column a card can be READ in. The live board grew delivery lanes after `StudioStatus` was
+ * written (it once had five); reading with the old enum would drop four of them on the floor.
+ * Kept as a string on read, so a lane added later still shows up instead of vanishing.
+ */
+export const TASK_STATUSES = [
+  "triage",
+  "todo",
+  "in_progress",
+  "in_review",
+  "approved",
+  "merged",
+  "post_deploy_validation",
+  "done",
+  "archived",
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 /**
  * Lane -> column. The five fixed columns absorb the six lanes exactly: `skipped` gets no card
@@ -32,16 +58,87 @@ export interface StudioConfig {
   token: string;
 }
 
+/** What the Studio CLI writes after `decocms auth login`; only the fields parity reads. */
+interface StudioSession {
+  target?: string;
+  accessToken?: string;
+  expiresAt?: number; // epoch seconds
+}
+
+export interface StudioConfigDeps {
+  readSession?: (file: string) => StudioSession | null;
+  /** Refresh an expired session in place. The CLI already knows how; reimplementing OAuth refresh here would drift. */
+  refresh?: (home: string) => void;
+  now?: () => number;
+}
+
+export const STUDIO_LOGIN_HINT =
+  "run `bunx decocms auth login` once (or set PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN)";
+
 /**
- * Read config from the environment. Returns null when unset — the caller falls back to the
+ * Resolve Studio config. Returns null when nothing is configured — the caller falls back to the
  * terminal instead of failing, because a board is a reporting nicety and must never take a
  * migration down with it.
+ *
+ * Order: `PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` win (CI, another org's token). Otherwise the
+ * session the Studio CLI (`decocms`, bin `deco`) saved at `~/deco/session.<host>.json` — the same
+ * MCP OAuth token Studio's `/mcp/self` accepts, so nobody has to mint and export a key by hand.
+ * NOT `~/.deco_auth_session.json`: that is the legacy `deco-cli` and Studio rejects it.
+ *
+ * The org comes from the URL path. Without `PARITY_STUDIO_URL` or `PARITY_STUDIO_ORG` the root
+ * endpoint is used, and Studio resolves the org only when the user belongs to exactly one.
  */
-export function studioConfigFromEnv(env: NodeJS.ProcessEnv = process.env): StudioConfig | null {
+export function studioConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: StudioConfigDeps = {},
+): StudioConfig | null {
   const url = env.PARITY_STUDIO_URL;
   const token = env.PARITY_STUDIO_TOKEN;
-  if (!url || !token) return null;
-  return { url: mcpEndpoint(url), token };
+  if (url && token) return { url: mcpEndpoint(url), token };
+
+  const host = url ? new URL(mcpEndpoint(url)).host : "studio.decocms.com";
+  const home = env.DECOCMS_HOME || join(env.HOME || homedir(), "deco");
+  const file = join(home, `session.${host}.json`);
+  const read = deps.readSession ?? readSessionFile;
+  const now = (deps.now ?? (() => Date.now() / 1000))();
+
+  let session = read(file);
+  if (!session?.accessToken) return null;
+  // 60s of slack: a token that expires mid-push fails the push, and the board is not worth a retry loop.
+  if (session.expiresAt && session.expiresAt - 60 < now) {
+    (deps.refresh ?? refreshSession)(home);
+    session = read(file);
+    if (!session?.accessToken || (session.expiresAt && session.expiresAt - 60 < now)) return null;
+  }
+
+  const origin = session.target?.replace(/\/+$/, "") || `https://${host}`;
+  const endpoint = url
+    ? mcpEndpoint(url)
+    : env.PARITY_STUDIO_ORG
+      ? `${origin}/api/${env.PARITY_STUDIO_ORG}/mcp/self`
+      : `${origin}/mcp/self`;
+  return { url: endpoint, token: session.accessToken };
+}
+
+function readSessionFile(file: string): StudioSession | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as StudioSession;
+  } catch {
+    return null;
+  }
+}
+
+function refreshSession(home: string): void {
+  try {
+    // `auth whoami` refreshes and rewrites the session file as a side effect.
+    execFileSync("bunx", ["decocms", "auth", "whoami"], {
+      env: { ...process.env, DECOCMS_HOME: home },
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+  } catch {
+    // Refresh failed: the caller sees the still-expired session and degrades to the terminal.
+  }
 }
 
 /**
@@ -312,4 +409,118 @@ function fixDescription(fix: FixCard): string {
   // matches PRs to tasks by its own rules and cannot be pointed at a specific card.
   if (fix.prUrl) lines.push(`PR: ${fix.prUrl}`);
   return lines.join("\n");
+}
+
+/*
+ * Reading and working the board — the other half. Everything above pushes parity's pages onto the
+ * board; this is for picking up what is ON it, whoever put it there.
+ */
+
+/** The fields of a board item the task commands use. The API sends more; they pass through. */
+export interface StudioTask {
+  id: string;
+  /** The human-facing number (`#471`). A string on the wire. */
+  keySeq?: string | number | null;
+  title: string;
+  description?: string | null;
+  status: string;
+  priority?: string | null;
+  type?: string | null;
+  repo?: string | null;
+  assigneeId?: string | null;
+  statusSince?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TaskBoard {
+  items: StudioTask[];
+  /** `owner/name` repos imported into the org — the valid values of a task's `repo`. */
+  repos: string[];
+  columns: { key: string; title?: string; position?: number }[];
+}
+
+/**
+ * The whole board. `TASK_BOARD_ITEM_LIST` takes no filters, so every filter is the caller's —
+ * on a real org that is hundreds of cards, most of them done or archived.
+ */
+export async function listTasks(
+  cfg: StudioConfig,
+  call: ToolCaller = callTool,
+): Promise<TaskBoard> {
+  const res = await call<Partial<TaskBoard>>(cfg, "TASK_BOARD_ITEM_LIST", {});
+  // No list is not an empty board: it is a response this code does not understand, and "nothing to
+  // do" is exactly the answer an agent looking for work would stop on.
+  if (!Array.isArray(res.items))
+    throw new Error("TASK_BOARD_ITEM_LIST: response has no items list");
+  return { items: res.items, repos: res.repos ?? [], columns: res.columns ?? [] };
+}
+
+/**
+ * A card by its id (`board_…`) or its number (`471` / `#471`). Numbers are what people say and
+ * what the board shows; ids are what the API takes.
+ */
+export function findTask(items: StudioTask[], ref: string): StudioTask | undefined {
+  const seq = ref.replace(/^#/, "");
+  return (
+    items.find((t) => t.id === ref) ??
+    (/^\d+$/.test(seq) ? items.find((t) => String(t.keySeq) === seq) : undefined)
+  );
+}
+
+export async function taskComments(
+  cfg: StudioConfig,
+  taskId: string,
+  call: ToolCaller = callTool,
+): Promise<StudioComment[]> {
+  const res = await call<{ comments?: StudioComment[] }>(cfg, "TASK_BOARD_COMMENT_LIST", {
+    taskBoardItemId: taskId,
+  });
+  return res.comments ?? [];
+}
+
+export interface TaskPr {
+  url: string;
+  number: number;
+  title?: string | null;
+  state?: "open" | "closed" | null;
+  draft?: boolean | null;
+  merged?: boolean | null;
+}
+
+export async function taskPrs(
+  cfg: StudioConfig,
+  taskId: string,
+  call: ToolCaller = callTool,
+): Promise<TaskPr[]> {
+  const res = await call<{ prs?: TaskPr[] }>(cfg, "TASK_BOARD_ITEM_PRS_GET", {
+    taskBoardItemId: taskId,
+  });
+  return res.prs ?? [];
+}
+
+/**
+ * Columns where landing a card starts the board's agent. Moving a card is not a neutral act on a
+ * board with automations: dropping it in such a column kicks off a run — and spends — whether or
+ * not that was the point. The API does not warn; the caller has to ask.
+ */
+export async function automatedColumns(
+  cfg: StudioConfig,
+  call: ToolCaller = callTool,
+): Promise<string[]> {
+  const res = await call<{ automations?: { columnKey?: string }[] }>(
+    cfg,
+    "TASK_BOARD_AUTOMATION_LIST",
+    {},
+  );
+  return (res.automations ?? []).map((a) => a.columnKey).filter((k): k is string => Boolean(k));
+}
+
+export async function moveTask(
+  cfg: StudioConfig,
+  taskId: string,
+  status: string,
+  call: ToolCaller = callTool,
+): Promise<void> {
+  await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: taskId, status });
 }

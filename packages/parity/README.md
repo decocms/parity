@@ -60,7 +60,7 @@ For agents driving `parity` in a loop, the stable surface is:
 | Drive a CI/CD pipeline | `parity pr --prod X --preview Y --github` | Markdown comment + `$GITHUB_STEP_SUMMARY` |
 | Drill into one issue | `parity explain <runId> <issueId>` | LLM deep-dive (needs key) |
 | Build a paste-ready prompt | `parity prompt <runId>` | Markdown ready for Claude/ChatGPT |
-| Generate visual-fix bundle | `parity fix --prod X --cand Y --selector S` | Markdown + screenshots + computed-styles diff |
+| Generate visual-fix bundle | `parity section --all --prod X --cand Y --selector S` | Markdown + screenshots + computed-styles diff |
 
 See [`docs/cli.md`](./docs/cli.md) for every command, [`docs/checks.md`](./docs/checks.md) for every check.
 See [`docs/reports.md`](./docs/reports.md) for the HTML outputs and the two report template kits.
@@ -81,12 +81,11 @@ Without any provider, the CLI still runs and outputs raw check results — only 
 
 ```
 ./parity-output/runs/<runId>/
-├── report.html       # standalone, open in any browser
+├── report.html       # links to screenshots/ by relative path — keep the two together
 ├── report.json       # structured output for agents / CI / tooling
 ├── screenshots/      # per-page, per-viewport, per-side; includes pixelmatch heatmaps
 ├── har/              # Playwright HARs (one per viewport/side)
-├── traces/           # Playwright traces — drag into trace.playwright.dev
-└── console/          # console messages captured per page
+└── traces/           # Playwright traces — drag into trace.playwright.dev
 ```
 
 ## Presets

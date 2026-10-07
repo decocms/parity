@@ -1,0 +1,94 @@
+# Phase: migrate-script / porting / build-green / nav-strategy
+
+Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
+Not a registered skill — no always-on cost.
+
+### migrate-script (deco-fresh only)
+Via `runner` (run in SOURCE repo dir — deco-migrate transforms it in-place):
+```
+npx -p @decocms/blocks-cli deco-migrate --verbose 2>&1 | tail -100
+```
+Then run `bun run generate` to ensure all generated files (`.deco/sections.gen.ts`,
+`.deco/meta.gen.json`) are up-to-date before typecheck:
+```
+bun run generate 2>&1 | tail -20
+```
+Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
+Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
+After: advance to `build-green`.
+
+### porting (vtex-io / live-only)
+Order is fixed by scope — globals are shared, so page components can reference
+them:
+
+1. **Globals first, sequentially.** For each `pending` component with
+   `scope: "global"` (header, footer, minicart), spawn ONE `porter` at a time.
+   Sequential because they define the shared shell + tokens the pages build on,
+   and a parallel porter editing the same theme/layout files would collide.
+2. **Then page components, in parallel, capped by DISJOINT WRITE TARGETS.** Once
+   every global is `done`, spawn porters for the `scope: "page"` components — as
+   many at once as have non-overlapping file sets, not a fixed number.
+
+   The cap that matters is collision, not concurrency. Two porters writing to
+   different section directories cannot conflict however many of them there are;
+   two that both touch `theme.scss`, `src/components/index.tsx` or the CMS
+   whitelist will, even if there are only two. So group before dispatching:
+
+   - Predict each component's write set. With a source repo this is the import
+     graph of `component.file`; without one it is the target's convention for
+     where a section of that role lands, plus the shared registration files the
+     target skill names.
+   - Dispatch one batch per group of components whose write sets are pairwise
+     disjoint. Anything touching a shared registration file goes **sequentially**,
+     last, after the independent work has landed.
+   - In practice a batch of 6-8 independent sections is safe, and two components
+     that both edit the whitelist are not — the old cap of 4 got both of those
+     wrong in opposite directions.
+
+When a porter signals done, record **where the component came from** as well as
+its status:
+
+```
+parity plan set-provenance <name> <library|built> --dir <target.dir>/.parity
+```
+
+`library` when it was reused from the target template's existing atoms and
+organisms, `built` when it was written for this migration. A multi-store rollout
+is priced on store N costing less than store N-1, and reuse is the only
+mechanism that delivers that — unrecorded, "the next one is cheaper" is an
+assertion nobody can check. The porter reports which it did in its `notes`.
+
+Each porter gets the component name, its `migration-plan.json` entry, the target
+conventions, **`source_dir`** — `state.source.repo`, or null when the plan's
+source is `live-only` — and the path to `source-project.json` when the plan's
+`source.project` names one. Passing it is not optional: the porter's first rule is to
+open `component.file` and translate it, and without `source_dir` it cannot, so it
+falls back to redrawing from the capture. That is the difference between a
+translation and a guess. When a porter signals done, mark it via `runner`:
+`parity plan set-status <name> done --dir <target.dir>/.parity`.
+
+**Check the porter's `source_file` in its reply.** A component whose plan row has a
+`file` but that came back `source_file: null` was reverse-engineered from
+screenshots next to a source file that was sitting right there — re-dispatch it
+rather than accepting a pixel-matched approximation. `origin: "source-only"`
+(synthetic) components are always ported from their source `file`, never a capture;
+`origin: "live-only"` rows (app-provided blocks with no source file) are the only
+ones legitimately built from the capture.
+After all `pending` are `done`: advance to `build-green`.
+
+### build-green
+Via `runner`: run the target's build command. If it fails, spawn a `builder`.
+Repeat until `runner` reports exit 0. Cap at 3 attempts before escalating to
+the user.
+
+### nav-strategy
+Migrated sites arrive with plain `<a href>` everywhere → every navigation is a
+full reload, never an SPA transition. Spawn `spa-strategist` with `target_dir`,
+`platform`, and the discovered routes. It returns a per-route plan
+(`{routes:[{path, mode:"spa"|"reload", reason}]}`). Hand the `spa` routes to a
+`porter`/`fixer` to convert `<a>`→`<Link>` (leave externals, `#anchor`, and
+downloads as `<a>`). Skip this phase entirely if the site has a single route.
+
+Also watch for **soft-404s**: a catch-all `$.tsx` that returns HTTP 200 with a
+404 page for a nonexistent route is a separate bug — note it for `triage` so a
+`fixer` sets the correct status.

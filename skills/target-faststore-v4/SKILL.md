@@ -5,7 +5,7 @@ description: Target playbook for VTEX FastStore v4 (@faststore/cli). Load when p
 
 # Target: VTEX FastStore v4
 
-> A second FastStore target, `target-faststore-next/SKILL.md`, exists for
+> A second FastStore target, `skills/target-faststore-deco-file/SKILL.md`, exists for
 > clients who want the Deco CMS/Studio as their content source instead of
 > the VTEX Headless CMS this skill scaffolds. The two are not a legacy/
 > current pair — which one applies is a per-client discovery decision (see
@@ -140,3 +140,10 @@ vtex content ...      # a.k.a. `yarn cms:content` — generate + upload CP schem
 # Content — LEGACY (Headless CMS), only for legacy flows:
 faststore cms-sync    # a.k.a. `yarn cms-sync` — sync cms/ folder to Headless CMS
 ```
+
+## The bench harness route
+
+Add `/__parity/bench` once, so `parity bench` can mount a single component in
+isolation and compare it without the page as a confounder. Contract, guard and a
+reference implementation for this target:
+`skills/knowledge/parity/bench-harness.md`.

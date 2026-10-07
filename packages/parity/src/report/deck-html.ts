@@ -163,7 +163,7 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string 
     .map(
       (m) =>
         `<tr><td>${esc(m.module)}</td><td><b class="num">${m.score}</b></td><td><span class="pill pill-${
-          m.tone === "good" ? "good" : m.tone === "warn" ? "warn" : "bad"
+          m.tone === "good" ? "good" : m.tone === "warn" ? "warn" : m.tone === "neutral" ? "neutral" : "bad"
         }">${esc(m.status)}</span></td></tr>`,
     )
     .join("");

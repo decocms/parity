@@ -29,6 +29,8 @@ describe("stabilizeCarousels", () => {
       slick: 0,
       keenSlider: 0,
       generic: 0,
+      animations: 0,
+      media: 0,
       total: 0,
     });
     expect(page.waitForTimeout).not.toHaveBeenCalled();
@@ -43,6 +45,8 @@ describe("stabilizeCarousels", () => {
       slick: 0,
       keenSlider: 0,
       generic: 3,
+      animations: 0,
+      media: 0,
       total: 6,
     });
     expect(page.waitForTimeout).toHaveBeenCalledWith(150);
@@ -73,6 +77,8 @@ describe("stabilizeCarousels", () => {
       slick: 0,
       keenSlider: 0,
       generic: 0,
+      animations: 0,
+      media: 0,
       total: 1,
     });
   });
@@ -121,5 +127,112 @@ describe("CAROUSEL_STABILIZER_INIT_SCRIPT", () => {
     // Second eval bails on the install guard — the hook reference should be
     // the SAME function instance, not a fresh one.
     expect(fakeWindow.__parityStabilizeCarousels).toBe(firstHook);
+  });
+});
+
+describe("the hook also freezes what the library pokes cannot reach", () => {
+  /**
+   * Layers 1-5 are library-specific or `setInterval`-driven, and neither
+   * reaches an animation started with `element.animate()`. That is most modern
+   * scroll effects and a fair share of hand-rolled carousels, and they land on
+   * a different frame in each capture — which a zero-tolerance comparison then
+   * reports as the candidate's fault.
+   */
+  function runHook(over: {
+    animations?: { currentTime: number | null; pause: () => void }[];
+    media?: { paused: boolean; currentTime: number; autoplay: boolean; pause: () => void }[];
+  }) {
+    const fakeWindow: Record<string, unknown> = {};
+    const fakeDocument = {
+      querySelectorAll: (sel: string) =>
+        sel === "video, audio" ? (over.media ?? []) : ([] as unknown[]),
+      getAnimations: () => over.animations ?? [],
+    };
+    const fn = new Function("window", "document", "jQuery", CAROUSEL_STABILIZER_INIT_SCRIPT);
+    fn(fakeWindow, fakeDocument, undefined);
+    const hook = fakeWindow.__parityStabilizeCarousels as () => Record<string, number>;
+    return hook();
+  }
+
+  it("pins every Web Animations entry to frame 0 and pauses it", () => {
+    // Pinned, not merely paused: two captures have to agree on WHICH frame,
+    // not just that the motion stopped.
+    let paused = 0;
+    const anims = [
+      { currentTime: 1200, pause: () => paused++ },
+      { currentTime: 40, pause: () => paused++ },
+    ];
+    const counts = runHook({ animations: anims });
+    expect(counts.animations).toBe(2);
+    expect(anims.map((a) => a.currentTime)).toEqual([0, 0]);
+    expect(paused).toBe(2);
+  });
+
+  it("pauses and rewinds media — an autoplaying video is a slideshow", () => {
+    const media = [
+      {
+        paused: false,
+        currentTime: 8,
+        autoplay: true,
+        pause() {
+          this.paused = true;
+        },
+      },
+    ];
+    const counts = runHook({ media });
+    expect(counts.media).toBe(1);
+    expect(media[0]?.paused).toBe(true);
+    expect(media[0]?.currentTime).toBe(0);
+    expect(media[0]?.autoplay).toBe(false);
+  });
+
+  it("one animation that throws does not stop the others", () => {
+    const anims = [
+      {
+        get currentTime() {
+          return 0;
+        },
+        set currentTime(_v: number) {
+          throw new Error("read-only");
+        },
+        pause: () => undefined,
+      },
+      { currentTime: 500, pause: () => undefined },
+    ];
+    const counts = runHook({ animations: anims as never });
+    expect(counts.animations).toBe(1);
+    expect(anims[1]?.currentTime).toBe(0);
+  });
+
+  it("survives a browser with no getAnimations", () => {
+    const fakeWindow: Record<string, unknown> = {};
+    const fakeDocument = { querySelectorAll: () => [] as unknown[] };
+    const fn = new Function("window", "document", "jQuery", CAROUSEL_STABILIZER_INIT_SCRIPT);
+    fn(fakeWindow, fakeDocument, undefined);
+    const hook = fakeWindow.__parityStabilizeCarousels as () => Record<string, number>;
+    expect(() => hook()).not.toThrow();
+    expect(hook().animations).toBe(0);
+  });
+
+  it("counts the frozen animations into the total, or the caller cannot see them", () => {
+    const page = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValue({
+          swiper: 0,
+          splide: 0,
+          slick: 0,
+          keenSlider: 0,
+          generic: 0,
+          animations: 3,
+          media: 1,
+        }),
+      waitForTimeout: vi.fn().mockResolvedValue(undefined),
+    };
+    return stabilizeCarousels(page as never).then((r) => {
+      expect(r.animations).toBe(3);
+      expect(r.media).toBe(1);
+      expect(r.total).toBe(4);
+    });
   });
 });

@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>parity — CLI Tour</title>
+<style>
+:root{
+  --bg:#ffffff;--ink:#282524;--muted:#78726e;--faint:#a6a09d;
+  --border:rgba(40,37,36,0.09);--card:rgba(40,37,36,0.06);
+  --soft:#8caa25;--forest:#07401a;--warn:#f0b613;--bad:#d43d3d;
+  --lime:#d0ec1a;--lime-tint:#eff6cc;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;color:var(--ink);background:var(--bg);
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-weight:400;letter-spacing:-0.02em;margin:0}
+a{color:var(--forest)}
+code{background:#f4f2ef;padding:1px 5px;border-radius:5px;font-size:12px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#faf9f7;border:1px solid var(--border);border-radius:10px;padding:14px 16px;
+  overflow-x:auto;font-size:12px;line-height:1.55;margin:10px 0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre code{background:none;padding:0;font-size:inherit}
+.num{font-family:Georgia,"Times New Roman",serif;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+.dim{color:var(--faint)}
+.muted{color:var(--muted)}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:16px;
+  padding:11px 5vw;background:rgba(255,255,255,.93);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border)}
+.nav b{font-size:14px;font-weight:600;letter-spacing:-0.01em}
+.nav .spacer{flex:1}
+.nav a{font-size:12.5px;color:var(--muted);text-decoration:none}
+.nav a:hover{color:var(--ink)}
+.navlinks{display:flex;gap:14px;flex-wrap:wrap}
+@media(max-width:900px){.navlinks{display:none}}
+.langbtn{border:1px solid var(--border);background:#fff;border-radius:999px;
+  padding:4px 11px;font-size:11.5px;cursor:pointer;color:var(--muted);font-weight:600}
+.langbtn:hover{border-color:var(--forest);color:var(--forest)}
+
+/* layout */
+section{padding:54px 5vw;max-width:1240px;margin:0 auto;border-bottom:1px solid var(--border)}
+section:nth-of-type(even){background:#fdfdfc}
+.wrap{max-width:1240px;margin:0 auto}
+h2.sec{font-size:clamp(1.5rem,3vw,2.15rem);margin:6px 0 6px}
+.lede{color:var(--muted);font-size:15px;max-width:74ch;margin:10px 0 0}
+.sub{font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--muted);margin:34px 0 12px}
+
+/* pills */
+.pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:10.5px;
+  font-weight:600;letter-spacing:.02em;white-space:nowrap}
+.pill-good{background:var(--lime-tint);color:var(--forest)}
+.pill-warn{background:#fdf4d9;color:#7a5b00}
+.pill-bad{background:#fbe6e6;color:#8f1f1f}
+.pill-dim{background:var(--card);color:var(--muted)}
+
+/* cards */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px}
+.card{border:1px solid var(--border);border-radius:14px;padding:16px 17px;background:#fff}
+.card h4{font-size:15px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h4 .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;font-weight:600}
+.card .what{color:var(--muted);font-size:13px;margin:9px 0 0}
+.card dl{margin:11px 0 0;font-size:12px;display:grid;grid-template-columns:auto 1fr;gap:3px 10px}
+.card dt{color:var(--faint);white-space:nowrap}
+.card dd{margin:0;color:var(--muted);word-break:break-word}
+.card .acts{margin-top:13px;display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--forest);background:var(--forest);color:#fff;border-radius:999px;
+  padding:6px 14px;font-size:12px;cursor:pointer;font-weight:600;text-decoration:none;display:inline-block}
+.btn:hover{opacity:.88}
+.btn-ghost{background:#fff;color:var(--forest)}
+.btn[disabled]{border-color:var(--border);background:var(--card);color:var(--faint);cursor:not-allowed}
+
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:12.5px;margin:12px 0}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);font-weight:600}
+td.c,th.c{text-align:center}
+tbody tr:hover{background:#faf9f7}
+
+/* stat tiles */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.tile{border:1px solid var(--border);border-radius:12px;padding:14px 15px;background:#fff}
+.tile .k{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+.tile .v{font-size:29px;line-height:1.1;margin-top:5px}
+.tile .n{font-size:11.5px;color:var(--muted);margin-top:4px}
+
+/* callout */
+.callout{border-left:3px solid var(--soft);background:#fbfcf5;padding:13px 16px;
+  border-radius:0 10px 10px 0;margin:16px 0;font-size:13.5px}
+.callout.bad{border-left-color:var(--bad);background:#fdf6f6}
+.callout.warn{border-left-color:var(--warn);background:#fefaef}
+.callout b{font-weight:600}
+
+/* flow */
+.flow{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:16px 0}
+.flow .st{border:1px solid var(--border);border-radius:9px;padding:6px 11px;font-size:12px;background:#fff}
+.flow .st.hi{border-color:var(--forest);background:var(--lime-tint);color:var(--forest);font-weight:600}
+.flow .ar{color:var(--faint);font-size:12px}
+
+/* report overlay */
+#ov{position:fixed;inset:0;z-index:200;background:#fff;display:none;flex-direction:column}
+#ov.on{display:flex}
+#ovbar{display:flex;align-items:center;gap:14px;padding:9px 18px;
+  border-bottom:1px solid var(--border);background:#fafaf8;flex:0 0 auto}
+#ovbar .t{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:600}
+#ovbar .spacer{flex:1}
+#ov iframe{flex:1;border:0;width:100%}
+.backbtn{border:1px solid var(--border);background:#fff;border-radius:999px;padding:5px 13px;
+  font-size:12px;cursor:pointer;font-weight:600;color:var(--ink)}
+.backbtn:hover{border-color:var(--forest);color:var(--forest)}
+
+/* detalhes colapsaveis */
+.det{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.det>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--forest);
+  list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+.det>summary::-webkit-details-marker{display:none}
+.det>summary::before{content:"▸";font-size:10px;transition:transform .15s}
+.det[open]>summary::before{transform:rotate(90deg)}
+.det>summary:hover{opacity:.7}
+.det-body{margin-top:10px}
+table.det-tb{font-size:11.5px;margin:0}
+table.det-tb th{font-size:10px;padding:5px 8px}
+table.det-tb td{padding:6px 8px;line-height:1.45}
+table.det-tb td:first-child{white-space:nowrap;width:1%}
+table.det-tb td:first-child code{font-size:10.5px}
+table.det-tb td:nth-child(4){color:var(--muted);font-size:10.5px;max-width:110px}
+/* card com detalhes abertos ocupa a linha inteira, senao a tabela espreme */
+.card:has(.det[open]){grid-column:1/-1}
+@supports not selector(:has(*)){ .det[open] .det-tb{font-size:10.5px} }
+.det-p{font-size:11.5px;color:var(--muted);margin:10px 0 0;line-height:1.55}
+.det-p b{color:var(--ink)}
+.det-g{border-left:2px solid var(--warn);padding-left:10px;margin-top:10px}
+
+/* i18n */
+html[lang="en"] .pt{display:none !important}
+html[lang="pt-BR"] .en{display:none !important}
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <b>parity</b>
+  <span class="dim" style="font-size:12px">CLI Tour</span>
+  <div class="spacer"></div>
+  <div class="navlinks">
+    <a href="#metades"><span class="pt">As duas metades</span><span class="en">The two halves</span></a>
+    <a href="#fases"><span class="pt">Fases</span><span class="en">Phases</span></a>
+    <a href="#comandos"><span class="pt">27 comandos</span><span class="en">27 commands</span></a>
+    <a href="#matriz"><span class="pt">Agentes</span><span class="en">Agents</span></a>
+    <a href="#gaps">Gaps</a>
+    <a href="#nomes"><span class="pt">Nomes</span><span class="en">Names</span></a>
+    <a href="#limpeza"><span class="pt">Limpeza</span><span class="en">Cleanup</span></a>
+  </div>
+  <button class="langbtn" id="lang">EN</button>
+</nav>
+
+<div class="wrap" style="max-width:1240px;margin:0 auto;padding:22px 5vw 0">
+  <div class="callout" style="border-left-width:4px;margin:0">
+    <span class="pt"><b>Isto é uma fotografia de 16 de setembro de 2026, não a referência do CLI.</b><br><br>
+    Este documento foi escrito rodando os 27 comandos contra a FARM, e o que ele encontrou virou as
+    issues <b>#408 a #417</b> — <b>todas fechadas</b>. Ou seja: os bugs descritos na seção Gaps
+    <b>não existem mais</b>, e os renomes que a seção Nomes <i>propõe</i> já aconteceram
+    (<code>migrate</code> → <code>capture</code>, <code>cache-gap</code> → <code>cache probe</code>,
+    <code>compare</code> → <code>baseline diff</code>, <code>fix</code> → <code>section --all</code>, #415).
+    Os cards abaixo usam os nomes de então, que hoje são alias depreciado.<br><br>
+    Leia como registro do exercício que gerou essas correções — a evidência de cada achado está nos
+    reports embutidos. Para o estado atual do CLI, veja
+    <code>packages/parity/docs/cli.md</code>.</span>
+    <span class="en"><b>This is a snapshot of September 16 2026, not the CLI's reference.</b><br><br>
+    It was written by running all 27 commands against FARM, and what it found became issues
+    <b>#408–#417</b> — <b>all closed</b>. The bugs described in the Gaps section <b>no longer exist</b>,
+    and the renames the Names section <i>proposes</i> have already shipped
+    (<code>migrate</code> → <code>capture</code>, <code>cache-gap</code> → <code>cache probe</code>,
+    <code>compare</code> → <code>baseline diff</code>, <code>fix</code> → <code>section --all</code>, #415).
+    The cards below use the names of the time, which are deprecated aliases today.<br><br>
+    Read it as the record of the exercise that produced those fixes — the evidence for each finding is
+    in the embedded reports. For the CLI's current state see
+    <code>packages/parity/docs/cli.md</code>.</span>
+  </div>
+</div>
+
+<section id="capa" style="border-bottom:none;padding-top:70px">
+  <div class="eyebrow">deco · parity</div>
+  <h2 class="sec" style="font-size:clamp(2rem,5vw,3.2rem);margin-top:10px">
+    <span class="pt">O CLI que mede uma migração</span>
+    <span class="en">The CLI that measures a migration</span>
+  </h2>
+  <p class="lede">
+    <span class="pt">27 comandos, 14 fases, 13 agentes. Cada comando abaixo foi rodado de verdade
+    contra a FARM — produção <code>www.farmrio.com.br</code> contra o candidato TanStack
+    <code>farmrio-tanstack.deco.site</code>, que ainda não foi pro ar. Os reports são os arquivos
+    que o CLI cuspiu, sem edição.</span>
+    <span class="en">27 commands, 14 phases, 13 agents. Every command below was actually run
+    against FARM — production <code>www.farmrio.com.br</code> versus the TanStack candidate
+    <code>farmrio-tanstack.deco.site</code>, not yet live. The reports are the files the CLI
+    emitted, unedited.</span>
+  </p>
+  <div class="stats">
+    <div class="tile"><div class="k">parity run</div><div class="v num">71<span class="dim" style="font-size:16px">/100</span></div><div class="n"><span class="pt">37 páginas · 26 checks</span><span class="en">37 pages · 26 checks</span></div></div>
+    <div class="tile"><div class="k">--profile commerce</div><div class="v num">69<span class="dim" style="font-size:16px">/100</span></div><div class="n"><span class="pt">41 páginas · 39 checks</span><span class="en">41 pages · 39 checks</span></div></div>
+    <div class="tile"><div class="k"><span class="pt">issues encontradas</span><span class="en">issues found</span></div><div class="v num">242</div><div class="n">10 critical · 132 high</div></div>
+    <div class="tile"><div class="k"><span class="pt">bugs do próprio parity</span><span class="en">parity's own bugs</span></div><div class="v num">7</div><div class="n"><span class="pt">achados ao montar isto</span><span class="en">found while building this</span></div></div>
+  </div>
+  <p class="muted" style="font-size:12.5px;margin-top:20px">
+    <span class="pt">parity v0.33.0 · LLM via OpenRouter (claude-sonnet-4.5) · 16 set 2026</span>
+    <span class="en">parity v0.33.0 · LLM via OpenRouter (claude-sonnet-4.5) · Sep 16 2026</span>
+  </p>
+</section>
+
+<section id="metades">
+  <div class="eyebrow">01</div>
+  <h2 class="sec"><span class="pt">As duas metades</span><span class="en">The two halves</span></h2>
+  <p class="lede">
+    <span class="pt">O parity faz duas coisas diferentes que compartilham o mesmo motor de browser.
+    Confundir as duas é o erro mais comum de quem chega agora.</span>
+    <span class="en">parity does two different things that share one browser engine.
+    Conflating them is the most common newcomer mistake.</span>
+  </p>
+  <div class="grid" style="margin-top:22px">
+    <div class="card">
+      <h4><span class="cmd">parity run</span> <span class="pill pill-good">validação</span></h4>
+      <p class="what"><span class="pt">Compara dois sites que <b>deveriam ser iguais</b> e devolve uma
+      nota. Prod × candidato. Responde "já posso subir?".</span>
+      <span class="en">Compares two sites that <b>should be identical</b> and returns a score.
+      Prod × candidate. Answers "can I ship yet?".</span></p>
+      <dl>
+        <dt>input</dt><dd>2 URLs</dd>
+        <dt>output</dt><dd><span class="pt">score 0–100 + issues priorizadas</span><span class="en">score 0–100 + ranked issues</span></dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">parity migrate</span> <span class="pill pill-good">captura</span></h4>
+      <p class="what"><span class="pt">Aspira <b>um site só</b> — tema, assets, sitemap, componentes,
+      blocos VTEX — e escreve uma pasta que serve de ponto de partida pra migração. Responde
+      "o que exatamente eu preciso reconstruir?".</span>
+      <span class="en">Vacuums <b>a single site</b> — theme, assets, sitemap, components, VTEX blocks —
+      into a folder that seeds the migration. Answers "what exactly must I rebuild?".</span></p>
+      <dl>
+        <dt>input</dt><dd>1 URL</dd>
+        <dt>output</dt><dd><span class="pt">bundle + migration-plan.json</span><span class="en">bundle + migration-plan.json</span></dd>
+      </dl>
+    </div>
+  </div>
+  <div class="callout">
+    <span class="pt"><b>O elo entre as duas:</b> <code>migrate</code> gera o <code>migration-plan.json</code>,
+    que vira o contrato de componentes. A família <code>plan *</code> (9 subcomandos) lê e escreve nesse
+    arquivo durante a migração inteira, e <code>run</code> mede o resultado no fim.</span>
+    <span class="en"><b>The link between them:</b> <code>migrate</code> writes <code>migration-plan.json</code>,
+    which becomes the component contract. The <code>plan *</code> family (9 subcommands) reads and writes
+    that file throughout the migration, and <code>run</code> measures the result at the end.</span>
+  </div>
+</section>
+
+<section id="fases">
+  <div class="eyebrow">02</div>
+  <h2 class="sec"><span class="pt">As 14 fases da migração</span><span class="en">The 14 migration phases</span></h2>
+  <p class="lede">
+    <span class="pt">Uma migração é uma máquina de estados. O orquestrador avança por ela despachando
+    agentes especialistas — ele nunca faz o trabalho deles.</span>
+    <span class="en">A migration is a state machine. The orchestrator walks it by dispatching specialist
+    agents — it never does their job itself.</span>
+  </p>
+  <div class="flow">
+    <span class="st">discovery</span><span class="ar">→</span>
+    <span class="st">reconcile</span><span class="ar">→</span>
+    <span class="st" style="border-style:dashed">client-notes</span><span class="ar">→</span>
+    <span class="st">repo-setup</span><span class="ar">→</span>
+    <span class="st">template-bootstrap</span><span class="ar">→</span>
+    <span class="st">workflows</span><span class="ar">→</span>
+    <span class="st">migrate-script <span class="dim">|</span> porting</span><span class="ar">→</span>
+    <span class="st">build-green</span><span class="ar">→</span>
+    <span class="st">nav-strategy</span><span class="ar">→</span>
+    <span class="st">triage</span><span class="ar">→</span>
+    <span class="st">fix</span><span class="ar">→</span>
+    <span class="st" style="border-style:dashed">stack-review</span><span class="ar">→</span>
+    <span class="st hi">parity</span><span class="ar">→</span>
+    <span class="st hi">performance</span><span class="ar">→</span>
+    <span class="st hi">benchmark</span><span class="ar">→</span>
+    <span class="st">done</span>
+  </div>
+  <p class="muted" style="font-size:12.5px">
+    <span class="pt">Em verde: as três fases em que o CLI é o protagonista. Tracejado: as duas fases reais
+    que a lista canônica do próprio repo esquece de citar.</span>
+    <span class="en">Green: the three phases where the CLI is the protagonist. Dashed: the two real phases
+    the repo's own canonical list forgets to mention.</span>
+  </p>
+
+  <div class="callout warn">
+    <span class="pt"><b>A máquina de fases é prosa, não código.</b> Não existe união TypeScript, enum ou
+    módulo de state machine. A lista vive em dois arquivos Markdown
+    (<code>skills/migration-orchestrator/SKILL.md:119</code> e <code>hooks/session-start.md:33</code>),
+    e o campo <code>phase</code> do <code>.parity/migration.json</code> é string livre escrita pelo agente.
+    Nada valida que o valor escrito é uma fase que existe.</span>
+    <span class="en"><b>The phase machine is prose, not code.</b> There is no TypeScript union, enum or
+    state-machine module. The list lives in two Markdown files
+    (<code>skills/migration-orchestrator/SKILL.md:119</code> and <code>hooks/session-start.md:33</code>),
+    and <code>.parity/migration.json</code>'s <code>phase</code> field is a free-form string written by the
+    agent. Nothing validates that the written value is a real phase.</span>
+  </div>
+
+  <div class="sub"><span class="pt">Quem dirige cada fase, e qual comando roda</span><span class="en">Who drives each phase, and which command runs</span></div>
+  <table>
+    <thead><tr>
+      <th><span class="pt">Fase</span><span class="en">Phase</span></th>
+      <th><span class="pt">Agente / skill</span><span class="en">Agent / skill</span></th>
+      <th><span class="pt">Comandos parity</span><span class="en">parity commands</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td>discovery</td><td><code>scout</code></td><td class="dim"><span class="pt">nenhum</span><span class="en">none</span></td></tr>
+      <tr><td>reconcile</td><td><span class="pt">orquestrador + <code>runner</code></span><span class="en">orchestrator + <code>runner</code></span></td><td><code>migrate</code>, <code>plan merge</code>, <code>plan set-status</code>, <code>plan board</code></td></tr>
+      <tr><td>client-notes</td><td><span class="pt">orquestrador</span><span class="en">orchestrator</span></td><td><code>plan notes</code>, <code>plan set-reference</code></td></tr>
+      <tr><td>repo-setup · template-bootstrap</td><td><code>runner</code> + target skills</td><td class="dim">gh / git</td></tr>
+      <tr><td>workflows</td><td><code>runner</code></td><td class="dim"><span class="pt">nenhum (1 passo manual no Cloudflare)</span><span class="en">none (1 manual Cloudflare step)</span></td></tr>
+      <tr><td>migrate-script <span class="dim">|</span> porting</td><td><code>porter</code> ×N</td><td><code>plan set-status</code>, <code>section</code></td></tr>
+      <tr><td>build-green</td><td><code>builder</code></td><td class="dim"><span class="pt">nenhum</span><span class="en">none</span></td></tr>
+      <tr><td>nav-strategy</td><td><code>spa-strategist</code></td><td class="dim"><span class="pt">nenhum</span><span class="en">none</span></td></tr>
+      <tr><td>triage</td><td><code>triager</code></td><td><code>plan page</code></td></tr>
+      <tr><td>fix</td><td><code>fixer</code>, <code>reviewer</code>, <code>fallbacker</code></td><td><code>section</code></td></tr>
+      <tr><td><b>parity</b></td><td><code>parity-specialist</code></td><td><code>run</code>, <code>e2e</code>, <code>section</code></td></tr>
+      <tr><td><b>performance</b></td><td><code>perf-optimizer</code></td><td><code>vitals</code>, <code>cache-gap</code></td></tr>
+      <tr><td><b>benchmark</b></td><td><code>runner</code></td><td><code>benchmark</code></td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <span class="pt"><b>Regra de ouro do orquestrador:</b> todo comando de shell passa pelo subagente
+    <code>runner</code> — <code>parity</code>, <code>gh</code>, <code>git</code>, <code>bun</code>.
+    Um hook <code>PreToolUse</code> nega bash na thread principal durante uma migração ativa. Isso mantém
+    o contexto do orquestrador enxuto e joga a parte repetitiva no modelo mais barato.</span>
+    <span class="en"><b>The orchestrator's golden rule:</b> every shell command goes through the
+    <code>runner</code> subagent — <code>parity</code>, <code>gh</code>, <code>git</code>, <code>bun</code>.
+    A <code>PreToolUse</code> hook denies main-thread bash during an active migration. This keeps the
+    orchestrator's context lean and pushes the repetitive part onto the cheaper model.</span>
+  </div>
+</section>
+
+<section id="comandos">
+  <div class="eyebrow">03</div>
+  <h2 class="sec"><span class="pt">Os 27 comandos</span><span class="en">The 27 commands</span></h2>
+  <p class="lede">
+    <span class="pt">Agrupados por família. Cada descrição foi lida da implementação, não do texto de
+    <code>--help</code>. O selo verde diz quem consome o comando hoje; o selo cinza
+    <span class="pill pill-dim">sem consumidor</span> marca superfície que nenhum agente, skill ou
+    hook do plugin cita — 15 dos 27.</span>
+    <span class="en">Grouped by family. Every description was read off the implementation, not the
+    <code>--help</code> string. The green badge says who consumes the command today; the grey
+    <span class="pill pill-dim">no consumer</span> badge marks surface no agent, skill or hook in the
+    plugin ever mentions — 15 of 27.</span>
+  </p>
+
+  <div class="sub">prod × cand <span class="dim" style="text-transform:none;letter-spacing:0;font-weight:400"> · <span class="pt">A comparação: dois sites que deveriam ser iguais.</span><span class="en">The comparison: two sites that should be identical.</span></span></div>
+  <div class="grid">
+    <div class="card">
+      <h4><span class="cmd">run</span> <span class="pill pill-good">parity-specialist · parity-validation</span></h4>
+      <pre style="margin:10px 0 0"><code>parity run --prod &lt;url&gt; --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">O carro-chefe. Descobre seletores via LLM, percorre fluxos nos dois lados em paralelo, roda ~45 checks, faz diff visual página a página, agrega as issues por LLM e fecha com um score 0–100.</span><span class="en">The flagship. Discovers selectors via LLM, walks flows on both sides in parallel, runs ~45 checks, diffs pages visually, LLM-aggregates the issues and closes with a 0–100 score.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · screenshots/ · har/ · traces/</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/run/runs/2026-09-16T05-00-04-955Z/report.html" data-title="parity run"><span class="pt">ver report real</span><span class="en">open the real report</span></button><button class="btn btn-ghost" data-report="runs/run-commerce/runs/2026-09-16T05-11-22-003Z/report.html" data-title="parity run --profile commerce"><span class="pt">ver o mesmo run em modo commerce</span><span class="en">see the same run in commerce mode</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/report.json</code></td><td><span class="pt">Tudo: verdict, 26–39 checks, issues, flowCaptures, visualDiff, timings.</span><span class="en">Everything: verdict, 26–39 checks, issues, flowCaptures, visualDiff, timings.</span></td><td><span class="pt"><code>report</code>, <code>prompt</code>, <code>explain</code>, <code>compare</code>, <code>pr</code> e os agentes</span><span class="en"><code>report</code>, <code>prompt</code>, <code>explain</code>, <code>compare</code>, <code>pr</code> and the agents</span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">O dashboard escuro de 13 abas. CSS e JS embutidos, mas <b>screenshots por caminho relativo</b>.</span><span class="en">The dark 13-tab dashboard. CSS and JS inlined, but <b>screenshots by relative path</b>.</span></td><td><span class="pt">humano · <code>parity serve</code></span><span class="en">human · <code>parity serve</code></span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/screenshots/</code></td><td><span class="pt"><code>visual-&lt;rota&gt;-&lt;vp&gt;-{prod,cand}.png</code> full-page + <code>diff-&lt;vp&gt;-&lt;rota&gt;.png</code> (heatmap pixelmatch). 34 arquivos, 219 MB neste run.</span><span class="en"><code>visual-&lt;route&gt;-&lt;vp&gt;-{prod,cand}.png</code> full-page + <code>diff-&lt;vp&gt;-&lt;route&gt;.png</code> (pixelmatch heatmap). 34 files, 219 MB in this run.</span></td><td><span class="pt">o report.html (src relativo) e a chamada de visão</span><span class="en">report.html (relative src) and the vision call</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/har/&lt;vp&gt;-&lt;side&gt;.har</code></td><td><span class="pt">HAR do Playwright, <code>mode: "full", content: "omit"</code> — <b>headers e timings, sem corpo de resposta</b> (omitir o corpo foi o conserto de OOM).</span><span class="en">Playwright HAR, <code>mode: "full", content: "omit"</code> — <b>headers and timings, no response bodies</b> (omitting bodies was the OOM fix).</span></td><td><span class="pt"><b>ninguém</b> — nada no parity lê o HAR de volta</span><span class="en"><b>nobody</b> — nothing in parity reads the HAR back</span></td><td class="c"><span class="pt">não</span><span class="en">não</span></td></tr><tr><td><code>runs/&lt;id&gt;/traces/</code></td><td><span class="pt">Trace do Playwright (.zip, screenshots+snapshots). <b>Só escrito com <code>PARITY_TRACE=1</code></b> — variável de ambiente que não aparece no <code>--help</code>. Por isso a pasta fica 0 B no uso normal.</span><span class="en">Playwright trace (.zip, screenshots+snapshots). <b>Only written with <code>PARITY_TRACE=1</code></b> — an env var that never appears in <code>--help</code>. That's why the folder is 0 B in normal use.</span></td><td><span class="pt">humano, em trace.playwright.dev</span><span class="en">human, at trace.playwright.dev</span></td><td class="c"><span class="pt">não</span><span class="en">não</span></td></tr><tr><td><code>runs/&lt;id&gt;/console/</code></td><td><span class="pt">Criada em toda run e <b>nunca escrita</b> — nenhum código no <code>src/</code> escreve aí (<code>storage/fs.ts:29</code>).</span><span class="en">Created on every run and <b>never written to</b> — no code in <code>src/</code> writes there (<code>storage/fs.ts:29</code>).</span></td><td><span class="pt">—</span><span class="en">—</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>&lt;output&gt;/cache/verdicts.json</code></td><td><span class="pt">Cache do diff visual entre runs. Chave = hash(png prod + png cand + versão do prompt). Guarda <code>{verdict, differences, pctDiff, cachedAt}</code>.</span><span class="en">Cross-run visual-diff cache. Key = hash(prod png + cand png + prompt version). Stores <code>{verdict, differences, pctDiff, cachedAt}</code>.</span></td><td><span class="pt">o próprio <code>run</code> seguinte</span><span class="en">the next <code>run</code></span></td><td class="c"><span class="pt"><b>sim — e é o problema</b></span><span class="en"><b>sim — e é o problema</b></span></td></tr><tr><td><code>./learned-selectors.json</code></td><td><span class="pt">Biblioteca de seletores por plataforma, alimentada pelo LLM e promovida quando um fluxo confirma o seletor ao vivo.</span><span class="en">Per-platform selector library, seeded by the LLM and promoted when a flow confirms the selector live.</span></td><td><span class="pt"><code>run</code>, <code>e2e</code>, <code>benchmark</code>, <code>journey</code>, <code>learned stats</code></span><span class="en"><code>run</code>, <code>e2e</code>, <code>benchmark</code>, <code>journey</code>, <code>learned stats</code></span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--preset smoke|full|ci</code> · <code>--profile commerce|content</code> · <code>--only/--skip &lt;módulos&gt;</code> (nomes em <code>parity list modules</code>) · <code>--pages-file</code> com pares <code>prod-&gt;cand</code> · <code>--clear-cache</code></span><span class="en"><code>--preset smoke|full|ci</code> · <code>--profile commerce|content</code> · <code>--only/--skip &lt;modules&gt;</code> (names via <code>parity list modules</code>) · <code>--pages-file</code> with <code>prod-&gt;cand</code> pairs · <code>--clear-cache</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">O <code>verdicts.json</code> é gravado mesmo quando a chamada de visão <b>falhou</b>, e um hit de cache pula o LLM (<code>visual-regression.ts:363</code>) reportando <code>llmCalled: true</code> assim mesmo (<code>:453</code>). Um falso <code>pass</code> vira permanente até alguém passar <code>--clear-cache</code>.</span><span class="en"><code>verdicts.json</code> is written even when the vision call <b>failed</b>, and a cache hit skips the LLM (<code>visual-regression.ts:363</code>) while still reporting <code>llmCalled: true</code> (<code>:453</code>). A false <code>pass</code> becomes permanent until someone passes <code>--clear-cache</code>.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">benchmark</span> <span class="pill pill-good">parity-specialist · orchestrator</span></h4>
+      <pre style="margin:10px 0 0"><code>parity benchmark --prod &lt;url&gt; --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Aquece os caches, roda N passes medidos de uma jornada de usuário em cada lado, tira a mediana e emite um HTML claro, bilíngue, pronto pra mandar pro cliente.</span><span class="en">Warms caches, runs N measured passes of a user journey per side, medians them, and emits a light bilingual HTML ready to send to the client.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · har/</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/benchmark/runs/2026-09-16T05-27-33-128Z/report.html" data-title="parity benchmark"><span class="pt">ver report real</span><span class="en">open the real report</span></button><button class="btn btn-ghost" data-report="runs/benchmark-commerce/runs/2026-09-16T05-51-44-798Z/report.html" data-title="parity benchmark --journey commerce"><span class="pt">ver a jornada commerce</span><span class="en">see the commerce journey</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">O único entregável claro e bilíngue, <b>self-contained de verdade</b>: os screenshots vão embutidos em base64.</span><span class="en">The only light, bilingual deliverable, <b>genuinely self-contained</b>: screenshots are inlined as base64.</span></td><td><span class="pt">o cliente</span><span class="en">the client</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/report.json</code></td><td><span class="pt"><code>sides[]</code> — um por (lado × viewport) com <code>steps[]</code> (mediana dos N passes), <code>totalMs</code>, <code>vitals</code> do Lighthouse e <code>harPath</code>.</span><span class="en"><code>sides[]</code> — one per (side × viewport) with <code>steps[]</code> (median of N passes), <code>totalMs</code>, Lighthouse <code>vitals</code> and <code>harPath</code>.</span></td><td><span class="pt">o <code>perf-optimizer</code> lê <code>vitals[page].opportunities</code></span><span class="en"><code>perf-optimizer</code> reads <code>vitals[page].opportunities</code></span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/har/user-navigation-benchmark-&lt;vp&gt;-&lt;side&gt;.har</code></td><td><span class="pt">Mesmo formato do <code>run</code> (sem corpo), mas cobrindo a <b>jornada inteira</b> em vez de páginas isoladas. O comando imprime o caminho como entregável no fim.</span><span class="en">Same format as <code>run</code> (no bodies), but covering the <b>whole journey</b> instead of isolated pages. The command prints the path as a deliverable at the end.</span></td><td><span class="pt"><b>ninguém</b> — só humano, no DevTools</span><span class="en"><b>nobody</b> — human only, in DevTools</span></td><td class="c"><span class="pt">não</span><span class="en">não</span></td></tr><tr><td><code>runs/&lt;id&gt;/screenshots/bench-&lt;passo&gt;-&lt;vp&gt;-&lt;side&gt;.jpg</code></td><td><span class="pt"><b>JPEG q92, não PNG</b> — 12 arquivos contra os 34 PNGs do <code>run</code>. É por isso que o HTML do benchmark cabe embutido e o do run não.</span><span class="en"><b>JPEG q92, not PNG</b> — 12 files versus <code>run</code>'s 34 PNGs. That's why the benchmark's HTML fits inlined and the run's doesn't.</span></td><td><span class="pt">embutidos no report.html</span><span class="en">inlined into report.html</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--journey commerce|content</code> (<b>passe sempre explícito</b>) · <code>--warmup-runs</code> / <code>--measured-runs</code> · <code>--plp &lt;path&gt;</code> pra fixar a rota · <code>--lang pt|en</code> · <code>--no-vitals</code> pra pular o Lighthouse</span><span class="en"><code>--journey commerce|content</code> (<b>always pass it explicitly</b>) · <code>--warmup-runs</code> / <code>--measured-runs</code> · <code>--plp &lt;path&gt;</code> to pin the route · <code>--lang pt|en</code> · <code>--no-vitals</code> to skip Lighthouse</span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">A jornada é escolhida sozinha pelo mesmo detector quebrado do <code>run</code>. Confira a linha <code>medindo &lt;jornada&gt;</code> no terminal antes de acreditar na manchete.</span><span class="en">The journey is auto-picked by the same broken detector <code>run</code> uses. Check the <code>measuring &lt;journey&gt;</code> line in the terminal before believing the headline.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">vitals</span> <span class="pill pill-good">parity-specialist · perf-optimizer</span></h4>
+      <pre style="margin:10px 0 0"><code>parity vitals --prod &lt;url&gt; --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Descobre páginas pelo sitemap e mede Web Vitals por página, por lado, via Lighthouse (ou coletor Playwright com --no-lighthouse). Mediana sobre --runs.</span><span class="en">Discovers pages from the sitemap and measures Web Vitals per page per side via Lighthouse (or a Playwright collector with --no-lighthouse). Median over --runs.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · vitals.json · screenshots/</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/vitals/runs/2026-09-16T06-15-49-361Z/report.html" data-title="parity vitals"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/vitals.json</code></td><td><span class="pt">Projeção chata: <code>&lt;side&gt;::&lt;vp&gt;::&lt;rota&gt;</code> → <code>{lcp, cls, fcp, ttfb, inp}</code>, mais um bloco <code>fullPage</code> com o CLS acumulado depois do scroll completo.</span><span class="en">Flat projection: <code>&lt;side&gt;::&lt;vp&gt;::&lt;route&gt;</code> → <code>{lcp, cls, fcp, ttfb, inp}</code>, plus a <code>fullPage</code> block with CLS accumulated after a full scroll.</span></td><td><span class="pt">o <code>perf-optimizer</code> lê <code>opportunities</code> daqui</span><span class="en"><code>perf-optimizer</code> reads <code>opportunities</code> from here</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--no-lighthouse</code> troca pro coletor Playwright (segundos em vez de ~40s/página) · <code>--runs N</code> tira mediana · <code>--urls &lt;file&gt;</code> quando o sitemap não serve · <code>--limit</code></span><span class="en"><code>--no-lighthouse</code> switches to the Playwright collector (seconds instead of ~40s/page) · <code>--runs N</code> medians · <code>--urls &lt;file&gt;</code> when the sitemap won't do · <code>--limit</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">Lighthouse é o padrão e custa ~40s por página por lado: 12 páginas levaram <b>477s</b>. O <code>--no-lighthouse</code> é o que torna o comando usável num loop de fix.</span><span class="en">Lighthouse is the default and costs ~40s per page per side: 12 pages took <b>477s</b>. <code>--no-lighthouse</code> is what makes the command usable in a fix loop.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">cache</span> <span class="pill pill-good">parity-specialist</span></h4>
+      <pre style="margin:10px 0 0"><code>parity cache --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Crawl mais leve que o vitals — sem screenshot, sem vitals, sem scroll. Agrupa requests por categoria e conta HIT/MISS de edge. O lado prod é opcional.</span><span class="en">A lighter crawl than vitals — no screenshots, no vitals, no scroll. Groups requests by category and counts edge HIT/MISS. The prod side is optional.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · cache.json</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/cache/runs/2026-09-16T06-15-17-207Z/report.html" data-title="parity cache"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/cache.json</code></td><td><span class="pt">Requests agrupados por categoria (documento, script, imagem, fonte, xhr) com contagem de HIT/MISS de edge e as oportunidades — assets que deram MISS e poderiam ser cacheados.</span><span class="en">Requests grouped by category (document, script, image, font, xhr) with edge HIT/MISS counts and the opportunities — MISS assets that could be cached.</span></td><td><span class="pt">humano · <code>parity-specialist</code></span><span class="en">human · <code>parity-specialist</code></span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--cand-only</code> quando não há prod comparável · <code>--pages N</code> · <code>--concurrency</code></span><span class="en"><code>--cand-only</code> when there's no comparable prod · <code>--pages N</code> · <code>--concurrency</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">Abre browser (o <code>cache-gap</code> não) mas não tira screenshot nem mede vitals — é o meio-termo entre os dois. Aqui: 30 capturas em 28,5s, cand 100% de hit contra 81% do prod.</span><span class="en">It opens a browser (<code>cache-gap</code> doesn't) but takes no screenshots and measures no vitals — the middle ground between the two. Here: 30 captures in 28.5s, cand at 100% hit rate versus prod's 81%.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">cache-gap</span> <span class="pill pill-good">parity-specialist · perf/edge-caching</span></h4>
+      <pre style="margin:10px 0 0"><code>parity cache-gap --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Sonda sem browser, só no candidato. Fase 1 varre rotas, fase 2 testa cada decoração de chave de cache (utm, gclid, skuId…), fase 3 opcionalmente mede loaders via /deco/invoke.</span><span class="en">Browserless probe, candidate-only. Phase 1 sweeps routes, phase 2 tests each cache-key decoration (utm, gclid, skuId…), phase 3 optionally sizes loaders via /deco/invoke.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · cache-probe.json</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/cache-gap/runs/2026-09-16T04-59-15-206Z/report.html" data-title="parity cache-gap"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/cache-probe.json</code></td><td><span class="pt"><code>routes[]</code> com <code>states:[hit,hit,hit]</code> e p50 por rota; <code>decorations[]</code> com o veredito por parâmetro; <code>segmentation</code>; <code>loaders[]</code> com bytes.</span><span class="en"><code>routes[]</code> with <code>states:[hit,hit,hit]</code> and p50 per route; <code>decorations[]</code> with a verdict per parameter; <code>segmentation</code>; <code>loaders[]</code> with byte sizes.</span></td><td><span class="pt">o <code>parity-specialist</code> lê <code>decorations</code> com <code>verdict:"leak"</code></span><span class="en"><code>parity-specialist</code> reads <code>decorations</code> with <code>verdict:"leak"</code></span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">Mesmo renderer escuro do <code>run</code>. Sem screenshots — este comando não abre browser.</span><span class="en">Same dark renderer as <code>run</code>. No screenshots — this command never opens a browser.</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--decorations</code> pra escolher quais parâmetros testar · <code>--samples</code> e <code>--settle</code> · <code>--loaders --dir &lt;repo&gt;</code> liga a fase 3, que lê <code>.deco/blocks.gen.json</code> e mede cada loader via <code>/deco/invoke</code> · <code>--ua</code></span><span class="en"><code>--decorations</code> to choose which parameters to test · <code>--samples</code> and <code>--settle</code> · <code>--loaders --dir &lt;repo&gt;</code> enables phase 3, which reads <code>.deco/blocks.gen.json</code> and sizes each loader via <code>/deco/invoke</code> · <code>--ua</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">É sem browser mas <b>manda UA de Chrome por padrão</b>. Importa aqui: o candidato responde 302 pra <code>/index.md</code> quando o cliente parece script (<code>x-agent-class: script</code>). O comando não cai nessa; um <code>curl</code> sem <code>-A</code> cai.</span><span class="en">It is browserless but <b>sends a Chrome UA by default</b>. That matters here: the candidate 302s to <code>/index.md</code> when the client looks like a script (<code>x-agent-class: script</code>). The command isn't fooled; a <code>curl</code> without <code>-A</code> is.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">journey</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity journey --prod &lt;url&gt; --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Roda só o fluxo de compra nos dois lados e compara passo a passo. Formato de CI: JUnit XML e anotações de GitHub.</span><span class="en">Runs only the purchase journey on both sides and diffs it step by step. CI-shaped: JUnit XML and GitHub annotations.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · --junit &lt;file&gt;</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/journey/runs/2026-09-16T14-27-56-165Z/report.html" data-title="parity journey"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/traces/&lt;vp&gt;-&lt;side&gt;.zip</code></td><td><span class="pt">Trace do Playwright com screenshots e snapshots de DOM por passo. <b>Sempre gravado</b>, ao contrário do <code>run</code>, que exige <code>PARITY_TRACE=1</code>. Custo real neste tour: <b>369 MB</b> para uma única jornada mobile — é por isso que o <code>run</code> escondeu tracing atrás de variável de ambiente.</span><span class="en">Playwright trace with per-step screenshots and DOM snapshots. <b>Always recorded</b>, unlike <code>run</code>, which requires <code>PARITY_TRACE=1</code>. Real cost in this tour: <b>369 MB</b> for a single mobile journey — which is why <code>run</code> hid tracing behind an env var.</span></td><td><span class="pt">humano — o próprio report manda abrir em trace.playwright.dev</span><span class="en">human — the report itself tells you to open it at trace.playwright.dev</span></td><td class="c"><span class="pt">não</span><span class="en">não</span></td></tr><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">Template próprio, escrito à mão, com uma <b>terceira cópia</b> da paleta escura — não usa o <code>REPORT_CSS</code> compartilhado.</span><span class="en">Its own hand-written template carrying a <b>third copy</b> of the dark palette — it does not use the shared <code>REPORT_CSS</code>.</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>--junit &lt;file&gt;</code></td><td><span class="pt">XML de JUnit por passo, pro CI marcar quais etapas da compra quebraram.</span><span class="en">Per-step JUnit XML, so CI can flag which purchase steps broke.</span></td><td><span class="pt">o CI</span><span class="en">CI</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--junit &lt;file&gt;</code> · <code>--github</code> pra anotações inline no PR · <code>--no-report</code> · <code>--cep</code></span><span class="en"><code>--junit &lt;file&gt;</code> · <code>--github</code> for inline PR annotations · <code>--no-report</code> · <code>--cep</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">Sem HAR — é o único dos três comandos de jornada que não grava. E o resumo imprime <i>"jornada completa em cand"</i> mesmo com 6/9 passos e dois ✗.</span><span class="en">No HAR — it's the only one of the three journey commands that doesn't record one. And the summary prints <i>"journey complete on cand"</i> even at 6/9 steps with two ✗.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">pr</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity pr --prod &lt;url&gt; --preview &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Chama o run com defaults de CI travados no código (purchase-journey, mobile, preset ci) e renderiza um comentário Markdown de PR.</span><span class="en">Calls run with CI defaults hardcoded (purchase-journey, mobile, preset ci) and renders a Markdown PR comment.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>Markdown em --out ou stdout · $GITHUB_STEP_SUMMARY</dd></dl>
+      <div class="acts"></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">check</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity check &lt;nome&gt; --prod &lt;url&gt; --cand &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Captura uma página nos dois lados e roda exatamente um check nomeado. Sem sitemap, sem LLM, sem os outros 44. O loop rápido que a fase de fix precisaria.</span><span class="en">Captures one page on both sides and runs exactly one named check. No sitemap, no LLM, none of the other 44. The fast loop the fix phase would want.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — só stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/check.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+  </div>
+  <div class="sub">single-site <span class="dim" style="text-transform:none;letter-spacing:0;font-weight:400"> · <span class="pt">Um site só, medido contra limites absolutos em vez de contra um espelho.</span><span class="en">One site, measured against absolute thresholds instead of a mirror.</span></span></div>
+  <div class="grid">
+    <div class="card">
+      <h4><span class="cmd">audit</span> <span class="pill pill-good">knowledge/parity/commands</span></h4>
+      <pre style="margin:10px 0 0"><code>parity audit --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Carrega cada página uma vez e roda 5 módulos (console, vitals, network, images, SEO) contra limites absolutos. Pré-lançamento: "o que está quebrado agora?".</span><span class="en">Loads each page once and runs 5 modules (console, vitals, network, images, SEO) against absolute thresholds. Pre-launch: "what's broken right now?".</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json} · screenshots/</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/audit/runs/2026-09-16T05-11-13-897Z/report.html" data-title="parity audit"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">Renderer claro, o <b>mesmo</b> do <code>e2e</code> (<code>audit-render.ts:16</code>). Issues agrupadas por severidade em <code>&lt;details&gt;</code>.</span><span class="en">Light renderer, the <b>same</b> one <code>e2e</code> uses (<code>audit-render.ts:16</code>). Issues grouped by severity in <code>&lt;details&gt;</code>.</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/screenshots/audit-&lt;rota&gt;-&lt;vp&gt;.png</code></td><td><span class="pt">Uma por página auditada. Aqui: 3 arquivos, 28 MB.</span><span class="en">One per audited page. Here: 3 files, 28 MB.</span></td><td><span class="pt">o report</span><span class="en">the report</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--pages "/,/farm,/x"</code> · <code>--fail-on</code> controla o exit code · <code>--runs N</code> · <code>--viewport</code></span><span class="en"><code>--pages "/,/farm,/x"</code> · <code>--fail-on</code> drives the exit code · <code>--runs N</code> · <code>--viewport</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">As issues de 404 saem como <i>"Failed to load resource: status 404"</i> <b>sem dizer qual recurso</b> — três issues idênticas neste run, e nenhuma acionável sem abrir o report.</span><span class="en">The 404 issues read <i>"Failed to load resource: status 404"</i> <b>without naming the resource</b> — three identical issues in this run, none actionable without opening the report.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">e2e</span> <span class="pill pill-good">parity-specialist</span></h4>
+      <pre style="margin:10px 0 0"><code>parity e2e --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Roda o conjunto funcional inteiro de fluxos contra uma URL só, depois todos os checks em modo single-site. Superset do audit.</span><span class="en">Runs the whole functional flow set against a single URL, then all checks in single-site mode. A superset of audit.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>runs/&lt;id&gt;/report.{html,json}</dd></dl>
+      <div class="acts"></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">migrate</span> <span class="pill pill-good">orchestrator · source-vtex-io</span></h4>
+      <pre style="margin:10px 0 0"><code>parity migrate --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Captura em fases e retomável: tema + assets → sitemap classificado → componentes (+ árvore de blocos VTEX IO) → migration-plan.json, prompt de migração e mapa de componentes.</span><span class="en">Phased, resumable capture: theme + assets → classified sitemap → components (+ VTEX IO block tree) → migration-plan.json, migration prompt and component map.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>&lt;out&gt;/&lt;host&gt;/ — theme.json, sitemap.json, migration-plan.json, MIGRATION_PROMPT.md, report.html</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/migrate/www.farmrio.com.br/report.html" data-title="parity migrate"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>&lt;out&gt;/&lt;host&gt;/migration-plan.json</code></td><td><span class="pt"><b>O artefato que importa.</b> Componentes e páginas com status. Re-rodar o <code>migrate</code> faz <i>merge</i> preservando decisões já tomadas — nunca sobrescreve.</span><span class="en"><b>The artifact that matters.</b> Components and pages with status. Re-running <code>migrate</code> <i>merges</i>, preserving decisions already made — it never overwrites.</span></td><td><span class="pt">os 9 subcomandos <code>plan *</code>, o <code>triager</code>, o orquestrador</span><span class="en">the 9 <code>plan *</code> subcommands, the <code>triager</code>, the orchestrator</span></td><td class="c"><span class="pt"><b>sim, a migração inteira</b></span><span class="en"><b>sim, a migração inteira</b></span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/report.html <span class='dim'>+ index.html</span></code></td><td><span class="pt">Dois arquivos do mesmo conteúdo: <code>report.html</code> com as imagens em base64 (pra compartilhar) e <code>index.html</code> com caminho relativo (pra <code>--open</code>).</span><span class="en">Two files of the same content: <code>report.html</code> with base64 images (to share) and <code>index.html</code> with relative paths (for <code>--open</code>).</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/theme.json · assets.json</code></td><td><span class="pt">Cores, tipografia, espaçamentos extraídos do CSS computado; logo e favicon baixados pra <code>assets/</code>.</span><span class="en">Colors, typography, spacing pulled from computed CSS; logo and favicon downloaded into <code>assets/</code>.</span></td><td><span class="pt">vira o arquivo de tema inicial do target</span><span class="en">becomes the target's starter theme file</span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/capture.json · manifest.json</code></td><td><span class="pt"><b>20 MB cada.</b> HTML, estilos computados, assets e texto de cada componente detectado.</span><span class="en"><b>20 MB each.</b> HTML, computed styles, assets and text for each detected component.</span></td><td><span class="pt">os exporters de markdown e HTML</span><span class="en">the markdown and HTML exporters</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/MIGRATION_PROMPT.md</code></td><td><span class="pt">Briefing pronto pro agente que vai portar: stack de origem, alvo, inventário de componentes.</span><span class="en">Ready-made briefing for the porting agent: source stack, target, component inventory.</span></td><td><span class="pt">o <code>porter</code></span><span class="en">the <code>porter</code></span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/blocks.json</code></td><td><span class="pt">Só quando a origem é VTEX IO: a árvore de blocos raspada do <code>window.__RUNTIME__</code>.</span><span class="en">Only when the source is VTEX IO: the block tree scraped from <code>window.__RUNTIME__</code>.</span></td><td><span class="pt">o mapa VTEX IO → FastStore</span><span class="en">the VTEX IO → FastStore map</span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--source &lt;repo&gt; --source-kind deco-fresh|vtex-io|live-only</code> (com repo ele porta estrutura real em vez de medir pixel) · <code>--refresh</code> pra recapturar · <code>--target</code> · <code>--sample</code></span><span class="en"><code>--source &lt;repo&gt; --source-kind deco-fresh|vtex-io|live-only</code> (with a repo it ports real structure instead of measuring pixels) · <code>--refresh</code> to recapture · <code>--target</code> · <code>--sample</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">É retomável por fase. Se cair no meio, rodar de novo continua de onde parou em vez de recomeçar.</span><span class="en">It is resumable per phase. If it dies midway, running again continues instead of restarting.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">extract</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity extract --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Estabiliza a página (carrossel, scroll completo, espera de skeleton), detecta componentes por heurística e captura HTML, estilos computados, screenshot e assets de cada um.</span><span class="en">Stabilizes the page (carousels, full scroll, skeleton wait), heuristically detects components and captures HTML, computed styles, screenshot and assets for each.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>&lt;out&gt;/&lt;host&gt;/&lt;ts&gt;/ — manifest.json, index.md, components/*/README.md</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/extract.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>&lt;out&gt;/&lt;host&gt;/&lt;ts&gt;/manifest.json</code></td><td><span class="pt">Componentes detectados com HTML, estilos computados, assets e texto. Carimba timestamp na pasta, então <b>cada execução acumula</b> em vez de sobrescrever.</span><span class="en">Detected components with HTML, computed styles, assets and text. It timestamps the folder, so <b>every run accumulates</b> instead of overwriting.</span></td><td><span class="pt">os exporters de markdown</span><span class="en">the markdown exporters</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>&lt;out&gt;/&lt;host&gt;/&lt;ts&gt;/components/&lt;nome&gt;/README.md</code></td><td><span class="pt">Um markdown por componente, pra um humano ou agente ler.</span><span class="en">One markdown per component, for a human or agent to read.</span></td><td><span class="pt">—</span><span class="en">—</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--components</code> pra filtrar · <code>--no-llm</code> desliga o relabel · <code>--format md|json|both</code></span><span class="en"><code>--components</code> to filter · <code>--no-llm</code> disables relabeling · <code>--format md|json|both</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">Neste site devolveu 55 componentes, todos com <code>name: undefined</code>, tratando cada <code>&lt;li&gt;</code> de carrossel como um componente. O <code>migrate</code>, na mesma página, devolveu 10 nomeados.</span><span class="en">On this site it returned 55 components, all with <code>name: undefined</code>, treating every carousel <code>&lt;li&gt;</code> as a component. <code>migrate</code>, on the same page, returned 10 named ones.</span></p>
+</div></details>
+    </div>
+  </div>
+  <div class="sub">debug de seção <span class="dim" style="text-transform:none;letter-spacing:0;font-weight:400"> · <span class="pt">Quando a nota já foi dada e alguém precisa consertar um pedaço específico.</span><span class="en">Once the score is in and someone must fix one specific piece.</span></span></div>
+  <div class="grid">
+    <div class="card">
+      <h4><span class="cmd">section</span> <span class="pill pill-good">fixer · fallbacker · porter · orchestrator</span></h4>
+      <pre style="margin:10px 0 0"><code>parity section --prod &lt;url&gt; --cand &lt;url&gt; --selector &lt;sel&gt;</code></pre>
+      <p class="what"><span class="pt">Pega um seletor nos dois lados e produz até 6 facetas: diff de HTML formatado, screenshot por lado, diff de estilos computados, heatmap de pixels, origem da regra CSS via CDP e um bundle pronto pra LLM.</span><span class="en">Grabs one selector on both sides and produces up to 6 facets: formatted HTML diff, per-side screenshot, computed-styles diff, pixel heatmap, CSS rule origin via CDP, and an LLM-ready bundle.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>&lt;out-dir&gt;/section-&lt;hash&gt;-&lt;vp&gt;-{prod,cand,heatmap}.png · -bundle.json · -prompt.md</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="runs/section/" target="_blank"><span class="pt">ver os artefatos</span><span class="en">see the artifacts</span></a></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>&lt;out-dir&gt;/section-&lt;hash&gt;-&lt;vp&gt;-{prod,cand}.png</code></td><td><span class="pt">Screenshot recortado <b>no seletor</b>, não da página. <code>&lt;hash&gt;</code> = 8 chars do seletor, então rodar de novo sobrescreve em vez de acumular.</span><span class="en">Screenshot cropped <b>to the selector</b>, not the page. <code>&lt;hash&gt;</code> = 8 chars of the selector, so re-running overwrites instead of piling up.</span></td><td><span class="pt">humano · o bundle</span><span class="en">human · the bundle</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>…-heatmap.png</code></td><td><span class="pt">Pixelmatch entre os dois recortes + análise de região (qual pedaço concentra a diferença).</span><span class="en">Pixelmatch between the two crops + region analysis (which area concentrates the difference).</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>…-bundle.json <span class='dim'>(28 KB)</span></code></td><td><span class="pt">Tudo estruturado: diff de HTML, estilos computados dos dois lados, retângulos, regiões do heatmap, origem da regra CSS via CDP.</span><span class="en">Everything structured: HTML diff, computed styles from both sides, rects, heatmap regions, CSS rule origin via CDP.</span></td><td><span class="pt">o <code>prompt.md</code></span><span class="en">the <code>prompt.md</code></span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>…-prompt.md <span class='dim'>(14 KB)</span></code></td><td><span class="pt">O mesmo conteúdo em Markdown, pronto pra colar num LLM e pedir o patch.</span><span class="en">The same content as Markdown, ready to paste into an LLM and ask for the patch.</span></td><td><span class="pt"><code>fixer</code>, <code>fallbacker</code></span><span class="en"><code>fixer</code>, <code>fallbacker</code></span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--cand-selector</code> quando o seletor mudou na migração · <code>--computed-styles --json</code> é como o <code>fallbacker</code> mede altura de skeleton · <code>--css-source</code> liga o CDP (mais lento) · <code>--wait &lt;ms&gt;</code></span><span class="en"><code>--cand-selector</code> when the selector changed in the migration · <code>--computed-styles --json</code> is how <code>fallbacker</code> measures skeleton height · <code>--css-source</code> turns on CDP (slower) · <code>--wait &lt;ms&gt;</code></span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">Neste tour, <code>header</code> deu <b>0 pixel de diferença e estilos computados idênticos</b> — mas 283 linhas de HTML diferentes, quase toda a ordem de atributos. É o exemplo de por que o heatmap existe: o diff de HTML sozinho teria mandado alguém caçar fantasma.</span><span class="en">In this tour, <code>header</code> came out with <b>0 diff pixels and identical computed styles</b> — but 283 changed HTML lines, nearly all attribute ordering. That's why the heatmap exists: the HTML diff alone would have sent someone chasing a ghost.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">fix</span> <span class="pill pill-dim"><span class="pt">só o report sugere</span><span class="en">only the report suggests it</span></span> <span class="pill pill-bad"><span class="pt">duplicata de section</span><span class="en">duplicate of section</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity fix --prod &lt;url&gt; --cand &lt;url&gt; --selector &lt;sel&gt;</code></pre>
+      <p class="what"><span class="pt">Roda o section com todas as facetas ligadas. Não tem lógica própria: são 18 linhas que montam as opções e delegam.</span><span class="en">Runs section with every facet enabled. It has no logic of its own: 18 lines that build the options and delegate.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>idêntico ao section</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="runs/fix/" target="_blank"><span class="pt">ver os artefatos</span><span class="en">see the artifacts</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">css-trace</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity css-trace --selector &lt;sel&gt; [--url | --prod --cand]</code></pre>
+      <p class="what"><span class="pt">Via CDP: numa URL, lista toda regra CSS que casa com o elemento e de qual stylesheet veio; em duas URLs, faz o diff dos estilos computados.</span><span class="en">Via CDP: on one URL, lists every CSS rule matching the element and which stylesheet it came from; on two URLs, diffs computed styles.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout/JSON</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/css-trace.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">console</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity console --url &lt;url&gt;</code></pre>
+      <p class="what"><span class="pt">Carrega uma URL, espera passar do networkidle e imprime as entradas de console filtradas por tipo mais as falhas de rede. Sub-10 segundos.</span><span class="en">Loads a URL, waits past networkidle and prints console entries filtered by type plus network failures. Sub-10 seconds.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/console.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">html</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity html [--url | --prod --cand --diff]</code></pre>
+      <p class="what"><span class="pt">Despeja o outerHTML de uma página ou de um --selector, opcionalmente formatado; com --diff imprime o diff unificado entre prod e cand.</span><span class="en">Dumps a page's or a --selector's outerHTML, optionally prettified; with --diff prints a unified diff of prod vs cand.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/html-diff.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+  </div>
+  <div class="sub">artefatos de run <span class="dim" style="text-transform:none;letter-spacing:0;font-weight:400"> · <span class="pt">Pós-processamento de um run que já existe no disco.</span><span class="en">Post-processing of a run already on disk.</span></span></div>
+  <div class="grid">
+    <div class="card">
+      <h4><span class="cmd">list</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity list [modules]</code></pre>
+      <p class="what"><span class="pt">Lista os runs salvos com veredito, score e contagem de critical. O subcomando modules imprime o vocabulário aceito por --only/--skip.</span><span class="en">Lists saved runs with verdict, score and critical count. The modules subcommand prints the vocabulary --only/--skip accept.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/list-modules.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">report</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity report &lt;runId&gt; [--section | --deck]</code></pre>
+      <p class="what"><span class="pt">Três modos: abre o report.html; extrai uma aba só pra stdout; ou monta um deck de slides horizontal a partir do run.</span><span class="en">Three modes: opens report.html; extracts a single tab to stdout; or builds a horizontal slide deck from the run.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>deck.html no diretório do run (só no modo --deck)</dd></dl>
+      <div class="acts"><button class="btn" data-report="runs/deck.html" data-title="parity report --deck"><span class="pt">ver o deck gerado</span><span class="en">open the generated deck</span></button></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">prompt</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity prompt &lt;runId&gt;</code></pre>
+      <p class="what"><span class="pt">Renderiza as issues ranqueadas como Markdown pronto pra colar em qualquer LLM.</span><span class="en">Renders the ranked issues as Markdown ready to paste into any LLM.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>stdout ou --out &lt;file&gt;</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/prompt.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">explain</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity explain &lt;runId&gt; &lt;issueId&gt;</code></pre>
+      <p class="what"><span class="pt">Uma chamada de LLM com a issue e os checks relacionados como contexto; imprime prosa explicando a causa.</span><span class="en">One LLM call with the issue and related checks as context; prints prose explaining the cause.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/explain.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">serve</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity serve &lt;runId&gt;</code></pre>
+      <p class="what"><span class="pt">Sobe um HTTP local que serve o report e faz proxy dos iframes externos, removendo X-Frame-Options e CSP — é o que faz a aba Side-by-side funcionar.</span><span class="en">Starts a local HTTP server that serves the report and proxies external iframes, stripping X-Frame-Options and CSP — this is what makes the Side-by-side tab work.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — bloqueia servindo</dd></dl>
+      <div class="acts"></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">compare</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity compare &lt;runId&gt; --against &lt;nome&gt;</code></pre>
+      <p class="what"><span class="pt">Compara os IDs de issue contra uma baseline salva e imprime resolvidas / novas / regredidas.</span><span class="en">Diffs issue IDs against a saved baseline and prints resolved / new / regressed.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/baseline.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">baseline</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity baseline set|list|unset</code></pre>
+      <p class="what"><span class="pt">Congela um run como baseline nomeada em ./parity-baselines/, para o compare e o run --baseline usarem depois.</span><span class="en">Freezes a run as a named baseline under ./parity-baselines/, for compare and run --baseline to use later.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>./parity-baselines/&lt;nome&gt;.json</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/baseline.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">learned</span> <span class="pill pill-dim"><span class="pt">sem consumidor</span><span class="en">no consumer</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity learned stats|validate</code></pre>
+      <p class="what"><span class="pt">Estatísticas por plataforma do learned-selectors.json, e um modo de debug que roda a descoberta de seletores por LLM contra uma URL e valida ao vivo.</span><span class="en">Per-platform stats over learned-selectors.json, plus a debug mode that runs LLM selector discovery against one URL and validates it live.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>nada — stdout</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/learned.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+    </div>
+  </div>
+  <div class="sub">estado da migração <span class="dim" style="text-transform:none;letter-spacing:0;font-weight:400"> · <span class="pt">Os dois bancos de dados da migração: o contrato de componentes e o CMS do cliente.</span><span class="en">The migration's two databases: the component contract and the client's CMS.</span></span></div>
+  <div class="grid">
+    <div class="card">
+      <h4><span class="cmd">plan</span> <span class="pill pill-good">orchestrator (9/9) · triager · migration-discovery</span></h4>
+      <pre style="margin:10px 0 0"><code>parity plan status|page|board|notes|merge|verify|set-status|set-page-status|set-reference</code></pre>
+      <p class="what"><span class="pt">9 subcomandos sobre o migration-plan.json. É o contrato vivo da migração: quais componentes existem, em que estado cada um está, quais páginas estão bloqueadas por quê, e o que o cliente comentou no board.</span><span class="en">9 subcommands over migration-plan.json. It is the migration's living contract: which components exist, what state each is in, which pages are blocked by what, and what the client commented on the board.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>migration-plan.json · cards no deco Studio (--board studio)</dd></dl>
+      <div class="acts"><a class="btn btn-ghost" href="logs/plan-ops.log" target="_blank"><span class="pt">ver saída real</span><span class="en">see the real output</span></a></div>
+      <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
+<div class="det-body">
+<table class="det-tb"><thead><tr>
+<th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
+</tr></thead><tbody><tr><td><code>migration-plan.json</code></td><td><span class="pt">Único arquivo, no <code>.parity/</code> do <b>repo alvo</b> — não neste repo. Componentes (<code>pending|partial|done|as-is|upgrade|skipped</code>) e páginas (<code>pending|code|done|skipped</code>).</span><span class="en">One file, in the <b>target repo's</b> <code>.parity/</code> — not in this repo. Components (<code>pending|partial|done|as-is|upgrade|skipped</code>) and pages (<code>pending|code|done|skipped</code>).</span></td><td><span class="pt">orquestrador, <code>triager</code>, <code>porter</code></span><span class="en">orchestrator, <code>triager</code>, <code>porter</code></span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>plan board --board studio</code></td><td><span class="pt">Em vez de imprimir, faz POST dos cards pro deco Studio e <b>grava os ids de volta no plano</b>. Precisa de <code>PARITY_STUDIO_URL</code> e <code>PARITY_STUDIO_TOKEN</code>.</span><span class="en">Instead of printing, POSTs the cards to deco Studio and <b>writes the card ids back into the plan</b>. Needs <code>PARITY_STUDIO_URL</code> and <code>PARITY_STUDIO_TOKEN</code>.</span></td><td><span class="pt">o cliente, no Studio</span><span class="en">the client, in Studio</span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>plan notes</code></td><td><span class="pt">Lê os comentários que o cliente deixou nos cards; com <code>--post</code> responde de volta. É o canal de ida e volta da fase <code>client-notes</code>.</span><span class="en">Reads the comments the client left on the cards; with <code>--post</code> it replies. This is the round-trip channel of the <code>client-notes</code> phase.</span></td><td><span class="pt">orquestrador</span><span class="en">orchestrator</span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr><tr><td><code>plan page &lt;rota&gt;</code></td><td><span class="pt">Worksheet por página: o que falta construir, e <b>já emite o comando <code>parity section</code> pronto</b> pra cada componente verificável.</span><span class="en">Per-page worksheet: what's left to build, and <b>emits a ready-to-run <code>parity section</code> command</b> for each checkable component.</span></td><td><span class="pt">o <code>triager</code></span><span class="en">the <code>triager</code></span></td><td class="c"><span class="pt">sim</span><span class="en">sim</span></td></tr></tbody></table>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--dir &lt;repo&gt;/.parity</code> em <b>todos</b> os subcomandos · <code>--json</code> em <code>status</code>, <code>page</code>, <code>board</code>, <code>notes</code> · <code>plan merge &lt;captura&gt;</code> <b>nunca <code>cp</code></b> — merge preserva decisões</span><span class="en"><code>--dir &lt;repo&gt;/.parity</code> on <b>every</b> subcommand · <code>--json</code> on <code>status</code>, <code>page</code>, <code>board</code>, <code>notes</code> · <code>plan merge &lt;capture&gt;</code> <b>never <code>cp</code></b> — merge preserves decisions</span></p>
+<p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt"><code>plan status</code> agrupa <code>done</code> sob o rótulo <i>"no work needed"</i> (<code>plan.ts:307</code>) — um componente que você acabou de portar aparece como se não tivesse dado trabalho.</span><span class="en"><code>plan status</code> groups <code>done</code> under the label <i>"no work needed"</i> (<code>plan.ts:307</code>) — a component you just finished porting shows up as if it had been free.</span></p>
+</div></details>
+    </div>
+    <div class="card">
+      <h4><span class="cmd">cms</span> <span class="pill pill-good">cms-writer (9/11)</span> <span class="pill pill-warn"><span class="pt">exemplo estático</span><span class="en">static example</span></span></h4>
+      <pre style="margin:10px 0 0"><code>parity cms doctor|ls|pull|diff|push|create|rm|undo|restore|schema push</code></pre>
+      <p class="what"><span class="pt">Lê e escreve entradas do VTEX Content Platform, o CMS por trás do FastStore v4. Toda escrita é um commit numa branch carregando o baseHash em que foi lida — uma edição concorrente falha o commit em vez de vencer em silêncio. Tudo é dry-run até passar --yes.</span><span class="en">Reads and writes VTEX Content Platform entries, the CMS behind FastStore v4. Every write is a commit on a branch carrying the baseHash it was read at — a concurrent edit fails the commit instead of silently winning. Everything is dry-run until --yes.</span></p>
+      <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>parity-output/cms/ · cms-backups/</dd></dl>
+      <div class="acts"></div>
+    </div>
+  </div>
+</section>
+<section id="matriz">
+  <div class="eyebrow">04</div>
+  <h2 class="sec"><span class="pt">Quem usa o quê</span><span class="en">Who uses what</span></h2>
+  <p class="lede">
+    <span class="pt">13 agentes e 10 skills. A tabela é a superfície do CLI que a orquestração
+    realmente toca. <b>●</b> = dispara o comando · <b>○</b> = só lê a saída.</span>
+    <span class="en">13 agents and 10 skills. The table is the CLI surface the orchestration actually
+    touches. <b>●</b> = issues the command · <b>○</b> = only reads its output.</span>
+  </p>
+  <table>
+    <thead><tr><th></th>
+      <th class="c">run</th><th class="c">e2e</th><th class="c">audit</th><th class="c">section</th>
+      <th class="c">vitals</th><th class="c">bench</th><th class="c">cache</th><th class="c">cache-gap</th>
+      <th class="c">migrate</th><th class="c">plan *</th><th class="c">cms *</th></tr></thead>
+    <tbody>
+      <tr><td><code>parity-specialist</code></td><td class="c">●</td><td class="c">●</td><td class="c"></td><td class="c">●</td><td class="c">●</td><td class="c">●</td><td class="c">●</td><td class="c">●</td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>cms-writer</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">●</td></tr>
+      <tr><td><code>perf-optimizer</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c">○</td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>fixer</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>fallbacker</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>porter</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">○</td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>triager</code></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c"></td></tr>
+      <tr><td><code>migration-orchestrator</code> <span class="dim">(skill)</span></td><td class="c">○</td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c">●</td><td class="c">●</td><td class="c"></td><td class="c"></td><td class="c">●</td><td class="c">● 9/9</td><td class="c">○</td></tr>
+      <tr><td><code>parity-validation</code> <span class="dim">(skill)</span></td><td class="c">●</td><td class="c">○</td><td class="c">○</td><td class="c">●</td><td class="c">○</td><td class="c">○</td><td class="c">○</td><td class="c"></td><td class="c"></td><td class="c"></td><td class="c"></td></tr>
+      <tr><td><code>scout</code> · <code>spa-strategist</code> · <code>builder</code> · <code>reviewer</code></td>
+        <td class="c dim" colspan="11"><span class="pt">nenhum comando parity</span><span class="en">no parity command at all</span></td></tr>
+      <tr><td><code>runner</code></td>
+        <td class="c dim" colspan="11"><span class="pt">executa o que lhe entregam — por construção</span><span class="en">executes whatever it's handed — by construction</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="sub"><span class="pt">Os quatro agentes sem parity — esperado ou não?</span><span class="en">The four parity-less agents — expected or not?</span></div>
+  <div class="grid">
+    <div class="card"><h4><span class="cmd">scout</span> <span class="pill pill-good">esperado</span></h4>
+      <p class="what"><span class="pt">Tem <code>[Read, Grep, Glob, WebFetch]</code> e nenhum Bash, de propósito. Mas note a sobreposição: o <code>fingerprint-live</code> dele reimplementa a detecção de stack que o <code>migrate</code> já faz — e faz melhor.</span>
+      <span class="en">Has <code>[Read, Grep, Glob, WebFetch]</code> and no Bash, deliberately. But note the overlap: its <code>fingerprint-live</code> re-implements the live-stack detection <code>migrate</code> already does — and does better.</span></p></div>
+    <div class="card"><h4><span class="cmd">spa-strategist</span> <span class="pill pill-good">esperado</span></h4>
+      <p class="what"><span class="pt">Classificação estática de rotas, só leitura.</span><span class="en">Static route classification, read-only.</span></p></div>
+    <div class="card"><h4><span class="cmd">builder</span> <span class="pill pill-warn">parcial</span></h4>
+      <p class="what"><span class="pt">Só roda o comando de build, com teto de 3 tentativas e <b>nenhum</b> check de runtime. O <code>parity console</code> é a captura de erro de runtime em menos de 10s que diria se o build verde de fato renderiza — e está sem consumidor.</span>
+      <span class="en">Only runs the build command, capped at 3 attempts, with <b>no</b> runtime check. <code>parity console</code> is the sub-10s runtime-error capture that would say whether the green build actually renders — and it has no consumer.</span></p></div>
+    <div class="card"><h4><span class="cmd">reviewer</span> <span class="pill pill-warn">parcial</span></h4>
+      <p class="what"><span class="pt">Usa <code>gh pr diff</code>. O <code>parity pr</code> foi desenhado exatamente pra essa posição e não está ligado em lugar nenhum.</span>
+      <span class="en">Uses <code>gh pr diff</code>. <code>parity pr</code> was designed for exactly this position and is wired nowhere.</span></p></div>
+  </div>
+</section>
+
+<section id="gaps">
+  <div class="eyebrow">05</div>
+  <h2 class="sec"><span class="pt">Os buracos</span><span class="en">The gaps</span></h2>
+  <p class="lede">
+    <span class="pt">Esta seção é o trabalho. Cinco bugs abaixo foram encontrados <b>enquanto esta
+    apresentação era montada</b> — ou seja, rodar os 27 comandos uma vez contra um site real já
+    paga o exercício.</span>
+    <span class="en">This section is the work. Five bugs below were found <b>while this deck was being
+    built</b> — meaning running the 27 commands once against a real site already pays for the exercise.</span>
+  </p>
+
+  <div class="callout bad" style="margin:22px 0 4px;border-left-width:4px">
+    <span class="pt"><b>Os três primeiros achados são o mesmo bug, em três lugares diferentes:
+    o parity grava uma falha de medição como se fosse um resultado bom.</b><br><br>
+    Um passo que estourou o timeout sai <code>ok: true</code>. Uma chamada de visão que estourou o limite do provedor
+    sai <code>verdict: "pass"</code>. Um módulo de commerce descartado por detecção errada some do relatório sem deixar
+    marca. Nos três casos o sinal seria idêntico se estivesse tudo bem — e é por isso que ninguém tinha percebido.<br><br>
+    Se só uma coisa desta apresentação virar tarefa, que seja esta: <b>"não medi" precisa ser um estado próprio,
+    diferente de "passou"</b>. Isso é um tipo e um guard, não sete correções separadas.</span>
+    <span class="en"><b>The first three findings are the same bug in three different places:
+    parity records a failure to measure as a good result.</b><br><br>
+    A step that hit its timeout reports <code>ok: true</code>. A vision call that blew the provider's limit reports
+    <code>verdict: "pass"</code>. A commerce module dropped by bad detection vanishes from the report without a trace.
+    In all three the signal would look identical if everything were fine — which is why nobody had noticed.<br><br>
+    If only one thing from this deck becomes a ticket, make it this: <b>"not measured" must be its own state,
+    distinct from "passed"</b>. That's one type and one guard, not seven separate fixes.</span>
+  </div>
+
+  <div class="sub">A · <span class="pt">Bugs achados nesta sessão</span><span class="en">Bugs found in this session</span></div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--bad)">
+    <h4><span class="pill pill-bad">1</span> <span class="pt">O benchmark registra timeout como medição — e chama de <code>ok: true</code></span><span class="en">The benchmark records a timeout as a measurement — and calls it <code>ok: true</code></span></h4>
+    <p class="what"><span class="pt">Rodamos o mesmo comando, contra os mesmos dois sites, com 20 minutos de diferença. Só mudou uma flag:</span>
+    <span class="en">We ran the same command against the same two sites, 20 minutes apart. Only one flag changed:</span></p>
+    <div class="stats" style="margin:12px 0">
+      <div class="tile"><div class="k">--journey content <span class="dim">(auto)</span></div><div class="v num">2,5×</div><div class="n"><span class="pt">home-load prod: 25,26s</span><span class="en">prod home-load: 25.26s</span></div></div>
+      <div class="tile"><div class="k">--journey commerce</div><div class="v num">7,8×</div><div class="n"><span class="pt">home-load prod: 562ms</span><span class="en">prod home-load: 562ms</span></div></div>
+    </div>
+    <p class="what"><span class="pt">Duas manchetes diferentes pro mesmo par de sites, ambas num HTML feito pra mandar pro cliente.
+    A causa é a mesma nos dois casos: <b>quando o sinal de readiness não dispara, o cap vira o número</b> — e o passo é marcado
+    <code>ok: true</code> assim mesmo.</span>
+    <span class="en">Two different headlines for the same pair of sites, both in an HTML built to send to a client.
+    Same cause in both: <b>when the readiness signal never fires, the cap becomes the number</b> — and the step is marked
+    <code>ok: true</code> regardless.</span></p>
+    <pre><code>--- prod mobile   total 48056ms   <span class="pt">(jornada commerce)</span><span class="en">(commerce journey)</span>
+    home-load           562ms ok=true
+    home-to-plp       21032ms ok=true
+    pagination         2439ms ok=true
+    pdp-entry         <b>12012ms</b> ok=true   <span class="pt">← cap de 12s do waitForProductImage</span><span class="en">← waitForProductImage's 12s cap</span>
+    shelf-nav         <b>12011ms</b> ok=true   <span class="pt">← o mesmo cap, de novo</span><span class="en">← the same cap, again</span></code></pre>
+    <p class="what"><span class="pt"><b>24,02s dos 48,06s do prod — metade — são dois timeouts.</b> E medindo os dois sites na mão,
+    o prod pinta a home tão rápido quanto o candidato:</span>
+    <span class="en"><b>24.02s of prod's 48.06s — half — are two timeouts.</b> And measuring both sites by hand,
+    prod paints the home as fast as the candidate:</span></p>
+    <table style="margin-top:10px">
+      <thead><tr><th></th><th class="c">domcontentloaded</th><th class="c">load</th><th class="c">networkidle</th></tr></thead>
+      <tbody>
+        <tr><td><b>prod</b> <span class="dim">(Fresh)</span></td><td class="c num"><b>1.239 ms</b></td><td class="c"><span class="pill pill-bad">timeout 12s</span></td><td class="c"><span class="pill pill-bad">timeout 12s</span></td></tr>
+        <tr><td><b>cand</b> <span class="dim">(TanStack)</span></td><td class="c num"><b>1.190 ms</b></td><td class="c num">1 ms</td><td class="c num">3.812 ms</td></tr>
+      </tbody>
+    </table>
+    <p class="what"><span class="pt">Os 25,26s da jornada de conteúdo são <code>1,24s real + 12s de cap + 12s de cap</code>.
+    O candidato <i>é</i> mais rápido — em navegação SPA a diferença é enorme e verdadeira (<code>pdp-entry</code> 271ms contra segundos).
+    Mas nem 2,5× nem 7,8× são números que se possa defender.</span>
+    <span class="en">The content journey's 25.26s is <code>1.24s real + 12s cap + 12s cap</code>.
+    The candidate <i>is</i> faster — on SPA navigation the gap is large and real (<code>pdp-entry</code> 271ms versus seconds).
+    But neither 2.5× nor 7.8× is a defensible number.</span></p>
+    <div class="callout bad" style="margin:12px 0 0">
+      <span class="pt"><b>O mais desconfortável:</b> a jornada de <i>commerce</i> rejeita <code>networkidle</code> de propósito e explica
+      por quê num comentário em <code>engine/benchmark.ts:549</code> — <i>"NOT networkidle — os requests de ad/tracker do Fresh nunca
+      assentam, então networkidle mediria só o nosso cap e ainda faria o SPA parecer mais lento"</i>. A jornada de <i>conteúdo</i>,
+      escrita depois, chama <code>waitReady()</code>, que é exatamente <code>networkidle</code> com cap de 12s (<code>benchmark.ts:142</code>),
+      e descarta o retorno. O motivo do conserto já estava escrito 1.100 linhas acima do código que o viola.</span>
+      <span class="en"><b>The uncomfortable part:</b> the <i>commerce</i> journey rejects <code>networkidle</code> deliberately and says why
+      in a comment at <code>engine/benchmark.ts:549</code> — <i>"NOT networkidle — Fresh's ad/tracker requests never settle, so networkidle
+      would just measure our cap and even make the SPA look slower"</i>. The <i>content</i> journey, written later, calls
+      <code>waitReady()</code>, which is exactly <code>networkidle</code> capped at 12s (<code>benchmark.ts:142</code>), and discards its
+      result. The fix's rationale was already written 1,100 lines above the code that violates it.</span>
+    </div>
+    <div class="callout" style="margin:10px 0 0">
+      <span class="pt"><b>Conserto de uma linha só, no lugar certo:</b> um passo que estourou o cap não pode sair <code>ok: true</code>.
+      Marque-o como inconclusivo e tire-o da manchete — em vez de remendar passo a passo nas duas jornadas.</span>
+      <span class="en"><b>One-line fix, in the right place:</b> a step that hit its cap must not report <code>ok: true</code>.
+      Mark it inconclusive and drop it from the headline — instead of patching step by step across both journeys.</span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--bad)">
+    <h4><span class="pill pill-bad">2</span> <span class="pt">Um e-commerce auditado como se fosse um blog</span><span class="en">An e-commerce site audited as if it were a blog</span></h4>
+    <p class="what"><span class="pt">O <code>run</code> escolhe um <code>profile</code> sozinho a partir da plataforma detectada.
+    Em <code>learned/platform.ts:22</code>, <code>deco</code> não está no conjunto de plataformas de commerce — então todo storefront deco
+    que não more num host VTEX reconhecível vira <code>content</code>, e o módulo <code>e2e</code> inteiro (carrinho, jornada de compra, PLP, PDP)
+    é descartado numa linha cinza de log.</span>
+    <span class="en">The <code>run</code> picks a <code>profile</code> on its own from the detected platform.
+    In <code>learned/platform.ts:22</code>, <code>deco</code> is not in the commerce-platform set — so every deco storefront not living on a
+    recognizable VTEX host becomes <code>content</code>, and the entire <code>e2e</code> module (cart, purchase journey, PLP, PDP) is dropped
+    in one grey log line.</span></p>
+    <div class="stats" style="margin:14px 0 0">
+      <div class="tile"><div class="k"><span class="pt">auto (content)</span><span class="en">auto (content)</span></div><div class="v num">0</div><div class="n">critical</div></div>
+      <div class="tile"><div class="k">--profile commerce</div><div class="v num" style="color:var(--bad)">10</div><div class="n">critical</div></div>
+      <div class="tile"><div class="k">checks</div><div class="v num">26 → 39</div><div class="n"><span class="pt">+13 checks</span><span class="en">+13 checks</span></div></div>
+      <div class="tile"><div class="k">score</div><div class="v num">71 → 69</div><div class="n"><span class="pt">quase igual, e é o problema</span><span class="en">nearly identical — that's the problem</span></div></div>
+    </div>
+    <p class="what" style="margin-top:12px"><span class="pt">E os dez criticals não são detalhe. São bloqueadores de go-live:</span><span class="en">And the ten criticals are not details. They are ship-blockers:</span></p>
+    <pre style="margin-top:8px"><code>pj:desktop:add-to-cart:failed-cand        <span class="pt">Adicionar ao carrinho falhou em cand, passou em prod</span><span class="en">Add to cart failed on cand, passed on prod</span>
+pj:desktop:open-minicart:missing-cand     <span class="pt">Abrir minicart não executou em cand</span><span class="en">Open minicart never ran on cand</span>
+pj:desktop:go-checkout:missing-cand       <span class="pt">Ir para checkout não executou em cand</span><span class="en">Go to checkout never ran on cand</span>
+search-presence:desktop:missing-cand      <span class="pt">Campo de busca ausente em cand</span><span class="en">Search input absent on cand</span>
+plp-pagination:cand:page2-identical       <span class="pt">?page=N ignorado — página 2 repete a 1</span><span class="en">?page=N ignored — page 2 repeats page 1</span></code></pre>
+    <p class="what" style="margin-top:12px"><span class="pt">O score mal se mexe (71 → 69), então nada parece errado. Mas os <b>critical</b> vão de
+    zero a dez. O default entrega um atestado limpo de criticals num site que tem dez.</span>
+    <span class="en">The score barely moves (71 → 69), so nothing looks wrong. But <b>criticals</b> go from zero to ten.
+    The default hands you a clean bill of criticals on a site that has ten.</span></p>
+    <div class="callout" style="margin-top:12px">
+      <span class="pt"><b>A correção já existe no repo.</b> No <i>mesmo</i> HTML de prod, o classificador do <code>migrate</code>
+      (<code>migrate/sources/classify.ts</code>) acerta: <code>{frontend: "deco-fresh", commerce: "vtex"}</code>, porque procura o marcador
+      <code>vtexassets</code> — que os dois sites carregam. São dois detectores independentes no mesmo repo, e o que acerta não alimenta o que erra.
+      O <code>benchmark</code> herda o mesmo bug: mediu jornada de conteúdo numa loja de moda.</span>
+      <span class="en"><b>The fix already exists in the repo.</b> On the <i>same</i> prod HTML, <code>migrate</code>'s classifier
+      (<code>migrate/sources/classify.ts</code>) gets it right: <code>{frontend: "deco-fresh", commerce: "vtex"}</code>, because it looks for the
+      <code>vtexassets</code> marker — which both sites carry. Two independent detectors in one repo, and the correct one doesn't feed the wrong one.
+      <code>benchmark</code> inherits the same bug: it measured a content journey on a fashion store.</span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--bad)">
+    <h4><span class="pill pill-bad">3</span> <span class="pt">"Não consegui comparar" gravado como "está tudo certo"</span><span class="en">"I couldn't compare this" recorded as "this is fine"</span></h4>
+    <p class="what"><span class="pt">O diff visual reportou <b>4 páginas pass, 6 com diferenças</b>. Mas as 4 que passaram são exatamente
+    as 4 de screenshots maiores — e o log tem exatamente 4 erros de API (2× <code>HTTP 413 — image content cannot exceed 30MB</code>,
+    2× <code>HTTP 400 — base64 inválido</code>):</span>
+    <span class="en">The visual diff reported <b>4 pages pass, 6 with differences</b>. But the 4 that passed are exactly
+    the 4 with the largest screenshots — and the log holds exactly 4 API errors (2× <code>HTTP 413 — image content cannot exceed 30MB</code>,
+    2× <code>HTTP 400 — invalid base64</code>):</span></p>
+    <table style="margin-top:10px">
+      <thead><tr><th><span class="pt">página</span><span class="en">page</span></th><th class="c">screenshots</th><th class="c"><span class="pt">veredito</span><span class="en">verdict</span></th></tr></thead>
+      <tbody>
+        <tr><td><code>/transparencia · mobile</code></td><td class="c num"><b>26 MB</b></td><td class="c"><span class="pill pill-good">pass · 0 diffs</span></td></tr>
+        <tr><td><code>/ · mobile</code></td><td class="c num"><b>24 MB</b></td><td class="c"><span class="pill pill-good">pass · 0 diffs</span></td></tr>
+        <tr><td><code>/transparencia · desktop</code></td><td class="c num"><b>21 MB</b></td><td class="c"><span class="pill pill-good">pass · 0 diffs</span></td></tr>
+        <tr><td><code>/ · desktop</code></td><td class="c num"><b>20 MB</b></td><td class="c"><span class="pill pill-good">pass · 0 diffs</span></td></tr>
+        <tr><td><code>/alberto-pitta · mobile</code></td><td class="c num">7 MB</td><td class="c"><span class="pill pill-warn">diffs · 4</span></td></tr>
+        <tr><td><code>/produtos/…/calcados · mobile</code></td><td class="c num">4 MB</td><td class="c"><span class="pill pill-warn">diffs · 2</span></td></tr>
+      </tbody>
+    </table>
+    <p class="what"><span class="pt">A chamada de visão estourou o limite de 30 MB do provedor e o resultado foi gravado como
+    <code>verdict: "pass", llmCalled: true, differences: []</code>. No relatório, uma página que <b>não foi comparada</b> é
+    indistinguível de uma página <b>limpa</b> — e a home, nos dois viewports, está entre elas.</span>
+    <span class="en">The vision call blew past the provider's 30 MB limit and the outcome was recorded as
+    <code>verdict: "pass", llmCalled: true, differences: []</code>. In the report, a page that was <b>never compared</b> is
+    indistinguishable from a <b>clean</b> one — and the homepage, on both viewports, is among them.</span></p>
+    <div class="callout bad" style="margin:12px 0">
+      <span class="pt"><b>E o falso <code>pass</code> fica gravado.</b> O veredito foi escrito no cache entre runs
+      (<code>&lt;output&gt;/cache/verdicts.json</code>), chaveado por hash dos dois PNGs. No próximo run, com as mesmas páginas,
+      o hit de cache <b>pula a chamada de LLM</b> (<code>visual-regression.ts:363</code>) — e o relatório continua dizendo
+      <code>llmCalled: true</code> (<code>:453</code>). O erro se esconde sozinho e só sai com <code>--clear-cache</code>.
+      Conferimos o arquivo deste run: lá está <code>{"verdict":"pass","differences":[]}</code> para a home.</span>
+      <span class="en"><b>And the false <code>pass</code> is persisted.</b> The verdict was written to the cross-run cache
+      (<code>&lt;output&gt;/cache/verdicts.json</code>), keyed by a hash of both PNGs. On the next run over the same pages,
+      the cache hit <b>skips the LLM call entirely</b> (<code>visual-regression.ts:363</code>) — and the report still says
+      <code>llmCalled: true</code> (<code>:453</code>). The error conceals itself and only clears with <code>--clear-cache</code>.
+      We checked this run's file: <code>{"verdict":"pass","differences":[]}</code> is in there for the homepage.</span>
+    </div>
+    <p class="what"><span class="pt">O parity não reduz nem fatia a imagem antes de mandar. Um único run guarda <b>219 MB</b> de PNG,
+    e a fase <code>visual-diff</code> foi a mais cara do run inteiro: 3m54s, <b>44% do tempo total</b>.</span>
+    <span class="en">parity neither downscales nor slices the image before sending. A single run stores <b>219 MB</b> of PNGs,
+    and <code>visual-diff</code> was the run's most expensive phase: 3m54s, <b>44% of total time</b>.</span></p>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--warn)">
+    <h4><span class="pill pill-warn">4</span> <span class="pt">O report.json guarda o HTML cru de cada página</span><span class="en">report.json stores every page's raw HTML</span></h4>
+    <p class="what"><span class="pt">93 MB num arquivo só. <code>flowCaptures</code> responde por 88,2 MB deles, e o culpado é o campo
+    <code>html</code> de cada captura de página — 1,9 MB por página, 32 capturas × 3 páginas. O HTML só é necessário enquanto os checks rodam;
+    persisti-lo é o que também faz o <code>report.html</code> chegar a 11 MB.</span>
+    <span class="en">93 MB in one file. <code>flowCaptures</code> accounts for 88.2 MB of it, and the culprit is each page capture's
+    <code>html</code> field — 1.9 MB per page, 32 captures × 3 pages. The HTML is only needed while the checks run; persisting it is also
+    what pushes <code>report.html</code> to 11 MB.</span></p>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--warn)">
+    <h4><span class="pill pill-warn">5</span> <span class="pt">Dois rótulos que mentem</span><span class="en">Two labels that lie</span></h4>
+    <p class="what"><span class="pt">
+    <b>a.</b> <code>plan status</code> agrupa componentes <code>done</code> sob o rótulo <i>"no work needed"</i> (<code>plan.ts:307</code>) —
+    um componente que você acabou de portar e validar aparece como "não precisava mexer".<br>
+    <b>b.</b> <code>docs/reports.md:3</code> afirma que todo HTML gerado é self-contained. É verdade para <code>benchmark</code>, <code>migrate</code> e
+    <code>report --deck</code>; é falso para o <code>renderHtmlReport</code>, que emite <code>screenshots/…</code> como caminho relativo — é por isso
+    que este tour é uma pasta e não um arquivo.</span>
+    <span class="en">
+    <b>a.</b> <code>plan status</code> groups <code>done</code> components under the label <i>"no work needed"</i> (<code>plan.ts:307</code>) —
+    a component you just ported and verified shows up as "nothing to do".<br>
+    <b>b.</b> <code>docs/reports.md:3</code> claims every generated HTML is self-contained. True for <code>benchmark</code>, <code>migrate</code> and
+    <code>report --deck</code>; false for <code>renderHtmlReport</code>, which emits <code>screenshots/…</code> as a relative path — which is why
+    this tour is a folder, not a file.</span></p>
+  </div>
+</section>
+
+<section id="gaps2" style="padding-top:20px">
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--bad)">
+    <h4><span class="pill pill-bad">6</span> <span class="pt"><code>parity e2e</code> vaza memória e morre — reproduzível</span><span class="en"><code>parity e2e</code> leaks memory and dies — reproducibly</span></h4>
+    <p class="what"><span class="pt">Três tentativas, todas exit 137 (SIGKILL). A terceira foi sozinha na máquina, só mobile, três fluxos,
+    com 63% da RAM livre. Amostrando de 15 em 15 segundos:</span>
+    <span class="en">Three attempts, all exit 137 (SIGKILL). The third ran alone on the machine, mobile only, three flows,
+    with 63% of RAM free. Sampling every 15 seconds:</span></p>
+    <pre><code>t= 15s  node 208MB   chromium 7proc /  746MB
+t= 60s  node 271MB   chromium 7proc / 1085MB
+t=120s  node 248MB   chromium 7proc / 1234MB
+t=180s  node 247MB   chromium 7proc / <b>1328MB</b>   → SIGKILL</code></pre>
+    <p class="what"><span class="pt">O Node fica estável em ~250 MB. O Chromium sobe monotonicamente e nunca devolve — contextos e páginas
+    não estão sendo fechados entre fluxos. O <code>parity run</code>, que usa o <b>mesmo</b> motor de fluxos, roda 16 minutos e termina limpo;
+    o vazamento está no caminho single-site do <code>e2e</code>, não nos fluxos em si.</span>
+    <span class="en">Node stays flat at ~250 MB. Chromium climbs monotonically and never gives it back — contexts and pages
+    are not being closed between flows. <code>parity run</code>, which uses the <b>same</b> flow engine, runs for 16 minutes and exits clean;
+    the leak is in <code>e2e</code>'s single-site path, not in the flows themselves.</span></p>
+    <p class="what"><span class="pt">É o único comando dos 27 que não conseguimos rodar até o fim. O card dele nesta página não tem botão por isso.</span>
+    <span class="en">It is the only one of the 27 commands we could not run to completion. That's why its card on this page has no button.</span></p>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;border-left:3px solid var(--warn)">
+    <h4><span class="pill pill-warn">7</span> <span class="pt">O <code>extract</code> acha 55 componentes onde o <code>migrate</code> acha 10</span><span class="en"><code>extract</code> finds 55 components where <code>migrate</code> finds 10</span></h4>
+    <p class="what"><span class="pt">Mesma home, mesmo dia. O <code>migrate</code> devolve uma lista que dá pra trabalhar —
+    <code>header, carousel, banner, footer, nav, cookie-notice…</code>. O <code>extract</code> devolve 55 entradas, tratando
+    <b>cada <code>&lt;li&gt;</code> de dentro de um carrossel</b> como um componente "carousel" separado, e todas com <code>name: undefined</code>
+    no manifest. É o argumento prático pra aposentar o <code>extract</code>: não é só código duplicado, é a versão pior.</span>
+    <span class="en">Same homepage, same day. <code>migrate</code> returns a workable list —
+    <code>header, carousel, banner, footer, nav, cookie-notice…</code>. <code>extract</code> returns 55 entries, treating
+    <b>each <code>&lt;li&gt;</code> inside a carousel</b> as its own "carousel" component, all with <code>name: undefined</code>
+    in the manifest. That's the practical case for retiring <code>extract</code>: it isn't just duplicated code, it's the worse copy.</span></p>
+  </div>
+
+  <div class="sub">B · <span class="pt">Superfície morta — 15 dos 27 comandos</span><span class="en">Dead surface — 15 of 27 commands</span></div>
+  <p class="lede" style="margin-bottom:6px">
+    <span class="pt">Comandos que nenhum agente, skill, command ou hook do plugin cita uma única vez.
+    Alguns são ferramentas humanas de debug e tudo bem. Outros não.</span>
+    <span class="en">Commands no agent, skill, command or hook in the plugin mentions even once.
+    Some are human debug tools and that's fine. Others are not.</span>
+  </p>
+  <div class="grid">
+    <div class="card" style="border-left:3px solid var(--bad)">
+      <h4><span class="cmd">parity fix</span> <span class="pill pill-bad">delete</span></h4>
+      <p class="what"><span class="pt">Rodamos <code>section</code> e <code>fix</code> no mesmo seletor. Os três PNGs saíram
+      <b>byte a byte idênticos</b>; os dois prompts de 13.829 bytes diferem em <b>uma linha</b> — um id de produto aleatório da página.
+      Enquanto isso, <code>fixer</code> e <code>parity-validation</code> montam <code>section --prompt</code> na mão.<br><br>
+      E tem uma reviravolta: o <b>próprio <code>report.html</code> do <code>run</code> emite comandos <code>parity fix</code> prontos</b>,
+      um por diff visual. O produto recomenda o comando para humanos enquanto a orquestração inteira o ignora. Ou o <code>fix</code>
+      vira o que os agentes chamam, ou o report passa a emitir <code>section --all</code>.</span>
+      <span class="en">We ran <code>section</code> and <code>fix</code> on the same selector. All three PNGs came out
+      <b>byte-identical</b>; the two 13,829-byte prompts differ by <b>one line</b> — a random product id from the page.
+      Meanwhile <code>fixer</code> and <code>parity-validation</code> hand-roll <code>section --prompt</code>.<br><br>
+      And there's a twist: <b><code>run</code>'s own <code>report.html</code> emits ready-to-run <code>parity fix</code> commands</b>,
+      one per visual diff. The product recommends the command to humans while the entire orchestration ignores it. Either
+      <code>fix</code> becomes what the agents call, or the report starts emitting <code>section --all</code>.</span></p>
+    </div>
+    <div class="card"><h4><span class="cmd">parity check</span> <span class="pill pill-warn">ligar</span></h4>
+      <p class="what"><span class="pt">Um check só, numa página, sem sitemap e sem LLM — exatamente o loop rápido que a fase de <code>fix</code> precisa e não tem.</span>
+      <span class="en">One check, one page, no sitemap, no LLM — exactly the fast loop the <code>fix</code> phase needs and lacks.</span></p></div>
+    <div class="card"><h4><span class="cmd">parity console</span> <span class="pill pill-warn">ligar</span></h4>
+      <p class="what"><span class="pt">Captura de erro de runtime em menos de 10s. O <code>builder</code> declara build verde sem nenhum check de runtime.</span>
+      <span class="en">Sub-10s runtime-error capture. <code>builder</code> declares a green build with no runtime check at all.</span></p></div>
+    <div class="card"><h4><span class="cmd">parity pr</span> <span class="pill pill-warn">ligar</span></h4>
+      <p class="what"><span class="pt">O orquestrador monta um workflow de CI de parity e nunca diz qual comando esse workflow roda. É este.</span>
+      <span class="en">The orchestrator scaffolds a parity CI workflow and never says which command that workflow runs. It's this one.</span></p></div>
+    <div class="card"><h4><span class="cmd">parity prompt</span> <span class="pill pill-warn">ligar</span></h4>
+      <p class="what"><span class="pt">"Markdown das issues ranqueadas, pronto pra colar num LLM" — que é literalmente o que a skill <code>issue-loop</code> reimplementa com <code>cat | jq | jq -r</code>.</span>
+      <span class="en">"Markdown of ranked issues, ready to paste into an LLM" — literally what the <code>issue-loop</code> skill re-implements with <code>cat | jq | jq -r</code>.</span></p></div>
+    <div class="card"><h4><span class="cmd">parity list modules</span> <span class="pill pill-warn">ligar</span></h4>
+      <p class="what"><span class="pt">O <code>parity-specialist</code> manda passar <code>--only &lt;modules&gt;</code> e nunca diz como descobrir os nomes. É este comando.</span>
+      <span class="en">The <code>parity-specialist</code> says to pass <code>--only &lt;modules&gt;</code> and never says how to discover the names. It's this command.</span></p></div>
+    <div class="card"><h4><span class="cmd">parity extract</span> <span class="pill pill-bad">fundir</span></h4>
+      <p class="what"><span class="pt">O <code>migrate</code> roda o mesmo pipeline de detecção e captura, mais tema, sitemap e plano. Os exporters são quase duplicatas. Parece o ancestral do <code>migrate</code> que nunca foi aposentado.</span>
+      <span class="en"><code>migrate</code> runs the same detect-and-capture pipeline plus theme, sitemap and plan. The exporters are near-duplicates. It looks like <code>migrate</code>'s ancestor, never retired.</span></p></div>
+    <div class="card"><h4><span class="cmd">baseline</span> · <span class="cmd">compare</span> <span class="pill pill-dim">decidir</span></h4>
+      <p class="what"><span class="pt">O subsistema inteiro está sem uso — a migração rastreia antes/depois por git tag. E <code>baseline list</code> e <code>unset</code> nem têm <code>.description()</code>, aparecem em branco no <code>--help</code>.</span>
+      <span class="en">The whole subsystem is unused — the migration tracks before/after via git tags. And <code>baseline list</code> and <code>unset</code> lack a <code>.description()</code> entirely, rendering blank in <code>--help</code>.</span></p></div>
+  </div>
+
+  <div class="sub">C · <span class="pt">Bash na mão que devia ser comando</span><span class="en">Hand-rolled bash that should be a command</span></div>
+  <div class="grid">
+    <div class="card" style="border-left:3px solid var(--bad)">
+      <h4><span class="pt">Editar <code>node_modules</code> pra cronometrar loader</span><span class="en">Editing <code>node_modules</code> to time a loader</span></h4>
+      <p class="what"><span class="pt">A skill <code>perf/render-location.md:24</code> instrui o agente a injetar um <code>console.log</code> dentro de
+      <code>node_modules</code> pra ranquear loaders. É o gap mais afiado do repo.</span>
+      <span class="en"><code>perf/render-location.md:24</code> instructs the agent to inject a <code>console.log</code> inside
+      <code>node_modules</code> to rank loaders. The sharpest gap in the repo.</span></p>
+      <p class="what"><b>→ <code>parity profile --url --dir</code></b></p>
+    </div>
+    <div class="card" style="border-left:3px solid var(--bad)">
+      <h4><span class="pt">O loop de issues é 100% <code>gh</code> + <code>jq</code></span><span class="en">The issue loop is 100% <code>gh</code> + <code>jq</code></span></h4>
+      <p class="what"><span class="pt">A skill <code>issue-loop</code> não usa um comando parity sequer. Deduplica por substring de título com <code>grep -F</code> —
+      e a própria skill documenta o bug nas linhas 31-35. Adivinha o run mais recente com <code>ls | sort | tail -1</code>, sendo que
+      <code>parity list</code> existe. Lê status do plano na mão, sendo que <code>parity plan status</code> existe.</span>
+      <span class="en">The <code>issue-loop</code> skill uses no parity command at all. It dedupes by title substring with <code>grep -F</code> —
+      and the skill itself documents the bug at lines 31-35. It guesses the latest run with <code>ls | sort | tail -1</code> when
+      <code>parity list</code> exists. It reads plan status by hand when <code>parity plan status</code> exists.</span></p>
+      <p class="what"><b>→ <code>parity issues sync --repo</code></b></p>
+    </div>
+    <div class="card" style="border-left:3px solid var(--bad)">
+      <h4><span class="pt">110 linhas de análise estática pedidas como prosa</span><span class="en">110 lines of static analysis asked for in prose</span></h4>
+      <p class="what"><span class="pt">Os checks 5–9 e 11–15 do <code>triager</code> são grep e AST com limiares fixos — "&gt;25 caracteres", "&gt;8 campos", "~512 KB",
+      "todo <code>src/sections/*</code> precisa aparecer como <code>__resolveType</code>". Tudo determinístico, tudo escrito como prosa pra um LLM
+      executar, tudo sem um único teste.</span>
+      <span class="en"><code>triager</code>'s checks 5–9 and 11–15 are grep and AST with fixed thresholds — "&gt;25 chars", "&gt;8 fields", "~512 KB",
+      "every <code>src/sections/*</code> must appear as a <code>__resolveType</code>". All deterministic, all written as prose for an LLM to execute,
+      all with zero tests.</span></p>
+      <p class="what"><b>→ <code>parity lint --dir</code></b> <span class="dim"><span class="pt">— o maior candidato isolado</span><span class="en">— the biggest single candidate</span></span></p>
+    </div>
+    <div class="card">
+      <h4><span class="pt">Uma segunda stack de browser inteira</span><span class="en">An entire second browser stack</span></h4>
+      <p class="what"><span class="pt">A skill <code>stakeholder-report</code> manda escrever specs de <b>Cypress</b> e um script <b>puppeteer-core</b>
+      pra capturar antes/depois — quando o parity já tem Playwright, descoberta de PDP e captura de jornada. E ela mesma avisa
+      "nunca meça um candidato local" três arquivos antes de mandar subir dois localhost.</span>
+      <span class="en">The <code>stakeholder-report</code> skill says to write <b>Cypress</b> specs and a <b>puppeteer-core</b> script
+      to capture before/after — when parity already owns Playwright, PDP discovery and journey capture. And it warns
+      "never measure a local candidate" three files before telling you to boot two localhosts.</span></p>
+    </div>
+    <div class="card">
+      <h4><span class="pt">O <code>curl</code> como instrução principal</span><span class="en"><code>curl</code> as the primary instruction</span></h4>
+      <p class="what"><span class="pt"><code>perf/edge-caching.md:127</code> admite: <i>"as receitas de curl acima são o que o
+      <code>parity cache-gap</code> roda em escala"</i> — e mesmo assim mantém o curl como instrução e o comando como nota de rodapé.
+      A ordem está invertida.</span>
+      <span class="en"><code>perf/edge-caching.md:127</code> admits: <i>"the manual curl recipes above are what
+      <code>parity cache-gap</code> runs at scale"</i> — and still keeps curl as the instruction and the command as a footnote.
+      The order is inverted.</span></p>
+    </div>
+    <div class="card">
+      <h4><span class="pt">O detector duplicado</span><span class="en">The duplicated detector</span></h4>
+      <p class="what"><span class="pt">O <code>scout</code> reimplementa <code>fingerprint-live</code> por conta própria, o <code>run</code> tem o
+      <code>detectPlatform</code>, o <code>migrate</code> tem o <code>classifyLiveStack</code>. Três detectores de stack, e o bug nº 2 desta página
+      é exatamente o preço disso.</span>
+      <span class="en"><code>scout</code> re-implements <code>fingerprint-live</code> on its own, <code>run</code> has
+      <code>detectPlatform</code>, <code>migrate</code> has <code>classifyLiveStack</code>. Three stack detectors, and bug #2 on this page
+      is exactly what that costs.</span></p>
+    </div>
+  </div>
+</section>
+
+<section id="nomes">
+  <div class="eyebrow">06</div>
+  <h2 class="sec"><span class="pt">Os nomes</span><span class="en">The names</span></h2>
+  <p class="lede">
+    <span class="pt">Quem escolhe esses 27 comandos, na maior parte do tempo, <b>não é uma pessoa — é um agente</b>.
+    Um nome ruim aqui não é atrito de UX: é uma decisão errada, tomada em silêncio, com um resultado que parece certo.</span>
+    <span class="en">Most of the time, the thing choosing among these 27 commands <b>isn't a person — it's an agent</b>.
+    A bad name here isn't UX friction: it's a wrong decision, made silently, producing a result that looks right.</span>
+  </p>
+
+  <div class="callout">
+    <span class="pt"><b>A prova de que o naming falhou já está no repo.</b> O agente <code>parity-specialist</code> carrega uma
+    <b>tabela de decisão de 16 linhas</b> (<code>agents/parity-specialist.md:26-43</code>) mapeando situação → comando → flags.
+    Ela termina com um parágrafo em prosa explicando a diferença entre <code>cache</code> e <code>cache-gap</code>, e precisa avisar
+    <i>"nunca rode <code>parity run --prod X --cand X</code>"</i>. Essa tabela é um <b>decodificador</b>: alguém teve que escrever
+    por extenso o que os nomes deveriam dizer sozinhos. Cada linha dela é dívida de naming paga em token, toda vez que o agente roda.</span>
+    <span class="en"><b>The proof that naming failed is already in the repo.</b> The <code>parity-specialist</code> agent carries a
+    <b>16-row decision table</b> (<code>agents/parity-specialist.md:26-43</code>) mapping situation → command → flags.
+    It ends with a prose paragraph explaining the difference between <code>cache</code> and <code>cache-gap</code>, and it has to warn
+    <i>"never run <code>parity run --prod X --cand X</code>"</i>. That table is a <b>decoder</b>: someone had to spell out what the
+    names should have said on their own. Every row of it is naming debt, paid in tokens, on every single agent run.</span>
+  </div>
+
+  <div class="sub">A · <span class="pt">Nomes que mentem</span><span class="en">Names that lie</span></div>
+  <p class="lede" style="margin-bottom:4px;font-size:14px">
+    <span class="pt">O critério não é "esse nome é feio". É: <b>um LLM que só leu o nome escolheria errado?</b></span>
+    <span class="en">The test isn't "is this name ugly". It's: <b>would an LLM that read only the name pick wrong?</b></span>
+  </p>
+  <table>
+    <thead><tr>
+      <th><span class="pt">hoje</span><span class="en">today</span></th>
+      <th><span class="pt">o que um LLM infere do nome</span><span class="en">what an LLM infers from the name</span></th>
+      <th><span class="pt">o que realmente faz</span><span class="en">what it actually does</span></th>
+      <th><span class="pt">proposta</span><span class="en">proposal</span></th>
+    </tr></thead>
+    <tbody>
+      <tr>
+        <td><code>migrate</code></td>
+        <td><span class="pt">“isso migra o site”</span><span class="en">“this migrates the site”</span></td>
+        <td><span class="pt">raspa um site e escreve uma pasta. <b>Não muda uma linha de código.</b></span><span class="en">scrapes one site into a folder. <b>It changes no code at all.</b></span></td>
+        <td><code>capture</code></td>
+      </tr>
+      <tr>
+        <td><code>fix</code></td>
+        <td><span class="pt">“isso conserta a issue”</span><span class="en">“this fixes the issue”</span></td>
+        <td><span class="pt">gera diagnóstico. Zero mutação — e é duplicata byte a byte do <code>section</code>.</span><span class="en">produces a diagnosis. Zero mutation — and it's a byte-identical duplicate of <code>section</code>.</span></td>
+        <td><code>section --all</code></td>
+      </tr>
+      <tr>
+        <td><code>compare</code></td>
+        <td><span class="pt">“compara os dois sites” — é <b>a melhor palavra do CLI</b></span><span class="en">“compare the two sites” — <b>the best word in the CLI</b></span></td>
+        <td><span class="pt">compara um run contra uma <b>baseline salva</b>. A palavra certa está gasta no comando mais morto.</span><span class="en">compares a run against a <b>saved baseline</b>. The right word is spent on the deadest command.</span></td>
+        <td><code>baseline diff</code></td>
+      </tr>
+      <tr>
+        <td><code>cache-gap</code></td>
+        <td><span class="pt">“gap”… de quê? Nada.</span><span class="en">“gap”… of what? Nothing.</span></td>
+        <td><span class="pt">sonda a chave de cache <b>sem browser</b>, só no candidato. Nada disso está no nome.</span><span class="en">probes the cache key <b>without a browser</b>, candidate-only. None of that is in the name.</span></td>
+        <td><code>cache probe</code></td>
+      </tr>
+      <tr>
+        <td><code>prompt</code><br><code>explain</code></td>
+        <td><span class="pt"><code>prompt</code> soa como “chamar o LLM”; <code>explain</code> soa como texto estático.</span><span class="en"><code>prompt</code> sounds like “call the LLM”; <code>explain</code> sounds like static text.</span></td>
+        <td><span class="pt">É o contrário: <code>explain</code> chama o LLM, <code>prompt</code> só monta Markdown.</span><span class="en">It's the reverse: <code>explain</code> calls the LLM, <code>prompt</code> only builds Markdown.</span></td>
+        <td><code>run prompt</code><br><code>run explain</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout bad">
+    <span class="pt"><b>A colisão mais cara: existem dois <code>migrate</code>.</b><br><br>
+    <code>/parity:migrate</code> carrega o orquestrador e conduz a migração inteira, as 14 fases.<br>
+    <code>parity migrate</code> raspa um site e escreve uma pasta.<br><br>
+    Mesmo nome, escopos incomparáveis, e nenhum sinal no nome pra distinguir. Um agente com os dois em contexto escolhe
+    por sorte. E o código já sabe o nome certo: o comando imprime <code>phase 1 theme+assets: <b>scraping</b></code> e
+    escreve <code>capture.json</code>. Só o nome do comando diz "migrate".</span>
+    <span class="en"><b>The most expensive collision: there are two <code>migrate</code>s.</b><br><br>
+    <code>/parity:migrate</code> loads the orchestrator and drives the whole migration, all 14 phases.<br>
+    <code>parity migrate</code> scrapes one site and writes a folder.<br><br>
+    Same name, incomparable scopes, and nothing in the name to tell them apart. An agent holding both in context picks by
+    luck. And the code already knows the right name: the command prints <code>phase 1 theme+assets: <b>scraping</b></code>
+    and writes <code>capture.json</code>. Only the command's name says "migrate".</span>
+  </div>
+
+  <div class="sub">B · <span class="pt">A mesma flag com três tipos diferentes</span><span class="en">The same flag with three different types</span></div>
+  <p class="lede" style="margin-bottom:4px;font-size:14px">
+    <span class="pt">Pior que um comando mal nomeado: uma flag que um agente <b>aprende num comando e carrega pro outro</b>.</span>
+    <span class="en">Worse than a badly named command: a flag an agent <b>learns on one command and carries to another</b>.</span>
+  </p>
+  <table>
+    <thead><tr><th><code>--pages</code></th><th><span class="pt">tipo</span><span class="en">type</span></th><th><span class="pt">significado</span><span class="en">meaning</span></th></tr></thead>
+    <tbody>
+      <tr><td><code>run</code></td><td><code>&lt;list&gt;</code></td><td><span class="pt">pares <code>prod-&gt;cand</code></span><span class="en"><code>prod-&gt;cand</code> pairs</span></td></tr>
+      <tr><td><code>audit</code> · <code>migrate</code> · <code>extract</code></td><td><code>&lt;list&gt;</code></td><td><span class="pt">caminhos separados por vírgula</span><span class="en">comma-separated paths</span></td></tr>
+      <tr><td><code>cache</code> · <code>cache-gap</code></td><td><b><code>&lt;n&gt;</code></b></td><td><span class="pt"><b>quantidade</b> de rotas a varrer</span><span class="en"><b>how many</b> routes to sweep</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout bad">
+    <span class="pt"><b>Testamos o que acontece.</b> A tabela de decisão do <code>parity-specialist</code> ensina literalmente
+    <code>parity cache-gap --url &lt;cand&gt; --pages 20</code>. Rodamos o mesmo hábito no comando vizinho:</span>
+    <span class="en"><b>We tested what happens.</b> The <code>parity-specialist</code>'s decision table literally teaches
+    <code>parity cache-gap --url &lt;cand&gt; --pages 20</code>. We applied the same habit to the neighbouring command:</span>
+    <pre style="margin:10px 0"><code>$ parity audit --url &lt;cand&gt; --pages 20
+
+  páginas:  20
+  ✔ Capturado 1/1 página(s)
+  ✖ FAIL · 1 página(s) · <b>15 issue(s)</b> · 0 critical · <b>2 high</b>
+    [high] TTFB poor em <b>/20</b>::mobile: 2305ms
+    [high] [not-found] Failed to load resource: status 404</code></pre>
+    <span class="pt">Ele auditou a rota <code>/20</code>, que <b>não existe</b>, e devolveu 15 issues com cara de relatório
+    legítimo. Sem aviso, sem erro, exit code de falha normal. Um agente arquiva essas duas <code>high</code> como bug do site.</span>
+    <span class="en">It audited the route <code>/20</code>, which <b>doesn't exist</b>, and returned 15 issues looking like a
+    legitimate report. No warning, no error, an ordinary failure exit code. An agent files those two <code>high</code>s as site bugs.</span>
+  </div>
+
+  <div class="sub">C · <span class="pt">Os nomes de campo mentem também — e aí virou bug</span><span class="en">Field names lie too — and that's where it became a bug</span></div>
+  <p class="lede" style="margin-bottom:4px;font-size:14px">
+    <span class="pt">Essa seção parecia cosmética até aqui. Não é: <b>os três bugs principais desta apresentação são bugs de naming.</b></span>
+    <span class="en">This section looked cosmetic until now. It isn't: <b>the three headline bugs in this deck are naming bugs.</b></span>
+  </p>
+  <table>
+    <thead><tr>
+      <th><span class="pt">campo</span><span class="en">field</span></th>
+      <th><span class="pt">o que o nome promete</span><span class="en">what the name promises</span></th>
+      <th><span class="pt">o que ele realmente significa</span><span class="en">what it actually means</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td><code>ok: true</code></td><td><span class="pt">“o passo funcionou”</span><span class="en">“the step worked”</span></td><td><span class="pt">“a função retornou” — <b>inclui ter estourado o timeout</b></span><span class="en">“the function returned” — <b>including having hit the timeout</b></span></td></tr>
+      <tr><td><code>verdict: "pass"</code></td><td><span class="pt">“comparei e está igual”</span><span class="en">“I compared it and it matches”</span></td><td><span class="pt">“não tenho diferença registrada” — <b>inclui a chamada ter falhado com 413</b></span><span class="en">“I have no difference on record” — <b>including the call having failed with a 413</b></span></td></tr>
+      <tr><td><code>llmCalled: true</code></td><td><span class="pt">“o LLM analisou isto”</span><span class="en">“the LLM analysed this”</span></td><td><span class="pt">“isto tem veredito” — <b>inclusive vindo do cache, sem chamada nenhuma</b></span><span class="en">“this has a verdict” — <b>including one from cache, with no call at all</b></span></td></tr>
+      <tr><td><code>settled</code> → <i>"no work needed"</i></td><td><span class="pt">“não precisava mexer”</span><span class="en">“nothing needed doing”</span></td><td><span class="pt">“resolvido” — <b>inclui o que você acabou de portar e validar</b></span><span class="en">“resolved” — <b>including what you just ported and verified</b></span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout bad" style="border-left-width:4px">
+    <span class="pt">Nenhum desses campos é mentira <i>por acidente</i>. Cada um nomeia a coisa <b>mais estreita</b> que o código sabe
+    ("a função retornou", "eu tentei") enquanto quem lê — humano ou LLM — entende a coisa <b>mais ampla</b> ("funcionou", "está certo").
+    É o mesmo erro do <code>parity fix</code>, uma camada abaixo.<br><br>
+    Por isso o conserto do tema central desta apresentação é de naming, não de lógica: <b>criar o estado
+    <code>inconclusive</code></b> e parar de deixar "não consegui medir" se disfarçar de "passou".</span>
+    <span class="en">None of these fields lies <i>by accident</i>. Each names the <b>narrowest</b> thing the code knows
+    ("the function returned", "I tried") while the reader — human or LLM — hears the <b>broadest</b> one ("it worked", "it's fine").
+    It is the same mistake as <code>parity fix</code>, one layer down.<br><br>
+    That's why the fix for this deck's central theme is a naming fix, not a logic one: <b>introduce the
+    <code>inconclusive</code> state</b> and stop letting "I couldn't measure this" pass itself off as "it passed".</span>
+  </div>
+
+  <div class="sub">D · <span class="pt">O que eu não renomearia</span><span class="en">What I would not rename</span></div>
+  <div class="grid">
+    <div class="card"><h4><span class="cmd">run</span> <span class="pill pill-good"><span class="pt">manter</span><span class="en">keep</span></span></h4>
+      <p class="what"><span class="pt">62 menções em agents, skills e docs — de longe o maior blast radius. E <code>run</code> como verbo default é convenção estabelecida (<code>cargo run</code>, <code>npm run</code>). É vago, não é mentiroso. <b>Vago custa uma linha de doc; mentiroso custa um run inteiro.</b></span><span class="en">62 mentions across agents, skills and docs — by far the largest blast radius. And <code>run</code> as the default verb is established convention (<code>cargo run</code>, <code>npm run</code>). It's vague, not dishonest. <b>Vague costs a line of docs; dishonest costs a whole run.</b></span></p></div>
+    <div class="card"><h4><span class="cmd">section</span> · <span class="cmd">audit</span> · <span class="cmd">e2e</span> · <span class="cmd">check</span> <span class="pill pill-good"><span class="pt">manter</span><span class="en">keep</span></span></h4>
+      <p class="what"><span class="pt">Nenhum deles engana: fazem exatamente o que o nome sugere, só não dizem o <i>escopo</i> (um site ou dois, um check ou todos). Isso se resolve com uma linha de descrição no <code>--help</code>, não com rename.</span><span class="en">None of them deceives: they do exactly what the name suggests, they just don't state the <i>scope</i> (one site or two, one check or all). That's a one-line <code>--help</code> description away, not a rename.</span></p></div>
+  </div>
+
+  <div class="sub">E · <span class="pt">Custo e ordem</span><span class="en">Cost and order</span></div>
+  <table>
+    <thead><tr><th><span class="pt">rename</span><span class="en">rename</span></th>
+      <th class="c"><span class="pt">menções em agents/skills</span><span class="en">mentions in agents/skills</span></th>
+      <th><span class="pt">risco</span><span class="en">risk</span></th></tr></thead>
+    <tbody>
+      <tr><td><code>compare</code> → <code>baseline diff</code></td><td class="c num">0</td><td><span class="pill pill-good"><span class="pt">zero — superfície morta</span><span class="en">zero — dead surface</span></span></td></tr>
+      <tr><td><code>fix</code> → <code>section --all</code></td><td class="c num">0</td><td><span class="pill pill-good"><span class="pt">zero — superfície morta</span><span class="en">zero — dead surface</span></span></td></tr>
+      <tr><td><code>cache-gap</code> → <code>cache probe</code></td><td class="c num">14</td><td><span class="pill pill-warn"><span class="pt">baixo, com alias</span><span class="en">low, with an alias</span></span></td></tr>
+      <tr><td><code>migrate</code> → <code>capture</code></td><td class="c num">19</td><td><span class="pill pill-warn"><span class="pt">baixo, com alias</span><span class="en">low, with an alias</span></span></td></tr>
+      <tr><td><code>--pages</code> <span class="pt">unificar o tipo</span><span class="en">unify the type</span></td><td class="c num">—</td><td><span class="pill pill-bad"><span class="pt">quebra mesmo</span><span class="en">genuinely breaking</span></span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <span class="pt"><code>commander</code> suporta <code>.alias()</code>, então os quatro primeiros saem sem quebrar ninguém:
+    nome novo canônico, nome velho aceito e silenciosamente deprecado. O <code>--pages</code> é o único que exige decisão de verdade —
+    unificar o tipo quebra scripts, e manter três tipos quebra agentes. <b>Eu quebraria os scripts</b>: são poucos, versionados
+    e humanos conseguem ler um erro. O agente não.</span>
+    <span class="en"><code>commander</code> supports <code>.alias()</code>, so the first four ship without breaking anyone:
+    new canonical name, old name accepted and quietly deprecated. <code>--pages</code> is the only one needing a real decision —
+    unifying the type breaks scripts, keeping three types breaks agents. <b>I'd break the scripts</b>: they're few, versioned,
+    and a human can read an error. The agent can't.</span>
+  </div>
+</section>
+
+<section id="limpeza">
+  <div class="eyebrow">07</div>
+  <h2 class="sec"><span class="pt">Backlog de limpeza</span><span class="en">Cleanup backlog</span></h2>
+  <p class="lede">
+    <span class="pt">Nove sobreposições, em ordem de quanto código somem por quanto risco.
+    O repo já tem <code>bun run deadcode</code> (knip) configurado e nunca rodado nesse contexto.</span>
+    <span class="en">Nine overlaps, ordered by how much code disappears for how much risk.
+    The repo already has <code>bun run deadcode</code> (knip) wired and never run in this context.</span>
+  </p>
+  <table>
+    <thead><tr>
+      <th style="width:30px"></th>
+      <th><span class="pt">Fundir</span><span class="en">Merge</span></th>
+      <th><span class="pt">Evidência</span><span class="en">Evidence</span></th>
+      <th><span class="pt">Proposta</span><span class="en">Proposal</span></th>
+    </tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td><code>fix</code> → <code>section</code></td>
+        <td><span class="pt">PNGs byte-idênticos, prompt difere em 1 linha. <code>fix.ts:33-50</code> são 18 linhas que delegam.</span><span class="en">Byte-identical PNGs, prompt differs by 1 line. <code>fix.ts:33-50</code> is 18 lines that delegate.</span></td>
+        <td><code>section --all</code> <span class="pill pill-good">-1 cmd</span></td></tr>
+      <tr><td class="num">2</td><td><code>audit</code> ⊂ <code>e2e</code></td>
+        <td><span class="pt">Mesmo renderer (<code>audit-render.ts:16</code>), mesmo diretório de saída; <code>e2e</code> é superset estrito.</span><span class="en">Same renderer (<code>audit-render.ts:16</code>), same output dir; <code>e2e</code> is a strict superset.</span></td>
+        <td><code>audit --deep</code> <span class="pill pill-good">-1 cmd</span></td></tr>
+      <tr><td class="num">3</td><td><code>journey</code> → <code>run</code></td>
+        <td><span class="pt">Mesmo fluxo, mesmo motor. Só acrescenta JUnit e anotações de GH — e carrega uma <b>terceira</b> cópia do CSS dark, escrita à mão em <code>journey.ts:484</code>.</span><span class="en">Same flow, same engine. It only adds JUnit and GH annotations — and carries a <b>third</b> hand-rolled copy of the dark CSS at <code>journey.ts:484</code>.</span></td>
+        <td><code>run --junit --github</code> <span class="pill pill-good">-1 cmd</span></td></tr>
+      <tr><td class="num">4</td><td><code>pr</code> → <code>run</code></td>
+        <td><span class="pt"><code>pr.ts:44-54</code> é um preset travado mais um renderer de Markdown.</span><span class="en"><code>pr.ts:44-54</code> is a hardcoded preset plus a Markdown renderer.</span></td>
+        <td><code>run --preset ci --format md</code></td></tr>
+      <tr><td class="num">5</td><td><code>extract</code> ⊂ <code>migrate</code></td>
+        <td><span class="pt">Exporters quase duplicados entre <code>extract/exporters/</code> e <code>migrate/exporters/</code>.</span><span class="en">Near-duplicate exporters between <code>extract/exporters/</code> and <code>migrate/exporters/</code>.</span></td>
+        <td><span class="pt">aposentar</span><span class="en">retire</span> <span class="pill pill-good">-1 cmd</span></td></tr>
+      <tr><td class="num">6</td><td><code>cache</code> · <code>cache-gap</code> · <code>vitals</code></td>
+        <td><span class="pt">Três comandos, um conceito. E três grafias pra mesma coisa: <code>--cand</code> vs <code>--url</code>, <code>--pages</code> vs <code>--limit</code>.</span><span class="en">Three commands, one concept. And three spellings for the same thing: <code>--cand</code> vs <code>--url</code>, <code>--pages</code> vs <code>--limit</code>.</span></td>
+        <td><span class="pt">no mínimo, unificar as flags</span><span class="en">at minimum, unify the flags</span></td></tr>
+      <tr><td class="num">7</td><td><code>html</code> · <code>css-trace</code> → <code>section</code></td>
+        <td><span class="pt">Ambos sobrepõem facetas que o <code>section</code> já tem — diff de HTML e diff de estilos computados.</span><span class="en">Both overlap facets <code>section</code> already has — HTML diff and computed-styles diff.</span></td>
+        <td><span class="pt">manter como atalho humano, documentar assim</span><span class="en">keep as a human shortcut, document it as one</span></td></tr>
+      <tr><td class="num">8</td><td><code>report --section</code></td>
+        <td><span class="pt">Raspa string do HTML já renderizado; a projeção <code>--json</code> a partir do <code>report.json</code> cobre melhor.</span><span class="en">String-scrapes the rendered HTML; the <code>--json</code> projection from <code>report.json</code> covers it more robustly.</span></td>
+        <td><span class="pt">depreciar o modo HTML</span><span class="en">deprecate the HTML mode</span></td></tr>
+      <tr><td class="num">9</td><td><code>--no-llm</code> vs <code>--llm-summary</code></td>
+        <td><span class="pt">O mesmo botão com polaridade invertida em dois comandos irmãos.</span><span class="en">The same switch with inverted polarity across two sibling commands.</span></td>
+        <td><span class="pt">uma convenção só</span><span class="en">one convention</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <span class="pt"><b>Saldo:</b> 5 comandos a menos (27 → 22), uma cópia de CSS a menos, um <code>dataUri</code> duplicado a menos
+    (<code>benchmark-html.ts:20</code> e <code>migrate/exporters/html.ts:44</code> são literalmente a mesma função).
+    Nenhuma capacidade perdida — só nomes a menos pra alguém novo ter que aprender.</span>
+    <span class="en"><b>Net:</b> 5 fewer commands (27 → 22), one fewer CSS copy, one fewer duplicated <code>dataUri</code>
+    (<code>benchmark-html.ts:20</code> and <code>migrate/exporters/html.ts:44</code> are literally the same function).
+    No capability lost — just fewer names for a newcomer to learn.</span>
+  </div>
+</section>
+
+<section style="border-bottom:none">
+  <p class="muted" style="font-size:12.5px">
+    <span class="pt">Gerado em 16 de setembro de 2026 · parity v0.33.0 · prod <code>www.farmrio.com.br</code> ×
+    cand <code>farmrio-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
+    Todo report ligado a partir desta página é o arquivo que o CLI escreveu, sem edição.</span>
+    <span class="en">Generated September 16, 2026 · parity v0.33.0 · prod <code>www.farmrio.com.br</code> ×
+    cand <code>farmrio-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
+    Every report linked from this page is the file the CLI wrote, unedited.</span>
+  </p>
+</section>
+
+<div id="ov">
+  <div id="ovbar">
+    <button class="backbtn" id="ovback">← <span class="pt">voltar ao tour</span><span class="en">back to the tour</span></button>
+    <span class="t" id="ovtitle"></span>
+    <span class="spacer"></span>
+    <a class="backbtn" id="ovnew" href="#" target="_blank"><span class="pt">abrir em nova aba</span><span class="en">open in a new tab</span></a>
+  </div>
+  <iframe id="ovframe" title="report"></iframe>
+</div>
+
+<script>
+(function(){
+  var ov=document.getElementById('ov'), fr=document.getElementById('ovframe'),
+      ti=document.getElementById('ovtitle'), nw=document.getElementById('ovnew');
+
+  function open(src,title){
+    fr.src=src; ti.textContent=title; nw.href=src;
+    ov.classList.add('on'); document.body.style.overflow='hidden';
+  }
+  function close(){
+    ov.classList.remove('on'); fr.src='about:blank';
+    document.body.style.overflow='';
+    if(location.hash.indexOf('#report/')===0) history.replaceState(null,'',location.pathname);
+  }
+
+  document.addEventListener('click',function(ev){
+    var b=ev.target.closest('[data-report]'); if(!b) return;
+    var src=b.getAttribute('data-report'), title=b.getAttribute('data-title');
+    history.replaceState(null,'','#report/'+title.replace(/^parity /,''));
+    open(src,title);
+  });
+  document.getElementById('ovback').addEventListener('click',close);
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&ov.classList.contains('on')) close(); });
+
+  // deep link: #report/<cmd>
+  if(location.hash.indexOf('#report/')===0){
+    var want=decodeURIComponent(location.hash.slice(8));
+    var b=document.querySelector('[data-title="parity '+want+'"]');
+    if(b) open(b.getAttribute('data-report'), b.getAttribute('data-title'));
+  }
+
+  // PT/EN
+  var btn=document.getElementById('lang');
+  function setLang(l){
+    document.documentElement.lang = l;
+    btn.textContent = (l==='en' ? 'PT' : 'EN');
+    try{ localStorage.setItem('parity-tour-lang', l); }catch(e){}
+  }
+  btn.addEventListener('click',function(){
+    setLang(document.documentElement.lang==='en' ? 'pt-BR' : 'en');
+  });
+  var saved=null; try{ saved=localStorage.getItem('parity-tour-lang'); }catch(e){}
+  setLang(saved||'pt-BR');
+})();
+</script>
+</body>
+</html>

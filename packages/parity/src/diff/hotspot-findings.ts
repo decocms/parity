@@ -1,0 +1,231 @@
+import type { BoxNode } from "../engine/box-tree.ts";
+import type { BoxDelta } from "./box-tree.ts";
+import type { BBox } from "./heatmap-regions.ts";
+
+/**
+ * Turn "there is a red blob at 24,18" into "the logo moved 5px left".
+ *
+ * A heatmap says WHERE a difference is, in pixels. That is the wrong unit for
+ * whoever has to fix it: a bounding box does not name an element, a property or
+ * a file, so the agent receiving it re-derives all three by eye and guesses.
+ * That guessing loop is the thing `parity plan touch` was added to count, and on
+ * one real page it ran fourteen rounds.
+ *
+ * The join is nearly free because the two coordinate systems already agree:
+ * `BoxNode.rect` is relative to the subtree root (see `engine/box-tree.ts`), and
+ * the heatmap is a crop of that same root. So every hotspot can be resolved to
+ * the nodes sitting under it, and every node carries the numeric deltas the
+ * box-tree diff already computed.
+ *
+ * Deliberately pure — no browser, no filesystem. The rules below are the ones a
+ * test has to be able to pin.
+ *
+ * There was an image-space probe here that slid the candidate crop over prod's
+ * looking for an exact shift. It is gone: it demanded a byte-exact match after
+ * the shift, which text almost never gives (subpixel positioning re-rasterises
+ * a glyph run that moves by a fraction), so it returned `null` on every real
+ * case it was tried against while costing seconds per hotspot. The box tree
+ * already reports `rect.offsetX`/`rect.offsetY` per node, with the element name
+ * and the exact px — the same answer, for free, and it survives the pixels not
+ * being identical, which is precisely when you need it.
+ */
+
+export type FindingType =
+  | "offset"
+  | "size"
+  | "typography"
+  | "color"
+  | "spacing"
+  | "image-source"
+  | "missing"
+  | "extra"
+  | "unattributed";
+
+export interface AttributedNode {
+  key: string;
+  label: string | null;
+  tag: string;
+  rect: BoxNode["rect"];
+  deltas: BoxDelta[];
+}
+
+export interface HotspotFinding {
+  type: FindingType;
+  hotspot: BBox;
+  /** Nodes under the hotspot, most specific first. Empty when unattributed. */
+  nodes: AttributedNode[];
+  /** One line, already phrased for whoever fixes it. English — it ships. */
+  summary: string;
+  /**
+   * True when the box tree hit its node/depth cap, so "no node here" is not
+   * evidence that no element is there.
+   */
+  truncated: boolean;
+}
+
+/** Which longhand properties make a delta read as which kind of defect. */
+const TYPOGRAPHY_PROPS =
+  /^(font-family|font-weight|font-size|font-style|line-height|letter-spacing|text-transform)$/;
+const COLOR_PROPS = /^(color|background-color|border-color|fill|stroke)$/;
+const SPACING_PROPS = /^(margin|padding|gap|row-gap|column-gap)/;
+const SIZE_PROPS = /^(rect\.(width|height)|width|height)$/;
+/**
+ * `diff/box-tree.ts` names these `rect.offsetX` / `rect.offsetY` (see
+ * `rectProps`). This regex used to read `rect.(x|y|top|left)` — property names
+ * nothing emits — so the single most common migration defect, an element in the
+ * wrong place, was typed `unattributed` and escalated for a full
+ * `--box-tree --computed-styles --css-source` round that had nothing left to
+ * find. Nothing caught it because no test exercised this bucket; there is one now.
+ */
+const POSITION_PROPS = /^rect\.(offsetX|offsetY)$/;
+/** Tags whose pixels come from an image file, so a host difference can explain them. */
+const IMAGE_TAGS = new Set(["img", "picture", "svg", "video", "canvas"]);
+
+/**
+ * Rank a hotspot's candidate nodes. A node carrying deltas explains the blob; a
+ * node carrying none merely contains it, and the smallest container is the most
+ * specific thing we can name.
+ */
+function rankNodes(a: AttributedNode, b: AttributedNode): number {
+  const aExplains = a.deltas.length > 0;
+  const bExplains = b.deltas.length > 0;
+  if (aExplains !== bExplains) return aExplains ? -1 : 1;
+  return a.rect.width * a.rect.height - b.rect.width * b.rect.height;
+}
+
+function intersects(rect: BoxNode["rect"], box: BBox): boolean {
+  return (
+    rect.x < box.x + box.width &&
+    rect.x + rect.width > box.x &&
+    rect.y < box.y + box.height &&
+    rect.y + rect.height > box.y
+  );
+}
+
+export interface AttributeArgs {
+  hotspots: readonly BBox[];
+  /** Prod-side subtree snapshot — the reference geometry. */
+  nodes: readonly BoxNode[];
+  deltas: readonly BoxDelta[];
+  truncated: boolean;
+  /** Hosts serving images on only one side, when they differ. */
+  imageHostDelta?: readonly string[];
+  /** Max nodes named per hotspot. More than a few is noise, not detail. */
+  maxNodesPerHotspot?: number;
+}
+
+export function attributeHotspots(args: AttributeArgs): HotspotFinding[] {
+  const max = args.maxNodesPerHotspot ?? 3;
+  const deltasByKey = new Map<string, BoxDelta[]>();
+  for (const d of args.deltas) {
+    const list = deltasByKey.get(d.key);
+    if (list) list.push(d);
+    else deltasByKey.set(d.key, [d]);
+  }
+
+  return args.hotspots.map((hotspot, i) => {
+    const candidates: AttributedNode[] = args.nodes
+      .filter((n) => intersects(n.rect, hotspot))
+      .map((n) => ({
+        key: n.key,
+        label: n.label,
+        tag: n.tag,
+        rect: n.rect,
+        deltas: deltasByKey.get(n.key) ?? [],
+      }))
+      .sort(rankNodes)
+      .slice(0, max);
+
+    const { type, because } = classify(candidates, args.imageHostDelta ?? []);
+    return {
+      type,
+      hotspot,
+      nodes: candidates,
+      truncated: args.truncated,
+      summary: describe(type, hotspot, candidates, args.imageHostDelta ?? [], because),
+    };
+  });
+}
+
+/**
+ * Pick the type AND the delta that decided it.
+ *
+ * Returning the deciding delta is not a convenience. The summary has to quote
+ * the same property the type came from, or the finding contradicts itself —
+ * `[color] text-align: start → left` is a sentence nobody can act on, and it is
+ * what you get when the type is chosen from one delta and the prose printed
+ * from whichever happened to sort first.
+ */
+function classify(
+  nodes: readonly AttributedNode[],
+  imageHostDelta: readonly string[],
+): { type: FindingType; because: BoxDelta | null } {
+  const deltas = nodes.flatMap((n) => n.deltas);
+  // Position first. "The content is identical, it is in the wrong place" is the
+  // strongest thing we can say, and saying it first stops a fixer from
+  // rewriting a component whose only problem is a margin.
+  const byKind: [FindingType, RegExp][] = [
+    ["offset", POSITION_PROPS],
+    ["typography", TYPOGRAPHY_PROPS],
+    ["color", COLOR_PROPS],
+    ["size", SIZE_PROPS],
+    ["spacing", SPACING_PROPS],
+  ];
+  for (const [type, re] of byKind) {
+    const because = deltas.find((d) => re.test(d.prop));
+    if (because) return { type, because };
+  }
+  // Only when an image is actually under the hotspot. `imageHostDelta` is a
+  // page-wide fact, and any storefront migration has at least one divergent
+  // host — so without this check every unexplained hotspot, including a font
+  // rendering difference over body text, gets labelled "not a CSS bug, both
+  // sides use different image providers" and the fixer is told to stand down
+  // on a real defect.
+  if (imageHostDelta.length > 0 && nodes.some((n) => IMAGE_TAGS.has(n.tag))) {
+    return { type: "image-source", because: null };
+  }
+  // A delta we have no bucket for still explains the blob — naming it beats
+  // calling the hotspot unattributed when we can in fact point at a property.
+  if (deltas[0]) return { type: "unattributed", because: deltas[0] };
+  // No node, or a node with no delta. The blob is real either way — the box
+  // tree just cannot say what produced it, and claiming a type here would be
+  // inventing one.
+  return { type: "unattributed", because: null };
+}
+
+function nodeName(n: AttributedNode): string {
+  if (!n.label) return n.key;
+  return n.label === n.key ? n.label : `${n.label} (${n.key})`;
+}
+
+function describe(
+  type: FindingType,
+  hotspot: BBox,
+  nodes: readonly AttributedNode[],
+  imageHostDelta: readonly string[],
+  because: BoxDelta | null,
+): string {
+  const where = `at ${hotspot.x},${hotspot.y} — ${hotspot.width}×${hotspot.height}`;
+  const owner = because ? nodes.find((n) => n.deltas.includes(because)) : undefined;
+  const who = owner ? nodeName(owner) : nodes[0] ? nodeName(nodes[0]) : null;
+
+  if (type === "offset" && because?.deltaPx != null) {
+    const px = Math.abs(because.deltaPx);
+    const horizontal = because.prop === "rect.offsetX";
+    const dir = because.deltaPx < 0 ? (horizontal ? "left" : "up") : horizontal ? "right" : "down";
+    return `${who ?? "Content"} sits ${px}px further ${dir} than prod (${because.prop}: ${because.prod} → ${because.cand}) ${where}.`;
+  }
+  if (type === "image-source") {
+    return `${who ?? "An image"} ${where} differs and the two sides serve images from different hosts (${imageHostDelta.join(", ")}) — recompression alone moves pixels, so this cannot reach zero until both use the same provider.`;
+  }
+  const delta = because;
+  if (delta) {
+    const arrow = `${delta.prop}: ${delta.prod} → ${delta.cand}`;
+    const px = delta.deltaPx != null ? ` (${delta.deltaPx > 0 ? "+" : ""}${delta.deltaPx}px)` : "";
+    return `${who} ${where}: ${arrow}${px}.`;
+  }
+  if (who) {
+    return `${who} ${where} renders differently, but no box-tree delta explains it — check the computed styles and the CSS source for this node.`;
+  }
+  return `Difference ${where} could not be attributed to any element in the box tree — the subtree may be truncated, or the difference may sit outside it.`;
+}

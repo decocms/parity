@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPlatform, profileForPlatform } from "../../src/learned/platform.ts";
+import { detectPlatform, detectSiteProfile, profileForPlatform } from "../../src/learned/platform.ts";
 
 describe("profileForPlatform", () => {
   it("maps commerce platforms to the commerce profile", () => {
@@ -119,5 +119,41 @@ describe("detectPlatform — HTML heuristics", () => {
       <img src="/on/demandware.static/Sites-Sephora_BR-Site/-/default/logo.gif">
     </body></html>`;
     expect(detectPlatform({ url: "https://www.sephora.com.br", html })).toBe("salesforce-commerce");
+  });
+});
+
+describe("detectSiteProfile (issue #409)", () => {
+  it("classifies a deco storefront on a .deco.site host with a vtexassets marker as commerce", () => {
+    // detectFromUrl short-circuits detectPlatform() at ".deco.site" → "deco"
+    // → profileForPlatform("deco") === "content", before the HTML (which
+    // shows the VTEX backend) is ever examined. detectSiteProfile must not
+    // repeat that mistake.
+    const html = `<html><body>
+      <script src="https://store.vtexassets.com/arquivos/vtex.js"></script>
+      <div data-deco data-section="x"></div>
+    </body></html>`;
+    expect(
+      detectSiteProfile({ url: "https://farmrio-tanstack.deco.site", html }),
+    ).toBe("commerce");
+  });
+
+  it("classifies a deco storefront on a custom domain with a vtexassets marker as commerce", () => {
+    const html = `<html><body>
+      <script src="https://store.vtexassets.com/arquivos/vtex.js"></script>
+      <div data-deco data-section="x"></div>
+    </body></html>`;
+    expect(detectSiteProfile({ url: "https://www.farmrio.com.br", html })).toBe("commerce");
+  });
+
+  it("still classifies a genuine content site (no commerce marker) as content (#254/#255)", () => {
+    const html = `<html><body>
+      <article><h1>Blog post</h1><p>Just words, no commerce here.</p></article>
+    </body></html>`;
+    expect(detectSiteProfile({ url: "https://blog.example.com", html })).toBe("content");
+  });
+
+  it("falls back to profileForPlatform(detectPlatform(...)) when there is no HTML", () => {
+    expect(detectSiteProfile({ url: "https://store.myvtex.com" })).toBe("commerce");
+    expect(detectSiteProfile({ url: "https://www.example.com" })).toBe("content");
   });
 });

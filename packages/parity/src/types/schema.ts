@@ -137,7 +137,16 @@ export const PageCapture = z.object({
   viewport: Viewport,
   side: Side,
   durationMs: z.number(),
-  html: z.string(),
+  /**
+   * Raw page HTML, used by checks (html-structural, meta-seo, image-health,
+   * etc.) while the run is in progress. NOT persisted to report.json —
+   * `writeRunReportJson` strips it before serializing, since 96 pages'
+   * worth was ~88 MB (95% of the file) and nothing reads it back after the
+   * checks that consume it have run. Capture it standalone via
+   * `parity html --url`. Optional here only so `Run.parse` still accepts
+   * report.json files written after that strip. Issue #411.
+   */
+  html: z.string().optional(),
   /** Representative value per metric — the median across runs when captured with `runs > 1`, else the single sample. */
   vitals: WebVitals,
   /** Full per-metric stats (median/p75/min/max + raw samples), present only when captured with `runs > 1`. Issue #179. */
@@ -501,7 +510,14 @@ export const SeoSummary = z.object({
 export type SeoSummary = z.infer<typeof SeoSummary>;
 
 export const Verdict = z.object({
-  status: z.enum(["pass", "warn", "fail"]),
+  /**
+   * `inconclusive` means the run measured nothing — zero checks executed, which is what a
+   * partial/timed-out run produces. It is deliberately neither `pass` (the old behaviour: an empty
+   * issue list scored 100, so a run that collapsed in the launch phase reported a perfect result)
+   * nor `fail` (which claims divergences were found). `score` is 0 in that state and carries no
+   * meaning — read `status` first, and see `computeVerdict` in src/engine/verdict.ts.
+   */
+  status: z.enum(["pass", "warn", "fail", "inconclusive"]),
   score: z.number().min(0).max(100),
   /**
    * Formula version that produced `score`. Absent/1 = legacy linear
@@ -526,6 +542,15 @@ export const Verdict = z.object({
    * verdicts.
    */
   modulesRun: z.array(z.string()).optional(),
+  /**
+   * Modules an automatic decision (not the user, not `--skip`) dropped from
+   * this run — e.g. `e2e` dropped because the site auto-detected as
+   * `content` profile. Distinct from a module that ran and found nothing:
+   * this is "not measured", not "measured, no issues" (#409, #417).
+   */
+  modulesSkipped: z
+    .array(z.object({ module: z.string(), reason: z.string() }))
+    .optional(),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
@@ -533,6 +558,10 @@ export type Verdict = z.infer<typeof Verdict>;
  * Per-module verdict (M3 phase B — adaptive scoring). Mirrors `Verdict`'s
  * shape but scoped to one module's checks/issues; see
  * `computeModuleVerdicts` in src/engine/verdict.ts.
+ *
+ * Deliberately has no `inconclusive`, unlike `Verdict`: `computeModuleVerdicts` only emits an entry
+ * for a module that has at least one check, so "measured nothing" cannot be reached here — a module
+ * with no checks is absent from the list rather than present with an empty verdict.
  */
 export const ModuleVerdict = z.object({
   module: z.string(),
@@ -560,6 +589,24 @@ export const RunCaveat = z.object({
 });
 export type RunCaveat = z.infer<typeof RunCaveat>;
 
+/**
+ * The band this run's score sits in, from the last few comparable runs.
+ *
+ * Published so a reader sees the number and its stability together. A score
+ * that moves nine points on a CSS corner radius is not a useful steering
+ * signal, and the fix is not to hide the movement — it is to name the check
+ * that caused it. Optional: absent on the first run against a host pair, and on
+ * runs written before it existed.
+ */
+export const ScoreBand = z.object({
+  scores: z.array(z.number()),
+  spread: z.number(),
+  priorRuns: z.number(),
+  flipping: z.array(z.object({ name: z.string(), statuses: z.array(z.string()) })),
+  worthShowing: z.boolean(),
+});
+export type ScoreBand = z.infer<typeof ScoreBand>;
+
 export const Run = z.object({
   schemaVersion: z.literal("0.1"),
   id: z.string(),
@@ -576,6 +623,8 @@ export const Run = z.object({
    * pair (and same scoreVersion), so every surface can show the score
    * trend without re-scanning the runs directory.
    */
+  /** See {@link ScoreBand}. */
+  scoreBand: ScoreBand.optional(),
   previousRun: z
     .object({
       id: z.string(),
@@ -807,13 +856,18 @@ export const ExpectedDivergence = z.object({
 });
 export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
+/**
+ * Every key here must be READ by something. `ignoreSelectorsVisual` and `toleratedDomDrift` were
+ * declared (and one of them documented) while nothing consumed them, so setting either bought
+ * silence instead of suppression — worse than not offering the option, because it costs a debugging
+ * session to discover the feature does not exist (#306). Both were removed;
+ * `tests/ignore/config-keys.test.ts` now fails if a key is added back without a consumer.
+ */
 export const ParityIgnore = z.object({
-  ignoreSelectorsVisual: z.array(z.string()).default([]),
   /** See {@link ExpectedDivergence}. Reclassifies, never silences. Absent = none. */
   expectedDivergences: z.array(ExpectedDivergence).optional(),
   ignoreRequestPatterns: z.array(z.string()).default([]),
   ignoreConsolePatterns: z.array(z.string()).default([]),
   ignoreMetaKeys: z.array(z.string()).default([]),
-  toleratedDomDrift: z.record(z.string(), z.number()).default({}),
 });
 export type ParityIgnore = z.infer<typeof ParityIgnore>;

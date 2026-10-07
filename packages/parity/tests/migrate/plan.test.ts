@@ -11,12 +11,16 @@ import {
   pagePlan,
   planBoard,
   planProgress,
+  provenanceCounts,
+  recordTouch,
   savePlan,
+  setComponentProvenance,
   setComponentReference,
   setComponentStatus,
   setComponentVerified,
   setPageStatus,
   syntheticSourceComponents,
+  totalTouches,
 } from "../../src/migrate/plan.ts";
 import type { SourceComponent, SourceInventory } from "../../src/migrate/sources/types.ts";
 import type { MigratedComponent, MigrationBundle } from "../../src/types/migrate.ts";
@@ -405,6 +409,37 @@ describe("pagePlan — disposition per component", () => {
     expect(page?.tasks?.find((t) => t.name === "a")?.disposition).toBe("validate");
   });
 
+  it("does NOT settle a row whose check came back inconclusive", () => {
+    // `inconclusive` is the instrument saying it could not read this one, not
+    // a verdict about the component. Settling on it drops the row off the
+    // worksheet having compared nothing — the outcome the page loop refuses:
+    // "nothing was measured, so the row stays open".
+    const plan = planWith(["a", "b"]);
+    setComponentStatus(plan, "a", "done");
+    setComponentStatus(plan, "b", "done");
+    setComponentVerified(plan, "a", "inconclusive", "2026-08-21T00:00:00.000Z");
+    setComponentVerified(plan, "b", "fail", "2026-08-21T00:00:00.000Z");
+
+    const page = pagePlan(plan, "/p");
+    expect(page?.tasks?.find((t) => t.name === "a")?.disposition).toBe("validate");
+    // A `fail` DOES settle the row — it becomes an issue, which is somewhere
+    // else. Only "we could not look" keeps it on the worksheet.
+    expect(page?.tasks?.find((t) => t.name === "b")?.disposition).toBe("settled");
+    expect(page?.ready).toBe(false);
+  });
+
+  it("records the verdict it was given, all three of them", () => {
+    const plan = planWith(["a", "b", "c"]);
+    for (const [name, verdict] of [
+      ["a", "pass"],
+      ["b", "fail"],
+      ["c", "inconclusive"],
+    ] as const) {
+      const got = setComponentVerified(plan, name, verdict, "2026-08-21T00:00:00.000Z");
+      expect(got?.verified?.verdict).toBe(verdict);
+    }
+  });
+
   it("classifies as-is with no task and skipped as settled", () => {
     const plan = planWith(["a", "b"]);
     setComponentStatus(plan, "a", "as-is");
@@ -542,7 +577,7 @@ describe("mergePlanDecisions", () => {
     const out = mergePlanDecisions(f, null);
     expect(out.plan).toBe(f);
     expect(out.carried).toEqual([]);
-    expect(out.droppedWithDecisions).toEqual([]);
+    expect(out.keptUncaptured).toEqual([]);
   });
 
   it("carries status, reference and verification onto the fresh rows", () => {
@@ -579,14 +614,75 @@ describe("mergePlanDecisions", () => {
     expect(out.carried).toEqual([]);
   });
 
-  it("reports decisions whose component vanished from the capture instead of dropping them silently", () => {
+  // Was "reports ... instead of dropping them silently". Reporting was not
+  // enough: the warning scrolled past and the row was already gone from the
+  // file on disk. A decision is the one thing in this plan no rerun can
+  // reproduce, so the capture is not allowed to delete it.
+  it("keeps a decided component the capture no longer sees, and says it did", () => {
     const previous = fresh(["a", "gone", "also-gone"]);
     setComponentStatus(previous, "gone", "as-is");
-    // `also-gone` was never decided, so its disappearance is not worth reporting.
 
     const out = mergePlanDecisions(fresh(["a"]), previous);
-    expect(out.droppedWithDecisions).toEqual(["gone"]);
-    expect(out.plan.components.map((c) => c.name)).toEqual(["a"]);
+    expect(out.keptUncaptured).toEqual(["gone"]);
+    expect(out.plan.components.map((c) => c.name)).toEqual(["a", "gone"]);
+    // `also-gone` was never decided, so there is nothing to preserve and the
+    // capture's row set wins.
+    expect(out.plan.components.map((c) => c.name)).not.toContain("also-gone");
+    expect(out.plan.components.find((c) => c.name === "gone")?.status).toBe("as-is");
+  });
+
+  // The bug this whole change exists for. `plan set-status --create` was a way
+  // to record a decision with a hidden expiry date: a manual row is by
+  // definition never in a capture, so the next `migrate` deleted it. Reported
+  // from a live migration where a hand-created `header as-is` disappeared into
+  // a `git add -A`.
+  it("keeps a manual row even with no decision on it", () => {
+    const previous = fresh(["a"]);
+    setComponentStatus(previous, "header", "pending", { create: { scope: "global" } });
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    expect(out.plan.components.map((c) => c.name)).toContain("header");
+    expect(out.keptUncaptured).toContain("header");
+  });
+
+  it("keeps a manual row's decision and reference across a re-capture", () => {
+    const previous = fresh(["a"]);
+    setComponentStatus(previous, "header", "as-is", { create: { scope: "global" } });
+    setComponentReference(previous, "header", { url: "https://prod", selector: null, note: "sticky shell" });
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    const header = out.plan.components.find((c) => c.name === "header");
+    expect(header?.status).toBe("as-is");
+    expect(header?.reference?.note).toBe("sticky shell");
+    expect(header?.origin).toBe("manual");
+  });
+
+  it("keeps a decided page the capture stopped sampling", () => {
+    const previous = fresh(["a"]);
+    previous.pages = [
+      { path: "/", kind: "home", status: "done", components: [] },
+      { path: "/gone", kind: "plp", status: "as-is" as never, components: [] },
+      { path: "/never-decided", kind: "plp", status: "pending", components: [] },
+    ];
+    const f = fresh(["a"]);
+    f.pages = [{ path: "/", kind: "home", status: "pending", components: [] }];
+
+    const out = mergePlanDecisions(f, previous);
+    expect(out.plan.pages.map((p) => p.path)).toEqual(["/", "/gone"]);
+    expect(out.plan.pages[0]?.status).toBe("done");
+  });
+
+  // Human-touch counters and reuse provenance describe the RUN, not the
+  // capture, so a re-capture must not reset them.
+  it("carries telemetry and provenance across a re-capture", () => {
+    const previous = fresh(["a"]);
+    recordTouch(previous, "/");
+    recordTouch(previous, "/");
+    setComponentProvenance(previous, "a", "library");
+
+    const out = mergePlanDecisions(fresh(["a"]), previous);
+    expect(totalTouches(out.plan)).toBe(2);
+    expect(out.plan.components.find((c) => c.name === "a")?.provenance).toBe("library");
   });
 
   it("carries page readiness across a re-capture", () => {
@@ -704,5 +800,111 @@ describe("planBoard", () => {
     const board = planBoard(plan);
     expect(board.unassigned).toContain("OrphanSection");
     expect(board.unassigned).not.toContain("hero");
+  });
+});
+
+describe("provenance and touches", () => {
+  const base = () =>
+    buildMigrationPlan({
+      bundle: bundleOf(
+        [live("Header", "global"), live("product-shelf", "page"), live("Footer", "global")],
+        [
+          { path: "/", kind: "home" },
+          { path: "/p", kind: "pdp" },
+        ],
+      ),
+      source: { kind: "live-only", label: "Live only", dir: null },
+      inventory: inv([]),
+    });
+
+  it("records where a component came from, matching names leniently", () => {
+    const plan = base();
+    expect(setComponentProvenance(plan, "ProductShelf", "library")?.name).toBe("product-shelf");
+    expect(plan.components.find((c) => c.name === "product-shelf")?.provenance).toBe("library");
+  });
+
+  it("returns null for a component the plan does not have", () => {
+    expect(setComponentProvenance(base(), "Nope", "built")).toBeNull();
+  });
+
+  // Reuse is the only mechanism that makes the next migration cheaper, so
+  // "nobody said" has to be visible rather than folded into either bucket.
+  it("counts unrecorded provenance separately from built", () => {
+    const plan = base();
+    setComponentProvenance(plan, "Header", "library");
+    setComponentProvenance(plan, "Footer", "built");
+    expect(provenanceCounts(plan)).toEqual({ library: 1, built: 1, unrecorded: 1 });
+  });
+
+  it("counts a human touch per page and in total", () => {
+    const plan = base();
+    expect(recordTouch(plan, "/")).toBe(1);
+    expect(recordTouch(plan, "/")).toBe(2);
+    expect(recordTouch(plan, "/p")).toBe(1);
+    expect(plan.telemetry?.touches).toEqual({ "/": 2, "/p": 1 });
+    expect(totalTouches(plan)).toBe(3);
+  });
+
+  it("normalizes a page path the same way the rest of the plan does", () => {
+    const plan = base();
+    recordTouch(plan, "/");
+    recordTouch(plan, "");
+    expect(plan.telemetry?.touches).toEqual({ "/": 2 });
+  });
+
+  // A person pointing at something on a page the capture never sampled is
+  // exactly the case worth knowing about; dropping it would make the metric
+  // flatter than reality.
+  it("counts a touch on an unsampled page rather than discarding it", () => {
+    const plan = base();
+    expect(recordTouch(plan, "/never-captured")).toBe(1);
+    expect(totalTouches(plan)).toBe(1);
+  });
+
+  it("reports zero touches on a plan that never recorded any", () => {
+    expect(totalTouches(base())).toBe(0);
+  });
+});
+
+describe("set-status --create", () => {
+  const base = () =>
+    buildMigrationPlan({
+      bundle: bundleOf([live("footer", "global")], [{ path: "/", kind: "home" }]),
+      source: { kind: "live-only", label: "Live only", dir: null },
+      inventory: inv([]),
+    });
+
+  it("still returns null without --create, so a typo cannot invent a row", () => {
+    const plan = base();
+    expect(setComponentStatus(plan, "heaader", "done")).toBeNull();
+    expect(plan.components).toHaveLength(1);
+  });
+
+  // A capture can miss a component that exists: a zero-height overlay header
+  // was dropped by the detector's area filter on a real migration, leaving the
+  // plan unable to hold a decision about the one global whose difference was
+  // deliberate and permanent.
+  it("creates the row when asked, marked origin manual", () => {
+    const plan = base();
+    const created = setComponentStatus(plan, "header", "as-is", {
+      create: { scope: "global" },
+    });
+    expect(created).toMatchObject({ name: "header", scope: "global", origin: "manual", status: "as-is" });
+    expect(plan.components).toHaveLength(2);
+  });
+
+  it("updates an existing row rather than creating a duplicate", () => {
+    const plan = base();
+    setComponentStatus(plan, "Footer", "as-is", { create: { scope: "global" } });
+    expect(plan.components).toHaveLength(1);
+    expect(plan.components[0]?.status).toBe("as-is");
+    expect(plan.components[0]?.origin).toBe("live-only");
+  });
+
+  it("a created row participates in progress and provenance like any other", () => {
+    const plan = base();
+    setComponentStatus(plan, "header", "as-is", { create: { scope: "global" } });
+    expect(planProgress(plan).components.total).toBe(2);
+    expect(provenanceCounts(plan).unrecorded).toBe(2);
   });
 });

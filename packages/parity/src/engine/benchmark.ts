@@ -23,6 +23,7 @@ import { isLlmAvailable } from "../llm/client.ts";
 import { browserFetchBytes, collectSiteAssets } from "../migrate/assets.ts";
 import type { ParityRc, Side, Viewport } from "../types/schema.ts";
 import { newContext } from "./browser.ts";
+import { acceptCookieBanner } from "./cookie-banner.ts";
 import { selectVariant } from "./flows/purchase-journey.ts";
 import {
   type FlowContext,
@@ -63,6 +64,14 @@ export interface SideBenchmark {
   paginationSteps: StepTiming[];
   /** Sum of the five phase medians — the hero "total journey time". */
   totalMs: number;
+  /**
+   * True when at least one step (or pagination step) on this side is `ok: false`
+   * — a page that hit its readiness cap, an error page, a step that never
+   * happened. Mirrors `Issue.inconclusive` (#417): `totalMs` still sums every
+   * step's `ms` for display, but a "× faster" headline must not be presented
+   * as fact when this is true — see `speedupHeadline` in report/benchmark-html.ts.
+   */
+  inconclusive: boolean;
   /** Lighthouse per key page, or `{ error }` if it failed / was skipped. */
   vitals: PageVitals;
   /** Absolute path to the recorded HAR (empty if recording failed). */
@@ -138,15 +147,24 @@ function cssAttrEscape(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-/** load + networkidle (both capped) + a short settle — fair for SPA and MPA nav. */
-async function waitReady(page: import("playwright").Page, cap = READY_CAP_MS): Promise<void> {
-  await withCap(page.waitForLoadState("load"), cap, undefined);
-  await withCap(
-    page.waitForLoadState("networkidle", { timeout: cap }).catch(() => undefined),
-    cap,
-    undefined,
-  );
+/**
+ * load + networkidle (both capped) + a short settle — fair for SPA and MPA nav.
+ * Returns whether BOTH signals actually fired before `cap`. `false` means the
+ * caller waited the full cap and still doesn't know the page is ready — that
+ * is not a measurement, it's a timeout (#408), and callers must not turn it
+ * into `ok: true`. Mirrors `waitForProductImage`'s honest boolean below.
+ */
+async function waitReady(page: import("playwright").Page, cap = READY_CAP_MS): Promise<boolean> {
+  const loaded = await page
+    .waitForLoadState("load", { timeout: cap })
+    .then(() => true)
+    .catch(() => false);
+  const idled = await page
+    .waitForLoadState("networkidle", { timeout: cap })
+    .then(() => true)
+    .catch(() => false);
   await page.waitForTimeout(400);
+  return loaded && idled;
 }
 
 /**
@@ -217,7 +235,9 @@ export async function waitForCardGrowth(
  * and the fixed prefetch-settle are deliberately EXCLUDED (they're background
  * prep, not the click→content time); including them added ~700ms of fixed wait
  * and made a warm prefetched SPA hop look like ~1s instead of its real ~300ms.
- * `ok=false` ⇒ no product image appeared (broken/empty page).
+ * `ok=false` ⇒ either no product image appeared (broken/empty page) or, when
+ * `productImage` is false, `waitReady` never got its load+networkidle signal
+ * before the cap — a timeout is not a measurement (#408).
  */
 async function navigateWithHover(
   page: import("playwright").Page,
@@ -246,30 +266,18 @@ async function navigateWithHover(
       .goto(targetUrl, { waitUntil: "domcontentloaded", timeout: NAV_CAP_MS })
       .catch(() => undefined);
   }
-  let ok = true;
+  let ok: boolean;
   if (productImage) {
     await withCap(page.waitForLoadState("domcontentloaded"), 5_000, undefined);
     ok = await waitForProductImage(page);
   } else {
-    await waitReady(page);
+    ok = await waitReady(page);
   }
   const navMs = Date.now() - t;
   return { ok, navMs };
 }
 
 // ── realistic-navigation helpers ─────────────────────────────────────────────
-
-// Cookie-consent accept buttons (OneTrust + common PT/EN variants). Dismissing
-// these is what lets the Fresh side actually navigate — a leftover consent modal
-// eats the menu click and the page never leaves home.
-const COOKIE_ACCEPT_SELECTORS = [
-  "#onetrust-accept-btn-handler",
-  'button:has-text("Accept All Cookies")',
-  'button:has-text("Aceitar todos")',
-  'button:has-text("Aceitar tudo")',
-  'button:has-text("Aceitar")',
-  'button[id*="accept" i][id*="cookie" i]',
-];
 
 // Mobile hamburger / menu triggers (aria/text-based so it generalises).
 const HAMBURGER_SELECTORS = [
@@ -297,14 +305,7 @@ const CATEGORY_DEMOTE =
 /** Dismiss overlays AND accept the cookie banner (the FARM-navigation blocker). */
 async function dismissAll(page: import("playwright").Page, ctx: FlowContext): Promise<void> {
   await dismissOverlays(page, ctx).catch(() => undefined);
-  for (const sel of COOKIE_ACCEPT_SELECTORS) {
-    const b = page.locator(sel).first();
-    if (await b.isVisible({ timeout: 400 }).catch(() => false)) {
-      await b.click({ timeout: 1_500 }).catch(() => undefined);
-      await page.waitForTimeout(300);
-      break;
-    }
-  }
+  await acceptCookieBanner(page, { loose: true });
 }
 
 async function scrollToTop(page: import("playwright").Page): Promise<void> {
@@ -1332,6 +1333,7 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
     steps: [],
     paginationSteps: [],
     totalMs: 0,
+    inconclusive: true,
     vitals: { home: { error: "not run" }, plp: { error: "not run" }, pdp: { error: "not run" } },
     harPath: opts.harPath,
     screenshots: {},
@@ -1435,6 +1437,7 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
   ];
   const paginationSteps = aggregatePaginationSteps(measured);
   const totalMs = steps.reduce((a, s) => a + s.ms, 0);
+  const inconclusive = [...steps, ...paginationSteps].some((s) => !s.ok);
 
   // Web Vitals via Lighthouse (cold lab), after the context is closed.
   let vitals = empty.vitals;
@@ -1465,34 +1468,42 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
     steps,
     paginationSteps,
     totalMs,
+    inconclusive,
     vitals,
     harPath: opts.harPath,
     screenshots,
   };
 }
 
-function aggregatePhase(step: string, samples: StepTiming[]): StepTiming {
+/**
+ * Aggregate N samples of one phase into the reported median. `ok` uses `every`,
+ * not `some` (#408): the reported `ms` is the median across ALL samples,
+ * including any that capped out, so one lucky pass among several timeouts must
+ * not stamp the whole phase `ok: true` — that hid two of three timed-out
+ * samples behind a single successful one in the farmrio.com.br incident.
+ */
+export function aggregatePhase(step: string, samples: StepTiming[]): StepTiming {
   return {
     step,
     ms: median(samples.map((s) => s.ms)),
     url: samples[0]?.url,
-    ok: samples.some((s) => s.ok),
-    note: samples.find((s) => s.note)?.note,
+    ok: samples.length > 0 && samples.every((s) => s.ok),
+    note: (samples.find((s) => !s.ok) ?? samples.find((s) => s.note))?.note,
   };
 }
 
-function aggregatePaginationTotal(measured: PassResult[]): StepTiming {
+export function aggregatePaginationTotal(measured: PassResult[]): StepTiming {
   // Total pagination time per pass = sum of its scrolls; median across passes.
   const perPass = measured.map((m) => m.pagination.reduce((a, p) => a + p.ms, 0));
   return {
     step: "pagination",
     ms: median(perPass),
-    ok: measured.some((m) => m.pagination.some((p) => p.ok)),
+    ok: measured.length > 0 && measured.every((m) => m.pagination.every((p) => p.ok)),
     note: `${measured[0]?.pagination.length ?? 0} scroll(s)`,
   };
 }
 
-function aggregatePaginationSteps(measured: PassResult[]): StepTiming[] {
+export function aggregatePaginationSteps(measured: PassResult[]): StepTiming[] {
   const maxLen = Math.max(0, ...measured.map((m) => m.pagination.length));
   const out: StepTiming[] = [];
   for (let i = 0; i < maxLen; i++) {
@@ -1500,8 +1511,8 @@ function aggregatePaginationSteps(measured: PassResult[]): StepTiming[] {
     out.push({
       step: `pagination-${i + 1}`,
       ms: median(atI.map((p) => p.ms)),
-      ok: atI.some((p) => p.ok),
-      note: atI[atI.length - 1]?.note,
+      ok: atI.length > 0 && atI.every((p) => p.ok),
+      note: (atI.find((p) => !p.ok) ?? atI[atI.length - 1])?.note,
     });
   }
   return out;
@@ -1663,12 +1674,14 @@ async function onePassContent(
   await page
     .goto(ctx.baseUrl, { waitUntil: "domcontentloaded", timeout: 30_000 })
     .catch(() => undefined);
-  await waitReady(page, 12_000);
+  const ready = await waitReady(page, 12_000);
+  const broken = await pageLooksBroken(page);
   const home: StepTiming = {
     step: "home-load",
     ms: Date.now() - t,
     url: page.url(),
-    ok: !(await pageLooksBroken(page)),
+    ok: ready && !broken,
+    note: !ready ? "atingiu o cap de espera sem sinal de prontidão (load/networkidle)" : undefined,
   };
   await dismissAll(page, ctx);
   await scrollPageInChunks(page).catch(() => undefined);
@@ -1677,23 +1690,33 @@ async function onePassContent(
 
   const urlA = new URL(paths.pageA, ctx.baseUrl).toString();
   const a = await navigateWithHover(page, urlA, false); // click → content ready
+  const nav1Broken = await pageLooksBroken(page);
   const nav1: StepTiming = {
     step: "nav-to-page-1",
     ms: a.navMs,
     url: page.url(),
-    ok: !(await pageLooksBroken(page)),
-    note: paths.pageA,
+    ok: a.ok && !nav1Broken,
+    note: !a.ok
+      ? `atingiu o cap de espera sem sinal de prontidão (${paths.pageA})`
+      : nav1Broken
+        ? "página não encontrada / erro"
+        : paths.pageA,
   };
   const shotA = await shot("page1", true);
 
   const urlB = new URL(paths.pageB, ctx.baseUrl).toString();
   const b = await navigateWithHover(page, urlB, false);
+  const nav2Broken = await pageLooksBroken(page);
   const nav2: StepTiming = {
     step: "nav-to-page-2",
     ms: b.navMs,
     url: page.url(),
-    ok: !(await pageLooksBroken(page)),
-    note: paths.pageB,
+    ok: b.ok && !nav2Broken,
+    note: !b.ok
+      ? `atingiu o cap de espera sem sinal de prontidão (${paths.pageB})`
+      : nav2Broken
+        ? "página não encontrada / erro"
+        : paths.pageB,
   };
   const shotB = await shot("page2", true);
 
@@ -1715,6 +1738,7 @@ export async function runSideBenchmarkContent(
     steps: [],
     paginationSteps: [],
     totalMs: 0,
+    inconclusive: true,
     vitals: { home: { error: "not run" }, plp: { error: "not run" }, pdp: { error: "not run" } },
     harPath: opts.harPath,
     screenshots: {},
@@ -1777,6 +1801,7 @@ export async function runSideBenchmarkContent(
     ),
   ];
   const totalMs = steps.reduce((a, s) => a + s.ms, 0);
+  const inconclusive = steps.some((s) => !s.ok);
 
   let vitals = empty.vitals;
   if (opts.runVitals) {
@@ -1802,6 +1827,7 @@ export async function runSideBenchmarkContent(
     steps,
     paginationSteps: [],
     totalMs,
+    inconclusive,
     vitals,
     harPath: opts.harPath,
     screenshots,

@@ -1,8 +1,13 @@
-# `parity migrate` — phased, AI-ready migration capture
+# `parity capture` — phased, AI-ready migration capture
+
+> Canonical name is `capture` (issue #415) — the command scrapes a site and
+> writes a folder, it doesn't touch a line of code, and the old name `migrate`
+> collided with `/parity:migrate`, the slash command that runs the whole
+> 14-phase migration. `parity migrate` still works as a deprecated alias.
 
 ## Why
 
-`parity extract` snapshots a site's components. `parity migrate` goes further:
+`parity extract` snapshots a site's components. `parity capture` goes further:
 it runs a **phased migration capture** over one live storefront and produces a
 **target-agnostic, token-lean bundle + prompt** for a migration agent — theme,
 classified pages, and per-component detail (suggested Tailwind classes,
@@ -16,7 +21,7 @@ its work in what the site actually renders.
 ## Usage
 
 ```bash
-parity migrate --url https://loja.com \
+parity capture --url https://loja.com \
   [--pages /,category-auto,pdp-auto] \
   [--components header,footer,nav,shelf,minicart] \
   [--target faststore] \
@@ -63,6 +68,7 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--target <name>` | none | Appends a target playbook to the prompt (e.g. `faststore`) |
 | `--source <dir>` | none | Path to the source repo. Reads the component inventory from CODE and prepends the source playbook to the prompt |
 | `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `live-only` |
+| `--no-source-hunt` | hunt on | Skip the on-disk sweep for a source repo when `--source` is omitted (see below) |
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
@@ -90,6 +96,7 @@ parity-migrate/
     index.md            # LEAN tier: theme + assets + component map + notes
     MIGRATION_PROMPT.md # LEAN tier: agent instructions (+ source & target playbooks)
     migration-plan.json # machine contract: source/target + reconciled components
+    source-project.json # --source only: per-component file/imports/Props block, token files, CMS page compositions
     custom-theme.scss   # --target faststore: brand tokens → --fs-* (starter)
     blocks.json         # VTEX IO only: raw block tree from window.__RUNTIME__
     component-map.json  # VTEX IO only: block → FastStore component (+ custom-component)
@@ -153,17 +160,18 @@ source of truth; the `faststore` playbook spells this out.
 
 ### Starter theme per target
 
-Every target declares its own starter theme in `src/migrate/targets/index.ts`, and `migrate` writes
+Every target declares its own starter theme in `src/migrate/targets/index.ts`, and `capture` writes
 whichever the `--target` resolves to:
 
 | target | file | shape |
 | --- | --- | --- |
 | `faststore` / `faststore-v4` | `custom-theme.scss` | SCSS `--fs-*` tokens — `@faststore/cli` mandates that contract |
-| `faststore-next` | `theme.css` | Tailwind v4 `@theme` block |
+| `faststore-deco-file` | `theme.css` | Tailwind v4 `@theme` block |
+| `faststore-next` | — | Deprecated spelling of `faststore-deco-file`; still resolves |
 | `tanstack` / `tanstack-deco` | `theme.css` | Tailwind v4 `@theme` block |
 
 The declaration lives in the registry rather than in the command on purpose: theme generation used
-to be hardcoded to the v4 target, so `--target faststore-next` and `--target tanstack-deco` produced
+to be hardcoded to the v4 target, so `--target faststore-deco-file` and `--target tanstack-deco` produced
 **no theme at all, silently** (#309). A target may legitimately have none — but then it says so in
 the registry instead of a caller forgetting it, and a test asserts every registered target declares
 one.
@@ -186,6 +194,95 @@ nothing matches). Override with `--source-kind`. When a source repo is present,
 the component inventory comes from **code** (exhaustive, exact names) instead of
 DOM heuristics, and the source's **playbook** (framework gotchas) is prepended to
 `MIGRATION_PROMPT.md` ahead of the target playbook.
+
+**`--source` is worth chasing before you settle for a capture.** When the live HTML
+fingerprints as a known frontend (`classifyLiveStack`: `_frsh`/`island-*.js`/
+`/live/invoke` → deco-fresh, `__RUNTIME__` + `render-runtime` → vtex-io, `data-fs-`
+→ faststore) but no `--source` was passed, the run prints a red warning: the code
+exists somewhere, and porting from it gives you the real class strings and
+breakpoints instead of spacing reverse-engineered from computed styles. The warning
+is advisory — the capture still completes — but a live-only plan costs 3-5x the fix
+rounds and converges on "close" rather than correct. The plugin orchestrator turns
+this into a hard gate (`skills/migration-discovery/SKILL.md`, "Source repo discovery
+— a ladder, not a fallback"), where `live-only` is a mode the user opts into
+explicitly rather than a fallthrough.
+
+### `source-project.json` — what the source repo actually contains
+
+`--source` used to contribute component NAMES and nothing else: the inventory is
+`{name, file, role, scope}` plus some notes. The implementation, the exported
+`Props` interface that IS the CMS schema, the import graph, the design-token
+config and the published CMS content were all on disk and none of them were
+read — so a porter with the source one directory away still worked from a
+screenshot and a 35-key computed-style subset.
+
+With `--source`, `migrate` now also writes `source-project.json`:
+
+| Field | What |
+| --- | --- |
+| `components[name].file` | the file that defines it |
+| `components[name].propsBlock` | the exported `Props` interface / type, **verbatim** |
+| `components[name].imports` | local modules it pulls in, resolved to repo-relative paths |
+| `components[name].externalImports` | package and framework specifiers (which the target replaces, not ports) |
+| `tokenFiles` | the real token config (`tailwind.config.ts`, `styles/configs/*.json`, …) |
+| `pages[]` | published CMS pages: route, section order, and each section's prop KEYS |
+| `totals` | counts BEFORE any cap, so a truncated read cannot read as complete |
+
+It does **not** parse TypeScript. It locates and surfaces: which file defines a
+component, which local files that file pulls in, the verbatim text of its `Props`
+block, where the tokens live, and what the CMS has published. The porter has Read
+and Grep and is far better at reading code than a regex is — its problem was
+never capability, it was not being told the files exist.
+
+Two details that matter:
+
+- **`propsBlock` is brace-counted, not regex-matched to the first `}`.** A schema
+  with a nested object (every non-trivial deco section) ends at the first brace
+  for a regex, and the truncated result LOOKS complete — so the porter silently
+  designs the missing half itself.
+- **Page sections record prop KEYS, never values.** The values are the client's
+  content and run to megabytes; the keys are what a porter needs so the
+  translated schema has somewhere to put them. The values move separately, via
+  `parity cms`.
+
+It is a separate artifact rather than plan fields because the plan is committed
+and has to stay small (a real 20-component plan is ~8 KB). The plan carries the
+summary and the filename in `source.project`.
+
+### The source hunt — `live-only` is no longer silent
+
+Omitting `--source` falls back to `live-only`: every component reconstructed
+from screenshots, computed styles and a suggested Tailwind translation. That is
+a legitimate mode — plenty of sites have no source repo — and it used to be
+indistinguishable from nobody having checked. One real run produced a plan
+reading "Live site only (no source code)" while the original repo sat one
+directory away with 137 sections and 1217 CMS content blocks in it.
+
+So without `--source`, `migrate` now sweeps sibling directories for a repo whose
+name matches the site's brand slug (`www.acme.com.br` → `acme`), runs the same
+`detect` used by `--source-kind`, and prints what it found:
+
+```
+No --source given, but a candidate source repo was found. Searched:
+  - /Users/me/Projects/deco-sites
+  - /Users/me/Projects
+
+Candidates, best first:
+  - /Users/me/Projects/deco-sites/acme
+      deco-fresh — exact name match; detected as deco-fresh
+
+Re-run with --source <dir> to build the plan from code instead of the capture.
+```
+
+It reports; it never adopts. Choosing a source is a decision, and a wrong one
+reconciles the plan against the wrong tree. A directory whose name ends in
+`-tanstack`, `-faststore`, `-next` or `-cand` is ranked **last** and labelled as a
+probable migration target — pointing `--source` at the candidate makes the plan
+compare it to itself and report everything as already done.
+
+Either way the result lands on the plan as `source.searched` (roots plus
+candidates), so a plan claiming "no source code" can show that it looked.
+`--no-source-hunt` skips it for scripted runs that already know.
 
 `migration-plan.json` is the machine contract every orchestration phase reads
 (instead of re-parsing `manifest.json`). It carries the source/target decision,
@@ -236,14 +333,17 @@ from a forgotten gap six months later.
 
 This works because `parity section --prod <url>` takes any URL — nothing forces
 it to be the production site — so the component gets compared against where it
-actually came from. Do **not** reach for `.parityignore`'s
-`ignoreSelectorsVisual` for this: that blinds the diff to the selector, so a real
-regression in the improved component also stops being seen.
+actually came from. The point is to keep *seeing* the component: suppressing it
+from the diff would also stop a real regression in the improved component from
+being reported. (`.parityignore` used to declare an `ignoreSelectorsVisual` key
+that would have done exactly that blinding — it was removed in #306, since
+nothing ever read it. `expectedDivergences` is the supported way to mark a
+difference as intended, and it reclassifies rather than silences.)
 
 Record the outcome of a comparison with:
 
 ```bash
-parity plan verify <name> pass|fail [--note "<what was seen>"]
+parity plan verify <name> pass|fail|inconclusive [--note "<what was seen>"]
 ```
 
 `against` is derived from the row (`reference` when one is set, otherwise
@@ -280,6 +380,14 @@ Every component the capture saw on that page, grouped by what to do about it:
 | `upgrade` | `upgrade` with **no** reference | human review — there is nothing to compare against |
 | `as-is` | `as-is` | none; listed so nobody re-raises it |
 | `settled` | verified, or `skipped` | none |
+
+Every row also carries `source` (`--json`) and prints a `source:` line before its
+command: the component's implementation on disk, `source.dir` joined with the
+component's repo-relative `file`. It is on `validate` rows as much as `build`
+ones, because a defect on an already-ported component is still a porting task —
+the command says where the target differs, the file says what the component is.
+It is `null` for `live-only` components, which no file defines; only then are the
+captures the specification. Additive: nothing that read the worksheet changes.
 
 Dispositions are **derived, never stored**: a second task store drifts from the
 plan on the first round and then neither is trustworthy. `--cand` is a flag
@@ -325,11 +433,17 @@ The board covers the pages the capture **sampled**, not every URL on the site.
 #### Mirroring the board into the deco Studio
 
 ```bash
-# Full org-scoped endpoint (the org lives in the URL), or a bare host for the root endpoint:
-export PARITY_STUDIO_URL=https://studio.decocms.com/api/<org>/mcp/self
-export PARITY_STUDIO_TOKEN=<token>
+# Once per machine: log in with the Studio CLI. parity reads the session it saves
+# (~/deco/session.<host>.json) and refreshes it when it expires.
+bunx decocms auth login
+export PARITY_STUDIO_ORG=<org>   # only when your login belongs to more than one org
 parity plan board --dir <target>/.parity --board studio
 ```
+
+`PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` still win when both are set: CI, or another
+org's token. `PARITY_STUDIO_URL` alone picks the host and org and keeps the CLI session's
+token. Use `decocms`, not the bare `deco` on your PATH: that is often the legacy
+`deco-cli`, whose session Studio rejects.
 
 One card per page in the org's task board, so a client watches progress without a
 terminal. Lanes map onto the board's five fixed columns — `triage`→`triage`,
@@ -413,10 +527,10 @@ learned-selectors.json
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running
-`parity migrate` again therefore **would** wipe every recorded decision — and with the plan
+`parity capture` again therefore **would** wipe every recorded decision — and with the plan
 committed, that wipe lands as a diff nobody wrote.
 
-`migrate` now merges instead: the fresh capture owns the row *set*, the previous plan owns the
+`capture` now merges instead: the fresh capture owns the row *set*, the previous plan owns the
 *decisions*. It prints how many were carried, and warns by name when a component that had a
 decision is no longer in the capture — a decision disappearing should never be silent.
 
@@ -425,6 +539,39 @@ Copying the plan between directories has the same hazard, so use the merge inste
 ```bash
 parity plan merge <migrate output dir> --dir <target>/.parity
 ```
+
+### Recording whether the next migration will be cheaper
+
+Two numbers the plan cannot derive from component statuses, and that decide
+whether a multi-store rollout actually gets cheaper:
+
+```bash
+parity plan set-provenance <name> library|built   # where the shipped component came from
+parity plan touch <page>                          # one human intervention on that page
+```
+
+`set-status` takes `--create global|page` for the case where the capture never
+found a component that exists. Detection is heuristic and can miss: a
+zero-height overlay `<header>` with absolutely-positioned children was dropped
+by an area filter on a real migration, leaving a plan with a `footer` row and no
+`header` row — so the one global whose difference was deliberate and permanent
+was the one component the plan could not record a decision about. A created row
+carries `origin: "manual"`, keeping it visible that somebody added it rather
+than the capture observing it. Without the flag a name that matches nothing
+still fails, so a typo cannot invent a row.
+
+`set-provenance` marks a component as reused from the shared target template
+(`library`) or written for this migration (`built`). Rollouts are priced on
+store N costing less than store N-1, and reuse is the only mechanism that
+delivers that; unrecorded, "the next one is cheaper" is an assertion nobody can
+check. `parity plan status` reports the split, and counts **unrecorded**
+separately from `built` — "nobody said" is not evidence of either.
+
+`touch` counts one occasion where a person had to point at a defect the tooling
+did not surface. One real page took fourteen. It is deliberately a counter and
+not a log: the plan is committed and the magnitude is the signal. Only the
+user's findings count — padding it with the tool's own output destroys exactly
+the thing it measures.
 
 ### `parity plan status` — the inventory
 
@@ -449,7 +596,7 @@ reading only the capture still sees them and ports them from the source code.
 
 ## VTEX IO stores (block tree)
 
-When the site is a VTEX IO storefront, `migrate` reads the store's **real
+When the site is a VTEX IO storefront, `capture` reads the store's **real
 declarative block tree** from `window.__RUNTIME__` (the render-runtime
 serialized into the page) **on every captured page** (home + PLP + PDP +
 institutional), merging them by treePath — so the whole store's content is
@@ -474,7 +621,7 @@ additive — DOM capture still runs and remains the target-agnostic fallback.
 
 ## Relationship to `extract`
 
-`migrate` reuses `extract`'s capture primitives (`detectComponents`,
+`capture` reuses `extract`'s capture primitives (`detectComponents`,
 `extractComponent`, `section-capture`) and adds the theme phase, the Tailwind
 IR, interaction/e2e capture, page classification, resume, and the target
 playbook. `extract` stays the lower-level, single-snapshot command.

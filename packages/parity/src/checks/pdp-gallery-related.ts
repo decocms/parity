@@ -51,9 +51,9 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
   for (const page of sourcePages) {
     const pair = single ? undefined : prodPdps.find((p) => p.viewport === page.viewport);
 
-    const hasGalleryMain = matchAny(page.html, GALLERY_MAIN_PATTERNS);
-    const hasThumb = matchAny(page.html, GALLERY_THUMB_PATTERNS);
-    const hasRelated = matchAny(page.html, RELATED_PATTERNS);
+    const hasGalleryMain = matchAny(page.html ?? "", GALLERY_MAIN_PATTERNS);
+    const hasThumb = matchAny(page.html ?? "", GALLERY_THUMB_PATTERNS);
+    const hasRelated = matchAny(page.html ?? "", RELATED_PATTERNS);
 
     if (single) {
       if (!hasGalleryMain) {
@@ -87,9 +87,9 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
         });
       }
     } else if (pair) {
-      const prodGallery = matchAny(pair.html, GALLERY_MAIN_PATTERNS);
-      const prodThumb = matchAny(pair.html, GALLERY_THUMB_PATTERNS);
-      const prodRelated = matchAny(pair.html, RELATED_PATTERNS);
+      const prodGallery = matchAny(pair.html ?? "", GALLERY_MAIN_PATTERNS);
+      const prodThumb = matchAny(pair.html ?? "", GALLERY_THUMB_PATTERNS);
+      const prodRelated = matchAny(pair.html ?? "", RELATED_PATTERNS);
 
       if (prodGallery && !hasGalleryMain) {
         issues.push({

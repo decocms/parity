@@ -58,17 +58,17 @@ describe("loadParityIgnore", () => {
 
   it("returns defaults when .parityignore is absent", () => {
     const ig = loadParityIgnore(dir.path);
-    expect(ig.ignoreSelectorsVisual).toEqual([]);
+    expect(ig.ignoreMetaKeys).toEqual([]);
     expect(ig.ignoreRequestPatterns).toEqual([]);
   });
 
   it("loads valid JSON", () => {
     writeFileSync(
       join(dir.path, ".parityignore"),
-      JSON.stringify({ ignoreSelectorsVisual: [".banner"], ignoreConsolePatterns: ["ERR_X"] }),
+      JSON.stringify({ ignoreMetaKeys: ["og:image"], ignoreConsolePatterns: ["ERR_X"] }),
     );
     const ig = loadParityIgnore(dir.path);
-    expect(ig.ignoreSelectorsVisual).toEqual([".banner"]);
+    expect(ig.ignoreMetaKeys).toEqual(["og:image"]);
     expect(ig.ignoreConsolePatterns).toEqual(["ERR_X"]);
   });
 
@@ -76,7 +76,7 @@ describe("loadParityIgnore", () => {
     const spy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     writeFileSync(join(dir.path, ".parityignore"), "not json at all");
     const ig = loadParityIgnore(dir.path);
-    expect(ig.ignoreSelectorsVisual).toEqual([]);
+    expect(ig.ignoreMetaKeys).toEqual([]);
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
   });

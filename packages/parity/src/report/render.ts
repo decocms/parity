@@ -68,15 +68,24 @@ function tabHelp(text: string | undefined): string {
 
 function renderDashboard(run: Run): string {
   const v = run.verdict;
-  const statusLabel =
-    v.status === "pass" ? "Excellent" : v.status === "warn" ? "Warnings" : "Critical";
-  const ringColor =
-    v.status === "pass"
+  const inconclusive = v.status === "inconclusive";
+  const statusLabel = inconclusive
+    ? "Inconclusive"
+    : v.status === "pass"
+      ? "Excellent"
+      : v.status === "warn"
+        ? "Warnings"
+        : "Critical";
+  const ringColor = inconclusive
+    ? "var(--text-dim, #888)"
+    : v.status === "pass"
       ? "var(--state-good)"
       : v.status === "warn"
         ? "var(--state-warn)"
         : "var(--state-bad)";
-  const ringDeg = `${Math.round((v.score / 100) * 360)}deg`;
+  // Empty ring, and `—` instead of a number below: an inconclusive run measured nothing, and a
+  // score of any size in this position gets read (and quoted) as a result. See #350.
+  const ringDeg = inconclusive ? "0deg" : `${Math.round((v.score / 100) * 360)}deg`;
 
   // Score trend vs the previous comparable run (same host pair + formula).
   const prev = run.previousRun;
@@ -102,13 +111,17 @@ function renderDashboard(run: Run): string {
   return `
   <div class="dash-hero">
     <div class="health-score" style="--ring-color:${ringColor};--ring-deg:${ringDeg}">
-      <div class="score-num">${v.score}<small>/100</small></div>
+      <div class="score-num">${inconclusive ? "—" : `${v.score}<small>/100</small>`}</div>
       <div class="score-label">Health</div>
     </div>
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
-      ${deltaChip}
-      <div class="verdict-sub">${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}</div>
+      ${inconclusive ? "" : deltaChip}
+      <div class="verdict-sub">${
+        inconclusive
+          ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
+          : `${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}`
+      }</div>
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>
@@ -1194,13 +1207,13 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
       <span class="vd-badge good">${vd.pagesPassed} OK</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge bad">${vd.pagesFailed} analysis failure</span>` : ""}
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared (LLM error)</span>` : ""}
       <span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls</span>
     </div>
     <div class="vd-filters">
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="diffs" checked/> with diffs</label>
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> OK</label>
-      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> failed</label>
+      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> inconclusive</label>
       <select id="vd-viewport-filter">
         <option value="">all viewports</option>
         <option value="mobile">mobile</option>
@@ -1274,17 +1287,24 @@ function buildVisualDeepDiveCommand(page: VisualDiffPage): string {
  * to actually FIX a specific divergence — we default the selector to `body`
  * so it works without the user needing to pick one upfront. They can rerun
  * with a tighter selector when they spot the bad region.
+ *
+ * `parity section --all` (issue #415) — `fix` is the deprecated name for
+ * the same signal bundle; this is the only place in the product that still
+ * recommended it.
  */
 function buildVisualFixCommand(page: VisualDiffPage): string {
   const prodUrl = page.prodUrl;
   const candUrl = page.candUrl;
-  return `parity fix --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
+  return `parity section --all --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
 }
 
 function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: boolean): string {
-  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "bad" : "warn";
+  // "failed" means the vision call didn't run to completion (413/400/timeout/etc) — the page was
+  // never actually compared. That's inconclusive, not a defect, so it gets the muted pill instead
+  // of the alarm red `.bad` a real regression gets (#410).
+  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
   const verdictLabel =
-    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "FAIL" : "DIFFS";
+    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "INCONCLUSIVE" : "DIFFS";
   const diffsCount = page.differences.length;
   const sectionsMissing = page.sectionsOnlyInProd.length;
   const maxSev = page.differences.reduce<string>((best, d) => {

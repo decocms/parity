@@ -63,6 +63,23 @@ describe("classifyLiveStack", () => {
     expect(s.frontend).toBe("faststore");
   });
 
+  it("island-<name>.js alone → deco-fresh (CDN stripped the /_frsh/ prefix)", () => {
+    // The osklenbr case: no deco.cx generator, no _frsh path, only the island
+    // bundle names. Reading this as `unknown` is what sent a whole run down the
+    // screenshot path with the source repo one directory away.
+    const html = `<html><body>
+      <script src="/js/island-offerpopupretrofitv2.js"></script>
+      <script src="/js/island-headerretrofit_desktopmenu.js"></script></body></html>`;
+    const s = classifyLiveStack(html);
+    expect(s.frontend).toBe("deco-fresh");
+    expect(s.evidence).toContain("island-*.js");
+  });
+
+  it("does not read a plain image path as an island bundle", () => {
+    const html = `<html><body><img src="/img/island-view.jpg"></body></html>`;
+    expect(classifyLiveStack(html).frontend).toBe("unknown");
+  });
+
   it("unknown when no marker matches", () => {
     const s = classifyLiveStack("<html><body><h1>plain</h1></body></html>");
     expect(s.frontend).toBe("unknown");

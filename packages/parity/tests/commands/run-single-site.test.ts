@@ -56,4 +56,18 @@ describe("evaluateFailOnGate (#178)", () => {
     expect(result.exitCode).toBe(0);
     expect(result.message).toBeUndefined();
   });
+
+  /**
+   * #350: an inconclusive run has no issues at all, so the severity filter above would wave it
+   * through as clean — the same shape of silent pass this gate was extracted to fix.
+   */
+  it("returns exit code 1 for an inconclusive run, which has no issues to filter", () => {
+    const result = evaluateFailOnGate([], ["critical"], "inconclusive");
+    expect(result.exitCode).toBe(1);
+    expect(result.message).toMatch(/inconclusivo/);
+  });
+
+  it("still exits 0 for a genuine clean pass", () => {
+    expect(evaluateFailOnGate([], ["critical"], "pass").exitCode).toBe(0);
+  });
 });

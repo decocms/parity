@@ -258,3 +258,61 @@ describe("sanitizeDetectedComponents", () => {
     expect(out[0]?.role).toBe("header");
   });
 });
+
+describe("zero-area landmarks", () => {
+  const cand = (
+    role: string,
+    rect: { x: number; y: number; width: number; height: number },
+    priority = 30,
+  ) => ({ role, selector: `.${role}`, rect, priority });
+
+  // A `<header>` with height:0 and absolutely-positioned children is a
+  // positioning shell, not an invisible element. The zero-area filter dropped
+  // it silently, so on a real migration the plan had a `footer` row and no
+  // `header` row — leaving the one global component whose difference was
+  // deliberate and permanent as the one the plan could not record.
+  it("keeps a zero-height header", () => {
+    const kept = dedupeByContainment([
+      cand("header", { x: 0, y: 0, width: 1440, height: 0 }, 100),
+      cand("hero", { x: 0, y: 0, width: 1440, height: 600 }),
+    ]);
+    expect(kept.map((c) => c.role).sort()).toEqual(["header", "hero"]);
+  });
+
+  it("keeps zero-area footer, nav and banner for the same reason", () => {
+    for (const role of ["footer", "nav", "banner"]) {
+      const kept = dedupeByContainment([cand(role, { x: 0, y: 0, width: 1440, height: 0 }, 100)]);
+      expect(kept.map((c) => c.role), role).toEqual([role]);
+    }
+  });
+
+  // The filter exists to keep noise out. Loosening it for every element would
+  // let every zero-height wrapper back in, so the allowance is narrow on
+  // purpose.
+  it("still drops a zero-area element that is not a landmark", () => {
+    const kept = dedupeByContainment([
+      cand("shelf", { x: 0, y: 0, width: 1440, height: 0 }),
+      cand("hero", { x: 0, y: 0, width: 1440, height: 600 }),
+    ]);
+    expect(kept.map((c) => c.role)).toEqual(["hero"]);
+  });
+
+  // `containmentRatio` divides by the candidate's area, so a zero-area box
+  // would read as 0% contained and never be dropped — and would itself
+  // "contain" nothing. Skipping the check is clearer than relying on that.
+  it("does not let a zero-area landmark swallow a real component", () => {
+    const kept = dedupeByContainment([
+      cand("header", { x: 0, y: 0, width: 1440, height: 0 }, 100),
+      cand("nav", { x: 0, y: 10, width: 1440, height: 60 }, 90),
+    ]);
+    expect(kept.map((c) => c.role).sort()).toEqual(["header", "nav"]);
+  });
+
+  it("still drops a real nav contained in a real header", () => {
+    const kept = dedupeByContainment([
+      cand("header", { x: 0, y: 0, width: 1440, height: 80 }, 100),
+      cand("nav", { x: 0, y: 10, width: 1400, height: 60 }, 90),
+    ]);
+    expect(kept.map((c) => c.role)).toEqual(["header"]);
+  });
+});

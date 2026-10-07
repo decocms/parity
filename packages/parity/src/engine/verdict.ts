@@ -96,6 +96,21 @@ export function derivePagesAnalyzed(checks: CheckResult[], issues: Issue[]): num
   return Math.max(1, distinctPages.size);
 }
 
+/**
+ * Zero checks is not zero problems — it is no evidence.
+ *
+ * The score formula reads only issues, so an empty run computes `totalPenalty = 0` → `100`, and the
+ * status ternary finds nothing critical and nothing failed → `pass`. A run that died in the launch
+ * phase therefore used to report a perfect, passing result having measured nothing (#350, seen in
+ * the wild). `checksRun: 0` was already in the payload; nothing read it.
+ *
+ * This is the one place that distinction is made, so `run`, `vitals` and `cache` — which all share
+ * `computeVerdict` — inherit it together.
+ */
+function measuredNothing(checks: CheckResult[]): boolean {
+  return checks.length === 0;
+}
+
 export function computeVerdict(
   checks: CheckResult[],
   issues: Issue[],
@@ -112,13 +127,15 @@ export function computeVerdict(
   const pagesAnalyzed = opts?.pagesAnalyzed ?? derivePagesAnalyzed(checks, issues);
   let { score } = computeScore(issues, { pagesAnalyzed });
 
-  const status: Verdict["status"] =
-    counts.critical > 0 || checksFailed > 0
+  const status: Verdict["status"] = measuredNothing(checks)
+    ? "inconclusive"
+    : counts.critical > 0 || checksFailed > 0
       ? "fail"
       : counts.high > 0 || checksWarn > 0
         ? "warn"
         : "pass";
   if (status === "fail") score = Math.min(score, FAIL_SCORE_CAP);
+  if (status === "inconclusive") score = 0;
 
   return {
     status,
@@ -256,10 +273,14 @@ export function computeCompositeVerdict(
     weightSum += weight;
     totalPagesAnalyzed = Math.max(totalPagesAnalyzed, mv.pagesAnalyzed);
   }
-  let score = weightSum > 0 ? Math.round(weightedScoreSum / weightSum) : 100;
+  // `weightSum === 0` means no module contributed a weight, i.e. nothing was measured — the same
+  // no-evidence case `measuredNothing` covers for the flat verdict. It used to score 100 here too.
+  const nothingMeasured = weightSum === 0 || measuredNothing(checks);
+  let score = nothingMeasured ? 0 : Math.round(weightedScoreSum / weightSum);
 
-  const status: Verdict["status"] =
-    counts.critical > 0 || checksFailed > 0 || moduleVerdicts.some((mv) => mv.status === "fail")
+  const status: Verdict["status"] = nothingMeasured
+    ? "inconclusive"
+    : counts.critical > 0 || checksFailed > 0 || moduleVerdicts.some((mv) => mv.status === "fail")
       ? "fail"
       : counts.high > 0 || checksWarn > 0 || moduleVerdicts.some((mv) => mv.status === "warn")
         ? "warn"

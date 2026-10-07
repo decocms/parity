@@ -1,0 +1,38 @@
+{
+  "name": "@decocms/parity-cockpit",
+  "private": true,
+  "type": "module",
+  "description": "The parity cockpit — a React app (deco design system) for watching and steering a migration. Vendors @decocms/ui via scripts/sync-ui.ts.",
+  "scripts": {
+    "dev": "vite",
+    "daemon": "bun server/daemon.ts",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@radix-ui/react-avatar": "^1.1.3",
+    "@radix-ui/react-separator": "^1.1.2",
+    "@radix-ui/react-slot": "^1.2.3",
+    "@radix-ui/react-tabs": "^1.1.3",
+    "@radix-ui/react-tooltip": "^1.1.8",
+    "@untitledui/icons": "^0.0.19",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-resizable-panels": "^4.12.4",
+    "tailwind-merge": "^3.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "shadcn": "^4.18.0",
+    "tailwindcss": "^4.0.0",
+    "tw-animate-css": "^1.2.5",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }
+}
