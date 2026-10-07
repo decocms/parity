@@ -286,7 +286,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
-  "budget": { "fixRounds": 6, "used": 0, "stackPrs": false },
+  "budget": { "fixRounds": 6, "used": 0, "stackPrs": false, "maxPrFiles": 25, "maxPrLines": 800 },  // PR size cap, generated files excluded; null = off
   // Per-PR gate outcomes. Both gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.
   "gates": {},                    // { "<pr>": { review, qa, qaCycles } }

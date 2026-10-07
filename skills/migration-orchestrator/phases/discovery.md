@@ -115,3 +115,8 @@ prerequisite.
 not auto-merge, set `budget.stackPrs: true` (see `fix` / `stack-review`).
 Otherwise leave it `false` (merge mode). When unsure and the user mentioned
 "preview with all fixes" or "don't merge", pick stack.
+
+**PR size.** `budget.maxPrFiles` (25) and `maxPrLines` (800) cap a PR, generated
+files excluded. Set them to `null` only if the user asks. The fixer reports
+`oversize` instead of opening a PR past the cap, and a fix round never appends
+to an open PR of another topic.

@@ -92,6 +92,13 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
      still be running the unpatched code).
 5. After the merge, pull the target so the running dev server picks up the fix.
 
+**Round summary.** End every round by listing each PR with its files/lines
+(`gh pr view <pr> --json changedFiles,additions,deletions`) and flagging any
+over `budget.maxPrFiles` / `maxPrLines`. When the fixer returns `oversize`,
+split by page/topic into a new branch (stacked on the previous one when
+`stackPrs`) instead of growing the open PR. Each fix round is its own commit
+range, mapped to one issue.
+
 Increment `round`. Advance to `parity` only once this round's fixes are merged.
 
 **Stack mode (`budget.stackPrs: true`).** Nothing is merged — each fix PR is
@@ -124,7 +131,8 @@ this is where the QA gate belongs in stack mode. Dispatch `qa` against the top
 PR's preview before reporting, and include its verdict below; a stack that is
 about to be landed in one go deserves one pixel verdict on what will actually
 ship. Report to the user:
-- The ordered stack (issue → PR → branch), bottom to top.
+- The ordered stack (issue → PR → branch), bottom to top, each with its
+  files/lines and an over-cap flag.
 - The **top PR's preview URL** — that deploy contains ALL the fixes together
   (the deco control plane's per-PR preview, posted by `deco-hosting[bot]`). This is the "one
   preview with everything" the stack exists for.
