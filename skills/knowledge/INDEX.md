@@ -52,6 +52,7 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/security/cms-html.md` | A port converts `innerHTML` to `dangerouslySetInnerHTML`, a section renders an `html`/rich-text CMS field, or JSON-LD is built from authored strings |
+
 ## FastStore
 
 | Path | When to load |
