@@ -14,11 +14,9 @@ const DEFAULT_RC: ParityRc = {
 };
 
 const DEFAULT_IGNORE: ParityIgnore = {
-  ignoreSelectorsVisual: [],
   ignoreRequestPatterns: [],
   ignoreConsolePatterns: [],
   ignoreMetaKeys: [],
-  toleratedDomDrift: {},
 };
 
 export function makeContext(

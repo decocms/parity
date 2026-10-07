@@ -59,6 +59,28 @@ describe("diffScreenshots", () => {
     expect(r.diffPixels).toBe(0);
   });
 
+  it("flags the crop, so a caller can tell 'matched' from 'we did not look'", () => {
+    // Those zero diff pixels above are the 10 rows only prod has going
+    // unexamined. The number cannot say that; `cropped` has to.
+    const a = join(dir.path, "a.png");
+    const b = join(dir.path, "b.png");
+    makePng(a, 50, 60, [10, 10, 10]);
+    makePng(b, 50, 50, [10, 10, 10]);
+    const r = diffScreenshots(a, b, join(dir.path, "h.png"));
+    expect(r.cropped).toBe(true);
+    expect(r.prodSize).toEqual([50, 60]);
+    expect(r.candSize).toEqual([50, 50]);
+  });
+
+  it("does not flag a crop when the dimensions already agree", () => {
+    const a = join(dir.path, "a.png");
+    const b = join(dir.path, "b.png");
+    makePng(a, 50, 50, [10, 10, 10]);
+    makePng(b, 50, 50, [10, 10, 10]);
+    const r = diffScreenshots(a, b, join(dir.path, "h.png"));
+    expect(r.cropped).toBe(false);
+  });
+
   it("writes heatmap PNG of the same intersection size", () => {
     const a = join(dir.path, "a.png");
     const b = join(dir.path, "b.png");

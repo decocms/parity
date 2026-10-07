@@ -98,11 +98,12 @@ function keyFor(p: PageCapture): string {
 }
 
 function hasDialogLikeMarkup(page: PageCapture): boolean {
-  const html = page.html.toLowerCase();
+  const pageHtml = page.html ?? "";
+  const html = pageHtml.toLowerCase();
   return (
     html.includes('role="dialog"') ||
     html.includes("role='dialog'") ||
-    /class="[^"]*(cookie|cep|newsletter|consent)[^"]*"/i.test(page.html) ||
-    /id="[^"]*(cookie|cep|newsletter|consent)[^"]*"/i.test(page.html)
+    /class="[^"]*(cookie|cep|newsletter|consent)[^"]*"/i.test(pageHtml) ||
+    /id="[^"]*(cookie|cep|newsletter|consent)[^"]*"/i.test(pageHtml)
   );
 }

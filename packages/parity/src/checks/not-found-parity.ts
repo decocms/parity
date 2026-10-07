@@ -122,5 +122,5 @@ function isNotFoundTest(page: PageCapture): boolean {
 }
 
 function hasNotFoundText(page: PageCapture): boolean {
-  return NOT_FOUND_TEXT_PATTERNS.some((re) => re.test(page.html));
+  return NOT_FOUND_TEXT_PATTERNS.some((re) => re.test(page.html ?? ""));
 }

@@ -1,6 +1,13 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // The package's `exports` point at `dist/` for node; tests should not need a build first.
+  resolve: {
+    alias: {
+      "@decocms/vtex-cms": fileURLToPath(new URL("../vtex-cms/src/index.ts", import.meta.url)),
+    },
+  },
   test: {
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
     exclude: ["node_modules", "dist", "tests/e2e/**"],

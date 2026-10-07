@@ -13,6 +13,7 @@ import { capturePage } from "../engine/collect.ts";
 import { computeVerdict } from "../engine/verdict.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { createRunDir, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
+import { resolveDeprecatedPagesLimit } from "../util/pages.ts";
 import type {
   CheckResult,
   FlowCapture,
@@ -30,6 +31,9 @@ export interface CacheOptions {
   prod: string;
   cand: string;
   urls?: string;
+  /** Max pages to crawl from the sitemap. */
+  limit?: number;
+  /** @deprecated Use `limit`. Kept for one release cycle (issue #413). */
   pages?: number;
   viewports?: string;
   concurrency?: number;
@@ -52,7 +56,7 @@ export async function cacheCommand(opts: CacheOptions): Promise<number> {
     .map((s) => s.trim())
     .filter((s): s is Viewport => s === "mobile" || s === "desktop");
   const concurrency = Math.max(1, Math.min(opts.concurrency ?? 6, 8));
-  const limit = opts.pages ?? 30;
+  const limit = resolveDeprecatedPagesLimit(opts, 30);
   const candOnly = opts.candOnly ?? false;
   const t0 = Date.now();
 
@@ -133,11 +137,9 @@ export async function cacheCommand(opts: CacheOptions): Promise<number> {
     // Run only the cache-coverage check
     const rc: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
     const ignore: ParityIgnore = {
-      ignoreSelectorsVisual: [],
       ignoreRequestPatterns: [],
       ignoreConsolePatterns: [],
       ignoreMetaKeys: [],
-      toleratedDomDrift: {},
     };
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),

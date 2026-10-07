@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { median } from "../../src/engine/benchmark.ts";
-import { deltaTone, pctChange, speedup } from "../../src/report/benchmark-html.ts";
+import {
+  aggregatePaginationSteps,
+  aggregatePaginationTotal,
+  aggregatePhase,
+  median,
+  type StepTiming,
+} from "../../src/engine/benchmark.ts";
+import { deltaTone, pctChange, speedup, speedupHeadline } from "../../src/report/benchmark-html.ts";
 
 // The benchmark's number-crunching is what the client-facing headline rests on
 // ("X× mais rápido", the per-step deltas and their good/bad colour). If any of
@@ -44,6 +50,100 @@ describe("pctChange", () => {
   it("keeps a decimal below 1% so a green cell never reads -0%", () => {
     expect(pctChange(1000, 997)).toBe("-0.3%");
     expect(pctChange(1000, 1003)).toBe("+0.3%");
+  });
+});
+
+// #408 — a step that hit the cap must not be reported as a passing measurement,
+// and one lucky sample among several timeouts must not launder the whole phase
+// to `ok: true`. See engine/benchmark.ts aggregatePhase / waitReady / navigateWithHover.
+
+function sample(ms: number, ok: boolean, note?: string): StepTiming {
+  return { step: "pdp-entry", ms, ok, note };
+}
+
+describe("aggregatePhase", () => {
+  it("is ok when every sample is ok", () => {
+    const agg = aggregatePhase("pdp-entry", [sample(200, true), sample(210, true)]);
+    expect(agg.ok).toBe(true);
+  });
+
+  it("is NOT ok when only one of three samples passed — `some` used to launder this to ok:true", () => {
+    const agg = aggregatePhase("pdp-entry", [
+      sample(180, true),
+      sample(12_000, false, "cap"),
+      sample(12_000, false, "cap"),
+    ]);
+    expect(agg.ok).toBe(false);
+    // The median is still dominated by the two capped samples — the report
+    // must not present that number as trustworthy.
+    expect(agg.ms).toBe(12_000);
+  });
+
+  it("surfaces a failing sample's note over an unrelated ok sample's note", () => {
+    const agg = aggregatePhase("pdp-entry", [
+      sample(180, true, "produto sem variante de cor — etapa não aplicável"),
+      sample(12_000, false, "atingiu o cap de espera"),
+    ]);
+    expect(agg.note).toBe("atingiu o cap de espera");
+  });
+
+  it("an empty sample set is not ok (nothing was measured)", () => {
+    expect(aggregatePhase("pdp-entry", []).ok).toBe(false);
+  });
+});
+
+describe("aggregatePaginationTotal / aggregatePaginationSteps", () => {
+  const pass = (scrolls: StepTiming[]) => ({
+    home: sample(0, true),
+    homeToPlp: sample(0, true),
+    pagination: scrolls,
+    pdp: sample(0, true),
+    shelf: sample(0, true),
+    variant: sample(0, true),
+    screenshots: {},
+  });
+
+  it("total is not ok when one of several passes capped on a scroll", () => {
+    const measured = [
+      pass([{ step: "pagination-1", ms: 800, ok: true }]),
+      pass([{ step: "pagination-1", ms: 5_000, ok: false, note: "cap" }]),
+    ];
+    expect(aggregatePaginationTotal(measured).ok).toBe(false);
+  });
+
+  it("per-index step is not ok when any pass's sample at that index failed", () => {
+    const measured = [
+      pass([{ step: "pagination-1", ms: 800, ok: true }]),
+      pass([{ step: "pagination-1", ms: 5_000, ok: false, note: "cap" }]),
+    ];
+    expect(aggregatePaginationSteps(measured)[0]?.ok).toBe(false);
+  });
+});
+
+describe("speedupHeadline", () => {
+  it("is reliable and matches speedup() when both sides measured cleanly", () => {
+    const prod = { totalMs: 3000, inconclusive: false };
+    const cand = { totalMs: 1000, inconclusive: false };
+    const head = speedupHeadline(prod, cand);
+    expect(head.reliable).toBe(true);
+    expect(head.value).toBe(speedup(prod.totalMs, cand.totalMs));
+  });
+
+  it("is NOT reliable when the prod side hit a cap — a bare multiplier would be a lie", () => {
+    // Mirrors the farmrio.com.br incident: prod's total is inflated by two
+    // 12s timeouts, which is exactly what made 7.8x print instead of ~1x.
+    const prod = { totalMs: 48_056, inconclusive: true };
+    const cand = { totalMs: 6_162, inconclusive: false };
+    const head = speedupHeadline(prod, cand);
+    expect(head.reliable).toBe(false);
+  });
+
+  it("is NOT reliable when the cand side is inconclusive, even if prod is clean", () => {
+    const head = speedupHeadline(
+      { totalMs: 3000, inconclusive: false },
+      { totalMs: 1000, inconclusive: true },
+    );
+    expect(head.reliable).toBe(false);
   });
 });
 

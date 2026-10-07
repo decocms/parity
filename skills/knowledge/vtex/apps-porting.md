@@ -21,7 +21,7 @@
 
 ## Props from block tree
 
-The `parity migrate` bundle's `component-map.json` has the mapped props. The
+The `parity capture` bundle's `component-map.json` has the mapped props. The
 `blocks.json` has the raw block tree from `window.__RUNTIME__`. Use `props` to
 populate CMS defaults; `component` field gives the React component class name
 from the VTEX app.

@@ -29,11 +29,9 @@ describe("checks registry (used by parity check)", () => {
       candFlows: [],
       rc: { cep: "01310-100", selectors: {}, skipSteps: [] },
       ignore: {
-        ignoreSelectorsVisual: [],
         ignoreRequestPatterns: [],
         ignoreConsolePatterns: [],
         ignoreMetaKeys: [],
-        toleratedDomDrift: {},
       },
       outDir: "/tmp",
       viewports: ["mobile" as const],

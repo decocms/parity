@@ -13,6 +13,32 @@ The `parity-specialist` picks ONE of these per turn; the `runner` executes it.
 - Never fake single-site with `parity run --prod X --cand X` — it self-diffs and
   wastes a run. `run` now rejects a missing `--prod`.
 
+## The other fork: which component instrument
+
+Three commands touch a single component and they are not interchangeable. Picking
+the wrong one costs a full capture and a round of "is it the component or the
+page?".
+
+| Question you have | Command | What it gives you |
+| --- | --- | --- |
+| *Which components exist on this site?* | `parity capture` | Inventory. Detects components across the sitemap and writes `migration-plan.json` — the contract the whole migration runs on. Run once per site, resumable. |
+| *Same, but I only want one page's components, no plan* | `parity extract` | Same detection engine, single snapshot, no plan and no theme. Narrower; prefer `capture` unless you explicitly do not want a plan. |
+| *Is this pixel-identical to prod?* | `parity heatmap` | The gate. Zero tolerance, every viewport from mobile to 2560px, no LLM. Answers `identical` / `differs` / `inconclusive` — and `inconclusive` (different sizes, selector matched ≠1, fonts not loaded, prod not stable against itself) is **not** a pass. Each hotspot comes back named: which element, which property, how many px. |
+| *Why does THIS component look different?* | `parity section` | Compares one selector on both sides **where the site puts it** — HTML diff, screenshots, computed styles, heatmap, and with `--prompt` a bundle the `fixer` reads. |
+
+**`heatmap` decides, `section` explains, `capture` discovers.** Gate a loop on
+`heatmap`; reach for `section` once it has told you something is wrong.
+
+**`capture` discovers, `section` compares.** If you already know which component
+is wrong, you want `section`; running a capture to answer that is minutes spent
+to re-learn what the plan already says.
+
+The confounder to know about: `section` measures the component **on a loaded
+page**, so a difference can be the component, or a lazy image above it that had
+not loaded, or a carousel on slide 2, or a cookie banner shifting everything
+down. When a `section` delta does not reproduce between runs, suspect the page
+before suspecting the component.
+
 ## `parity run` — the main loop command
 
 ```
@@ -33,11 +59,88 @@ parity run --prod <prodUrl> --cand <candUrl> --pages-file <path>   # cross-path 
 ```
 parity section --prod <prod+path> --cand <cand+path> --selector '<sel>' --prompt
 parity section ... --selector '<prodSel>' --cand-selector '<candSel>' --prompt
+parity section ... --selector '<sel>' --box-tree
 ```
 
 Focused HTML + screenshot + computed-style diff of a single section. `--prompt`
 emits a `*-bundle.json` + `*-prompt.md` the `fixer` reads directly. Use
 `--cand-selector` when the ported component's selector differs.
+
+**`--box-tree` when the component "looks a little off".** Walks the whole
+subtree on both sides and prints numeric deltas, biggest first:
+
+```
+header>div[0]         margin-top    32px → 24px    -8
+header>div[0]         justify-self  center → start
+header>div[1]>img[0]  object-fit    cover → contain
+```
+
+Reach for this instead of another screenshot round. A screenshot pair tells you
+something is wrong; this tells you what and by how much, deterministically and
+with no LLM call. It is the difference between "the top margin is wrong" and a
+line a `fixer` can act on. 1px differences are dropped as rounding noise.
+
+## `parity bench` — one component, isolated
+
+```
+parity bench --component <Name> --prod <source harness> --cand <target harness> --props <file>
+parity bench --component <Name> --prod <live url> --prod-selector '<sel>' --cand <target harness>
+```
+
+The tightest loop available to a `porter`: mounts the component alone at
+`/__parity/bench`, runs the box-tree and motion diffs on it, and with
+`--fail-on-diff` exits 1 until it is clean. Seconds per run, so it is the check
+to use WHILE writing a component rather than after.
+
+It needs the harness route in the target —
+`skills/knowledge/parity/bench-harness.md` has the contract and a reference
+implementation. Without it, fall back to `parity section --box-tree` on the real
+page and accept that a difference may be the page rather than the component.
+
+Feed it real props from the source CMS, not placeholders: a component fed
+placeholder content converges on placeholder layout.
+
+## `parity states` — hover, focus and animation parity
+
+```
+parity states --prod <prod+path> --cand <cand+path> --selector '<sel>'
+parity states ... --selector '<prodSel>' --cand-selector '<candSel>' --json
+```
+
+Reach for this the moment the feedback is about *behaviour* rather than layout —
+"the hover is different", "the menu animation is gone", "it feels instant now".
+`--box-tree` compares the resting frame; this compares what the component does.
+
+Two signals. **Declared motion**: transitions and animations as longhands per
+interactive element, plus the resolved `@keyframes` bodies (names are NOT
+compared — they differ across stacks by nature; the steps are). **Hover
+effects**: hovers each interactive element, re-reads the box tree, and reports
+which effects prod has that cand lost:
+
+```
+LOST    hdr>nav[0]>a[2] (Sale) — prod moves [background-color, color] on hover; cand moves nothing
+```
+
+Exits 1 on a lost effect or any motion finding, so it can gate a page's closure.
+
+## `parity locate` — is this the same element on both sides?
+
+```
+parity locate --prod <url> --cand <url> --label 'S/S Rio' --viewports mobile,tablet,desktop
+```
+
+Finds an element by `data-section` value or by the text it starts with, on both
+sides, and prints the box, the type and **the node it matched on each side**.
+Refuses when either side has more than one candidate rather than taking the
+first.
+
+Use it before reporting any "X is offset by Npx" finding. The hand-written
+version of this measurement — query all elements, filter by text, take
+`[0]` — matched an inner card on one side and an outer `<section>` on the other
+and produced a 219px offset that did not exist. A measurement whose subject is
+unstated cannot be checked, so this command always names it.
+
+Exits 1 when a label could not be located on both sides.
 
 ## `parity benchmark` — navigation-timing sign-off
 
@@ -74,19 +177,26 @@ category worse than prod — "equal or better") and a **Agentic Navigation** com
 ## `parity cache` — CDN cache opportunities (cand-side)
 
 ```
-parity cache --cand <candUrl> --pages 30
+parity cache --cand <candUrl> --limit 30
 parity cache --cand <candUrl> --cand-only
 ```
 
 Fast crawl grouping requests by caching opportunity — catches a migrated build
 shipping uncached assets. `--cand-only` skips the prod comparison.
 
-## `parity cache-gap` — what breaks the worker's cache key (cand-only)
+## `parity cache probe` — what breaks the worker's cache key (cand-only)
+
+`parity cache-gap` is a deprecated alias for this (issue #415) — still works,
+prints a warning naming `cache probe`.
 
 ```
-parity cache-gap --url <candUrl> --pages 20
-parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0
+parity cache probe --url <candUrl> --limit 20
+parity cache probe --url <candUrl> --dir <repoPath> --loaders --limit 0
 ```
+
+`--pages` is always a list of paths everywhere in parity (`run`/`audit`/
+`extract`/`capture`); `cache`/`cache probe` take the page COUNT via `--limit <n>`
+instead (`--pages <n>` still works there but is deprecated — see issue #413).
 
 Repeated-request probe over plain HTTP, no browser. Three phases: measures the
 edge hit rate per route; then re-requests each proven-hitting route decorated

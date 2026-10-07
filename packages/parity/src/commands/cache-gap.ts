@@ -19,9 +19,13 @@ import { renderHtmlReport } from "../report/render.ts";
 import { createRunDir, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
 import type { CheckResult, Issue, Run, Viewport } from "../types/schema.ts";
 import { runWithConcurrency } from "../util/concurrency.ts";
+import { resolveDeprecatedPagesLimit } from "../util/pages.ts";
 
 export interface CacheGapOptions {
   url: string;
+  /** Routes for the breadth phase (0 skips the HTML phase). */
+  limit?: number;
+  /** @deprecated Use `limit`. Kept for one release cycle (issue #413). */
   pages?: number;
   urls?: string;
   samples?: number;
@@ -479,7 +483,7 @@ export async function cacheGapCommand(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function selectRoutes(opts: CacheGapOptions): Promise<string[]> {
-  const max = opts.pages ?? 20;
+  const max = resolveDeprecatedPagesLimit(opts, 20);
   if (max === 0) return [];
   if (opts.urls) {
     const raw = existsSync(opts.urls)

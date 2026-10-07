@@ -72,8 +72,8 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
     pageIssues.push(...checkJsonLd(pair));
     issues.push(...pageIssues);
 
-    const prodSnap = snapshotDom(pair.prod.html);
-    const candSnap = snapshotDom(pair.cand.html);
+    const prodSnap = snapshotDom(pair.prod.html ?? "");
+    const candSnap = snapshotDom(pair.cand.html ?? "");
     pageSnapshots.push({
       pageKey: pair.key,
       pageLabel: labelForPageKey(pair.key),
@@ -128,8 +128,8 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
 }
 
 function checkMetaRobots(pair: { prod: PageCapture; cand: PageCapture; key: string }): Issue[] {
-  const prodMeta = snapshotDom(pair.prod.html).meta.robots ?? "";
-  const candMeta = snapshotDom(pair.cand.html).meta.robots ?? "";
+  const prodMeta = snapshotDom(pair.prod.html ?? "").meta.robots ?? "";
+  const candMeta = snapshotDom(pair.cand.html ?? "").meta.robots ?? "";
   const prodIndexable = !/\bnoindex\b/i.test(prodMeta);
   const candIndexable = !/\bnoindex\b/i.test(candMeta);
   const prodFollowable = !/\bnofollow\b/i.test(prodMeta);
@@ -196,8 +196,8 @@ function checkXRobotsHeader(pair: { prod: PageCapture; cand: PageCapture; key: s
 }
 
 function checkCanonical(pair: { prod: PageCapture; cand: PageCapture; key: string }): Issue[] {
-  const prodSnap = snapshotDom(pair.prod.html);
-  const candSnap = snapshotDom(pair.cand.html);
+  const prodSnap = snapshotDom(pair.prod.html ?? "");
+  const candSnap = snapshotDom(pair.cand.html ?? "");
   const prodCanon = prodSnap.meta.canonical;
   const candCanon = candSnap.meta.canonical;
   const out: Issue[] = [];
@@ -247,11 +247,11 @@ function checkCanonical(pair: { prod: PageCapture; cand: PageCapture; key: strin
 
 function checkHreflang(pair: { prod: PageCapture; cand: PageCapture; key: string }): Issue[] {
   const re = /<link[^>]+rel=["']alternate["'][^>]+hreflang=["']([^"']+)["']/gi;
-  const prodLangs = [...pair.prod.html.matchAll(re)]
+  const prodLangs = [...(pair.prod.html ?? "").matchAll(re)]
     .map((m) => m[1])
     .filter(Boolean)
     .sort();
-  const candLangs = [...pair.cand.html.matchAll(re)]
+  const candLangs = [...(pair.cand.html ?? "").matchAll(re)]
     .map((m) => m[1])
     .filter(Boolean)
     .sort();
@@ -275,8 +275,8 @@ function checkHreflang(pair: { prod: PageCapture; cand: PageCapture; key: string
 
 function checkJsonLd(pair: { prod: PageCapture; cand: PageCapture; key: string }): Issue[] {
   const out: Issue[] = [];
-  const prodLd = extractJsonLd(pair.prod.html);
-  const candLd = extractJsonLd(pair.cand.html);
+  const prodLd = extractJsonLd(pair.prod.html ?? "");
+  const candLd = extractJsonLd(pair.cand.html ?? "");
 
   const productDiff = diffProductSchema(prodLd, candLd);
   if (productDiff.prodOnly) {

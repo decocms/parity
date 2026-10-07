@@ -1,6 +1,6 @@
 ---
 name: parity-specialist
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Read, Grep]
 ---
 
@@ -14,7 +14,7 @@ guess flags.
 ## Inputs
 
 `state` (migration.json), `task` ("full-run" | "section" | "benchmark" | "vitals"
-| "cache" | "cache-gap" | "health"), optional `extra_args`.
+| "cache" | "cache-probe" | "health"), optional `extra_args`.
 
 ## The fork
 
@@ -22,12 +22,22 @@ guess flags.
 - Only the candidate is up, no prod baseline → **single-site** (`e2e` / `audit`).
   Never `parity run --prod X --cand X` — it self-diffs and wastes a run.
 
+**And the component fork — `capture` discovers, `section` compares.** If you
+already know which component is wrong, reach for `section`. Running a capture to
+answer that spends minutes re-learning what `migration-plan.json` already says.
+`parity extract` is the same detection engine without the plan — narrower, and
+rarely what you want. Full table: `skills/knowledge/parity/commands.md`.
+
+A `section` delta is measured **on a loaded page**, so it can be the component,
+or a lazy image above it, or a carousel on slide 2, or a cookie banner. When a
+delta does not reproduce between runs, suspect the page before the component.
+
 ## Decision table
 
 | task | condition | command |
 |---|---|---|
 | full-run | pagePairs is empty | `parity run --prod <prodUrl> --cand <candUrl> --visual-pages 5` |
-| full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages-file <path>` (write the pagePairs file first, as `prod->cand` lines) |
+| full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages "<prodPath>-><candPath>,<samePath>"` — `--pages` takes `prod->cand` pairs inline, so there is no file to write (this agent has no Write tool) |
 | full-run | fast pre-check | `parity run --prod <prodUrl> --cand <candUrl> --preset smoke` (then `--preset full` when smoke is clean) |
 | full-run | scope to one area | `parity run --prod <prodUrl> --cand <candUrl> --only <modules> --why "<reason>"` |
 | section | selector same both sides | `parity section --prod <prod+path> --cand <cand+path> --selector "<sel>" --prompt` |
@@ -37,15 +47,20 @@ guess flags.
 | vitals | **iterating** on one page's perf (quick regression signal between edits) | `parity vitals --prod <prodUrl> --cand <candUrl> --urls <path> --no-lighthouse` |
 | vitals | **final** validation / need PageSpeed-comparable numbers + opportunities to feed `perf-optimizer` | `parity vitals --prod <prodUrl> --cand <candUrl> --urls <path>` (Lighthouse is the default) |
 | vitals | localize a vitals regression across the site | `parity vitals --prod <prodUrl> --cand <candUrl> --limit 10 --no-lighthouse` (fast sweep to find WHERE), then re-run the worst page(s) without `--no-lighthouse` |
-| cache | candidate shipping uncached assets | `parity cache --cand <candUrl> --pages 30` |
-| cache-gap | HTML hit rate low / suspected cache-key leak | `parity cache-gap --url <candUrl> --pages 20` |
-| cache-gap | loader entry sizing, eviction suspicion | `parity cache-gap --url <candUrl> --dir <repoPath> --loaders --pages 0` |
-| cache-gap | full sweep after a cache config change | `parity cache-gap --url <candUrl> --dir <repoPath> --pages 20 --loaders` |
+| cache | candidate shipping uncached assets | `parity cache --cand <candUrl> --limit 30` |
+| cache-probe | HTML hit rate low / suspected cache-key leak | `parity cache probe --url <candUrl> --limit 20` |
+| cache-probe | loader entry sizing, eviction suspicion | `parity cache probe --url <candUrl> --dir <repoPath> --loaders --limit 0` |
+| cache-probe | full sweep after a cache config change | `parity cache probe --url <candUrl> --dir <repoPath> --limit 20 --loaders` |
 
-`cache` vs `cache-gap`: `cache` asks whether static assets are cacheable by the
-browser/CDN; `cache-gap` asks whether the worker's own HTML and loader caches
-actually HIT, and which decorations break their keys. Different questions —
-picking the wrong one answers something nobody asked.
+Note: `--pages` is always a comma-separated list of PATHS across parity
+(`run`/`audit`/`extract`/`capture`) — never a count. `cache`/`cache probe` take a
+count via `--limit <n>` (see issue #413). Don't reuse `--pages <n>` here just
+because it worked on `cache-gap` in a previous release — it's deprecated and
+warns.
+
+`cache` asks whether static assets are cacheable by the browser/CDN; `cache
+probe` asks whether the worker's own HTML and loader caches actually HIT, and
+which decorations break their keys.
 
 ## Fast vs real vitals — the fork that matters
 
@@ -74,7 +89,7 @@ can always pass `--urls /,/path-a,/path-b` to scope explicitly.
 
 ## Output
 
-For `cache-gap`, do NOT report `verdict.score` as a parity score — it is computed
+For `cache probe`, do NOT report `verdict.score` as a parity score — it is computed
 from cache checks and is not comparable to a parity run. Extract instead:
 `checks[].data.decorations` (any `verdict: "leak"` names the param that breaks
 the key), `checks[].data.degraded` (routes that never cache), and
@@ -89,4 +104,4 @@ from "the cache works, there are simply too many isolates".
 
 After `runner` executes it, read `parity-output/runs/<latest>/report.json`
 (via Read) and extract: `{"score": N, "topIssues": [...first 5...], "verdict": "pass|warn|fail"}`.
-Return that extraction as a second JSON object.
+Return that extraction on its own `PARITY_RESULT: {…}` line.

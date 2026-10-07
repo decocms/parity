@@ -6,6 +6,7 @@ import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
@@ -26,7 +27,7 @@ import {
   type Platform,
   type SiteProfile,
   detectPlatform,
-  profileForPlatform,
+  detectSiteProfile,
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
@@ -48,13 +49,7 @@ import {
 import { groupIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { compareToBaseline, loadBaseline } from "../storage/baselines.ts";
-import {
-  createRunDir,
-  findPreviousRun,
-  newRunId,
-  writeRunReportHtml,
-  writeRunReportJson,
-} from "../storage/fs.ts";
+import { createRunDir, findComparableRuns, findPreviousRun, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
 import { JsonlWriter, checkToJsonl } from "../storage/jsonl.ts";
 import type {
   CheckResult,
@@ -72,6 +67,7 @@ import type {
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import { parsePageList, validatePageEntry } from "../util/pages.ts";
 import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
 import { serveRunAndBlock } from "./serve.ts";
 
@@ -266,6 +262,38 @@ const PRESETS: Record<NonNullable<RunOptions["preset"]>, PresetDefaults> = {
 };
 
 /**
+ * Which flows to capture once module selection (`--only`/`--skip`) is in play.
+ *
+ * Issue #350: an explicit `--flows` used to be UNIONED with everything the selected modules need,
+ * so `--flows plp` silently became all eight flows — and eight flows launching in parallel exhaust
+ * the launch-phase budget, so the run timed out and reported a partial result. An explicit flag is
+ * a scope, not an additive hint.
+ *
+ * The trap that made it easy to miss: the union fired for users who never passed `--only`. The
+ * interactive module prompt writes `opts.only` as soon as any module is unchecked, and unchecking
+ * one module does not shrink the flow set — `e2e` alone needs 7 flows and every other module needs
+ * `homepage`, so 7-of-8 modules still resolves to all 8.
+ *
+ * `starved` is the flows the selected modules wanted that an explicit `--flows` left out; the
+ * caller warns about them. Silently widening the scope was the bug, and silently narrowing it would
+ * be the same mistake pointed the other way.
+ *
+ * Exported for unit testing; not meant to be called outside `runCommand`.
+ */
+export function resolveScopedFlows(args: {
+  /** Parsed `--flows`/`--flow`. Empty when the user did not set it. */
+  explicitFlows: FlowName[];
+  /** What the selected modules need captured (a Set, as `resolveSelection` returns it). */
+  selectionFlows: Iterable<FlowName>;
+}): { flows: FlowName[]; starved: FlowName[] } {
+  const needed = Array.from(args.selectionFlows);
+  const flows =
+    args.explicitFlows.length > 0 ? Array.from(new Set(args.explicitFlows)) : Array.from(new Set(needed));
+  const starved = needed.filter((f) => !flows.includes(f));
+  return { flows, starved };
+}
+
+/**
  * Issue #178 (problem 2): `--pages`/`--pages-file` only scope the
  * visual-diff and vitals-extra-pages capture passes (see
  * `resolveExplicitPages` below, used for `visualPathsLimit`/`visualPaths`).
@@ -413,13 +441,45 @@ function applyLlmOptions(opts: RunOptions): string | null {
 export function evaluateFailOnGate(
   allIssues: Issue[],
   failOn: string[],
+  verdictStatus?: Verdict["status"],
 ): { exitCode: 0 | 1; message?: string } {
+  // An inconclusive run has no issues to filter — it measured nothing — so the severity gate below
+  // would pass it as clean. "No evidence" must not be indistinguishable from "evidence, all good"
+  // to a CI gate, which is the whole failure in #350.
+  if (verdictStatus === "inconclusive") {
+    return {
+      exitCode: 1,
+      message: "\n  ✖ run inconclusivo — nenhum check executou, não há resultado para aprovar — exit 1",
+    };
+  }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
   if (blocking.length === 0) return { exitCode: 0 };
   return {
     exitCode: 1,
     message: `\n  ✖ ${blocking.length} issue(s) bloqueante(s) [${failOn.join(", ")}] — exit 1`,
   };
+}
+
+/**
+ * How many prior comparable runs the score band looks at. Enough to show a
+ * spread, few enough that a month-old run does not widen today's band.
+ */
+const SCORE_BAND_RUNS = 4;
+
+/** Just the check names and statuses from a saved report, for the band. */
+function readRunChecks(reportPath: string): Array<{ name: string; status: CheckResult["status"] }> {
+  try {
+    const raw = JSON.parse(readFileSync(reportPath, "utf8")) as {
+      checks?: Array<{ name?: string; status?: string }>;
+    };
+    return (raw.checks ?? [])
+      .filter((c): c is { name: string; status: CheckResult["status"] } =>
+        typeof c.name === "string" && typeof c.status === "string",
+      )
+      .map((c) => ({ name: c.name, status: c.status }));
+  } catch {
+    return [];
+  }
 }
 
 export async function runCommand(rawOpts: RunOptions): Promise<number> {
@@ -489,18 +549,15 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv);
-    profile = earlyProdHtml
-      ? profileForPlatform(detectPlatform({ url: opts.prod, html: earlyProdHtml }))
-      : "commerce";
+    profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
   }
   const isContentProfile = profile === "content";
+  let moduleDropReason: string | undefined;
   if (isContentProfile && !opts.only && !opts.skip) {
     opts.only = "seo,visual,vitals,cache,console,html,network";
-    console.log(
-      chalk.dim(
-        "  profile: content → skipping e2e module (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force",
-      ),
-    );
+    moduleDropReason =
+      "profile: content → e2e module dropped (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force";
+    console.log(chalk.yellow(`  INCONCLUSIVE: ${moduleDropReason}`));
   }
 
   const selection = resolveSelection({ only: opts.only, skip: opts.skip });
@@ -517,22 +574,28 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
 
   let flows: FlowName[];
   if (hasSelection) {
-    // Narrow to what the selected modules actually need, unioned with any
-    // flows the user explicitly asked for via --flows/--flow — but don't
-    // force-capture flows nothing selected needs (that's the whole point
-    // of scoping: a lighter/faster run). Issue: M3 module selection.
     const explicitFlows = userSetFlows
       ? (opts.flows
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean) as FlowName[])
       : [];
-    flows = Array.from(new Set([...explicitFlows, ...selection.flows]));
+    const scoped = resolveScopedFlows({ explicitFlows, selectionFlows: selection.flows });
+    flows = scoped.flows;
     console.log(
       chalk.dim(
-        `  modules: ${selection.modules.join(", ") || "(none)"} → flows: ${flows.join(",")}`,
+        `  modules: ${selection.modules.join(", ") || "(none)"} → flows: ${flows.join(",")}${
+          explicitFlows.length > 0 ? " (scoped by --flows)" : ""
+        }`,
       ),
     );
+    if (scoped.starved.length > 0) {
+      console.log(
+        chalk.yellow(
+          `  ! --flows leaves out ${scoped.starved.join(",")}, which the selected modules capture from — those checks may have nothing to analyze`,
+        ),
+      );
+    }
   } else {
     flows = opts.flows.split(",").map((s) => s.trim()) as FlowName[];
     if (!interactivePromptShown) {
@@ -1012,8 +1075,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       const prodPdp = findPdpCapture(allFlowCaptures, "prod");
       const candPdp = findPdpCapture(allFlowCaptures, "cand");
       if (prodPdp && candPdp) {
-        const fpProd = fingerprintPdp(prodPdp.html);
-        const fpCand = fingerprintPdp(candPdp.html);
+        const fpProd = fingerprintPdp(prodPdp.html ?? "");
+        const fpCand = fingerprintPdp(candPdp.html ?? "");
         const verdict = await matchPdps(fpProd, fpCand);
         if (verdict !== "same") {
           spinner.warn(
@@ -1396,6 +1459,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       moduleVerdicts.length > 0
         ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
         : computeVerdict(checks, allIssues, { pagesAnalyzed });
+    // Record a module an automatic profile decision dropped so a report
+    // reader — human or agent — can tell "e2e was not run" apart from "e2e
+    // found nothing" (#409, #417: inconclusive is a state, not an absence).
+    if (moduleDropReason) {
+      verdict.modulesSkipped = [{ module: "e2e", reason: moduleDropReason }];
+    }
 
     // Score trend vs the last completed run against the same host pair AND
     // (when this run used module selection) the same module set — a run
@@ -1410,6 +1479,30 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     const previousRun = prevRun
       ? { ...prevRun, scoreDelta: verdict.score - prevRun.score }
       : undefined;
+
+    // The band the score sits in. A bare integer that moves nine points on a
+    // CSS corner radius trains people to ignore the tool; the same integer with
+    // its spread — and the name of the check that flipped — is honest and still
+    // steerable. Read from the last few COMPARABLE runs, so the comparison is
+    // same host pair, same score version, same module set.
+    const bandRuns = findComparableRuns(
+      opts.output,
+      {
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        excludeRunId: runId,
+        scoreVersion: verdict.scoreVersion,
+        modulesRun: verdict.modulesRun,
+      },
+      SCORE_BAND_RUNS,
+    );
+    const scoreBand = computeScoreBand(
+      { verdict, checks },
+      bandRuns.map((r) => ({
+        score: r.score,
+        checks: readRunChecks(r.reportPath),
+      })),
+    );
 
     let baselineSection: Run["baseline"] | undefined;
     if (opts.baseline) {
@@ -1462,6 +1555,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       durationMs: Date.now() - startedAt,
       verdict,
       previousRun,
+      scoreBand,
       topIssues,
       issues: allIssues,
       checks,
@@ -1510,7 +1604,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
-    const failOnGate = evaluateFailOnGate(allIssues, failOn);
+    const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;
@@ -1639,7 +1733,7 @@ export function parsePagePair(entry: string): PagePathPair {
  * DO NOT validate against the prod site here — invalid paths just yield 404
  * captures and surface as obvious diffs later.
  */
-function resolveExplicitPages(
+export function resolveExplicitPages(
   pagesFile: string | undefined,
   pagesList: string | undefined,
 ): PagePathPair[] | null {
@@ -1652,13 +1746,11 @@ function resolveExplicitPages(
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !l.startsWith("#"));
+    for (const line of lines) validatePageEntry(line, [], true);
     return lines.map(parsePagePair);
   }
   if (pagesList) {
-    const parts = pagesList
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parts = parsePageList(pagesList, { allowPairs: true, fallback: [] });
     if (parts.length === 0) return null;
     return parts.map(parsePagePair);
   }
@@ -1882,14 +1974,19 @@ function printSummary(
   meta: { promotedCount: number; deprecatedCount: number; platform: Platform },
 ): void {
   const { verdict } = run;
-  const emoji =
-    verdict.status === "pass"
+  const inconclusive = verdict.status === "inconclusive";
+  const emoji = inconclusive
+    ? chalk.dim("○")
+    : verdict.status === "pass"
       ? chalk.green("✔")
       : verdict.status === "warn"
         ? chalk.yellow("⚠")
         : chalk.red("✖");
-  const score =
-    verdict.status === "pass"
+  // No number for an inconclusive run: printing `0/100` reads as "terrible", and printing anything
+  // else reads as a measurement. Nothing was measured.
+  const score = inconclusive
+    ? chalk.dim("—")
+    : verdict.status === "pass"
       ? chalk.green(verdict.score)
       : verdict.status === "warn"
         ? chalk.yellow(verdict.score)
@@ -1905,15 +2002,32 @@ function printSummary(
         : chalk.dim(`  (= run anterior: ${prev.score})`);
 
   console.log("");
-  console.log(
-    `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
-  );
+  if (inconclusive) {
+    // Say what happened instead of showing a score line — a number here is what made #350
+    // dangerous, since `100/100` got quoted as a result.
+    console.log(`  ${emoji}  parity INCONCLUSIVE · nothing was measured (0 checks ran)`);
+  } else {
+    console.log(
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
+    );
+  }
   console.log(
     `     checks: ${chalk.green(verdict.checksPassed)} pass · ${chalk.red(verdict.checksFailed)} fail · ${chalk.dim(`${verdict.checksSkipped} skipped`)}`,
   );
   console.log(
     `     issues: ${chalk.red(verdict.critical)} critical · ${chalk.yellow(verdict.high)} high · ${verdict.medium} medium · ${chalk.dim(`${verdict.low} low`)}`,
   );
+  // Beside the score, not buried: a reader who sees the integer and not its
+  // stability will quote the integer. A flipping check is why the number moves
+  // when the code does not, and naming it turns "the score is unreliable" into
+  // "this check is unreliable", which someone can act on.
+  const band = run.scoreBand;
+  const bandLine = band ? formatScoreBand(band) : null;
+  if (band && bandLine) {
+    console.log(`     ${chalk.dim(bandLine)}`);
+    const caveat = scoreBandCaveat(band);
+    if (caveat) console.log(`     ${chalk.yellow("⚠")} ${caveat}`);
+  }
   // Right under the score, not at the end: a reader who sees the number and not its limits will
   // quote the number. Issue #292.
   for (const c of run.caveats ?? []) {

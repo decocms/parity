@@ -5,11 +5,12 @@ import type {
   PageCapture,
   Side,
   Viewport,
+  WebVitalStat,
   WebVitals,
   WebVitalsStats,
-  WebVitalStat,
 } from "../types/schema.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
+import { acceptCookieBanner } from "./cookie-banner.ts";
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
 const DEBUG_START = Date.now();
@@ -130,7 +131,9 @@ async function captureVitalsSample(
 ): Promise<WebVitals | null> {
   const page = await context.newPage();
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs }).catch(() => undefined);
+    await page
+      .goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs })
+      .catch(() => undefined);
     await page
       .waitForLoadState("networkidle", { timeout: Math.min(4_000, timeoutMs) })
       .catch(() => undefined);
@@ -378,8 +381,7 @@ async function responseToEntry(resp: Response): Promise<NetworkEntry> {
   // buffer binary assets just to count bytes.
   const contentLength = parseIntOrNull(headers["content-length"]);
   const bytes =
-    contentLength ??
-    (isSmallTextResource(req.resourceType()) ? await safeBodySize(resp) : null);
+    contentLength ?? (isSmallTextResource(req.resourceType()) ? await safeBodySize(resp) : null);
   return {
     url: resp.url(),
     method: req.method(),
@@ -448,6 +450,109 @@ export const SKELETON_SELECTOR =
   "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
 
 /**
+ * Bring a freshly navigated page to a state two captures of it can agree on.
+ *
+ * Every capture path in this repo runs some prefix of the same sequence —
+ * `parity section`, `states`, `heatmap`, `capture`/`migrate` — and they had
+ * drifted into five hand-copied variants. That is not just repetition: noise
+ * reduction is the open problem for pixel comparison, so every improvement to
+ * settling had to be applied five times or four of them stayed noisy.
+ *
+ * The steps are all opt-out rather than opt-in, because the safe default is to
+ * wait longer, and a caller skipping one should have to say so. The existing
+ * callers differ for real reasons and pass flags accordingly: `states` never
+ * scrolls (it measures hover on one component, and scrolling is pure cost),
+ * `migrate` skips the font reload and the layout-stable read (it predates
+ * both), and `section` scrolls only when it is going to take a screenshot.
+ *
+ * Navigation stays with the caller: they use different timeouts and disagree
+ * about what an HTTP error means, and folding that in here would make this a
+ * second, worse `goto`.
+ */
+export interface SettlePageOptions {
+  /** Extra ms to wait before measuring anything. */
+  waitMs?: number;
+  /** Reload when only optional fonts were still pending. */
+  fonts?: boolean;
+  /** Wait for the document to stop growing, and report whether it did. */
+  layoutStable?: boolean;
+  /** Pin carousels, freeze animations, pause media. */
+  stabilize?: boolean;
+  /** Accept a visible cookie-consent banner so it does not overlap the capture. */
+  dismissCookies?: boolean;
+  /** Scroll the whole document so lazy content loads. */
+  scroll?: boolean;
+  scrollBudgetMs?: number;
+  /** Wait for skeletons to resolve. Defaults to whatever `scroll` is. */
+  skeletons?: boolean;
+}
+
+export interface SettlePageResult {
+  /** Present when `layoutStable` ran — lets a caller say it gave up. */
+  settle?: LayoutSettle;
+}
+
+export async function settlePage(
+  page: Page,
+  opts: SettlePageOptions = {},
+): Promise<SettlePageResult> {
+  const {
+    waitMs = 0,
+    fonts = true,
+    layoutStable = true,
+    stabilize = true,
+    dismissCookies = false,
+    scroll = true,
+    scrollBudgetMs = 30_000,
+    skeletons = scroll,
+  } = opts;
+
+  const out: SettlePageResult = {};
+  if (waitMs > 0) await page.waitForTimeout(waitMs);
+  // `waitMs` is a guess about the other side's timing; this is the measurement.
+  if (fonts) await reloadIfOptionalFonts(page, waitMs);
+  if (layoutStable) out.settle = await waitForLayoutStable(page);
+  if (dismissCookies) await acceptCookieBanner(page).catch(() => undefined);
+
+  // Before the screenshot AND before any computed-style read: the motivating
+  // bug for this step is a section that shifts between visible and invisible
+  // mid-rotation, which moves both. Capped so a wedged page cannot hang here.
+  if (stabilize) {
+    await Promise.race([
+      stabilizeCarousels(page).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 3_000)),
+    ]);
+  }
+
+  // Issue #51: lazy content and Tailwind JIT classes only resolve once the
+  // page has scrolled and the skeletons have settled. Without it a capture can
+  // catch a frame where the candidate still shows its SSR placeholder.
+  if (scroll) {
+    await Promise.race([
+      scrollFullPage(page, scrollBudgetMs).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, scrollBudgetMs + 2_000)),
+    ]);
+  }
+  if (skeletons) {
+    await Promise.race([
+      waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 5_000)),
+    ]);
+  }
+  // Pinned once more AFTER the scroll and the skeleton wait, which together can
+  // take ~35s: a 5s autoplay advances several times in that window, so the pin
+  // above is long gone by the time the screenshot fires and prod and cand end up
+  // photographed on different slides.
+  if (stabilize && (scroll || skeletons)) {
+    await Promise.race([
+      stabilizeCarousels(page).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 3_000)),
+    ]);
+  }
+  return out;
+}
+
+/**
  * Poll the page until skeleton placeholders disappear (or `maxMs` elapses).
  *
  * Heavy storefronts (VTEX intelligent search shelves, Shopify collection
@@ -469,6 +574,114 @@ export async function waitForSkeletonsToResolve(page: Page, maxMs = 10_000): Pro
     if (count === 0) return;
     await page.waitForTimeout(500).catch(() => undefined);
   }
+}
+
+/** What `waitForLayoutStable` observed, so a caller can say it gave up. */
+export interface LayoutSettle {
+  /** True when the signature stopped changing before the budget ran out. */
+  stable: boolean;
+  /** `document.body.scrollHeight` at the last sample. */
+  heightPx: number;
+  waitedMs: number;
+  samples: number;
+}
+
+/** Consecutive identical samples that count as settled. */
+const SETTLE_SAMPLES = 3;
+const SETTLE_INTERVAL_MS = 200;
+
+/**
+ * Wait until the page stops growing, then let the caller measure.
+ *
+ * A fixed `--wait` is a guess about how long the other side takes, and the
+ * guess is systematically wrong for the comparison this tool exists to make. A
+ * legacy storefront renders its product grid server-side; the port fetches
+ * shopper-dependent data in the browser. A settle tuned to the first measures
+ * the second before its cells exist, and the diff then reports
+ * `body rect.height 57038px → 5892px` — a 51,000px "regression" that is
+ * entirely "you looked too early". Moving rendering from the server to the
+ * client is a normal thing for a migration to do, so this is the common case,
+ * not an edge one.
+ *
+ * The signature is height plus element count, because a grid that fills a
+ * fixed-height container changes the second and not the first. Never throws,
+ * and never silently succeeds: when the budget runs out the caller gets
+ * `stable: false` and is expected to say so next to the numbers.
+ */
+export async function waitForLayoutStable(page: Page, maxMs = 8_000): Promise<LayoutSettle> {
+  const start = Date.now();
+  const sample = () =>
+    page
+      .evaluate(() => ({
+        height: document.body?.scrollHeight ?? 0,
+        elements: document.querySelectorAll("*").length,
+      }))
+      .catch(() => null);
+
+  let last: { height: number; elements: number } | null = null;
+  let repeats = 0;
+  let samples = 0;
+  while (Date.now() - start < maxMs) {
+    const now = await sample();
+    samples++;
+    if (!now) break;
+    repeats =
+      last && now.height === last.height && now.elements === last.elements ? repeats + 1 : 0;
+    last = now;
+    if (repeats + 1 >= SETTLE_SAMPLES) {
+      return { stable: true, heightPx: now.height, waitedMs: Date.now() - start, samples };
+    }
+    await page.waitForTimeout(SETTLE_INTERVAL_MS).catch(() => undefined);
+  }
+  return {
+    stable: false,
+    heightPx: last?.height ?? 0,
+    waitedMs: Date.now() - start,
+    samples,
+  };
+}
+
+/**
+ * Re-navigate when the page declares `font-display: optional`.
+ *
+ * `optional` gives the browser a zero-length swap period: on a page's
+ * first-ever view the font file is not in cache yet, so the fallback face
+ * paints and never swaps. `document.fonts.ready` resolves and
+ * `document.fonts.check()` answers true — the face did load, it just did not
+ * get used — so nothing in the page contradicts you.
+ *
+ * A fresh browser therefore measures the fallback's metrics. One real heading
+ * came back 2.7% wider than production at every size, which is a text-width
+ * delta with no cause on the page. Note which tier that lands in: computed
+ * `font-size` and `font-weight` do not depend on which face painted, so the
+ * type rows are honest either way. What a fallback face corrupts is measured
+ * width — the px tier — where a phantom delta is indistinguishable from a real
+ * spacing regression.
+ *
+ * The fix is a second visit with the file cached. Only pages that actually
+ * declare `optional` pay for it, and the caller is told so it can say so.
+ */
+export async function reloadIfOptionalFonts(page: Page, waitMs = 0): Promise<boolean> {
+  const optional = await page
+    .evaluate(() => {
+      for (const face of document.fonts) {
+        if (face.display === "optional") return true;
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (!optional) return false;
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+  if (waitMs > 0) await page.waitForTimeout(waitMs).catch(() => undefined);
+  return true;
+}
+
+/** One line for the reader when the page never settled. */
+export function formatSettleCaveat(side: string, settle: LayoutSettle): string | null {
+  return settle.stable
+    ? null
+    : `${side}: layout still changing after ${settle.waitedMs}ms (height ${settle.heightPx}px) — measured anyway, so a large rect delta may be a timing artifact`;
 }
 
 /**

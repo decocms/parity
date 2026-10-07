@@ -58,11 +58,18 @@ Filing one of these re-opens a decision the user already made, every round.
 ## Error / observation
 <file:line, selector, or URL>
 
+## Source
+<path in the source repo, whenever the plan row has a `file`>
+
 ## Fix hint
 <smallest actionable change>
 ```
 
 Body ≤ 1200 chars. Longer context → link to the parity report instead.
+
+The `## Source` line is the highest-leverage field in the template: it turns a
+"measure and guess" fix into a "read the class string and copy it" fix. Omit it only
+in live-only mode, where there is no source file to point at.
 
 ## Importing from parity report
 

@@ -1,6 +1,6 @@
 ---
 name: fallbacker
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
@@ -58,7 +58,8 @@ You receive:
 
 5. **Commit.** `git add <file> .deco/ && git commit -m "fix(cls): add LoadingFallback to <name>"`
 
-Return JSON: `{"ok": true, "section": "<name>", "measured": {"mobile": {"w":..,"h":..}, "desktop": {...}}, "gates": "pass|fail"}`
+End your reply with one prefixed line:
+`PARITY_RESULT: {"ok": true, "section": "<name>", "measured": {"mobile": {"w":..,"h":..}, "desktop": {...}}, "gates": "pass|fail"}`
 
 ## Rules
 

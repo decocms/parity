@@ -6,8 +6,7 @@ import type { Page } from "playwright";
 import { pickPlpFromHomeHtml } from "../checks/plp-pagination.ts";
 import { parseSitemap } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import { scrollFullPage, waitForSkeletonsToResolve } from "../engine/collect.ts";
+import { settlePage } from "../engine/collect.ts";
 import { firstProductHref } from "../migrate/pdp-discovery.ts";
 import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
@@ -21,7 +20,12 @@ import {
   nodeFetchBytes,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
-import { isGlobalRole, planComponentDedup, toMigratedComponent } from "../migrate/bundle.ts";
+import {
+  isGlobalRole,
+  planComponentDedup,
+  structuralSignatures,
+  toMigratedComponent,
+} from "../migrate/bundle.ts";
 import { jsonExporter } from "../migrate/exporters/json.ts";
 import { markdownExporter } from "../migrate/exporters/markdown.ts";
 import { htmlExporter } from "../migrate/exporters/html.ts";
@@ -37,8 +41,15 @@ import {
 
 import { getTargetPlaybook, getTargetTheme, TARGET_NAMES } from "../migrate/targets/index.ts";
 import {
+  defaultSearchRoots,
   detectSource,
   getSource,
+  type FindSourceResult,
+  type SourceProject,
+  readSourceProject,
+  type SourceCandidate,
+  findSourceCandidates,
+  formatSourceHunt,
   liveOnly,
   SOURCE_KINDS,
   type Source,
@@ -67,6 +78,7 @@ import type {
   ThemeBundle,
 } from "../types/migrate.ts";
 import type { Viewport } from "../types/schema.ts";
+import { PLP_PDP_AUTO_TOKENS, parsePageList } from "../util/pages.ts";
 import { parseViewport } from "./section.ts";
 
 /**
@@ -96,6 +108,11 @@ export interface MigrateOptions {
   source?: string;
   /** Override source detection, e.g. "vtex-io" | "deco-fresh" | "live-only". */
   sourceKind?: string;
+  /**
+   * Skip the on-disk hunt for a source repo. For scripted runs that already
+   * know there is no source (and for the finder's own tests).
+   */
+  noSourceHunt?: boolean;
   refresh?: boolean;
   /** Open the generated index.html in the browser when done. */
   open?: boolean;
@@ -134,6 +151,16 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     console.error(chalk.red(`--format inválido: ${opts.format} (use md|json|both)`));
     return 2;
   }
+  let pageTokens: string[];
+  try {
+    pageTokens = parsePageList(opts.pages, {
+      tokens: PLP_PDP_AUTO_TOKENS,
+      fallback: ["/", "category-auto", "pdp-auto"],
+    });
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
+    return 2;
+  }
   let playbook: string | undefined;
   if (opts.target) {
     playbook = getTargetPlaybook(opts.target);
@@ -162,6 +189,12 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     }
     source = s;
   }
+  // When no --source was given, LOOK before falling back. `live-only` used to
+  // be a silent success: a plan reading "Live site only (no source code)" while
+  // the original repo sat one directory away. Recorded on the plan either way,
+  // so a claim of "no source" can show that it looked.
+  let sourceHunt: FindSourceResult | null = null;
+  let sourceProject: SourceProject | null = null;
   if (opts.source) {
     if (!existsSync(opts.source)) {
       console.error(chalk.red(`--source não encontrado: ${opts.source}`));
@@ -174,6 +207,21 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `  source: ${source.label} — ${sourceInventory.components.length} component(s) from code`,
       ),
     );
+    // Names alone were all a source repo ever contributed. Read the detail too:
+    // which file defines each component, what it imports, the verbatim `Props`
+    // block (which on deco IS the CMS schema), where the real token config
+    // lives, and what the CMS has published per page.
+    sourceProject = readSourceProject(opts.source, sourceInventory.components);
+    for (const note of sourceProject.notes) console.log(chalk.dim(`  ${note}`));
+  } else if (!opts.noSourceHunt) {
+    sourceHunt = findSourceCandidates({
+      url: opts.url,
+      roots: defaultSearchRoots(),
+    });
+    const message = formatSourceHunt(sourceHunt);
+    // A found candidate is a warning, not dim chrome — the whole point is that
+    // it should be hard to walk past.
+    console.log(sourceHunt.candidates.length > 0 ? chalk.yellow(message) : chalk.dim(message));
   }
 
   const host = safeHost(opts.url);
@@ -224,12 +272,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
           // Scroll to trigger lazy sections (footer etc.) BEFORE the screenshot
           // + theme scrape, so below-the-fold content isn't blank.
-          await Promise.race([stabilizeCarousels(page).catch(() => undefined), sleep(3_000)]);
-          await Promise.race([scrollFullPage(page, 30_000).catch(() => undefined), sleep(32_000)]);
-          await Promise.race([
-            waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-            sleep(5_000),
-          ]);
+          // `fonts`/`layoutStable` off to preserve what this path has always
+          // done — it predates both. Turning them on is a behaviour change
+          // that belongs with someone measuring capture stability, not with
+          // the extraction that moved this code.
+          await settlePage(page, { fonts: false, layoutStable: false });
           samples.push(await scrapeThemeSamples(page));
           const shot = resolve(runDir, "screenshots", `${vp}.png`);
           await page
@@ -247,6 +294,17 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
               .catch(() => "");
             stack = classifyLiveStack(pageHtml, cookieNames);
             console.log(chalk.dim(`  stack: ${describeStack(stack)}`));
+            // A framework fingerprint is proof a source repo exists. Capturing
+            // without --source then reconstructs from screenshots what the repo
+            // states outright — say so loudly instead of silently degrading.
+            if (!opts.source && stack.frontend !== "unknown") {
+              console.warn(
+                chalk.red(
+                  `  ! live-only capture, but the live HTML is ${stack.frontend} (${stack.evidence.join(", ")}) — a source repo exists.
+    Re-run with --source <repo> for structural porting (real class strings, not measured pixels).`,
+                ),
+              );
+            }
             const rawAssets = await collectSiteAssets(page);
             const fetchBytes = async (url: string) =>
               (await browserFetchBytes(page, url)) ?? (await nodeFetchBytes(url));
@@ -304,7 +362,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
-        resolvedPages = await resolvePages(page, opts.url, opts.pages, homeHtml, platform);
+        resolvedPages = await resolvePages(page, opts.url, pageTokens, homeHtml, platform);
         sitemapUrls = await discoverSitemapUrls(page, opts.url);
       } finally {
         await page.close().catch(() => undefined);
@@ -412,20 +470,60 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         bundle,
         source: { kind: source.kind, label: source.label, dir: opts.source ?? null },
         inventory: sourceInventory,
+        ...(sourceHunt
+          ? {
+              searched: {
+                roots: sourceHunt.roots,
+                candidates: sourceHunt.candidates.map((c: SourceCandidate) => ({
+                  dir: c.dir,
+                  kind: c.kind,
+                  why: c.why,
+                })),
+              },
+            }
+          : {}),
+        ...(sourceProject
+          ? {
+              project: {
+                file: "source-project.json",
+                components: sourceProject.totals.components,
+                pages: sourceProject.totals.pages,
+                tokenFiles: sourceProject.tokenFiles,
+                withPropsSchema: Object.values(sourceProject.components).filter(
+                  (d) => d.propsBlock,
+                ).length,
+              },
+            }
+          : {}),
       }),
       loadPlan(runDir),
     );
     const plan = merged.plan;
     savePlan(runDir, plan);
+
+    // The project detail is a separate artifact on purpose. The plan is
+    // committed and has to stay small (a real 20-component plan is ~8 KB); a
+    // repo's Props blocks and page compositions are orders of magnitude bigger
+    // and are regenerable from the source repo. The plan carries the summary
+    // and the path.
+    if (sourceProject) {
+      const projectPath = resolve(runDir, "source-project.json");
+      writeFileSync(projectPath, `${JSON.stringify(sourceProject, null, 2)}\n`, "utf8");
+      console.log(
+        chalk.dim(
+          `  source-project.json — ${sourceProject.totals.components} component detail(s), ${sourceProject.totals.pages} CMS page(s), ${sourceProject.tokenFiles.length} token file(s)`,
+        ),
+      );
+    }
     if (merged.carried.length) {
       console.log(
         chalk.gray(`  plan: carried ${merged.carried.length} recorded decision(s) forward`),
       );
     }
-    if (merged.droppedWithDecisions.length) {
+    if (merged.keptUncaptured.length) {
       console.log(
         chalk.yellow(
-          `  plan: ${merged.droppedWithDecisions.length} component(s) with recorded decisions are no longer in the capture — ${merged.droppedWithDecisions.join(", ")}`,
+          `  plan: ${merged.keptUncaptured.length} row(s) kept although this capture no longer sees them — ${merged.keptUncaptured.join(", ")}. They carry a decision or were added by hand; the capture owns the captured row set, not rows it cannot see.`,
         ),
       );
     }
@@ -514,12 +612,7 @@ async function capturePages(
     try {
       await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-      await Promise.race([stabilizeCarousels(page).catch(() => undefined), sleep(3_000)]);
-      await Promise.race([scrollFullPage(page, 30_000).catch(() => undefined), sleep(32_000)]);
-      await Promise.race([
-        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-        sleep(5_000),
-      ]);
+      await settlePage(page, { fonts: false, layoutStable: false });
 
       let detected = await detectComponents(page, { llm: cfg.llm });
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
@@ -599,16 +692,10 @@ async function capturePages(
 async function resolvePages(
   page: Page,
   baseUrl: string,
-  pagesSpec: string | undefined,
+  tokens: string[],
   homeHtml: string,
   platform: Platform,
 ): Promise<ResolvedPage[]> {
-  // Default to the canonical e-commerce trio: home + a PLP + a PDP.
-  const tokens = (pagesSpec ?? "/,category-auto,pdp-auto")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
   const out: ResolvedPage[] = [];
   // PLP comes from the home HTML we already loaded via the browser — no fetch.
   const plp = pickPlpFromHomeHtml(homeHtml, baseUrl);
@@ -667,34 +754,6 @@ async function discoverSitemapUrls(page: Page, baseUrl: string): Promise<string[
     return urls;
   } catch {
     return [];
-  }
-}
-
-/**
- * Cheap in-page structural signature per selector (tag + digit-free class set
- * + direct-child count). Same signature ⇒ treated as the same component for
- * dedup. Digits are stripped so hashed/utility class variants still match.
- */
-async function structuralSignatures(page: Page, selectors: string[]): Promise<string[]> {
-  try {
-    return await page.evaluate((sels: string[]) => {
-      return sels.map((s) => {
-        let el: Element | null = null;
-        try {
-          el = document.querySelector(s);
-        } catch {
-          return "";
-        }
-        if (!el) return "";
-        const cls = Array.from(el.classList)
-          .filter((c) => !/\d/.test(c))
-          .sort()
-          .join(".");
-        return `${el.tagName}|${cls}|${el.children.length}`;
-      });
-    }, selectors);
-  } catch {
-    return selectors.map(() => "");
   }
 }
 
@@ -856,6 +915,3 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolveTimeout) => setTimeout(resolveTimeout, ms));
-}

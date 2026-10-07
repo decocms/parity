@@ -29,11 +29,9 @@ function flow(side: "prod" | "cand", steps: StepCapture[]): FlowCapture {
 
 const RC: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
 const IGNORE: ParityIgnore = {
-  ignoreSelectorsVisual: [],
   ignoreRequestPatterns: [],
   ignoreConsolePatterns: [],
   ignoreMetaKeys: [],
-  toleratedDomDrift: {},
 };
 
 function ctx(prod: FlowCapture[], cand: FlowCapture[]): CheckContext {

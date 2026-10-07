@@ -254,6 +254,9 @@ export const REPORT_CSS = `
   .dash-hero-info .verdict-text.pass { color: var(--state-good); }
   .dash-hero-info .verdict-text.warn { color: var(--state-warn); }
   .dash-hero-info .verdict-text.fail { color: var(--state-bad); }
+  /* Muted on purpose: an inconclusive run has no result, so it should not compete for attention
+     with a real pass/fail the way a red or green headline would. */
+  .dash-hero-info .verdict-text.inconclusive { color: var(--text-muted); }
   .dash-hero-info .verdict-sub { color: var(--text-secondary); font-size: 14px; }
   .dash-hero-info .verdict-meta { color: var(--text-muted); font-size: 12px; margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap; }
   .dash-hero-info .verdict-meta span strong { color: var(--text-primary); font-weight: 600; }
@@ -348,6 +351,7 @@ export const REPORT_CSS = `
   .status-warn { background: rgba(245, 166, 35, 0.15); color: var(--state-warn); }
   .status-fail { background: rgba(229, 72, 77, 0.15); color: var(--state-bad); }
   .status-skipped { background: rgba(138, 147, 166, 0.15); color: var(--text-muted); }
+  .status-inconclusive { background: rgba(138, 147, 166, 0.15); color: var(--text-muted); }
 
   /* Issue card v2 */
   .issue {
@@ -603,6 +607,13 @@ export const REPORT_CSS = `
     border-color: color-mix(in srgb, var(--state-info) 30%, transparent);
   }
   .vd-badge.dim { color: var(--text-muted); }
+  /* A page whose comparison failed to run (LLM error) is "not measured", not a defect —
+     muted grey like the module-status inconclusive pill, never the alarm red of .bad (#410). */
+  .vd-badge.inconclusive {
+    background: rgba(138, 147, 166, 0.15);
+    color: var(--text-muted);
+    border-color: rgba(138, 147, 166, 0.3);
+  }
   .vd-badge.sev-critical { background: var(--critical); color: white; border-color: var(--critical); }
   .vd-badge.sev-high { background: var(--high); color: white; border-color: var(--high); }
   .vd-badge.sev-medium { background: var(--medium); color: #1a1a1a; border-color: var(--medium); }

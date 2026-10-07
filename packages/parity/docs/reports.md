@@ -1,17 +1,25 @@
 # Reports
 
-Every parity command that produces HTML writes **one self-contained file** — CSS, JS and
-screenshots inlined — so a report can be attached to an email or dropped on a static host
-without carrying an asset folder.
+CSS and JS are always inlined. Whether **screenshots** are inlined too — and so whether the
+`.html` file is safe to email or drop on a static host by itself — depends on which command wrote
+it:
 
-| Output | Written by | Shape |
-| --- | --- | --- |
-| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dark dashboard, sidebar + tab per module |
-| `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle |
-| `<outDir>/report.html` | `parity migrate` | Light card stack: theme, assets, block mapping, per-page inventory |
-| `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways |
+| Output | Written by | Shape | Self-contained? |
+| --- | --- | --- | --- |
+| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dark dashboard, sidebar + tab per module | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
+| `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle | Yes — screenshots are base64 data URIs (`src/report/benchmark-html.ts`) |
+| `<outDir>/report.html` | `parity capture` | Light card stack: theme, assets, block mapping, per-page inventory | Yes — screenshots are base64 data URIs (`src/migrate/exporters/html.ts`) |
+| `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways | Yes — carries no screenshots at all, just text/metrics (`src/report/deck-html.ts`) |
 
 Distinguish a `run` report from a `benchmark` report by the `<title>`.
+
+## `report.json` does not keep raw page HTML
+
+`flowCaptures[].pages[].html` is only kept in memory while checks run (html-structural,
+meta-seo, image-health, …); `writeRunReportJson` strips it before writing `report.json`
+to disk. A full run's raw HTML across ~96 pages was ~88 MB, 95% of the file, and no
+reader — `report`, `prompt`, `explain`, `compare`, `report.html` itself — ever read it
+back. Need a page's raw HTML? Capture it standalone with `parity html --url <url>`.
 
 ## Template kits
 

@@ -12,6 +12,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }));
 
 import { visualRegressionKeyframes } from "../../src/checks/visual-regression.ts";
+import { readCache } from "../../src/checks/lib/parity-cache.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -404,17 +405,21 @@ describe("visualRegressionKeyframes", () => {
     delete process.env.ANTHROPIC_API_KEY;
   });
 
-  it("emits 'failed' verdict for the page when LLM throws", async () => {
+  it("emits 'failed' verdict (not 'pass') for the page when the vision call errors, and writes nothing to the cache (#410)", async () => {
     process.env.ANTHROPIC_API_KEY = "sk-test";
+    // Simulates any of the ways a vision call can die (413, 400, timeout, ...) —
+    // all of them used to collapse into `null` and read as "no differences found".
     mockCreate.mockRejectedValue(new Error("LLM down"));
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const prodPath = join(dir.path, "p.png");
     const candPath = join(dir.path, "c.png");
     makePng(prodPath, 50, 50, [0, 0, 0]);
     makePng(candPath, 50, 50, [255, 255, 255]);
+    const cacheDir = join(dir.path, "cache");
     const r = await visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
+        cacheDir,
         prodPages: [
           makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
         ],
@@ -423,9 +428,14 @@ describe("visualRegressionKeyframes", () => {
         ],
       }),
     );
-    // LLM error returns null; visualSemanticDiff swallows it via console.error.
-    // The page verdict still gets evaluated based on differences === [].
-    expect(r.data?.visualDiff).toBeDefined();
+    const vd = r.data?.visualDiff as { results: Array<{ verdict: string }>; pagesFailed: number };
+    expect(vd.results[0]?.verdict).toBe("failed");
+    expect(vd.results[0]?.verdict).not.toBe("pass");
+    expect(vd.pagesFailed).toBe(1);
+    // A failed-only run must not report the check as clean, and the bad verdict
+    // must not get pinned into the cache for the next run to blindly reuse.
+    expect(r.status).not.toBe("pass");
+    expect(readCache(cacheDir)).toEqual({});
     delete process.env.ANTHROPIC_API_KEY;
     spy.mockRestore();
   });
