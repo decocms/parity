@@ -143,6 +143,7 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 | `fixer` | Sonnet | Resolves ONE GitHub issue → commit + PR |
 | `reviewer` | Sonnet | Approves or blocks a PR before merge |
 | `qa` | Sonnet | Pixel-identical gate on a PR's preview deploy — fails closed |
+| `security` | Sonnet | Third gate on sensitive diffs (auth, account, cart, checkout, server fns) — fails closed |
 | `reconciler` | Sonnet | Ports ONE source change made after the cut, without undoing hand-fixes |
 | `fallbacker` | Sonnet | Sizes a `LoadingFallback` to prod's real measured rect |
 | `perf-optimizer` | Sonnet | Applies the transform catalog to Lighthouse opportunities |

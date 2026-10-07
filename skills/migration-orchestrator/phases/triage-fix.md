@@ -60,13 +60,25 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    `cand_url` must be the PR's preview, never localhost: the dev server is on
    the base branch and would measure code the PR has not applied — the same
    reason step 4 refuses to advance on an unmerged fix.
+3c. **Security gate.** Per `budget.securityGate` (`sensitive` default | `always` |
+   `off`): run `gh pr diff <pr> --name-only` through `runner` and, when any path
+   or its content touches a sensitive surface, invoke the Task tool with
+   `subagent_type: "security"` (`pr_number`, `pr_url`, `target_dir`,
+   `conventions`, `creds` if the user gave a test login). Sensitive means:
+   auth/login/session/cookies, account/orders/addresses/wishlist, cart/checkout/
+   payment, server functions / invoke / API routes, worker-entry or cache
+   headers, env/secrets, proxies. `approved: false` → re-spawn the `fixer` with
+   its `blockers`, max 2 cycles, then escalate. Not sensitive → record
+   `security: "skipped"`; `off` → `"off"`.
 
-   Why both: `reviewer` reads the diff and `qa` looks at the page. Clean code
+   Why all three: `reviewer` reads the diff, `qa` looks at the page and
+   `security` hunts what neither can see — another customer's data. `reviewer`
+   reads the diff and `qa` looks at the page. Clean code
    that renders wrong passes the first and fails the second, and it is the
    failure a client notices. A `qa` verdict of `inconclusive` is NOT a pass —
    it means nothing was measured, and it blocks exactly like a rejection.
 
-   **Record both gates in `state.gates[<pr>]`** as they resolve. Without it a
+   **Record the gates in `state.gates[<pr>]`** as they resolve. Without it a
    compaction or a `/parity:resume` re-enters `fix` with no memory of whether
    QA ran, and "only a PR approved by BOTH gates merges" becomes a claim with no
    evidence — where the path of least resistance is to merge.
@@ -85,7 +97,8 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    round advances with that issue excluded. An escalation with no stated exit
    stalls the phase.
 4. **Merge gate.** Merge only when `state.gates[<pr>].review === "approved"`
-   **and** `state.gates[<pr>].qa === "identical"`:
+   **and** `state.gates[<pr>].qa === "identical"` **and**
+   `state.gates[<pr>].security` is `"approved"`, `"skipped"` or `"off"`:
    - `gh pr merge <pr> --squash --auto` when auto-merge is enabled.
    - If branch protection blocks auto-merge, **pause and ask the user to merge**
      — do NOT continue to `parity` against an unmerged fix (the dev server would
@@ -106,6 +119,8 @@ fix and its preview deploy shows all fixes together**. Process issues
    base}` to `state.stack`.
 3. Build check + **the review gate** exactly as merge mode — the `reviewer` sees
    only the incremental diff against `<base>`, which is the right unit to review.
+   Run the **security gate (3c)** per PR as well: it reads the diff, so it is
+   attributable to the PR even in a stack.
    **The QA gate does not run per-PR here.** A stacked PR's preview contains its
    own fix plus every fix beneath it, so a `differs` there is not attributable to
    that PR, and with no merge gate the verdict would block nothing anyway. QA
