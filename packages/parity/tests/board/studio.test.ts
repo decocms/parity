@@ -58,10 +58,73 @@ function recorder(items: { id: string; title: string; status: string }[] = []) {
 }
 
 describe("studioConfigFromEnv", () => {
-  it("devolve null quando falta url ou token — o board nunca derruba a migração", () => {
-    expect(studioConfigFromEnv({} as NodeJS.ProcessEnv)).toBeNull();
-    expect(studioConfigFromEnv({ PARITY_STUDIO_URL: "x" } as NodeJS.ProcessEnv)).toBeNull();
-    expect(studioConfigFromEnv({ PARITY_STUDIO_TOKEN: "y" } as NodeJS.ProcessEnv)).toBeNull();
+  const noSession = { readSession: () => null };
+
+  it("devolve null sem env completo e sem sessão do CLI — o board nunca derruba a migração", () => {
+    expect(studioConfigFromEnv({} as NodeJS.ProcessEnv, noSession)).toBeNull();
+    expect(
+      studioConfigFromEnv(
+        { PARITY_STUDIO_URL: "https://x.example" } as NodeJS.ProcessEnv,
+        noSession,
+      ),
+    ).toBeNull();
+    expect(
+      studioConfigFromEnv({ PARITY_STUDIO_TOKEN: "y" } as NodeJS.ProcessEnv, noSession),
+    ).toBeNull();
+  });
+
+  it("sem env, usa a sessão do `decocms auth login` (session.<host>.json em ~/deco)", () => {
+    const files: string[] = [];
+    const c = studioConfigFromEnv({ HOME: "/h" } as NodeJS.ProcessEnv, {
+      readSession: (f) => {
+        files.push(f);
+        return { target: "https://studio.decocms.com", accessToken: "tok", expiresAt: 2_000 };
+      },
+      now: () => 1_000,
+    });
+    expect(files).toEqual(["/h/deco/session.studio.decocms.com.json"]);
+    expect(c).toEqual({ url: "https://studio.decocms.com/mcp/self", token: "tok" });
+  });
+
+  it("a org vem de PARITY_STUDIO_ORG ou do path de PARITY_STUDIO_URL, que também escolhe o host", () => {
+    const session = () => ({ target: "https://s.example", accessToken: "tok" });
+    expect(
+      studioConfigFromEnv({ HOME: "/h", PARITY_STUDIO_ORG: "acme" } as NodeJS.ProcessEnv, {
+        readSession: session,
+      })?.url,
+    ).toBe("https://s.example/api/acme/mcp/self");
+    const files: string[] = [];
+    const c = studioConfigFromEnv(
+      { HOME: "/h", PARITY_STUDIO_URL: "https://s.example/api/acme/mcp/self" } as NodeJS.ProcessEnv,
+      {
+        readSession: (f) => {
+          files.push(f);
+          return session();
+        },
+      },
+    );
+    expect(files).toEqual(["/h/deco/session.s.example.json"]);
+    expect(c?.url).toBe("https://s.example/api/acme/mcp/self");
+  });
+
+  it("sessão vencida: renova pelo CLI uma vez; se continuar vencida, cai pro terminal", () => {
+    let refreshed = 0;
+    let exp = 500;
+    const deps = {
+      readSession: () => ({ accessToken: "tok", expiresAt: exp }),
+      refresh: () => {
+        refreshed++;
+      },
+      now: () => 1_000,
+    };
+    expect(studioConfigFromEnv({ HOME: "/h" } as NodeJS.ProcessEnv, deps)).toBeNull();
+    expect(refreshed).toBe(1);
+    deps.refresh = () => {
+      refreshed++;
+      exp = 5_000;
+    };
+    expect(studioConfigFromEnv({ HOME: "/h" } as NodeJS.ProcessEnv, deps)?.token).toBe("tok");
+    expect(refreshed).toBe(2);
   });
 
   it("completa um host simples com o endpoint raiz", () => {

@@ -1,4 +1,8 @@
-node_modules/
+# No trailing slash, deliberately: `node_modules/` matches a DIRECTORY only,
+# so a *symlink* named node_modules is not ignored by it. That is how an
+# absolute symlink into another local worktree got committed in 3f3ce6b and
+# hung every CI install for a day — see the fix commit for the full story.
+node_modules
 dist/
 coverage/
 parity-output/
@@ -45,3 +49,13 @@ bun-debug.log*
 parity-output*/
 vitals-check-output/
 .claude/
+
+# CLI Tour (docs/cli-tour). Só a fonte é versionada: index.html (o documento)
+# e build-single.py (o empacotador). O HTML único que ele gera tem ~48 MB e
+# ficaria permanente no histórico de todo clone — fica fora, e é regerado sob
+# demanda com os comandos do README. runs/ e logs/ são os artefatos brutos de
+# execução: 1.7 GB, com arquivos acima do limite de 100 MB por arquivo.
+docs/cli-tour/runs/
+docs/cli-tour/logs/
+docs/cli-tour/parity-cli-tour.html
+vtex-cms-output/

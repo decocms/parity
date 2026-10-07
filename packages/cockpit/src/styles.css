@@ -1,0 +1,10 @@
+/* The deco design system: tokens, fonts, Tailwind v4, tw-animate-css, shadcn.
+   Vendored under vendor/decocms-ui (scripts/sync-ui.ts). Its own @import
+   "tailwindcss" and url(../assets/fonts/…) resolve from inside that tree. */
+@import "../vendor/decocms-ui/styles/global.css";
+
+/* Tailwind v4 auto-detects the app's own sources, but the vendored tree sits
+   outside the default scan root, so name it explicitly for classes used there
+   plus this app's components. */
+@source "../vendor/decocms-ui/components";
+@source "./";

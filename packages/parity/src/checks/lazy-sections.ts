@@ -44,8 +44,8 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
     // info instead of high, with an explicit label.
     const candIsIntentionallyEager = detectIntentionalEager({
       candSections,
-      candHtml: pair.cand.html,
-      prodHtml: pair.prod.html,
+      candHtml: pair.cand.html ?? "",
+      prodHtml: pair.prod.html ?? "",
     });
 
     if (onlyProd.length > 0) {

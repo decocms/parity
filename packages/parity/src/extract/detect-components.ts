@@ -161,14 +161,42 @@ export function sanitizeDetectedComponents(components: DetectedComponent[]): Det
  * (e.g. `minicart`) even if it happens to sit inside a lower-priority
  * large one.
  */
+/**
+ * Landmark roles whose own box is allowed to be empty.
+ *
+ * A `<header>` with `height: 0` and absolutely-positioned children is a
+ * positioning shell, not an invisible element — it is a common overlay-header
+ * pattern, and the zero-area filter below dropped it silently. On one real
+ * migration that meant the plan had a `footer` row and NO `header` row, so the
+ * one global component whose difference was deliberate and permanent was the
+ * one component the plan could not record a decision about.
+ *
+ * Deliberately narrow: the filter exists to keep noise out, and loosening it
+ * for every element would let every zero-height wrapper back in. These four are
+ * enumerated explicitly by the detector, so a false positive here is bounded.
+ */
+const ZERO_AREA_ALLOWED = new Set(["header", "footer", "nav", "banner"]);
+
 export function dedupeByContainment(candidates: RawCandidate[]): RawCandidate[] {
-  const valid = candidates.filter((c) => c.rect.width > 0 && c.rect.height > 0);
+  const valid = candidates.filter(
+    (c) => (c.rect.width > 0 && c.rect.height > 0) || ZERO_AREA_ALLOWED.has(c.role),
+  );
   const sorted = [...valid].sort((a, b) => boxArea(b.rect) - boxArea(a.rect));
   const accepted: RawCandidate[] = [];
   for (const candidate of sorted) {
-    const containedInAccepted = accepted.some(
-      (a) => a.priority >= candidate.priority && containmentRatio(candidate.rect, a.rect) >= 0.9,
-    );
+    // A zero-area box has no meaningful containment relationship in either
+    // direction: `containmentRatio` divides by the candidate's area, so an
+    // empty box would read as 0% contained (never dropped) while itself
+    // "containing" nothing. Skip the check for it rather than letting the
+    // arithmetic decide.
+    const containedInAccepted =
+      boxArea(candidate.rect) > 0 &&
+      accepted.some(
+        (a) =>
+          boxArea(a.rect) > 0 &&
+          a.priority >= candidate.priority &&
+          containmentRatio(candidate.rect, a.rect) >= 0.9,
+      );
     if (containedInAccepted) continue;
     accepted.push(candidate);
   }

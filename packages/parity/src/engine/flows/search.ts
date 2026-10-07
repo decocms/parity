@@ -136,7 +136,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     if (step1Status === "failed") return { pages, steps };
 
     // Resolve search terms (with-results + no-results)
-    const terms = await resolveSearchTerms(ctx.baseUrl, homeCap.html, {
+    const terms = await resolveSearchTerms(ctx.baseUrl, homeCap.html ?? "", {
       rc: ctx.rc,
       runId: ctx.runId,
     }).catch(() => ({ withResults: "produto", noResults: `zzqxxq-${Date.now().toString(36)}` }));
@@ -361,7 +361,11 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
     await page.waitForTimeout(800);
     const nrResultCount = await countProductCards(page);
-    const hasEmptyState = await detectNoResultsEmptyState(page, noResultsCap.html, terms.noResults);
+    const hasEmptyState = await detectNoResultsEmptyState(
+      page,
+      noResultsCap.html ?? "",
+      terms.noResults,
+    );
     const step5Status: StepCapture["status"] =
       noResultsCap.status >= 200 && noResultsCap.status < 400 ? "ok" : "failed";
     steps.push({

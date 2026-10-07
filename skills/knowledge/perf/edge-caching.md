@@ -122,10 +122,11 @@ on every request forever to produce nothing. Give it a short negative TTL with n
 stale window — short enough that a category which emptied by accident recovers,
 present enough that the origin is protected.
 
-## Automating the probe: `parity cache-gap`
+## Automating the probe: `parity cache probe`
 
-The manual `curl` recipes above are what `parity cache-gap` runs at scale. Four
-things it encodes that a hand-rolled loop gets wrong:
+The manual `curl` recipes above are what `parity cache probe` runs at scale
+(`parity cache-gap` is a deprecated alias for the same command, issue #415).
+Four things it encodes that a hand-rolled loop gets wrong:
 
 **Wait before you measure.** The worker stores its response inside
 `ctx.waitUntil(cache.put)`, so an immediate second request reports MISS on a

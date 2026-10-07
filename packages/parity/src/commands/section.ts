@@ -8,8 +8,10 @@ import { analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { stabilizeCarousels } from "../engine/carousel-stabilizer.ts";
-import { scrollFullPage, waitForSkeletonsToResolve } from "../engine/collect.ts";
+
+import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
+import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
+import { type LayoutSettle, formatSettleCaveat, settlePage } from "../engine/collect.ts";
 import {
   type ComputedStylesNotFound,
   type ComputedStylesResult,
@@ -21,6 +23,7 @@ import {
   invokeUnderstandingSummary,
   isUnderstandingAvailable,
 } from "../llm/section-understanding.ts";
+import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface SectionOptions {
@@ -35,9 +38,18 @@ export interface SectionOptions {
    * unusable exactly when it matters. Defaults to `selector`.
    */
   candSelector?: string;
+  /** Playwright storageState file per side, for pages that need a login. */
+  prodStorageState?: string;
+  candStorageState?: string;
   outputHtml?: boolean;
   screenshot?: boolean;
   computedStyles?: boolean;
+  /**
+   * Walk the selector's whole subtree on both sides and report numeric box
+   * deltas (`margin-top: 32 → 24`). Additive — never counts as a "facet asked",
+   * so `--box-tree` alone still runs the default three facets.
+   */
+  boxTree?: boolean;
   /** Run pixelmatch + bounding-box analysis on the two screenshots. */
   heatmap?: boolean;
   /** For every divergent computed-style property, resolve which CSS rule produces it. */
@@ -47,9 +59,22 @@ export interface SectionOptions {
   /** Invoke Claude (Vision) with the bundle and print the 1-paragraph summary. */
   llmSummary?: boolean;
   viewport: string;
+  /**
+   * Exact frame size, over the preset's (the preset still picks UA/isMobile).
+   * `--task` sets it to what the reviewer's pane measured: the note was made at
+   * that size, and a preset height can put a 100vh hero on a different page.
+   */
+  viewportSize?: { width: number; height: number };
   wait: string;
   outDir: string;
   json?: boolean;
+  /**
+   * Run dir holding `migration-plan.json`. The plan's component rows name the
+   * cand-side component and its source file, which is the only place the two
+   * sides' spellings of one component are written down — so it turns
+   * `only in prod` / `only in cand` pairs into paired nodes with deltas.
+   */
+  planDir?: string;
 }
 
 /**
@@ -108,6 +133,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     screenshot: facetsAsked ? Boolean(opts.screenshot) : true,
     styles: facetsAsked ? Boolean(opts.computedStyles) : true,
     heatmap: Boolean(opts.heatmap),
+    boxTree: Boolean(opts.boxTree),
     cssSource: Boolean(opts.cssSource),
     prompt: Boolean(opts.prompt) || Boolean(opts.llmSummary),
     llmSummary: Boolean(opts.llmSummary),
@@ -125,29 +151,38 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
   };
   const heatmapPath = resolve(opts.outDir, `${filePrefix}-heatmap.png`);
 
+  const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
+  if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
       gatherSide(browser, {
         url: opts.prod,
+        storageState: opts.prodStorageState,
         viewport,
+        viewportSize: opts.viewportSize,
         waitMs,
         selector: opts.selector,
         wantScreenshot: want.screenshot,
         wantStyles: want.styles,
         wantHtml: want.html,
         wantCssSource: want.cssSource,
+        wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.prod,
       }),
       gatherSide(browser, {
         url: opts.cand,
+        storageState: opts.candStorageState,
         viewport,
+        viewportSize: opts.viewportSize,
         waitMs,
         selector: candSelector,
         wantScreenshot: want.screenshot,
         wantStyles: want.styles,
         wantHtml: want.html,
         wantCssSource: want.cssSource,
+        wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.cand,
       }),
     ]);
@@ -155,6 +190,8 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     const heatmap = want.heatmap
       ? computeHeatmap(prodSide, candSide, screenshotPaths, heatmapPath)
       : null;
+
+    const boxTree = computeBoxTreeDiff(prodSide, candSide, aliases);
 
     const bundlePaths = want.prompt
       ? await buildPromptBundle({
@@ -192,6 +229,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
           screenshotPaths: want.screenshot ? screenshotPaths : null,
           heatmap: heatmap?.analysis ?? null,
           heatmapPath: heatmap?.wrote ? heatmapPath : null,
+          boxTree: boxTree ?? null,
           bundle: bundlePaths,
           llmSummary,
         }),
@@ -199,6 +237,16 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       return verdict(prodSide, candSide);
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
+    if (boxTree) printBoxTree(boxTree);
+    // Next to the numbers, not in a log line above them: a large rect delta on
+    // a page that never settled is a timing artifact until proven otherwise.
+    for (const [side, data] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      const caveat = data.settle && formatSettleCaveat(side, data.settle);
+      if (caveat) console.log(chalk.yellow(`  ${caveat}`));
+    }
     if (heatmap) printHeatmap(heatmap, heatmapPath);
     if (bundlePaths) printBundlePaths(bundlePaths);
     if (llmSummary) printLlmSummary(llmSummary);
@@ -217,6 +265,41 @@ export interface SideData {
   /** Map<property, CssSource | null> when --css-source was on. */
   cssSources?: Map<string, CssSource | null>;
   cssSourceError?: string;
+  /** Subtree box snapshot when --box-tree was on. */
+  boxTree?: BoxTreeResult | BoxTreeNotFound;
+  /** Whether the page stopped growing before it was measured. */
+  settle?: LayoutSettle;
+}
+
+/**
+ * Diff the two subtree snapshots, or explain why there is nothing to diff.
+ * Returns null when `--box-tree` was off; returns an `error` when one side's
+ * read failed, because "no deltas" and "we never read the cand side" must not
+ * print the same way.
+ */
+function computeBoxTreeDiff(
+  prodSide: SideData,
+  candSide: SideData,
+  aliases?: LabelAliases,
+): { error: string } | ReturnType<typeof diffBoxTrees> | null {
+  const p = prodSide.boxTree;
+  const c = candSide.boxTree;
+  if (!p || !c) return null;
+  if (!p.found) return { error: `prod: ${p.error}` };
+  if (!c.found) return { error: `cand: ${c.error}` };
+  return diffBoxTrees(p.nodes, c.nodes, { truncated: p.truncated || c.truncated, aliases });
+}
+
+function printBoxTree(result: NonNullable<ReturnType<typeof computeBoxTreeDiff>>): void {
+  console.log("");
+  console.log(chalk.bold("  Box tree"));
+  if ("error" in result) {
+    console.log(chalk.yellow(`  não foi possível comparar — ${result.error}`));
+    return;
+  }
+  for (const line of formatBoxTreeDiff(result).split("\n")) {
+    console.log(`  ${line}`);
+  }
 }
 
 async function gatherSide(
@@ -224,16 +307,24 @@ async function gatherSide(
   opts: {
     url: string;
     viewport: Viewport;
+    viewportSize?: { width: number; height: number };
+    storageState?: string;
     waitMs: number;
     selector: string;
     wantHtml: boolean;
     wantScreenshot: boolean;
     wantStyles: boolean;
     wantCssSource: boolean;
+    wantBoxTree: boolean;
     screenshotPath: string;
   },
 ): Promise<SideData> {
-  const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
+  const ctx: BrowserContext = await newContext(browser, {
+    viewport: opts.viewport,
+    ...(opts.viewportSize ? { viewportSize: opts.viewportSize } : {}),
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
+    hideScrollbars: true,
+  });
   const page = await ctx.newPage();
   const result: SideData = {
     html: null,
@@ -243,36 +334,15 @@ async function gatherSide(
   try {
     await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
-
-    // Stabilize carousels BEFORE both the screenshot AND the computed-style
-    // read — the issue's motivating bug involves a section that shifts
-    // between visible/invisible mid-rotation. Cap at 3s so we never wedge.
-    await Promise.race([
-      stabilizeCarousels(page).catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
-    ]);
-
-    // Issue #51: lazy-loaded content + Tailwind JIT classes only resolve
-    // after the page has scrolled and skeletons have settled. Without this,
-    // `locator.screenshot()` (or even fullPage + crop) of a section above
-    // the fold can grab a frame where the cand still shows the SSR drawer
-    // open and Tailwind utility classes haven't been computed.
-    //
-    // Budget: ~37s worst-case per side (30s scroll + 5s skeleton + 2s
-    // race margin). Because `gatherSide` runs prod and cand in parallel,
-    // wall-clock impact on the `parity section` command is ~37s, not 74s.
-    if (opts.wantScreenshot) {
-      const scrollBudget = 30_000;
-      await Promise.race([
-        scrollFullPage(page, scrollBudget).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, scrollBudget + 2_000)),
-      ]);
-      await Promise.race([
-        waitForSkeletonsToResolve(page, 5_000).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-      ]);
-    }
+    // Budget: ~37s worst-case per side when a screenshot is wanted (30s scroll
+    // + 5s skeleton + 2s race margin). `gatherSide` runs prod and cand in
+    // parallel, so the wall-clock cost is ~37s, not 74s.
+    const settled = await settlePage(page, {
+      waitMs: opts.waitMs,
+      dismissCookies: true,
+      scroll: opts.wantScreenshot,
+    });
+    result.settle = settled.settle;
 
     // Per-selector reads (HTML/computed-styles/CSS-source) live in the
     // shared `captureSectionArtifacts` primitive (M5 extraction) — this
@@ -291,6 +361,10 @@ async function gatherSide(
     result.styles = artifacts.styles;
     result.cssSources = artifacts.cssSources;
     result.cssSourceError = artifacts.cssSourceError;
+
+    if (opts.wantBoxTree) {
+      result.boxTree = await readBoxTree(page, opts.selector);
+    }
 
     if (opts.wantScreenshot) {
       await captureSectionScreenshot(page, opts.selector, opts.screenshotPath).then((err) => {

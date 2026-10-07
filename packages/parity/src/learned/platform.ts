@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { classifyLiveStack } from "../migrate/sources/classify.ts";
 
 export type Platform =
   | "vtex"
@@ -36,6 +37,23 @@ const COMMERCE_PLATFORMS: ReadonlySet<Platform> = new Set<Platform>([
  */
 export function profileForPlatform(platform: Platform): SiteProfile {
   return COMMERCE_PLATFORMS.has(platform) ? "commerce" : "content";
+}
+
+/**
+ * Detect the site profile (commerce vs content) for a run/benchmark. Checks
+ * the commerce BACKEND signal first (`classifyLiveStack`, migrate's live-site
+ * classifier) — a deco/custom FRONTEND in front of a recognized commerce
+ * backend (e.g. `vtexassets` on a `.deco.site` host) is commerce regardless
+ * of what `detectPlatform`'s frontend-only heuristic says (issue #409).
+ * Falls back to `profileForPlatform(detectPlatform(...))` when no backend
+ * marker is found — this is what keeps a genuine content/blog site with no
+ * commerce signal at all classified as `content` (issues #254/#255).
+ */
+export function detectSiteProfile(input: PlatformDetectionInput): SiteProfile {
+  if (input.html && classifyLiveStack(input.html).commerce !== "unknown") {
+    return "commerce";
+  }
+  return profileForPlatform(detectPlatform(input));
 }
 
 export interface PlatformDetectionInput {

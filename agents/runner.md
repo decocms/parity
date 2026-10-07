@@ -18,14 +18,17 @@ The orchestrator sends you:
 - **signal**: what to extract from stdout/stderr ("exit code + first error line",
   "parity score + topIssues count", "build status")
 
-Your response MUST end with a single JSON object on its own line:
+Your reply MUST end with one line, prefixed exactly:
+
 ```
-{"ok": <bool>, "signal": "<extracted signal>", "raw": "<last 20 lines of output>"}
+PARITY_RESULT: {"ok": <bool>, "signal": "<extracted signal>", "raw": "<last 20 lines of output>"}
 ```
 
-No prose, no diagnosis, no suggestions, no ``` fences around it. If the harness
-forces you to say anything, the JSON object MUST be the **last line** of your
-reply — the orchestrator parses the last `{…}` it finds and retries if it can't.
+No prose, no diagnosis, no suggestions, no ``` fences around it, nothing after
+it. The prefix is the contract, not decoration: without it the orchestrator fell
+back to "take the last `{…}` in the reply", which picked the wrong object every
+time the command's own output contained JSON — and `parity … --json` always
+does.
 
 ## Token rules
 
@@ -39,4 +42,14 @@ reply — the orchestrator parses the last `{…}` it finds and retries if it ca
 - Open a shell without an explicit cmd.
 - Run multiple commands in one turn.
 - Suggest fixes or next steps.
-- Return partial JSON (orchestrator will retry if it can't parse).
+- Return partial JSON, or the object without the `PARITY_RESULT: ` prefix.
+
+## Leave nothing running
+
+Before your reply, stop every process you started — dev/preview servers,
+watchers, browsers, simulators. Several migrations run on one machine; a
+forgotten `next start` holds hundreds of MB until someone finds it. If you
+must leave one up on purpose (the task's single preview server, which the
+orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
+your PARITY_RESULT. Anything else still running in a task's worktree when the
+run ends is killed by the cockpit — do not rely on that to clean up for you.

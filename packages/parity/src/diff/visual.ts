@@ -11,6 +11,22 @@ export interface VisualDiffResult {
   heatmapPath: string;
   passed: boolean;
   reason?: string;
+  /** Source dimensions, BEFORE the intersection crop. */
+  prodSize: [number, number];
+  candSize: [number, number];
+  /**
+   * True when the two screenshots did not have the same dimensions and the
+   * comparison therefore ran on their intersection.
+   *
+   * This is reported rather than decided here because the crop is right for the
+   * callers that already exist: a full-page capture whose content height differs
+   * by a few px would otherwise be unusable. But a cropped comparison never
+   * looked at the rows or columns that only one side has, so `diffPixels: 0` on
+   * a cropped pair means "the part we compared matched", NOT "the two are the
+   * same" — a cand 200px shorter than prod scores a perfect zero. Any caller
+   * that treats zero as parity has to fail on this flag first.
+   */
+  cropped: boolean;
 }
 
 export interface VisualDiffOptions {
@@ -28,7 +44,8 @@ const DEFAULTS: Required<VisualDiffOptions> = {
 /**
  * Compare two PNG screenshots. Resizes to the smaller intersection if dimensions
  * differ slightly (common when content height differs by a few px) and writes
- * a heatmap PNG to `heatmapPath`.
+ * a heatmap PNG to `heatmapPath`. When that happens `cropped` is true — see the
+ * field's note; it is the difference between "matched" and "we did not look".
  */
 export function diffScreenshots(
   prodPath: string,
@@ -60,6 +77,9 @@ export function diffScreenshots(
   return {
     width,
     height,
+    prodSize: [prod.width, prod.height],
+    candSize: [cand.width, cand.height],
+    cropped: prod.width !== cand.width || prod.height !== cand.height,
     diffPixels,
     totalPixels,
     pctDiff,

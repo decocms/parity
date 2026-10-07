@@ -159,19 +159,80 @@ Se NÃO houver diferenças relevantes (só ruído), retorne differences: []. Nã
 Cap 8 diferenças por análise — só as que mais importam.
 `.trim();
 
-/** Load a PNG file and return a base64-encoded buffer cropped to max height. */
-function loadCroppedPngBase64(path: string, maxHeight = MAX_HEIGHT): string {
-  const png = PNG.sync.read(readFileSync(path));
-  if (png.height <= maxHeight) {
-    return PNG.sync.write(png).toString("base64");
-  }
+/**
+ * Max encoded PNG bytes (pre-base64) we'll allow for any single image in a
+ * call. A vision call carries up to 3 images (prod, cand, heatmap) and the
+ * provider rejects requests around 30MB post-base64 (~1.37x inflation) —
+ * budgeting per image, not per call, keeps a 3-image call comfortably under
+ * that cap even when all three are near it. Root cause of issue #410:
+ * `MAX_HEIGHT` cropped height but a full-page screenshot's WIDTH was never
+ * reduced, so a 1116×25423 capture still went out at full resolution and
+ * blew the 30MB ceiling.
+ */
+const MAX_ENCODED_BYTES = 4 * 1024 * 1024;
+/** Safety cap on downscale steps — good enough beats perfect here. */
+const MAX_DOWNSCALE_FACTOR = 8;
+
+function cropHeight(png: PNG, maxHeight: number): PNG {
   const cropped = new PNG({ width: png.width, height: maxHeight });
   for (let y = 0; y < maxHeight; y++) {
     const srcStart = y * png.width * 4;
     const dstStart = y * png.width * 4;
     png.data.copy(cropped.data, dstStart, srcStart, srcStart + png.width * 4);
   }
-  return PNG.sync.write(cropped).toString("base64");
+  return cropped;
+}
+
+/**
+ * Nearest-neighbor downscale by an integer factor, applied to BOTH
+ * dimensions equally (keeps every `factor`-th row and column). Simpler than
+ * a proper resampler, but vision models only need enough resolution to read
+ * layout/text — not pixel fidelity.
+ * ponytail: naive integer-factor decimation, not a real resampler; upgrade
+ * to box-filter averaging if aliasing on thin UI lines ever becomes a
+ * reported problem.
+ */
+function downscale(png: PNG, factor: number): PNG {
+  if (factor <= 1) return png;
+  const newWidth = Math.max(1, Math.floor(png.width / factor));
+  const newHeight = Math.max(1, Math.floor(png.height / factor));
+  const out = new PNG({ width: newWidth, height: newHeight });
+  for (let y = 0; y < newHeight; y++) {
+    for (let x = 0; x < newWidth; x++) {
+      const srcIdx = ((y * factor) * png.width + x * factor) * 4;
+      const dstIdx = (y * newWidth + x) * 4;
+      png.data.copy(out.data, dstIdx, srcIdx, srcIdx + 4);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pick ONE integer downscale factor for the whole call, checked against
+ * EVERY image that will be sent (prod, cand, optionally the heatmap) so all
+ * of them fit the per-image budget at that same factor.
+ *
+ * This must be a single shared factor, not one chosen independently per
+ * image (issue #422 review of #410): `visualSemanticDiff` sends prod and
+ * cand side by side and asks the model to compare them. If prod needed
+ * downscaling (large/detailed) and cand didn't (e.g. it compresses well),
+ * an independent per-image budget check would send them at DIFFERENT
+ * resolutions — manufacturing a "difference" the model would (correctly!)
+ * report despite the pages being identical. Same class of bug as #410: the
+ * check reporting something it never actually measured.
+ */
+function pickSharedDownscaleFactor(images: PNG[], maxBytes: number): number {
+  for (let factor = 1; factor <= MAX_DOWNSCALE_FACTOR; factor++) {
+    const allFit = images.every((img) => PNG.sync.write(downscale(img, factor)).length <= maxBytes);
+    if (allFit) return factor;
+  }
+  return MAX_DOWNSCALE_FACTOR;
+}
+
+/** Load a PNG file and crop it to the max height — no width change yet, the shared downscale factor is applied afterwards by the caller. */
+function loadAndCropHeight(path: string, maxHeight = MAX_HEIGHT): PNG {
+  const png = PNG.sync.read(readFileSync(path));
+  return png.height <= maxHeight ? png : cropHeight(png, maxHeight);
 }
 
 export interface VisualDiffInput {
@@ -260,27 +321,57 @@ function buildContextBlock(input: VisualDiffInput): string {
   return lines.join("\n");
 }
 
+/**
+ * Discriminated outcome of a vision call. `null` used to double as "no
+ * differences found" AND "the call failed for any reason" (413, 400, 401,
+ * rate-limit, timeout, corrupt PNG, unparseable tool args) — a caller had no
+ * way to tell those apart, which is how a transient HTTP 413 turned into a
+ * permanent `verdict: "pass"` (issue #410). Now failure carries a reason.
+ */
+export type VisualSemanticDiffResult = { differences: VisualDifference[] } | { error: string };
+
 export async function visualSemanticDiff(
   input: VisualDiffInput,
-): Promise<VisualDifference[] | null> {
-  let prodB64: string;
-  let candB64: string;
-  let heatmapB64: string | undefined;
+): Promise<VisualSemanticDiffResult> {
+  let prodPng: PNG;
+  let candPng: PNG;
+  let heatmapPng: PNG | undefined;
   try {
-    prodB64 = loadCroppedPngBase64(input.prodPath);
-    candB64 = loadCroppedPngBase64(input.candPath);
+    prodPng = loadAndCropHeight(input.prodPath);
+    candPng = loadAndCropHeight(input.candPath);
     if (input.heatmapPath) {
       try {
-        heatmapB64 = loadCroppedPngBase64(input.heatmapPath);
+        heatmapPng = loadAndCropHeight(input.heatmapPath);
       } catch (err) {
         // Heatmap is optional — if it fails to load, drop it and proceed with 2 images.
         console.error(`[llm-visual-diff] heatmap skipped: ${(err as Error).message}`);
       }
     }
   } catch (err) {
-    console.error(`[llm-visual-diff] failed to load PNGs: ${(err as Error).message}`);
-    return null;
+    const message = `failed to load screenshot PNGs: ${(err as Error).message}`;
+    console.error(`[llm-visual-diff] ${message}`);
+    return { error: message };
   }
+
+  // One factor for the whole call — see pickSharedDownscaleFactor for why this must not be
+  // computed independently per image.
+  const imagesToScale = [prodPng, candPng, ...(heatmapPng ? [heatmapPng] : [])];
+  const factor = pickSharedDownscaleFactor(imagesToScale, MAX_ENCODED_BYTES);
+  if (factor >= MAX_DOWNSCALE_FACTOR) {
+    const stillOversized = imagesToScale.some(
+      (img) => PNG.sync.write(downscale(img, factor)).length > MAX_ENCODED_BYTES,
+    );
+    if (stillOversized) {
+      console.error(
+        `[llm-visual-diff] image still exceeds the ${MAX_ENCODED_BYTES}-byte budget after the max downscale factor (${MAX_DOWNSCALE_FACTOR}) — sending anyway, the provider may reject it`,
+      );
+    }
+  }
+  const prodB64 = PNG.sync.write(downscale(prodPng, factor)).toString("base64");
+  const candB64 = PNG.sync.write(downscale(candPng, factor)).toString("base64");
+  const heatmapB64 = heatmapPng
+    ? PNG.sync.write(downscale(heatmapPng, factor)).toString("base64")
+    : undefined;
 
   const context = `${input.pageContext ?? "a página"}${input.viewport ? ` (${input.viewport})` : ""}`;
   const contextBlock = buildContextBlock(input);
@@ -307,16 +398,26 @@ export async function visualSemanticDiff(
       inputSchema: REPORT_VISUAL_DIFFS_TOOL.input_schema as unknown as Record<string, unknown>,
     },
   });
-  if (!result) return null;
-  return (result.differences ?? [])
-    .filter((d) => d.type && d.region && d.severity && d.description)
-    .map(
-      (d) =>
-        ({
-          type: d.type!,
-          region: d.region!,
-          severity: d.severity!,
-          description: d.description!,
-        }) as VisualDifference,
-    );
+  if (!result) {
+    // callTool already console.error'd the actual cause (HTTP status, parse error, timeout —
+    // see src/llm/client.ts) right before returning null. We don't have that string here without
+    // threading it through every provider path, so surface an honest "look at the log above"
+    // rather than fabricate a specific reason we don't actually know.
+    return {
+      error: "vision call failed — see the [llm-*] error logged just above for the actual cause",
+    };
+  }
+  return {
+    differences: (result.differences ?? [])
+      .filter((d) => d.type && d.region && d.severity && d.description)
+      .map(
+        (d) =>
+          ({
+            type: d.type!,
+            region: d.region!,
+            severity: d.severity!,
+            description: d.description!,
+          }) as VisualDifference,
+      ),
+  };
 }

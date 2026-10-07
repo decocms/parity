@@ -1,11 +1,18 @@
 /**
- * Download the image assets referenced inside VTEX block `props` (the CMS
- * content — banner images, etc.) and rewrite those URLs to the local copies,
- * so the migration bundle carries the store's actual content images and
- * `blocks.json` points at files you can re-upload to the target.
+ * Download the image assets referenced inside VTEX block `props` (the CMS content — banner images,
+ * etc.) so the migration bundle carries the store's actual content images.
  *
- * `collectImageUrls` and `rewriteBlockUrls` are pure (unit-tested);
- * `downloadContentImages` does the browser-routed I/O.
+ * What it does NOT do, despite what this comment used to say: point `blocks.json` at those local
+ * copies. `migrate` rewrites block props with `collectImageRefs`, which resolves site-relative
+ * pointers to ABSOLUTE SOURCE URLs — and that is the right output, because `blocks.json` is read
+ * to populate CMS fields, where `assets/content/x.jpg` would mean nothing. The local copies and
+ * `content-assets.json` are a bundle artifact for humans; nothing downstream reads them.
+ *
+ * Getting content images onto the target account is a separate step, on the entry rather than on
+ * the block tree: `parity cms media rehost` (the `@decocms/vtex-cms` package, `src/media.ts`).
+ *
+ * `collectImageRefs` and `rewriteBlockUrls` are pure (unit-tested); `downloadContentImages` does
+ * the browser-routed I/O.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";

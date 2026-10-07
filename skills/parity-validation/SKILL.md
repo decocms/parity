@@ -5,6 +5,38 @@ description: How to run parity correctly for each case in a migration. Load when
 
 # Parity Validation
 
+## Before you measure anything: is the source on disk?
+
+**A parity run tells you WHERE a page is wrong. It cannot tell you what the
+component is supposed to BE.** When `state.source.repo` is set, the
+implementation exists — whoever fixes the page reads it before reading computed
+styles off production, so put its path in the `fixer`/`porter` prompt.
+
+This skill is the one that gets loaded when someone says "this page looks
+wrong", and everything below is pixels: scores, visual diffs, bundles. That
+framing is a trap on a migration whose source is a sibling directory. The
+failure it produces is specific and expensive:
+
+- measuring prod element by element to recover values the source declares as
+  literals;
+- inferring structure from a screenshot when the JSX is readable;
+- the same surface coming back from the user three and four times, each round
+  fixing the one element they pointed at.
+
+The division of labour:
+
+| | answers | authority |
+|---|---|---|
+| source file (`source_dir`) | what the component IS — structure, props, state, every class including the ones no screenshot can show | the specification |
+| parity run / screenshots | WHERE the target differs, and whether you are done | the oracle |
+
+Use both. In that order. `porter`'s own precedence table is the long form of
+this — read it (`agents/porter.md`, "Where the truth is") before a re-port.
+
+Only when there is no source (a `live-only` capture) do the captures become the
+specification, and then say so in your notes so nobody later mistakes a redraw
+for a translation.
+
 ## Command selection (delegate to `parity-specialist`)
 
 Invoke the Task tool with `subagent_type: "parity-specialist"` for the exact
@@ -46,6 +78,30 @@ site issue. File it on `decocms/parity` repo (not the migration target):
 ```
 
 Write the file to `.parity/pages.txt` in the target repo.
+
+## The zero-tolerance gate (`parity heatmap`)
+
+`parity run`'s score is a progress meter. It is not a gate: the visual check
+inside it never fails on pixels, by design — an LLM gives the verdict. When you
+need a yes/no that answers the same way twice, use `parity heatmap`.
+
+```bash
+parity heatmap --prod <prod> --cand <cand> \
+  --selector '<prod selector>' --cand-selector '<cand selector>' --json
+```
+
+Zero differing pixels, at every viewport from mobile to 2560px, or it fails.
+There is no flag to loosen that. Three verdicts — `identical` (exit 0),
+`differs` (1), `inconclusive` (2) — and **`inconclusive` is not a pass**: it
+means two comparable things were not compared (different sizes, the selector
+matched ≠1 element, `deviceScaleFactor` differs, fonts still loading, or prod is
+not stable against itself). Treat it exactly like a rejection.
+
+Do not run this yourself in a loop — invoke the Task tool with
+`subagent_type: "qa"`. That agent confirms the candidate is serving the current
+commit first, runs the command, looks at the diff images, and comes back with
+typed findings (which element, which property, how many px) plus, with `--pr`,
+a comment on the PR. It fails closed: anything it could not measure is a reject.
 
 ## Single-section loop (a porter validating their component)
 

@@ -43,7 +43,7 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
 
   for (const page of sourcePages) {
     const pair = single ? undefined : prodPdps.find((p) => p.viewport === page.viewport);
-    const candHas = hasAnyBreadcrumbSignal(page.html);
+    const candHas = hasAnyBreadcrumbSignal(page.html ?? "");
 
     if (single) {
       if (!candHas) {
@@ -57,7 +57,7 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
         });
       }
     } else if (pair) {
-      const prodHas = hasAnyBreadcrumbSignal(pair.html);
+      const prodHas = hasAnyBreadcrumbSignal(pair.html ?? "");
       if (prodHas && !candHas) {
         issues.push({
           id: `pdp-breadcrumbs:${page.viewport}:lost`,

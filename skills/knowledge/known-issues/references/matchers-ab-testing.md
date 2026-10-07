@@ -1,0 +1,8 @@
+# Matchers / A-B testing
+
+
+| Symptom | Root cause | Fix in the framework | How to validate |
+|---|---|---|---|
+| CLS from remounting an entire subtree (largest documented cause of CLS in this reference) | **Outdated premise**: `registerBuiltinMatchers()` is already called by default inside `createSiteSetup()` (`packages/blocks/src/setup.ts:93`); the real historical root cause was an **override order** bug (a site override could silently lose to a later builtin call) | ✅ Fixed — commit `07d3d60` ("resolve four silent matcher-resolution defects") fixes the override order bug | List every matcher used in the decofile; confirm a post-`07d3d60` version instead of assuming manual registration is missing |
+| Matcher never matches even with a condition visually identical to Fresh | The TanStack builtin's props shape (`pathname.ts`/`queryString.ts`) was simpler than Fresh's `case`/`conditions[]` | ✅ Fixed — commit `07d3d60`: `pathname` of type `"Template"` is now compiled via `URLPattern` with a regex fallback; `queryString` accepts the real shape `conditions: [{ param, case }]`. Tests in `packages/blocks/src/matchers/builtins.test.ts` | Compare the expected props shape, not just the matcher name; confirm post-fix version |
+| Matcher does not receive URL/cookies | `MatcherContext.request` not populated reliably — use `ctx.cookies`/`ctx.headers` | ❌ No fix in the framework — `packages/blocks/src/cms/resolve.ts:442-449` still defines `request` as an optional, non-guaranteed field; the workaround (`ctx.cookies`/`ctx.headers`) remains the correct guidance | Test a matcher that depends on a cookie, not just on a path |

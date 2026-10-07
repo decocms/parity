@@ -90,6 +90,32 @@ export function speedup(prodMs: number, candMs: number): number {
   return candMs > 0 ? prodMs / candMs : 0;
 }
 
+export interface SpeedupHeadline {
+  /** prod.totalMs / cand.totalMs — computed regardless, but see `reliable`. */
+  value: number;
+  /**
+   * False when either side hit its readiness cap (or otherwise failed) on a
+   * measured step. `totalMs` sums every step's `ms` including the capped
+   * ones, so `value` in that state is inflated by a timeout, not a real
+   * difference — the "N× faster" claim must not be presented as fact (#408,
+   * #417: an inconclusive measurement never enters the headline undeclared).
+   */
+  reliable: boolean;
+}
+
+/** The one place that decides whether the hero "X× faster" number may be
+ *  shown as a bare claim. Both the HTML report hero and the CLI summary route
+ *  through this so the two can never disagree. */
+export function speedupHeadline(
+  prod: { totalMs: number; inconclusive: boolean },
+  cand: { totalMs: number; inconclusive: boolean },
+): SpeedupHeadline {
+  return {
+    value: speedup(prod.totalMs, cand.totalMs),
+    reliable: !prod.inconclusive && !cand.inconclusive,
+  };
+}
+
 /** tone for a "lower is better" comparison of cand vs prod */
 export function deltaTone(prodMs: number, candMs: number): string {
   if (prodMs <= 0 || candMs <= 0) return DECK.muted;
@@ -267,8 +293,8 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
   const cand = report.sides.find((s) => s.viewport === viewport && s.side === "cand");
   if (!prod || !cand) return "";
 
-  const su = speedup(prod.totalMs, cand.totalMs);
-  const suLabel = su >= 1 ? `${su.toFixed(1)}×` : `${su.toFixed(2)}×`;
+  const head = speedupHeadline(prod, cand);
+  const suLabel = head.value >= 1 ? `${head.value.toFixed(1)}×` : `${head.value.toFixed(2)}×`;
 
   // Drop the "not applicable" variant step entirely (e.g. single-colour product)
   // — the user doesn't want a dead tile/section when there's nothing to switch.
@@ -301,7 +327,11 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
           <span class="ht-arrow">→</span>
           <div class="ht-side"><span class="ht-num" style="color:${DECK.soft}">${fmtMs(cand.totalMs)}</span><span class="ht-cap">TanStack</span></div>
         </div>
-        <div class="hero-speedup"><span class="hs-big">${suLabel}</span> ${L("mais rápido", "faster", lang)}</div>
+        <div class="hero-speedup">${
+          head.reliable
+            ? `<span class="hs-big">${suLabel}</span> ${L("mais rápido", "faster", lang)}`
+            : `<span class="hs-inconclusive" style="color:${DECK.bad}">⚠ ${L("inconclusivo", "inconclusive", lang)}</span> ${L("— passo(s) capado(s)/com erro, ver aviso abaixo", "— capped/failed step(s), see warning below", lang)}`
+        }</div>
       </div>
       ${figure(cand.screenshots.home, "TanStack", DECK.soft, cand.base, true)}
     </div>

@@ -1,20 +1,19 @@
+import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
 import { Command } from "commander";
+import {
+  studioCommentCommand,
+  studioMoveCommand,
+  studioShowCommand,
+  studioTakeCommand,
+  studioTasksCommand,
+} from "./commands/studio.ts";
 import { auditCommand } from "./commands/audit.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { checkCommand } from "./commands/check.ts";
-import {
-  cmsCreateCommand,
-  cmsDiffCommand,
-  cmsDoctorCommand,
-  cmsLsCommand,
-  cmsPullCommand,
-  cmsPushCommand,
-  cmsRmCommand,
-  cmsUndoCommand,
-} from "./commands/cms.ts";
+import { cssModulesCommand } from "./commands/css-modules.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
@@ -33,26 +32,50 @@ import {
   planNotesCommand,
   planPageCommand,
   planSetPageStatusCommand,
+  planSetProvenanceCommand,
   planSetReferenceCommand,
   planSetStatusCommand,
   planStatusCommand,
+  planTouchCommand,
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
+import { eventCommand } from "./commands/event.ts";
 import { runCommand } from "./commands/run.ts";
+import { benchCommand } from "./commands/bench.ts";
+import { locateCommand } from "./commands/locate.ts";
+import { cockpitCommand } from "./commands/cockpit.ts";
+import { iosCommand } from "./commands/ios.ts";
+import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
+import { mcpCommand } from "./commands/mcp.ts";
+import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { sectionCommand } from "./commands/section.ts";
+import { statesCommand } from "./commands/states.ts";
+import { varianceCommand } from "./commands/variance.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { getPackageVersion } from "./util/version.ts";
 
 const program = new Command();
 
+/**
+ * Printed by every deprecated command name before it delegates to the same
+ * handler as its replacement. The old name keeps working — no removals — but
+ * every run says so, once, on stderr. Issue #415.
+ */
+function deprecatedNotice(oldCmd: string, newCmd: string): void {
+  console.error(`⚠ \`parity ${oldCmd}\` is deprecated — use \`parity ${newCmd}\` instead.`);
+}
+
 program
   .name("parity")
   .description("E2E parity validator + migration capture for site migrations")
-  .version(getPackageVersion());
+  .version(getPackageVersion())
+  // Without this the root's `--version` shadows every subcommand's: `parity cms schema push
+  // --version 1.2.0` printed parity's version and exited 0, publishing nothing.
+  .enablePositionalOptions();
 
 program
   .command("run")
@@ -235,7 +258,11 @@ program
   )
   .requiredOption("--url <url>", "Base URL (e.g. https://miess-tanstack.deco-cx.workers.dev)")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
-  .option("--pages <list>", "Comma-separated paths to audit (default: /)", "/")
+  .option(
+    "--pages <list>",
+    'Comma-separated paths to audit, e.g. "/,/account" (default: /). A bare number is rejected — that\'s the count flag on `cache`/`cache-gap` (--limit), not a path. Issue #413.',
+    "/",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report after the run completes", false)
   .option("--json", "Emit one-line JSON instead of pretty text", false)
@@ -275,6 +302,11 @@ program
   .option(
     "--add-to-cart-timeout <ms>",
     "How long (ms) the add-to-cart step polls for a success signal before failing. Default 3000. Raise/lower to match your site's success-toast lifetime (issue #143).",
+    (v) => Number(v),
+  )
+  .option(
+    "--timeout <min>",
+    "Watchdog ceiling in minutes before the run force-stops (graceful shutdown, then SIGKILL only if that hangs). Default: derived from the selected flows' own deadlines + slack, once per viewport (issue #412).",
     (v) => Number(v),
   )
   .option(
@@ -324,7 +356,8 @@ program
     new Command("unset").argument("<name>", "Baseline name to remove").action((name) => {
       process.exit(baselineUnset(name));
     }),
-  );
+  )
+  .addCommand(buildCompareCommand("diff", false));
 
 program
   .command("list")
@@ -355,12 +388,24 @@ program
       .argument("<name>", "Component name (case- and separator-insensitive)")
       .argument("<status>", "pending | partial | done | as-is | upgrade | skipped")
       .option(
+        "--create <scope>",
+        "Create the row when the capture never found this component — `global` or `page`. A zero-height overlay header or a portal-rendered panel can be missed by detection, which leaves the plan unable to hold a decision about it. Recorded as origin `manual`, so it stays visible that somebody added it rather than the capture observing it.",
+      )
+      .option(
         "--dir <path>",
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
         ".parity",
       )
       .action((name, status, opts) => {
-        process.exit(planSetStatusCommand(opts.dir, name, status));
+        if (opts.create && opts.create !== "global" && opts.create !== "page") {
+          console.error("--create must be `global` or `page`");
+          process.exit(2);
+        }
+        process.exit(
+          planSetStatusCommand(opts.dir, name, status, {
+            create: opts.create as "global" | "page" | undefined,
+          }),
+        );
       }),
   )
   .addCommand(
@@ -424,7 +469,7 @@ program
       .option("--cand <url>", "Candidate base URL — enriches cards with validation state")
       .option(
         "--board <where>",
-        "terminal (default) | studio — push one card per page to the deco Studio task board (needs PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN; falls back to terminal when unset or unreachable)",
+        "terminal (default) | studio — push one card per page to the deco Studio task board (uses the `bunx decocms auth login` session, or PARITY_STUDIO_URL + PARITY_STUDIO_TOKEN; falls back to terminal when unset or unreachable)",
         "terminal",
       )
       .option(
@@ -472,6 +517,38 @@ program
       }),
   )
   .addCommand(
+    new Command("set-provenance")
+      .description(
+        "Record where a shipped component came from: `library` (reused from the shared target template) or `built` (written for this migration). A multi-store rollout is priced on store N costing less than store N-1, and reuse is the only mechanism that delivers that — unrecorded, 'the next one is cheaper' stays an assertion.",
+      )
+      .argument("<name>", "Component name (case- and separator-insensitive)")
+      .argument("<provenance>", "library | built")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .action((name: string, provenance: string, o: { dir: string }) =>
+        process.exit(planSetProvenanceCommand(o.dir, name, provenance)),
+      ),
+  )
+  .addCommand(
+    new Command("touch")
+      .description(
+        "Count one human intervention against a page — a person pointing at a defect the tooling did not surface. This is the metric that says whether the loop is converging: one real page took fourteen rounds of pasted screenshots. A counter, not a log; the magnitude is the signal.",
+      )
+      .argument("<page>", "Page path, e.g. /")
+      .option(
+        "--dir <dir>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .option("--json", "Emit one-line JSON instead of pretty text", false)
+      .action((page: string, o: { dir: string; json?: boolean }) =>
+        process.exit(planTouchCommand(o.dir, page, { json: o.json })),
+      ),
+  )
+  .addCommand(
     new Command("set-reference")
       .description(
         "Point a component's comparison at something other than prod (a site the better component came from), and record WHY it diverges. Without this, an intentional improvement is reported as a defect on every run.",
@@ -516,7 +593,10 @@ program
         "Record that a component was actually compared against its reference. A `done` row with no verification only means the code exists.",
       )
       .argument("<name>", "Component name (case- and separator-insensitive)")
-      .argument("<verdict>", "pass | fail")
+      .argument(
+        "<verdict>",
+        "pass | fail | inconclusive. `inconclusive` means the comparison could not be made (wrong element count, different sizes, an unstable reference) — the row stays open rather than settling, because nothing was measured.",
+      )
       .option("--note <text>", "What was seen")
       .option("--at <iso>", "Timestamp (default: now)")
       .option(
@@ -530,156 +610,105 @@ program
   );
 
 program
-  .command("cms")
+  .command("studio")
   .description(
-    "Read and write VTEX Content Platform entries — the CMS behind FastStore v4. Every write is a commit on a branch carrying the baseHash it was read at, so a concurrent edit fails the commit instead of silently winning. Needs PARITY_CMS_ACCOUNT + PARITY_CMS_STORE and a `vtex login` session (or PARITY_CMS_TOKEN).",
+    "Work the deco Studio task board: list tasks, read one, take one, move it, comment. Auth: the `bunx decocms auth login` session (org via PARITY_STUDIO_ORG), or PARITY_STUDIO_URL (…/api/<org>/mcp/self) + PARITY_STUDIO_TOKEN. Writes are dry runs unless --yes.",
   )
   .addCommand(
-    new Command("doctor")
+    new Command("tasks")
       .description(
-        "Compare the sections the repo declares against the ones published on the account. A section that exists in code but was never uploaded commits fine and renders nothing — this is the check that catches it.",
+        "List the board's tasks, most urgent first. Done, archived and merged cards are hidden unless --all or --status asks for them.",
       )
-      .option("--repo <path>", "Repo holding cms/faststore/pages/", ".")
-      .option("--json", "Emit structured JSON instead of human-readable text", false)
-      .action(async (opts) => {
-        process.exit(await cmsDoctorCommand({ repo: opts.repo, json: Boolean(opts.json) }));
-      }),
-  )
-  .addCommand(
-    new Command("ls")
-      .description("List entries, or branches with --branches. Branch ids are what every write needs.")
-      .option("--content-type <name>", "Filter by content type (home, landingPage, plp, ...)")
-      .option("--branches", "List branches instead of entries", false)
+      .option("--status <list>", "Only these columns, comma-separated (e.g. todo,in_review)")
+      .option("--repo <owner/name>", "Only tasks on this repository")
+      .option("--type <type>", "bug | feature | chore | spike | security")
+      .option("--search <text>", "Match title or description")
+      .option("--all", "Include done, archived and merged cards", false)
+      .option("--limit <n>", "Show at most n", (v) => Number(v))
       .option("--json", "Emit structured JSON instead of human-readable text", false)
       .action(async (opts) => {
         process.exit(
-          await cmsLsCommand({
-            contentType: opts.contentType,
-            branches: Boolean(opts.branches),
+          await studioTasksCommand({
+            status: opts.status,
+            repo: opts.repo,
+            type: opts.type,
+            search: opts.search,
+            all: Boolean(opts.all),
+            limit: opts.limit,
             json: Boolean(opts.json),
           }),
         );
       }),
   )
   .addCommand(
-    new Command("pull")
-      .description(
-        "Write one entry to a local JSON file, in the authoring shape. The file carries entryId, contentType, branch and baseHash, so push needs no flags.",
-      )
-      .requiredOption("--content-type <name>", "home, landingPage, plp, ...")
-      .requiredOption("--entry <id>", "Entry id (from `parity cms ls`)")
-      .requiredOption("--branch <id>", "Branch id, or main")
-      .option("--out <path>", "Output file (default: parity-output/cms/<contentType>-<entry>.json)")
+    new Command("show")
+      .description("One task in full: description, linked PRs and open comments.")
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
       .option("--json", "Emit structured JSON instead of human-readable text", false)
-      .action(async (opts) => {
-        process.exit(
-          await cmsPullCommand({
-            contentType: opts.contentType,
-            entry: opts.entry,
-            branch: opts.branch,
-            out: opts.out,
-            json: Boolean(opts.json),
-          }),
-        );
+      .action(async (task, opts) => {
+        process.exit(await studioShowCommand({ task, json: Boolean(opts.json) }));
       }),
   )
   .addCommand(
-    new Command("diff")
-      .description("Compare a pulled file against the branch it came from. Exit 1 when they differ.")
-      .requiredOption("--file <path>", "File written by `parity cms pull`")
-      .option("--branch <id>", "Compare against a different branch")
-      .option("--json", "Emit structured JSON instead of human-readable text", false)
-      .action(async (opts) => {
-        process.exit(
-          await cmsDiffCommand({ file: opts.file, branch: opts.branch, json: Boolean(opts.json) }),
-        );
-      }),
-  )
-  .addCommand(
-    new Command("push")
+    new Command("take")
       .description(
-        "Commit a pulled file back. Dry run unless --yes. Refuses main without --allow-main, refuses a stale baseHash, refuses sections the account cannot render, and backs the remote up before writing.",
+        "Take a task: move it to in_progress and comment who took it, so nobody starts it twice. Only from triage/todo unless --force; refuses a column with an automation unless --allow-automation. Dry run unless --yes.",
       )
-      .requiredOption("--file <path>", "File written by `parity cms pull`")
-      .option("--branch <id>", "Target branch (default: the branch in the file)")
-      .option("--message <text>", "Commit message", "parity cms push")
-      .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
-      .option("--yes", "Actually write. Without it, this is a dry run.", false)
-      .option("--allow-main", "Permit committing straight to main", false)
-      .option("--json", "Emit structured JSON instead of human-readable text", false)
-      .action(async (opts) => {
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .option("--by <name>", "Name for the comment (default: git user.name)")
+      .option("--force", "Take it even if it is past todo", false)
+      .option("--allow-automation", "Allow landing it in a column that starts the board's agent", false)
+      .option("--yes", "Actually move it. Without it, this is a dry run.", false)
+      .action(async (task, opts) => {
         process.exit(
-          await cmsPushCommand({
-            file: opts.file,
-            branch: opts.branch,
-            message: opts.message,
-            author: opts.author,
+          await studioTakeCommand({
+            task,
+            by: opts.by,
+            force: Boolean(opts.force),
+            allowAutomation: Boolean(opts.allowAutomation),
             yes: Boolean(opts.yes),
-            allowMain: Boolean(opts.allowMain),
-            json: Boolean(opts.json),
           }),
         );
       }),
   )
   .addCommand(
-    new Command("create")
+    new Command("move")
       .description(
-        "Create a page at a slug, with no sections — `pull`/`push` fills it. Dry run unless --yes. The platform has no create endpoint, so this copies an existing entry of the same type and deletes the copy if anything downstream fails.",
+        "Move a task to another column (triage, todo, in_progress, in_review, approved, merged, post_deploy_validation, done, archived — whatever this board has). Refuses a column with an automation unless --allow-automation. Dry run unless --yes.",
       )
-      .requiredOption("--content-type <id>", "Content type id, e.g. landingPage")
-      .requiredOption("--slug <path>", "Route the page answers on, e.g. /cuida/preguntas-frecuentes")
-      .option("--name <text>", "Name in the Admin listing (default: the slug)")
-      .option("--branch <id>", "Branch to commit the page on")
-      .option("--from <id>", "Entry to copy (default: any entry of the same content type)")
-      .option("--message <text>", "Commit message")
-      .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
-      .option("--yes", "Actually create. Without it, this is a dry run.", false)
-      .option("--allow-main", "Permit committing straight to main", false)
-      .option("--json", "Emit structured JSON instead of human-readable text", false)
-      .action(async (opts) => {
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .argument("<column>", "Target column key")
+      .option("--comment <text>", "Also leave a comment saying why")
+      .option("--allow-automation", "Allow landing it in a column that starts the board's agent", false)
+      .option("--yes", "Actually move it. Without it, this is a dry run.", false)
+      .action(async (task, column, opts) => {
         process.exit(
-          await cmsCreateCommand({
-            contentType: opts.contentType,
-            slug: opts.slug,
-            name: opts.name,
-            branch: opts.branch,
-            from: opts.from,
-            message: opts.message,
-            author: opts.author,
+          await studioMoveCommand({
+            task,
+            to: column,
+            comment: opts.comment,
+            allowAutomation: Boolean(opts.allowAutomation),
             yes: Boolean(opts.yes),
-            allowMain: Boolean(opts.allowMain),
-            json: Boolean(opts.json),
           }),
         );
       }),
   )
   .addCommand(
-    new Command("rm")
-      .description("Destroy an entry and every version of it, on every branch. Dry run unless --yes.")
-      .requiredOption("--entry <id>", "Entry id")
-      .option("--yes", "Actually delete. Without it, this is a dry run.", false)
-      .action(async (opts) => {
-        process.exit(await cmsRmCommand({ entry: opts.entry, yes: Boolean(opts.yes) }));
-      }),
-  )
-  .addCommand(
-    new Command("undo")
-      .description("Drop an entry's changes on a branch — the platform's own rollback. Dry run unless --yes.")
-      .requiredOption("--entry <id>", "Entry id")
-      .requiredOption("--branch <id>", "Branch id")
-      .option("--yes", "Actually revert. Without it, this is a dry run.", false)
-      .option("--allow-main", "Permit reverting on main", false)
-      .action(async (opts) => {
-        process.exit(
-          await cmsUndoCommand({
-            entry: opts.entry,
-            branch: opts.branch,
-            yes: Boolean(opts.yes),
-            allowMain: Boolean(opts.allowMain),
-          }),
-        );
+    new Command("comment")
+      .description("Comment on a task, prefixed [parity] so `plan notes` never reads it back as client input. Dry run unless --yes.")
+      .argument("<task>", "Task number (#471 or 471) or id (board_…)")
+      .argument("<body>", "Comment text")
+      .option("--yes", "Actually post it. Without it, this is a dry run.", false)
+      .action(async (task, body, opts) => {
+        process.exit(await studioCommentCommand({ task, body, yes: Boolean(opts.yes) }));
       }),
   );
+
+// The same tree the standalone `vtex-cms` bin serves — kept here so agents that already say
+// `parity cms …` keep working without a second install.
+registerCommands(
+  program.command("cms").description(`${DESCRIPTION} Same as the standalone \`vtex-cms\` bin.`),
+);
 
 program
   .command("serve")
@@ -692,6 +721,18 @@ program
   .option("--no-open", "Don't open the browser automatically")
   .action(async (runId, opts) => {
     process.exit(await serveCommand(runId, opts));
+  });
+
+program
+  .command("event")
+  .argument("<type>", "Event type: phase-change | dispatch | bench | score | note | …")
+  .description(
+    "Record a migration event into <dir>/events.jsonl — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
+  .option("--data <json>", "JSON object of event fields, e.g. '{\"agent\":\"porter\",\"component\":\"hero\"}'")
+  .action((type, opts) => {
+    process.exit(eventCommand(type, opts));
   });
 
 program
@@ -731,15 +772,27 @@ program
     );
   });
 
-program
-  .command("compare")
-  .argument("<runId>", "Run ID to compare")
-  .requiredOption("--against <name>", "Baseline name to compare against")
-  .option("--output <dir>", "Output directory", "./parity-output")
-  .description("Compare a run against a baseline")
-  .action((runId, opts) => {
-    process.exit(compareCommand(runId, opts.against, opts.output));
-  });
+/**
+ * `compare` compares a run against a saved *baseline*, not two sites — the
+ * name promised the wrong comparison. Canonical form now lives under
+ * `baseline diff`, where the data already lives; `compare` stays registered
+ * as a deprecated top-level alias. Issue #415.
+ */
+function buildCompareCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .argument("<runId>", "Run ID to compare")
+    .requiredOption("--against <name>", "Baseline name to compare against")
+    .option("--output <dir>", "Output directory", "./parity-output")
+    .description(
+      `${deprecated ? "[deprecated: use `parity baseline diff`] " : ""}Compare a run against a baseline`,
+    )
+    .action((runId, opts) => {
+      if (deprecated) deprecatedNotice("compare", "baseline diff");
+      process.exit(compareCommand(runId, opts.against, opts.output));
+    });
+}
+
+program.addCommand(buildCompareCommand("compare", true));
 
 program
   .command("pr")
@@ -765,53 +818,87 @@ program
     );
   });
 
-program
+const cacheTopCommand = program
   .command("cache")
   .description(
     "Cache analysis focused on cand. Crawls N pages (lighter than `vitals`: no screenshots, no vitals, no scroll), groups requests by category, lists MISS-asset opportunities.",
   )
   .option("--prod <url>", "Production URL (optional reference)")
-  .requiredOption("--cand <url>", "Candidate URL (foco)")
+  // Not `.requiredOption()`: `cache` now has a subcommand (`probe`), and
+  // commander validates a parent's requiredOptions before it even looks at
+  // which subcommand was requested — `parity cache probe --url X` would
+  // wrongly demand `--cand` too. Validated by hand in the action instead,
+  // which only runs when `cache` itself (no subcommand) is invoked.
+  .option("--cand <url>", "Candidate URL (foco)")
   .option(
     "--urls <list-or-file>",
     "Comma-separated paths or .txt file (1/line). Overrides sitemap.",
   )
-  .option("--pages <n>", "Max pages to crawl from sitemap", (v) => Number(v), 30)
+  .option("--limit <n>", "Max pages to crawl from sitemap", (v) => Number(v), 30)
+  .option(
+    "--pages <n>",
+    "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
+    (v) => Number(v),
+  )
   .option("--viewports <list>", "mobile,desktop", "mobile")
   .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 6)
   .option("--cand-only", "Skip prod entirely (faster, no comparison)", false)
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
+    if (!opts.cand) {
+      cacheTopCommand.error("required option '--cand <url>' not specified");
+    }
     process.exit(await cacheCommand(opts));
   });
 
-program
-  .command("cache-gap")
-  .description(
-    "Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.",
-  )
-  .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
-  .option("--pages <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
-  .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
-  .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
-  .option("--settle <ms>", "Delay between priming and measuring (covers ctx.waitUntil)", (v) => Number(v), 3000)
-  .option("--deep <n>", "Routes carried into the differential phase", (v) => Number(v), 5)
-  .option("--decorations <list>", "utm,gclid,srsltid,skuId,nonce", "utm,gclid,srsltid,skuId,nonce")
-  .option("--loaders", "Probe loaders via /deco/invoke (default: on iff --dir given)")
-  .option("--dir <path>", "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props")
-  .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
-  .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
-  .option("--loader-cache-bytes <n>", "Byte cap used for the eviction estimate", (v) => Number(v), 33554432)
-  .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 4)
-  .option("--max-requests <n>", "Hard ceiling; aborts and writes a partial report", (v) => Number(v), 1500)
-  .option("--ua <string>", "Desktop user-agent override")
-  .option("--output <dir>", "Output directory", "./parity-output")
-  .option("--json", "Print a one-line JSON summary", false)
-  .option("--open", "Open the HTML report when done", false)
-  .action(async (opts) => {
-    process.exit(await cacheGapCommand(opts));
-  });
+/**
+ * "cache-gap" of what? It probes the cache KEY on the candidate worker —
+ * no browser — so it lives as `cache probe`, a subcommand of `cache` (the
+ * other cache question: is this thing cacheable at all). `cache-gap` stays
+ * registered as a deprecated top-level alias. Issue #415.
+ */
+function buildCacheProbeCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .description(
+      `${deprecated ? "[deprecated: use `parity cache probe`] " : ""}Find cache GAPS on the candidate worker: which decorations break the edge cache key, which routes never cache, and how big each loader entry is. Repeated-request probe over plain HTTP — no browser.`,
+    )
+    .requiredOption("--url <url>", "Candidate URL (this command is candidate-only)")
+    .option("--limit <n>", "Routes for the breadth phase (0 skips the HTML phase)", (v) => Number(v), 20)
+    .option(
+      "--pages <n>",
+      "[deprecated] use --limit instead — --pages now always means a list of paths, everywhere in parity. Kept working for one release cycle. Issue #413.",
+      (v) => Number(v),
+    )
+    .option("--urls <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides sitemap.")
+    .option("--samples <n>", "Measuring requests per variant, after the settle", (v) => Number(v), 3)
+    .option(
+      "--settle <ms>",
+      "Delay between priming and measuring (covers ctx.waitUntil)",
+      (v) => Number(v),
+      3000,
+    )
+    .option("--deep <n>", "Routes carried into the differential phase", (v) => Number(v), 5)
+    .option("--decorations <list>", "utm,gclid,srsltid,skuId,nonce", "utm,gclid,srsltid,skuId,nonce")
+    .option("--loaders", "Probe loaders via /deco/invoke (default: on iff --dir given)")
+    .option("--dir <path>", "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props")
+    .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
+    .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
+    .option("--loader-cache-bytes <n>", "Byte cap used for the eviction estimate", (v) => Number(v), 33554432)
+    .option("--concurrency <n>", "Parallel workers (1-8)", (v) => Number(v), 4)
+    .option("--max-requests <n>", "Hard ceiling; aborts and writes a partial report", (v) => Number(v), 1500)
+    .option("--ua <string>", "Desktop user-agent override")
+    .option("--output <dir>", "Output directory", "./parity-output")
+    .option("--json", "Print a one-line JSON summary", false)
+    .option("--open", "Open the HTML report when done", false)
+    .action(async (opts) => {
+      if (deprecated) deprecatedNotice("cache-gap", "cache probe");
+      process.exit(await cacheGapCommand(opts));
+    });
+}
+
+cacheTopCommand.addCommand(buildCacheProbeCommand("probe", false));
+program.addCommand(buildCacheProbeCommand("cache-gap", true));
 
 program
   .command("vitals")
@@ -990,6 +1077,17 @@ program
   });
 
 program
+  .command("css-modules")
+  .description(
+    "Find CSS Module classes passed as literal strings (`handle(\"a\", \"a--half\")` instead of `styles[\"a--half\"]`) — they never match the hashed name, so the style is silently dead after a migration. Exit 1 on findings, 2 when nothing was scanned (issue #388).",
+  )
+  .argument("[dir]", "Source root to scan", "src")
+  .option("--json", "Emit one-line JSON instead of human-readable text", false)
+  .action((dir, opts) => {
+    process.exit(cssModulesCommand({ dir, json: opts.json }));
+  });
+
+program
   .command("console")
   .description(
     "Single-page console capture. Boots Playwright on --url, waits for the page to settle, then prints any console errors/warnings + network failures. No LLM, no checks — designed for sub-10s debug loops (issue #31).",
@@ -1054,13 +1152,69 @@ program
   });
 
 program
+  .command("heatmap")
+  .description(
+    "Is the candidate PIXEL-IDENTICAL to prod — yes, no, or 'nothing was compared'. Zero tolerance, no LLM, no flag to loosen it: one differing pixel fails. Sweeps mobile→2560px so a broken breakpoint cannot hide at the one size you checked, and captures prod twice first so a page that is not identical to itself reports its own noise floor instead of blaming the candidate. Use `parity section` to find out WHY something differs; use this to decide WHETHER it does.",
+  )
+  .requiredOption("--prod <url>", "Production URL (the reference)")
+  .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--selector <sel>",
+    "Compare only this section instead of the whole page. Without it the comparison is full-page.",
+  )
+  .option(
+    "--cand-selector <sel>",
+    "Selector on the CANDIDATE side, when the ported component no longer answers to --selector. Defaults to --selector.",
+  )
+  .option(
+    "--viewports <list>",
+    "Comma-separated; each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>, and every entry must be clean for the run to pass. `all` expands to the full sweep (mobile→2560px) — worth it to close a page, too slow to put in a per-component loop, which is why it is not the default.",
+    DEFAULT_VIEWPORTS,
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--pr <number>",
+    "Publish the verdict as a PR comment, with the diff images inline. Reporting only — a failure to publish never changes the verdict or the exit code.",
+  )
+  .option("--repo <owner/name>", "Repo for --pr. Defaults to whatever `gh` infers from the cwd.")
+  .option(
+    "--out-dir <dir>",
+    "Where to write the screenshots and heatmaps",
+    "./parity-output/heatmap",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await heatmapCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        selector: opts.selector,
+        candSelector: opts.candSelector,
+        viewports: opts.viewports,
+        wait: opts.wait,
+        pr: opts.pr,
+        repo: opts.repo,
+        outDir: opts.outDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
   .command("section")
   .description(
-    "Focused prod×cand comparison of one section: HTML diff + screenshot + computed-styles diff. No flags = all 3 facets. Designed for the 'in DOM but invisible' debug loop (issue #31).",
+    "Focused prod×cand comparison of one section: HTML diff + screenshot + computed-styles diff, plus an opt-in numeric box-tree diff (--box-tree). No flags = all 3 facets. Designed for the 'in DOM but invisible' debug loop (issue #31).",
   )
-  .requiredOption("--prod <url>", "Production URL (base, e.g. https://www.example.com)")
-  .requiredOption("--cand <url>", "Candidate URL (base, e.g. https://example.deco-cx.workers.dev)")
-  .requiredOption("--selector <sel>", "CSS selector for the section to compare")
+  .option("--prod <url>", "Production URL (base, e.g. https://www.example.com). Required unless --task.")
+  .option(
+    "--cand <url>",
+    "Candidate URL (base, e.g. https://example.deco-cx.workers.dev). Required unless --task; with --task, pass it to point at a local build.",
+  )
+  .option("--selector <sel>", "CSS selector for the section to compare. Required unless --task.")
+  .option(
+    "--task <dir>",
+    "A cockpit task dir (.parity/tasks/<id>): takes the page, the prod/cand pair and the exact frame size the reviewer saw. Explicit flags override it.",
+  )
   .option(
     "--cand-selector <sel>",
     "CSS selector on the CANDIDATE side, when the ported component no longer matches --selector (VTEX IO class names → hashed CSS Modules, data-fs-* attributes, …). Defaults to --selector.",
@@ -1078,6 +1232,11 @@ program
     false,
   )
   .option(
+    "--box-tree",
+    "Walk the selector's whole subtree on both sides and report numeric box deltas, biggest first (`margin-top: 32px → 24px  -8`). Deterministic, no LLM — this is the answer to 'everything is a little off', which a pixelmatch percentage and a vision paragraph cannot give.",
+    false,
+  )
+  .option(
     "--css-source",
     "For each divergent computed-style property, resolve which CSS rule (stylesheet + selector) produced it via CDP. Useful when the LLM needs to know which file to edit.",
     false,
@@ -1092,25 +1251,67 @@ program
     "After building the bundle, invoke Claude (needs ANTHROPIC_API_KEY) and print a 1-paragraph 'what I understood' summary. Does NOT generate a patch. Implies --prompt.",
     false,
   )
+  .option(
+    "--all",
+    "Turn on every diagnostic facet at once (html + screenshot + computed-styles + heatmap + css-source + prompt + llm-summary) — the pixel-perfect debug shortcut formerly known as `parity fix`. Issue #415.",
+    false,
+  )
+  .option(
+    "--no-llm",
+    "With --all, skip the LLM call (still writes the markdown bundle). Use when offline or to avoid API costs.",
+  )
+  .option(
+    "--prod-storage-state <file>",
+    "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
+  )
+  .option("--cand-storage-state <file>", "Same, for the candidate side")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
-  .action(async (opts) => {
+  .action(async (opts, cmd) => {
+    let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;
+    if (opts.task) {
+      try {
+        fromTask = sectionArgsFromTask(opts.task);
+      } catch (err) {
+        console.error((err as Error).message);
+        process.exit(2);
+      }
+    }
+    const pick = <T>(flag: T | undefined, task: T | undefined) => flag ?? task;
+    const prod = pick(opts.prod, fromTask?.prod);
+    const cand = pick(opts.cand, fromTask?.cand);
+    const selector = pick(opts.selector, fromTask?.selector);
+    if (!prod || !cand || !selector) {
+      console.error("section needs --prod, --cand and --selector (or --task <dir>)");
+      process.exit(2);
+    }
+    // The task's device wins over the flag's DEFAULT, never over a flag you typed.
+    const viewportTyped = cmd.getOptionValueSource("viewport") === "cli";
     process.exit(
       await sectionCommand({
-        prod: opts.prod,
-        cand: opts.cand,
-        selector: opts.selector,
-        candSelector: opts.candSelector,
-        outputHtml: opts.outputHtml,
-        screenshot: opts.screenshot,
-        computedStyles: opts.computedStyles,
-        heatmap: opts.heatmap,
-        cssSource: opts.cssSource,
-        prompt: opts.prompt,
-        llmSummary: opts.llmSummary,
-        viewport: opts.viewport,
+        planDir: opts.planDir,
+        prod,
+        cand,
+        selector,
+        candSelector: pick(opts.candSelector, fromTask?.candSelector),
+        prodStorageState: opts.prodStorageState,
+        candStorageState: opts.candStorageState,
+        ...(fromTask?.viewportSize && !viewportTyped ? { viewportSize: fromTask.viewportSize } : {}),
+        outputHtml: opts.all ? true : opts.outputHtml,
+        screenshot: opts.all ? true : opts.screenshot,
+        computedStyles: opts.all ? true : opts.computedStyles,
+        boxTree: opts.all ? true : opts.boxTree,
+        heatmap: opts.all ? true : opts.heatmap,
+        cssSource: opts.all ? true : opts.cssSource,
+        prompt: opts.all ? true : opts.prompt,
+        llmSummary: opts.all ? Boolean(opts.llm) : opts.llmSummary,
+        viewport: viewportTyped || !fromTask ? opts.viewport : fromTask.viewport,
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
@@ -1119,9 +1320,277 @@ program
   });
 
 program
+  .command("ios")
+  .description(
+    "Render in REAL Mobile Safari (Xcode iOS Simulator) — one page (--url) or prod × cand (--prod/--cand, or --task <dir>) with a pixel diff. --selector scrolls the element into view first. Boots the Simulator if needed and shuts down what it booted; exit 2 when Xcode is missing (nothing measured).",
+  )
+  .option("--url <url>", "One page to render")
+  .option("--prod <url>", "Production page URL")
+  .option("--cand <url>", "Candidate page URL (a local preview works: the Simulator reaches the Mac's localhost)")
+  .option("--selector <sel>", "Element to scroll into view (prod side, or the only side)")
+  .option("--cand-selector <sel>", "Element on the candidate side, when it differs")
+  .option("--task <dir>", "A cockpit task dir: takes the page and the prod/cand pair from it")
+  .option("--device <name>", "Simulator device", "iPhone 17")
+  .option("--wait <ms>", "Wait after opening each page", "12000")
+  .option("--out-dir <dir>", "Where the screenshots go", "./parity-output/ios")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await iosCommand(opts));
+  });
+
+program
+  .command("pair")
+  .description(
+    "Given one element on one side, find the same element on the other side — the cockpit's click-to-pair, from the CLI. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes. Exit 2 on no match or an ambiguous one; pass the pair to `parity section --selector … --cand-selector …`.",
+  )
+  .requiredOption("--prod <url>", "Production page URL")
+  .requiredOption("--cand <url>", "Candidate page URL")
+  .requiredOption("--selector <sel>", "The element you have, on --side")
+  .option("--side <side>", "Which side --selector is on: prod | cand", "cand")
+  .option("--viewport <viewport>", "mobile | tablet | desktop", "desktop")
+  .option("--wait <ms>", "Extra ms after load so hydration settles", "1500")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    if (opts.side !== "prod" && opts.side !== "cand") {
+      console.error("--side must be prod or cand");
+      process.exit(2);
+    }
+    process.exit(await pairCommand(opts));
+  });
+
+program
+  .command("cockpit")
+  .description(
+    "Serve the migration on a local page: the per-page board, a page worksheet, the box-tree and motion deltas from `parity bench`, and the latest run's verdict. Reads artifacts already on disk — nothing new is computed, and the lane rules stay in the plan so the page cannot disagree with the CLI. Local, single-user, read-only.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option("--bench-dir <dir>", "Directory holding bench-*.json", "./parity-output/bench")
+  .option("--prod <url>", "Production URL, to show the side-by-side panes")
+  .option("--cand <url>", "Candidate URL, to show the side-by-side panes")
+  .option("--port <port>", "Port to bind (default: an open one)")
+  .option(
+    "--host <host>",
+    "Interface to bind. Defaults to loopback: the server is unauthenticated, reads the repo, and proxies arbitrary URLs with frame protections stripped.",
+    "127.0.0.1",
+  )
+  .option("--no-open", "Do not open a browser")
+  .action(async (opts) => {
+    process.exit(
+      await cockpitCommand({
+        dir: opts.dir,
+        output: opts.output,
+        benchDir: opts.benchDir,
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        port: opts.port,
+        host: opts.host,
+        open: opts.open,
+      }),
+    );
+  });
+
+program
+  .command("mcp")
+  .description(
+    "Expose the migration over MCP on stdio: state, plan status, the per-page board, a page worksheet, saved run verdicts, and (with --allow-writes) the status/provenance/touch verbs. Thin wrappers over what the CLI already computes — no second brain. This is a server, not a UI: rendering a board is a job for whatever host consumes MCP, and keeping the lane rules here is what stops a second implementation of them drifting somewhere else.",
+  )
+  .option(
+    "--dir <dir>",
+    "Directory holding migration-plan.json + migration.json (default: the target repo's .parity/)",
+    ".parity",
+  )
+  .option("--output <dir>", "Directory holding runs/", "./parity-output")
+  .option(
+    "--cand-url <url>",
+    "Candidate base URL, so worksheets and boards can build runnable commands",
+  )
+  .option(
+    "--allow-writes",
+    "Let the mutating tools run. Off by default: an MCP client can call anything the server lists, and the plan is committed state.",
+    false,
+  )
+  .action(async (opts) => {
+    process.exit(
+      await mcpCommand({
+        dir: opts.dir,
+        output: opts.output,
+        candUrl: opts.candUrl,
+        allowWrites: opts.allowWrites,
+      }),
+    );
+  });
+
+program
+  .command("variance")
+  .description(
+    "Measure whether a score change is attributable to the code. Run `parity run` twice against UNCHANGED code, then pass both run ids: this reports the score spread and, more usefully, WHICH checks reported differently. A check whose status flips between two runs of the same code is not measuring the code, and every score it contributes to is unfalsifiable until it is named. Exits 1 when unstable, 2 when the runs are not comparable.",
+  )
+  .argument("<runIds...>", "Two or more saved run ids of the same host pair")
+  .option("--score-budget <points>", "Score spread tolerated before calling it unstable", "1")
+  .option("--output <dir>", "Output directory holding the runs", "./parity-output")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action((runIds: string[], opts) => {
+    process.exit(
+      varianceCommand({
+        runIds,
+        output: opts.output,
+        scoreBudget: opts.scoreBudget,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("locate")
+  .description(
+    "Where is this element on each side? Give it a label — a data-section value or the text the element starts with — and it reports the node it matched on each side, its box and its type, at one or more viewports. It REFUSES when either side has more than one candidate instead of taking the first, which is the mistake every hand-written version of this makes. Exits 1 when any label could not be located on both sides.",
+  )
+  .requiredOption("--prod <url>", "Reference URL")
+  .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--label <text...>",
+    "A data-section/data-testid value, or the text the element starts with. Repeatable.",
+  )
+  .option("--selector <sel>", "Root to search inside", "body")
+  .option(
+    "--viewports <list>",
+    "Comma-separated: mobile, tablet, desktop. A type defect is often one breakpoint, so measuring three is how you tell a responsive rule from a broken one.",
+    "mobile,desktop",
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json, so a source-side spelling of a component resolves to the cand-side name.",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await locateCommand({
+        prod: opts.prod,
+        cand: opts.cand,
+        labels: opts.label ?? [],
+        selector: opts.selector,
+        viewports: opts.viewports,
+        wait: opts.wait,
+        planDir: opts.planDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("bench")
+  .description(
+    "Compare ONE component in ISOLATION. Both sides mount it at a harness route (/__parity/bench?component=X&props=<base64>) with the same props, so the page stops being a confounder: no lazy-load timing, no carousel position, no cookie banner, no A/B flag. Seconds per run instead of a full-page capture, so many components can converge concurrently. Pass --prod-selector to compare against a live page instead of a second harness.",
+  )
+  .requiredOption("--component <name>", "Component name the harness route resolves")
+  .requiredOption("--cand <url>", "Candidate harness base URL (e.g. http://localhost:3000)")
+  .requiredOption(
+    "--prod <url>",
+    "Reference: a second harness base (the source repo's dev server), or a live page when --prod-selector is given",
+  )
+  .option(
+    "--props <file>",
+    "JSON file of props to mount with. Prefer the real values from the source CMS over invented ones — a component fed placeholder content converges on placeholder layout.",
+  )
+  .option("--selector <sel>", "Component root inside the harness", "[data-parity-bench]")
+  .option(
+    "--prod-selector <sel>",
+    "Treat --prod as a live PAGE and find the component at this selector. Use before a source dev server exists.",
+  )
+  .option("--cand-selector <sel>", "Same, for the candidate side")
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "1000")
+  .option("--out-dir <dir>", "Where to write screenshots + the result JSON", "./parity-output/bench")
+  .option("--fail-on-diff", "Exit 1 when geometry or motion is not clean (for a convergence loop)", false)
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json — its component rows carry both sides' spellings of a component, so the label pass can pair nodes whose markup does not agree.",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await benchCommand({
+        component: opts.component,
+        prod: opts.prod,
+        cand: opts.cand,
+        props: opts.props,
+        selector: opts.selector,
+        prodSelector: opts.prodSelector,
+        candSelector: opts.candSelector,
+        viewport: opts.viewport,
+        wait: opts.wait,
+        outDir: opts.outDir,
+        failOnDiff: opts.failOnDiff,
+        planDir: opts.planDir,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("states")
+  .description(
+    "Compare a component's INTERACTIVE states, not just its resting frame. Two deterministic signals: declared motion (transitions, animations and the @keyframes bodies they point at, per interactive element) and hover effects (hover each element in turn, re-read the box tree, and report which effects prod has that cand lost). This is the instrument behind 'the hover effects are not the same' — no LLM, no screenshots to eyeball.",
+  )
+  .requiredOption("--prod <url>", "Production URL (source of truth)")
+  .requiredOption("--cand <url>", "Candidate URL (migrated)")
+  .option(
+    "--selector <sel>",
+    "CSS selector for the component, on both sides. Shorthand for passing --prod-selector and --cand-selector the same value.",
+  )
+  .option(
+    "--prod-selector <sel>",
+    "CSS selector on the PRODUCTION side. On a legacy-to-modern migration the two sides frequently share no selector at all — a prod PDP with no <main>, a header nine levels deeper than the port's — and widening to `body` to find one string that resolves on both is the worst place to run this. Give each side its own.",
+  )
+  .option(
+    "--cand-selector <sel>",
+    "CSS selector on the CANDIDATE side. Defaults to --selector.",
+  )
+  .option(
+    "--max-states <n>",
+    "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
+    "12",
+  )
+  .option(
+    "--hover-settle <ms>",
+    "Wait after hovering before re-reading. A pure CSS transition needs none — its end state is already in the computed style on the first frame — but anything gated on a JS timer (hover intent, a debounce) needs the whole timer, and 'moves nothing' measured too early reads exactly like a broken hover. When the first read finds nothing, a second is taken at 4x this before concluding, so a site without hover-intent never pays for one.",
+    "250",
+  )
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option(
+    "--plan-dir <dir>",
+    "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
+  )
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await statesCommand({
+        planDir: opts.planDir,
+        prod: opts.prod,
+        cand: opts.cand,
+        selector: opts.selector,
+        prodSelector: opts.prodSelector,
+        candSelector: opts.candSelector,
+        maxStates: opts.maxStates,
+        hoverSettle: opts.hoverSettle,
+        viewport: opts.viewport,
+        wait: opts.wait,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
   .command("fix")
   .description(
-    "Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
+    "[deprecated: use `parity section --all`] Pixel-perfect debug shortcut: run `parity section` with ALL signals on (HTML + screenshot + computed-styles + box-tree + heatmap + CSS source) and emit an LLM-ready Markdown bundle. When ANTHROPIC_API_KEY is set, also prints a 1-paragraph summary of what Claude understood from the signals — does NOT generate a patch (you ask for that in a follow-up turn).",
   )
   .requiredOption("--prod <url>", "Production URL (source of truth)")
   .requiredOption("--cand <url>", "Candidate URL (migrated)")
@@ -1140,6 +1609,7 @@ program
   )
   .option("--pt", "Tell the LLM to respond in Brazilian Portuguese. Issue #67.")
   .action(async (opts) => {
+    deprecatedNotice("fix", "section --all");
     if (opts.pt) {
       const { setLlmLanguage } = await import("./llm/client.ts");
       setLlmLanguage("pt");
@@ -1196,73 +1666,91 @@ program
     );
   });
 
-program
-  .command("migrate")
-  .description(
-    "Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.",
-  )
-  .requiredOption("--url <url>", "Site to migrate from")
-  .option(
-    "--pages <list>",
-    'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
-  )
-  .option(
-    "--components <list>",
-    "Comma-separated role allowlist, e.g. header,footer,nav,shelf,minicart. Default: all detected.",
-  )
-  .option("--target <name>", "Target playbook to append to the prompt (e.g. faststore)")
-  .option(
-    "--viewport <viewport>",
-    "Primary viewport for component capture: mobile | desktop | tablet",
-    "mobile",
-  )
-  .option(
-    "--viewports <list>",
-    "Comma-separated viewports for theme + site screenshots (e.g. mobile,desktop). Default: --viewport only.",
-  )
-  .option(
-    "--sample <spec>",
-    "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
-  )
-  .option("--format <fmt>", "md | json | both", "both")
-  .option(
-    "--source <dir>",
-    "Path to the source repo. When set, the component inventory is read from CODE (exhaustive, exact names) and the VTEX-IO runtime scrape is gated on the source actually being VTEX IO. Without it, everything comes from the live capture (original behaviour).",
-  )
-  .option(
-    "--source-kind <kind>",
-    "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
-  )
-  .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
-  .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
-  .option("--open", "Open the generated index.html visual report in the browser", false)
-  .option(
-    "--no-llm",
-    "Skip the optional LLM component-relabeling pass (heuristic detection always runs regardless).",
-  )
-  .option("--json", "Emit one-line JSON instead of pretty text", false)
-  .action(async (opts) => {
-    process.exit(
-      await migrateCommand({
-        url: opts.url,
-        pages: opts.pages,
-        components: opts.components,
-        target: opts.target,
-        source: opts.source,
-        sourceKind: opts.sourceKind,
-        viewport: opts.viewport,
-        viewports: opts.viewports,
-        sample: opts.sample,
-        format: opts.format,
-        outDir: opts.out,
-        refresh: opts.refresh,
-        open: opts.open,
-        noLlm: !opts.llm,
-        json: opts.json,
-      }),
-    );
-  });
+/**
+ * `migrate` sounds like it changes code — it scrapes a site and writes a
+ * folder. It doesn't touch a line of code, and the name collided with
+ * `/parity:migrate` (the slash command that runs the whole 14-phase
+ * migration): same name, incomparable scopes. Canonical name is now
+ * `capture` — the command already prints "phase 1 theme+assets: scraping"
+ * and writes `capture.json`, so the code knew the right name all along.
+ * `migrate` stays registered as a deprecated top-level alias. Issue #415.
+ */
+function buildCaptureCommand(name: string, deprecated: boolean): Command {
+  return new Command(name)
+    .description(
+      `${deprecated ? "[deprecated: use `parity capture`] " : ""}Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.`,
+    )
+    .requiredOption("--url <url>", "Site to capture from")
+    .option(
+      "--pages <list>",
+      'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
+    )
+    .option(
+      "--components <list>",
+      "Comma-separated role allowlist, e.g. header,footer,nav,shelf,minicart. Default: all detected.",
+    )
+    .option("--target <name>", "Target playbook to append to the prompt (e.g. faststore)")
+    .option(
+      "--viewport <viewport>",
+      "Primary viewport for component capture: mobile | desktop | tablet",
+      "mobile",
+    )
+    .option(
+      "--viewports <list>",
+      "Comma-separated viewports for theme + site screenshots (e.g. mobile,desktop). Default: --viewport only.",
+    )
+    .option(
+      "--sample <spec>",
+      "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
+    )
+    .option("--format <fmt>", "md | json | both", "both")
+    .option(
+      "--source <dir>",
+      "Path to the source repo. When set, the component inventory is read from CODE (exhaustive, exact names) and the VTEX-IO runtime scrape is gated on the source actually being VTEX IO. Without it, everything comes from the live capture (original behaviour).",
+    )
+    .option(
+      "--source-kind <kind>",
+      "Override source auto-detection: deco-fresh | vtex-io | live-only. Only needed when detection fails.",
+    )
+    .option(
+      "--no-source-hunt",
+      "Skip the on-disk search for a source repo when --source is omitted. Without --source the command sweeps sibling directories for one.",
+    )
+    .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
+    .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
+    .option("--open", "Open the generated index.html visual report in the browser", false)
+    .option(
+      "--no-llm",
+      "Skip the optional LLM component-relabeling pass (heuristic detection always runs regardless).",
+    )
+    .option("--json", "Emit one-line JSON instead of pretty text", false)
+    .action(async (opts) => {
+      if (deprecated) deprecatedNotice("migrate", "capture");
+      process.exit(
+        await migrateCommand({
+          url: opts.url,
+          pages: opts.pages,
+          components: opts.components,
+          target: opts.target,
+          source: opts.source,
+          sourceKind: opts.sourceKind,
+        noSourceHunt: !opts.sourceHunt,
+          viewport: opts.viewport,
+          viewports: opts.viewports,
+          sample: opts.sample,
+          format: opts.format,
+          outDir: opts.out,
+          refresh: opts.refresh,
+          open: opts.open,
+          noLlm: !opts.llm,
+          json: opts.json,
+        }),
+      );
+    });
+}
 
+program.addCommand(buildCaptureCommand("capture", false));
+program.addCommand(buildCaptureCommand("migrate", true));
 program
   .command("learned")
   .description("Inspect the learned-selectors library")
@@ -1282,4 +1770,10 @@ program
       }),
   );
 
-program.parseAsync(process.argv);
+// Guarded so tests can `import { program } from "./cli.ts"` and drive it
+// directly (parseAsync + mocked commands) without the import itself invoking
+// a real CLI run. Issue #415.
+export { program };
+if (import.meta.main) {
+  program.parseAsync(process.argv);
+}

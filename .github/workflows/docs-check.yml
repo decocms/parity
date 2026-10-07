@@ -13,6 +13,9 @@ on:
 jobs:
   docs:
     runs-on: ubuntu-latest
+    # Pure API work, seconds when healthy — bounded so it can never sit on a
+    # runner (see ci.yml).
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:

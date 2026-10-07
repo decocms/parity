@@ -9,6 +9,7 @@ import { capturePage, installVitalsCollector } from "../engine/collect.ts";
 import { renderAuditHtmlReport } from "../report/audit-render.ts";
 import { createRunDir, newRunId } from "../storage/fs.ts";
 import type { Issue, PageCapture, Viewport } from "../types/schema.ts";
+import { parsePageList } from "../util/pages.ts";
 
 export interface AuditCommandOptions {
   url: string;
@@ -56,7 +57,13 @@ export async function auditCommand(opts: AuditCommandOptions): Promise<number> {
     return 2;
   }
 
-  const pages = parsePages(opts.pages);
+  let pages: string[];
+  try {
+    pages = parsePageList(opts.pages, { fallback: ["/"] });
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
+    return 2;
+  }
   const failOn = (opts.failOn || "critical,high")
     .split(",")
     .map((s) => s.trim())
@@ -186,15 +193,6 @@ export async function auditCommand(opts: AuditCommandOptions): Promise<number> {
 
 function parseViewport(raw: string): Viewport | null {
   return raw === "mobile" || raw === "desktop" || raw === "tablet" ? raw : null;
-}
-
-function parsePages(raw: string): string[] {
-  if (!raw || raw.trim().length === 0) return ["/"];
-  const list = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return list.length > 0 ? list : ["/"];
 }
 
 function safePath(path: string): string {
