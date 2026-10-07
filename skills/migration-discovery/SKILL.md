@@ -118,6 +118,11 @@ Extract from these:
 - **rules**: lines that say "never", "always", "must", "obey", "required" (first 10)
 - **gates**: scripts that block commits/PRs (`pre-commit`, `pre-push`, `quality:guard`)
 
+Then append these baseline rules for storefront targets, unless the target
+already states them:
+- Overlays (drawer, sheet, modal, minicart) must keep page width stable on
+  open/close — `html { scrollbar-gutter: stable }`, never a bare scroll lock.
+
 ## Reconcile — what's already done
 
 For FastStore v4 target:
