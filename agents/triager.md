@@ -33,9 +33,17 @@ Also skip by platform:
   `platform === "faststore-v4"`**, those paths do not exist there.
 - Checks 4 and 6 read FastStore v4's CMS-schema tree (`cms/faststore/`) —
   **skip both entirely when `platform !== "faststore-v4"`**.
-- Checks 11 and 12 read the Deco decofile model (`.deco/blocks/`,
-  `src/sections/`) — same condition as 5/8, **skip when
-  `platform === "faststore-v4"`**.
+- Check 11 reads the Deco decofile model (`.deco/blocks/`, `src/sections/`) —
+  same condition as 5/8, **skip when `platform === "faststore-v4"`**.
+- Check 12's **first five bullets** (`@title`, grouping, closed-set string,
+  `@titleBy`, widget-shaped string) read JSDoc on TS `Props` under
+  `src/components/sections/**` and compare against `.deco/blocks/*.json` — skip
+  those when `platform === "faststore-v4"`. Its **four shape bullets run on
+  every platform**: a FastStore CMS schema and a Zod section schema fail the
+  same way on two sibling fields sharing one inline type, on an array linked by
+  a typed key, on an array consumed without compacting, and on a section that
+  renders blank with no content. Grade those against
+  `skills/knowledge/cms/props.md` wherever the target's schema lives.
 - Checks 16 and 17 read the same decofile model plus the migration's stubbed deco
   types — **skip both when `platform === "faststore-v4"`**. Checks 18 and 19 are
   platform-agnostic.
@@ -151,8 +159,9 @@ one call that makes a real gap invisible, and it is not yours to make.
       version. Any diff means a `Props` type changed without regenerating —
       `sectionShims.test.ts`-style key checks catch a renamed block key, NOT
       a changed prop shape. File `high`, category `build`.
-12. **CMS accessibility for editors** (polish stage; deco decofile model,
-    same platform skip as check 11). A non-technical Studio editor has to be
+12. **CMS accessibility for editors** (polish stage; the first five bullets
+    follow the deco decofile model and check 11's platform skip, the four shape
+    bullets run on any platform). A non-technical Studio editor has to be
     able to use the form this schema produces — this is a legibility audit
     of the schema itself, not of the rendered page:
     - Every `Props` field that becomes a CMS input needs a JSDoc `@title`
@@ -170,6 +179,42 @@ one call that makes a real gap invisible, and it is not yours to make.
       for that key — e.g. always one of 3 literal strings) should be a
       union/enum instead, so Studio renders a picker, not a text box a
       typo can silently break. File `low`, category `content`.
+    - **Array items with no `@titleBy`**: every type used as a CMS array item
+      needs `/** @titleBy <field> */` on the ITEM type. Without it Studio labels
+      every row `Item 1`, `Item 2`, `Item 3` and the editor has to open each one.
+      One line of JSDoc. File `low`, category `content`, one issue per component
+      listing the item types.
+    - **A widget-shaped field typed as a bare `string`**: a property whose name
+      matches `/color|^cor$|background|bg[A-Z]|hex/i`,
+      `/image|imagem|src$|srcSet|icon|logo|banner|thumb|poster|foto|photo/i` or
+      `/video/i` and which carries no `@format` and no widget type alias. It
+      renders as a text box asking a merchant for a URL or a hex string. File
+      `medium`, category `content`. `@hide`/`@ignore` on the prop exempts it.
+      Widget/format table: `skills/knowledge/cms/props.md`.
+
+    The four checks below are schema *shape* problems that no screenshot or
+    HTML diff can see. File them on **any** platform, against whatever the
+    target's schema surface is:
+
+    - **Two sibling fields with the same anonymous inline type.** Both emit an
+      identical inline schema, so the Studio drives them from a single form
+      state — typing into one mirrors into the other. Invisible in review,
+      reproduces only in the editor, and it has shipped on live content. Grep
+      exported `*Props` for two named fields sharing one anonymous object/union
+      type. File `high`, category `content`; the fix is a real array.
+    - **A one-to-many relation linked by a typed key.** Two sibling arrays where
+      an item in one carries a key naming a row of the other (`key`,
+      `categoryKey`, `tabId`). A mismatched key makes the item vanish with no
+      visible error. File `medium`, category `content`; the fix is nesting the
+      items inside the group object.
+    - **A CMS array consumed without compacting.** A resolved array is
+      `Array<T | null>` at runtime while the generated type says `T[]`. Flag a
+      `.map`/`.filter`/`.find` over a `Props` array with no compaction at the
+      entry point. File `high` when the section is `layout = true` (header,
+      footer — one hole takes down every page), `medium` otherwise.
+    - **A section that renders blank or throws on empty `Props`.** The Studio
+      shows a preview the moment a block is created. File `medium`, category
+      `content`.
 13. **Eager third-party embeds without a facade** (polish stage; any platform):
     grep the sections for embed iframes rendered unconditionally —
     `<iframe` whose `src` contains `youtube.com/embed`, `youtube-nocookie`,
@@ -240,6 +285,50 @@ one call that makes a real gap invisible, and it is not yours to make.
     `url`/`item` values resolve to the STORE host — loaders are handed the
     commerce-platform base URL, so JSON-LD routinely indexes
     `<account>.vtexcommercestable.com.br`.
+
+20. **Interaction fidelity** (polish stage; any platform). `parity states` covers
+    hover effects and declared motion. It does not cover — and the capture
+    pipeline actively erases — everything else: `engine/browser.ts` injects
+    `DISABLE_ANIMATIONS_CSS` into every capture and
+    `engine/carousel-stabilizer.ts` resets every carousel to slide 0, so no
+    screenshot has ever seen an animation or an autoplay. Read the ported
+    component against `skills/knowledge/ui/interaction-fidelity.md` and file
+    what is structurally absent in cand. The ones worth a `medium` or better,
+    because each is a complaint that arrives after sign-off:
+    - **Overlay with no body scroll lock**, or a lock that is not
+      reference-counted (each overlay reading `body.style.overflow` as its own
+      "previous" leaves the page locked forever once two of them overlap), or a
+      lock with no scrollbar-width compensation (opening a drawer widens the
+      content box and the page visibly re-wraps). `high` when a drawer/modal
+      exists at all, `category: "runtime"`.
+    - **Overlay with no Escape handler, no backdrop dismiss, no focus trap, or
+      no focus restore.** `medium`, `category: "runtime"`. Also flag an
+      `onTransitionEnd` unmount with **no timeout fallback** — under
+      `prefers-reduced-motion` the transition never fires and an invisible
+      full-screen overlay stays mounted swallowing clicks.
+    - **A carousel whose arrows are never disabled** (no scroll-offset
+      computation), or that advances per item where prod advances per page.
+      `medium`, `category: "runtime"`.
+    - **Hover affordances not gated at `md:`/`lg:`** — they fire on touch.
+      `medium`, `category: "visual"`.
+    - **Missing `aria-expanded` on a disclosure**, or unlabelled carousel
+      controls. `low`, `category: "content"`.
+    - **A sticky/hide-on-scroll header not verified against an open overlay** —
+      the lock's synthetic scroll events read as a 1000px+ scroll and instantly
+      hide the header. Reproduce before filing; `high` if it reproduces.
+    Verify at **two viewports** (390 and 1440) — a component that matches at
+    1440 and misbehaves at 390 is the most common shape of this defect. Point at
+    the knowledge file; do not restate the fix in the issue body.
+21. **CMS-authored HTML rendered unsanitised** (any stage; any platform): a
+    `dangerouslySetInnerHTML` (or `innerHTML`) whose value traces back to a CMS
+    field — an `html`/`HTMLWidget`/rich-text prop, or a string assembled from
+    one — with no allowlist sanitizer between them. Check JSON-LD built by
+    string concatenation too: a closing script tag inside an authored FAQ answer
+    ends the block. If **prod sanitises and cand does not**, that is a
+    regression the migration introduced and should be titled as one. File
+    `high`, `category: "content"`, naming the sink's file:line and the field
+    that feeds it. Point at `skills/knowledge/security/cms-html.md`. A
+    developer-authored constant is not a finding.
 
 ## Output
 
