@@ -82,6 +82,13 @@ export const VIEWPORT_PRESETS: Record<Viewport, BrowserContextOptions> = {
 export interface LaunchOptions {
   headless?: boolean;
   slowMo?: number;
+  /**
+   * Keep classic scrollbars in headless mode. Playwright passes
+   * `--hide-scrollbars` to every headless Chromium, so `clientWidth` equals
+   * `innerWidth` regardless of the page's CSS — and `parity overlay`, which
+   * measures exactly that gap, would read every scroll lock as stable.
+   */
+  showScrollbars?: boolean;
 }
 
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
@@ -98,6 +105,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> 
         // 30 s hard ceiling on the launch handshake at the subprocess/pipe
         // level — fires even when libuv is blocked (unlike JS timers).
         timeout: 30_000,
+        ignoreDefaultArgs: opts.showScrollbars ? ["--hide-scrollbars"] : undefined,
         args: [
           "--disable-blink-features=AutomationControlled",
           // Prevents macOS sandbox_init stalls that headless-shell triggers

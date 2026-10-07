@@ -52,6 +52,7 @@ import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
 import { mcpCommand } from "./commands/mcp.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { sectionCommand } from "./commands/section.ts";
+import { overlayCommand } from "./commands/overlay.ts";
 import { statesCommand } from "./commands/states.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -1582,6 +1583,46 @@ program
         hoverSettle: opts.hoverSettle,
         viewport: opts.viewport,
         wait: opts.wait,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("overlay")
+  .description(
+    "Does opening an overlay move the page? For each trigger: read the <html> box width and a header anchor's x at rest, click the trigger, wait for the overlay, read again, close it (Escape or --close), read again. Any delta is an `overlay-layout-shift` — a scroll lock that removes the scrollbar without compensating. Exit 0 clean, 1 shift, 2 inconclusive (trigger matched nothing, overlay never opened/closed, or no scrollbar to remove).",
+  )
+  .requiredOption(
+    "--url <url...>",
+    "Page(s) to check. Pass prod and cand together to measure both; each is judged on its own.",
+  )
+  .requiredOption("--trigger <sel...>", "Selector(s) of the element that opens each overlay")
+  .option(
+    "--open <sel>",
+    "Selector visible while the overlay is open. Default: an increase in open dialogs, checked daisyUI drawer toggles, aria-expanded or a scroll lock on html/body.",
+  )
+  .option("--close <sel>", "Selector to click to close the overlay. Default: press Escape.")
+  .option("--anchor <sel>", "Header element whose x is tracked", "header a")
+  .option(
+    "--viewport <viewport>",
+    "mobile | desktop | tablet (mobile has overlay scrollbars — nothing to measure)",
+    "desktop",
+  )
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option("--settle <ms>", "Wait after open/close before reading, for transitions", "400")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(
+      await overlayCommand({
+        url: opts.url,
+        trigger: opts.trigger,
+        open: opts.open,
+        close: opts.close,
+        anchor: opts.anchor,
+        viewport: opts.viewport,
+        wait: opts.wait,
+        settle: opts.settle,
         json: opts.json,
       }),
     );

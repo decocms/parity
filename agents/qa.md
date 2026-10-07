@@ -96,12 +96,14 @@ rejecting.
      bug and a fixer sent after it will burn a round.
 
    - **Overlays.** Heatmaps are taken with overlays closed, so they cannot see
-     this one. For each overlay trigger on the page (login sheet, minicart,
-     mobile menu) measure `document.documentElement.clientWidth` and the x of
-     a header anchor closed → open → closed. Any delta is an
-     `overlay-layout-shift` defect: the scroll lock removes the scrollbar and
-     the page widens. Name the overlay and the numbers; the fix is
-     `html { scrollbar-gutter: stable }`.
+     this one. Pass every overlay trigger on the page (login sheet, minicart,
+     mobile menu) to
+     `parity overlay --url <cand_url> --trigger '<sel>' ['<sel>' …] [--close '<sel>']`.
+     Exit 1 is an `overlay-layout-shift` defect: the scroll lock removes the
+     scrollbar and the page widens. Report the trigger and the px it prints;
+     the fix is `html { scrollbar-gutter: stable }`. Exit 2 is inconclusive
+     (trigger not found, overlay never opened or closed) — fix the selector or
+     pass `--open`/`--close`, never read it as clean.
 
 5. **`identical` on every viewport → approve.**
 
