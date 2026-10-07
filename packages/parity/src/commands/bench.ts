@@ -129,7 +129,10 @@ async function gatherBenchSide(
     screenshotPath?: string;
   },
 ): Promise<BenchSide> {
-  const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
+  const ctx: BrowserContext = await newContext(browser, {
+    viewport: opts.viewport,
+    keepMotion: true,
+  });
   const page = await ctx.newPage();
   const side: BenchSide = {
     url: opts.url,

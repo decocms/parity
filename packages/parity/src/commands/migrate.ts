@@ -265,7 +265,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
-        const ctx = await newContext(browser, { viewport: vp });
+        const ctx = await newContext(browser, { viewport: vp, keepMotion: true });
         const page = await ctx.newPage();
         try {
           await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -606,7 +606,7 @@ async function capturePages(
   const contentMap: Record<string, string> = {};
 
   for (const target of resolvedPages) {
-    const ctx = await newContext(browser, { viewport });
+    const ctx = await newContext(browser, { viewport, keepMotion: true });
     const page = await ctx.newPage();
     const pageComponents: MigratedComponent[] = [];
     try {
