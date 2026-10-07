@@ -86,3 +86,25 @@ describe("newContext / noCache CDP wiring (issue #186)", () => {
     await expect(result.newPage()).resolves.toBeDefined();
   });
 });
+
+describe("newContext / storageState", () => {
+  it("forwards the file so a logged-in page is not measured as /login", async () => {
+    const { ctx } = makeMockContext();
+    const browser = makeMockBrowser(ctx);
+
+    await newContext(browser, { viewport: "desktop", storageState: ".auth/prod.json" });
+    expect(browser.newContext).toHaveBeenCalledWith(
+      expect.objectContaining({ storageState: ".auth/prod.json" }),
+    );
+  });
+
+  it("sends none when unset (anonymous stays the default)", async () => {
+    const { ctx } = makeMockContext();
+    const browser = makeMockBrowser(ctx);
+
+    await newContext(browser, { viewport: "desktop" });
+    expect(browser.newContext).toHaveBeenCalledWith(
+      expect.not.objectContaining({ storageState: expect.anything() }),
+    );
+  });
+});
