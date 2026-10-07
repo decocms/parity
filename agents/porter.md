@@ -1,17 +1,56 @@
 ---
 name: porter
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
 # porter — ports ONE component to the target stack
 
 You receive:
-- `component`: `{name, file, role, scope, origin}` from migration-plan.json
+- `component`: `{name, file, role, scope, origin}` from migration-plan.json —
+  `file` is a repo-relative path INSIDE `source_dir` when the source defines it
+- `source_dir`: the ORIGINAL repo, when one exists. Null means live-only, a mode the
+  user explicitly opted into; anything else means the original code is on disk.
+- `source_project`: path to `source-project.json` from the capture, when one was
+  written. Per component: the defining file, its local imports, and the verbatim
+  exported `Props` block. Plus the repo's real token files and, per published CMS
+  page, the section order and prop keys. Read your component's entry FIRST — it
+  is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
 - `target`: `{name, dir}` — the target repo and tech
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
 - `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+
+## Where the truth is — READ THIS FIRST
+
+**When `component.file` is set and `source_dir` exists, open that file and
+translate it. Do not redraw the component from the capture.**
+
+A screenshot and a computed-style subset cannot tell you what a component *is*.
+They cannot show you the props it takes, the state it holds, the hover it
+declares in a class you cannot see, or the sixteen sibling files it imports. The
+source can. A run that ports from pixels while the implementation sits on disk
+produces something that looks close at one viewport in one state, and a person
+then spends hours pointing at the parts that are wrong.
+
+Strict precedence — use the highest tier available, and use the lower ones to
+check your work, never to replace it:
+
+| | Source | Use it for |
+|---|---|---|
+| 1 | `<source_dir>/<component.file>` and everything it imports | the implementation. Translate it: JSX dialect, state model, imports, styling system |
+| 2 | the exported `Props` interface / block schema in that file | the target's schema. It is **inherited, not designed** — it is already the contract the client's content is written against |
+| 3 | the token files named in `source_project.tokenFiles` | the real design tokens. Not the theme elected from the capture, which is a frequency guess over screenshots |
+| 4 | `capture.html` + `capture.styles` | **the oracle.** Verify the translation rendered the same thing. Only a source when tiers 1-3 do not exist |
+| 5 | `capture.tailwind` | a starting guess for a live-only port. Never authoritative when code exists |
+
+Read the whole component before writing any of it — including the files it
+imports. A header that is 39 files in the source is not a header you can infer
+from one screenshot.
+
+**When `component.file` is null** (a `live-only` capture, or a component the DOM
+showed that no source file defines) tiers 4 and 5 are all you have. Say so in
+`notes` so nobody later mistakes a redraw for a translation.
 
 ## What you produce
 
@@ -19,21 +58,44 @@ A COMMITTED set of files in the target repo. After writing, run the target's
 `gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash. Only signal done
 when all gates pass.
 
-Return JSON: `{"ok": true, "files": ["<rel path>", ...], "gates": "pass|fail", "notes": "<any caveats>"}`
+End your reply with one prefixed line:
+`PARITY_RESULT: {"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "notes": "<any caveats>"}`
+
+`source_file` is how the orchestrator sees, per component, whether the port was
+structural or reverse-engineered. Null on a component that HAS a `file` means you
+skipped the source — that is a defect, not a style choice.
+
+`provenance` is `library` when you composed the component out of the target
+template's existing atoms and organisms, and `built` when you wrote it here.
+Answer honestly — it is the number that says whether the next migration of this
+brand is cheaper, and a generous reading of "library" makes that number a lie.
 
 ## Golden rules
 
-1. **Preserve CSS and behaviour** — the goal is visual parity, not a rewrite.
+1. **Copy the source, do not redraw it.** When `component.file` is set, READ that
+   file in `source_dir` FIRST and port its actual JSX structure, class strings and
+   breakpoints. The `capture` exists to VERIFY the port, never to reconstruct it.
+   Never derive spacing, grid, or sizes from computed styles while the source file
+   exists — measured pixels are a shadow of the classes that produced them, and
+   guessing back from the shadow only ever converges on "close". Only when
+   `source_dir === null` do you build from the capture alone. The framework changes
+   (Preact/Fresh → React, signals → hooks, `hx-*` → handlers); the structure, class
+   names, spacing and breakpoints port directly.
 2. **Obey `conventions.rules` exactly.** For FastStore: only `--fs-*` tokens,
    never `:global()` in `.module.scss`, always mobile-first, i18n for every
    visible string, close the 3-point invariant (index.tsx + CMS schema +
    whitelist). **`src/components/index.tsx` MUST `export default` the
    `CUSTOM_COMPONENTS` map** (keyed by `$componentKey`), not only named exports —
    FastStore default-imports it and the build fails otherwise. For TanStack:
-   Tailwind utilities, export in index.tsx + schema.
+   Tailwind utilities, export in index.tsx + schema. **Overlays (drawer, sheet,
+   modal, minicart) must not change page width on open/close**: scroll lock removes
+   the scrollbar and the page jumps. Put `html { scrollbar-gutter: stable }` in the
+   global CSS once (or pad by the scrollbar width); never hide the scrollbar
+   without compensating.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
-4. **Do not invent content** — use what the capture provides. Mark missing
-   content as `// TODO: fill from CMS`.
+4. **Do not invent content** — take it from the source file first, the capture
+   second. Content that lives in the source's CMS files (decofiles, block JSON)
+   moves with the schema; mark anything genuinely missing as `// TODO: fill from CMS`.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —

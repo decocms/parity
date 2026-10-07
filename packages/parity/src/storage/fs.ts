@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
 
 export interface RunPaths {
@@ -9,7 +10,6 @@ export interface RunPaths {
   screenshotsDir: string;
   harDir: string;
   tracesDir: string;
-  consoleDir: string;
   runLog: string;
 }
 
@@ -26,16 +26,9 @@ export function createRunDir(outputDir: string, runId: string): RunPaths {
     screenshotsDir: join(runDir, "screenshots"),
     harDir: join(runDir, "har"),
     tracesDir: join(runDir, "traces"),
-    consoleDir: join(runDir, "console"),
     runLog: join(runDir, "run.log"),
   };
-  for (const dir of [
-    paths.runDir,
-    paths.screenshotsDir,
-    paths.harDir,
-    paths.tracesDir,
-    paths.consoleDir,
-  ]) {
+  for (const dir of [paths.runDir, paths.screenshotsDir, paths.harDir, paths.tracesDir]) {
     mkdirSync(dir, { recursive: true });
   }
   return paths;
@@ -50,14 +43,37 @@ export function getRunPaths(outputDir: string, runId: string): RunPaths {
     screenshotsDir: join(runDir, "screenshots"),
     harDir: join(runDir, "har"),
     tracesDir: join(runDir, "traces"),
-    consoleDir: join(runDir, "console"),
     runLog: join(runDir, "run.log"),
   };
 }
 
-export function writeRunReportJson(runDir: string, run: Run): string {
+/**
+ * Drops `pages[].html` before serialization. The raw HTML is only needed
+ * while checks run against the in-memory report object (html-structural,
+ * meta-seo, image-health, …); nothing reads it back from report.json
+ * afterwards, and it was ~88 MB / 95% of a full run's file (issue #411).
+ * Returns a shallow copy — the caller's in-memory object (and its later
+ * checks) keep `html`. Generic over anything shaped like `{ flowCaptures }`
+ * so both `parity run`'s `Run` and `parity e2e`'s ad-hoc report object go
+ * through the same strip.
+ */
+function stripCaptureHtml<T extends { flowCaptures?: FlowCapture[] }>(run: T): T {
+  if (!run.flowCaptures) return run;
+  return {
+    ...run,
+    flowCaptures: run.flowCaptures.map((flow) => ({
+      ...flow,
+      pages: flow.pages.map(({ html: _html, ...page }) => page),
+    })),
+  };
+}
+
+export function writeRunReportJson<T extends { flowCaptures?: FlowCapture[] }>(
+  runDir: string,
+  run: T,
+): string {
   const path = join(runDir, "report.json");
-  writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`, "utf8");
+  writeFileSync(path, `${JSON.stringify(stripCaptureHtml(run), null, 2)}\n`, "utf8");
   return path;
 }
 
@@ -113,6 +129,32 @@ export function findPreviousRun(
     modulesRun?: string[];
   },
 ): { id: string; timestamp: string; score: number } | null {
+  return findComparableRuns(outputDir, opts, 1)[0] ?? null;
+}
+
+/**
+ * The most recent comparable runs, newest first.
+ *
+ * Same comparability rules as {@link findPreviousRun} — same host pair, same
+ * score version, same module set — because a spread computed across runs that
+ * measured different things is a number that means nothing while looking
+ * authoritative.
+ *
+ * Exists so a run can publish the BAND its score sits in. A bare integer that
+ * moves nine points on a CSS corner radius trains people to ignore the tool; the
+ * same integer with a visible spread beside it is honest and still steerable.
+ */
+export function findComparableRuns(
+  outputDir: string,
+  opts: {
+    prodUrl: string;
+    candUrl: string;
+    excludeRunId?: string;
+    scoreVersion?: number;
+    modulesRun?: string[];
+  },
+  limit: number,
+): Array<{ id: string; timestamp: string; score: number; reportPath: string }> {
   const hostOf = (url: string): string => {
     try {
       return new URL(url).hostname;
@@ -122,7 +164,9 @@ export function findPreviousRun(
   };
   const prodHost = hostOf(opts.prodUrl);
   const candHost = hostOf(opts.candUrl);
+  const out: Array<{ id: string; timestamp: string; score: number; reportPath: string }> = [];
   for (const entry of listRuns(outputDir)) {
+    if (out.length >= limit) break;
     if (entry.id === opts.excludeRunId) continue;
     try {
       const raw = JSON.parse(readFileSync(entry.reportPath, "utf8")) as {
@@ -143,16 +187,17 @@ export function findPreviousRun(
         const candidateModules = raw.verdict?.modulesRun ?? [];
         if (!sameModuleSet(candidateModules, opts.modulesRun)) continue;
       }
-      return {
+      out.push({
         id: raw.id ?? entry.id,
         timestamp: raw.timestamp ?? entry.timestamp,
         score: raw.verdict.score,
-      };
+        reportPath: entry.reportPath,
+      });
     } catch {
       /* unreadable report — skip */
     }
   }
-  return null;
+  return out;
 }
 
 export function listRuns(

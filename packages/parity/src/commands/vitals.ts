@@ -195,11 +195,9 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
 
     const rc: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
     const ignore: ParityIgnore = {
-      ignoreSelectorsVisual: [],
       ignoreRequestPatterns: [],
       ignoreConsolePatterns: [],
       ignoreMetaKeys: [],
-      toleratedDomDrift: {},
     };
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),

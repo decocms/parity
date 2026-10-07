@@ -1,0 +1,1060 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import chalk from "chalk";
+import type { Browser, Page } from "playwright";
+import { diffBoxTrees } from "../diff/box-tree.ts";
+import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
+import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
+import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
+import { diffScreenshots } from "../diff/visual.ts";
+import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
+import { launchBrowser, newContext } from "../engine/browser.ts";
+import { settlePage } from "../engine/collect.ts";
+import { captureSectionScreenshot } from "../engine/section-capture.ts";
+import { postQaComment } from "../report/qa-comment.ts";
+import type { Viewport } from "../types/schema.ts";
+import { hashSelector, parseViewport } from "./section.ts";
+
+/**
+ * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
+ *
+ * This is deliberately NOT `parity section`. `section` explains a difference:
+ * it hands an agent HTML, computed styles, box deltas and a heatmap so the
+ * agent can reason about a delta someone already decided is real. This command
+ * answers the prior question — is there a delta at all — and it has to answer
+ * it the same way twice, because a gate that an agent can talk its way past is
+ * not a gate.
+ *
+ * Hence three properties that separate it from every other comparison here:
+ *
+ *  1. **Zero tolerance, with no flag to loosen it.** `pixelmatch` runs at
+ *     `threshold: 0` and one differing pixel is a failure. The visual-regression
+ *     check inside `run` passes `maxPctDiff: 999` on purpose — its verdict comes
+ *     from an LLM and the percentage is context. Here the number IS the verdict,
+ *     so a knob that moves it is a knob that erases it.
+ *  2. **Every viewport, not one.** A breakpoint that only breaks at 1024px is
+ *     invisible to a mobile-only check, and "it looked fine on my screen" is how
+ *     it ships.
+ *  3. **`inconclusive` is a real answer.** Every way this command can fail to
+ *     actually compare two things resolves to `inconclusive`, never to
+ *     `identical`. An empty read that renders as a pass is the failure mode this
+ *     whole file exists to prevent — the convergence loop upstream is waiting to
+ *     hear "no differences", and it cannot tell that apart from "nothing was
+ *     compared" unless this command says so.
+ */
+
+export interface HeatmapOptions {
+  prod: string;
+  cand: string;
+  selector?: string;
+  candSelector?: string;
+  viewports: string;
+  wait: string;
+  outDir: string;
+  json?: boolean;
+  /** PR number to publish the verdict to (reporting only — never changes it). */
+  pr?: string;
+  /** Repo `owner/name` for `--pr`. Defaults to the one `gh` infers from cwd. */
+  repo?: string;
+}
+
+export type HeatmapVerdict = "identical" | "differs" | "inconclusive";
+
+export interface HeatmapSide {
+  selector: string | null;
+  /** How many elements the selector matched. `null` in page mode. */
+  matches: number | null;
+  rect: { x: number; y: number; width: number; height: number } | null;
+  screenshot: string | null;
+  /** Distinct hosts serving images inside the compared scope. */
+  imageHosts: string[];
+  devicePixelRatio: number;
+  /** `document.fonts.status` at capture time — "loaded" or "loading". */
+  fontsStatus: string;
+  error?: string;
+}
+
+/**
+ * What a capture produces. The box tree is deliberately NOT part of
+ * {@link HeatmapSide}: `--json` prints the whole report on one line, and a
+ * storefront subtree is ~400 nodes x ~40 computed properties per side per
+ * viewport — megabytes, on the one output path whose consumer is a subagent
+ * with a context window. It is needed transiently, to name the element under
+ * each hotspot, and then it is done.
+ */
+interface CaptureResult {
+  side: HeatmapSide;
+  /** Second capture of the same page, for the noise floor. */
+  repeatScreenshot: string | null;
+  /** Why the repeat capture did not happen. Absent when it did, or was not asked for. */
+  repeatError?: string;
+  boxTree?: BoxTreeResult | BoxTreeNotFound;
+}
+
+export interface HeatmapViewportResult {
+  label: string;
+  width: number | null;
+  height: number | null;
+  verdict: HeatmapVerdict;
+  reason?: string;
+  prod: HeatmapSide;
+  cand: HeatmapSide;
+  size: { prod: [number, number] | null; cand: [number, number] | null; matched: boolean };
+  diffPixels: number | null;
+  pctDiff: number | null;
+  /**
+   * Diff pixels between two captures of PROD taken moments apart. This is the
+   * page's own noise floor, and it is the reason the gate can demand zero: a
+   * page that is not identical to itself cannot be held to being identical to
+   * anything else, and the honest answer there is `inconclusive`, not a
+   * candidate's failure.
+   */
+  noiseFloorPixels: number | null;
+  /**
+   * Fraction of the frame excluded because prod could not reproduce it. A
+   * verdict is only as good as what it looked at, so this rides next to it.
+   */
+  maskedCoverage: number | null;
+  boundingBox: BBox | null;
+  hotspots: BBox[];
+  /**
+   * What each hotspot actually is — the element under it, the property that
+   * moved, and the number. A bounding box alone sends the fixer back to
+   * eyeballing screenshots, which is the loop this whole command replaces.
+   */
+  findings: HotspotFinding[];
+  heatmapPath: string | null;
+}
+
+export interface HeatmapReport {
+  verdict: HeatmapVerdict;
+  reason?: string;
+  mode: "page" | "section";
+  prodUrl: string;
+  candUrl: string;
+  viewports: HeatmapViewportResult[];
+}
+
+/** One entry of `--viewports`: a named preset, optionally resized. */
+export interface ViewportSpec {
+  label: string;
+  /** Which preset supplies the UA / isMobile / hasTouch. */
+  viewport: Viewport;
+  /** Explicit pixel size, when the entry was a `WxH` literal. */
+  size: { width: number; height: number } | null;
+}
+
+/**
+ * The full sweep: mobile through to a very large desktop, with the
+ * intermediates where storefront breakpoints actually sit. Reached by the
+ * literal `all`.
+ */
+export const ALL_VIEWPORTS = "mobile,tablet,1024x768,desktop,1920x1080,2560x1440";
+
+/**
+ * What a bare invocation runs.
+ *
+ * Two, not six. One screen size is how a broken breakpoint passes a gate — but
+ * this command is dispatched in a LOOP (once per component in the page loop,
+ * again per PR in the fix loop, up to three times with fix cycles), and each
+ * viewport costs a full navigate-and-settle on both sides. Six of them is
+ * two to three minutes per call, which on a fifty-component plan is hours per
+ * round, and the honest consequence of that is people stop dispatching the
+ * gate. A gate that gets switched off catches nothing.
+ *
+ * `--viewports all` when you want the sweep, and the phase that closes a page
+ * should ask for it.
+ */
+export const DEFAULT_VIEWPORTS = "mobile,desktop";
+
+/** Below this width a site is being served its mobile layout, so use the mobile UA. */
+const MOBILE_UA_MAX_WIDTH = 767;
+
+/**
+ * Parse `--viewports`. Returns a string on failure rather than throwing, and
+ * NEVER silently drops an entry it could not read: a typo'd `1920X1O80` that
+ * quietly shrinks the sweep turns a passing run into a claim about screen sizes
+ * nobody looked at.
+ */
+export function parseViewports(raw: string): ViewportSpec[] | string {
+  const entries = (raw.trim() === "all" ? ALL_VIEWPORTS : raw)
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (entries.length === 0) return "--viewports is empty";
+
+  const seen = new Set<string>();
+  const specs: ViewportSpec[] = [];
+  for (const entry of entries) {
+    // Artifact paths are keyed on the label, so a repeated entry would have
+    // the second run overwrite the first's images while the report still
+    // points both verdicts at the same file.
+    if (seen.has(entry)) return `viewport '${entry}' appears twice in --viewports`;
+    seen.add(entry);
+    const named = parseViewport(entry);
+    if (named) {
+      specs.push({ label: entry, viewport: named, size: null });
+      continue;
+    }
+    const m = /^(\d{2,5})x(\d{2,5})$/.exec(entry);
+    if (!m) {
+      return `invalid viewport: '${entry}' (use mobile|tablet|desktop or <width>x<height>)`;
+    }
+    const width = Number(m[1]);
+    const height = Number(m[2]);
+    specs.push({
+      label: entry,
+      viewport: width <= MOBILE_UA_MAX_WIDTH ? "mobile" : "desktop",
+      size: { width, height },
+    });
+  }
+  return specs;
+}
+
+/**
+ * Fold the per-viewport verdicts into one.
+ *
+ * Order matters and is not arbitrary. `differs` beats `inconclusive` because it
+ * is a positive finding — we saw a real difference somewhere, and that is
+ * actionable whether or not another size failed to read. `inconclusive` beats
+ * `identical` for the opposite reason. And an empty list is `inconclusive`: a
+ * sweep that ran nothing has not established anything, least of all parity.
+ */
+export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
+  verdict: HeatmapVerdict;
+  reason?: string;
+} {
+  if (results.length === 0) {
+    return { verdict: "inconclusive", reason: "no viewport was compared" };
+  }
+  const differing = results.filter((r) => r.verdict === "differs");
+  if (differing.length > 0) {
+    const total = differing.reduce((sum, r) => sum + (r.diffPixels ?? 0), 0);
+    // `differs (0 pixels in total)` is a count that argues with the verdict
+    // beside it, and a reader believes whichever half suits them. Only print
+    // the number when it supports the sentence.
+    const count = total > 0 ? ` (${total} pixels in total)` : "";
+    return {
+      verdict: "differs",
+      reason: `${differing.length}/${results.length} viewports differ${count}: ${differing
+        .map((r) => r.label)
+        .join(", ")}`,
+    };
+  }
+  const unread = results.filter((r) => r.verdict === "inconclusive");
+  if (unread.length > 0) {
+    return {
+      verdict: "inconclusive",
+      reason: `${unread.length}/${results.length} viewports could not be compared: ${unread
+        .map((r) => `${r.label} (${r.reason ?? "no reason given"})`)
+        .join("; ")}`,
+    };
+  }
+  return { verdict: "identical" };
+}
+
+/**
+ * Below this many pixels, "identical" is not a finding about the page.
+ *
+ * A selector that lands on a collapsed wrapper — an `sr-only` label, a zero-
+ * height flex child, a `display: contents` node whose box is a sliver — gives
+ * a crop of a handful of pixels that trivially match on both sides, and the
+ * gate returns 0 and exit 0. That is a green verdict produced by comparing
+ * almost nothing, which is the failure this whole command is built to refuse;
+ * `isBoxTreeInconclusive` enforces the analogous floor for the box tree.
+ *
+ * 100px is about a 10x10 icon: small enough that no real section trips it,
+ * large enough that no degenerate match passes.
+ */
+export const MIN_COMPARABLE_PIXELS = 100;
+
+export const EXIT_IDENTICAL = 0;
+export const EXIT_DIFFERS = 1;
+export const EXIT_INCONCLUSIVE = 2;
+
+export function exitCodeFor(verdict: HeatmapVerdict): number {
+  if (verdict === "identical") return EXIT_IDENTICAL;
+  if (verdict === "differs") return EXIT_DIFFERS;
+  return EXIT_INCONCLUSIVE;
+}
+
+export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
+  const specs = parseViewports(opts.viewports);
+  if (typeof specs === "string") {
+    console.error(chalk.red(specs));
+    return EXIT_INCONCLUSIVE;
+  }
+  const waitMs = Number.parseInt(opts.wait, 10);
+  if (!Number.isFinite(waitMs) || waitMs < 0) {
+    console.error(chalk.red(`--wait inválido: ${opts.wait}`));
+    return EXIT_INCONCLUSIVE;
+  }
+  if (!isValidUrl(opts.prod) || !isValidUrl(opts.cand)) {
+    console.error(chalk.red("--prod ou --cand inválido"));
+    return EXIT_INCONCLUSIVE;
+  }
+
+  const selector = opts.selector?.trim() || null;
+  const candSelector = opts.candSelector?.trim() || selector;
+  const mode: "page" | "section" = selector ? "section" : "page";
+
+  mkdirSync(opts.outDir, { recursive: true });
+  const prefix = `heatmap-${hashSelector(`${opts.prod}|${opts.cand}|${selector ?? "page"}`)}`;
+
+  const browser = await launchBrowser({ headless: true });
+  const results: HeatmapViewportResult[] = [];
+  try {
+    for (const spec of specs) {
+      results.push(
+        await compareViewportSafely(browser, {
+          spec,
+          prodUrl: opts.prod,
+          candUrl: opts.cand,
+          selector,
+          candSelector,
+          waitMs,
+          outDir: opts.outDir,
+          prefix,
+        }),
+      );
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+
+  const { verdict, reason } = aggregateVerdict(results);
+  const report: HeatmapReport = {
+    verdict,
+    reason,
+    mode,
+    prodUrl: opts.prod,
+    candUrl: opts.cand,
+    viewports: results,
+  };
+
+  if (opts.pr) {
+    // Reporting, never the gate. A PR comment that fails to publish must not
+    // turn a rejection into a pass, so its outcome is printed and discarded —
+    // the exit code below still comes from the measurement alone.
+    await postQaComment({ report, pr: opts.pr, repo: opts.repo }).catch((err: Error) => {
+      console.error(chalk.yellow(`  aviso: não foi possível publicar no PR — ${err.message}`));
+    });
+  }
+
+  if (opts.json) console.log(JSON.stringify(report));
+  else printReport(report);
+
+  return exitCodeFor(verdict);
+}
+
+interface CompareArgs {
+  spec: ViewportSpec;
+  prodUrl: string;
+  candUrl: string;
+  selector: string | null;
+  candSelector: string | null;
+  waitMs: number;
+  outDir: string;
+  prefix: string;
+}
+
+async function compareViewport(
+  browser: Browser,
+  args: CompareArgs,
+): Promise<HeatmapViewportResult> {
+  const { spec } = args;
+  const paths = artifactPaths(args.outDir, args.prefix, spec.label);
+
+  const [prod, cand] = await Promise.all([
+    captureSide(browser, {
+      spec,
+      url: args.prodUrl,
+      selector: args.selector,
+      waitMs: args.waitMs,
+      outPath: paths.prod,
+      repeatPath: paths.prodRepeat,
+    }),
+    captureSide(browser, {
+      spec,
+      url: args.candUrl,
+      selector: args.candSelector,
+      waitMs: args.waitMs,
+      outPath: paths.cand,
+      repeatPath: null,
+    }),
+  ]);
+
+  return judgePair({
+    spec,
+    paths,
+    prod: prod.side,
+    cand: cand.side,
+    prodRepeatScreenshot: prod.repeatScreenshot,
+    prodRepeatError: prod.repeatError,
+    prodBoxTree: prod.boxTree,
+    candBoxTree: cand.boxTree,
+  });
+}
+
+/**
+ * A viewport that throws must not take the sweep with it.
+ *
+ * `heatmapCommand` exits with `exitCodeFor(verdict)`, and an uncaught rejection
+ * makes Node exit 1 — which this command defines as "the candidate differs".
+ * So a Chromium OOM on viewport 5 of 6 would discard four good results and
+ * report a defect nobody measured. Every failure has to arrive as a verdict.
+ */
+async function compareViewportSafely(
+  browser: Browser,
+  args: CompareArgs,
+): Promise<HeatmapViewportResult> {
+  try {
+    return await compareViewport(browser, args);
+  } catch (err) {
+    return {
+      ...emptyResult(args.spec),
+      verdict: "inconclusive",
+      reason: `viewport failed to run: ${(err as Error).message}`,
+    };
+  }
+}
+
+/** The shape every verdict starts from, with nothing measured yet. */
+function emptyResult(spec: ViewportSpec): Omit<HeatmapViewportResult, "verdict"> {
+  const blank: HeatmapSide = {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "unknown",
+  };
+  return {
+    label: spec.label,
+    width: spec.size?.width ?? null,
+    height: spec.size?.height ?? null,
+    prod: blank,
+    cand: blank,
+    size: { prod: null, cand: null, matched: false },
+    diffPixels: null,
+    pctDiff: null,
+    noiseFloorPixels: null,
+    maskedCoverage: null,
+    boundingBox: null,
+    hotspots: [],
+    findings: [],
+    heatmapPath: null,
+  };
+}
+
+export interface ArtifactPaths {
+  prod: string;
+  prodRepeat: string;
+  cand: string;
+  diff: string;
+  noise: string;
+  /** Copies with prod's unreproducible pixels struck out — what was compared. */
+  prodMasked: string;
+  candMasked: string;
+}
+
+export function artifactPaths(outDir: string, prefix: string, label: string): ArtifactPaths {
+  const at = (suffix: string) => resolve(outDir, `${prefix}-${label}-${suffix}.png`);
+  return {
+    prod: at("prod"),
+    prodRepeat: at("prod-repeat"),
+    cand: at("cand"),
+    diff: at("diff"),
+    noise: at("noise"),
+    prodMasked: at("prod-masked"),
+    candMasked: at("cand-masked"),
+  };
+}
+
+export interface JudgeArgs {
+  spec: ViewportSpec;
+  paths: ArtifactPaths;
+  prod: HeatmapSide;
+  cand: HeatmapSide;
+  /**
+   * Second capture of prod. REQUIRED: the noise floor is what licenses demanding
+   * zero, so a run without one has not earned the demand. `null` is a verdict of
+   * `inconclusive`, not a fast path — see {@link judgePair}.
+   */
+  prodRepeatScreenshot: string | null;
+  /** Why the repeat is missing, when it is. Surfaced in the reason. */
+  prodRepeatError?: string;
+  prodBoxTree?: BoxTreeResult | BoxTreeNotFound;
+  candBoxTree?: BoxTreeResult | BoxTreeNotFound;
+}
+
+/**
+ * Turn two captures into a verdict.
+ *
+ * Split out of `compareViewport` so the browser owns capture and this owns
+ * judgement — the same division `diff/box-tree.ts` draws, and for the same
+ * reason: every rule below is one a test has to be able to pin without driving
+ * Chromium, because these rules ARE the gate.
+ */
+export function judgePair(args: JudgeArgs): HeatmapViewportResult {
+  const { spec, paths, prod, cand } = args;
+  const base = {
+    label: spec.label,
+    width: spec.size?.width ?? null,
+    height: spec.size?.height ?? null,
+    prod,
+    cand,
+    size: { prod: null, cand: null, matched: false },
+    diffPixels: null,
+    pctDiff: null,
+    noiseFloorPixels: null,
+    maskedCoverage: null,
+    boundingBox: null,
+    hotspots: [],
+    findings: [],
+    heatmapPath: null,
+  } satisfies Omit<HeatmapViewportResult, "verdict">;
+
+  const blocked = firstBlocker(prod, cand);
+  if (blocked) return { ...base, verdict: "inconclusive", reason: blocked };
+
+  // The instrument's own reading, before the candidate's. Two captures of PROD
+  // taken moments apart: whatever differs between them is this page moving on
+  // its own, and no candidate can be held to reproducing it.
+  //
+  // Mandatory, not best-effort. This measurement is the entire licence for
+  // demanding zero, so a run that skipped it has not earned the demand — and
+  // `noiseFloorPixels: null` renders exactly like `0` everywhere downstream,
+  // which is "we never checked" wearing the face of "we checked and it was
+  // clean". That is the failure this command exists to refuse.
+  if (!args.prodRepeatScreenshot) {
+    return {
+      ...base,
+      verdict: "inconclusive",
+      reason: `prod's second capture is missing, so its noise floor is unknown and zero cannot be demanded${
+        args.prodRepeatError ? ` (${args.prodRepeatError})` : ""
+      }`,
+    };
+  }
+
+  let noiseFloorPixels: number;
+  let maskedCoverage: number;
+  let comparePaths: { prod: string; cand: string };
+  try {
+    const mask = buildNoiseMask(prod.screenshot as string, args.prodRepeatScreenshot);
+    if (!mask) {
+      return {
+        ...base,
+        verdict: "inconclusive",
+        reason: "prod is not a stable size across two captures — the page was still growing",
+      };
+    }
+    noiseFloorPixels = mask.masked;
+    maskedCoverage = mask.coverage;
+
+    // Past the ceiling the remainder is not worth a verdict: "identical apart
+    // from the fifth of the page we did not look at" is a pass produced by not
+    // looking, which is the thing every other guard here exists to prevent.
+    if (mask.coverage > MAX_MASK_COVERAGE) {
+      return {
+        ...base,
+        noiseFloorPixels,
+        maskedCoverage,
+        verdict: "inconclusive",
+        reason: `prod could not reproduce ${(mask.coverage * 100).toFixed(1)}% of the frame across two captures (${mask.masked} px) — too much of the page is in motion to hold the candidate to anything (noise heatmap: ${paths.noise})`,
+      };
+    }
+
+    // Size check BEFORE masking, not after. The mask is built from prod's two
+    // captures, so applying it to a candidate of a different size throws —
+    // and that throw used to surface as "prod's self-check failed", blaming
+    // the reference for the candidate's defect. Different dimensions is its
+    // own verdict and it is the most important one this command gives.
+    const candSize = readPngSize(cand.screenshot as string);
+    if (!candSize) {
+      return {
+        ...base,
+        noiseFloorPixels,
+        maskedCoverage,
+        verdict: "inconclusive",
+        reason: "the candidate screenshot could not be read",
+      };
+    }
+    if (candSize.width !== mask.width || candSize.height !== mask.height) {
+      return {
+        ...base,
+        size: {
+          prod: [mask.width, mask.height],
+          cand: [candSize.width, candSize.height],
+          matched: false,
+        },
+        noiseFloorPixels,
+        maskedCoverage,
+        verdict: "inconclusive",
+        reason: `different dimensions (prod ${mask.width}×${mask.height}, cand ${candSize.width}×${candSize.height}) — the comparison would only look at the intersection`,
+      };
+    }
+
+    if (mask.masked > 0) {
+      // Strike the moving pixels out of BOTH sides and compare the copies. The
+      // mask is derived from prod's own failure to reproduce itself, not chosen
+      // by anyone — which is what keeps this from being the tolerance knob this
+      // command deliberately does not have.
+      applyMask(prod.screenshot as string, mask, paths.prodMasked);
+      applyMask(cand.screenshot as string, mask, paths.candMasked);
+      comparePaths = { prod: paths.prodMasked, cand: paths.candMasked };
+    } else {
+      comparePaths = { prod: prod.screenshot as string, cand: cand.screenshot as string };
+    }
+  } catch (err) {
+    return {
+      ...base,
+      verdict: "inconclusive",
+      reason: `prod's self-check failed: ${(err as Error).message}`,
+    };
+  }
+
+  let diff: ReturnType<typeof diffScreenshots>;
+  try {
+    diff = diffScreenshots(comparePaths.prod, comparePaths.cand, paths.diff, {
+      threshold: 0,
+      maxPctDiff: 0,
+    });
+  } catch (err) {
+    return {
+      ...base,
+      noiseFloorPixels,
+      maskedCoverage,
+      verdict: "inconclusive",
+      reason: `could not compare the screenshots: ${(err as Error).message}`,
+    };
+  }
+
+  const size = { prod: diff.prodSize, cand: diff.candSize, matched: !diff.cropped };
+
+  if (diff.cropped) {
+    // The crop is why a shorter cand can score zero. It is the largest
+    // difference there is, and it is the one the number cannot show.
+    return {
+      ...base,
+      size,
+      noiseFloorPixels,
+      maskedCoverage,
+      heatmapPath: paths.diff,
+      verdict: "inconclusive",
+      reason: `different dimensions (prod ${fmtSize(diff.prodSize)}, cand ${fmtSize(diff.candSize)}) — the comparison would only look at the intersection`,
+    };
+  }
+
+  const comparedPixels = diff.width * diff.height;
+  if (comparedPixels < MIN_COMPARABLE_PIXELS) {
+    return {
+      ...base,
+      size,
+      noiseFloorPixels,
+      maskedCoverage,
+      verdict: "inconclusive",
+      reason: `only ${comparedPixels} pixels were compared (${diff.width}×${diff.height}) — the selector resolves to something too small to be a verdict about the page`,
+    };
+  }
+
+  // `minComponentPixels: 1` — the default 50px floor exists to keep
+  // anti-aliasing specks out of an LLM's way. Here a speck is a failure, so a
+  // hotspot list that hid it would disagree with the verdict beside it.
+  const analysis = analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
+
+  return {
+    ...base,
+    size,
+    noiseFloorPixels,
+    maskedCoverage,
+    diffPixels: diff.diffPixels,
+    pctDiff: diff.pctDiff,
+    boundingBox: analysis.boundingBox,
+    hotspots: analysis.hotspots,
+    findings: explainHotspots(
+      analysis.hotspots,
+      prod,
+      cand,
+      paths,
+      args.prodBoxTree,
+      args.candBoxTree,
+    ),
+    heatmapPath: paths.diff,
+    verdict: diff.diffPixels === 0 ? "identical" : "differs",
+    reason:
+      diff.diffPixels === 0
+        ? undefined
+        : `${diff.diffPixels} differing pixels in ${analysis.hotspots.length} region(s)`,
+  };
+}
+
+/**
+ * Name what each hotspot is. Best-effort by design: the verdict is already
+ * decided by the time this runs, so a box tree that failed to read downgrades
+ * the explanation, never the finding. A red blob with no name is still a red
+ * blob — it just costs the fixer more.
+ */
+function explainHotspots(
+  hotspots: readonly BBox[],
+  prod: HeatmapSide,
+  cand: HeatmapSide,
+  paths: ArtifactPaths,
+  prodBoxTree?: BoxTreeResult | BoxTreeNotFound,
+  candBoxTree?: BoxTreeResult | BoxTreeNotFound,
+): HotspotFinding[] {
+  if (hotspots.length === 0) return [];
+
+  const p = prodBoxTree;
+  const c = candBoxTree;
+  const paired =
+    p?.found && c?.found
+      ? diffBoxTrees(p.nodes, c.nodes, {
+          truncated: p.truncated || c.truncated,
+          // Zero, not the default 1px. This command fails a verdict on a single
+          // differing pixel, so an explainer that discards sub-pixel deltas
+          // would routinely report "no delta explains this" about exactly the
+          // differences the verdict was rejecting for.
+          tolerancePx: 0,
+        })
+      : null;
+
+  return attributeHotspots({
+    hotspots,
+    nodes: p?.found ? p.nodes : [],
+    deltas: paired?.deltas ?? [],
+    truncated: paired?.truncated ?? true,
+    imageHostDelta: hostsOnOneSideOnly(prod.imageHosts, cand.imageHosts),
+  });
+}
+
+/**
+ * Everything that means "we did not compare two comparable things". Returns the
+ * first reason, or null when the pair is safe to diff.
+ */
+function firstBlocker(prod: HeatmapSide, cand: HeatmapSide): string | null {
+  for (const [name, side] of [
+    ["prod", prod],
+    ["cand", cand],
+  ] as const) {
+    if (side.error) return `${name}: ${side.error}`;
+    // Before "no screenshot", because the selector is usually WHY there is no
+    // screenshot, and "no screenshot was produced" sends the reader
+    // looking for a capture bug that is not there.
+    //
+    // Matching nothing is the obvious case; matching several is the quiet one.
+    // `.first()` then picks whichever the DOM happens to order first, and the
+    // two sides can silently land on different elements — a comparison of the
+    // wrong pair reads exactly like a comparison of the right one.
+    if (side.matches !== null && side.matches !== 1) {
+      return `${name}: selector '${side.selector}' matched ${side.matches} elements (must match exactly 1) — \`parity locate\` resolves which node each side means`;
+    }
+    if (!side.screenshot) return `${name}: no screenshot was produced`;
+  }
+  if (prod.devicePixelRatio !== cand.devicePixelRatio) {
+    return `different deviceScaleFactor (prod ${prod.devicePixelRatio}x, cand ${cand.devicePixelRatio}x) — the same screen rasterised at different densities never matches pixel for pixel`;
+  }
+  for (const [name, side] of [
+    ["prod", prod],
+    ["cand", cand],
+  ] as const) {
+    // A webfont that never arrived is the single most common source of text
+    // diff nobody can fix by editing CSS, and it is invisible in the heatmap:
+    // the fallback face renders, so the pixels differ and the styles agree.
+    if (side.fontsStatus !== "loaded") {
+      return `${name}: fonts were still loading (document.fonts.status = "${side.fontsStatus}")`;
+    }
+  }
+  return null;
+}
+
+interface CaptureArgs {
+  spec: ViewportSpec;
+  url: string;
+  selector: string | null;
+  waitMs: number;
+  outPath: string;
+  /** When set, take a second screenshot here for the noise-floor read. */
+  repeatPath: string | null;
+}
+
+async function captureSide(browser: Browser, args: CaptureArgs): Promise<CaptureResult> {
+  const side: HeatmapSide = {
+    selector: args.selector,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "unknown",
+  };
+  let repeatScreenshot: string | null = null;
+  let repeatError: string | undefined;
+  let boxTree: BoxTreeResult | BoxTreeNotFound | undefined;
+
+  const ctx = await newContext(browser, {
+    viewport: args.spec.viewport,
+    viewportSize: args.spec.size ?? undefined,
+    // Pin the device pixel ratio to 1 for this comparison specifically. The
+    // mobile preset ships dsr 2.625 and the tablet one 2, which buys nothing
+    // here and costs three ways: the box-tree rects that name each hotspot are
+    // CSS pixels, so attribution would need a scale factor to stay honest; the
+    // full-page buffer is 7x larger on mobile, against a repo history of
+    // exit-137; and Chromium's ~16384px screenshot ceiling arrives at only
+    // ~6200 CSS px of content, which a storefront home page passes — clipping
+    // BOTH sides identically, which reads as parity over a page half of which
+    // was never captured. This gate compares layout, not rasterisation quality.
+    deviceScaleFactor: 1,
+    hideScrollbars: true,
+  });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+    // The full-page scroll owns a 30s budget and is the most expensive step in
+    // a capture. A section already inside the first viewport has loaded
+    // already, so scrolling the whole document to photograph a header is pure
+    // cost, paid twice a viewport on every dispatch. Page mode always scrolls:
+    // there the subject IS everything below the fold.
+    await settlePage(page, {
+      waitMs: args.waitMs,
+      dismissCookies: true,
+      scroll: !(await isAlreadyOnScreen(page, args.selector)),
+    });
+
+    side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
+    side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
+
+    if (args.selector) {
+      const loc = page.locator(args.selector);
+      side.matches = await loc.count();
+      if (side.matches !== 1) return { side, repeatScreenshot };
+      side.rect = await loc.first().boundingBox({ timeout: 3_000 });
+      const err = await captureSectionScreenshot(page, args.selector, args.outPath);
+      if (err) side.error = err;
+      else side.screenshot = args.outPath;
+    } else {
+      await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
+      const clipped = await wasClipped(page, args.outPath);
+      if (clipped) {
+        side.error = clipped;
+        return { side, repeatScreenshot, repeatError: clipped, boxTree };
+      }
+      side.screenshot = args.outPath;
+    }
+
+    // Read AFTER the screenshot, against the same root the crop used, so the
+    // node rects and the hotspot coordinates share an origin. That shared
+    // origin is the whole reason a hotspot can be resolved to an element.
+    // Page mode walks `<body>`, which blows the 400-node / depth-12 defaults on
+    // any storefront — leaving only the top of the page nameable and every
+    // hotspot below it "unattributed". Raised for this command specifically:
+    // the tree is transient (it never reaches the JSON, see CaptureResult) and
+    // an unattributed hotspot costs the fixer a whole investigation round,
+    // which is worth more than the nodes cost to read.
+    boxTree = await readBoxTree(
+      page,
+      args.selector ?? "body",
+      args.selector ? {} : { maxNodes: 4_000, maxDepth: 25 },
+    ).catch(() => undefined);
+
+    side.imageHosts = await readImageHosts(page, args.selector);
+
+    if (args.repeatPath && side.screenshot) {
+      // Same page, ~600ms later. This catches what actually moves between two
+      // reads of one URL — a carousel that advanced, a lazy image that landed,
+      // a marquee — which is the noise a zero-tolerance gate trips over. It
+      // does NOT catch server-side variance (a different banner on a fresh
+      // request); that needs a second navigation, and paying for one per
+      // viewport is not worth it until a real run shows the miss.
+      await page.waitForTimeout(600);
+      if (args.selector) {
+        const err = await captureSectionScreenshot(page, args.selector, args.repeatPath);
+        // Record WHY, not just that it did not happen: `judgePair` turns a
+        // missing repeat into `inconclusive`, and a verdict whose reason is
+        // "the repeat is missing" with no cause sends the reader nowhere.
+        if (err) repeatError = err;
+        else repeatScreenshot = args.repeatPath;
+      } else {
+        await page.screenshot({ path: args.repeatPath, fullPage: true, animations: "disabled" });
+        repeatScreenshot = args.repeatPath;
+      }
+    }
+  } catch (err) {
+    side.error = (err as Error).message;
+    repeatError ??= (err as Error).message;
+  } finally {
+    await page.close().catch(() => undefined);
+    await ctx.close().catch(() => undefined);
+  }
+  return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * Did the full-page capture reach the bottom of the document?
+ *
+ * Chromium's screenshot surface tops out near 16384px, and it clips silently.
+ * Pinning `deviceScaleFactor: 1` moved that ceiling a long way out, but a tall
+ * storefront home page can still pass it — and BOTH sides clip identically, so
+ * the comparison comes back clean about a page whose lower half was never
+ * photographed. Nothing in the pixel count can show that; only this can.
+ *
+ * Returns the reason when the capture fell short, `null` when it did not.
+ */
+async function wasClipped(page: Page, pngPath: string): Promise<string | null> {
+  try {
+    const expected = await page.evaluate(
+      () => document.documentElement.scrollHeight * window.devicePixelRatio,
+    );
+    const actual = readPngSize(pngPath)?.height;
+    if (!actual || !expected) return null;
+    // A few pixels of rounding is normal; a shortfall past that is the ceiling.
+    if (actual >= expected - 4) return null;
+    return `the full-page capture stopped at ${actual}px of ${Math.round(expected)}px — the page is taller than the screenshot surface, so its lower part was never compared`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Is the comparison's subject wholly inside the first viewport already?
+ *
+ * Only ever true in section mode, and only for an element that resolves to
+ * exactly one node with a box above the fold. Anything uncertain — no
+ * selector, no match, several matches, no box, an evaluate that throws —
+ * answers `false` and pays for the scroll, because the cost of scrolling when
+ * you did not need to is seconds and the cost of not scrolling when you did is
+ * a screenshot of a skeleton.
+ */
+async function isAlreadyOnScreen(page: Page, selector: string | null): Promise<boolean> {
+  if (!selector) return false;
+  try {
+    const loc = page.locator(selector);
+    if ((await loc.count()) !== 1) return false;
+    const box = await loc.first().boundingBox({ timeout: 2_000 });
+    if (!box) return false;
+    const viewport = page.viewportSize();
+    if (!viewport) return false;
+    return box.y >= 0 && box.y + box.height <= viewport.height;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Distinct hosts serving images inside the compared scope. A candidate pulling
+ * its images through a different CDN will never reach zero no matter how the
+ * CSS is fixed — the recompression alone moves pixels — so the agent reading
+ * this needs the fact stated rather than inferred from a stubborn diff.
+ */
+async function readImageHosts(page: Page, selector: string | null): Promise<string[]> {
+  return page
+    .evaluate((sel) => {
+      const root = sel ? document.querySelector(sel) : document.body;
+      if (!root) return [];
+      const hosts = new Set<string>();
+      for (const img of Array.from(root.querySelectorAll("img"))) {
+        const urls = [img.getAttribute("src"), ...(img.getAttribute("srcset") ?? "").split(",")];
+        for (const raw of urls) {
+          const url = raw?.trim().split(/\s+/)[0];
+          if (!url) continue;
+          try {
+            hosts.add(new URL(url, document.baseURI).host);
+          } catch {
+            /* data: URIs and the like carry no host */
+          }
+        }
+      }
+      return Array.from(hosts).sort();
+    }, selector)
+    .catch(() => []);
+}
+
+/** Flat list of the one-sided hosts, for the finding classifier. */
+function hostsOnOneSideOnly(prod: readonly string[], cand: readonly string[]): string[] {
+  const d = imageHostDelta(prod, cand);
+  return [...d.onlyProd, ...d.onlyCand];
+}
+
+function fmtSize(size: [number, number]): string {
+  return `${size[0]}×${size[1]}`;
+}
+
+function isValidUrl(s: string): boolean {
+  try {
+    new URL(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const MARK: Record<HeatmapVerdict, string> = {
+  identical: chalk.green("✓"),
+  differs: chalk.red("✗"),
+  inconclusive: chalk.yellow("?"),
+};
+
+function printReport(report: HeatmapReport): void {
+  console.log("");
+  console.log(chalk.bold(`  parity heatmap — ${report.mode}`));
+  console.log(chalk.dim(`  prod: ${report.prodUrl}`));
+  console.log(chalk.dim(`  cand: ${report.candUrl}`));
+  console.log("");
+  for (const v of report.viewports) {
+    const detail =
+      v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail"));
+    console.log(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
+    if (v.maskedCoverage != null && v.maskedCoverage > 0) {
+      console.log(
+        chalk.dim(
+          `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
+        ),
+      );
+    }
+    for (const f of v.findings.slice(0, 5)) {
+      console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
+    }
+    if (v.heatmapPath && v.verdict === "differs") {
+      console.log(chalk.dim(`      ${v.heatmapPath}`));
+    }
+    const hosts = imageHostDelta(v.prod.imageHosts, v.cand.imageHosts);
+    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0) {
+      console.log(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
+    }
+  }
+  console.log("");
+  console.log(
+    `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`,
+  );
+  console.log("");
+}
+
+/**
+ * Which image hosts are on one side only, and WHICH side.
+ *
+ * A flat symmetric difference names the hosts and hides the direction, and the
+ * direction is the actionable half: a host only prod has is content the
+ * candidate did not bring across, while a host only cand has is usually a
+ * placeholder still in place. Told as one list, whoever reads it has to go look
+ * both up.
+ */
+export function imageHostDelta(
+  prod: readonly string[],
+  cand: readonly string[],
+): { onlyProd: string[]; onlyCand: string[] } {
+  const inProd = new Set(prod);
+  const inCand = new Set(cand);
+  return {
+    onlyProd: prod.filter((h) => !inCand.has(h)).sort(),
+    onlyCand: cand.filter((h) => !inProd.has(h)).sort(),
+  };
+}
+
+export function formatHostDelta(d: { onlyProd: string[]; onlyCand: string[] }): string {
+  const parts: string[] = [];
+  if (d.onlyProd.length) parts.push(`prod only: ${d.onlyProd.join(", ")}`);
+  if (d.onlyCand.length) parts.push(`cand only: ${d.onlyCand.join(", ")}`);
+  return parts.join(" · ");
+}

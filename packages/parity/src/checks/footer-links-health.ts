@@ -132,7 +132,7 @@ function extractFooterLinks(
 ): string[] {
   const out: string[] = [];
   try {
-    const $ = cheerio.load(page.html);
+    const $ = cheerio.load(page.html ?? "");
     const baseHost = (() => {
       try {
         return new URL(page.url).host;

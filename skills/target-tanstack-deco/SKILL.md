@@ -8,6 +8,13 @@ description: Target playbook for TanStack Start + Deco CMS (@decocms/*). Load wh
 Source of truth: **`deco-sites/storefront-tanstack`** (public) + `decocms/blocks`
 `.agents/skills/`. This skill is a SHORT summary; load references for deep detail.
 
+## The package that makes this target work
+
+**`@decocms/tanstack`** — the Deco framework binding for TanStack Start, in
+`decocms/blocks` at `packages/tanstack`. It is what makes decofiles render;
+its Next.js sibling is `@decocms/nextjs`, used by the `faststore-deco-file`
+target. Read its source/README in `decocms/blocks` rather than a summary here.
+
 ## Scaffolding — COPY the template, don't fork it
 
 Bootstrap a new candidate by **copying the code** from `deco-sites/storefront-tanstack`
@@ -67,3 +74,10 @@ import { useProduct } from "@decocms/apps-vtex/hooks/useProduct.ts";
 - `skills/knowledge/tanstack/search.md`
 - `skills/knowledge/vtex/invoke.md`
 - `skills/knowledge/vtex/cart.md`
+
+## The bench harness route
+
+Add `/__parity/bench` once, so `parity bench` can mount a single component in
+isolation and compare it without the page as a confounder. Contract, guard and a
+reference implementation for this target:
+`skills/knowledge/parity/bench-harness.md`.

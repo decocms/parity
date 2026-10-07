@@ -25,7 +25,7 @@ export type { FlowContext, StepActionResult, StepProgressEvent } from "./shared.
  * Each individual step has its own timeout caps; this is the safety net
  * for the case where those caps misbehave.
  */
-const FLOW_DEADLINE_MS: Record<FlowName, number> = {
+export const FLOW_DEADLINE_MS: Record<FlowName, number> = {
   homepage: 90_000,
   plp: 240_000, // +3 interactive pagination steps (detect/paginate/verify) on top of home+PLP capture
   pdp: 240_000,

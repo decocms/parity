@@ -1,0 +1,7 @@
+{
+  // Static assets only: no Worker script. Deploy by hand with `bunx wrangler deploy`
+  // from this directory. Assets live in ./public so this file and the README stay off the site.
+  "name": "parity-tour",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public" }
+}

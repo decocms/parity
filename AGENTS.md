@@ -1,40 +1,186 @@
 # AGENTS.md
 
-This repo is **two things in one monorepo**:
+Guidance for AI coding agents working **on** this repo. (Guidance for agents
+*using* the CLI is `packages/parity/AGENTS.md`; guidance for agents *running a
+migration* is `skills/migration-orchestrator/SKILL.md`.)
 
-1. **The `parity` CLI** — `packages/parity/` — validation + migration capture.
-   Its own guidance is in `packages/parity/AGENTS.md`; deeper docs in
-   `packages/parity/docs/`. Work on the CLI happens **inside that package**.
-2. **The Claude Code plugin** (`parity`) — the repo root — which orchestrates a
-   full site migration *using* the CLI. Plugin files live at the root:
-   - `.claude-plugin/` — `plugin.json` + `marketplace.json` manifests.
-   - `skills/` — the orchestrator (`migration-orchestrator/SKILL.md` is the entry
-     point / phase machine), per-phase skills, source/target skills, and
-     `knowledge/` references loaded by explicit path.
-   - `agents/` — the subagents the orchestrator dispatches (scout, runner, porter,
-     builder, triager, fixer, reviewer, parity-specialist). One `*.md` each.
-   - `commands/` — the slash commands (`/parity:migrate`, `:status`, `:validate`,
-     `:resume`, `:report`, `:cache-gap`).
-   - `hooks/` — session hooks.
+## This repo is public — read before you write
+
+Everything committed here is world-readable, including commit messages, issues
+and PR bodies.
+
+- **Fine:** technical findings on named client sites (that is what `docs/` is
+  for), already-public production URLs, public template repo names, measured
+  before/after numbers, fixture data derived from a public page.
+- **Never:** contract values, prices, margins, deal terms or any commercial
+  figure · revenue targets, business goals or internal roadmap commitments ·
+  client-side people (names, titles, emails) · quotes from internal calls or
+  client conversations · credentials, tokens, account ids, internal admin URLs ·
+  paths into private repos.
+
+Business context lives in deco's internal knowledge base. Design docs here argue
+from technical goals — what the tool should do and what stops it. If a commercial
+fact motivates a decision, write the decision and leave the number out.
+
+---
+
+This repo is **two things in one monorepo**, and the first question is always
+which one you are changing.
+
+| Changing… | Goes in |
+| --- | --- |
+| Capture, checks, reports, the `parity` command surface | `packages/parity/` — obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must update `packages/parity/docs/` |
+| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | `packages/vtex-cms/` — its `README.md` is the reference; parity only mounts the command tree |
+| How a migration is *orchestrated* (phases, agent roles, prompts, knowledge) | root `skills/` + `agents/` + `commands/` + `hooks/` |
+
+## Map
+
+```
+packages/parity/src/
+  cli.ts            commander wiring; every command is a file in commands/
+  commands/         one file per CLI verb (run, capture, plan, section, vitals, cms…)
+  engine/           browser, capture, flows/, selectors, normalize, verdict, lighthouse
+  checks/           45 checks — one file each, registered in checks/index.ts
+  diff/             pairwise comparators (dom, visual, network, cache, vitals, sitemap…)
+  audit/            single-site absolute checks (console, images, network, seo, vitals)
+  migrate/          the capture: theme, assets, interactions, plan, sources/, targets/, vtex/
+  extract/          lower-level single-snapshot component extraction
+  llm/              providers + one file per LLM call site; models.ts holds the tiers
+  report/           HTML + deck rendering, issue grouping, prompt builders
+  learned/          learned-selectors lifecycle (origin, staleness, promotion)
+  board/studio.ts   mirrors the per-page kanban into deco Studio's task board
+
+packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a target CMS);
+                        standalone bin `vtex-cms`, mounted in parity as `parity cms`
+
+root/
+  skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines
+  skills/migration-orchestrator/phases/*.md  one file per phase, loaded by path
+  skills/migration-discovery|parity-validation|issue-loop|stakeholder-report/
+  skills/source-*/  · skills/target-*/     per-stack playbooks, loaded by explicit path
+  skills/knowledge/**                      vendorized framework knowledge (see below)
+  agents/*.md                              one subagent per file (front-matter: name, model, tools)
+  commands/*.md                            the /parity:* slash commands
+  hooks/hooks.json + require-runner.mjs    SessionStart briefing + the bash-denial hook
+  scripts/check-refs.ts                    CI: every referenced path must exist
+  scripts/sync-skills.ts                   pulls skills/knowledge/** from decocms/blocks
+```
 
 ## Working here
 
 - **Install / build / test / lint** run across the workspace via bun filters:
   `bun install`, then `bun run build | check | test | lint | fmt` (each delegates
-  with `--filter='./packages/*'`). To run just the CLI: `bun run --filter=./packages/parity <script>`.
-- **The plugin layer has no build step** — agents/skills/commands are Markdown +
-  YAML front-matter, read by Claude Code directly. Validate them by reading, not
-  compiling.
-- **Vendorized knowledge** under `skills/knowledge/**` is pulled from upstream
-  (`decocms/blocks`) by `scripts/sync-skills.ts`. Check drift with
-  `bun run sync-skills:check`; the two large files (`hydration-fixes.md`,
-  `navigation.md`) are stubs managed manually.
-- **`NEXT.md`** tracks the known gaps / follow-up work for the plugin.
+  with `--filter='./packages/*'`). Just the CLI:
+  `bun run --filter=./packages/parity <script>`.
+- **The plugin layer has no build step.** Agents/skills/commands are Markdown +
+  YAML front-matter, read by Claude Code directly. Validate by reading, plus
+  `bun run check-refs`.
+- **To run the plugin from this checkout instead of the published copy**, symlink
+  it: `ln -s "$PWD" ~/.claude/skills/parity` (loads as `parity@skills-dir`). A
+  marketplace install copies the tree, so edits here would otherwise be invisible.
+  The CLI half needs `bun link` from `packages/parity` — every skill calls a bare
+  `parity` on `PATH`. See the README's install section.
+- **Vendorized knowledge** under `skills/knowledge/**` comes from upstream
+  (`decocms/blocks`) via `scripts/sync-skills.ts`. Check drift with
+  `bun run sync-skills:check`; `tanstack/hydration-fixes.md` and
+  `tanstack/navigation.md` are stubs managed by hand.
+- **`NEXT.md`** tracks known gaps. **`PLAN.md`** is the forward proposal —
+  read it before proposing architecture, so you extend the plan instead of
+  re-deriving it. **`docs/deco-migrate-boundary.md`** records why the one
+  existing transpiler lives in `decocms/blocks` and what parity owns instead;
+  read it before proposing to move migration code across repos.
 
-## Which side am I changing?
+## Invariants — break these and a real migration fails
 
-- Touching capture, checks, reports, the `parity` command surface → `packages/parity/`
-  (obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must
-  update `packages/parity/docs/`).
-- Touching how a migration is *orchestrated* (phases, agent roles, prompts) →
-  the root `skills/` + `agents/` + `commands/`.
+**CLI side**
+
+- `report.json` / JSONL changes are **additive only**. Checks pair steps by
+  `name`; a rename silently unpairs a flow. `learned-selectors.json` migrates via
+  zod defaults.
+- Every new check ships with a **false-positive fixture** in its test. The
+  historical bug class here is not "missed a regression", it is "flagged a
+  render-strategy difference as a defect" (#12, #22, #40, #46, #47, #252).
+- A check that can only judge one side must **downgrade to `inconclusive`**, not
+  guess. Localhost candidates render client-side in dev; prod may defer what cand
+  SSRs. `src/diff/expected-divergence.ts` is where that lives.
+- **A test whose subject is an enumeration needs a floor.** `expect(offences)
+  .toEqual([])` passes having compared nothing when the scan returns nothing,
+  and `it.each(computed)` with an empty list generates zero tests — which every
+  reporter renders as a green suite, indistinguishable from "17 cases, all
+  green". `tests/plugin/manifest.test.ts` is the pattern to copy: assert
+  `agents.length` first, then iterate. `scripts/check-refs.ts` carries the same
+  floor, verified by pointing its roots at nothing and watching it go red.
+- **When you fix a guard, check whether its test asserted the broken
+  behaviour.** It usually did: the test is written by whoever wrote the code,
+  from the same mental model, and a vacuous pass is the one failure that never
+  announces itself during development. Two tests here asserted `clean` on
+  exactly the empty read that is now `inconclusive`, and one named itself for a
+  behaviour it was not exercising. A test that fights a correct fix is evidence
+  about the test, and the path of least resistance preserves the bug.
+- **An empty result must never render as a pass.** The dangerous failure is not
+  the one that produces a wrong answer, it is the one that produces the answer
+  someone was hoping for: an empty diff, a zero-finding run, a green gate. A
+  harness that mounts nothing leaves a bare wrapper on both sides and the box
+  tree has no deltas to report, which is exactly what a convergence loop is
+  waiting to hear. `isBoxTreeInconclusive` and the "nothing to compare" motion
+  verdict are the two places this is enforced; anything new that can return
+  "no differences" needs to be able to say "nothing was compared" instead.
+- **A count printed next to a verdict has to be load-bearing.** `refs ok — 0
+  files` is self-refuting — the count and the verdict contradict each other in
+  the same string — and it still read as a pass through several pastes of it.
+  Printing the number is not the guard; something failing because of the number
+  is. `check-refs` exits 1 under its floor, `isBoxTreeInconclusive` excludes the
+  empty read from clean, and `statesVerdict` fails a run that exercised nothing.
+- **An assertion is only as good as the visibility of its subject.** This is why
+  a fixture built inside its own test needs no floor while a filesystem walk
+  does: in one the input is in the file the reader is looking at, in the other it
+  is a claim about the world. Do not add floors everywhere — add them where the
+  subject is out of sight.
+- Every registered `--target` must declare a starter theme in
+  `src/migrate/targets/index.ts` — a test asserts it. Two targets once emitted no
+  theme at all, silently (#309).
+- `buildMigrationPlan` writes every row `pending`. Anything that regenerates a
+  plan must **merge**, never overwrite: the plan carries decisions no rerun can
+  reproduce.
+- LLM tiers live in `src/llm/models.ts`. Downgrading a structural-reasoning call
+  to Haiku regressed the purchase journey once (#102) — measure before saving
+  tokens.
+
+**Plugin side**
+
+- The orchestrator **dispatches, never works**. No triaging, porting or fixing in
+  its own context; every shell command goes through `runner`. The `PreToolUse`
+  hook enforces it during an active migration.
+- **Never load more than one skill reference per turn** in the orchestrator. Pass
+  extra reference *paths* in the agent prompt instead.
+- When dispatching `porter` or `fixer`, always pass the **target repo's**
+  `conventions.rules` + `gates`. Parity's conventions are not the target's.
+- **`source.snapshot` is written once and never overwritten.** It is the source
+  commit the migration was cut from, recorded in `discovery`. The store keeps
+  shipping while we port; that SHA is the only way `source-drift` can tell which
+  of its changes the target already has. A reconcile round advances
+  `source.reconciledTo`, never `snapshot` — refreshing the cut on a resume
+  silently discards everything between the real start and now.
+- `as-is` and `upgrade` are **user decisions**. An agent that sets them itself is
+  how a real gap disappears from view.
+- Deferred work is **said out loud**, never silently dropped. `stage` and the
+  triager's `deferred` list exist for this.
+- Output artifacts (commits, PRs, issues, code comments) are **English**.
+  Interactive chat matches the user's language.
+- Nothing an agent writes into this repo — code, comment, commit, issue, PR —
+  carries a commercial value, a client-side person, or a quote from an internal
+  call. See the note at the top.
+
+## Conventions
+
+- Biome for lint + format (`packages/parity/biome.json`); knip for dead code
+  (`bun run deadcode`).
+- Tests are vitest, colocated by mirror path under `packages/parity/tests/`.
+  Helpers in `tests/helpers/` (`make-run`, `make-page-capture`, `make-context`,
+  `mock-fetch`, `tmp-dir`) — use them instead of hand-rolling fixtures.
+- Commit messages and PR titles: conventional commits (`feat`, `fix`, `perf`,
+  `chore`, `docs`), scope = the module or agent (`fix(cache-gap):`,
+  `perf-optimizer:`).
+- Comments in `src/` explain **why**, at the seam where a naive reading would get
+  it wrong. That style is load-bearing here — much of the hard-won knowledge in
+  this repo lives in those comments and nowhere else. Match it.

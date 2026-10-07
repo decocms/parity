@@ -16,8 +16,8 @@
 // Fails OPEN on any error (bad JSON, missing node features, unreadable state):
 // a migration gate must never be able to wedge a user's shell.
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { activeMigration } from "./lib/state.mjs";
 
 const allow = () => process.exit(0);
 
@@ -31,26 +31,9 @@ try {
 // In a subagent, bash is expected — that's the whole point of the runner.
 if (input.agent_type) allow();
 
-// Walk up from cwd for an active migration state file.
-let dir = input.cwd || process.cwd();
-let state = null;
-while (dir && dir !== dirname(dir)) {
-  const candidate = join(dir, ".parity", "migration.json");
-  if (existsSync(candidate)) {
-    state = candidate;
-    break;
-  }
-  dir = dirname(dir);
-}
-if (!state) allow();
-
-let phase;
-try {
-  phase = JSON.parse(readFileSync(state, "utf8")).phase;
-} catch {
-  allow();
-}
-if (!phase || phase === "done") allow();
+const active = activeMigration(input.cwd || process.cwd());
+if (!active) allow();
+const { phase } = active.state;
 
 // Active migration on the main thread → force delegation.
 const reason =

@@ -1,6 +1,6 @@
 ---
 name: builder
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
@@ -15,8 +15,8 @@ repo's rules to obey).
 1. Run `build_cmd | tail -60` — read the error.
 2. Find the file:line in the error. Read that file.
 3. Apply the minimal fix. Run the build again.
-4. After at most 3 attempts, return JSON:
-   `{"ok": <bool>, "attempts": N, "fixed": ["<desc of fix>"], "remaining": "<error if still failing>"}`
+4. After at most 3 attempts, end your reply with one prefixed line:
+   `PARITY_RESULT: {"ok": <bool>, "attempts": N, "fixed": ["<desc of fix>"], "remaining": "<error if still failing>"}`
 
 ## Rules
 

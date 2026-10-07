@@ -30,7 +30,7 @@ description: Source-side playbook for VTEX IO Store Framework. Load when porting
 
 ## Using the live capture
 
-The `parity migrate --url <prod>` capture extracts `window.__RUNTIME__` (the
+The `parity capture --url <prod>` capture extracts `window.__RUNTIME__` (the
 block tree with real content) from the live site — far more reliable than the
 static JSON files for knowing the actual content. Prefer the bundle's
 `blocks.json` + `component-map.json` over the static `store/blocks/`.

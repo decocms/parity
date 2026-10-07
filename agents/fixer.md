@@ -1,6 +1,6 @@
 ---
 name: fixer
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
@@ -23,11 +23,19 @@ fix's branch so the fixes chain.
    where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
    independent fixes truly independent.
-2. Read the files named in the issue body.
+2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
+   FIRST** — it is the original component, and for anything structural it settles the
+   question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
 4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
 6. `git add <changed files> && git commit -m "fix: <issue title> (#<issue_number>)"`
+   **Size check before the PR.** Run `git diff --shortstat <base_branch>...HEAD`
+   (ignore lockfiles and generated files). If you were given `maxPrFiles` /
+   `maxPrLines` and the diff exceeds either, do NOT append to a big PR: stop
+   and return `"oversize": {"files": N, "lines": N}` in `PARITY_RESULT` so the
+   orchestrator can split it by page/topic. One issue → one PR, and a topic
+   change (security, infra, another page) is a new PR.
 7. Open the PR **against `base_branch`** (so a stacked PR shows only its own
    incremental diff, and the top of the stack accumulates every fix):
    ```
@@ -35,16 +43,28 @@ fix's branch so the fixes chain.
      --body "Closes #<issue_number>\n\nAutomated fix." --label parity-migrate
    ```
 
-Return JSON: `{"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+End your reply with one prefixed line:
+`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
 
 ## Rules
 
 - **Conventions first**: `conventions.rules` always override your own judgment.
+- **Overlays keep page width stable.** A header/content jump when a drawer, sheet
+  or modal opens is the scroll lock removing the scrollbar. Fix with
+  `html { scrollbar-gutter: stable }` (or scrollbar-width padding), not by
+  touching each overlay.
 - **Load the knowledge file that matches the symptom** before editing. Match the
   issue's symptom against a row in `skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
   loader and variant double-fetch all have a written fix already. Rediscovering it
   from the code costs more than reading it.
+- **Layout and geometry are answered by the source, not by the ruler.** Spacing,
+  grid, breakpoint, font-size, gap, image fit, column distribution: open the source
+  component and copy its class strings. `parity section` measurements VERIFY a fix;
+  they must never be the input you derive it from. Reverse-engineering geometry from
+  pixels while the source file exists is how a fix round produces a number that
+  matches at one viewport and nothing else. No `Source:` line but `state.source.repo`
+  is set? Grep the source repo for the component before reaching for the screenshot.
 - **Verify the symptom, not just the build.** A green build proves you didn't break
   compilation, not that the issue is fixed. Re-render the page or run
   `parity section --selector '[data-section="X"]'` on the affected section before
@@ -53,3 +73,13 @@ Return JSON: `{"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_nu
 - If the fix requires a Design decision (color-contrast, token choice), add a
   `// TODO` comment and file a NEW issue instead of guessing.
 - Never force-push. Never skip pre-commit hooks.
+
+## Leave nothing running
+
+Before your reply, stop every process you started — dev/preview servers,
+watchers, browsers, simulators. Several migrations run on one machine; a
+forgotten `next start` holds hundreds of MB until someone finds it. If you
+must leave one up on purpose (the task's single preview server, which the
+orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
+your PARITY_RESULT. Anything else still running in a task's worktree when the
+run ends is killed by the cockpit — do not rely on that to clean up for you.

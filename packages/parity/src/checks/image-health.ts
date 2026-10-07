@@ -9,8 +9,8 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
   const issues: Issue[] = [];
 
   for (const pair of pairs) {
-    const prodSnap = snapshotDom(pair.prod.html);
-    const candSnap = snapshotDom(pair.cand.html);
+    const prodSnap = snapshotDom(pair.prod.html ?? "");
+    const candSnap = snapshotDom(pair.cand.html ?? "");
 
     const candFailedImgs = countFailedImageRequests(pair.cand.network);
     if (candFailedImgs > 0) {

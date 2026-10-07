@@ -1,5 +1,8 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parsePagePair } from "../../src/commands/run.ts";
+import { parsePagePair, resolveExplicitPages } from "../../src/commands/run.ts";
 import { captureKey } from "../../src/checks/lib/pairing.ts";
 import type { PageCapture } from "../../src/types/schema.ts";
 
@@ -76,5 +79,32 @@ describe("captureKey with an explicit pairKey", () => {
     const mobile = capture("https://prod.example.com/a", "/a");
     const desktop = { ...capture("https://cand.example.com/b", "/a"), viewport: "desktop" as const };
     expect(captureKey(mobile)).not.toBe(captureKey(desktop));
+  });
+});
+
+describe("resolveExplicitPages", () => {
+  const file = (body: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "parity-pages-"));
+    const p = join(dir, "pages.txt");
+    writeFileSync(p, body);
+    return p;
+  };
+
+  it("--pages-file mixes plain and prod->cand lines, skipping blanks and comments", () => {
+    const pairs = resolveExplicitPages(file("# home\n/\n\n/p/shoe -> /produto/shoe\ncategoria\n"), undefined);
+    expect(pairs).toEqual([
+      { prod: "/", cand: "/" },
+      { prod: "/p/shoe", cand: "/produto/shoe" },
+      { prod: "/categoria", cand: "/categoria" },
+    ]);
+  });
+
+  it("the file wins when both --pages-file and --pages are given", () => {
+    const pairs = resolveExplicitPages(file("/from-file\n"), "/from-list");
+    expect(pairs).toEqual([{ prod: "/from-file", cand: "/from-file" }]);
+  });
+
+  it("neither given: null, so discovery samples the sitemap", () => {
+    expect(resolveExplicitPages(undefined, undefined)).toBeNull();
   });
 });

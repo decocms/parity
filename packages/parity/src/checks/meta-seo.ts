@@ -10,8 +10,8 @@ export function metaSeoParity(ctx: CheckContext): CheckResult {
   const issues: Issue[] = [];
 
   for (const pair of pairs) {
-    const prodSnap = snapshotDom(pair.prod.html);
-    const candSnap = snapshotDom(pair.cand.html);
+    const prodSnap = snapshotDom(pair.prod.html ?? "");
+    const candSnap = snapshotDom(pair.cand.html ?? "");
     const diff = diffDom(prodSnap, candSnap);
 
     const divergent = diff.metaDelta.filter((m) => !m.equal && !ignoreKeys.has(m.key));
