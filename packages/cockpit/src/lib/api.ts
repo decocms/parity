@@ -468,7 +468,14 @@ export const loadTask = (id: string) => getJson<TaskDetail>(`/api/tasks/${encode
 
 // ── Overview: the migration, and the decisions a person makes on it ──
 
-export type ComponentStatus = "pending" | "partial" | "done" | "as-is" | "upgrade" | "skipped";
+export type ComponentStatus =
+  | "pending"
+  | "partial"
+  | "done"
+  | "as-is"
+  | "upgrade"
+  | "skipped"
+  | "vanished";
 export type PageStatus = "pending" | "code" | "done" | "skipped";
 
 export interface ReindexJob {

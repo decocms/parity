@@ -92,6 +92,35 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    is unreachable until it is resolved. Anything the user then decides to accept
    is an `as-is` decision and theirs to make.
 
+   **When QA returns `vanished`** — prod matched the component zero times on a
+   page that loaded, still zero after consent dismissal and a scroll — the
+   component was live at capture and is gone from prod now (a campaign that
+   ended). **Apply this rule without asking the user.** It is a standing
+   decision the user made once, recorded in decocms/parity#466, which is why it
+   needs no question per component. It is NOT `as-is` or `upgrade`: those still
+   stay the user's call, row by row. Re-spawn the `fixer` on the same issue
+   with these instructions:
+   1. Port the component from the capture — the screenshots, copy and asset
+      URLs saved for it, plus the issue body. Prod has nothing left to read.
+   2. Make it CMS-editable section(s), and ship them **disabled**: saved as a
+      reusable block that is not placed on the page, or placed behind a flag /
+      matcher that is off. Editors turn it back on for the next campaign.
+   3. Remove any starter or placeholder content occupying that slot.
+   4. Write a **"How to re-enable"** section in the PR body: which block, where
+      in the CMS, what to flip.
+
+   Then, through `runner`:
+   ```
+   parity event decision --dir <plan_dir> --data '{"component":"<name>","rule":"vanished","capturedAt":"<capture date>","why":"<what prod shows now>","pr":<pr>}'
+   parity plan set-status <name> vanished --note "<capture date>: <why it is gone>" --dir <plan_dir>
+   ```
+   `set-status … vanished` refuses to run without `--note`: a vanished row with
+   no date reads as a forgotten gap later. The capture date is the plan's
+   `timestamp`. Finally dispatch `qa` in page mode (no `selector`) to verify the
+   page without the component: no regressions, and nothing compared against the
+   vanished element. The merge gate is unchanged — that page-mode verdict is
+   the `qa` gate for this PR.
+
    **When QA escalates**, say what happens to the round: the PR stays open, the
    issue keeps its label, it is named in the round summary as deferred, and the
    round advances with that issue excluded. An escalation with no stated exit

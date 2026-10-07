@@ -103,7 +103,7 @@ merge (step 3 of `reconcile`), never overwrite.
 Never hand-edit the JSON. Flip a component's status through the CLI, via `runner`:
 
 ```
-parity plan set-status <name> <pending|partial|done|as-is|upgrade|skipped> --dir <target.dir>/.parity
+parity plan set-status <name> <pending|partial|done|as-is|upgrade|skipped|vanished> [--note "<why>"] --dir <target.dir>/.parity
 parity plan verify     <name> <pass|fail|inconclusive> [--note "<what you saw>"] --dir <target.dir>/.parity
 parity plan page       <path> --cand <cand url> --json              --dir <target.dir>/.parity
 parity plan board      [--board studio] [--repo <owner/name>] [--fixes <file>]  --dir <target.dir>/.parity
@@ -129,7 +129,9 @@ run turns into a queue of findings nobody wants:
 | `as-is` | different, accepted, not worth the work | still prod |
 | `upgrade` | the target is deliberately **ahead** — usually a better component brought in from another site | **not prod** |
 
-`skipped` still means "not going to do it".
+`skipped` still means "not going to do it". `vanished` means prod dropped it
+after the capture; it is built and shipped disabled by a standing rule —
+`phases/triage-fix.md`.
 
 An `upgrade` needs a reference, or parity keeps measuring it against the wrong
 thing forever:

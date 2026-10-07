@@ -58,6 +58,19 @@ describe("parity plan set-status", () => {
   it("errors when no plan exists in the dir", () => {
     expect(planSetStatusCommand(dir, "ProductShelf", "done")).toBe(1);
   });
+
+  it("refuses `vanished` without --note and leaves the file untouched", () => {
+    savePlan(dir, planWith());
+    expect(planSetStatusCommand(dir, "ProductShelf", "vanished")).toBe(1);
+    expect(loadPlan(dir)?.components[0]?.status).toBe("pending");
+  });
+
+  it("records `vanished` with its note as the row's reference note", () => {
+    savePlan(dir, planWith());
+    const note = "2026-10-01: promo ended";
+    expect(planSetStatusCommand(dir, "ProductShelf", "vanished", { note })).toBe(0);
+    expect(loadPlan(dir)?.components[0]).toMatchObject({ status: "vanished", reference: { note } });
+  });
 });
 
 describe("parity plan status", () => {

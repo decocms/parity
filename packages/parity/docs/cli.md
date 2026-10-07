@@ -104,7 +104,7 @@ The field is absent when a run has none. Findings whose validity depends on one 
 marked `inconclusive`, which already keeps them out of the score (`engine/verdict.ts`) and off the
 blocking path — see the SSR / no-JS row in `docs/checks.md`.
 
-| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`skipped` in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
+| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`as-is`/`upgrade`/`skipped`/`vanished` (`vanished` requires `--note`) in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
 | `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
 | `parity prompt` | Export issues as a Markdown prompt for any LLM |
 | `parity explain` | LLM deep-dive on a specific issue (needs API key) |
