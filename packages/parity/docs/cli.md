@@ -1415,7 +1415,27 @@ load on **both** sites (from the prod home's nav), and each side is measured on
 **home-load → click to page A → click to page B** with the same warm-context /
 median / Lighthouse scaffolding. This is exactly the click→content timing that a
 Speculation-Rules / hover-prefetch setup improves. The commerce journey above is
-unchanged.
+unchanged. Before each content hop the anchor is revealed (untimed): the mobile
+hamburger is opened and dropdown triggers are **clicked** (deco dropdowns open on
+click, not hover) until the target link is visible, so the hop is a real hover →
+click instead of a cold `goto`. Nav items that own a submenu are dropdown toggles,
+not pages, and are skipped during discovery.
+
+**Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
+hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
+`prefetch;prerender`) request for the target **before the click**, as
+`prefetched: true|false` on the step in `report.json`. A step where it did not
+happen is a cold navigation, and the report says so under the bars ("Sem prefetch /
+No prefetch") and the CLI summary tags it `sem prefetch: prod|cand` — so it is never
+read as a prefetch-enabled number. A phase is `prefetched: true` only when every
+measured pass was. On **mobile** viewports the click is a press → 500 ms hold →
+release (clock starts at the release), because Chromium's `eagerness: moderate`
+triggers on pointerdown there, not on hover. A link whose click does not navigate
+within 6 s (a dropdown toggle, an intercepted click) is measured via `goto` and noted
+as such, instead of waiting out the 12 s cap.
+
+Known limit: a prefetch fired *before* the hover (`eagerness: eager`/`immediate` at
+page load) is not observed and reads as `prefetched: false`.
 
 | Flag | What it does |
 | --- | --- |

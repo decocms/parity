@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  type StepTiming,
   aggregatePaginationSteps,
   aggregatePaginationTotal,
   aggregatePhase,
   median,
-  type StepTiming,
+  sawSpeculativePrefetch,
 } from "../../src/engine/benchmark.ts";
 import { deltaTone, pctChange, speedup, speedupHeadline } from "../../src/report/benchmark-html.ts";
 
@@ -89,6 +90,64 @@ describe("aggregatePhase", () => {
 
   it("an empty sample set is not ok (nothing was measured)", () => {
     expect(aggregatePhase("pdp-entry", []).ok).toBe(false);
+  });
+
+  it("is prefetched only when EVERY hop was — the median may be a cold sample (#259)", () => {
+    const warm = { ...sample(150, true), prefetched: true };
+    const cold = { ...sample(1_400, true), prefetched: false };
+    expect(aggregatePhase("pdp-entry", [warm, warm]).prefetched).toBe(true);
+    expect(aggregatePhase("pdp-entry", [warm, cold, cold]).prefetched).toBe(false);
+  });
+
+  it("leaves prefetched absent on steps that are not link-click hops", () => {
+    expect("prefetched" in aggregatePhase("home-load", [sample(900, true)])).toBe(false);
+  });
+});
+
+describe("sawSpeculativePrefetch", () => {
+  const target = "https://site.example/blog";
+
+  it("sees a speculation-rules prefetch of the target", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/blog", headers: { "sec-purpose": "prefetch" } }],
+        target,
+      ),
+    ).toBe(true);
+  });
+
+  it("sees a prerender (Sec-Purpose: prefetch;prerender), any header case", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/blog", headers: { "Sec-Purpose": "prefetch;prerender" } }],
+        target,
+      ),
+    ).toBe(true);
+  });
+
+  it("false positive guard: ordinary requests to the target carry no Sec-Purpose", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [
+          { url: "https://site.example/blog", headers: { accept: "text/html" } },
+          { url: "https://site.example/blog?_data=1", headers: {} },
+        ],
+        target,
+      ),
+    ).toBe(false);
+  });
+
+  it("a prefetch of ANOTHER page does not count for this hop", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/sobre", headers: { "sec-purpose": "prefetch" } }],
+        target,
+      ),
+    ).toBe(false);
+  });
+
+  it("no requests at all is not a prefetch", () => {
+    expect(sawSpeculativePrefetch([], target)).toBe(false);
   });
 });
 

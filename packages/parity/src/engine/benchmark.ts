@@ -50,6 +50,12 @@ export interface StepTiming {
   note?: string;
   /** False when the phase couldn't complete (element missing, timeout…). */
   ok: boolean;
+  /**
+   * Link-click hops only (absent elsewhere). `false` = no `Sec-Purpose: prefetch`
+   * request for the target was seen before the click, so `ms` is a cold
+   * navigation, not a prefetch-warmed one (#259). Aggregated with `every`.
+   */
+  prefetched?: boolean;
 }
 
 export type PageVitals = Record<"home" | "plp" | "pdp", LhResult>;
@@ -237,30 +243,85 @@ export async function waitForCardGrowth(
  * and made a warm prefetched SPA hop look like ~1s instead of its real ~300ms.
  * `ok=false` ⇒ either no product image appeared (broken/empty page) or, when
  * `productImage` is false, `waitReady` never got its load+networkidle signal
- * before the cap — a timeout is not a measurement (#408).
+ * before the cap — a timeout is not a measurement (#408) — or the page never
+ * reached `targetUrl` at all (`landed: false`).
+ *
+ * `prefetched` reports whether the browser issued a `Sec-Purpose: prefetch`
+ * (Speculation Rules / `<link rel=prefetch>`) request for the target BEFORE the
+ * click (#259). `false` means the number is a cold navigation even though we
+ * hovered — the report flags it so it is never read as a prefetch-warmed time.
  */
 async function navigateWithHover(
   page: import("playwright").Page,
   targetUrl: string,
   productImage = false,
-): Promise<{ ok: boolean; navMs: number }> {
+): Promise<{
+  ok: boolean;
+  navMs: number;
+  landed: boolean;
+  viaFallback: boolean;
+  prefetched: boolean;
+}> {
   const targetPath = new URL(targetUrl).pathname;
   const sel = `a[href="${cssAttrEscape(targetUrl)}"], a[href="${cssAttrEscape(targetPath)}"], a[href^="${cssAttrEscape(`${targetPath}?`)}"]`;
   const anchor = page.locator(sel).first();
+  // Speculation-rules prefetches are browser-initiated; listen on the CONTEXT
+  // (that is where the HAR saw them) and stop at the click — a request issued
+  // after the click is the navigation itself, not a head start.
+  // ponytail: prefetches fired before this call (eagerness: eager/immediate at
+  // page load) are missed and read as "no prefetch"; track per-page from load
+  // if a site relies on eager rules.
+  const seen: Promise<SeenRequest>[] = [];
+  const onRequest = (r: import("playwright").Request) => {
+    seen.push(
+      r
+        .allHeaders()
+        .catch(() => r.headers())
+        .then((headers) => ({ url: r.url(), headers })),
+    );
+  };
+  page.context().on("request", onRequest);
+  const stopListening = () => page.context().off("request", onRequest);
   const visible = await anchor.isVisible({ timeout: 1_500 }).catch(() => false);
   let t: number;
+  let viaFallback = false;
   if (visible) {
     // Prep (UNTIMED): hover so the SPA prefetches, then let it land.
     await anchor.hover({ timeout: 1_500 }).catch(() => undefined);
     await page.waitForTimeout(500);
-    t = Date.now(); // ⏱ start the clock at the CLICK
+    // Mobile Chromium has no hover heuristic: `eagerness: moderate` fires on
+    // POINTERDOWN there, and a Playwright click presses and releases in the
+    // same tick, so the prefetch would start with zero head start (#259). Press
+    // (untimed), hold like a real tap, and start the clock at the release.
+    const mobile = (page.viewportSize()?.width ?? 1_440) < 768;
+    const box = mobile ? await anchor.boundingBox().catch(() => null) : null;
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(500);
+    }
+    stopListening();
+    t = Date.now(); // ⏱ start the clock at the CLICK (release, on mobile)
     await Promise.allSettled([
+      // Shorter cap than NAV_CAP_MS: a link that hasn't navigated in 6s is a
+      // dropdown parent / intercepted click, not a slow page — fall back to
+      // goto instead of waiting the full cap (which read as a bogus ~20s step).
       page
-        .waitForURL((u) => u.toString().includes(targetPath), { timeout: NAV_CAP_MS })
+        .waitForURL((u) => u.toString().includes(targetPath), { timeout: 6_000 })
         .catch(() => undefined),
-      anchor.click({ timeout: 3_000 }),
+      box ? page.mouse.up() : anchor.click({ timeout: 3_000 }),
     ]);
+    if (!page.url().includes(targetPath)) {
+      // The click didn't navigate (a dropdown toggle that opens a submenu
+      // instead). Measure the page via goto rather than hang; reset the clock.
+      viaFallback = true;
+      t = Date.now();
+      await page
+        .goto(targetUrl, { waitUntil: "domcontentloaded", timeout: NAV_CAP_MS })
+        .catch(() => undefined);
+    }
   } else {
+    stopListening();
     t = Date.now(); // ⏱ no anchor to hover — time the goto
     await page
       .goto(targetUrl, { waitUntil: "domcontentloaded", timeout: NAV_CAP_MS })
@@ -274,7 +335,41 @@ async function navigateWithHover(
     ok = await waitReady(page);
   }
   const navMs = Date.now() - t;
-  return { ok, navMs };
+  const landed = page.url().includes(targetPath);
+  const prefetched =
+    visible && !viaFallback && sawSpeculativePrefetch(await Promise.all(seen), targetUrl);
+  return { ok: ok && landed, navMs, landed, viaFallback, prefetched };
+}
+
+export interface SeenRequest {
+  url: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * True when one of `requests` is a speculative fetch of `targetUrl`'s path: the
+ * browser marks those with `Sec-Purpose: prefetch` (or `prefetch;prerender`).
+ * An ordinary navigation or XHR to the same path carries no `Sec-Purpose` — that
+ * is the cold case — and a prefetch of some OTHER page does not count either.
+ * Pure — unit-tested.
+ */
+export function sawSpeculativePrefetch(requests: SeenRequest[], targetUrl: string): boolean {
+  let target: URL;
+  try {
+    target = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  return requests.some((r) => {
+    const purpose = Object.entries(r.headers).find(([k]) => k.toLowerCase() === "sec-purpose")?.[1];
+    if (!purpose?.toLowerCase().includes("prefetch")) return false;
+    try {
+      const u = new URL(r.url);
+      return u.host === target.host && u.pathname === target.pathname;
+    } catch {
+      return false;
+    }
+  });
 }
 
 // ── realistic-navigation helpers ─────────────────────────────────────────────
@@ -496,7 +591,7 @@ interface PassResult {
 async function clickShelfProduct(
   page: import("playwright").Page,
   ctx: FlowContext,
-): Promise<{ url: string; imgOk: boolean; navMs: number } | null> {
+): Promise<{ url: string; imgOk: boolean; navMs: number; prefetched: boolean } | null> {
   let curPath = "/";
   try {
     curPath = new URL(page.url()).pathname;
@@ -519,7 +614,9 @@ async function clickShelfProduct(
       return "";
     }
   })();
-  return now !== curPath ? { url: page.url(), imgOk: nav.ok, navMs: nav.navMs } : null;
+  return now !== curPath
+    ? { url: page.url(), imgOk: nav.ok, navMs: nav.navMs, prefetched: nav.prefetched }
+    : null;
 }
 
 /**
@@ -664,6 +761,7 @@ async function onePass(
     ms: pdpNav.navMs,
     url: page.url(),
     ok: pdpOk,
+    prefetched: pdpNav.prefetched,
     note: pdpOk
       ? undefined
       : pdpBroken
@@ -742,6 +840,7 @@ async function onePass(
     ms: shelfHit?.navMs ?? 0, // click → product image
     url: page.url(),
     ok: shelfOk,
+    ...(shelfHit ? { prefetched: shelfHit.prefetched } : {}),
     note: shelfBroken
       ? "página não encontrada / erro"
       : !shelfHit
@@ -1483,12 +1582,16 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
  * samples behind a single successful one in the farmrio.com.br incident.
  */
 export function aggregatePhase(step: string, samples: StepTiming[]): StepTiming {
+  // Same `every` reasoning for prefetch: the median may be a cold sample, so one
+  // prefetched pass must not label the phase as prefetch-warmed.
+  const pf = samples.filter((s) => s.prefetched !== undefined);
   return {
     step,
     ms: median(samples.map((s) => s.ms)),
     url: samples[0]?.url,
     ok: samples.length > 0 && samples.every((s) => s.ok),
     note: (samples.find((s) => !s.ok) ?? samples.find((s) => s.note))?.note,
+    ...(pf.length > 0 ? { prefetched: pf.every((s) => s.prefetched) } : {}),
   };
 }
 
@@ -1619,6 +1722,16 @@ export async function resolveContentPaths(opts: {
     const hrefs = await page
       .evaluate(() =>
         Array.from(document.querySelectorAll("header a[href], nav a[href], a[href]"))
+          // A nav item that owns a submenu is a dropdown TOGGLE: clicking it
+          // opens the submenu instead of navigating, so it can neither be
+          // prefetched nor timed. The real pages are its leaves. Sibling-only
+          // (`:scope >`, `:not(a)`): a leaf styled `.dropdown-item` must survive.
+          .filter(
+            (a) =>
+              !a.parentElement?.querySelector(
+                ":scope > ul, :scope > [class*='dropdown']:not(a), :scope > [class*='submenu']:not(a)",
+              ),
+          )
           .map((a) => a.getAttribute("href"))
           .filter((h): h is string => !!h),
       )
@@ -1645,6 +1758,52 @@ export async function resolveContentPaths(opts: {
   } finally {
     await ctx.close().catch(() => undefined);
   }
+}
+
+/**
+ * Make the target's anchor visible so navigateWithHover can hover→prefetch it
+ * instead of falling back to a cold goto. Content pages often sit behind a
+ * mobile hamburger or a dropdown, and deco dropdowns open on CLICK, not hover —
+ * hovering the parent (or its container, or a real mouse.move) never revealed
+ * the submenu. So: open the hamburger, then click each dropdown trigger until
+ * the leaf shows, going back home if a trigger turned out to be a real link.
+ */
+async function revealLink(
+  page: import("playwright").Page,
+  base: string,
+  path: string,
+): Promise<boolean> {
+  const sel = `a[href="${cssAttrEscape(path)}"], a[href^="${cssAttrEscape(`${path}?`)}"]`;
+  const isVis = () =>
+    page
+      .locator(sel)
+      .first()
+      .isVisible({ timeout: 400 })
+      .catch(() => false);
+  if (await isVis()) return true;
+  await openMenu(page).catch(() => undefined);
+  if (await isVis()) return true;
+  const triggers = page.locator(
+    "header [aria-haspopup], header .dropdown > a, header .dropdown > button, header li:has(> ul) > a, header li:has(> ul) > button",
+  );
+  const n = Math.min(await triggers.count().catch(() => 0), 12);
+  for (let i = 0; i < n; i++) {
+    const before = page.url();
+    await triggers
+      .nth(i)
+      .click({ timeout: 1_500 })
+      .catch(() => undefined);
+    await page.waitForTimeout(300);
+    if (page.url() !== before && !page.url().includes(path)) {
+      await page
+        .goto(base, { waitUntil: "domcontentloaded", timeout: 15_000 })
+        .catch(() => undefined);
+      await waitReady(page).catch(() => undefined);
+      continue;
+    }
+    if (await isVis()) return true;
+  }
+  return false;
 }
 
 interface ContentPassResult {
@@ -1688,36 +1847,33 @@ async function onePassContent(
   const homeShot = await shot("home", true);
   await scrollToTop(page);
 
-  const urlA = new URL(paths.pageA, ctx.baseUrl).toString();
-  const a = await navigateWithHover(page, urlA, false); // click → content ready
-  const nav1Broken = await pageLooksBroken(page);
-  const nav1: StepTiming = {
-    step: "nav-to-page-1",
-    ms: a.navMs,
-    url: page.url(),
-    ok: a.ok && !nav1Broken,
-    note: !a.ok
-      ? `atingiu o cap de espera sem sinal de prontidão (${paths.pageA})`
-      : nav1Broken
-        ? "página não encontrada / erro"
-        : paths.pageA,
+  const hop = async (step: string, path: string): Promise<StepTiming> => {
+    // Reveal the anchor first (UNTIMED): open the hamburger / dropdown so
+    // navigateWithHover takes the hover→prefetch path instead of a cold goto.
+    // Without it every mobile hop and every dropdown leaf was a goto (#259).
+    await revealLink(page, ctx.baseUrl, path).catch(() => undefined);
+    const nav = await navigateWithHover(page, new URL(path, ctx.baseUrl).toString(), false);
+    const broken = await pageLooksBroken(page);
+    return {
+      step,
+      ms: nav.navMs,
+      url: page.url(),
+      ok: nav.ok && !broken,
+      prefetched: nav.prefetched,
+      note: !nav.landed
+        ? `${path} — navegação não trocou de página`
+        : !nav.ok
+          ? `atingiu o cap de espera sem sinal de prontidão (${path})`
+          : broken
+            ? "página não encontrada / erro"
+            : nav.viaFallback
+              ? `${path} — link não navegou no clique (dropdown/interceptado); medido via goto, sem prefetch`
+              : path,
+    };
   };
+  const nav1 = await hop("nav-to-page-1", paths.pageA); // click → content ready
   const shotA = await shot("page1", true);
-
-  const urlB = new URL(paths.pageB, ctx.baseUrl).toString();
-  const b = await navigateWithHover(page, urlB, false);
-  const nav2Broken = await pageLooksBroken(page);
-  const nav2: StepTiming = {
-    step: "nav-to-page-2",
-    ms: b.navMs,
-    url: page.url(),
-    ok: b.ok && !nav2Broken,
-    note: !b.ok
-      ? `atingiu o cap de espera sem sinal de prontidão (${paths.pageB})`
-      : nav2Broken
-        ? "página não encontrada / erro"
-        : paths.pageB,
-  };
+  const nav2 = await hop("nav-to-page-2", paths.pageB);
   const shotB = await shot("page2", true);
 
   // Reuse the home/plp/pdp screenshot slots for home/pageA/pageB (renderer is
