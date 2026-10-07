@@ -22,7 +22,7 @@ the capture pipeline actively erases:
 - `engine/carousel-stabilizer.ts` force-resets every carousel to slide 0 through
   the Swiper/Splide/slick/KeenSlider APIs before capture. Autoplay, loop and
   snap behaviour are erased, not compared.
-- `engine/computed-styles.ts` — the 35-key `SECTION_STYLE_KEYS` diff behind
+- `engine/computed-styles.ts` — the `SECTION_STYLE_KEYS` diff behind
   `parity section --computed-styles` has `transform`, `opacity` and `z-index`,
   and **no** `transition-*` or `animation-*`.
 - The scripted e2e flows (`engine/flows/`) do exercise real hover, tap, Escape
