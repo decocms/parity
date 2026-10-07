@@ -6,7 +6,7 @@ const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".faststore", "dist"
 const MODULE_RE = /\.module\.(scss|sass|css)$/;
 const COMPONENT_RE = /\.(tsx|jsx|ts|js)$/;
 
-export interface CssModuleFinding {
+interface CssModuleFinding {
   file: string;
   line: number;
   className: string;
@@ -30,7 +30,7 @@ function walk(dir: string, out: string[] = []): string[] {
 
 /** Class names a stylesheet declares. `url(x.png)` and comments are dropped first
  *  so `.png` and prose in a comment are not read as classes. */
-export function declaredClasses(css: string): Set<string> {
+function declaredClasses(css: string): Set<string> {
   const clean = css
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "")
