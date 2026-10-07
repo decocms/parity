@@ -13,6 +13,7 @@ import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { checkCommand } from "./commands/check.ts";
+import { cssModulesCommand } from "./commands/css-modules.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
@@ -1073,6 +1074,17 @@ program
         json: opts.json,
       }),
     );
+  });
+
+program
+  .command("css-modules")
+  .description(
+    "Find CSS Module classes passed as literal strings (`handle(\"a\", \"a--half\")` instead of `styles[\"a--half\"]`) — they never match the hashed name, so the style is silently dead after a migration. Exit 1 on findings, 2 when nothing was scanned (issue #388).",
+  )
+  .argument("[dir]", "Source root to scan", "src")
+  .option("--json", "Emit one-line JSON instead of human-readable text", false)
+  .action((dir, opts) => {
+    process.exit(cssModulesCommand({ dir, json: opts.json }));
   });
 
 program
