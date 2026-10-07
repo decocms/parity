@@ -758,6 +758,10 @@ program
   .option("--out <path>", "Where to write the deck (default: deck.html in the run dir)")
   .option("--lang <pt|en>", "Initial deck language; the in-page toggle still switches live", "en")
   .option("--open", "Open the rendered deck in the browser", false)
+  .option(
+    "--plan-dir <dir>",
+    "With --deck: dir holding migration-plan.json. Adds the component heat map (grouped by page, plus global) and the block-by-block table. Without it those pages are omitted, not drawn empty. Issue #291.",
+  )
   .action(async (runId, opts) => {
     process.exit(
       await reportCommand(runId, {
@@ -768,6 +772,7 @@ program
         out: opts.out,
         lang: opts.lang === "pt" ? "pt" : "en",
         open: Boolean(opts.open),
+        planDir: opts.planDir,
       }),
     );
   });
