@@ -287,6 +287,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
+  "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "budget": { "fixRounds": 6, "used": 0, "stackPrs": false, "securityGate": "sensitive" },  // securityGate: sensitive | always | off
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a

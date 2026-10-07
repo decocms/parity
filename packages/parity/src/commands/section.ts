@@ -38,6 +38,9 @@ export interface SectionOptions {
    * unusable exactly when it matters. Defaults to `selector`.
    */
   candSelector?: string;
+  /** Playwright storageState file per side, for pages that need a login. */
+  prodStorageState?: string;
+  candStorageState?: string;
   outputHtml?: boolean;
   screenshot?: boolean;
   computedStyles?: boolean;
@@ -156,6 +159,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     const [prodSide, candSide] = await Promise.all([
       gatherSide(browser, {
         url: opts.prod,
+        storageState: opts.prodStorageState,
         viewport,
         viewportSize: opts.viewportSize,
         waitMs,
@@ -169,6 +173,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       }),
       gatherSide(browser, {
         url: opts.cand,
+        storageState: opts.candStorageState,
         viewport,
         viewportSize: opts.viewportSize,
         waitMs,
@@ -303,6 +308,7 @@ async function gatherSide(
     url: string;
     viewport: Viewport;
     viewportSize?: { width: number; height: number };
+    storageState?: string;
     waitMs: number;
     selector: string;
     wantHtml: boolean;
@@ -316,6 +322,7 @@ async function gatherSide(
   const ctx: BrowserContext = await newContext(browser, {
     viewport: opts.viewport,
     ...(opts.viewportSize ? { viewportSize: opts.viewportSize } : {}),
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
   });
   const page = await ctx.newPage();
   const result: SideData = {

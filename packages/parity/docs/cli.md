@@ -1300,6 +1300,30 @@ Writes (under `./parity-output/sections/`):
 
 If `ANTHROPIC_API_KEY` is set, the LLM is invoked automatically and prints a one-paragraph diagnosis to stdout (uses Claude Vision on the screenshots). Pass `--no-llm` to stay offline.
 
+### Pages behind a login (`--prod-storage-state` / `--cand-storage-state`)
+
+An anonymous context is redirected to `/login` on both sides, so "my account"
+would be compared as two login pages. Save a Playwright `storageState` per side
+(`context.storageState({ path })` after logging in) and pass it:
+
+```bash
+parity section --all \
+  --prod https://www.example.com/account --cand http://localhost:3000/account \
+  --selector main \
+  --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
+```
+
+Only `parity section` takes it for now. Keep the files out of git — they hold
+session cookies.
+
+### Parallel migrations on one repo (scopes)
+
+Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
+separate plan with no new flag: `parity capture … --dir .parity/account` next to
+the shared `.parity/`. Set `scope` in `migration.json` (`{ "include": [...],
+"exclude": [...] }`) and the `reviewer` blocks edits outside it. Merging scoped
+plans into one board view is not built yet.
+
 ### When the ported component has a different selector (`--cand-selector`)
 
 A ported component rarely keeps the source's selector: VTEX IO class names

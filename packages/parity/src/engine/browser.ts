@@ -226,6 +226,13 @@ function missingBrowserError(cause: unknown): Error {
 export interface ContextOptions {
   viewport: Viewport;
   /**
+   * Playwright `storageState` file (cookies + localStorage) for a logged-in
+   * session. Pages behind a login (my account, checkout) redirect to /login for
+   * an anonymous context, so without it the comparison measures the login page
+   * on both sides and calls it parity.
+   */
+  storageState?: string;
+  /**
    * Exact pixel size, overriding the preset's. The preset still supplies the
    * UA / isMobile / hasTouch, because those are what a site branches on to pick
    * a layout — a 1024x768 context carrying a Pixel 7 UA gets served the mobile
@@ -302,6 +309,7 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     ...baseContext,
     ...(opts.viewportSize ? { viewport: opts.viewportSize, screen: opts.viewportSize } : {}),
     ...(opts.deviceScaleFactor != null ? { deviceScaleFactor: opts.deviceScaleFactor } : {}),
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
     // `full` (not `minimal`) so the downloaded HAR carries the complete
     // request waterfall + per-entry `timings` a HAR viewer/DevTools needs to
     // "validate the time of each thing"; `content: "omit"` drops response

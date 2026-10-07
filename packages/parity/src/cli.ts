@@ -1248,6 +1248,11 @@ program
     "--no-llm",
     "With --all, skip the LLM call (still writes the markdown bundle). Use when offline or to avoid API costs.",
   )
+  .option(
+    "--prod-storage-state <file>",
+    "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
+  )
+  .option("--cand-storage-state <file>", "Same, for the candidate side")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
@@ -1283,6 +1288,8 @@ program
         cand,
         selector,
         candSelector: pick(opts.candSelector, fromTask?.candSelector),
+        prodStorageState: opts.prodStorageState,
+        candStorageState: opts.candStorageState,
         ...(fromTask?.viewportSize && !viewportTyped ? { viewportSize: fromTask.viewportSize } : {}),
         outputHtml: opts.all ? true : opts.outputHtml,
         screenshot: opts.all ? true : opts.screenshot,
