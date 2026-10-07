@@ -1186,7 +1186,12 @@ nothing is the failure this command refuses), and a full-page capture that hit
 Chromium's ~16384px screenshot ceiling — both sides clip identically, so the
 pixel count cannot show that the lower half of the page was never photographed.
 
-**Capture normalisation (#464).** Both `heatmap` and `section` hide scrollbars
+**Capture normalisation (#464, #467).** Every capture context freezes CSS
+animations and transitions (`0s` duration and delay) — before #467 that style
+was injected before the document had a root element and silently never applied,
+so in-flight motion could still differ between the two sides. `states`, `bench`
+and the `migrate` theme/interaction scrape opt out, because motion is what they
+read. Both `heatmap` and `section` also hide scrollbars
 (including the 15px a `scrollbar-gutter: stable` candidate reserves, which
 otherwise made the boxes 1425 vs 1440 wide and the verdict `inconclusive`),
 accept a visible cookie-consent banner so it cannot overlap the region, and pin
