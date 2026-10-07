@@ -338,6 +338,55 @@ function planWith(names: string[]): MigrationPlan {
   });
 }
 
+describe("pagePlan — the source file on every row", () => {
+  // The worksheet's `command` says WHERE the target differs; `source` says what the
+  // component IS. Both halves were already in the plan (`source.dir` + the component's
+  // `file`) and were simply never joined, so rows got worked from the command alone.
+  function planWithSource(dir: string | null): MigrationPlan {
+    const comps = [live("Hero", "page")];
+    return buildMigrationPlan({
+      bundle: bundleOf(comps, [{ path: "/p", kind: "pdp", components: comps }]),
+      source: { kind: "deco-fresh", label: "Deco/Fresh", dir },
+      inventory: inv([src("Hero", "Hero", "page")]),
+    });
+  }
+
+  it("joins source.dir with the component's file", () => {
+    const page = pagePlan(planWithSource("/repo"), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("/repo/src/sections/Hero.tsx");
+  });
+
+  it("carries the source on a VALIDATE row, not just a build one", () => {
+    // The case this field exists for: the component is already ported and the user says it
+    // looks wrong. That is still a porting task, so the implementation has to be on the row.
+    const plan = planWithSource("/repo");
+    setComponentStatus(plan, "Hero", "done");
+
+    const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
+    expect(task?.disposition).toBe("validate");
+    expect(task?.source).toBe("/repo/src/sections/Hero.tsx");
+    // Both halves present: the specification AND the oracle.
+    expect(task?.command).toContain("parity section");
+  });
+
+  it("tolerates a trailing slash on source.dir without doubling it", () => {
+    const page = pagePlan(planWithSource("/repo/"), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("/repo/src/sections/Hero.tsx");
+  });
+
+  it("falls back to the repo-relative file when the plan has no source dir", () => {
+    const page = pagePlan(planWithSource(null), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("src/sections/Hero.tsx");
+  });
+
+  it("is null for a live-only component, which no file defines", () => {
+    // Only then are the captures the specification — and the null is what tells a reader
+    // that a redraw was unavoidable rather than chosen.
+    const page = pagePlan(planWith(["a"]), "/p");
+    expect(page?.tasks?.[0]?.source).toBeNull();
+  });
+});
+
 describe("pagePlan — disposition per component", () => {
   it("classifies pending and partial as build", () => {
     const plan = planWith(["a", "b"]);

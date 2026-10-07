@@ -381,6 +381,14 @@ Every component the capture saw on that page, grouped by what to do about it:
 | `as-is` | `as-is` | none; listed so nobody re-raises it |
 | `settled` | verified, or `skipped` | none |
 
+Every row also carries `source` (`--json`) and prints a `source:` line before its
+command: the component's implementation on disk, `source.dir` joined with the
+component's repo-relative `file`. It is on `validate` rows as much as `build`
+ones, because a defect on an already-ported component is still a porting task —
+the command says where the target differs, the file says what the component is.
+It is `null` for `live-only` components, which no file defines; only then are the
+captures the specification. Additive: nothing that read the worksheet changes.
+
 Dispositions are **derived, never stored**: a second task store drifts from the
 plan on the first round and then neither is trustworthy. `--cand` is a flag
 rather than a plan field because the plan describes the capture, not whichever
