@@ -39,6 +39,7 @@ you need.
 ```bash
 parity report <runId> --deck                       # writes deck.html in the run dir
 parity report <runId> --deck --out /tmp/deck.html --lang pt --open
+parity report <runId> --deck --plan-dir <migrate-run-dir>   # + heat map and block table
 ```
 
 Built from `report.json` via `buildDeckModel` (`src/report/deck-model.ts`) and
@@ -48,13 +49,28 @@ nothing to say, because an empty page in a deck is a dead beat:
 1. **Cover** — hosts, score, verdict, date
 2. **How to read this run** — `report.json.caveats` (#292), only when the run has any
 3. **Executive summary** — headline tiles plus per-module scores
-4. **Findings** — ranked from `topIssues`, capped at 12 with the overflow **stated**, and an
+4. **Component heat map** and **Block by block** — only with `--plan-dir` (#291), see below
+5. **Findings** — ranked from `topIssues`, capped at 12 with the overflow **stated**, and an
    `inconclusive` finding labelled rather than presented as a defect
-5. **Visual parity** — only when the visual module ran
+6. **Visual parity** — only when the visual module ran
 
-What it deliberately does **not** do is invent narrative. Section prose, the before/after mapping
-and the "why" column are human judgment; a generator that guesses them produces a document nobody
-trusts. Use the template below when you want to write those by hand.
+**Heat map + block table (`--plan-dir`).** Read from `migration-plan.json`, not
+`component-map.json`: the plan is where status and page membership live, and it is already the
+hand-edited file — status via `parity plan set-status`, the note via `reference.note` — so there is
+no separate sidecar. One row per plan component with its role, status, last recorded `verified`
+verdict (`—` when nobody measured it) and note (empty unless a human wrote one). The heat map
+groups the same rows into zones: `global` (header/footer/nav — not page members in the capture),
+one zone per page path, and `unassigned` for page-scoped rows no page claims, so no row drops off
+the map. Tones: `done` green, `upgrade` lime, `partial`/`as-is`/`skipped` amber, `pending` red; the
+zone score counts `done` + `upgrade`. The legend names the plan's statuses rather than "parity",
+because `done` is a porter's claim, not a measurement. Without `--plan-dir` both pages are omitted;
+a `--plan-dir` with no plan in it exits 1; a plan with zero components renders a page saying so,
+never an empty grid. Region-within-page (top / buy box / below the fold) is not in the plan and is
+not inferred.
+
+What it deliberately does **not** do is invent narrative. Section prose and the "why" column are
+human judgment; a generator that guesses them produces a document nobody trusts. Use the template
+below when you want to write those by hand.
 
 The CSS and JS live in `src/report/deck-template.ts` and are kept byte-identical to the template
 file by a drift test — editing one without the other fails CI.

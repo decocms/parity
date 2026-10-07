@@ -197,7 +197,7 @@ function dedupe(names: string[]): string[] {
 }
 
 /** Normalize a name for cross-inventory matching (case + separators). */
-function key(name: string): string {
+export function key(name: string): string {
   return name.toLowerCase().replace(/[\s_/-]+/g, "");
 }
 
