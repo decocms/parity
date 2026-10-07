@@ -36,6 +36,7 @@ import {
   listEntries,
 } from "../client.ts";
 import { unrenderableSections } from "../schema-drift.ts";
+import { validateEntry } from "../validate.ts";
 import {
   OUTPUT,
   config,
@@ -354,6 +355,8 @@ export async function pushCommand(
     yes?: boolean;
     allowMain?: boolean;
     json?: boolean;
+    /** `false` skips the local schema check — for when the published schema itself is suspect. */
+    validate?: boolean;
   },
   call: ManageCaller = callManage,
   deliveryCall: DeliveryCaller = callDelivery,
@@ -366,15 +369,42 @@ export async function pushCommand(
   if (branch instanceof Error) return fail(branch);
 
   try {
-    const types = await getContentTypes(cfg, call);
+    // A registry that cannot be read must neither stop a push nor pass as "valid": say that nothing
+    // was compared and carry on — the commit is still the platform's own check.
+    const schema = await getContentTypes(cfg, call).then(
+      (types) => types[local.contentType],
+      (err) => {
+        console.log(
+          `${chalk.yellow("!")} could not read the published schema (${err instanceof Error ? err.message : err}) — nothing was validated before committing`,
+        );
+        return null;
+      },
+    );
     const used = sectionsOf(local.data).map((s) => s.componentKey);
-    const unrenderable = unrenderableSections(used, types[local.contentType]);
+    const unrenderable = unrenderableSections(used, schema ?? undefined);
     if (unrenderable.length > 0) {
       return fail(
         new Error(
           `${unrenderable.join(", ")} not published on this account — the commit would succeed and render nothing. Upload the schema first (\`faststore cms-sync\`), or run \`vtex-cms doctor\`.`,
         ),
       );
+    }
+
+    if (opts.validate === false) {
+      console.log(chalk.dim("  schema validation skipped (--no-validate)"));
+    } else if (schema === undefined) {
+      console.log(
+        `${chalk.yellow("!")} ${local.contentType} is not in the published schema — nothing was validated before committing`,
+      );
+    } else if (schema) {
+      const problems = validateEntry(local.data, schema as Record<string, unknown>);
+      if (problems.length > 0) {
+        return fail(
+          new Error(
+            `${problems.map((p) => `✗ ${p.path || "(entry)"}: ${p.message}`).join("\n")}\n  the account would reject this commit — nothing was written. If the published schema itself is wrong, --no-validate skips this check.`,
+          ),
+        );
+      }
     }
 
     const remote = await getLastVersion(

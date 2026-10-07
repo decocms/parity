@@ -152,7 +152,10 @@ describe("every declared flag reaches its command", () => {
       if (action < 0) continue;
       const name = /^"([^"]+)"/.exec(body)?.[1] ?? "?";
       for (const [, flag] of body.matchAll(/\.(?:requiredOption|option)\(\s*"--([a-z-]+)/g)) {
-        const attr = flag!.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+        // Commander stores a negatable `--no-x` as `opts.x`.
+        const attr = flag!
+          .replace(/^no-/, "")
+          .replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
         checked.push(`${name} --${flag}`);
         if (!body.slice(action).includes(`opts.${attr}`)) missing.push(`${name} --${flag}`);
       }
