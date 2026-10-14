@@ -41,34 +41,53 @@ export interface DecofileDiff {
   servedOnly: string[];
 }
 
+/** One file under `.deco/blocks`: the key the build serves it under, and its JSON. */
+export interface MainBlock {
+  name: string;
+  value: unknown;
+}
+
 /**
- * `main` maps a key to every file that decodes to it: two writers (manual sync
- * vs the sync bot) can leave the same key under two filename encodings, and the
- * build keeps one by a heuristic this does not replicate. Served content that
- * matches ANY of them is what main says, so it is not lag.
+ * `main` groups files by their FULLY decoded name, the identity the build
+ * dedupes on: two writers (manual sync vs the sync bot) can leave one block
+ * under two filename encodings (`%20` and `%2520`), and the build serves one
+ * of them by a heuristic this does not replicate. So a block counts as served
+ * when any of its files' keys is served — or the fully decoded name, which is
+ * what older builds keyed by — and as current when that content matches ANY
+ * of its files.
  */
 export function compareDecofiles(
-  main: Map<string, unknown[]>,
+  main: Map<string, MainBlock[]>,
   served: Record<string, unknown>,
 ): DecofileDiff {
   const missing: string[] = [];
   const differing: string[] = [];
-  for (const [key, versions] of main) {
-    if (!Object.hasOwn(served, key)) missing.push(key);
-    else if (!versions.some((v) => isDeepStrictEqual(v, served[key]))) differing.push(key);
+  const claimed = new Set<string>();
+  for (const [id, files] of main) {
+    const servedKey = [...files.map((f) => f.name), id].find((k) => Object.hasOwn(served, k));
+    if (servedKey === undefined) {
+      missing.push(id);
+      continue;
+    }
+    claimed.add(servedKey);
+    if (!files.some((f) => isDeepStrictEqual(f.value, served[servedKey]))) differing.push(id);
   }
-  const servedOnly = Object.keys(served).filter((k) => !main.has(k));
+  const servedOnly = Object.keys(served).filter((k) => !claimed.has(k));
   return { missing: missing.sort(), differing: differing.sort(), servedOnly: servedOnly.sort() };
 }
 
-/** Same decoding as the blocks build: ONE `decodeURIComponent` of the file stem. */
-function blockKey(file: string): string {
-  const stem = file.slice(file.lastIndexOf("/") + 1).replace(/\.json$/, "");
+function decodeOnce(s: string): string {
   try {
-    return decodeURIComponent(stem);
+    return decodeURIComponent(s);
   } catch {
-    return stem;
+    return s;
   }
+}
+
+function decodeFully(s: string): string {
+  let cur = s;
+  for (let next = decodeOnce(cur); next !== cur; next = decodeOnce(cur)) cur = next;
+  return cur;
 }
 
 /**
@@ -76,21 +95,21 @@ function blockKey(file: string): string {
  * `git checkout` in the orchestrator's workspace is exactly what #484 forbids.
  * One `cat-file --batch` instead of a process per block (sites carry hundreds).
  */
-export function readMainBlocks(repo: string, ref: string): Map<string, unknown[]> {
+export function readMainBlocks(repo: string, ref: string): Map<string, MainBlock[]> {
   const git = (args: string[], input?: string) =>
     execFileSync("git", ["-C", repo, ...args], {
       input,
       maxBuffer: 512 * 1024 * 1024,
       stdio: ["pipe", "pipe", "pipe"],
     });
-  const files = git(["ls-tree", "-r", "-z", "--name-only", ref, "--", ".deco/blocks"])
+  const files = git(["ls-tree", "-z", "--name-only", `${ref}:.deco/blocks`])
     .toString("utf8")
     .split("\0")
     .filter((f) => f.endsWith(".json"));
-  const blocks = new Map<string, unknown[]>();
+  const blocks = new Map<string, MainBlock[]>();
   if (files.length === 0) return blocks;
 
-  const out = git(["cat-file", "--batch"], files.map((f) => `${ref}:${f}\n`).join(""));
+  const out = git(["cat-file", "--batch"], files.map((f) => `${ref}:.deco/blocks/${f}\n`).join(""));
   let pos = 0;
   for (const file of files) {
     const nl = out.indexOf(0x0a, pos);
@@ -104,8 +123,10 @@ export function readMainBlocks(repo: string, ref: string): Map<string, unknown[]
     } catch {
       continue; // the build skips unparseable files too
     }
-    const key = blockKey(file);
-    blocks.set(key, [...(blocks.get(key) ?? []), parsed]);
+    const stem = file.replace(/\.json$/, "");
+    const id = decodeFully(stem);
+    // ONE decode is the key the current build serves the file under.
+    blocks.set(id, [...(blocks.get(id) ?? []), { name: decodeOnce(stem), value: parsed }]);
   }
   return blocks;
 }
@@ -136,7 +157,9 @@ export async function contentFreshness(opts: ContentFreshnessOptions): Promise<F
     main = readMainBlocks(opts.repo, opts.ref);
   } catch (err) {
     const stderr = (err as { stderr?: Buffer }).stderr?.toString().trim();
-    return inconclusive(`could not read ${opts.ref} in ${opts.repo}: ${stderr || (err as Error).message}`);
+    return inconclusive(
+      `could not read ${opts.ref} in ${opts.repo}: ${stderr || (err as Error).message}`,
+    );
   }
   base.mainCount = main.size;
   // Nothing on main means nothing to be fresh against — never a pass.
@@ -163,7 +186,9 @@ export async function contentFreshness(opts: ContentFreshnessOptions): Promise<F
   try {
     served = await res.json();
   } catch {
-    return inconclusive(`GET ${url} did not return JSON (${res.headers.get("content-type") ?? "no content-type"})`);
+    return inconclusive(
+      `GET ${url} did not return JSON (${res.headers.get("content-type") ?? "no content-type"})`,
+    );
   }
   if (!served || typeof served !== "object" || Array.isArray(served)) {
     return inconclusive(`GET ${url} returned JSON that is not a decofile object`);
@@ -186,7 +211,8 @@ function printList(label: string, keys: string[]): void {
   if (keys.length === 0) return;
   console.log(`\n  ${label} (${keys.length}):`);
   for (const k of keys.slice(0, LIST_LIMIT)) console.log(`    - ${k}`);
-  if (keys.length > LIST_LIMIT) console.log(chalk.dim(`    … ${keys.length - LIST_LIMIT} more (--json for all)`));
+  if (keys.length > LIST_LIMIT)
+    console.log(chalk.dim(`    … ${keys.length - LIST_LIMIT} more (--json for all)`));
 }
 
 /** Exit codes: 0 fresh, 1 stale, 2 inconclusive. */
@@ -197,7 +223,8 @@ export async function contentFreshnessCommand(
   if (opts.json) {
     console.log(JSON.stringify(r));
   } else {
-    const color = r.status === "fresh" ? chalk.green : r.status === "stale" ? chalk.red : chalk.yellow;
+    const color =
+      r.status === "fresh" ? chalk.green : r.status === "stale" ? chalk.red : chalk.yellow;
     console.log(chalk.bold("\n  content-freshness"));
     console.log(chalk.dim(`  ${opts.repo} @ ${r.ref}  ↔  ${r.cand}/.decofile`));
     console.log(
@@ -206,7 +233,10 @@ export async function contentFreshnessCommand(
     if (r.reason) console.log(chalk.yellow(`  ${r.reason}`));
     printList("on main, not served", r.missing);
     printList("served with different content", r.differing);
-    printList(chalk.dim("served, not on main (build-generated blocks land here too)"), r.servedOnly);
+    printList(
+      chalk.dim("served, not on main (build-generated blocks land here too)"),
+      r.servedOnly,
+    );
   }
   return r.status === "fresh" ? 0 : r.status === "stale" ? 1 : 2;
 }
