@@ -232,6 +232,103 @@ async function waitReady(page: import("playwright").Page, cap = READY_CAP_MS): P
   return loaded && idled;
 }
 
+/** What the user can see of the page's main content, read in the browser. */
+export interface ContentSnapshot {
+  /** `main`/`[role=main]` (else `body`) has a box intersecting the viewport. */
+  mainVisible: boolean;
+  /** Characters of rendered text (`innerText`) inside that root. */
+  textChars: number;
+  /** Largest ≥120px image of the root in the viewport — the LCP-ish element — or null. */
+  heroImage: { loaded: boolean } | null;
+  /** A visible spinner / skeleton / `aria-busy` / indeterminate progressbar in the viewport. */
+  busy: boolean;
+  /** Hash of the root's text. A SPA updates the URL before it swaps the content,
+   *  so "the URL changed" alone would time the OLD page as ready. */
+  signature: string;
+}
+
+/**
+ * Content-ready (#259): main content visible, its LCP-ish element painted, no
+ * loading indicator left, and — for a hop — no longer the page we came from.
+ * Replaces `load` + `networkidle` for content hops: a prefetched page is
+ * readable long before its trackers go idle, and networkidle hid that gain.
+ * Pure so the decision is tested without a browser; both sides use it.
+ */
+export function isContentReady(s: ContentSnapshot, before?: string): boolean {
+  if (!s.mainVisible || s.busy) return false;
+  if (before !== undefined && s.signature === before) return false;
+  // An empty shell (no text, no image yet) is not content.
+  if (s.heroImage === null) return s.textChars >= 20;
+  return s.heroImage.loaded;
+}
+
+async function readContentSnapshot(page: import("playwright").Page): Promise<ContentSnapshot> {
+  return page.evaluate(() => {
+    const vh = window.innerHeight;
+    const shown = (el: Element): boolean => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.top >= vh) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
+    };
+    const root =
+      Array.from(document.querySelectorAll("main, [role='main']")).find(shown) ?? document.body;
+    const text = (root as HTMLElement).innerText ?? "";
+    let hash = 5381;
+    for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;
+    let hero: HTMLImageElement | null = null;
+    let heroArea = 0;
+    for (const im of Array.from(root.querySelectorAll("img"))) {
+      const r = im.getBoundingClientRect();
+      if (r.width < 120 || r.height < 120 || !shown(im)) continue;
+      if (r.width * r.height > heroArea) {
+        hero = im;
+        heroArea = r.width * r.height;
+      }
+    }
+    const busy = Array.from(
+      document.querySelectorAll(
+        "[aria-busy='true'], [role='progressbar']:not([aria-valuenow]), [class*='spinner' i], [class*='skeleton' i]",
+      ),
+    ).some(shown);
+    return {
+      mainVisible: !!root && shown(root),
+      textChars: text.trim().length,
+      heroImage: hero ? { loaded: hero.complete && hero.naturalWidth > 0 } : null,
+      busy,
+      signature: `${text.length}:${hash}`,
+    };
+  });
+}
+
+/** Signature of the current page, read before a hop (see `ContentSnapshot.signature`). */
+async function contentSignature(page: import("playwright").Page): Promise<string | undefined> {
+  return readContentSnapshot(page)
+    .then((s) => s.signature)
+    .catch(() => undefined);
+}
+
+/**
+ * Poll `isContentReady` until it holds or `cap` runs out (the bounded fallback:
+ * a page that never settles is a timeout, not a measurement — #408). Polls from
+ * Node rather than in-page so the decision is the tested function itself; the
+ * 50 ms grain is the same on both sides. Reads during an MPA navigation throw
+ * (context destroyed) and simply count as not ready.
+ */
+async function waitContentReady(
+  page: import("playwright").Page,
+  before?: string,
+  cap = READY_CAP_MS,
+): Promise<boolean> {
+  const deadline = Date.now() + cap;
+  while (Date.now() < deadline) {
+    const s = await readContentSnapshot(page).catch(() => null);
+    if (s && isContentReady(s, before)) return true;
+    await page.waitForTimeout(50);
+  }
+  return false;
+}
+
 /**
  * Wait until a real product image has actually LOADED and rendered (decoded,
  * ≥120px on screen). This is the user's "the product image showed up, the page
@@ -300,10 +397,10 @@ export async function waitForCardGrowth(
  * and the fixed prefetch-settle are deliberately EXCLUDED (they're background
  * prep, not the click→content time); including them added ~700ms of fixed wait
  * and made a warm prefetched SPA hop look like ~1s instead of its real ~300ms.
- * `ok=false` ⇒ either no product image appeared (broken/empty page) or, when
- * `productImage` is false, `waitReady` never got its load+networkidle signal
- * before the cap — a timeout is not a measurement (#408) — or the page never
- * reached `targetUrl` at all (`landed: false`).
+ * `ready` picks the end signal: `"product"` = first product image, `"content"`
+ * = `isContentReady` (content hops), `"load"` = load+networkidle.
+ * `ok=false` ⇒ that signal never fired before the cap — a timeout is not a
+ * measurement (#408) — or the page never reached `targetUrl` (`landed: false`).
  *
  * `viaFallback` is true whenever the time is a `goto`, not a click: either no
  * anchor was visible, or the click did not navigate. Callers must label it.
@@ -317,7 +414,7 @@ export async function waitForCardGrowth(
 async function navigateWithHover(
   page: import("playwright").Page,
   targetUrl: string,
-  productImage = false,
+  ready: "product" | "content" | "load" = "load",
 ): Promise<{
   ok: boolean;
   navMs: number;
@@ -334,6 +431,8 @@ async function navigateWithHover(
     .evaluate(() => performance.timeOrigin)
     .catch(() => undefined as number | undefined);
   const visible = await anchor.isVisible({ timeout: 1_500 }).catch(() => false);
+  // Untimed: the page we leave, so a SPA's not-yet-swapped content isn't "ready".
+  const before = ready === "content" ? await contentSignature(page) : undefined;
   let t: number;
   let viaFallback = false;
   let prefetched: Prefetched | undefined;
@@ -386,9 +485,11 @@ async function navigateWithHover(
       .catch(() => undefined);
   }
   let ok: boolean;
-  if (productImage) {
+  if (ready === "product") {
     await withCap(page.waitForLoadState("domcontentloaded"), 5_000, undefined);
     ok = await waitForProductImage(page);
+  } else if (ready === "content") {
+    ok = await waitContentReady(page, before);
   } else {
     ok = await waitReady(page);
   }
@@ -739,7 +840,7 @@ async function clickShelfProduct(
     }
   });
   if (!target) return null;
-  const nav = await navigateWithHover(page, target.href, true); // navMs = click → product image
+  const nav = await navigateWithHover(page, target.href, "product"); // navMs = click → product image
   const now = (() => {
     try {
       return new URL(page.url()).pathname;
@@ -888,10 +989,10 @@ async function onePass(
   //    "produto não encontrado" (the card wasn't there / nav didn't land). ──
   const productPath = new URL(targets.product).pathname;
   const reachedPdp = () => page.url().includes(productPath);
-  let pdpNav = await navigateWithHover(page, targets.product, true); // navMs = click → product image
+  let pdpNav = await navigateWithHover(page, targets.product, "product"); // navMs = click → product image
   if (!reachedPdp() || !pdpNav.ok) {
     await page.waitForTimeout(500);
-    pdpNav = await navigateWithHover(page, targets.product, true);
+    pdpNav = await navigateWithHover(page, targets.product, "product");
   }
   await dismissAll(page, ctx);
   const pdpBroken = await pageLooksBroken(page);
@@ -1864,6 +1965,8 @@ export async function resolveContentPaths(opts: {
   platform?: Platform;
   outDir: string;
   onEvent?: (msg: string) => void;
+  /** Caller-chosen candidates (`--pages`) — replace the nav scrape, still validated on both sides. */
+  pages?: string[];
 }): Promise<(ContentPaths & Brand) | null> {
   const ctx = await newContext(opts.browser, {
     viewport: opts.viewport,
@@ -1906,7 +2009,7 @@ export async function resolveContentPaths(opts: {
       )
       .catch(() => [] as string[]);
 
-    const candidates = filterContentPaths(hrefs, opts.prodBase);
+    const candidates = filterContentPaths(opts.pages?.length ? opts.pages : hrefs, opts.prodBase);
 
     const ok: string[] = [];
     for (const path of candidates) {
@@ -1983,8 +2086,9 @@ interface ContentPassResult {
 }
 
 /** One content pass: home-load → click to page A → click to page B. `measure`
- *  false = warmup (no screenshots). Readiness is `waitReady` (SPA+MPA fair),
- *  not the product-image signal the commerce pass uses. */
+ *  false = warmup (no screenshots). Readiness is `isContentReady` (main content
+ *  painted, no spinner) on every step, both sides — not the product-image
+ *  signal the commerce pass uses, and not networkidle (#259). */
 async function onePassContent(
   page: import("playwright").Page,
   ctx: FlowContext,
@@ -2002,14 +2106,14 @@ async function onePassContent(
   await page
     .goto(ctx.baseUrl, { waitUntil: "domcontentloaded", timeout: 30_000 })
     .catch(() => undefined);
-  const ready = await waitReady(page, 12_000);
+  const ready = await waitContentReady(page, undefined, 12_000);
   const broken = await pageLooksBroken(page);
   const home: StepTiming = {
     step: "home-load",
     ms: Date.now() - t,
     url: page.url(),
     ok: ready && !broken,
-    note: !ready ? "atingiu o cap de espera sem sinal de prontidão (load/networkidle)" : undefined,
+    note: !ready ? "atingiu o cap de espera sem conteúdo pronto" : undefined,
   };
   await dismissAll(page, ctx);
   await scrollPageInChunks(page).catch(() => undefined);
@@ -2021,7 +2125,7 @@ async function onePassContent(
     // navigateWithHover takes the hover→prefetch path instead of a cold goto.
     // Without it every mobile hop and every dropdown leaf was a goto (#259).
     await revealLink(page, ctx.baseUrl, path).catch(() => undefined);
-    const nav = await navigateWithHover(page, new URL(path, ctx.baseUrl).toString(), false);
+    const nav = await navigateWithHover(page, new URL(path, ctx.baseUrl).toString(), "content");
     const broken = await pageLooksBroken(page);
     return {
       step,
@@ -2033,7 +2137,7 @@ async function onePassContent(
         !nav.landed
           ? `${path} — navegação não trocou de página`
           : !nav.ok
-            ? `atingiu o cap de espera sem sinal de prontidão (${path})`
+            ? `atingiu o cap de espera sem conteúdo pronto (${path})`
             : broken
               ? "página não encontrada / erro"
               : path,

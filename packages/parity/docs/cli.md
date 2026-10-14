@@ -1542,7 +1542,25 @@ unchanged. Before each content hop the anchor is revealed (untimed): the mobile
 hamburger is opened and dropdown triggers are **clicked** (deco dropdowns open on
 click, not hover) until the target link is visible, so the hop is a real hover →
 click instead of a cold `goto`. Nav items that own a submenu are dropdown toggles,
-not pages, and are skipped during discovery.
+not pages, and are skipped during discovery. `--pages /a,/b,...` replaces the nav
+scrape with your own candidates (the migration orchestrator passes the plan's closed
+pages); they are still validated on both sites and the first two that load are used.
+
+**Content steps end at content-ready, not `networkidle` (#259).** A prefetched page is
+readable long before its trackers go idle, so waiting for `networkidle` hid most of
+the prefetch gain. Each content step (home load and both hops) is timed to the first
+moment the main content (`main`/`[role=main]`, else `body`) is visible in the viewport,
+its largest image (≥120px, the LCP-ish element) has decoded — or, with no image, it
+shows real text — no spinner / skeleton / `aria-busy` / indeterminate progressbar is
+visible, and, for a hop, its text differs from the page the click left (a SPA updates
+the URL before it swaps the content). Both sides use the same check, polled every
+50 ms, capped at 8 s (12 s for the home load); a step that never gets there is
+`ok: false`, as below.
+
+**Content-journey numbers from before this change are not comparable.** `home-load`
+and both content hops used to stop at `networkidle`; they now stop at content-ready, so
+they read lower even when nothing on the site changed. Compare runs made on the same
+version only.
 
 **Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
 hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
@@ -1575,6 +1593,7 @@ out, instead of passing the goto off as a click time.
 | `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
 | `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
+| `--pages <paths>` | Content journey: comma-separated candidate pages (e.g. `/blog,/sobre`) instead of scraping the home nav; the first two that load on both sites are measured. Implies `--journey content` when `--journey` is omitted |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
 | `--no-auto-selectors` | Skip LLM selector discovery (defaults + learned only) |
 | `--lang <pt\|en>` | Default report language (the toggle switches live) |
@@ -1584,7 +1603,7 @@ Broken steps (a route the candidate doesn't have, pagination that didn't advance
 flagged red and listed in a warning banner instead of being reported as a fake win.
 
 **A step that hit its readiness cap is marked, not measured (#408).** Each step's
-readiness signal (the product image rendering, or `load`+`networkidle` on the content
+readiness signal (the product image rendering, or content-ready on the content
 journey) either fires before the cap or it doesn't — there's no in-between. A step
 that never got the signal is recorded `ok: false` with a note explaining it hit the
 cap, exactly like an error page or a missing route; a phase aggregated across several

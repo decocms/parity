@@ -48,6 +48,8 @@ export interface BenchmarkOptions {
    * sites with no PLP/PDP). Auto-detected from the platform when omitted. #251.
    */
   journey?: "commerce" | "content";
+  /** Content journey: comma-separated candidate pages, used instead of the home-nav scrape. */
+  pages?: string;
 }
 
 function num(v: string | number, fallback: number): number {
@@ -114,13 +116,19 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   // Journey shape: explicit --journey wins; else auto from the site profile
   // (content site → content journey; storefront → commerce). #251, #409:
   // checks the commerce backend signal too, not just the frontend platform.
+  const pinnedPages = opts.pages
+    ?.split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
   const journey: "commerce" | "content" =
     opts.journey === "content" || opts.journey === "commerce"
       ? opts.journey
-      : detectSiteProfile({ url: opts.prod, html: prodHomeHtml }) === "content"
+      : pinnedPages?.length ||
+          detectSiteProfile({ url: opts.prod, html: prodHomeHtml }) === "content"
         ? "content"
         : "commerce";
-  console.log(chalk.dim(`  journey: ${journey}${opts.journey ? "" : " (auto)"}`));
+  const journeyWhy = opts.journey ? "" : pinnedPages?.length ? " (--pages)" : " (auto)";
+  console.log(chalk.dim(`  journey: ${journey}${journeyWhy}`));
 
   const spinner = ora("Lançando browser…").start();
   const sides: SideBenchmark[] = [];
@@ -169,6 +177,7 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
           platform,
           outDir: paths.screenshotsDir,
           onEvent,
+          pages: pinnedPages,
         });
         if (!contentPaths) {
           console.error(
