@@ -295,7 +295,11 @@ async function captureVitalsPage(
   // the capture-wide animation freeze would hide every layout shift an
   // animated banner/drawer causes for real users and for Lighthouse (#190).
   const makeContext = async () => {
-    const c = await newContext(browser, { viewport, cohortCookieValue: "control", keepMotion: true });
+    const c = await newContext(browser, {
+      viewport,
+      cohortCookieValue: "control",
+      keepMotion: true,
+    });
     await installVitalsCollector(c);
     return c;
   };
