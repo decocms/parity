@@ -324,6 +324,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   },
   "target": {
     "name": "faststore-v4",       // tanstack-deco | faststore-v4
+    "commerce": "vtex",           // vtex | nuvemshop — the target's backend; differs from prod's on a replatform
     "repo": "owner/repo",         // GitHub repo of the candidate
     "dir": "/path/to/candidate"   // local clone path
   },
