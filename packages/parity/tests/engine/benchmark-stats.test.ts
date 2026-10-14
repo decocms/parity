@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  type StepTiming,
   aggregatePaginationSteps,
   aggregatePaginationTotal,
   aggregatePhase,
+  labelGotoFallback,
   median,
-  type StepTiming,
+  noiseWarning,
+  prefetchVerdict,
+  sawSpeculativePrefetch,
 } from "../../src/engine/benchmark.ts";
 import { deltaTone, pctChange, speedup, speedupHeadline } from "../../src/report/benchmark-html.ts";
 
@@ -90,6 +94,115 @@ describe("aggregatePhase", () => {
   it("an empty sample set is not ok (nothing was measured)", () => {
     expect(aggregatePhase("pdp-entry", []).ok).toBe(false);
   });
+
+  it("is prefetched only when EVERY hop was — the median may be a cold sample (#259)", () => {
+    const warm = { ...sample(150, true), prefetched: true };
+    const cold = { ...sample(1_400, true), prefetched: false };
+    expect(aggregatePhase("pdp-entry", [warm, warm]).prefetched).toBe(true);
+    expect(aggregatePhase("pdp-entry", [warm, cold, cold]).prefetched).toBe(false);
+  });
+
+  it("an unobserved pass makes the phase unknown — never a 'no prefetch' claim", () => {
+    const cold = { ...sample(1_400, true), prefetched: false };
+    const unseen = { ...sample(1_400, true), prefetched: "unknown" as const };
+    const warm = { ...sample(150, true), prefetched: true };
+    expect(aggregatePhase("pdp-entry", [cold, unseen]).prefetched).toBe("unknown");
+    expect(aggregatePhase("pdp-entry", [warm, unseen]).prefetched).toBe("unknown");
+    expect(aggregatePhase("pdp-entry", [cold, cold]).prefetched).toBe(false);
+  });
+
+  it("leaves prefetched absent on steps that are not link-click hops", () => {
+    expect("prefetched" in aggregatePhase("home-load", [sample(900, true)])).toBe(false);
+  });
+});
+
+describe("sawSpeculativePrefetch", () => {
+  const target = "https://site.example/blog";
+
+  it("sees a speculation-rules prefetch of the target", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/blog", headers: { "sec-purpose": "prefetch" } }],
+        target,
+      ),
+    ).toBe(true);
+  });
+
+  it("sees a prerender (Sec-Purpose: prefetch;prerender), any header case", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/blog", headers: { "Sec-Purpose": "prefetch;prerender" } }],
+        target,
+      ),
+    ).toBe(true);
+  });
+
+  it("false positive guard: ordinary requests to the target carry no Sec-Purpose", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [
+          { url: "https://site.example/blog", headers: { accept: "text/html" } },
+          { url: "https://site.example/blog?_data=1", headers: {} },
+        ],
+        target,
+      ),
+    ).toBe(false);
+  });
+
+  it("a prefetch of ANOTHER page does not count for this hop", () => {
+    expect(
+      sawSpeculativePrefetch(
+        [{ url: "https://site.example/sobre", headers: { "sec-purpose": "prefetch" } }],
+        target,
+      ),
+    ).toBe(false);
+  });
+
+  it("no requests at all is not a prefetch", () => {
+    expect(sawSpeculativePrefetch([], target)).toBe(false);
+  });
+});
+
+describe("prefetchVerdict", () => {
+  const target = "https://site.example/blog";
+  const docStart = 10_000;
+  const clickAt = 15_000;
+  const hit = (at: number, url = target) => ({ url, headers: { "sec-purpose": "prefetch" }, at });
+
+  it("counts a prefetch fired at page load, long BEFORE the hover (eager/immediate rule)", () => {
+    const tracker = { since: 0, hits: [hit(docStart + 50)] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(true);
+  });
+
+  it("is false only when the whole window was observed and nothing prefetched the target", () => {
+    const tracker = { since: 0, hits: [hit(docStart + 50, "https://site.example/sobre")] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(false);
+  });
+
+  it("ignores a prefetch from a previous document and one issued after the click", () => {
+    const tracker = { since: 0, hits: [hit(docStart - 5_000), hit(clickAt + 10)] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(false);
+  });
+
+  it("is unknown with no listener, an unreadable document start, or a late listener", () => {
+    expect(prefetchVerdict(undefined, target, docStart, clickAt)).toBe("unknown");
+    expect(prefetchVerdict({ since: 0, hits: [] }, target, undefined, clickAt)).toBe("unknown");
+    expect(prefetchVerdict({ since: docStart + 1, hits: [] }, target, docStart, clickAt)).toBe(
+      "unknown",
+    );
+  });
+});
+
+describe("labelGotoFallback", () => {
+  it("labels a goto-measured hop, keeping the existing note", () => {
+    expect(labelGotoFallback("/blog", true)).toMatch(/^\/blog — medido via goto/);
+    expect(labelGotoFallback(undefined, true)).toMatch(/^medido via goto/);
+  });
+
+  it("leaves a real click hop untouched", () => {
+    expect(labelGotoFallback("/blog", false)).toBe("/blog");
+    expect(labelGotoFallback(undefined, false)).toBeUndefined();
+  });
 });
 
 describe("aggregatePaginationTotal / aggregatePaginationSteps", () => {
@@ -167,5 +280,81 @@ describe("deltaTone", () => {
   it("stays neutral for a roughly-even result", () => {
     expect(deltaTone(1000, 1000)).not.toBe(GREEN);
     expect(deltaTone(1000, 1000)).not.toBe(RED);
+  });
+});
+
+describe("spread (#274)", () => {
+  it("aggregatePhase carries min/max/sample count next to the median", () => {
+    const agg = aggregatePhase("home-to-plp", [
+      sample(7_140, true),
+      sample(11_960, true),
+      sample(7_300, true),
+    ]);
+    expect(agg.ms).toBe(7_300);
+    expect(agg.spread).toEqual({ minMs: 7_140, maxMs: 11_960, samples: 3 });
+  });
+
+  it("pagination total spreads over per-pass sums, per-index over that index", () => {
+    const pass = (a: number, b: number) => ({
+      home: sample(0, true),
+      homeToPlp: sample(0, true),
+      pagination: [
+        { step: "pagination-1", ms: a, ok: true },
+        { step: "pagination-2", ms: b, ok: true },
+      ],
+      pdp: sample(0, true),
+      shelf: sample(0, true),
+      variant: sample(0, true),
+      screenshots: {},
+    });
+    const measured = [pass(1_000, 2_000), pass(3_000, 500)];
+    expect(aggregatePaginationTotal(measured).spread).toEqual({
+      minMs: 3_000,
+      maxMs: 3_500,
+      samples: 2,
+    });
+    expect(aggregatePaginationSteps(measured)[0]?.spread).toEqual({
+      minMs: 1_000,
+      maxMs: 3_000,
+      samples: 2,
+    });
+  });
+
+  it("no samples → no spread (never a zero-width 'clean' range)", () => {
+    expect(aggregatePhase("pdp-entry", []).spread).toBeUndefined();
+  });
+});
+
+describe("noiseWarning (#274)", () => {
+  const step = (ms: number, min: number, max: number, samples = 3, ok = true): StepTiming => ({
+    step: "home-to-plp",
+    ms,
+    ok,
+    spread: { minMs: min, maxMs: max, samples },
+  });
+
+  it("warns when prod's own spread is wider than the prod↔cand delta (the farmrio case)", () => {
+    // prod 7.1s–12s across passes, median 7.3s; cand 6.8s → a 0.5s "win" inside ~4.8s of noise.
+    const w = noiseWarning(step(7_300, 7_140, 11_960), step(6_780, 6_700, 6_900));
+    expect(w).toEqual({ side: "prod", noiseMs: 4_820, deltaMs: 520 });
+  });
+
+  it("names cand when cand is the noisier side", () => {
+    expect(noiseWarning(step(2_000, 1_950, 2_050), step(2_300, 1_500, 4_100))?.side).toBe("cand");
+  });
+
+  it("false positive: tight spread on both sides + big delta → no warning", () => {
+    expect(noiseWarning(step(7_300, 7_200, 7_400), step(2_000, 1_950, 2_100))).toBeNull();
+  });
+
+  it("refuses to judge with fewer than 2 passes (min === max says nothing about noise)", () => {
+    expect(noiseWarning(step(7_300, 7_300, 7_300, 1), step(7_250, 7_250, 7_250, 1))).toBeNull();
+  });
+
+  it("stays out of failed steps (already flagged as errors) and missing sides", () => {
+    expect(
+      noiseWarning(step(7_300, 5_000, 12_000, 3, false), step(7_000, 6_900, 7_100)),
+    ).toBeNull();
+    expect(noiseWarning(undefined, step(7_000, 6_900, 7_100))).toBeNull();
   });
 });

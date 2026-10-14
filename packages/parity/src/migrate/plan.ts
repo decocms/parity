@@ -42,7 +42,21 @@ export type ComponentOrigin = "both" | "source-only" | "live-only" | "manual";
  * component brought in from elsewhere). Collapsing them into `skipped` loses the only fact a
  * reader wants — was this abandoned, tolerated, or improved.
  */
-export type ComponentStatus = "pending" | "partial" | "done" | "as-is" | "upgrade" | "skipped";
+/**
+ * `vanished` is a third reason to stop, and it is not `skipped`: the component was live on prod at
+ * capture time and prod has since dropped it (a campaign banner that ended). It was built from the
+ * capture and shipped disabled in the CMS, so editors can turn it back on. Unlike `as-is` and
+ * `upgrade` it is not a per-row user decision — it applies a standing rule (issue #466) — but it
+ * still carries a mandatory note, because "gone from prod" with no date is a forgotten gap later.
+ */
+export type ComponentStatus =
+  | "pending"
+  | "partial"
+  | "done"
+  | "as-is"
+  | "upgrade"
+  | "skipped"
+  | "vanished";
 
 /**
  * Where a component is validated against, when it is NOT prod. Set for `upgrade` rows whose
@@ -375,7 +389,7 @@ export function mergePlanDecisions(
 const PLAN_FILE = "migration-plan.json";
 
 /** Statuses that mean "no further work", whatever the reason. */
-const SETTLED = new Set<ComponentStatus>(["done", "as-is", "upgrade", "skipped"]);
+const SETTLED = new Set<ComponentStatus>(["done", "as-is", "upgrade", "skipped", "vanished"]);
 
 /** Read `migration-plan.json` from a run dir, or null when absent. */
 export function loadPlan(dir: string): MigrationPlan | null {
@@ -400,13 +414,33 @@ export function setComponentStatus(
   plan: MigrationPlan,
   name: string,
   status: ComponentStatus,
-  opts: { create?: { scope: "global" | "page"; role?: string } } = {},
+  opts: { create?: { scope: "global" | "page"; role?: string }; note?: string } = {},
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
+  if (!component && !opts.create) return null;
+  // Enforced here rather than in each caller (CLI, cockpit, MCP) so no write path can record a
+  // `vanished` row without saying when it was seen and why it is gone. Thrown before any mutation.
+  const given = opts.note?.trim() ?? "";
+  if (status === "vanished" && !given && !component?.reference?.note?.trim()) {
+    throw new Error(
+      '`vanished` needs a note — "<capture date>: <why it is gone from prod>". Without it the row reads as a forgotten gap.',
+    );
+  }
+  const withNote = (c: PlanComponent) => {
+    if (given) {
+      c.reference = {
+        url: c.reference?.url ?? "",
+        selector: c.reference?.selector ?? null,
+        note: given,
+        ...(c.reference?.design ? { design: c.reference.design } : {}),
+      };
+    }
+    return c;
+  };
   if (component) {
     component.status = status;
-    return component;
+    return withNote(component);
   }
   if (!opts.create) return null;
 
@@ -427,7 +461,7 @@ export function setComponentStatus(
     verified: null,
   };
   plan.components.push(created);
-  return created;
+  return withNote(created);
 }
 
 /**
@@ -534,7 +568,7 @@ export interface PlanProgress {
   components: {
     total: number;
     byStatus: Record<ComponentStatus, number>;
-    /** Names that need no further work — `done`, `as-is`, `upgrade`, `skipped`. */
+    /** Names that need no further work — `done`, `as-is`, `upgrade`, `skipped`, `vanished`. */
     settled: string[];
     /**
      * The two deliberate outcomes, kept apart from `settled` because "we tolerated a
@@ -546,7 +580,7 @@ export interface PlanProgress {
      * (`done`) isn't reported the same way as one nobody touched on purpose (`skipped`) —
      * `as-is`/`upgrade` are already split out into `accepted` above.
      */
-    settledByStatus: { done: string[]; skipped: string[] };
+    settledByStatus: { done: string[]; skipped: string[]; vanished: string[] };
     /** Names still to build — `pending` + `partial` (partial flagged separately). */
     remaining: { name: string; status: ComponentStatus; scope: string; origin: ComponentOrigin }[];
   };
@@ -574,9 +608,14 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
     "as-is": 0,
     upgrade: 0,
     skipped: 0,
+    vanished: 0,
   };
   const settled: string[] = [];
-  const settledByStatus: PlanProgress["components"]["settledByStatus"] = { done: [], skipped: [] };
+  const settledByStatus: PlanProgress["components"]["settledByStatus"] = {
+    done: [],
+    skipped: [],
+    vanished: [],
+  };
   const accepted: PlanProgress["components"]["accepted"] = { asIs: [], upgrade: [] };
   const remaining: PlanProgress["components"]["remaining"] = [];
   for (const c of plan.components) {
@@ -585,6 +624,7 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
     if (c.status === "upgrade") accepted.upgrade.push(c.name);
     if (c.status === "done") settledByStatus.done.push(c.name);
     if (c.status === "skipped") settledByStatus.skipped.push(c.name);
+    if (c.status === "vanished") settledByStatus.vanished.push(c.name);
     if (SETTLED.has(c.status)) settled.push(c.name);
     else
       remaining.push({
@@ -634,7 +674,8 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
  *  - `upgrade`  — deliberately ahead of prod with no reference to check against, so the only
  *                 honest task is human review. With a reference it becomes `validate`.
  *  - `as-is`    — accepted divergence. No task; listed so nobody re-raises it.
- *  - `settled`  — validated, or explicitly skipped.
+ *  - `settled`  — validated, explicitly skipped, or `vanished` (shipped disabled; prod has
+ *                 nothing left to compare it against).
  */
 export type Disposition = "build" | "validate" | "upgrade" | "as-is" | "settled";
 
@@ -701,7 +742,7 @@ function sourcePath(plan: MigrationPlan, c: PlanComponent): string | null {
 
 export function disposition(c: PlanComponent): Disposition {
   if (c.status === "pending" || c.status === "partial") return "build";
-  if (c.status === "skipped") return "settled";
+  if (c.status === "skipped" || c.status === "vanished") return "settled";
   if (c.status === "as-is") return "as-is";
   // A recorded verdict settles the row — but `inconclusive` is not a verdict
   // about the component, it is the instrument saying it could not read this
@@ -803,6 +844,8 @@ export interface BoardCard {
   ready: boolean;
   /** Existing card for this page, when the board was already mirrored. */
   boardItemId?: string;
+  /** Run dir the card came from, on a board merged across scopes. */
+  scope?: string;
 }
 
 export interface Board {
@@ -876,6 +919,51 @@ export function planBoard(plan: MigrationPlan, candUrl?: string): Board {
   }
 
   return { url: plan.url, columns, shell, unassigned, sampled: plan.pages.length };
+}
+
+/** One component recorded differently by two or more scopes. */
+export interface ScopeConflict {
+  component: string;
+  rows: { scope: string; status: ComponentStatus; disposition: Disposition }[];
+}
+
+/**
+ * One board over several scoped plans (`--dir .parity/<scope>` per owner). Each scope's lanes are
+ * derived from its own plan, so the merge only concatenates and tags. A component both plans
+ * hold (the shared Header) can disagree — one owner ported it, the other's capture still says
+ * pending — and picking either would hide the other owner's decision, so a disagreement is
+ * returned as a conflict for a human to settle instead.
+ */
+export function mergeScopedBoards(
+  scoped: { scope: string; plan: MigrationPlan }[],
+  candUrl?: string,
+): Board & { conflicts: ScopeConflict[] } {
+  const merged: Board = {
+    url: [...new Set(scoped.map((s) => s.plan.url))].join(", "),
+    columns: { triage: [], backlog: [], building: [], review: [], done: [], skipped: [] },
+    shell: [],
+    unassigned: [],
+    sampled: 0,
+  };
+  const rows = new Map<string, ScopeConflict>();
+  for (const { scope, plan } of scoped) {
+    const board = planBoard(plan, candUrl);
+    for (const column of Object.keys(board.columns) as PageColumn[]) {
+      merged.columns[column].push(...board.columns[column].map((card) => ({ ...card, scope })));
+    }
+    merged.shell.push(...board.shell.map((name) => `${scope}: ${name}`));
+    merged.unassigned.push(...board.unassigned.map((name) => `${scope}: ${name}`));
+    merged.sampled += board.sampled;
+    for (const c of plan.components) {
+      const entry = rows.get(key(c.name)) ?? { component: c.name, rows: [] };
+      entry.rows.push({ scope, status: c.status, disposition: disposition(c) });
+      rows.set(key(c.name), entry);
+    }
+  }
+  const conflicts = [...rows.values()].filter(
+    (e) => new Set(e.rows.map((r) => `${r.status}/${r.disposition}`)).size > 1,
+  );
+  return { ...merged, conflicts };
 }
 
 /**

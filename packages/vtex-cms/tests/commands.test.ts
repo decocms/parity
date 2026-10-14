@@ -29,13 +29,19 @@ function fixture(overrides: Record<string, unknown> = {}): string {
 }
 
 /** Answers the two GETs push makes before writing, then records the commit. */
-function server(opts: { remoteHash?: string; published?: string[] } = {}) {
+function server(
+  opts: { remoteHash?: string; published?: string[]; types?: Record<string, unknown> | Error } = {},
+) {
   const calls: ManageRequest[] = [];
   const call: ManageCaller = async <T>(_c: Config, req: ManageRequest) => {
     calls.push(req);
     if (req.path.includes("content-types")) {
+      if (opts.types instanceof Error) throw opts.types;
+      if (opts.types) return opts.types as T;
       const anyOf = (opts.published ?? ["HeroSwiper"]).map((k) => ({ $componentKey: k }));
-      return { home: { properties: { sections: { items: { anyOf } } } } } as T;
+      // globalSections too: a content type missing from the schema is now fatal on push.
+      const ct = { properties: { sections: { items: { anyOf } } } };
+      return { home: ct, globalSections: ct } as T;
     }
     if (req.path.includes("last-version")) {
       return { ...pulled, baseHash: opts.remoteHash ?? "hash1" } as T;
@@ -461,6 +467,119 @@ describe("push — RichText VALIDATION_ERROR (#348)", () => {
     await pushCommand({ file: fixture(), yes: true, author: "a@b.com" }, failing);
     const errSpy = vi.mocked(console.error);
     expect(errSpy.mock.calls.flat().join("\n")).not.toContain("RichText");
+  });
+});
+
+describe("push — validates against the published schema (#348)", () => {
+  const types = {
+    home: {
+      properties: {
+        sections: {
+          type: "array",
+          items: {
+            anyOf: [
+              {
+                $componentKey: "RichText",
+                required: ["content"],
+                properties: { content: { type: "string" } },
+              },
+              { $componentKey: "ElectroluxServices" },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const valid = {
+    sections: {
+      values: {
+        "1": { id: 1, $position: 0, $componentKey: "RichText", content: "<p>x</p>" },
+        "2": { id: 2, $position: 1, $componentKey: "ElectroluxServices" },
+      },
+    },
+  };
+  const commits = (calls: ManageRequest[]) => calls.filter((c) => c.method === "POST");
+
+  it("commits a valid multi-section payload", async () => {
+    const { call, calls } = server({ types });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com" },
+      call,
+    );
+    expect(code).toBe(0);
+    expect(commits(calls)).toHaveLength(1);
+  });
+
+  it("blocks before POSTing and names the failing path", async () => {
+    const { call, calls } = server({ types });
+    const code = await pushCommand(
+      { file: fixture({ data: richTextPlusOther }), yes: true, author: "a@b.com" },
+      call,
+    );
+    expect(code).toBe(1);
+    expect(commits(calls)).toHaveLength(0);
+    const err = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(err).toContain('✗ sections[0] RichText: missing required property "content"');
+    expect(err).toContain("nothing was written");
+  });
+
+  it("--no-validate lets a suspect schema through", async () => {
+    const { call, calls } = server({ types });
+    const code = await pushCommand(
+      { file: fixture({ data: richTextPlusOther }), yes: true, author: "a@b.com", validate: false },
+      call,
+    );
+    expect(code).toBe(0);
+    expect(commits(calls)).toHaveLength(1);
+  });
+
+  it("an unreadable schema is fatal — it also backs the renderability guard", async () => {
+    const { call, calls } = server({ types: new Error("HTTP 503") });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com" },
+      call,
+    );
+    expect(code).toBe(1);
+    expect(commits(calls)).toHaveLength(0);
+  });
+
+  it("a content type missing from the schema is fatal — renderability would pass on nothing", async () => {
+    const { call, calls } = server({ types: { other: types.home } });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com" },
+      call,
+    );
+    expect(code).toBe(1);
+    expect(commits(calls)).toHaveLength(0);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
+      "home is not in the published schema",
+    );
+  });
+
+  it("a missing content type with --no-validate commits and says both checks were skipped", async () => {
+    const { call, calls } = server({ types: { other: types.home } });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com", validate: false },
+      call,
+    );
+    expect(code).toBe(0);
+    expect(commits(calls)).toHaveLength(1);
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      "home is not in the published schema — --no-validate: schema validation AND the renderability check were both skipped",
+    );
+  });
+
+  it("an unreadable schema with --no-validate commits and says both checks were skipped", async () => {
+    const { call, calls } = server({ types: new Error("HTTP 503") });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com", validate: false },
+      call,
+    );
+    expect(code).toBe(0);
+    expect(commits(calls)).toHaveLength(1);
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      "schema validation AND the renderability check were both skipped",
+    );
   });
 });
 

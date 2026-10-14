@@ -22,6 +22,7 @@ import {
 } from "../authoring.ts";
 import {
   type Config,
+  type ContentType,
   type DeliveryCaller,
   type DeliveryEntry,
   type ManageCaller,
@@ -36,6 +37,7 @@ import {
   listEntries,
 } from "../client.ts";
 import { unrenderableSections } from "../schema-drift.ts";
+import { validateEntry } from "../validate.ts";
 import {
   OUTPUT,
   config,
@@ -354,6 +356,8 @@ export async function pushCommand(
     yes?: boolean;
     allowMain?: boolean;
     json?: boolean;
+    /** `false` skips the local schema check — for when the published schema itself is suspect. */
+    validate?: boolean;
   },
   call: ManageCaller = callManage,
   deliveryCall: DeliveryCaller = callDelivery,
@@ -366,15 +370,51 @@ export async function pushCommand(
   if (branch instanceof Error) return fail(branch);
 
   try {
-    const types = await getContentTypes(cfg, call);
+    // No schema for this content type — unreadable registry or a type it does not list — is fatal
+    // by default: the same schema backs the renderability guard below, which passes vacuously on
+    // nothing, so a commit that "succeeds and renders nothing" would sail through. Only
+    // --no-validate opts out, and then it has to say both checks were skipped.
+    let schema: ContentType | undefined;
+    let missing: string | undefined;
+    try {
+      schema = (await getContentTypes(cfg, call))[local.contentType];
+      if (!schema) missing = `${local.contentType} is not in the published schema`;
+    } catch (err) {
+      missing = `could not read the published schema (${err instanceof Error ? err.message : err})`;
+    }
+    if (missing) {
+      if (opts.validate !== false) {
+        return fail(
+          new Error(
+            `${missing} — cannot check that this content renders, so nothing was written. --no-validate commits anyway, skipping both checks.`,
+          ),
+        );
+      }
+      console.log(
+        `${chalk.yellow("!")} ${missing} — --no-validate: schema validation AND the renderability check were both skipped`,
+      );
+    }
     const used = sectionsOf(local.data).map((s) => s.componentKey);
-    const unrenderable = unrenderableSections(used, types[local.contentType]);
+    const unrenderable = unrenderableSections(used, schema);
     if (unrenderable.length > 0) {
       return fail(
         new Error(
           `${unrenderable.join(", ")} not published on this account — the commit would succeed and render nothing. Upload the schema first (\`faststore cms-sync\`), or run \`vtex-cms doctor\`.`,
         ),
       );
+    }
+
+    if (opts.validate === false) {
+      if (schema) console.log(chalk.dim("  schema validation skipped (--no-validate)"));
+    } else if (schema) {
+      const problems = validateEntry(local.data, schema as Record<string, unknown>);
+      if (problems.length > 0) {
+        return fail(
+          new Error(
+            `${problems.map((p) => `✗ ${p.path || "(entry)"}: ${p.message}`).join("\n")}\n  the account would reject this commit — nothing was written. If the published schema itself is wrong, --no-validate skips this check.`,
+          ),
+        );
+      }
     }
 
     const remote = await getLastVersion(

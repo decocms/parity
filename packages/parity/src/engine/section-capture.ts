@@ -28,6 +28,12 @@ import { type CssSource, resolveFromTrace } from "./css-source-resolver.ts";
 export interface SectionArtifacts {
   html: string | null;
   htmlError?: string;
+  /**
+   * Set only when the selector matched no element. `html: null` alone also
+   * covers a failed read, and callers that report "component not rendered"
+   * must not say so about a page they could not read.
+   */
+  htmlNoMatch?: true;
   styles: ComputedStylesResult | ComputedStylesNotFound | null;
   /** Map<property, CssSource | null> when `wantCssSource` was on. */
   cssSources?: Map<string, CssSource | null>;
@@ -56,6 +62,7 @@ export async function captureSectionArtifacts(
       const matches = $(opts.selector);
       if (matches.length === 0) {
         result.htmlError = `seletor '${opts.selector}' não casou nenhum elemento`;
+        result.htmlNoMatch = true;
       } else {
         result.html = $.html(matches.first());
       }

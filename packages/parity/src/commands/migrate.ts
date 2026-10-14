@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import chalk from "chalk";
 import open from "open";
 import type { Page } from "playwright";
@@ -25,7 +25,10 @@ import {
   planComponentDedup,
   structuralSignatures,
   toMigratedComponent,
+  type ViewportCapture,
+  viewportDeltas,
 } from "../migrate/bundle.ts";
+import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
 import { jsonExporter } from "../migrate/exporters/json.ts";
 import { markdownExporter } from "../migrate/exporters/markdown.ts";
 import { htmlExporter } from "../migrate/exporters/html.ts";
@@ -71,6 +74,7 @@ import {
 } from "../migrate/vtex/runtime.ts";
 import { captureInteractions } from "../migrate/interactions.ts";
 import type {
+  ComponentViewportVariant,
   MigratedComponent,
   MigratedPage,
   MigrationBundle,
@@ -99,8 +103,15 @@ export interface MigrateOptions {
   viewport: string;
   /** Comma-separated viewports for theme + site screenshots (default: --viewport). */
   viewports?: string;
+  /** Also capture each component at the non-primary --viewports, keeping only what differs. */
+  componentViewports?: boolean;
   /** Extra pages to sample from the sitemap by kind, e.g. "plp=2,pdp=2,other=3,search=1". */
   sample?: string;
+  /**
+   * Playwright storageState file. Capture reads one site, so one file — the
+   * per-side split of `section`/`heatmap` has no second side here.
+   */
+  storageState?: string;
   format: string;
   outDir: string;
   target?: string;
@@ -133,7 +144,8 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     return 2;
   }
   // Multi-viewport for theme + site screenshots. Defaults to --viewport; the
-  // primary (first) viewport is used for component capture (Phase 3).
+  // primary (first) viewport is used for component capture (Phase 3), and the
+  // rest only with --component-viewports — N× the browser time per page.
   const viewports = (opts.viewports ? opts.viewports.split(",") : [opts.viewport])
     .map((v) => parseViewport(v.trim()))
     .filter((v): v is Viewport => Boolean(v));
@@ -142,6 +154,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     return 2;
   }
   const primaryViewport = viewports[0]!;
+  if (opts.componentViewports && viewports.length < 2) {
+    console.warn(
+      chalk.yellow("  ! --component-viewports needs a second viewport in --viewports; ignored."),
+    );
+  }
   if (!isValidUrl(opts.url)) {
     console.error(chalk.red(`--url inválido: ${opts.url}`));
     return 2;
@@ -228,6 +245,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   const runDir = resolve(opts.outDir, host);
   mkdirSync(runDir, { recursive: true });
 
+  const auth = opts.storageState ? { storageState: opts.storageState } : {};
   const browser = await launchBrowser({ headless: true });
   try {
     // ── Phase 1: THEME + ASSETS ─────────────────────────────────────
@@ -265,7 +283,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
-        const ctx = await newContext(browser, { viewport: vp, keepMotion: true });
+        const ctx = await newContext(browser, { viewport: vp, keepMotion: true, ...auth });
         const page = await ctx.newPage();
         try {
           await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -355,7 +373,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
       // Discover through the BROWSER (bypasses bot 403s that would degrade a
       // bare node fetch to home-only).
-      const ctx = await newContext(browser, { viewport: primaryViewport });
+      const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
       const page = await ctx.newPage();
       let sitemapUrls: string[] = [];
       try {
@@ -426,6 +444,8 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           // no --source) we keep the self-gating scrape (`readVtexBlockTree`
           // returns null off VTEX IO), preserving the original behaviour.
           vtexScrape: opts.source ? source.kind === "vtex-io" : true,
+          auth,
+          extraViewports: opts.componentViewports ? viewports.slice(1) : [],
         },
       ));
       writeFileSync(
@@ -590,6 +610,9 @@ async function capturePages(
     baseUrl: string;
     /** Read the VTEX-IO `window.__RUNTIME__` block tree. Default true (self-gates off VTEX). */
     vtexScrape: boolean;
+    auth: { storageState?: string };
+    /** Non-primary viewports to re-capture each component at (`--component-viewports`). */
+    extraViewports: Viewport[];
   },
 ): Promise<{
   pages: MigratedPage[];
@@ -606,9 +629,12 @@ async function capturePages(
   const contentMap: Record<string, string> = {};
 
   for (const target of resolvedPages) {
-    const ctx = await newContext(browser, { viewport, keepMotion: true });
+    const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const pageComponents: MigratedComponent[] = [];
+    // Everything captured on THIS page, globals included (they are captured on
+    // the first page they appear on, so that is where their variants come from).
+    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
     try {
       await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
@@ -651,6 +677,7 @@ async function capturePages(
           repeated,
         );
         components.push(migrated);
+        capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
       }
       pages.push({ url: target.url, path: target.path, kind: target.kind, components: pageComponents });
@@ -678,6 +705,16 @@ async function capturePages(
       await page.close().catch(() => undefined);
       await ctx.close().catch(() => undefined);
     }
+    if (cfg.extraViewports.length && capturedHere.length) {
+      await captureViewportVariants(
+        browser,
+        target.url,
+        cfg.extraViewports,
+        capturedHere,
+        cfg.runDir,
+        cfg.auth,
+      );
+    }
   }
   return {
     pages,
@@ -687,6 +724,107 @@ async function capturePages(
     vtexBlocks: blocksByPath.size ? dedupeVtexBlocks([...blocksByPath.values()]) : null,
     contentMap,
   };
+}
+
+/**
+ * `--component-viewports`: re-open the page at each extra viewport and read
+ * every component captured at the primary through the SAME selector — no
+ * re-detection, so a variant is always "this component, at that width", never
+ * whatever the detector happens to call it there. Only deltas are kept
+ * (`viewportDeltas`), so identical HTML costs nothing in the bundle.
+ */
+export async function captureViewportVariants(
+  browser: Awaited<ReturnType<typeof launchBrowser>>,
+  url: string,
+  extraViewports: Viewport[],
+  captured: { migrated: MigratedComponent; componentDir: string }[],
+  runDir: string,
+  auth: { storageState?: string } = {},
+): Promise<void> {
+  const perComponent = captured.map(() => [] as ViewportCapture[]);
+  for (const vp of extraViewports) {
+    let ctx: Awaited<ReturnType<typeof newContext>> | undefined;
+    let page: Page | undefined;
+    let done = 0;
+    try {
+      ctx = await newContext(browser, { viewport: vp, ...auth });
+      page = await ctx.newPage();
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+      await settlePage(page, { fonts: false, layoutStable: false });
+      const pageScreenshot = await page
+        .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
+        .catch(() => undefined);
+      for (const [i, { migrated, componentDir }] of captured.entries()) {
+        const art = await captureSectionArtifacts(page, {
+          selector: migrated.selector,
+          wantHtml: true,
+          wantStyles: false,
+          wantCssSource: false,
+        });
+        if (art.html === null) {
+          // Only a selector that matched nothing means "not rendered here".
+          // Any other null is a read that failed, and calling it absent would
+          // turn a capture failure into a fact about the design.
+          perComponent[i]!.push(
+            art.htmlNoMatch
+              ? { viewport: vp, status: "absent" }
+              : { viewport: vp, status: "failed", reason: art.htmlError ?? "HTML read failed" },
+          );
+          done++;
+          continue;
+        }
+        const shot = resolve(componentDir, vp, "screenshot.png");
+        mkdirSync(resolve(componentDir, vp), { recursive: true });
+        const err = await captureSectionScreenshot(page, migrated.selector, shot, pageScreenshot);
+        perComponent[i]!.push({
+          viewport: vp,
+          status: "ok",
+          html: art.html,
+          screenshot: !err && existsSync(shot) ? readFileSync(shot) : null,
+        });
+        done++;
+      }
+    } catch (err) {
+      // One viewport that will not load (timeout, crashed context) must not
+      // abort a capture whose primary pass already succeeded. Every component
+      // not yet read at this viewport is recorded as failed, never as absent.
+      const reason = `${vp} load failed: ${(err as Error).message.split("\n")[0]}`;
+      console.warn(chalk.yellow(`  ! --component-viewports: ${url} — ${reason}; skipped`));
+      for (let i = done; i < captured.length; i++) {
+        perComponent[i]!.push({ viewport: vp, status: "failed", reason });
+      }
+    } finally {
+      await page?.close().catch(() => undefined);
+      await ctx?.close().catch(() => undefined);
+    }
+  }
+  for (const [i, { migrated, componentDir }] of captured.entries()) {
+    const primaryShot = existsSync(migrated.screenshotPath)
+      ? readFileSync(migrated.screenshotPath)
+      : null;
+    const deltas = viewportDeltas({ html: migrated.html, screenshot: primaryShot }, perComponent[i]!);
+    const variants: ComponentViewportVariant[] = [];
+    for (const vp of extraViewports) {
+      const dir = resolve(componentDir, vp);
+      const d = deltas.find((x) => x.viewport === vp);
+      // Nothing differs, or nothing was read: no files to keep.
+      if (!d || d.absent || d.failed) rmSync(dir, { recursive: true, force: true });
+      if (!d) continue;
+      if (d.html !== undefined) writeFileSync(resolve(dir, "component.html"), d.html, "utf8");
+      if (!d.keepScreenshot) rmSync(resolve(dir, "screenshot.png"), { force: true });
+      variants.push({
+        viewport: vp,
+        ...(d.absent ? { absent: true as const } : {}),
+        ...(d.failed ? { failed: d.failed } : {}),
+        ...(d.html !== undefined ? { html: d.html } : {}),
+        ...(d.keepScreenshot
+          ? { screenshotPath: relative(runDir, resolve(dir, "screenshot.png")) }
+          : {}),
+      });
+    }
+    if (variants.length) migrated.viewportVariants = variants;
+  }
 }
 
 async function resolvePages(

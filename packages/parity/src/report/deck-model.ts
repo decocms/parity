@@ -120,9 +120,9 @@ function toneForStatus(status: string): DeckTile["tone"] {
 }
 
 /**
- * `as-is` and `skipped` are not gaps (nobody will open work for them) but they are not parity
- * either — `as-is` accepts a delta against prod — so they sit with `partial` in the amber band
- * instead of being folded into green.
+ * `as-is`, `skipped` and `vanished` are not gaps (nobody will open work for them) but they are not
+ * parity either — `as-is` accepts a delta against prod, `vanished` ships disabled — so they sit
+ * with `partial` in the amber band instead of being folded into green.
  */
 const TONE_BY_STATUS: Record<ComponentStatus, DeckBlockTone> = {
   done: "ok",
@@ -130,6 +130,7 @@ const TONE_BY_STATUS: Record<ComponentStatus, DeckBlockTone> = {
   partial: "warn",
   "as-is": "warn",
   skipped: "warn",
+  vanished: "warn",
   pending: "gap",
 };
 

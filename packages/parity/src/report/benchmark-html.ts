@@ -5,7 +5,12 @@
 // the deco diagnostic "Relatório" deck (white paper, ink text, soft-green
 // accents, oversized editorial numbers). A PT/EN toggle flips all copy live.
 import { readFileSync } from "node:fs";
-import type { BenchmarkReport, SideBenchmark, StepTiming } from "../engine/benchmark.ts";
+import {
+  type BenchmarkReport,
+  type SideBenchmark,
+  type StepTiming,
+  noiseWarning,
+} from "../engine/benchmark.ts";
 import type { LhResult } from "../engine/lighthouse.ts";
 
 const MIME: Record<string, string> = {
@@ -42,6 +47,12 @@ function L(pt: string, en: string, lang: string): string {
 
 function fmtMs(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
+
+/** "1.20s–1.90s" across the measured passes, or "" with fewer than 2 (#274). */
+function fmtRange(s: StepTiming | undefined): string {
+  if (!s?.spread || s.spread.samples < 2) return "";
+  return `${fmtMs(s.spread.minMs)}–${fmtMs(s.spread.maxMs)}`;
 }
 
 function domainOf(url: string): string {
@@ -168,7 +179,10 @@ function renderStep(
   const c = candStep?.ms ?? 0;
   const max = Math.max(p, c, 1);
   const label = STEP_LABELS[step.step] ?? { pt: step.step, en: step.step };
-  const tone = deltaTone(p, c);
+  // A delta inside the run's own pass-to-pass noise is not a result (#274):
+  // grey it out instead of painting a win/loss colour on it.
+  const noise = noiseWarning(prodStep, candStep);
+  const tone = noise ? DECK.muted : deltaTone(p, c);
   const shotKey = STEP_SHOT[step.step];
   // Full-page prints scroll inside a phone-like frame.
   const scroll = true;
@@ -184,12 +198,15 @@ function renderStep(
   </section>`;
   }
 
-  const bar = (ms: number, who: string, color: string) => `
+  const bar = (ms: number, who: string, color: string, s: StepTiming | undefined) => {
+    const r = fmtRange(s);
+    return `
     <div class="bar-row">
       <span class="bar-who">${who}</span>
       <div class="bar-track"><div class="bar-fill" style="width:${(ms / max) * 100}%;background:${color}"></div></div>
-      <span class="bar-val" style="color:${color}">${fmtMs(ms)}</span>
+      <span class="bar-val" style="color:${color}">${fmtMs(ms)}${r ? `<span class="bar-range">${r}</span>` : ""}</span>
     </div>`;
+  };
 
   // Pagination broken down PER PAGE and PER TECHNOLOGY: each scroll (#1, #2…)
   // shows Fresh vs TanStack side by side, so you see which page loaded faster on
@@ -227,6 +244,31 @@ function renderStep(
     : `<div class="step-delta" style="color:${tone}"><strong>${pctChange(p, c)}</strong>
          <span class="step-delta-sub">${L("vs. Fresh", "vs. Fresh", lang)}</span></div>`;
 
+  // #259: a hover that never produced a `Sec-Purpose: prefetch` request means the
+  // bar is a cold navigation. Say so, or it reads as the prefetch-enabled number.
+  const coldSides = [
+    prodStep?.prefetched === false ? "Fresh" : "",
+    candStep?.prefetched === false ? "TanStack" : "",
+  ]
+    .filter(Boolean)
+    .join(" + ");
+  const coldNote = coldSides
+    ? `<div class="step-note">${L(
+        `Sem prefetch (${coldSides}): nenhum request Sec-Purpose: prefetch antes do clique — tempo de navegação fria.`,
+        `No prefetch (${coldSides}): no Sec-Purpose: prefetch request before the click — cold navigation time.`,
+        lang,
+      )}</div>`
+    : "";
+
+  const noiseWho = noise?.side === "cand" ? "TanStack" : "Fresh";
+  const noiseNote = noise
+    ? `<div class="step-note step-note-noise">~ ${L(
+        `${noiseWho} variou ${fmtMs(noise.noiseMs)} entre as passadas; uma diferença de ${fmtMs(noise.deltaMs)} está dentro desse ruído — não dá para atribuir.`,
+        `${noiseWho} varied by ${fmtMs(noise.noiseMs)} across passes; a ${fmtMs(noise.deltaMs)} difference is inside that noise — it cannot be attributed.`,
+        lang,
+      )}</div>`
+    : "";
+
   return `
   <section class="step${failed ? " step-failed" : ""}">
     <div class="step-head">
@@ -234,11 +276,13 @@ function renderStep(
       ${delta}
     </div>
     <div class="step-bars">
-      ${bar(p, "Fresh", prodFailed ? DECK.bad : DECK.faint)}
-      ${bar(c, "TanStack", candFailed ? DECK.bad : DECK.soft)}
+      ${bar(p, "Fresh", prodFailed ? DECK.bad : DECK.faint, prodStep)}
+      ${bar(c, "TanStack", candFailed ? DECK.bad : DECK.soft, candStep)}
       ${subSteps}
     </div>
     ${failed ? `<div class="step-note step-note-err">⚠ ${L(failNote, failNote, lang)}</div>` : candStep?.note ? `<div class="step-note">${L(candStep.note, candStep.note, lang)}</div>` : ""}
+    ${coldNote}
+    ${noiseNote}
     <div class="step-shots">
       ${figure(shotKey ? prod.screenshots[shotKey] : undefined, "Fresh", prodFailed ? DECK.bad : DECK.faint, prodStep?.url, scroll)}
       ${figure(shotKey ? cand.screenshots[shotKey] : undefined, "TanStack", candFailed ? DECK.bad : DECK.soft, candStep?.url, scroll)}
@@ -305,7 +349,7 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
       const ps = prod.steps.find((s) => s.step === cs.step);
       const p = ps?.ms ?? 0;
       const label = STEP_LABELS[cs.step] ?? { pt: cs.step, en: cs.step };
-      const tone = deltaTone(p, cs.ms);
+      const tone = noiseWarning(ps, cs) ? DECK.muted : deltaTone(p, cs.ms);
       return `<div class="tile">
         <span class="tile-val" style="color:${tone}">${fmtMs(cs.ms)}</span>
         <span class="tile-label">${L(label.pt, label.en, lang)}</span>
@@ -338,6 +382,19 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
 
     <div class="eyebrow section-eyebrow">${L("OS CINCO PASSOS, LADO A LADO", "THE FIVE STEPS, SIDE BY SIDE", lang)}</div>
     <div class="stat-grid">${statTiles}</div>
+    <p class="annotation">${
+      report.measuredRuns < 2
+        ? L(
+            "⚠ 1 passada medida por lado: sem dispersão, nenhuma diferença pode ser separada do ruído.",
+            "⚠ 1 measured pass per side: no spread, so no difference can be told apart from noise.",
+            lang,
+          )
+        : L(
+            "Faixas = mín–máx entre as passadas medidas. Só compare números deste mesmo relatório: entre execuções diferentes o Fresh chega a variar 2×.",
+            "Ranges = min–max across the measured passes. Only compare numbers within this report: between separate runs Fresh varies by up to 2×.",
+            lang,
+          )
+    }</p>
 
     <div class="steps">${steps}</div>
 
@@ -387,7 +444,7 @@ function methodologyModal(report: BenchmarkReport, lang: string): string {
     </ul>
     <p>O hover (que dispara o prefetch do SPA) é aplicado igual nos dois sites e fica FORA do tempo — medimos só o clique→conteúdo.</p>
     <h3>4. Média</h3>
-    <p>Cada número é a <b>mediana de ${report.measuredRuns} medição(ões)</b> por lado, para cortar variância. O HAR completo da sessão fica salvo como artefato forense.</p>`;
+    <p>Cada número é a <b>mediana de ${report.measuredRuns} medição(ões)</b> por lado, para cortar variância; a faixa mín–máx aparece ao lado. Quando a diferença entre os lados cabe dentro da variação de um deles, o passo fica cinza e é marcado como ruído. Os dois sites são medidos <b>ao mesmo tempo</b>, então oscilações de rede afetam ambos — mas números de execuções diferentes não são comparáveis entre si. O HAR completo da sessão fica salvo como artefato forense.</p>`;
   const en = `
     <h3>1. Scout (once)</h3>
     <p>An explorer validates, in the browser, a category (PLP) and a product (PDP) that <b>work on BOTH sites</b> — they render a real product, no error page. The SAME pages are used on both sides.</p>
@@ -404,7 +461,7 @@ function methodologyModal(report: BenchmarkReport, lang: string): string {
     </ul>
     <p>The hover (which triggers the SPA prefetch) is applied identically on both sides and kept OUT of the timing — we measure only click→content.</p>
     <h3>4. Median</h3>
-    <p>Each number is the <b>median of ${report.measuredRuns} measurement(s)</b> per side, to cut variance. The full session HAR is saved as a forensic artifact.</p>`;
+    <p>Each number is the <b>median of ${report.measuredRuns} measurement(s)</b> per side, to cut variance; the min–max range is shown next to it. When the difference between the sides fits inside either side's own variation, the step is greyed out and marked as noise. Both sites are measured <b>at the same time</b>, so network swings hit both — but numbers from separate runs are not comparable. The full session HAR is saved as a forensic artifact.</p>`;
   return `<div class="modal-back" id="infoModal">
     <div class="modal">
       <button class="mclose" id="infoClose" type="button" aria-label="fechar">×</button>
@@ -556,6 +613,8 @@ ${report.favicon ? `<link rel="icon" href="${esc(report.favicon)}"/>` : ""}
   /* failures */
   .step-failed{border-color:rgba(212,61,61,0.35);box-shadow:0 0 0 1px rgba(212,61,61,0.12) inset}
   .step-note-err{background:rgba(212,61,61,0.06);border-color:rgba(212,61,61,0.25);color:#a5302f}
+  .bar-range{display:block;font-size:11px;font-weight:400;color:var(--faint)}
+  .step-note-noise{color:var(--muted);font-style:italic}
   .warn-banner{margin:18px 0 4px;padding:14px 18px;border-radius:14px;background:rgba(212,61,61,0.07);
     border:1px solid rgba(212,61,61,0.3);color:#a5302f;font-size:14px;line-height:1.55}
   .warn-banner b{color:#8f2624}
