@@ -1152,6 +1152,45 @@ component directly.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
   finding — so it can gate a loop.
 
+## `parity overlay` — does opening a drawer move the page?
+
+A drawer, sheet or modal that locks scroll with `overflow: hidden` removes the
+scrollbar; the page widens by its width and every centered element jumps on open
+and back on close. `heatmap`, `section` and `states` all measure with overlays
+closed, so none of them sees it.
+
+```bash
+parity overlay \
+  --url https://www.example.com http://localhost:3000 \
+  --trigger '[aria-label="Open menu"]' '[data-minicart-trigger]' \
+  --close '.drawer-overlay'
+```
+
+Per URL and trigger, on a fresh load: read the `<html>` box width and the x of
+`--anchor` (default `header a`) at rest, click the trigger, wait for the overlay
+to open, read again, close it (`--close` selector, default Escape), read again.
+Any delta over 0.5px is an `overlay-layout-shift`, printed with the phase, the
+metric and the px. Fix: `html { scrollbar-gutter: stable }` once in global CSS.
+
+| Result | Exit | Meaning |
+| --- | --- | --- |
+| clean | 0 | Every trigger opened and closed, nothing moved. |
+| `overlay-layout-shift` | 1 | At least one trigger moved the layout. |
+| inconclusive | 2 | A trigger matched no visible element, nothing opened, the overlay never closed, or there was no scrollbar at rest to remove. |
+
+- "Opened" defaults to an increase in visible `dialog[open]` / `[role=dialog]` /
+  `[aria-modal=true]`, checked daisyUI `.drawer-toggle`, `aria-expanded="true"`,
+  or a scroll lock on `html`/`body`. Pass `--open <selector>` when the overlay
+  shows none of those.
+- Width is the `<html>` box, not `clientWidth`: once the root is locked,
+  Chromium counts a `scrollbar-gutter: stable` gutter as client area, so
+  `clientWidth` grows by 15px on exactly the page that is fixed.
+- Runs with scrollbars visible (Playwright hides them in headless by default,
+  and `heatmap`/`section` hide them on purpose). `--viewport mobile` has overlay
+  scrollbars and comes back inconclusive; use `desktop` (the default).
+- `--url` takes several pages; each is judged on its own, so passing prod and
+  cand shows whether the shift is inherited or introduced by the port.
+
 ## `parity heatmap` — the zero-tolerance gate
 
 `parity section` explains a difference. `parity heatmap` decides whether there
