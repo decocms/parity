@@ -1833,6 +1833,11 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       false,
     )
     .option(
+      "--download-component-assets",
+      "Save every component's images into components/<dir>/images/ and record each local path (or why it failed) in imageFiles[], so a component that later vanishes from prod can still be rebuilt. One file per URL across the run, capped at 200 files / 50 MB.",
+      false,
+    )
+    .option(
       "--sample <spec>",
       "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
     )
@@ -1875,6 +1880,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
           viewport: opts.viewport,
           viewports: opts.viewports,
           componentViewports: opts.componentViewports,
+          downloadComponentAssets: opts.downloadComponentAssets,
           sample: opts.sample,
           storageState: opts.storageState,
           format: opts.format,

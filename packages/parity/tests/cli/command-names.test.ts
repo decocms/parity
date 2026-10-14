@@ -81,6 +81,19 @@ describe("command names that do not lie (#415)", () => {
       expect(migrateCommand).toHaveBeenCalledTimes(1);
       expect(notices()).toMatch(/`parity migrate` is deprecated.*`parity capture`/);
     });
+
+    it("downloads component images only with --download-component-assets (#466)", async () => {
+      const off = await loadProgram();
+      await run(off.program, ["capture", "--url", "https://example.com"]);
+      expect(off.migrateCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ downloadComponentAssets: false }),
+      );
+      const on = await loadProgram();
+      await run(on.program, ["capture", "--url", "https://example.com", "--download-component-assets"]);
+      expect(on.migrateCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ downloadComponentAssets: true }),
+      );
+    });
   });
 
   describe("cache-gap -> cache probe", () => {

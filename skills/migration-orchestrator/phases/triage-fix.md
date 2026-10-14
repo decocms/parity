@@ -115,6 +115,11 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    these instructions:
    1. Port the component from the capture — the screenshots, copy and asset
       URLs saved for it, plus the issue body. Prod has nothing left to read.
+      Take images from the component's `imageFiles[].path` (local copies made
+      by `--download-component-assets` in reconcile), not the URLs, which the
+      CDN may have purged. An entry with `error` or `skipped` has no local
+      copy; a capture made without the flag has no `imageFiles` at all — then
+      fall back to the URLs in `assets.images`.
    2. Make it CMS-editable section(s), and ship them **disabled**: saved as a
       reusable block that is not placed on the page, or placed behind a flag /
       matcher that is off. Editors turn it back on for the next campaign.

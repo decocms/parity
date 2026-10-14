@@ -82,6 +82,47 @@ selector** (no re-detection). Only what differs is kept, on the component as
 Files land under `components/<dir>/<viewport>/`. The flag only applies when
 Phase 3 runs — add `--refresh` if `capture.json` is already cached.
 
+### Local copies of component images (`--download-component-assets`)
+
+By default a component's images are recorded as URLs only (`assets.images`,
+`assets.backgroundImages`). If prod later drops the component (a campaign
+ends — plan status `vanished`) and the CDN purges its assets, the URLs are all
+that is left. With `--download-component-assets`, Phase 3 saves every image a
+component references into `components/<dir>/images/` and records the outcome
+per URL on the component:
+
+```json
+"imageFiles": [
+  { "url": "https://cdn.example.com/hero-1280.webp", "path": "components/banner-4/images/hero-1280.webp" },
+  { "url": "https://cdn.example.com/hero-640.webp", "skipped": "smaller srcset width, not downloaded" },
+  { "url": "https://cdn.example.com/old.webp", "error": "HTTP 404" },
+  { "url": "https://cdn.example.com/x.webp", "error": "not downloaded: per-run cap reached (200 files / 50 MB)" }
+]
+```
+
+- An entry has `path` **only** when the bytes were written; otherwise `error`
+  says why. A failed or refused URL never reads as saved.
+- Per `<img>`, only the **largest** `srcset` candidate is downloaded (`w`
+  descriptors, else `x`), or `src` when there is no `srcset`. The other widths
+  (and `src` beside a `srcset`) are listed with `skipped` — deliberate, not a
+  failure. Background images (`url(...)`) are all downloaded.
+- One file per URL across the run: a URL shared by several components is
+  downloaded once, into the dir of the first one, and every component points
+  at that path.
+- Per-run cap of 200 files / 50 MB. Past it, URLs are not dropped: each gets the
+  cap `error`, the console prints a warning, and `index.md` lists it under
+  "Compaction notes".
+- Downloads go through the capture's own browser context — in-page `fetch`
+  first, then the context's request client (no CORS) — so `--storage-state`
+  cookies apply and logged-in assets download. `data:` URIs are skipped (their
+  bytes are already in the HTML).
+- Cost, measured on a live store home page (mobile) whose banner carousel
+  lists 348 image URLs: ~11 s and 29 files / 10.6 MB added to Phase 3
+  (downloading every srcset width instead took ~106 s and hit the cap at
+  200 files / 32 MB). The flag stays opt-in for ad-hoc captures; the
+  migration orchestrator always passes it, since it cannot know in advance
+  which components prod will drop.
+
 ## Resume
 
 The output dir is **stable per host** (no timestamp), so a re-run skips any
@@ -101,6 +142,7 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
 | `--viewports <list>` | `--viewport` | Viewports for theme + site screenshots; the first is the primary for component capture |
 | `--component-viewports` | off | Also capture each component at the non-primary `--viewports` (see below) |
+| `--download-component-assets` | off | Save each component's images to `components/<dir>/images/` and record `imageFiles` (see above) |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
 | `--storage-state <file>` | anonymous | Playwright `storageState` (cookies + localStorage) for pages behind a login (my account, checkout) — without it they capture the `/login` redirect. Keep the file out of git |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
