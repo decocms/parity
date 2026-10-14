@@ -7,8 +7,27 @@ import {
   cssUrls,
   downloadComponentImages,
   newComponentImageBudget,
+  pickLargestImage,
 } from "../../src/migrate/assets.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+describe("pickLargestImage (#466)", () => {
+  it("keeps the widest srcset candidate and lists the rest, src included", () => {
+    expect(pickLargestImage("/s.jpg", "/a.jpg 320w, /c.jpg 1280w, /b.jpg 640w")).toEqual({
+      keep: "/c.jpg",
+      smaller: ["/a.jpg", "/b.jpg", "/s.jpg"],
+    });
+  });
+
+  it("falls back to x descriptors, a bare candidate counting as 1x", () => {
+    expect(pickLargestImage(null, "/a.jpg, /b.jpg 2x")).toEqual({ keep: "/b.jpg", smaller: ["/a.jpg"] });
+  });
+
+  it("no srcset: src is the one to download", () => {
+    expect(pickLargestImage("/s.jpg", null)).toEqual({ keep: "/s.jpg", smaller: [] });
+    expect(pickLargestImage(null, null)).toEqual({ keep: null, smaller: [] });
+  });
+});
 
 describe("downloadComponentImages (#466)", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
@@ -51,6 +70,24 @@ describe("downloadComponentImages (#466)", () => {
     expect(second).toEqual(first);
     expect(readFileSync(join(tmp.path, first[0]!.path!), "utf8")).toBe("png");
     expect(existsSync(join(b, "images"))).toBe(false);
+  });
+
+  it("smaller srcset widths are listed as skipped — not fetched, not errors", async () => {
+    const fetch = ok("big");
+    const out = await downloadComponentImages(
+      ["/big.jpg"],
+      page,
+      join(tmp.path, "c"),
+      tmp.path,
+      fetch,
+      newComponentImageBudget(),
+      ["/small.jpg", "/big.jpg"],
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(out).toEqual([
+      { url: "https://shop.test/big.jpg", path: "c/images/big.jpg" },
+      { url: "https://shop.test/small.jpg", skipped: "smaller srcset width, not downloaded" },
+    ]);
   });
 
   it("a failed download carries its reason and no path", async () => {

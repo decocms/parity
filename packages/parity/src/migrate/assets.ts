@@ -320,11 +320,53 @@ export function cssUrls(backgroundImage: string): string[] {
     .filter(Boolean);
 }
 
+export const SMALLER_SRCSET_WIDTH = "smaller srcset width, not downloaded";
+
+/**
+ * Which URL of one `<img>` to download. `srcset` lists every width of the same
+ * picture — fetching them all multiplied a carousel's cost several times over
+ * (#466) — so keep only the largest candidate (`w`, else `x`; no descriptor =
+ * 1x), or `src` when there is no srcset. The rest are still listed, as
+ * `smaller`. Splits on "," like the component collector does.
+ */
+export function pickLargestImage(
+  src: string | null,
+  srcset: string | null,
+): { keep: string | null; smaller: string[] } {
+  const candidates = (srcset ?? "")
+    .split(",")
+    .map((part) => {
+      const [url, desc = "1x"] = part.trim().split(/\s+/);
+      const n = Number.parseFloat(desc) || 0;
+      return { url: url ?? "", w: desc.endsWith("w") ? n : 0, x: desc.endsWith("x") ? n : 0 };
+    })
+    .filter((c) => c.url);
+  if (!candidates.length) return { keep: src, smaller: [] };
+  const best = candidates.reduce((a, b) => (b.w > a.w || (b.w === a.w && b.x > a.x) ? b : a));
+  const smaller = new Set([...candidates.map((c) => c.url), ...(src ? [src] : [])]);
+  smaller.delete(best.url);
+  return { keep: best.url, smaller: [...smaller] };
+}
+
+/** Resolve against the page; only http(s) is fetchable (`data:` bytes already live in the HTML). */
+function absoluteUrls(raw: string[], pageUrl: string): Set<string> {
+  const urls = new Set<string>();
+  for (const r of raw) {
+    try {
+      const abs = new URL(r, pageUrl);
+      if (abs.protocol === "http:" || abs.protocol === "https:") urls.add(abs.href);
+    } catch {
+      /* unparsable src — nothing to fetch */
+    }
+  }
+  return urls;
+}
+
 /**
  * Save a component's images into `<componentDir>/images/` so a component that
  * later vanishes from prod (campaign over, CDN purged) can still be rebuilt
- * from the capture (#466). URLs resolve against `pageUrl`; `data:` URIs are
- * skipped because their bytes already live in the captured HTML.
+ * from the capture (#466). `smallerUrls` (other srcset widths of an image
+ * already being saved) are listed with `skipped`, not fetched.
  */
 export async function downloadComponentImages(
   rawUrls: string[],
@@ -333,16 +375,9 @@ export async function downloadComponentImages(
   runDir: string,
   fetchBytes: FetchBytesOrReason,
   budget: ComponentImageBudget,
+  smallerUrls: string[] = [],
 ): Promise<ComponentImageFile[]> {
-  const urls = new Set<string>();
-  for (const raw of rawUrls) {
-    try {
-      const abs = new URL(raw, pageUrl);
-      if (abs.protocol === "http:" || abs.protocol === "https:") urls.add(abs.href);
-    } catch {
-      /* unparsable src — nothing to fetch */
-    }
-  }
+  const urls = absoluteUrls(rawUrls, pageUrl);
   const dir = join(componentDir, "images");
   const used = new Set<string>();
   const out: ComponentImageFile[] = [];
@@ -371,6 +406,12 @@ export async function downloadComponentImages(
       budget.byUrl.set(url, entry);
     }
     out.push(entry);
+  }
+  for (const url of absoluteUrls(smallerUrls, pageUrl)) {
+    if (urls.has(url)) continue;
+    // Another component may have saved this exact URL as its largest width.
+    const saved = budget.byUrl.get(url);
+    out.push(saved?.path ? saved : { url, skipped: SMALLER_SRCSET_WIDTH });
   }
   return out;
 }

@@ -156,7 +156,7 @@ export interface MigratedComponent extends ExtractedComponent {
   /**
    * Local copies of `assets.images` + `backgroundImages` URLs (#466), so the
    * component can be rebuilt after prod drops it. One entry per URL; an entry
-   * without `path` was NOT saved and says why in `error`.
+   * without `path` was NOT saved and says why in `error` (or `skipped`).
    */
   imageFiles?: ComponentImageFile[];
 }
@@ -168,6 +168,8 @@ export interface ComponentImageFile {
   path?: string;
   /** Why there is no local copy (HTTP status, network error, or the run cap). */
   error?: string;
+  /** Not a failure: deliberately not fetched (a smaller srcset width of an image that was saved). */
+  skipped?: string;
 }
 
 /** One non-primary viewport's capture of a component, kept only where it differs. */

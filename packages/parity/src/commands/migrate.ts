@@ -22,6 +22,7 @@ import {
   downloadSiteAssets,
   newComponentImageBudget,
   nodeFetchBytes,
+  pickLargestImage,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
 import {
@@ -703,13 +704,29 @@ async function capturePages(
         );
         if (imageBudget) {
           const t0 = Date.now();
+          // `assets.images` flattens every srcset width; re-read per <img> so
+          // only the largest width of each picture is fetched.
+          const imgs = await page
+            .evaluate((sel: string) => {
+              const root = document.querySelector(sel);
+              return Array.from(root?.querySelectorAll("img") ?? []).map((img) => ({
+                src: img.getAttribute("src"),
+                srcset: img.getAttribute("srcset"),
+              }));
+            }, component.selector)
+            .catch(() => null);
+          const picks = imgs?.map((i) => pickLargestImage(i.src, i.srcset));
+          const keep = picks
+            ? picks.flatMap((p) => (p.keep ? [p.keep] : []))
+            : extracted.assets.images;
           migrated.imageFiles = await downloadComponentImages(
-            [...extracted.assets.images, ...extracted.assets.backgroundImages.flatMap(cssUrls)],
+            [...keep, ...extracted.assets.backgroundImages.flatMap(cssUrls)],
             page.url(),
             componentDir,
             cfg.runDir,
             fetchImage,
             imageBudget,
+            picks?.flatMap((p) => p.smaller) ?? [],
           );
           imageMs += Date.now() - t0;
         }
