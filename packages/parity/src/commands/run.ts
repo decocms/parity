@@ -1184,13 +1184,20 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
             // fire first and silently drop the capture instead of returning
             // capturePage's own partial result. Issue #55.
             const PER_TASK_WALLCLOCK_MS = 35_000 + Math.max(0, vitalsRuns - 1) * 8_000;
-            try {
-              const ctx = await newContext(browser!, {
+            // `keepMotion`: vitals-only capture (no screenshot), so the
+            // animation freeze would only hide real layout shifts (#190).
+            const makeContext = async () => {
+              const c = await newContext(browser!, {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
+                keepMotion: true,
               });
-              await installVitalsCollector(ctx);
+              await installVitalsCollector(c);
+              return c;
+            };
+            try {
+              const ctx = await makeContext();
               const page = await ctx.newPage();
               try {
                 const cap = await Promise.race<PageCapture | null>([
@@ -1206,6 +1213,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                     skipScreenshot: true,
                     noNetworkIdle: targetIsDevServer,
                     runs: vitalsRuns,
+                    newSampleContext: makeContext,
                   }),
                   new Promise<null>((resolve) => {
                     // .unref() so the timer never holds the event loop

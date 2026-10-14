@@ -37,6 +37,8 @@ export const WebVitals = z.object({
   cls: z.number().nullable(),
   fcp: z.number().nullable(),
   ttfb: z.number().nullable(),
+  /** The document came from the browser HTTP cache, so `ttfb` is not a server time (#190). */
+  ttfbCached: z.boolean().optional(),
   inp: z.number().nullable(),
   /** Total Blocking Time — Lighthouse-only (the Playwright collector can't measure it). */
   tbt: z.number().nullable().optional(),

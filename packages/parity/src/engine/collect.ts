@@ -49,6 +49,29 @@ export function clsWindowReducer(
 }
 
 /**
+ * TTFB off a Navigation Timing entry, the way web-vitals' onTTFB reads it:
+ * relative to `activationStart`, so a prerendered page doesn't report the
+ * prerender's fetch time. `cached` flags a document served from the browser's
+ * HTTP cache (`deliveryType: "cache"`, or zero bytes transferred for a
+ * non-empty body) — `responseStart` is then ~1ms and says nothing about the
+ * server, so the value is kept but labelled rather than compared as-is
+ * (issue #190). Exported for unit testing; inlined into VITALS_INIT_SCRIPT via
+ * toString() like `clsWindowReducer`.
+ */
+export function navigationTtfb(nav: {
+  responseStart: number;
+  activationStart?: number;
+  transferSize?: number;
+  encodedBodySize?: number;
+  deliveryType?: string;
+}): { ttfb: number; cached: boolean } {
+  const ttfb = Math.max(0, nav.responseStart - (nav.activationStart || 0));
+  const cached =
+    nav.deliveryType === "cache" || (nav.transferSize === 0 && (nav.encodedBodySize || 0) > 0);
+  return { ttfb, cached };
+}
+
+/**
  * Inline collector that runs inside the page to capture Core Web Vitals
  * via PerformanceObserver. Uses a window-attached object that we read
  * via page.evaluate after navigation settles.
@@ -61,8 +84,13 @@ const VITALS_INIT_SCRIPT = `
 
     // TTFB
     try {
+      const navigationTtfb = ${navigationTtfb.toString()};
       const nav = performance.getEntriesByType('navigation')[0];
-      if (nav) window.__parity_vitals.ttfb = nav.responseStart;
+      if (nav) {
+        const t = navigationTtfb(nav);
+        window.__parity_vitals.ttfb = t.ttfb;
+        if (t.cached) window.__parity_vitals.ttfbCached = true;
+      }
     } catch (e) {}
 
     // LCP
@@ -119,16 +147,21 @@ export async function installVitalsCollector(ctx: BrowserContext): Promise<void>
 
 /**
  * One extra vitals-only navigation for `CaptureOptions.runs` (issue #179).
- * Runs in a throwaway page on the same context (which already has the
- * vitals init script from `installVitalsCollector`) so it doesn't pollute
- * the primary page's console/network collectors with a second navigation's
- * worth of requests.
+ * Runs in a throwaway page so it doesn't pollute the primary page's
+ * console/network collectors with a second navigation's worth of requests.
+ * The page lives in a FRESH context when the caller can make one: a page on
+ * the primary's context inherits its HTTP cache and open sockets, so the
+ * document comes back from cache (TTFB ~1ms, FCP ~50ms) or over a warm
+ * connection, and the median of N runs measured a repeat visit while run 1
+ * measured a first one (issue #190).
  */
 async function captureVitalsSample(
-  context: BrowserContext,
+  newSampleContext: (() => Promise<BrowserContext>) | undefined,
+  primary: BrowserContext,
   url: string,
   timeoutMs: number,
 ): Promise<WebVitals | null> {
+  const context = newSampleContext ? await newSampleContext() : primary;
   const page = await context.newPage();
   try {
     await page
@@ -148,6 +181,7 @@ async function captureVitalsSample(
     );
   } finally {
     await page.close().catch(() => undefined);
+    if (context !== primary) await context.close().catch(() => undefined);
   }
 }
 
@@ -840,6 +874,12 @@ export interface CaptureOptions {
    * lightweight vitals read is repeated. Default 1 (no repeat). Issue #179.
    */
   runs?: number;
+  /**
+   * Builds a context configured like the primary one (vitals collector
+   * installed) for each extra `runs` sample, so every sample is a cold first
+   * visit like run 1. Without it samples reuse the primary context. #190.
+   */
+  newSampleContext?: () => Promise<BrowserContext>;
 }
 
 export async function capturePage(page: Page, opts: CaptureOptions): Promise<PageCapture> {
@@ -1161,7 +1201,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       const samples: WebVitals[] = [vitals];
       const ctx = page.context();
       for (let i = 0; i < extraRuns && remaining() > 4_000; i++) {
-        const sample = await captureVitalsSample(ctx, opts.url, Math.min(10_000, remaining()));
+        const sample = await captureVitalsSample(
+          opts.newSampleContext,
+          ctx,
+          opts.url,
+          Math.min(10_000, remaining()),
+        );
         if (sample) samples.push(sample);
       }
       vitalsStats = aggregateVitalsSamples(samples);
@@ -1171,6 +1216,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         fcp: vitalsStats.fcp?.median ?? vitals.fcp,
         ttfb: vitalsStats.ttfb?.median ?? vitals.ttfb,
         inp: vitalsStats.inp?.median ?? vitals.inp,
+        // The median mixes samples, so one cache-served sample taints it.
+        ...(samples.some((s) => s.ttfbCached) ? { ttfbCached: true } : {}),
       };
       dlog(
         opts.side,

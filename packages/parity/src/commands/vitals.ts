@@ -291,8 +291,15 @@ async function captureVitalsPage(
   screenshotsDir: string,
   runs?: number,
 ): Promise<PageCapture> {
-  const ctx = await newContext(browser, { viewport, cohortCookieValue: "control" });
-  await installVitalsCollector(ctx);
+  // `keepMotion`: this context only measures vitals, never screenshots, and
+  // the capture-wide animation freeze would hide every layout shift an
+  // animated banner/drawer causes for real users and for Lighthouse (#190).
+  const makeContext = async () => {
+    const c = await newContext(browser, { viewport, cohortCookieValue: "control", keepMotion: true });
+    await installVitalsCollector(c);
+    return c;
+  };
+  const ctx = await makeContext();
   const page: Page = await ctx.newPage();
   try {
     const safeName = url
@@ -310,6 +317,7 @@ async function captureVitalsPage(
       skipScreenshot: true,
       fast: true,
       runs,
+      newSampleContext: makeContext,
     });
   } finally {
     await page.close().catch(() => undefined);

@@ -103,6 +103,11 @@ export async function auditCommand(opts: AuditCommandOptions): Promise<number> {
           fast: false,
           scrollToLoad: true,
           runs: opts.runs,
+          newSampleContext: async () => {
+            const c = await newContext(browser!, { viewport });
+            await installVitalsCollector(c);
+            return c;
+          },
         });
         captures.push(cap);
       } catch (err) {
