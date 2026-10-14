@@ -98,8 +98,20 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    ended). **Apply this rule without asking the user.** It is a standing
    decision the user made once, recorded in decocms/parity#466, which is why it
    needs no question per component. It is NOT `as-is` or `upgrade`: those still
-   stay the user's call, row by row. Re-spawn the `fixer` on the same issue
-   with these instructions:
+   stay the user's call, row by row.
+
+   **The evidence is the only trigger.** Do NOT apply this rule, and do NOT
+   set `vanished`, unless `qa` itself returned `"verdict": "vanished"` with
+   BOTH re-checks (`parity section` and `parity locate --label`) finding
+   nothing on prod. Your own reading of a heatmap, a fixer's report, a
+   screenshot or a hunch is not that evidence. If prod still renders the
+   component, or either re-check finds it, it is not gone — the selector is
+   wrong: treat it as `inconclusive` and keep the issue open. Applied without
+   that proof, this rule ships a live component disabled and settles its row,
+   which is exactly how a real gap disappears from view.
+
+   With that verdict in hand, re-spawn the `fixer` on the same issue with
+   these instructions:
    1. Port the component from the capture — the screenshots, copy and asset
       URLs saved for it, plus the issue body. Prod has nothing left to read.
    2. Make it CMS-editable section(s), and ship them **disabled**: saved as a

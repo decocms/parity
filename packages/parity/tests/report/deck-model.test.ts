@@ -230,6 +230,16 @@ describe("buildDeckModel blocks (#291)", () => {
     expect(b?.rows.find((r) => r.component === "Shelf")?.tone).toBe("warn");
   });
 
+  it("puts a vanished row in the amber band — shipped disabled is not parity", () => {
+    const p = plan();
+    const shelf = p.components.find((c) => c.name === "Shelf");
+    if (!shelf) throw new Error("fixture lost Shelf");
+    shelf.status = "vanished";
+    const b = buildDeckModel(run(), p).blocks;
+    expect(b?.rows.find((r) => r.component === "Shelf")?.tone).toBe("warn");
+    expect(b?.zones.find((z) => z.zone === "/")?.settled).toBe(1);
+  });
+
   it("carries the hand-written note and the recorded verdict, and invents neither", () => {
     const p = plan();
     const hero = p.components.find((c) => c.name === "Hero");
