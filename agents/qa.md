@@ -97,7 +97,9 @@ rejecting.
    - A `horizontal-overflow` finding means the candidate page scrolls sideways
      where prod does not; it names the widest offending element and its px.
      Report that element as the defect and nothing else for that viewport —
-     every other position on the page is shifted by it.
+     every other position on the page is shifted by it. An `inconclusive`
+     reading "horizontal overflow not measured" is a failed read: reject it like
+     any other `inconclusive`, do not treat it as a fit.
 
    - **Overlays.** Heatmaps are taken with overlays closed, so they cannot see
      this one. For each overlay trigger on the page (login sheet, minicart,

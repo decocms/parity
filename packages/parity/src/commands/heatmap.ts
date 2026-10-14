@@ -540,9 +540,18 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   // Before the pixels, because overflow moves every one of them: the page
   // widens, the full-page frame changes size, and the diff reports offset and
   // letter-spacing noise everywhere instead of the one element that is too wide.
-  const overflow = horizontalOverflowFinding(prod, cand);
-  if (overflow)
-    return { ...base, findings: [overflow], verdict: "differs", reason: overflow.summary };
+  const overflow = judgeHorizontalOverflow(prod, cand);
+  if (overflow?.verdict === "inconclusive") {
+    return { ...base, verdict: "inconclusive", reason: overflow.reason };
+  }
+  if (overflow) {
+    return {
+      ...base,
+      findings: [overflow.finding],
+      verdict: "differs",
+      reason: overflow.finding.summary,
+    };
+  }
 
   // The instrument's own reading, before the candidate's. Two captures of PROD
   // taken moments apart: whatever differs between them is this page moving on
@@ -720,17 +729,33 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
  *
  * Only a candidate that overflows MORE than prod is its defect. Equal overflow
  * on both sides is prod's own layout, reproduced — not a diff, so the pixels
- * still decide. Prod-only overflow is not something the candidate can be
- * failed for either. And an unmeasured prod (`undefined`) cannot be the
- * baseline: "cand overflows, prod unknown" is not evidence of a regression, so
- * that falls through to the pixel verdict too.
+ * still decide (`null`). Prod-only overflow is not something the candidate can
+ * be failed for either.
+ *
+ * An unmeasured side (`undefined`, the read threw) is the trap. An unmeasured
+ * cand is `inconclusive`, never a fall-through: content sticking out past the
+ * right edge can sit outside a full-page frame, so the pixels may come back
+ * clean about exactly the defect nobody read. An unmeasured prod only matters
+ * when cand overflows — then there is no baseline to call it a regression
+ * against. A cand measured as fitting makes prod's reading irrelevant.
  */
-export function horizontalOverflowFinding(
+export function judgeHorizontalOverflow(
   prod: Pick<HeatmapSide, "horizontalOverflow">,
   cand: Pick<HeatmapSide, "horizontalOverflow">,
-): HotspotFinding | null {
+):
+  | { verdict: "differs"; finding: HotspotFinding }
+  | { verdict: "inconclusive"; reason: string }
+  | null {
   const c = cand.horizontalOverflow;
-  if (!c || prod.horizontalOverflow === undefined) return null;
+  if (c === undefined)
+    return { verdict: "inconclusive", reason: "cand horizontal overflow not measured" };
+  if (c === null) return null;
+  if (prod.horizontalOverflow === undefined) {
+    return {
+      verdict: "inconclusive",
+      reason: `prod horizontal overflow not measured, so cand's ${c.px}px overflow cannot be judged a regression`,
+    };
+  }
   const prodPx = prod.horizontalOverflow?.px ?? 0;
   if (c.px <= prodPx) return null;
   const culprit = c.widest
@@ -738,15 +763,18 @@ export function horizontalOverflowFinding(
     : "no single element was found past the edge";
   const baseline = prodPx > 0 ? `prod overflows ${prodPx}px` : "prod fits";
   return {
-    type: "horizontal-overflow",
-    // Not a diff region, so no diff pixels: the box is the offender, or the strip past the edge.
-    hotspot: {
-      ...(c.widest?.rect ?? { x: c.clientWidth, y: 0, width: c.px, height: 0 }),
-      pixelCount: 0,
+    verdict: "differs",
+    finding: {
+      type: "horizontal-overflow",
+      // Not a diff region, so no diff pixels: the box is the offender, or the strip past the edge.
+      hotspot: {
+        ...(c.widest?.rect ?? { x: c.clientWidth, y: 0, width: c.px, height: 0 }),
+        pixelCount: 0,
+      },
+      nodes: [],
+      summary: `cand scrolls sideways: the page is ${c.px}px wider than its ${c.clientWidth}px viewport (${baseline}); ${culprit} — fix that before reading any pixel diff, every position is shifted by it`,
+      truncated: false,
     },
-    nodes: [],
-    summary: `cand scrolls sideways: the page is ${c.px}px wider than its ${c.clientWidth}px viewport (${baseline}); ${culprit} — fix that before reading any pixel diff, every position is shifted by it`,
-    truncated: false,
   };
 }
 

@@ -1203,10 +1203,14 @@ ancestor, like a carousel track, and `position: fixed` ones are skipped). It is
 overflows **more than prod** is `differs` with a single `horizontal-overflow`
 finding naming that element, decided before the pixels: the overflow shifts
 every position, so the pixel diff would only be offset noise. Equal overflow on
-both sides, prod-only overflow, or an unmeasured prod are not a candidate
-defect — the pixel verdict stands, and the human-readable output notes the
-overflow. Hidden scrollbars do not blind it: `scrollbar-width: none` removes the
-bar, not the scroll range.
+both sides and prod-only overflow are not a candidate defect — the pixel verdict
+stands, and the human-readable output notes the overflow. A failed read is
+`inconclusive`, never a fall-through to the pixels: an unmeasured **cand** always
+(content past the right edge can sit outside a full-page frame, so clean pixels
+prove nothing about it), and an unmeasured **prod** when cand overflows (no
+baseline to call it a regression against). A cand measured as fitting makes an
+unmeasured prod harmless. Hidden scrollbars do not blind the read:
+`scrollbar-width: none` removes the bar, not the scroll range.
 
 A run goes `inconclusive` when any of these is true, and each is a case that
 used to read as success:

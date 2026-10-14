@@ -16,8 +16,8 @@ import {
   aggregateVerdict,
   artifactPaths,
   exitCodeFor,
-  horizontalOverflowFinding,
   imageHostDelta,
+  judgeHorizontalOverflow,
   judgePair,
   parseViewports,
 } from "../../src/commands/heatmap.ts";
@@ -101,6 +101,9 @@ function side(over: Partial<HeatmapSide> = {}): HeatmapSide {
     imageHosts: [],
     devicePixelRatio: 1,
     fontsStatus: "loaded",
+    // Measured and fitting. Absent means "the read failed", which judgePair
+    // treats as inconclusive — not the neutral default a fixture wants.
+    horizontalOverflow: null,
     ...over,
   };
 }
@@ -604,11 +607,16 @@ describe("horizontal overflow (#464)", () => {
     widest: { selector, overflowPx: px, rect: { x: 0, y: 10, width: 1440 + px, height: 20 } },
   });
 
+  const finding = (
+    prod: HorizontalOverflow | null | undefined,
+    cand: HorizontalOverflow | null | undefined,
+  ) => {
+    const j = judgeHorizontalOverflow({ horizontalOverflow: prod }, { horizontalOverflow: cand });
+    return j?.verdict === "differs" ? j.finding : null;
+  };
+
   it("cand-only overflow is a finding naming the widest element", () => {
-    const f = horizontalOverflowFinding(
-      { horizontalOverflow: null },
-      { horizontalOverflow: over(160) },
-    );
+    const f = finding(null, over(160));
     expect(f?.type).toBe("horizontal-overflow");
     expect(f?.summary).toContain("`div.hero`");
     expect(f?.summary).toContain("160px");
@@ -616,23 +624,41 @@ describe("horizontal overflow (#464)", () => {
   });
 
   it("cand overflowing more than prod is still cand's defect", () => {
-    const f = horizontalOverflowFinding(
-      { horizontalOverflow: over(10) },
-      { horizontalOverflow: over(40) },
-    );
-    expect(f?.summary).toContain("prod overflows 10px");
+    expect(finding(over(10), over(40))?.summary).toContain("prod overflows 10px");
   });
 
-  // The false positives: none of these is something the candidate broke.
+  // The false positives: none of these is something the candidate broke, so
+  // the pixels decide.
   it.each([
     ["neither side overflows", null, null],
     ["equal overflow on both sides", over(160), over(160, "div.other")],
     ["prod-only overflow", over(160), null],
-    ["prod was never measured", undefined, over(160)],
-  ] as const)("%s → no finding", (_name, prod, cand) => {
+    ["cand fits, prod was never measured", undefined, null],
+  ] as const)("%s → no judgement, the pixels decide", (_name, prod, cand) => {
     expect(
-      horizontalOverflowFinding({ horizontalOverflow: prod }, { horizontalOverflow: cand }),
+      judgeHorizontalOverflow({ horizontalOverflow: prod }, { horizontalOverflow: cand }),
     ).toBeNull();
+  });
+
+  // The failed reads: neither may fall through to a pixel verdict that can pass.
+  it.each([
+    ["cand was never measured", null, undefined, /cand horizontal overflow not measured/],
+    [
+      "cand never measured, prod overflows",
+      over(160),
+      undefined,
+      /cand horizontal overflow not measured/,
+    ],
+    [
+      "cand overflows, prod was never measured",
+      undefined,
+      over(160),
+      /prod horizontal overflow not measured/,
+    ],
+  ] as const)("%s → inconclusive", (_name, prod, cand, reason) => {
+    const j = judgeHorizontalOverflow({ horizontalOverflow: prod }, { horizontalOverflow: cand });
+    expect(j?.verdict).toBe("inconclusive");
+    expect(j?.verdict === "inconclusive" && j.reason).toMatch(reason);
   });
 
   describe("in judgePair", () => {
@@ -669,6 +695,43 @@ describe("horizontal overflow (#464)", () => {
       });
       expect(r.verdict).toBe("identical");
       expect(r.diffPixels).toBe(0);
+    });
+
+    // A failed read must not render as a pass: content sticking out past the
+    // right edge is exactly what a full-page screenshot can leave out of frame.
+    it("an unmeasured cand is inconclusive, never identical", () => {
+      const r = judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod, horizontalOverflow: null }),
+        cand: side({ screenshot: paths.cand, horizontalOverflow: undefined }),
+        prodRepeatScreenshot: paths.prodRepeat,
+      });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toMatch(/cand horizontal overflow not measured/);
+    });
+
+    it("cand overflowing against an unmeasured prod is inconclusive", () => {
+      const r = judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod, horizontalOverflow: undefined }),
+        cand: side({ screenshot: paths.cand, horizontalOverflow: over(160) }),
+        prodRepeatScreenshot: paths.prodRepeat,
+      });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toMatch(/prod horizontal overflow not measured/);
+    });
+
+    it("a cand that fits makes an unmeasured prod harmless — the pixels decide", () => {
+      const r = judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod, horizontalOverflow: undefined }),
+        cand: side({ screenshot: paths.cand, horizontalOverflow: null }),
+        prodRepeatScreenshot: paths.prodRepeat,
+      });
+      expect(r.verdict).toBe("identical");
     });
   });
 });
