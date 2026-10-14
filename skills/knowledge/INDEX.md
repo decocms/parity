@@ -46,6 +46,7 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/ui/interaction-fidelity.md` | Porting or reviewing an interactive component — hover/focus/disabled states, transition timing, carousel behaviour, drawer/modal open-close, body scroll lock, focus trap, mobile gestures, sticky header, toasts. Also when feedback says "the hover is different", "it feels different on mobile", "the menu closes weird" |
+| `skills/knowledge/ui/preflight-ua-defaults.md` | Source does not reset UA styles (FastStore v4, hand-written themes) and the target uses Tailwind preflight — button labels 0.5px off, tap highlight differs, iOS input zooms on focus, hover sticks/does not stick after a tap |
 
 ## CMS
 

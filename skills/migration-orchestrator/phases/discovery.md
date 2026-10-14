@@ -84,6 +84,17 @@ before offering live-only**: the code exists, and proceeding without it is a cho
 someone is making, not a fact about the world. Quote the evidence (`island-*.js`,
 `_frsh`, `__RUNTIME__`) so the user can see why you are sure.
 
+**FastStore v4 prod.** `#__next` + `data-fs-*` attributes + `/_next/data/…json`
+requests + VTEX Intelligent Search GraphQL (`ClientProductGalleryQuery`,
+`ValidateCartMutation`) is a FastStore v4 storefront. Record it as its kind —
+`source.liveKind: "faststore"` with that evidence — even when the repo is never
+found and the user confirms `live-only`: `source.kind` says what is on DISK,
+`liveKind` says what the store IS, and a run that only wrote `live-only` lost
+the second. Then load `skills/source-faststore-v4/SKILL.md` and name it in every
+`porter`/`fixer` dispatch next to the target playbook. The CLI has no `faststore-v4` source kind: do not pass
+`--source-kind faststore-v4` to `parity migrate` (it exits 2); the bundle's
+`stack.frontend: "faststore"` is the CLI-side record.
+
 If the user gives no answer, STOP the migration and say why. Advancing on silence
 is the exact failure this gate exists to prevent: a full session spent
 reverse-engineering geometry from screenshots while the source repo sat one
