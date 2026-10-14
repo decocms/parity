@@ -93,7 +93,8 @@ per URL on the component:
 
 ```json
 "imageFiles": [
-  { "url": "https://cdn.example.com/hero.webp", "path": "components/banner-4/images/hero.webp" },
+  { "url": "https://cdn.example.com/hero-1280.webp", "path": "components/banner-4/images/hero-1280.webp" },
+  { "url": "https://cdn.example.com/hero-640.webp", "skipped": "smaller srcset width, not downloaded" },
   { "url": "https://cdn.example.com/old.webp", "error": "HTTP 404" },
   { "url": "https://cdn.example.com/x.webp", "error": "not downloaded: per-run cap reached (200 files / 50 MB)" }
 ]
@@ -101,6 +102,10 @@ per URL on the component:
 
 - An entry has `path` **only** when the bytes were written; otherwise `error`
   says why. A failed or refused URL never reads as saved.
+- Per `<img>`, only the **largest** `srcset` candidate is downloaded (`w`
+  descriptors, else `x`), or `src` when there is no `srcset`. The other widths
+  (and `src` beside a `srcset`) are listed with `skipped` — deliberate, not a
+  failure. Background images (`url(...)`) are all downloaded.
 - One file per URL across the run: a URL shared by several components is
   downloaded once, into the dir of the first one, and every component points
   at that path.
@@ -111,11 +116,12 @@ per URL on the component:
   first, then the context's request client (no CORS) — so `--storage-state`
   cookies apply and logged-in assets download. `data:` URIs are skipped (their
   bytes are already in the HTML).
-- Off by default because it is not cheap: `srcset` lists every width of an
-  image, so one home page's banner carousel alone can reference 300+ URLs.
-  Measured on a live store home page: 200 files / 32 MB and ~106 s added to
-  Phase 3, with the cap hit. Turn it on for campaign pages or any capture
-  you may need to rebuild from later.
+- Cost, measured on a live store home page (mobile) whose banner carousel
+  lists 348 image URLs: ~11 s and 29 files / 10.6 MB added to Phase 3
+  (downloading every srcset width instead took ~106 s and hit the cap at
+  200 files / 32 MB). The flag stays opt-in for ad-hoc captures; the
+  migration orchestrator always passes it, since it cannot know in advance
+  which components prod will drop.
 
 ## Resume
 

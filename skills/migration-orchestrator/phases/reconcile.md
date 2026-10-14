@@ -16,10 +16,13 @@ often has NO pending real work — the value is the `parity → triage → fix` 
 not porting. Say so to the user.
 
 1. If `source.repo` exists: run
-   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl>`
+   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl> --download-component-assets`
    via `runner` to get `migration-plan.json`. Passing `--source-kind` stops a found
    repo from being silently re-sniffed back to `live-only` on a detection miss.
-2. **Only when `source.confirmed === "live-only"`**: run `parity migrate --url <prodUrl>`.
+   `--download-component-assets` keeps a local copy of every component image, so
+   a component prod drops later (`vanished`) can still be rebuilt (~10 s per page).
+2. **Only when `source.confirmed === "live-only"`**: run
+   `parity migrate --url <prodUrl> --download-component-assets`.
    If `confirmed` is anything else — `null` included — the source gate never ran: go
    back to `discovery` and climb the ladder. Never reach for `--url` alone just
    because `source.repo` happens to be null. A capture-only plan costs the run every
