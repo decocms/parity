@@ -18,6 +18,7 @@ import {
 import {
   loadPlan,
   mergePlanDecisions,
+  mergeScopedBoards,
   pagePlan,
   planBoard,
   planProgress,
@@ -32,8 +33,10 @@ import {
   setPageStatus,
   totalTouches,
   type ComponentStatus,
+  type Board,
   type Disposition,
   type PageColumn,
+  type ScopeConflict,
   type PageStatus,
 } from "../migrate/plan.ts";
 
@@ -429,17 +432,25 @@ const COLUMN_STYLE: Record<PageColumn, (s: string) => string> = {
  * needs is still missing. Read-only.
  */
 export async function planBoardCommand(
-  dir: string,
+  dirs: string | string[],
   opts: { cand?: string; json?: boolean; board?: string; repo?: string; fixes?: string },
 ): Promise<number> {
-  const plan = loadPlan(dir);
-  if (!plan) {
-    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
-    console.error(chalk.yellow("Run `parity migrate --url <prod>` first — no plan, no board."));
-    return 1;
+  const list = typeof dirs === "string" ? [dirs] : dirs;
+  const scoped = [];
+  for (const scope of list) {
+    const plan = loadPlan(scope);
+    if (!plan) {
+      console.error(chalk.red(`No migration-plan.json found in ${scope}`));
+      console.error(chalk.yellow("Run `parity migrate --url <prod>` first — no plan, no board."));
+      return 1;
+    }
+    scoped.push({ scope, plan });
   }
+  const dir = list[0]!;
+  const plan = scoped[0]!.plan;
 
-  const board = planBoard(plan, opts.cand);
+  const board: Board & { conflicts?: ScopeConflict[] } =
+    scoped.length > 1 ? mergeScopedBoards(scoped, opts.cand) : planBoard(plan, opts.cand);
   if (opts.json) {
     console.log(JSON.stringify(board, null, 2));
     return 0;
@@ -465,7 +476,8 @@ export async function planBoardCommand(
     if (!cards.length) continue;
     console.log(`\n${COLUMN_STYLE[column](chalk.bold(column))} (${cards.length})`);
     for (const card of cards) {
-      console.log(`  ${card.path} ${chalk.gray(`(${card.kind})`)}`);
+      const scope = card.scope ? chalk.cyan(`[${card.scope}] `) : "";
+      console.log(`  ${scope}${card.path} ${chalk.gray(`(${card.kind})`)}`);
       if (card.blockers.length) {
         console.log(chalk.gray(`    blocked by: ${card.blockers.join(", ")}`));
       }
@@ -475,8 +487,19 @@ export async function planBoardCommand(
   const skipped = board.columns.skipped;
   if (skipped.length) {
     console.log(
-      `\n${chalk.gray(`skipped (${skipped.length}): ${skipped.map((c) => c.path).join(", ")}`)}`,
+      `\n${chalk.gray(`skipped (${skipped.length}): ${skipped.map((c) => (c.scope ? `[${c.scope}] ${c.path}` : c.path)).join(", ")}`)}`,
     );
+  }
+
+  if (board.conflicts?.length) {
+    console.log(
+      `\n${chalk.red.bold("conflicts")} ${chalk.gray("(same component, different state per scope — settle by hand)")}`,
+    );
+    for (const c of board.conflicts) {
+      console.log(
+        `  ${c.component}: ${c.rows.map((r) => `[${r.scope}] ${r.status} (${r.disposition})`).join(" vs ")}`,
+      );
+    }
   }
 
   if (board.unassigned.length) {
@@ -490,6 +513,12 @@ export async function planBoardCommand(
 
   // The Studio push is reporting, never a gate: a board nobody can reach must not fail a
   // migration, so every failure degrades to the terminal render above and still exits 0.
+  if (opts.board === "studio" && scoped.length > 1) {
+    // Card ids are persisted back into ONE plan; with several there is no single owner to write
+    // them to, so each scope pushes its own board.
+    console.log(chalk.yellow("Studio board skipped — push one --dir at a time.\n"));
+    return 0;
+  }
   if (opts.board === "studio") {
     const cfg = studioConfigFromEnv();
     if (!cfg) {

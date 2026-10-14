@@ -107,6 +107,11 @@ export interface MigrateOptions {
   componentViewports?: boolean;
   /** Extra pages to sample from the sitemap by kind, e.g. "plp=2,pdp=2,other=3,search=1". */
   sample?: string;
+  /**
+   * Playwright storageState file. Capture reads one site, so one file — the
+   * per-side split of `section`/`heatmap` has no second side here.
+   */
+  storageState?: string;
   format: string;
   outDir: string;
   target?: string;
@@ -240,6 +245,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   const runDir = resolve(opts.outDir, host);
   mkdirSync(runDir, { recursive: true });
 
+  const auth = opts.storageState ? { storageState: opts.storageState } : {};
   const browser = await launchBrowser({ headless: true });
   try {
     // ── Phase 1: THEME + ASSETS ─────────────────────────────────────
@@ -277,7 +283,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
-        const ctx = await newContext(browser, { viewport: vp, keepMotion: true });
+        const ctx = await newContext(browser, { viewport: vp, keepMotion: true, ...auth });
         const page = await ctx.newPage();
         try {
           await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -367,7 +373,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
       // Discover through the BROWSER (bypasses bot 403s that would degrade a
       // bare node fetch to home-only).
-      const ctx = await newContext(browser, { viewport: primaryViewport });
+      const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
       const page = await ctx.newPage();
       let sitemapUrls: string[] = [];
       try {
@@ -438,6 +444,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           // no --source) we keep the self-gating scrape (`readVtexBlockTree`
           // returns null off VTEX IO), preserving the original behaviour.
           vtexScrape: opts.source ? source.kind === "vtex-io" : true,
+          auth,
           extraViewports: opts.componentViewports ? viewports.slice(1) : [],
         },
       ));
@@ -603,6 +610,7 @@ async function capturePages(
     baseUrl: string;
     /** Read the VTEX-IO `window.__RUNTIME__` block tree. Default true (self-gates off VTEX). */
     vtexScrape: boolean;
+    auth: { storageState?: string };
     /** Non-primary viewports to re-capture each component at (`--component-viewports`). */
     extraViewports: Viewport[];
   },
@@ -621,7 +629,7 @@ async function capturePages(
   const contentMap: Record<string, string> = {};
 
   for (const target of resolvedPages) {
-    const ctx = await newContext(browser, { viewport, keepMotion: true });
+    const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const pageComponents: MigratedComponent[] = [];
     // Everything captured on THIS page, globals included (they are captured on
@@ -698,7 +706,14 @@ async function capturePages(
       await ctx.close().catch(() => undefined);
     }
     if (cfg.extraViewports.length && capturedHere.length) {
-      await captureViewportVariants(browser, target.url, cfg.extraViewports, capturedHere, cfg.runDir);
+      await captureViewportVariants(
+        browser,
+        target.url,
+        cfg.extraViewports,
+        capturedHere,
+        cfg.runDir,
+        cfg.auth,
+      );
     }
   }
   return {
@@ -724,6 +739,7 @@ export async function captureViewportVariants(
   extraViewports: Viewport[],
   captured: { migrated: MigratedComponent; componentDir: string }[],
   runDir: string,
+  auth: { storageState?: string } = {},
 ): Promise<void> {
   const perComponent = captured.map(() => [] as ViewportCapture[]);
   for (const vp of extraViewports) {
@@ -731,7 +747,7 @@ export async function captureViewportVariants(
     let page: Page | undefined;
     let done = 0;
     try {
-      ctx = await newContext(browser, { viewport: vp });
+      ctx = await newContext(browser, { viewport: vp, ...auth });
       page = await ctx.newPage();
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);

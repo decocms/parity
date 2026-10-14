@@ -37,7 +37,7 @@
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
 | `parity plan page` | Per-page worksheet: what to build, what to validate, what is deliberately divergent, with a runnable `parity section` per checkable component (`--cand`, `--json`) |
-| `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
+| `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`; repeat `--dir` to merge scoped plans). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
 | `parity plan notes` | Read the client's comments off the Studio cards (the input channel), or `--post` a confirmation back (`--page`, `--json`) |
 | `parity studio tasks` | List the Studio task board, most urgent first; done/archived/merged hidden unless `--all` (`--status`, `--repo`, `--type`, `--search`, `--limit`, `--json`) |
 | `parity studio show <task>` | One task in full — description, linked PRs, open comments. `<task>` is the board number (`#471`) or the id |
@@ -1210,6 +1210,10 @@ parity heatmap \
   --selector '.vtex-store-components-3-x-container' \
   --cand-selector '[data-fs-product-shelf]' \
   --json
+
+# A page behind a login: one Playwright storageState per side
+parity heatmap --prod https://www.example.com/account --cand http://localhost:3000/account \
+  --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
 **Three verdicts, and the third one matters most.**
@@ -1386,16 +1390,31 @@ parity section --all \
   --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
-Only `parity section` takes it for now. Keep the files out of git — they hold
-session cookies.
+`parity heatmap` takes the same two flags. `parity capture` reads one site, so it
+takes one: `--storage-state <file>` (see `docs/migrate.md`). Keep the files out
+of git — they hold session cookies.
 
 ### Parallel migrations on one repo (scopes)
 
 Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
-separate plan with no new flag: `parity capture … --dir .parity/account` next to
-the shared `.parity/`. Set `scope` in `migration.json` (`{ "include": [...],
-"exclude": [...] }`) and the `reviewer` blocks edits outside it. Merging scoped
-plans into one board view is not built yet.
+separate plan with no new flag: `parity plan merge <capture-out>/<host> --dir
+.parity/account` next to the shared `.parity/`. Set `scope` in `migration.json`
+(`{ "include": [...], "exclude": [...] }`) and the `reviewer` blocks edits
+outside it.
+
+One board over every scope — repeat `--dir`:
+
+```bash
+parity plan board --dir .parity --dir .parity/account
+```
+
+Each card is tagged with the run dir it came from (`[.parity/account] /account`),
+and `shell` / `no page` entries are prefixed the same way. A component two scopes
+record differently (one owner ported the shared Header, the other's plan still
+says pending) is listed under **conflicts** with every scope's row — the board
+does not pick one. `--json` carries the same `conflicts` array. `--board studio`
+pushes one `--dir` at a time, because card ids are written back into a single
+plan.
 
 ### When the ported component has a different selector (`--cand-selector`)
 

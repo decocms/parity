@@ -28,6 +28,7 @@ parity capture --url https://loja.com \
   [--viewport mobile|desktop|tablet] \
   [--format md|json|both] \
   [--out ./parity-migrate] \
+  [--storage-state .auth/prod.json] \
   [--refresh] \
   [--no-llm]
 ```
@@ -101,6 +102,7 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--viewports <list>` | `--viewport` | Viewports for theme + site screenshots; the first is the primary for component capture |
 | `--component-viewports` | off | Also capture each component at the non-primary `--viewports` (see below) |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
+| `--storage-state <file>` | anonymous | Playwright `storageState` (cookies + localStorage) for pages behind a login (my account, checkout) — without it they capture the `/login` redirect. Keep the file out of git |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
 | `--sample <spec>` | `plp=2,pdp=2,other=3,search=1` | Extra pages sampled from the sitemap by kind (`other` = institutional; institutional pages are preferred). Capped at 15 total pages. |
 | `--refresh` | off | Re-run all phases even if cached |
@@ -482,6 +484,11 @@ Two lists sit outside the lanes:
   association. Listed rather than hidden: real work with no lane.
 
 The board covers the pages the capture **sampled**, not every URL on the site.
+
+Repeat `--dir` to merge scoped plans (one run dir per owner) into one board;
+cards are tagged with their scope and a component the scopes disagree on is
+listed under **conflicts** instead of picked. See "Parallel migrations on one
+repo" in `docs/cli.md`.
 
 #### Mirroring the board into the deco Studio
 
