@@ -190,6 +190,12 @@ limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
 just `/parity:resume`, so keep `migration.json` and the plan current, as you
 already must.
 
+The limit kills the subagents too, mid-edit. The editing specialists commit
+`wip(<agent>): <task>` checkpoints on their branch for exactly this, and
+`/parity:resume` step 3 has `runner` list every worktree with uncommitted or
+unpushed work so you re-dispatch its owner onto it instead of starting the task
+over. That listing is the runner's job, like every other git call.
+
 Before leaving a run overnight, the operator should do two things:
 
 - **Allow the commands.** The run resumes under `acceptEdits`. A Bash command
