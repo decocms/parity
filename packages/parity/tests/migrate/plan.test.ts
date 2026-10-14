@@ -7,6 +7,7 @@ import {
   buildMigrationPlan,
   loadPlan,
   mergePlanDecisions,
+  mergeScopedBoards,
   pageColumn,
   pagePlan,
   planBoard,
@@ -800,6 +801,51 @@ describe("planBoard", () => {
     const board = planBoard(plan);
     expect(board.unassigned).toContain("OrphanSection");
     expect(board.unassigned).not.toContain("hero");
+  });
+});
+
+describe("mergeScopedBoards (issue #458)", () => {
+  const scopePlan = (path: string, own: string) => {
+    const header = live("header", "global");
+    const footer = live("footer", "global");
+    const page = live(own, "page");
+    return buildMigrationPlan({
+      bundle: bundleOf([header, footer, page], [{ path, kind: "other", components: [header, page] }]),
+      source: { kind: "vtex-io", label: "VTEX IO", dir: null },
+      inventory: inv([]),
+    });
+  };
+
+  it("tags every card with its scope and shows a component the scopes disagree on", () => {
+    const site = scopePlan("/", "hero");
+    const account = scopePlan("/account", "account-menu");
+    setComponentStatus(account, "header", "done");
+
+    const board = mergeScopedBoards([
+      { scope: ".parity", plan: site },
+      { scope: ".parity/account", plan: account },
+    ]);
+
+    const cards = Object.values(board.columns).flat();
+    expect(cards.map((c) => `${c.scope} ${c.path}`).sort()).toEqual([
+      ".parity /",
+      ".parity/account /account",
+    ]);
+    expect(board.sampled).toBe(2);
+    // Both rows are reported, not one silently picked.
+    expect(board.conflicts).toEqual([
+      {
+        component: "header",
+        rows: [
+          { scope: ".parity", status: "pending", disposition: "build" },
+          { scope: ".parity/account", status: "done", disposition: "validate" },
+        ],
+      },
+    ]);
+    // `footer` is pending in both: shared, not a conflict.
+    expect(board.conflicts.map((c) => c.component)).not.toContain("footer");
+    expect(board.shell).toContain(".parity: footer");
+    expect(board.shell).toContain(".parity/account: footer");
   });
 });
 
