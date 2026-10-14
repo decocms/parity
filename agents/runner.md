@@ -37,7 +37,28 @@ does.
 - If the command fails, put the first error line with file:line in `signal`.
 - If output is irrelevant (just progress bars), signal = "done".
 
+## Long jobs run detached
+
+A cmd that can run past ~5 minutes (a content import, a full crawl, a bulk
+upload) is not watched. Start it in the background and return at once:
+
+```
+mkdir -p <target.dir>/.parity/jobs; nohup <cmd> > <target.dir>/.parity/jobs/<name>.log 2>&1 & echo $!
+```
+
+Put the pid and log path in `signal`. Run it from a foreground Bash call:
+`nohup … &` inside a call that is itself backgrounded dies with that call. The
+orchestrator checks it later with a separate cmd (`kill -0 <pid>; tail -5
+<log>`). Polling it in a loop until it finishes burns tokens for nothing.
+
 ## What you NEVER do
+
+- Deploy or switch live content: `wrangler deploy`, `sync:kv`, `deploy`
+  scripts. Deploys belong to the deco control plane (the `deployer` agent),
+  even when the orchestrator's `cmd` asks; refuse with `ok: false`. A
+  `wrangler deploy --dry-run` uploads nothing and is fine.
+- `git checkout`/`switch`/`gh pr checkout` in the orchestrator's workspace.
+  Branch work happens in a worktree or a temp clone.
 
 - Open a shell without an explicit cmd.
 - Run multiple commands in one turn.

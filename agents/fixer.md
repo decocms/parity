@@ -14,15 +14,21 @@ fix's branch so the fixes chain.
 
 ## Steps
 
-1. Start from `base_branch`, then cut the fix branch off it:
+1. Cut the fix branch off `base_branch` **in its own worktree**, then work only
+   there (`cd` into it for every step below):
    ```
-   git fetch origin <base_branch> --quiet 2>/dev/null || true
-   git checkout <base_branch> && git pull --ff-only 2>/dev/null || git checkout <base_branch>
-   git checkout -b <branch_prefix>/<issue_number>-<slug>
+   cd <target_dir> && git fetch origin <base_branch> --quiet 2>/dev/null || true
+   git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> origin/<base_branch> \
+     || git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> <base_branch>
+   cd .parity/worktrees/<issue_number> && <package manager> install
    ```
    where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
-   independent fixes truly independent.
+   independent fixes truly independent. `<target_dir>` itself is the
+   orchestrator's workspace: never `git checkout`/`switch` there. Moving its
+   branch pulls every other agent's files out from under them, and the hook
+   denies it. Re-dispatched for the same issue (review blockers, a resume)?
+   The worktree already exists — `cd` into it and continue.
 2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
