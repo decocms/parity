@@ -1023,6 +1023,10 @@ program
     "--journey <type>",
     "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
   )
+  .option(
+    "--pages <paths>",
+    "Content journey: candidate content pages, comma-separated (e.g. /blog,/sobre). The first two that load on BOTH sites are measured, instead of scraping the home nav. Implies --journey content when --journey is omitted",
+  )
   .option("--cep <cep>", "CEP (kept for overlay/region dismissal parity)", "01310-100")
   .option("--output <dir>", "Output directory for runs/<id>/", "./parity-output")
   .option("--no-vitals", "Skip the Lighthouse web-vitals pass (faster iteration)")

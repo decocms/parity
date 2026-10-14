@@ -1965,6 +1965,8 @@ export async function resolveContentPaths(opts: {
   platform?: Platform;
   outDir: string;
   onEvent?: (msg: string) => void;
+  /** Caller-chosen candidates (`--pages`) — replace the nav scrape, still validated on both sides. */
+  pages?: string[];
 }): Promise<(ContentPaths & Brand) | null> {
   const ctx = await newContext(opts.browser, {
     viewport: opts.viewport,
@@ -2007,7 +2009,7 @@ export async function resolveContentPaths(opts: {
       )
       .catch(() => [] as string[]);
 
-    const candidates = filterContentPaths(hrefs, opts.prodBase);
+    const candidates = filterContentPaths(opts.pages?.length ? opts.pages : hrefs, opts.prodBase);
 
     const ok: string[] = [];
     for (const path of candidates) {
