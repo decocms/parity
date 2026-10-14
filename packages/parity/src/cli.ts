@@ -1191,6 +1191,11 @@ program
     "Selector on the CANDIDATE side, when the ported component no longer answers to --selector. Defaults to --selector.",
   )
   .option(
+    "--prod-storage-state <file>",
+    "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
+  )
+  .option("--cand-storage-state <file>", "Same, for the candidate side")
+  .option(
     "--viewports <list>",
     "Comma-separated; each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>, and every entry must be clean for the run to pass. `all` expands to the full sweep (mobile→2560px) — worth it to close a page, too slow to put in a per-component loop, which is why it is not the default.",
     DEFAULT_VIEWPORTS,
@@ -1214,6 +1219,8 @@ program
         cand: opts.cand,
         selector: opts.selector,
         candSelector: opts.candSelector,
+        prodStorageState: opts.prodStorageState,
+        candStorageState: opts.candStorageState,
         viewports: opts.viewports,
         wait: opts.wait,
         pr: opts.pr,
@@ -1780,6 +1787,10 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       "--no-source-hunt",
       "Skip the on-disk search for a source repo when --source is omitted. Without --source the command sweeps sibling directories for one.",
     )
+    .option(
+      "--storage-state <file>",
+      "Playwright storageState (cookies + localStorage) to capture pages behind a login (my account, checkout). Without it those pages capture the login redirect.",
+    )
     .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
     .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
     .option("--open", "Open the generated index.html visual report in the browser", false)
@@ -1802,6 +1813,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
           viewport: opts.viewport,
           viewports: opts.viewports,
           sample: opts.sample,
+          storageState: opts.storageState,
           format: opts.format,
           outDir: opts.out,
           refresh: opts.refresh,
