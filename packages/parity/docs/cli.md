@@ -1037,9 +1037,12 @@ Notes:
   with `0s` declares the property and never animates it, which is most of a
   Tailwind site; counting it would report a lost transition on every such
   element.
-- Hovering is sequential and capped (`--max-states`, default 12). Hover is
-  stateful — the previous one has to be released before the next read means
-  anything — and a mega-nav has hundreds of links sharing one hover rule.
+- Hovering is sequential and capped (`--max-states`, default 12, per component
+  or per card). Hover is stateful — the previous one has to be released before
+  the next read means anything — and a mega-nav has hundreds of links sharing
+  one hover rule. The cap is never silent: when it cuts anything the output says
+  `CAPPED — prod: hovered 12 of 79 interactive elements; raise with
+  --max-states N`, and `--json` carries the same lines in `caps`.
 - **`--hover-settle` (default 250ms) matters more than it looks.** A pure CSS
   transition needs no wait: its end state is already in the computed style on
   the first frame. Anything gated on a JS timer needs the whole timer. A real
@@ -1095,6 +1098,44 @@ Notes:
   amount of correct behaviour makes `li[0]>a[0]` match `li[0]>button[0]`.
   Without it, five working hovers reported as lost and eight as added, with
   zero changed.
+
+### Different markup per side, and repeated components (product cards)
+
+When no single selector names the component on both sides, give each side its
+own: `--prod-selector` and `--cand-selector` (`--selector` is the shorthand for
+both). Each must resolve to **one visible element**, or to **product cards**:
+
+```bash
+parity states \
+  --prod https://www.example.com/category \
+  --cand http://localhost:3000/category \
+  --prod-selector 'a.product-link' \
+  --cand-selector 'div.card'
+```
+
+- **One visible element** — the component, compared as always.
+- **Several visible elements, some of them product cards** — card mode. The
+  non-cards are dropped (a header menu `li` caught by `ul li:first-child` is
+  never compared with a card), the first `--max-cards` (default 4) are measured
+  one by one, and prod's cards pair with cand's by product name (image `alt`,
+  link `aria-label`/`title`) when the name is unique on both sides, then by
+  position — every card on a grid shares one hover rule, so card #2 against
+  card #2 compares the same effect even when the products differ. Leftover cards
+  are listed as `UNPAIRED cards` and not compared; `compared 4 of 24 product
+  cards; raise with --max-cards N` says what the cap cut.
+- **Several visible elements, none a card** — exit 2, listing the first matches
+  with a text snippet. Taking the first match is how a header menu item got
+  reported as the product card's hover.
+
+A **product card** is an element with an image, a link (its own, an
+ancestor's — `a > div.card` — or a descendant's) and a price (`R$ 79,90`,
+`$12`, `12,90 €`) in its text. Class names are not consulted: a port's card is
+`div.card` as often as `article.product-card`, and a header menu item has a link
+and often an icon but never a price. A matched element that holds another
+matched card is the grid, not a card.
+
+An empty pairing — one side resolved to a non-card element and the other to
+cards, or no card on one side — is `INCONCLUSIVE` and exits 1, never a pass.
 
 ### Three confounders, and what the command does about each
 
