@@ -39,7 +39,9 @@ function server(
       if (opts.types instanceof Error) throw opts.types;
       if (opts.types) return opts.types as T;
       const anyOf = (opts.published ?? ["HeroSwiper"]).map((k) => ({ $componentKey: k }));
-      return { home: { properties: { sections: { items: { anyOf } } } } } as T;
+      // globalSections too: a content type missing from the schema is now fatal on push.
+      const ct = { properties: { sections: { items: { anyOf } } } };
+      return { home: ct, globalSections: ct } as T;
     }
     if (req.path.includes("last-version")) {
       return { ...pulled, baseHash: opts.remoteHash ?? "hash1" } as T;
@@ -539,6 +541,32 @@ describe("push — validates against the published schema (#348)", () => {
     );
     expect(code).toBe(1);
     expect(commits(calls)).toHaveLength(0);
+  });
+
+  it("a content type missing from the schema is fatal — renderability would pass on nothing", async () => {
+    const { call, calls } = server({ types: { other: types.home } });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com" },
+      call,
+    );
+    expect(code).toBe(1);
+    expect(commits(calls)).toHaveLength(0);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
+      "home is not in the published schema",
+    );
+  });
+
+  it("a missing content type with --no-validate commits and says both checks were skipped", async () => {
+    const { call, calls } = server({ types: { other: types.home } });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com", validate: false },
+      call,
+    );
+    expect(code).toBe(0);
+    expect(commits(calls)).toHaveLength(1);
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      "home is not in the published schema — --no-validate: schema validation AND the renderability check were both skipped",
+    );
   });
 
   it("an unreadable schema with --no-validate commits and says both checks were skipped", async () => {

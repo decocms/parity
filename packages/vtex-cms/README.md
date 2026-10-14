@@ -475,13 +475,12 @@ instead of a bisect:
   `minItems`, `format`, `additionalProperties` and per-locale `cases` are **not** checked (a switch
   with no `defaultCase` is skipped entirely), so a clean pass is not a promise the CP accepts the
   commit — the RichText rejection above passes it.
-- If the schema cannot be fetched, `push` fails — the same schema backs the "not published on this
-  account" check, and without it a commit that renders nothing would go through. If the content
-  type is not in the schema, `push` says nothing was validated and carries on; it never reports that
-  as valid.
+- If the schema cannot be fetched, or the content type is not in it, `push` fails and writes
+  nothing — the same schema backs the "not published on this account" check, which would pass on an
+  empty whitelist and let a commit that renders nothing go through.
 - `--no-validate` skips the check when the published schema itself is suspect. If the schema also
-  could not be fetched, the push goes ahead and warns that both schema validation and the
-  renderability check were skipped.
+  could not be fetched or does not list the content type, the push goes ahead and warns that both
+  schema validation and the renderability check were skipped.
 
 ## `schema push` — the registry lives on a different host
 

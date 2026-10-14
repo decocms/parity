@@ -370,21 +370,32 @@ export async function pushCommand(
   if (branch instanceof Error) return fail(branch);
 
   try {
-    // An unreadable registry is fatal by default: the same schema backs the renderability guard
-    // below, and without it a commit that "succeeds and renders nothing" sails through. Only
+    // No schema for this content type — unreadable registry or a type it does not list — is fatal
+    // by default: the same schema backs the renderability guard below, which passes vacuously on
+    // nothing, so a commit that "succeeds and renders nothing" would sail through. Only
     // --no-validate opts out, and then it has to say both checks were skipped.
-    let schema: ContentType | undefined | null;
+    let schema: ContentType | undefined;
+    let missing: string | undefined;
     try {
       schema = (await getContentTypes(cfg, call))[local.contentType];
+      if (!schema) missing = `${local.contentType} is not in the published schema`;
     } catch (err) {
-      if (opts.validate !== false) throw err;
+      missing = `could not read the published schema (${err instanceof Error ? err.message : err})`;
+    }
+    if (missing) {
+      if (opts.validate !== false) {
+        return fail(
+          new Error(
+            `${missing} — cannot check that this content renders, so nothing was written. --no-validate commits anyway, skipping both checks.`,
+          ),
+        );
+      }
       console.log(
-        `${chalk.yellow("!")} could not read the published schema (${err instanceof Error ? err.message : err}) — --no-validate: schema validation AND the renderability check were both skipped`,
+        `${chalk.yellow("!")} ${missing} — --no-validate: schema validation AND the renderability check were both skipped`,
       );
-      schema = null;
     }
     const used = sectionsOf(local.data).map((s) => s.componentKey);
-    const unrenderable = unrenderableSections(used, schema ?? undefined);
+    const unrenderable = unrenderableSections(used, schema);
     if (unrenderable.length > 0) {
       return fail(
         new Error(
@@ -394,11 +405,7 @@ export async function pushCommand(
     }
 
     if (opts.validate === false) {
-      console.log(chalk.dim("  schema validation skipped (--no-validate)"));
-    } else if (schema === undefined) {
-      console.log(
-        `${chalk.yellow("!")} ${local.contentType} is not in the published schema — nothing was validated before committing`,
-      );
+      if (schema) console.log(chalk.dim("  schema validation skipped (--no-validate)"));
     } else if (schema) {
       const problems = validateEntry(local.data, schema as Record<string, unknown>);
       if (problems.length > 0) {
