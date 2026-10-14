@@ -27,6 +27,8 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | `knowledge/tanstack/hydration-fixes.md` | blocks .agents (stub) | Hydration errors |
 | `knowledge/tanstack/navigation.md` | blocks .agents (stub) | SPA nav |
 | `knowledge/tanstack/typescript-fixes.md` | written locally | TS errors |
+| `knowledge/tanstack/on-demand.md` | written locally (generalised from `vtex/cart.md`) | No cart/user call on load, hint cookies, lazy drawer content |
+| `knowledge/tanstack/lazy-bundle-cache.md` | written locally | Field notes on top of the vendorized perf/known-issues files: Lazy costs, entry-chunk leaks, payload example, edge-cache validation |
 | `knowledge/vtex/invoke.md` | blocks .cursor | createServerFn, CORS |
 | `knowledge/vtex/fetch-cache.md` | blocks .cursor | SWR VTEX cache |
 | `knowledge/vtex/apps-porting.md` | written locally (from vtex-commerce.md) | Block→component map |

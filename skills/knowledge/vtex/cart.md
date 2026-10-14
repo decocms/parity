@@ -26,3 +26,7 @@ const SECTIONS = ["items", "totalizers", "customData", "clientProfileData", "shi
 Do NOT call `getOrCreateCart` on every F5 / SSR. Call it lazily when the user
 first interacts with the cart (open minicart, add item). An empty cart is
 rendered without an API call using in-memory state.
+
+The backend-agnostic version — hint cookies (`cart_qty`, `user_hint`), "absent
+means unknown", static drawer shell with lazy content — is in
+`skills/knowledge/tanstack/on-demand.md`.

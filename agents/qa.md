@@ -152,6 +152,13 @@ rejecting.
 - **Zero means zero.** One differing pixel is a rejection. Antialiasing, font
   rasterisation and image recompression are causes to chase, not tolerances to
   grant — name them as findings.
+- **A residue that survives identical CSS can be the compositing layer.**
+  Antialiasing on a rounded arc differs when the layer tree differs
+  (`will-change`, a transformed ancestor), with every computed style equal.
+  Prove it before calling it: clone the element on prod, inline its computed
+  styles into a standalone page, and screenshot both. Same pixels → it is the
+  layer, not CSS; report it as a finding proposing `as-is` with that evidence,
+  so the next round does not reopen it. Without the proof it stays a rejection.
 - **Never mark `as-is` or `upgrade`.** Both mean "stop opening work for this",
   and only the user gets to say that. Propose it and wait.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.

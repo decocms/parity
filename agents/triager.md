@@ -85,6 +85,12 @@ one call that makes a real gap invisible, and it is not yours to make.
 
 1. **Build gate**: is `build_ok` false? If yes, that's a critical issue.
 2. **Runtime**: read `dev_log_path | tail -80`. Grep for ERROR/WARN/fail/is not a function.
+   **Intermittent 500s on a preview deploy are not a runtime finding by
+   themselves.** During bursts of concurrent deploys the preview infrastructure
+   returns 500s the code never produced. File one only with an `x-request-id`
+   (or the platform's equivalent) from the failing response and a repro outside
+   a deploy burst — then `category: "runtime"`. Without it, file at most a
+   `low` `infra` note asking for the id, never a fix task.
 3. **Missing/partial sections** (the core of the `components` stage): compare
    `src/components/index.tsx` exports against the rows in `plan_path` where
    `status` is `pending` or `partial`. File one issue per genuinely missing

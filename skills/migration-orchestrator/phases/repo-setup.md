@@ -60,5 +60,12 @@ GitHub repo with a remote, not a loose local tree.
   for the full bootstrap, including the ADR on when this target applies vs
   `faststore-v4` — **don't guess between the two**, it's a discovery-time
   decision, not a migration-time one.
+**Re-host the source platform's CMS images before cutover.** Banner and content
+images authored in the old CMS often live on the old platform's asset host
+(VTEX `vtexassets`), which goes away or stops being maintained with the old
+store. Copy them to the target's storage (R2 for a Workers target) and rewrite
+the CMS URLs. `r2.dev` public URLs are rate-limited — attach a custom domain to
+the bucket before go-live, never ship `r2.dev` links.
+
 Load skill `skills/target-faststore-v4/SKILL.md`, `skills/target-faststore-deco-file/SKILL.md`,
 or `skills/target-tanstack-deco/SKILL.md`.

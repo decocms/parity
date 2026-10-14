@@ -106,6 +106,9 @@ The stabilizer resets these before capture, so **nothing here is measured**.
   drag-to-scroll implementation the source does not have.
 - **Progress bar semantics**: a scrollbar thumb (width = visible fraction, left =
   scrolled-past fraction) is not a single 0–1 "how far" fraction.
+- **Dots must not use `scrollIntoView`.** It scrolls every scrollable ancestor,
+  the page included, so an autoplaying slider drags the window back to itself
+  on every tick. Set the track's `scrollLeft` (or `scrollTo` on the track).
 
 ## 4. Overlays — drawer, modal, minicart, menu
 
@@ -120,6 +123,13 @@ The densest source of "it works but feels broken".
   `width: 100%`, plus `padding-right` compensation for the scrollbar width.
   Skip the compensation and the content box widens when the drawer opens, which
   re-wraps a two-line title and reads as the page "flicking".
+- **Scope `scrollbar-gutter: stable` to the lock.** A permanent
+  `html { scrollbar-gutter: stable }` reserves ~15px even where the scrollbar
+  is overlay or hidden, so every page is narrower than prod at rest. Apply it
+  only while a lock is active (a class the lock sets on `<html>`). daisyUI sets
+  the gutter on `:root` whenever a drawer toggle is checked — a daisyUI drawer
+  open with no other overlay is a gutter source too
+  (`parity css-trace --selector html --filter scrollbar-gutter` finds it).
 - **Focus trap and focus restore.** First focusable focused on open, Tab and
   Shift+Tab cycled inside, and the previously focused element refocused on
   close. Plus `role="dialog" aria-modal="true"` and a label.

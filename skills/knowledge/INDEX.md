@@ -13,6 +13,8 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/tanstack/jsx-migration.md` | Preact → React JSX, class → className, Fragment, forwardRef |
 | `skills/knowledge/tanstack/search.md` | Intelligent Search, autocomplete, useSuggestions, search params |
 | `skills/knowledge/tanstack/typescript-fixes.md` | TS errors that don't break build, gen.ts not to edit |
+| `skills/knowledge/tanstack/on-demand.md` | Cart/user/session API call on every page load or F5, per-user data making the HTML uncacheable, minicart/account/search drawer content in the initial bundle, a skeleton flashing on a drawer that should open instantly. Any commerce backend |
+| `skills/knowledge/tanstack/lazy-bundle-cache.md` | After the matching `perf/*` file, on a deco TanStack target: PDP shows the wrong variant after `?variant=` (Lazy section cached per path), a Lazy SEO section causing PLP CLS, entry chunk holding async sections (`sections.gen.ts` fallbacks), `@decocms` code in the client bundle, listing carried twice in SSR, caching that cannot be validated on a preview or PSI always measuring a MISS |
 | `skills/knowledge/tanstack/responsive-device.md` | Mobile layout on desktop, header wrong for ~5min, React #418/#419, any use of `useDevice`/`isMobile` to pick markup |
 
 ## VTEX
@@ -22,7 +24,7 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/vtex/apps-porting.md` | Mapping VTEX IO blocks to components |
 | `skills/knowledge/vtex/fetch-cache.md` | SWR in-memory cache for VTEX API calls |
 | `skills/knowledge/vtex/invoke.md` | Server functions, createServerFn, CORS, invoke.gen.ts |
-| `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections |
+| `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections (the on-demand pattern itself: `tanstack/on-demand.md`) |
 
 ## Performance
 

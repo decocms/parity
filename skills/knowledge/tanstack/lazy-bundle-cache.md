@@ -69,7 +69,7 @@ Complements `skills/knowledge/perf/edge-caching.md`.
   deployments do not cache. Caching can only be validated after merge, on the
   custom domain — a green preview says nothing about it.
 - **The cache is per colo.** PageSpeed Insights runs from US colos, which a
-  Brazilian store's traffic never warms, so PSI almost always measures a MISS.
+  Brazilian store's traffic rarely warms, so PSI almost always measures a MISS.
   A `region` segment in the cache key multiplies the cold keys again.
 - **SWR serves `X-Cache: STALE-HIT`** while it revalidates — a hit, not a miss.
 - **Warm from navigation, not a hand-written list:** read the URLs a warmup
