@@ -1583,8 +1583,13 @@ program
   )
   .option(
     "--max-states <n>",
-    "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
+    "How many interactive elements to hover per component (per card when the selector matches product cards). A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal. The output says when the cap cut anything.",
     "12",
+  )
+  .option(
+    "--max-cards <n>",
+    "When a selector matches several visible elements, the ones that look like a product card (image + link + price) are measured one by one and paired by product name, then by position. This caps how many per side.",
+    "4",
   )
   .option(
     "--hover-settle <ms>",
@@ -1608,6 +1613,7 @@ program
         prodSelector: opts.prodSelector,
         candSelector: opts.candSelector,
         maxStates: opts.maxStates,
+        maxCards: opts.maxCards,
         hoverSettle: opts.hoverSettle,
         viewport: opts.viewport,
         wait: opts.wait,
