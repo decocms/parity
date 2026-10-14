@@ -8,7 +8,8 @@ import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
-import { launchBrowser, newContext } from "../engine/browser.ts";
+import { parseCookieFlags } from "../engine/ab-detect.ts";
+import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
@@ -51,6 +52,8 @@ export interface HeatmapOptions {
   /** Playwright storageState file per side, for pages that need a login. */
   prodStorageState?: string;
   candStorageState?: string;
+  /** `--prod-cookie name=value`, repeatable: pins prod to one A/B variant (#487). */
+  prodCookies?: string[];
   viewports: string;
   wait: string;
   outDir: string;
@@ -335,6 +338,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           candSelector,
           prodStorageState: opts.prodStorageState,
           candStorageState: opts.candStorageState,
+          prodCookies: parseCookieFlags(opts.prodCookies, opts.prod),
           waitMs,
           outDir: opts.outDir,
           prefix,
@@ -378,6 +382,7 @@ interface CompareArgs {
   candSelector: string | null;
   prodStorageState?: string;
   candStorageState?: string;
+  prodCookies?: ContextOptions["cookies"];
   waitMs: number;
   outDir: string;
   prefix: string;
@@ -396,6 +401,7 @@ async function compareViewport(
       url: args.prodUrl,
       selector: args.selector,
       storageState: args.prodStorageState,
+      cookies: args.prodCookies,
       waitMs: args.waitMs,
       outPath: paths.prod,
       repeatPath: paths.prodRepeat,
@@ -871,6 +877,7 @@ interface CaptureArgs {
   url: string;
   selector: string | null;
   storageState?: string;
+  cookies?: ContextOptions["cookies"];
   waitMs: number;
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
@@ -906,6 +913,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     deviceScaleFactor: 1,
     hideScrollbars: true,
     ...(args.storageState ? { storageState: args.storageState } : {}),
+    cookies: args.cookies,
   });
   const page = await ctx.newPage();
   try {

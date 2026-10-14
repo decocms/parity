@@ -7,7 +7,8 @@ import prettier from "prettier";
 import { analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
-import { launchBrowser, newContext } from "../engine/browser.ts";
+import { parseCookieFlags } from "../engine/ab-detect.ts";
+import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
@@ -41,6 +42,8 @@ export interface SectionOptions {
   /** Playwright storageState file per side, for pages that need a login. */
   prodStorageState?: string;
   candStorageState?: string;
+  /** `--prod-cookie name=value`, repeatable: pins prod to one A/B variant (#487). */
+  prodCookies?: string[];
   outputHtml?: boolean;
   screenshot?: boolean;
   computedStyles?: boolean;
@@ -160,6 +163,7 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
       gatherSide(browser, {
         url: opts.prod,
         storageState: opts.prodStorageState,
+        cookies: parseCookieFlags(opts.prodCookies, opts.prod),
         viewport,
         viewportSize: opts.viewportSize,
         waitMs,
@@ -309,6 +313,7 @@ async function gatherSide(
     viewport: Viewport;
     viewportSize?: { width: number; height: number };
     storageState?: string;
+    cookies?: ContextOptions["cookies"];
     waitMs: number;
     selector: string;
     wantHtml: boolean;
@@ -323,6 +328,7 @@ async function gatherSide(
     viewport: opts.viewport,
     ...(opts.viewportSize ? { viewportSize: opts.viewportSize } : {}),
     ...(opts.storageState ? { storageState: opts.storageState } : {}),
+    cookies: opts.cookies,
     hideScrollbars: true,
   });
   const page = await ctx.newPage();

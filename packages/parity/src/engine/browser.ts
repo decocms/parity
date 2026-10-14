@@ -279,6 +279,12 @@ export interface ContextOptions {
    */
   storageState?: string;
   /**
+   * Extra cookies set before the first navigation — `--prod-cookie`, which
+   * pins prod to one A/B bucket so the comparison stops depending on which
+   * variant a fresh context happened to draw (#487).
+   */
+  cookies?: Array<{ name: string; value: string; domain: string; path: string }>;
+  /**
    * Exact pixel size, overriding the preset's. The preset still supplies the
    * UA / isMobile / hasTouch, because those are what a site branches on to pick
    * a layout — a 1024x768 context carrying a Pixel 7 UA gets served the mobile
@@ -400,6 +406,8 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
   // JS so `window.__parityStabilizeCarousels()` is callable from
   // `stabilizeCarousels(page)` right before any screenshot.
   await ctx.addInitScript({ content: CAROUSEL_STABILIZER_INIT_SCRIPT });
+
+  if (opts.cookies?.length) await ctx.addCookies(opts.cookies);
 
   // Stable cohort cookie if requested
   if (opts.cohortCookieValue) {
