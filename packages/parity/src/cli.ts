@@ -465,8 +465,8 @@ program
       )
       .option(
         "--dir <path>",
-        "Directory holding migration-plan.json (default: the target repo's .parity/)",
-        ".parity",
+        "Directory holding migration-plan.json (default: the target repo's .parity/). Repeat it to merge scoped plans into one board; a component the scopes record differently is listed as a conflict.",
+        (value: string, previous: string[] | undefined) => [...(previous ?? []), value],
       )
       .option("--cand <url>", "Candidate base URL — enriches cards with validation state")
       .option(
@@ -485,7 +485,7 @@ program
       .option("--json", "Emit structured JSON instead of human-readable text", false)
       .action(async (opts) => {
         process.exit(
-          await planBoardCommand(opts.dir, {
+          await planBoardCommand(opts.dir ?? [".parity"], {
             cand: opts.cand,
             json: Boolean(opts.json),
             board: opts.board,

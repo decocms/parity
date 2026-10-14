@@ -803,6 +803,8 @@ export interface BoardCard {
   ready: boolean;
   /** Existing card for this page, when the board was already mirrored. */
   boardItemId?: string;
+  /** Run dir the card came from, on a board merged across scopes. */
+  scope?: string;
 }
 
 export interface Board {
@@ -876,6 +878,51 @@ export function planBoard(plan: MigrationPlan, candUrl?: string): Board {
   }
 
   return { url: plan.url, columns, shell, unassigned, sampled: plan.pages.length };
+}
+
+/** One component recorded differently by two or more scopes. */
+export interface ScopeConflict {
+  component: string;
+  rows: { scope: string; status: ComponentStatus; disposition: Disposition }[];
+}
+
+/**
+ * One board over several scoped plans (`--dir .parity/<scope>` per owner). Each scope's lanes are
+ * derived from its own plan, so the merge only concatenates and tags. A component both plans
+ * hold (the shared Header) can disagree — one owner ported it, the other's capture still says
+ * pending — and picking either would hide the other owner's decision, so a disagreement is
+ * returned as a conflict for a human to settle instead.
+ */
+export function mergeScopedBoards(
+  scoped: { scope: string; plan: MigrationPlan }[],
+  candUrl?: string,
+): Board & { conflicts: ScopeConflict[] } {
+  const merged: Board = {
+    url: [...new Set(scoped.map((s) => s.plan.url))].join(", "),
+    columns: { triage: [], backlog: [], building: [], review: [], done: [], skipped: [] },
+    shell: [],
+    unassigned: [],
+    sampled: 0,
+  };
+  const rows = new Map<string, ScopeConflict>();
+  for (const { scope, plan } of scoped) {
+    const board = planBoard(plan, candUrl);
+    for (const column of Object.keys(board.columns) as PageColumn[]) {
+      merged.columns[column].push(...board.columns[column].map((card) => ({ ...card, scope })));
+    }
+    merged.shell.push(...board.shell.map((name) => `${scope}: ${name}`));
+    merged.unassigned.push(...board.unassigned.map((name) => `${scope}: ${name}`));
+    merged.sampled += board.sampled;
+    for (const c of plan.components) {
+      const entry = rows.get(key(c.name)) ?? { component: c.name, rows: [] };
+      entry.rows.push({ scope, status: c.status, disposition: disposition(c) });
+      rows.set(key(c.name), entry);
+    }
+  }
+  const conflicts = [...rows.values()].filter(
+    (e) => new Set(e.rows.map((r) => `${r.status}/${r.disposition}`)).size > 1,
+  );
+  return { ...merged, conflicts };
 }
 
 /**
