@@ -53,7 +53,10 @@ git or long commands.
   `--set-live`) and `deploy` scripts are the deco control plane's job: dispatch
   `deployer`, read deploy logs there. A failing deploy is not unblocked by
   deploying by hand (see `phases/workflows.md`). Read-only checks against the
-  served site are fine.
+  served site are fine. When the candidate looks like it serves old CMS
+  content, run `parity check content-freshness --cand <url> --repo <target>`
+  instead of a sync: it names the blocks on main that are missing or differ in
+  what is served, or says `inconclusive` when it cannot read the served side.
 - **Long jobs run detached.** Anything past ~5 minutes (content imports, full
   crawls) starts with `nohup … > .parity/jobs/<name>.log 2>&1 &`, and you check
   it later with one runner call, between other work. A subagent watching a

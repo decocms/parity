@@ -14,6 +14,7 @@ import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { checkCommand } from "./commands/check.ts";
+import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
@@ -1207,14 +1208,32 @@ program
   .command("check")
   .argument("<name>", "check name (kebab-case, e.g. console-errors-baseline)")
   .description(
-    "Run a single check against a prod×cand pair on one page. Skips sitemap discovery, the other 13 checks, and the LLM aggregation. Sub-10s loop for verifying a single fix (issue #31).",
+    "Run a single check against a prod×cand pair on one page. Skips sitemap discovery, the other 13 checks, and the LLM aggregation. Sub-10s loop for verifying a single fix (issue #31). `content-freshness` is the exception: no prod, no browser — it compares the CMS content the candidate serves (/.decofile) with .deco/blocks at --ref in --repo. Run it instead of a deploy or `sync:kv` (issue #484).",
   )
-  .requiredOption("--prod <url>", "Production URL (base)")
+  // Not `requiredOption`: content-freshness has no prod side. Every other
+  // check still refuses to run without it (below).
+  .option("--prod <url>", "Production URL (base). Required by every check but content-freshness")
   .requiredOption("--cand <url>", "Candidate URL (base)")
   .option("--viewports <list>", "Comma-separated mobile,desktop,tablet", "mobile")
   .option("--page <path>", "Pathname to capture (e.g. /bota-tudao-2025)", "/")
+  .option("--repo <dir>", "content-freshness: target repo (read via git, never checked out)", ".")
+  .option("--ref <ref>", "content-freshness: git ref holding the expected .deco/blocks", "origin/main")
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (name, opts) => {
+    if (name === "content-freshness") {
+      process.exit(
+        await contentFreshnessCommand({
+          cand: opts.cand,
+          repo: opts.repo,
+          ref: opts.ref,
+          json: opts.json,
+        }),
+      );
+    }
+    if (!opts.prod) {
+      console.error(`error: required option '--prod <url>' not specified for check '${name}'`);
+      process.exit(2);
+    }
     process.exit(
       await checkCommand({
         name,
