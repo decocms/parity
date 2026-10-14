@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  type RawSession,
+  type SessionRead,
   boxTreeSignature,
   extractSignals,
   groupVariants,
   isExperimentName,
   parseCookieFlags,
-  type RawSession,
-  type SessionRead,
 } from "../../src/engine/ab-detect.ts";
 import type { BoxNode } from "../../src/engine/box-tree.ts";
 
@@ -20,15 +20,25 @@ const raw = (over: Partial<RawSession> = {}): RawSession => ({
 });
 
 describe("isExperimentName", () => {
-  it.each(["_abtest", "vtexAbTest", "ab_bucket", "split-test", "optimizely_data", "experiment_id", "x-variant"])(
-    "flags %s",
-    (n) => expect(isExperimentName(n)).toBe(true),
-  );
+  it.each([
+    "_abtest",
+    "vtexAbTest",
+    "ab_bucket",
+    "split-test",
+    "optimizely_data",
+    "experiment_id",
+    "x-variant",
+  ])("flags %s", (n) => expect(isExperimentName(n)).toBe(true));
   // False positives: `ab` inside an ordinary word.
-  it.each(["tab", "label", "cabinet", "_ga", "VtexIdclientAutCookie", "checkout.vtex.com", "table-state"])(
-    "ignores %s",
-    (n) => expect(isExperimentName(n)).toBe(false),
-  );
+  it.each([
+    "tab",
+    "label",
+    "cabinet",
+    "_ga",
+    "VtexIdclientAutCookie",
+    "checkout.vtex.com",
+    "table-state",
+  ])("ignores %s", (n) => expect(isExperimentName(n)).toBe(false));
 });
 
 describe("extractSignals", () => {
@@ -59,7 +69,11 @@ describe("extractSignals", () => {
 
   it("a plain session has no signals", () => {
     const got = extractSignals(
-      raw({ cookies: [{ name: "_ga", value: "1" }], storage: [{ name: "cart", value: "1" }], headers: { "cache-control": "x" } }),
+      raw({
+        cookies: [{ name: "_ga", value: "1" }],
+        storage: [{ name: "cart", value: "1" }],
+        headers: { "cache-control": "x" },
+      }),
     );
     expect(got).toEqual([]);
   });
@@ -133,7 +147,10 @@ describe("groupVariants", () => {
   });
 
   it("same structure with signals → none, but says the signals were there", () => {
-    const r = groupVariants("https://x", null, [s(1, "aaa", ["cookie:_abtest=A"]), s(2, "aaa", ["cookie:_abtest=A"])]);
+    const r = groupVariants("https://x", null, [
+      s(1, "aaa", ["cookie:_abtest=A"]),
+      s(2, "aaa", ["cookie:_abtest=A"]),
+    ]);
     expect(r.verdict).toBe("none");
     expect(r.message).toContain("cookie:_abtest=A");
   });
@@ -141,11 +158,14 @@ describe("groupVariants", () => {
 
 describe("parseCookieFlags", () => {
   it("pins on the prod host at path /, whatever the page path", () => {
-    expect(parseCookieFlags(["_abtest=B", "tok=a=b"], "https://www.example.com/masculino/camisetas")).toEqual([
+    expect(
+      parseCookieFlags(["_abtest=B", "tok=a=b"], "https://www.example.com/masculino/camisetas"),
+    ).toEqual([
       { name: "_abtest", value: "B", domain: "www.example.com", path: "/" },
       { name: "tok", value: "a=b", domain: "www.example.com", path: "/" },
     ]);
   });
   it("no flags → no cookies", () => expect(parseCookieFlags(undefined, "https://x")).toEqual([]));
-  it("rejects a value without a name", () => expect(() => parseCookieFlags(["=B"], "https://x")).toThrow());
+  it("rejects a value without a name", () =>
+    expect(() => parseCookieFlags(["=B"], "https://x")).toThrow());
 });

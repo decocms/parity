@@ -125,12 +125,15 @@ export function groupVariants(
   }
   const inAll = (sig: string) => loaded.every((s) => s.signals.includes(sig));
   const bySig = new Map<string, SessionRead[]>();
-  for (const s of loaded) bySig.set(s.signature as string, [...(bySig.get(s.signature as string) ?? []), s]);
+  for (const s of loaded)
+    bySig.set(s.signature as string, [...(bySig.get(s.signature as string) ?? []), s]);
   const variants: AbVariant[] = [...bySig.entries()].map(([signature, group], i) => ({
     id: String.fromCharCode(65 + i),
     signature,
     sessions: group.map((s) => s.index),
-    signals: (group[0]?.signals ?? []).filter((sig) => !inAll(sig) && group.every((s) => s.signals.includes(sig))),
+    signals: (group[0]?.signals ?? []).filter(
+      (sig) => !inAll(sig) && group.every((s) => s.signals.includes(sig)),
+    ),
   }));
   const signalNote = signals.length ? ` (signals: ${signals.join(", ")})` : "";
   if (variants.length === 1) {
@@ -142,7 +145,10 @@ export function groupVariants(
     };
   }
   const seen = variants
-    .map((v) => `${v.id} (sessions ${v.sessions.join(",")}${v.signals.length ? `; ${v.signals.join(", ")}` : ""})`)
+    .map(
+      (v) =>
+        `${v.id} (sessions ${v.sessions.join(",")}${v.signals.length ? `; ${v.signals.join(", ")}` : ""})`,
+    )
     .join(", ");
   return {
     ...base,
@@ -201,7 +207,8 @@ export async function readAbSession(
           for (const a of Array.from(el.attributes)) {
             if (a.name === "class") {
               for (const t of a.value.split(/\s+/)) if (t && named(t)) attrs.add(`class~=${t}`);
-            } else if (named(a.name.replace(/^data-/, ""))) attrs.add(`${a.name}=${a.value.slice(0, 40)}`);
+            } else if (named(a.name.replace(/^data-/, "")))
+              attrs.add(`${a.name}=${a.value.slice(0, 40)}`);
           }
         }
         const w = window as unknown as Record<string, unknown>;

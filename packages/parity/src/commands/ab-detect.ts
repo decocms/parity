@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { groupVariants, readAbSession, type SessionRead } from "../engine/ab-detect.ts";
+import { type SessionRead, groupVariants, readAbSession } from "../engine/ab-detect.ts";
 import { launchBrowser } from "../engine/browser.ts";
 import type { Viewport } from "../types/schema.ts";
 
@@ -28,7 +28,12 @@ export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
     // cookie jar, and parallel loads add timing noise without adding evidence.
     for (let i = 1; i <= n; i++) {
       sessions.push(
-        await readAbSession(browser, i, { url: opts.url, selector, viewport: opts.viewport, waitMs }),
+        await readAbSession(browser, i, {
+          url: opts.url,
+          selector,
+          viewport: opts.viewport,
+          waitMs,
+        }),
       );
     }
   } finally {
@@ -38,10 +43,15 @@ export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
   if (opts.json) console.log(JSON.stringify(report));
   else {
     const color =
-      report.verdict === "ab-detected" ? chalk.yellow : report.verdict === "none" ? chalk.green : chalk.red;
+      report.verdict === "ab-detected"
+        ? chalk.yellow
+        : report.verdict === "none"
+          ? chalk.green
+          : chalk.red;
     console.log(color(`  ${report.message}`));
     for (const s of sessions) {
-      if (s.signature === null) console.log(chalk.dim(`  session ${s.index}: not read — ${s.error ?? "unknown"}`));
+      if (s.signature === null)
+        console.log(chalk.dim(`  session ${s.index}: not read — ${s.error ?? "unknown"}`));
     }
     if (report.verdict === "ab-detected") {
       console.log(
