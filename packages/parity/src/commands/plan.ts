@@ -40,14 +40,22 @@ import {
   type PageStatus,
 } from "../migrate/plan.ts";
 
-const STATUSES: ComponentStatus[] = ["pending", "partial", "done", "as-is", "upgrade", "skipped"];
+const STATUSES: ComponentStatus[] = [
+  "pending",
+  "partial",
+  "done",
+  "as-is",
+  "upgrade",
+  "skipped",
+  "vanished",
+];
 const PAGE_STATUSES: PageStatus[] = ["pending", "code", "done", "skipped"];
 
 export function planSetStatusCommand(
   dir: string,
   name: string,
   status: string,
-  opts: { create?: "global" | "page" } = {},
+  opts: { create?: "global" | "page"; note?: string } = {},
 ): number {
   if (!STATUSES.includes(status as ComponentStatus)) {
     console.error(chalk.red(`Invalid status "${status}". Use one of: ${STATUSES.join(", ")}`));
@@ -59,12 +67,16 @@ export function planSetStatusCommand(
     return 1;
   }
   const existed = plan.components.length;
-  const component = setComponentStatus(
-    plan,
-    name,
-    status as ComponentStatus,
-    opts.create ? { create: { scope: opts.create } } : {},
-  );
+  let component: ReturnType<typeof setComponentStatus>;
+  try {
+    component = setComponentStatus(plan, name, status as ComponentStatus, {
+      ...(opts.create ? { create: { scope: opts.create } } : {}),
+      note: opts.note,
+    });
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
+    return 1;
+  }
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
     console.error(
@@ -337,6 +349,8 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   console.log(
     chalk.bold(`\nMigration plan — ${plan.url}${plan.target.name ? ` → ${plan.target.name}` : ""}`),
   );
+  // Only shown when present, so plans that never used the status print exactly as before.
+  const vanished = c.byStatus.vanished ? `, ${chalk.gray(`${c.byStatus.vanished} vanished`)}` : "";
   console.log(
     `\n${chalk.bold("Components")} (${c.total}): ` +
       `${chalk.green(`${c.byStatus.done} done`)}, ` +
@@ -344,7 +358,7 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
       `${chalk.red(`${c.byStatus.pending} pending`)}, ` +
       `${chalk.cyan(`${c.byStatus.upgrade} upgrade`)}, ` +
       `${chalk.gray(`${c.byStatus["as-is"]} as-is`)}, ` +
-      `${chalk.gray(`${c.byStatus.skipped} skipped`)}`,
+      `${chalk.gray(`${c.byStatus.skipped} skipped`)}${vanished}`,
   );
   // Reported apart from `settled`: "we tolerated a difference" and "we did it better" are the
   // two lines a stakeholder asks about, and both look like "not equal" to the visual diff.
@@ -372,6 +386,11 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   }
   if (c.settledByStatus.skipped.length) {
     console.log(chalk.gray(`  skipped: ${c.settledByStatus.skipped.join(", ")}`));
+  }
+  if (c.settledByStatus.vanished.length) {
+    console.log(
+      chalk.gray(`  gone from prod, shipped disabled: ${c.settledByStatus.vanished.join(", ")}`),
+    );
   }
   for (const r of c.remaining) {
     const tag = r.status === "partial" ? chalk.yellow("partial") : chalk.red("pending");

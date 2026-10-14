@@ -274,8 +274,11 @@ function printSummary(report: BenchmarkReport): void {
         ps?.ok === false || cs.ok === false
           ? chalk.red(`  ✗ ERRO: ${cs.ok === false ? "cand" : "prod"} ${cs.note ?? ""}`)
           : "";
+      const cold = [ps?.prefetched === false ? "prod" : "", cs.prefetched === false ? "cand" : ""]
+        .filter(Boolean)
+        .join("+");
       console.log(
-        `      ${cs.step.padEnd(16)} prod ${fmt(ps?.ms ?? 0).padStart(8)}   cand ${fmt(cs.ms).padStart(8)}${flag}`,
+        `      ${cs.step.padEnd(16)} prod ${fmt(ps?.ms ?? 0).padStart(8)}   cand ${fmt(cs.ms).padStart(8)}${flag}${cold ? chalk.dim(`  sem prefetch: ${cold}`) : ""}`,
       );
     }
   }

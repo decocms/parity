@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heatmapCommand } from "../../src/commands/heatmap.ts";
-import { migrateCommand } from "../../src/commands/migrate.ts";
+import { captureViewportVariants, migrateCommand } from "../../src/commands/migrate.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -74,5 +74,13 @@ describe("storageState threading", () => {
     newContext.mockClear();
     await expect(migrateCommand({ ...base, outDir: tmp.path })).rejects.toThrow("no browser");
     expect(newContext.mock.calls[0]?.[1]).not.toHaveProperty("storageState");
+  });
+
+  it("capture's --component-viewports pass logs in too", async () => {
+    // A failed extra viewport is recorded, not thrown — only the options matter here.
+    await captureViewportVariants({} as never, "https://x.test/", ["desktop"], [], tmp.path, {
+      storageState: ".auth/prod.json",
+    });
+    expect(newContext.mock.calls[0]?.[1]).toMatchObject({ storageState: ".auth/prod.json" });
   });
 });

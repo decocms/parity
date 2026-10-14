@@ -69,6 +69,24 @@ rejecting.
    is `inconclusive`. Do not retry the command because the shell reported
    failure; read the JSON.
 
+   **Prod matched nothing → check whether the component is gone, before
+   anything else.** When a viewport's `prod.matches` is `0` and the page itself
+   loaded (no `prod.error`, the page screenshot is a real page), the component
+   may have been taken off prod since the capture — a campaign banner that
+   ended. That is neither a defect nor an unreadable instrument, so neither
+   `differs` nor `inconclusive` describes it. Re-check twice, both after
+   consent dismissal and a scroll:
+   - `parity section --prod <prod_url> --cand <cand_url> --selector '<selector>' --viewport desktop`
+     (dismisses the cookie/consent banner and scrolls before it looks);
+   - `parity locate --prod <prod_url> --cand <cand_url> --label '<the text the component started with in the capture>'`
+     (scrolls the whole page and matches by copy, so a selector that merely
+     drifted on prod still finds the element).
+   If either finds it, the selector is wrong — that is `inconclusive`, go on to
+   step 3. If both come back empty on prod, report `"verdict": "vanished"`
+   (`approved: false`, `diffPixels: null`, one finding saying what you ran and
+   what prod returned). Do not record it with `plan verify`; the orchestrator
+   applies the vanished rule in `triage-fix.md`, which owns that row.
+
 3. **`inconclusive` → reject**, quoting the `reason`. Do not retry with
    different flags to get a cleaner answer; there is no flag that loosens this
    gate, and an `inconclusive` is telling you something real (the selector
@@ -148,7 +166,8 @@ or
 
 `PARITY_RESULT: {"approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": ["<file:line — what to change>"]}`
 
-`verdict` is `parity heatmap`'s aggregate, verbatim. Fill the rest like this,
+`verdict` is `parity heatmap`'s aggregate, verbatim — except `vanished`, which
+only step 2's re-check can produce. Fill the rest like this,
 so two runs of the same situation produce the same object:
 
 - `diffPixels` — the sum across every viewport that `differs`. `0` when the

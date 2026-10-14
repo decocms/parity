@@ -20,7 +20,19 @@ const CHOICES: Array<{ value: ComponentStatus; label: string; hint: string }> = 
   { value: "upgrade", label: "upgrade", hint: "the target should be better than prod — say how" },
   { value: "pending", label: "pending", hint: "not ported yet" },
   { value: "skipped", label: "skipped", hint: "not migrating this" },
+  { value: "vanished", label: "vanished", hint: "was live at capture, gone from prod now — built and shipped disabled" },
 ];
+
+const NOTE_LABEL = {
+  "as-is": "why it stays as it is",
+  upgrade: "what should improve",
+  vanished: "when it was captured and why it is gone from prod",
+} as const;
+const NOTE_PLACEHOLDER = {
+  "as-is": "e.g. the FastStore footer is the brand's new one",
+  upgrade: "e.g. sticky on scroll, 4 columns on desktop",
+  vanished: "e.g. 2026-10-01: campaign banner ended; shipped disabled in the CMS",
+} as const;
 
 // Stable across renders: an inline `() => {}` breaks ComparePanes' memo.
 const NO_NOTE = () => undefined;
@@ -115,8 +127,8 @@ export function ComponentView({
   const warn = suspicious(d);
   const save = async () => {
     if (!choice) return;
-    if ((choice === "as-is" || choice === "upgrade") && !note.trim()) {
-      setMsg({ ok: false, text: `Say ${choice === "as-is" ? "why it stays as it is" : "what should improve"} — an accepted divergence with no reason looks like a forgotten gap.` });
+    if ((choice === "as-is" || choice === "upgrade" || choice === "vanished") && !note.trim()) {
+      setMsg({ ok: false, text: `Say ${NOTE_LABEL[choice]} — a decision with no reason looks like a forgotten gap.` });
       return;
     }
     const r = await setComponentStatus(d.name, choice, {
@@ -218,16 +230,14 @@ export function ComponentView({
                 </button>
               ))}
             </div>
-            {(choice === "as-is" || choice === "upgrade") && (
+            {(choice === "as-is" || choice === "upgrade" || choice === "vanished") && (
               <label className="flex flex-col gap-1">
-                <span className="text-muted-foreground">
-                  {choice === "as-is" ? "Why it stays as it is" : "What should improve"}
-                </span>
+                <span className="text-muted-foreground">{NOTE_LABEL[choice]}</span>
                 <textarea
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   rows={4}
-                  placeholder={choice === "as-is" ? "e.g. the FastStore footer is the brand's new one" : "e.g. sticky on scroll, 4 columns on desktop"}
+                  placeholder={NOTE_PLACEHOLDER[choice]}
                   className="rounded border border-input bg-background p-2 outline-none focus:ring-2 focus:ring-ring/20"
                 />
               </label>

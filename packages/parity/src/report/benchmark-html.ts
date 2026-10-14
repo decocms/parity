@@ -227,6 +227,22 @@ function renderStep(
     : `<div class="step-delta" style="color:${tone}"><strong>${pctChange(p, c)}</strong>
          <span class="step-delta-sub">${L("vs. Fresh", "vs. Fresh", lang)}</span></div>`;
 
+  // #259: a hover that never produced a `Sec-Purpose: prefetch` request means the
+  // bar is a cold navigation. Say so, or it reads as the prefetch-enabled number.
+  const coldSides = [
+    prodStep?.prefetched === false ? "Fresh" : "",
+    candStep?.prefetched === false ? "TanStack" : "",
+  ]
+    .filter(Boolean)
+    .join(" + ");
+  const coldNote = coldSides
+    ? `<div class="step-note">${L(
+        `Sem prefetch (${coldSides}): nenhum request Sec-Purpose: prefetch antes do clique — tempo de navegação fria.`,
+        `No prefetch (${coldSides}): no Sec-Purpose: prefetch request before the click — cold navigation time.`,
+        lang,
+      )}</div>`
+    : "";
+
   return `
   <section class="step${failed ? " step-failed" : ""}">
     <div class="step-head">
@@ -239,6 +255,7 @@ function renderStep(
       ${subSteps}
     </div>
     ${failed ? `<div class="step-note step-note-err">⚠ ${L(failNote, failNote, lang)}</div>` : candStep?.note ? `<div class="step-note">${L(candStep.note, candStep.note, lang)}</div>` : ""}
+    ${coldNote}
     <div class="step-shots">
       ${figure(shotKey ? prod.screenshots[shotKey] : undefined, "Fresh", prodFailed ? DECK.bad : DECK.faint, prodStep?.url, scroll)}
       ${figure(shotKey ? cand.screenshots[shotKey] : undefined, "TanStack", candFailed ? DECK.bad : DECK.soft, candStep?.url, scroll)}

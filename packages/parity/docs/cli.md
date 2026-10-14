@@ -105,7 +105,7 @@ The field is absent when a run has none. Findings whose validity depends on one 
 marked `inconclusive`, which already keeps them out of the score (`engine/verdict.ts`) and off the
 blocking path — see the SSR / no-JS row in `docs/checks.md`.
 
-| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`skipped` in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
+| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`as-is`/`upgrade`/`skipped`/`vanished` (`vanished` requires `--note`) in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
 | `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
 | `parity prompt` | Export issues as a Markdown prompt for any LLM |
 | `parity explain` | LLM deep-dive on a specific issue (needs API key) |
@@ -1497,7 +1497,32 @@ load on **both** sites (from the prod home's nav), and each side is measured on
 **home-load → click to page A → click to page B** with the same warm-context /
 median / Lighthouse scaffolding. This is exactly the click→content timing that a
 Speculation-Rules / hover-prefetch setup improves. The commerce journey above is
-unchanged.
+unchanged. Before each content hop the anchor is revealed (untimed): the mobile
+hamburger is opened and dropdown triggers are **clicked** (deco dropdowns open on
+click, not hover) until the target link is visible, so the hop is a real hover →
+click instead of a cold `goto`. Nav items that own a submenu are dropdown toggles,
+not pages, and are skipped during discovery.
+
+**Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
+hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
+`prefetch;prerender`) request for the target between the **start of the current
+document and the click**, as `prefetched` on the step in `report.json`. The request
+listener is attached when the browser context is created, so a prefetch fired at page
+load by an `eagerness: eager`/`immediate` rule counts as well as a hover-triggered
+one. `prefetched: false` means that whole window was observed and no prefetch
+happened: the report says so under the bars ("Sem prefetch / No prefetch") and the
+CLI summary tags it `sem prefetch: prod|cand`, so it is never read as a
+prefetch-enabled number. `prefetched: "unknown"` means the window was not fully
+observed (document start unreadable, listener attached late); nothing is printed for
+it, because "no prefetch" would then be a claim nobody checked. A phase is `true`
+only when every measured pass was; any `"unknown"` pass makes it `"unknown"`.
+
+On **mobile** viewports the click is a press → 500 ms hold → release (clock starts at
+the release), because Chromium's `eagerness: moderate` triggers on pointerdown there,
+not on hover. When the time comes from a `goto` instead of a click — no visible link,
+or a click that did not navigate within 6 s (a dropdown toggle, an intercepted click)
+— the step note says "medido via goto … sem hover/prefetch" and `prefetched` is left
+out, instead of passing the goto off as a click time.
 
 | Flag | What it does |
 | --- | --- |

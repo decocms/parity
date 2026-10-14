@@ -191,10 +191,10 @@ export function createTools(ctx: ToolContext): ToolDef[] {
     {
       name: "SET_STATUS",
       description:
-        "Flip a component's porting status: pending | partial | done | as-is | upgrade | skipped. `as-is` and `upgrade` mean 'stop opening work for this' and are the USER's call — an agent setting them itself is how a real gap disappears from view.",
+        "Flip a component's porting status: pending | partial | done | as-is | upgrade | skipped | vanished. `as-is` and `upgrade` mean 'stop opening work for this' and are the USER's call — an agent setting them itself is how a real gap disappears from view. `vanished` = was live at capture, gone from prod now — built and shipped disabled; requires `note` (\"<capture date>: <why>\").",
       inputSchema: {
         type: "object",
-        properties: { name: STR, status: STR },
+        properties: { name: STR, status: STR, note: STR },
         required: ["name", "status"],
         additionalProperties: false,
       },
@@ -203,14 +203,24 @@ export function createTools(ctx: ToolContext): ToolDef[] {
         const name = str(args, "name");
         const status = str(args, "status");
         if (!name || !status) return fail("name and status are required");
-        const allowed = ["pending", "partial", "done", "as-is", "upgrade", "skipped"];
+        const allowed = ["pending", "partial", "done", "as-is", "upgrade", "skipped", "vanished"];
         if (!allowed.includes(status)) {
           return fail(`invalid status "${status}". Use one of: ${allowed.join(", ")}`);
         }
-        return mutate(ctx, (plan) => {
-          const c = setComponentStatus(plan, name, status as Parameters<typeof setComponentStatus>[2]);
-          return c ? `${c.name} → ${status}` : null;
-        });
+        const note = str(args, "note") ?? undefined;
+        try {
+          return mutate(ctx, (plan) => {
+            const c = setComponentStatus(
+              plan,
+              name,
+              status as Parameters<typeof setComponentStatus>[2],
+              { note },
+            );
+            return c ? `${c.name} → ${status}` : null;
+          });
+        } catch (err) {
+          return fail((err as Error).message);
+        }
       },
     },
     {

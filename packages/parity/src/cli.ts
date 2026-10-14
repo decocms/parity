@@ -385,10 +385,14 @@ program
   .addCommand(
     new Command("set-status")
       .description(
-        "Mark a component's outcome as the orchestrator works. `as-is` = divergence accepted (prod is still the reference); `upgrade` = the target is deliberately ahead, so prod is NOT the reference — pair it with `plan set-reference`.",
+        "Mark a component's outcome as the orchestrator works. `as-is` = divergence accepted (prod is still the reference); `upgrade` = the target is deliberately ahead, so prod is NOT the reference — pair it with `plan set-reference`; `vanished` = was live at capture, gone from prod now — built and shipped disabled (requires --note).",
       )
       .argument("<name>", "Component name (case- and separator-insensitive)")
-      .argument("<status>", "pending | partial | done | as-is | upgrade | skipped")
+      .argument("<status>", "pending | partial | done | as-is | upgrade | skipped | vanished")
+      .option(
+        "--note <text>",
+        'Why, stored as the row\'s reference note. Required for `vanished`: "<capture date>: <why it is gone from prod>".',
+      )
       .option(
         "--create <scope>",
         "Create the row when the capture never found this component — `global` or `page`. A zero-height overlay header or a portal-rendered panel can be missed by detection, which leaves the plan unable to hold a decision about it. Recorded as origin `manual`, so it stays visible that somebody added it rather than the capture observing it.",
@@ -406,6 +410,7 @@ program
         process.exit(
           planSetStatusCommand(opts.dir, name, status, {
             create: opts.create as "global" | "page" | undefined,
+            note: opts.note,
           }),
         );
       }),
@@ -1771,6 +1776,11 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       "Comma-separated viewports for theme + site screenshots (e.g. mobile,desktop). Default: --viewport only.",
     )
     .option(
+      "--component-viewports",
+      "Also capture every component at the non-primary --viewports. Keeps a per-viewport HTML only when it differs from the primary (normalised) and a screenshot only when its bytes differ. Costs one extra page load per viewport per page.",
+      false,
+    )
+    .option(
       "--sample <spec>",
       "Extra pages to sample from the sitemap by kind, e.g. 'plp=2,pdp=2,other=3,search=1' (other = institutional). Default samples a few of each incl. institutional pages.",
     )
@@ -1812,6 +1822,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
         noSourceHunt: !opts.sourceHunt,
           viewport: opts.viewport,
           viewports: opts.viewports,
+          componentViewports: opts.componentViewports,
           sample: opts.sample,
           storageState: opts.storageState,
           format: opts.format,
