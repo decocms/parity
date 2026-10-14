@@ -40,7 +40,8 @@ export function isExperimentName(name: string): boolean {
 /** What one fresh session saw, before filtering. */
 export interface RawSession {
   cookies: Array<{ name: string; value: string }>;
-  storageKeys: string[];
+  /** localStorage + sessionStorage; the value is what a pin via --prod-storage-state has to reproduce. */
+  storage: Array<{ name: string; value: string }>;
   headers: Record<string, string>;
   /** `data-variant=B`, `class~=card--variant-b`, `ab-test=1` — already filtered in the page. */
   attrs: string[];
@@ -51,7 +52,8 @@ export interface RawSession {
 export function extractSignals(raw: RawSession): string[] {
   const out = new Set<string>();
   for (const c of raw.cookies) if (isExperimentName(c.name)) out.add(`cookie:${c.name}=${c.value}`);
-  for (const k of raw.storageKeys) if (isExperimentName(k)) out.add(`storage:${k}`);
+  for (const k of raw.storage)
+    if (isExperimentName(k.name)) out.add(`storage:${k.name}=${k.value.slice(0, 40)}`);
   for (const [h, v] of Object.entries(raw.headers))
     if (isExperimentName(h)) out.add(`header:${h}=${v}`);
   for (const a of raw.attrs) out.add(`attr:${a}`);
@@ -186,9 +188,12 @@ export async function readAbSession(
       ({ sel, globals, pattern }) => {
         const re = new RegExp(pattern, "i");
         const named = (n: string) => re.test(n.replace(/([a-z])([A-Z])/g, "$1_$2"));
-        const storageKeys: string[] = [];
+        const storage: Array<{ name: string; value: string }> = [];
         for (const s of [localStorage, sessionStorage])
-          for (let i = 0; i < s.length; i++) storageKeys.push(s.key(i) ?? "");
+          for (let i = 0; i < s.length; i++) {
+            const name = s.key(i) ?? "";
+            storage.push({ name, value: s.getItem(name) ?? "" });
+          }
         const attrs = new Set<string>();
         const root = (sel ? document.querySelector(sel) : null) ?? document.body;
         for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
@@ -201,7 +206,7 @@ export async function readAbSession(
         }
         const w = window as unknown as Record<string, unknown>;
         return {
-          storageKeys,
+          storage,
           attrs: [...attrs],
           globals: globals.filter((g) => w[g] !== undefined),
         };

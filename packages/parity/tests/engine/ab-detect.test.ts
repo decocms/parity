@@ -12,7 +12,7 @@ import type { BoxNode } from "../../src/engine/box-tree.ts";
 
 const raw = (over: Partial<RawSession> = {}): RawSession => ({
   cookies: [],
-  storageKeys: [],
+  storage: [],
   headers: {},
   attrs: [],
   globals: [],
@@ -39,7 +39,10 @@ describe("extractSignals", () => {
           { name: "_abtest", value: "B" },
           { name: "_ga", value: "GA1.2.3" },
         ],
-        storageKeys: ["optimizely_data", "cart"],
+        storage: [
+          { name: "optimizely_data", value: "{}" },
+          { name: "cart", value: "1" },
+        ],
         headers: { "x-experiment": "plp-card", "content-type": "text/html" },
         attrs: ["data-variant=B"],
         globals: ["optimizely"],
@@ -50,13 +53,13 @@ describe("extractSignals", () => {
       "cookie:_abtest=B",
       "global:optimizely",
       "header:x-experiment=plp-card",
-      "storage:optimizely_data",
+      "storage:optimizely_data={}",
     ]);
   });
 
   it("a plain session has no signals", () => {
     const got = extractSignals(
-      raw({ cookies: [{ name: "_ga", value: "1" }], storageKeys: ["cart"], headers: { "cache-control": "x" } }),
+      raw({ cookies: [{ name: "_ga", value: "1" }], storage: [{ name: "cart", value: "1" }], headers: { "cache-control": "x" } }),
     );
     expect(got).toEqual([]);
   });
