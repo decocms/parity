@@ -1283,7 +1283,10 @@ Per URL and trigger, on a fresh load: read the `<html>` box width and the x of
 `--anchor` (default `header a`) at rest, click the trigger, wait for the overlay
 to open, read again, close it (`--close` selector, default Escape), read again.
 Any delta over 0.5px is an `overlay-layout-shift`, printed with the phase, the
-metric and the px. Fix: `html { scrollbar-gutter: stable }` once in global CSS.
+metric and the px. Fix: have the scroll lock set `scrollbar-gutter: stable` on
+`html` while it is active, or pad the lock by the scrollbar width. Not a permanent
+global gutter: that reserves ~15px even where the scrollbar is overlay or hidden,
+so every page at rest is narrower than prod.
 
 | Result | Exit | Meaning |
 | --- | --- | --- |

@@ -82,6 +82,15 @@ user which wins, per surface**, and put the answer in the issue and PR body so t
 next defect on that surface does not re-litigate it. Never pick silently, and
 never set `as-is`/`upgrade` for them.
 
+**Decision log.** The default rule is "identical to prod, including prod's
+bugs" — an optimistic add-to-cart with no error UI, a back-in-stock button that
+does nothing, a dead category page. Every exception, and every confirmation that
+a prod bug is kept on purpose, is an owner decision: append it to
+`state.decisions` with the date, and when it is about one component also put it
+on that plan row (`parity plan set-status <name> as-is --note "<YYYY-MM-DD>:
+<decision>"`) — the plan is committed, the state file is not. Without a dated
+entry the next fixer "fixes" the kept bug, or the next reviewer reopens it.
+
 **Three gates, and they are not the same gate.** `reviewer` reads the diff — does
 this code obey the target's conventions and pass its lint/type gate. `qa` looks
 at the rendered result — is it pixel-identical to prod, at every viewport. A PR
@@ -337,6 +346,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // taken before its first write. Created once; a resume reuses both.
   "cms": { "branchId": null, "snapshot": null },  // snapshot: the `parity cms export` dir
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
+  "decisions": [],                // [{date, surface, decision, why}] — owner decisions that deviate from (or knowingly keep) prod behaviour
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports

@@ -101,9 +101,11 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    FastStore default-imports it and the build fails otherwise. For TanStack:
    Tailwind utilities, export in index.tsx + schema. **Overlays (drawer, sheet,
    modal, minicart) must not change page width on open/close**: scroll lock removes
-   the scrollbar and the page jumps. Put `html { scrollbar-gutter: stable }` in the
-   global CSS once (or pad by the scrollbar width); never hide the scrollbar
-   without compensating.
+   the scrollbar and the page jumps. Set `scrollbar-gutter: stable` on `html` while
+   the lock is active (or pad by the scrollbar width) — not permanently, which
+   narrows every page where the scrollbar is overlay/hidden; never hide the
+   scrollbar without compensating. Details:
+   `skills/knowledge/ui/interaction-fidelity.md` §4.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)

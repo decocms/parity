@@ -105,10 +105,44 @@ gestures is a bot or a bounce. But the fallback must not be a short timer chosen
 to duck a lab run, and the data an input-less session owes has to be delivered
 another way (send it on `visibilitychange`/`pagehide`).
 
-And do not write lab-agent detection. There is no `Chrome-Lighthouse` token any
-more, and `navigator.webdriver` is `false` because the launcher does not pass
-`--enable-automation`. Verified against a probe page reporting its own runtime.
-Nothing in that runtime separates an audit from a human who has not moved yet.
+And do not write lab-agent detection — but know which lab you are in, because
+the two that matter disagree:
+
+- **A launcher-driven Lighthouse run** (local, `chrome-launcher`): no
+  `Chrome-Lighthouse` token in the UA, and `navigator.webdriver` is `false`
+  because the launcher does not pass `--enable-automation`. Verified against a
+  probe page reporting its own runtime. Nothing there separates an audit from a
+  human who has not moved yet.
+- **Real PageSpeed Insights DOES send `Chrome-Lighthouse`** in its User-Agent.
+  Measured on a FastStore v4 → TanStack/Nuvemshop migration: `@decocms/blocks`
+  lists `lighthouse` in `BOT_UA_SUBSTRINGS`, so PSI was served the **bot
+  variant** — every Lazy section rendered eagerly, a 9.26 MB PDP, and a cold
+  `__bot=1` cache bucket. The PSI score measured a page no shopper gets.
+  Upstream fix: decocms/blocks#660. Until it ships on your version, a local
+  Lighthouse score and a PSI score are not the same page; compare PSI only
+  against PSI.
+
+The rule stands either way: do not branch the storefront on a lab UA. The
+second bullet is the framework doing exactly that, and it costs the score it
+was meant to protect.
+
+## Measure the event SHAPE on prod before porting
+
+Presence is not shape. A GTM ecommerce store pushes `{event, ecommerce: {…}}`,
+each preceded by an `{ecommerce: null}` reset, and fires `view_item_list` per
+visible row or slide — not once per list. A dispatch helper that pushes flat
+params (`{event, item_id, …}`) satisfies the beacon check and breaks every
+ecommerce report. Record a few real pushes from prod's `dataLayer` (home shelf
+scroll, PLP, PDP, add-to-cart) and port to that shape. `parity` does not diff
+`dataLayer` payloads today.
+
+## View triggers need a sentinel, not the wrapper
+
+`data-event` view triggers built on `IntersectionObserver` with
+`threshold: 0.5` never fire on a wrapper taller than twice the viewport — half
+of it is never visible at once. That is most product lists and every PLP grid.
+Observe a zero-height sentinel per product or per list instead (one element at
+the top edge, `threshold: 0`), so "seen" means "entered the viewport".
 
 ## Porting checklist
 
@@ -119,6 +153,9 @@ Nothing in that runtime separates an audit from a human who has not moved yet.
       the source emitted from a framework hook the target does not have.
 - [ ] Load-gates and send-gates placed at the right seams.
 - [ ] `dataLayer` delivery deferred past paint.
+- [ ] Event shape matches prod (`ecommerce` envelope + `null` reset, per-row
+      `view_item_list`), checked against recorded prod pushes.
+- [ ] View triggers observe a sentinel, not a tall wrapper.
 - [ ] Consent: defaults inline in `<head>`, granular state migrated from any
       legacy key, revocation signals vendors explicitly, deploy order agreed with
       whoever owns the container.
