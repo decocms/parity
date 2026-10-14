@@ -1,7 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { extractOrderedProductHrefs, sortOrderChanged } from "./lib/plp-sort-order.ts";
-import { discoverPlpFromHome, pickPlpUrl } from "./plp-pagination.ts";
+import { resolvePlpUrl } from "./plp-pagination.ts";
 
 /**
  * PLP sort parity — fetch-based, no Playwright (mirrors `plp-pagination.ts`).
@@ -128,14 +128,4 @@ function withQuery(url: string, queryStr: string): string {
     const sep = url.includes("?") ? "&" : "?";
     return `${url}${sep}${queryStr}`;
   }
-}
-
-async function resolvePlpUrl(
-  flows: CheckContext["prodFlows"],
-  pages: CheckContext["prodPages"],
-): Promise<string | null> {
-  const fromFlow = pickPlpUrl(flows);
-  if (fromFlow) return fromFlow;
-  if (pages.length > 0) return await discoverPlpFromHome(pages[0]!.url);
-  return null;
 }

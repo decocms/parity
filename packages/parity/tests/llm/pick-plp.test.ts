@@ -76,4 +76,35 @@ describe("pickCategoryLink", () => {
     const out = await pickCategoryLink(cands);
     expect(out).toEqual(cands[0]);
   });
+
+  // #478: on a mobile header the account/cart links are often the only
+  // visible ones — they must never come back as "the category".
+  it("never picks a login/account/cart link, even when it is the only candidate", async () => {
+    expect(await pickCategoryLink([{ text: "Login", href: "/login" }])).toBeNull();
+    expect(
+      await pickCategoryLink([
+        { text: "Entrar", href: "/api/io/login" },
+        { text: "Minha conta", href: "/account" },
+        { text: "", href: "/cart" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("skips past a leading Login link to the real category", async () => {
+    const cands = [
+      { text: "Login", href: "/login" },
+      { text: "Masculino", href: "/masculino" },
+    ];
+    expect(await pickCategoryLink(cands)).toEqual(cands[1]);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the desktop pick unchanged when no account link is present", async () => {
+    const cands = [
+      { text: "Masculino", href: "/masculino" },
+      { text: "Feminino", href: "/c/feminino" },
+    ];
+    expect(await pickCategoryLink(cands)).toEqual(cands[1]);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
 });
