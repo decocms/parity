@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { acceptAdd, acceptRemove } from "../../src/commands/accept.ts";
+import { evaluateFailOnGate } from "../../src/commands/run.ts";
 import { applyAcceptedFindings, withoutAccepted } from "../../src/diff/expected-divergence.ts";
 import { computeVerdict } from "../../src/engine/verdict.ts";
 import { type CheckResult, ExpectedDivergence, type Issue } from "../../src/types/schema.ts";
@@ -119,6 +120,47 @@ describe("applyAcceptedFindings (#481)", () => {
     // A typo'd scope can never match, so it is stale every run instead of silently inert.
     const typo = { check: "meta-seo-parit", note: "typo" };
     expect(applyAcceptedFindings(fixture(), [typo]).stale).toEqual([typo]);
+  });
+
+  it("a NEW critical under a check-wide acceptance stays counted and trips --fail-on", () => {
+    const checks = fixture();
+    const critical = makeIssue({
+      id: "tp:crit",
+      check: "third-party-scripts-parity",
+      severity: "critical",
+      page: "/::desktop",
+      summary: "checkout script missing in cand",
+    });
+    checks[0]!.issues.push(critical);
+    const { accepted, bySeverity } = applyAcceptedFindings(checks, [
+      { check: "network", note: "trackers dropped" },
+    ]);
+    expect(accepted).toBe(2);
+    expect(bySeverity).toEqual({ critical: 0, high: 2, medium: 0, low: 0 });
+    expect(critical.accepted).toBeUndefined();
+
+    const remaining = withoutAccepted(checks);
+    const remainingIssues = remaining.flatMap((c) => c.issues);
+    const headline = computeVerdict(remaining, remainingIssues, { pagesAnalyzed: 2 });
+    expect(headline.critical).toBe(1);
+    expect(headline.status).toBe("fail");
+    expect(evaluateFailOnGate(remainingIssues, ["critical"], headline.status).exitCode).toBe(1);
+  });
+
+  it("the same critical accepted by explicit id is excluded", () => {
+    const checks = fixture();
+    checks[0]!.issues.push(
+      makeIssue({ id: "tp:crit", check: "third-party-scripts-parity", severity: "critical" }),
+    );
+    const { bySeverity } = applyAcceptedFindings(checks, [
+      { check: "network", note: "trackers dropped" },
+      { id: "tp:crit", note: "decided with the user: this script is not ported" },
+    ]);
+    expect(bySeverity.critical).toBe(1);
+    const remaining = withoutAccepted(checks);
+    const remainingIssues = remaining.flatMap((c) => c.issues);
+    expect(computeVerdict(remaining, remainingIssues, { pagesAnalyzed: 2 }).critical).toBe(0);
+    expect(evaluateFailOnGate(remainingIssues, ["critical"]).exitCode).toBe(0);
   });
 
   it("rejects an entry with no scope at all", () => {

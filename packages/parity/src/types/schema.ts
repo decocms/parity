@@ -738,7 +738,16 @@ export const Run = z.object({
    * User-accepted findings (#481). `stale` lists acceptances whose scope ran but matched nothing —
    * the difference is gone, so the entry should be removed rather than silently kept.
    */
-  acceptedFindings: z.object({ count: z.number(), stale: z.array(ExpectedDivergence) }).optional(),
+  acceptedFindings: z
+    .object({
+      count: z.number(),
+      /** Accepted findings per severity, so a total never hides what was accepted. */
+      bySeverity: z
+        .object({ critical: z.number(), high: z.number(), medium: z.number(), low: z.number() })
+        .optional(),
+      stale: z.array(ExpectedDivergence),
+    })
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 

@@ -73,6 +73,13 @@ export function acceptAdd(
   raw.expectedDivergences = [...entries(raw), parsed.data];
   write(cwd, raw);
   console.log(chalk.green(`✔ accepted as-is: ${describe(parsed.data)}`));
+  if (!parsed.data.id) {
+    console.log(
+      chalk.yellow(
+        "⚠ broad rule (no --id): it will NOT cover critical findings — those stay in the score, top issues and --fail-on. Accept a critical one by its exact --id.",
+      ),
+    );
+  }
   return 0;
 }
 

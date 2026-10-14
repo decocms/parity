@@ -65,13 +65,22 @@ export function partitionExpectedSections(
  * motivating cases (third-party trackers, an image CDN, SEO copy) repeat on every page, and one
  * decision should not need one rule per page. Set `page` (or `id`) to accept a single occurrence —
  * the same check on another page is then still reported.
+ *
+ * A `critical` finding is only accepted by an entry naming its exact `id`. A check-wide rule is
+ * written once against today's findings and then applies to every later run, so without this a
+ * NEW critical one under `--check network` would vanish from the score, top issues and `--fail-on`.
  */
 export function applyAcceptedFindings(
   checks: CheckResult[],
   expected: ExpectedDivergence[],
-): { accepted: number; stale: ExpectedDivergence[] } {
+): {
+  accepted: number;
+  bySeverity: Record<Issue["severity"], number>;
+  stale: ExpectedDivergence[];
+} {
   const rules = expected.filter((e) => e.check || e.id);
-  if (rules.length === 0) return { accepted: 0, stale: [] };
+  const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
+  if (rules.length === 0) return { accepted: 0, bySeverity, stale: [] };
   const hits = new Set<ExpectedDivergence>();
   let accepted = 0;
   for (const check of checks) {
@@ -81,6 +90,7 @@ export function applyAcceptedFindings(
       hits.add(rule);
       issue.accepted = { note: rule.note };
       accepted++;
+      bySeverity[issue.severity]++;
     }
   }
   // Stale only when the scope actually ran: under `--only seo` a `network` acceptance matched
@@ -92,10 +102,11 @@ export function applyAcceptedFindings(
       ? true
       : ran.some((name) => name === scope || moduleOfCheck(name) === scope);
   const stale = rules.filter((r) => !hits.has(r) && (!r.check || scopeRan(r.check)));
-  return { accepted, stale };
+  return { accepted, bySeverity, stale };
 }
 
 function ruleMatches(rule: ExpectedDivergence, issue: Issue): boolean {
+  if (issue.severity === "critical" && !rule.id) return false;
   if (rule.id && rule.id !== issue.id) return false;
   if (rule.check && rule.check !== issue.check && moduleOfCheck(issue.check) !== rule.check)
     return false;
@@ -116,4 +127,10 @@ export function withoutAccepted(checks: CheckResult[]): CheckResult[] {
     if (issues.length === c.issues.length) return c;
     return { ...c, issues, status: issues.length === 0 ? "pass" : c.status };
   });
+}
+
+/** ` (0 critical, 3 high, 9 medium, 2 low)` — empty for reports written before the breakdown. */
+export function formatAcceptedSeverities(by?: Record<Issue["severity"], number>): string {
+  if (!by) return "";
+  return ` (${by.critical} critical, ${by.high} high, ${by.medium} medium, ${by.low} low)`;
 }

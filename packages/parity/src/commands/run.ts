@@ -6,7 +6,11 @@ import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
-import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
+import {
+  applyAcceptedFindings,
+  formatAcceptedSeverities,
+  withoutAccepted,
+} from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -1581,7 +1585,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
-          ? { count: acceptance.accepted, stale: acceptance.stale }
+          ? {
+              count: acceptance.accepted,
+              bySeverity: acceptance.bySeverity,
+              stale: acceptance.stale,
+            }
           : undefined,
       caveats: caveatsOrUndefined(
         detectRunCaveats({
@@ -2027,7 +2035,7 @@ function printSummary(
     // Raw beside the headline, not instead of it: the headline is remaining work, the raw number
     // is how far cand still is from prod once the user's as-is decisions are counted (#481).
     const accepted = run.acceptedFindings?.count
-      ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} finding(s) accepted`
+      ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} accepted${formatAcceptedSeverities(run.acceptedFindings.bySeverity)}`
       : "";
     console.log(
       `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,

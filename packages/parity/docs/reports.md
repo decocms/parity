@@ -26,9 +26,10 @@ back. Need a page's raw HTML? Capture it standalone with `parity html --url <url
 When `.parityignore` holds user-accepted findings (`parity accept`, see
 [`cli.md`](./cli.md#accepted-findings-parity-accept-481)), a `run` report carries two numbers:
 `verdict.score` is remaining work (accepted findings left out), `verdict.rawScore` counts them.
-`acceptedFindings: { count, stale }` is set whenever any acceptance exists; each accepted issue has
-`accepted: { note }`. The dashboard prints `score 92 · raw 71 · 14 findings accepted as-is` under
-the verdict, tags each accepted issue card `accepted as-is` (hover for the note), and lists every
+`acceptedFindings: { count, bySeverity, stale }` is set whenever any acceptance exists; each
+accepted issue has `accepted: { note }`. Critical findings are only accepted by an explicit `id`
+rule, so a broad acceptance never takes a new critical out of the score. The dashboard prints
+`score 92 · raw 71 · 14 accepted as-is (0 critical, 3 high, 9 medium, 2 low)` under the verdict, tags each accepted issue card `accepted as-is` (hover for the note), and lists every
 **stale** acceptance — one that matched nothing in a scope that ran — in amber. Quote both numbers
 to a client: the headline alone hides how much was accepted rather than fixed.
 

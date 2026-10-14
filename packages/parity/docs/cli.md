@@ -378,6 +378,10 @@ parity accept remove 3       # e.g. a stale one
   (case-insensitive substring of the summary/details). **No `--page` means every page** — one
   decision about a tracker should not need one rule per page. Set `--page` (or `--id`) to accept a
   single occurrence; the same check on another page is still reported.
+- **A `critical` finding is only accepted by its exact `--id`.** A broad rule (`--check network`)
+  is written against today's findings but applies to every later run; a NEW critical that appears
+  under it stays counted, in top issues and in `--fail-on`. `parity accept add` warns about this
+  whenever the rule has no `--id`.
 - `--note` is required, and an unknown check/module name is refused.
 - **This is the user's call.** Agents and the orchestrator never run `parity accept` on their own;
   accepting is how a real gap disappears from the score.
@@ -385,8 +389,9 @@ parity accept remove 3       # e.g. a stale one
 On `parity run`, matched findings stay in the report, tagged `accepted as-is`, and are left out of
 the headline `verdict.score`, the severity counts, top issues and `--fail-on`. A check whose every
 finding was accepted counts as passing for the headline. `verdict.rawScore` keeps the score with
-them counted, and `report.json.acceptedFindings` carries `{ count, stale }`. The CLI prints
-`score 92/100 · raw 71 · 14 finding(s) accepted`; the HTML dashboard shows the same line under the
+them counted, and `report.json.acceptedFindings` carries `{ count, bySeverity, stale }`. The CLI prints
+`score 92/100 · raw 71 · 14 accepted (0 critical, 3 high, 9 medium, 2 low)`, so a total never hides
+what kind of findings were accepted; the HTML dashboard shows the same line under the
 verdict.
 
 An acceptance that matched nothing is listed as **stale** (CLI and HTML) — the difference is gone,

@@ -1,4 +1,5 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import type {
   CheckResult,
   Issue,
@@ -149,7 +150,7 @@ function renderAcceptedFindings(run: Run): string {
   const a = run.acceptedFindings;
   if (!a) return "";
   const line = a.count
-    ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">score ${run.verdict.score} · raw ${run.verdict.rawScore ?? run.verdict.score} · ${a.count} finding${a.count !== 1 ? "s" : ""} accepted as-is</div>`
+    ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">score ${run.verdict.score} · raw ${run.verdict.rawScore ?? run.verdict.score} · ${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))}</div>`
     : "";
   const stale = a.stale
     .map(
