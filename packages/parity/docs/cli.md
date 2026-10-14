@@ -1512,6 +1512,7 @@ out, instead of passing the goto off as a click time.
 | `--warmup-runs <n>` | Warmup passes before measuring (default 2) |
 | `--measured-runs <n>` | Measured passes per side, reported as the median (default 3) |
 | `--paginations <n>` | How many times to scroll/paginate the PLP (default 3) |
+| `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
 | `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
@@ -1533,6 +1534,24 @@ at least one such step, the report's hero number reads **"inconclusivo"** instea
 bare "N× faster" — the per-step times are still shown (with the failing ones red and
 the warning banner underneath), but the headline claim is withheld until every step on
 both sides actually measured something.
+
+**One run is not a regression detector (#274).** Prod, which does not change between
+runs, has been measured drifting ~2x from one run to the next (network, CDN, machine
+load) — and the median of `--measured-runs` drifts with it, since the cause outlasts the
+run. So:
+
+- Every step carries `spread: { minMs, maxMs, samples }` in `report.json` (the range of
+  its measured passes; per-pass sums for `pagination`). The CLI summary prints it as
+  `prod 7.30s (7.14s–11.96s)` and the HTML report shows it under each bar.
+- When the prod↔cand difference of a step is no larger than either side's own range,
+  the step is greyed out in the HTML and the CLI prints `~ prod variou 4.82s entre
+  passes; a diferença de 520ms está dentro desse ruído — não é resultado`. Failed steps
+  and steps with fewer than 2 passes are not judged; with `--measured-runs 1` the
+  summary says no difference can be told apart from noise.
+- prod and cand are measured **concurrently** in the same run (not all-prod-then-all-cand),
+  so drift during the run hits both sides alike. To measure your own change, put both
+  versions in one run — `--prod <cand-before> --cand <cand-after>` — instead of comparing
+  the numbers of two separate runs.
 
 ## `parity loadtest` — throughput and per-segment warmup
 
