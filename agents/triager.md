@@ -73,6 +73,8 @@ Read each row's `status` in `plan_path` before reporting on it:
   reference for it. **Never file a "does not match prod" finding.** If it has a
   `reference` and diverges from *that*, it is a real defect and you should file it.
 - `skipped` — out of scope. Never file.
+- `vanished` — gone from prod since the capture; built and shipped disabled.
+  Never file a "missing on prod" or "does not match prod" finding for it.
 
 You may **propose** that something looks like an `as-is` or an `upgrade` — put it
 in `deferred` with that wording, one line, so the orchestrator can ask the user.

@@ -162,7 +162,7 @@ function blockPages(blocks: DeckBlocks, lang: DeckLang): string[] {
     [
       ["ok", "feito", "done"],
       ["new", "upgrade", "upgrade"],
-      ["warn", "parcial / as-is / skipped", "partial / as-is / skipped"],
+      ["warn", "parcial / as-is / skipped / vanished", "partial / as-is / skipped / vanished"],
       ["gap", "pendente", "pending"],
     ] as const
   )

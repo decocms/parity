@@ -385,10 +385,14 @@ program
   .addCommand(
     new Command("set-status")
       .description(
-        "Mark a component's outcome as the orchestrator works. `as-is` = divergence accepted (prod is still the reference); `upgrade` = the target is deliberately ahead, so prod is NOT the reference — pair it with `plan set-reference`.",
+        "Mark a component's outcome as the orchestrator works. `as-is` = divergence accepted (prod is still the reference); `upgrade` = the target is deliberately ahead, so prod is NOT the reference — pair it with `plan set-reference`; `vanished` = was live at capture, gone from prod now — built and shipped disabled (requires --note).",
       )
       .argument("<name>", "Component name (case- and separator-insensitive)")
-      .argument("<status>", "pending | partial | done | as-is | upgrade | skipped")
+      .argument("<status>", "pending | partial | done | as-is | upgrade | skipped | vanished")
+      .option(
+        "--note <text>",
+        'Why, stored as the row\'s reference note. Required for `vanished`: "<capture date>: <why it is gone from prod>".',
+      )
       .option(
         "--create <scope>",
         "Create the row when the capture never found this component — `global` or `page`. A zero-height overlay header or a portal-rendered panel can be missed by detection, which leaves the plan unable to hold a decision about it. Recorded as origin `manual`, so it stays visible that somebody added it rather than the capture observing it.",
@@ -406,6 +410,7 @@ program
         process.exit(
           planSetStatusCommand(opts.dir, name, status, {
             create: opts.create as "global" | "page" | undefined,
+            note: opts.note,
           }),
         );
       }),

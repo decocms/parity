@@ -322,7 +322,7 @@ capture:
 - `origin` — `both` (in code and seen live), `source-only` (in code, not
   observed live), or `live-only` (seen live, no source file).
 - `status` — `pending` \| `partial` \| `done` \| `as-is` \| `upgrade` \|
-  `skipped`, all `pending` at creation; the orchestrator flips it via
+  `skipped` \| `vanished`, all `pending` at creation; the orchestrator flips it via
   `parity plan set-status <name> <status> [--dir]` (default `.parity/`; case- and
   separator-insensitive name match) rather than hand-editing the JSON. `partial`
   is for a half-wired target: on FastStore a section needs component + CMS schema
@@ -349,6 +349,29 @@ is the whole point:
 | `upgrade` | the target is deliberately **ahead** — a better component brought in from elsewhere | **not prod** |
 
 `skipped` keeps its old meaning: not going to do it.
+
+### `vanished` — live at capture, gone from prod now
+
+A component prod showed at capture time and has since dropped (a campaign
+banner that ended) is neither missing work nor skipped. The migration builds it
+from the capture as CMS-editable section(s) and ships it **disabled** — a
+reusable block not placed on the page, or behind an off flag — so editors can
+turn it back on. The plan records that, with the date:
+
+```bash
+parity plan set-status <name> vanished --note "<capture date>: <why it is gone>"
+```
+
+`--note` is **required** for `vanished` (the CLI, the cockpit and the MCP
+`SET_STATUS` tool all refuse without one, unless the row already carries a
+reference note): a vanished row with no date reads as a forgotten gap later.
+The note is stored as the row's `reference.note` with `url: ""` — there is no
+reference site, and nothing on prod left to compare against. The row counts as
+settled, never as remaining, and `planProgress` lists it under
+`settledByStatus.vanished`. QA reports `vanished` only after the prod selector
+matched zero elements on a page that loaded and a re-check after consent
+dismissal and a scroll still found nothing. Unlike `as-is`/`upgrade` it is
+applied by a standing rule rather than asked per row.
 
 An `upgrade` is not a label nuance, it is a change of reference. Point the
 component somewhere else and say why:
@@ -409,7 +432,7 @@ Every component the capture saw on that page, grouped by what to do about it:
 | `validate` | `done`, or `upgrade` **with** a reference, and never verified | run the printed `parity section` command |
 | `upgrade` | `upgrade` with **no** reference | human review — there is nothing to compare against |
 | `as-is` | `as-is` | none; listed so nobody re-raises it |
-| `settled` | verified, or `skipped` | none |
+| `settled` | verified, `skipped`, or `vanished` | none |
 
 Every row also carries `source` (`--json`) and prints a `source:` line before its
 command: the component's implementation on disk, `source.dir` joined with the
