@@ -22,6 +22,7 @@ import {
 } from "../authoring.ts";
 import {
   type Config,
+  type ContentType,
   type DeliveryCaller,
   type DeliveryEntry,
   type ManageCaller,
@@ -369,17 +370,19 @@ export async function pushCommand(
   if (branch instanceof Error) return fail(branch);
 
   try {
-    // A registry that cannot be read must neither stop a push nor pass as "valid": say that nothing
-    // was compared and carry on — the commit is still the platform's own check.
-    const schema = await getContentTypes(cfg, call).then(
-      (types) => types[local.contentType],
-      (err) => {
-        console.log(
-          `${chalk.yellow("!")} could not read the published schema (${err instanceof Error ? err.message : err}) — nothing was validated before committing`,
-        );
-        return null;
-      },
-    );
+    // An unreadable registry is fatal by default: the same schema backs the renderability guard
+    // below, and without it a commit that "succeeds and renders nothing" sails through. Only
+    // --no-validate opts out, and then it has to say both checks were skipped.
+    let schema: ContentType | undefined | null;
+    try {
+      schema = (await getContentTypes(cfg, call))[local.contentType];
+    } catch (err) {
+      if (opts.validate !== false) throw err;
+      console.log(
+        `${chalk.yellow("!")} could not read the published schema (${err instanceof Error ? err.message : err}) — --no-validate: schema validation AND the renderability check were both skipped`,
+      );
+      schema = null;
+    }
     const used = sectionsOf(local.data).map((s) => s.componentKey);
     const unrenderable = unrenderableSections(used, schema ?? undefined);
     if (unrenderable.length > 0) {

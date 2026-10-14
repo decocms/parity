@@ -531,15 +531,27 @@ describe("push — validates against the published schema (#348)", () => {
     expect(commits(calls)).toHaveLength(1);
   });
 
-  it("an unreadable schema warns that nothing was compared and still commits", async () => {
+  it("an unreadable schema is fatal — it also backs the renderability guard", async () => {
     const { call, calls } = server({ types: new Error("HTTP 503") });
     const code = await pushCommand(
       { file: fixture({ data: valid }), yes: true, author: "a@b.com" },
       call,
     );
+    expect(code).toBe(1);
+    expect(commits(calls)).toHaveLength(0);
+  });
+
+  it("an unreadable schema with --no-validate commits and says both checks were skipped", async () => {
+    const { call, calls } = server({ types: new Error("HTTP 503") });
+    const code = await pushCommand(
+      { file: fixture({ data: valid }), yes: true, author: "a@b.com", validate: false },
+      call,
+    );
     expect(code).toBe(0);
     expect(commits(calls)).toHaveLength(1);
-    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("nothing was validated");
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      "schema validation AND the renderability check were both skipped",
+    );
   });
 });
 

@@ -61,6 +61,24 @@ describe("validateEntry", () => {
     expect(validateEntry(entry({ content: localeSwitch("<p>hi</p>") }), landingPage)).toEqual([]);
   });
 
+  it("does not flag a locale switch that only has per-locale cases (false-positive guard)", () => {
+    const content = { $fnType: "switch", varyByKeys: ["locale"], cases: { "pt-BR": "<p>oi</p>" } };
+    expect(validateEntry(entry({ content }), landingPage)).toEqual([]);
+  });
+
+  it("treats null on an optional property as absent (false-positive guard)", () => {
+    const data = entry({ content: "x" });
+    const services = (data.sections.values as Record<string, Record<string, unknown>>)[
+      "200"
+    ] as Record<string, unknown>;
+    services.layout = null;
+    expect(validateEntry(data, landingPage)).toEqual([]);
+    // ...but not on a required one.
+    expect(validateEntry(entry({ content: null }), landingPage)).toEqual([
+      { path: "sections[0] RichText.content", message: "expected string, got null" },
+    ]);
+  });
+
   it("names the failing section by $position order and component key", () => {
     const problems = validateEntry(entry({ content: localeSwitch(42) }), landingPage);
     expect(problems).toEqual([

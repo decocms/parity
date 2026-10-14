@@ -8,7 +8,8 @@
  * ponytail: a hand-rolled subset of JSON Schema — `type`, `required`, `enum`, `properties`,
  * `items` (single schema) and `anyOf` — which is what the published content types use. Anything
  * else (`$ref`, `pattern`, `minItems`, `format`, `additionalProperties`, tuple `items`, …) is NOT
- * checked, and only a locale switch's `defaultCase` is validated, not its per-locale `cases`.
+ * checked, and only a locale switch's `defaultCase` is validated, not its per-locale `cases` (a
+ * switch with no `defaultCase` is not checked at all).
  * A clean result means "nothing this subset can see", not "the CP will accept it". Swap in a real
  * validator (ajv) if a rejection turns up that one of the skipped keywords would have caught.
  */
@@ -22,6 +23,9 @@ export interface SchemaProblem {
   message: string;
 }
 
+/** Present, but in a form this subset cannot judge — counts for `required`, skipped otherwise. */
+const UNCHECKED = Symbol("unchecked");
+
 /**
  * The shape the schema describes: plain values and positional arrays. Authoring wraps every leaf in
  * a locale switch and every collection in `{values}` — validating that raw would flag every field.
@@ -31,6 +35,9 @@ function plain(node: unknown): unknown {
   if (Array.isArray(v)) return v.map(plain);
   if (v && typeof v === "object") {
     const obj = v as Record<string, unknown>;
+    // A switch with per-locale `cases` and no `defaultCase` is still a switch — the CP accepts it.
+    // Unwrapped it would read as an object and fail `type: string`; it is not checked instead.
+    if (obj.$fnType === "switch") return UNCHECKED;
     if (obj.values && typeof obj.values === "object") {
       return collectionToArray(obj)
         .sort((a, b) => ((a.$position as number) ?? 0) - ((b.$position as number) ?? 0))
@@ -55,6 +62,7 @@ function matchesType(v: unknown, type: unknown): boolean {
 }
 
 function check(value: unknown, schema: Schema, path: string, out: SchemaProblem[]): void {
+  if (value === UNCHECKED) return;
   if (schema.type !== undefined && !matchesType(value, schema.type)) {
     out.push({ path, message: `expected ${[schema.type].flat().join("|")}, got ${typeOf(value)}` });
     return;
@@ -89,11 +97,15 @@ function check(value: unknown, schema: Schema, path: string, out: SchemaProblem[
 
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const obj = value as Record<string, unknown>;
-    for (const r of (schema.required as string[] | undefined) ?? []) {
+    const required = (schema.required as string[] | undefined) ?? [];
+    for (const r of required) {
       if (obj[r] === undefined) out.push({ path, message: `missing required property "${r}"` });
     }
     const props = (schema.properties as Record<string, Schema> | undefined) ?? {};
     for (const [k, sub] of Object.entries(props)) {
+      // `null` on an optional field reads as "not set" — flagging it as a wrong type would block
+      // content the platform accepts.
+      if (obj[k] === null && !required.includes(k)) continue;
       if (obj[k] !== undefined && sub && typeof sub === "object") {
         check(obj[k], sub, path ? `${path}.${k}` : k, out);
       }

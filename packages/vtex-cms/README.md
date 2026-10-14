@@ -469,13 +469,19 @@ instead of a bisect:
 - Runs on the dry run too, and exits 1 without writing.
 - Validates what the schema describes: locale switches unwrapped to `defaultCase`, `{values}`
   collections as arrays in `$position` order — so `sections[0]` is the first section on the page.
+  `null` on an optional property counts as absent.
 - Covers the JSON Schema subset the content types use: `type`, `required`, `enum`, `properties`,
   `items`, and `anyOf` (sections are matched to their branch by `$componentKey`). `$ref`, `pattern`,
-  `minItems`, `format`, `additionalProperties` and per-locale `cases` are **not** checked, so a clean
-  pass is not a promise the CP accepts the commit — the RichText rejection above passes it.
-- If the schema cannot be fetched, or the content type is not in it, `push` says nothing was
-  validated and carries on; it never reports that as valid.
-- `--no-validate` skips the check when the published schema itself is suspect.
+  `minItems`, `format`, `additionalProperties` and per-locale `cases` are **not** checked (a switch
+  with no `defaultCase` is skipped entirely), so a clean pass is not a promise the CP accepts the
+  commit — the RichText rejection above passes it.
+- If the schema cannot be fetched, `push` fails — the same schema backs the "not published on this
+  account" check, and without it a commit that renders nothing would go through. If the content
+  type is not in the schema, `push` says nothing was validated and carries on; it never reports that
+  as valid.
+- `--no-validate` skips the check when the published schema itself is suspect. If the schema also
+  could not be fetched, the push goes ahead and warns that both schema validation and the
+  renderability check were skipped.
 
 ## `schema push` — the registry lives on a different host
 
