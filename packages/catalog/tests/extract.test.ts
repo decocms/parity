@@ -6,6 +6,7 @@ import { parseConfig } from "../src/config.ts";
 import { extract, resolveScope } from "../src/extract.ts";
 import type { Source, SourceCategories, VtexProduct } from "../src/types.ts";
 import { readJson, readJsonl } from "../src/util.ts";
+import { fakeTarget } from "./fixtures/target.ts";
 import { item, product, tree } from "./fixtures/vtex.ts";
 
 const config = parseConfig({ source: { host: "https://shop.example.test" } });
@@ -106,5 +107,31 @@ describe("extract", () => {
     const cats = readJson<SourceCategories>(join(dir, "source", "categories.json"));
     expect(cats.collections).toHaveLength(2);
     expect(cats.skipped).toEqual(["dead"]);
+  });
+
+  it("scope store: models read off the store's handles; handles without a style are left alone", async () => {
+    const { source } = fakeSource(
+      {},
+      { "1234567": [tee("x", "1234567"), tee("y", "1234567", false), tee("w", "12345678")] },
+    );
+    const { target } = fakeTarget({
+      products: [
+        { id: 1, handle: { pt: "tee-1234567" } },
+        { id: 2, handle: { pt: "gift-card" } },
+      ],
+    });
+    const dir = tmp();
+    const r = await extract(dir, source, config, { ...opts, scope: "store" }, () => {}, target);
+    expect(r.picked).toBe(2);
+    expect(
+      readJsonl<VtexProduct>(join(dir, "source", "products.jsonl")).map((p) => p.productId),
+    ).toEqual(["x", "y"]);
+  });
+
+  it("scope store without a target refuses", async () => {
+    const { source } = fakeSource({});
+    await expect(
+      extract(tmp(), source, config, { ...opts, scope: "store" }, () => {}),
+    ).rejects.toThrow(/target store/);
   });
 });

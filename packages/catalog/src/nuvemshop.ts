@@ -13,7 +13,7 @@ import type { Target, TargetCategory, TargetImage, TargetProduct, TargetVariant 
 import { sleep as realSleep } from "./util.ts";
 import type { Fetch } from "./vtex.ts";
 
-export type CallResult = { status: number; json: unknown; total?: number };
+type CallResult = { status: number; json: unknown; total?: number };
 export type Call = (method: string, path: string, body?: unknown) => Promise<CallResult>;
 
 export type ClientOptions = {
@@ -41,7 +41,7 @@ export function nuvemshopClient(o: ClientOptions): { call: Call; stats: ClientSt
   const now = o.now ?? Date.now;
   const base = `${API}/${o.storeId}`;
   const stats: ClientStats = { requests: 0, r429: 0, throttleSleeps: 0 };
-  let last = 0;
+  let last = Number.NEGATIVE_INFINITY;
   let remainingSeen = Number.POSITIVE_INFINITY;
 
   const call: Call = async (method, path, body) => {
