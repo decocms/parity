@@ -13,8 +13,8 @@ import { lighthouseOpportunities } from "../checks/lighthouse-opportunities.ts";
 import { lighthouseScores } from "../checks/lighthouse-scores.ts";
 import { webVitalsMobile } from "../checks/web-vitals.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
-import { launchBrowser, newContext } from "../engine/browser.ts";
-import { capturePage, installVitalsCollector } from "../engine/collect.ts";
+import { launchBrowser } from "../engine/browser.ts";
+import { capturePage, newVitalsContext } from "../engine/collect.ts";
 import { aggregateOpportunities } from "../diff/lighthouse.ts";
 import { type LhSample, measureLighthouse } from "../engine/lighthouse.ts";
 import { computeVerdict } from "../engine/verdict.ts";
@@ -294,18 +294,12 @@ async function captureVitalsPage(
   // `keepMotion`: this context only measures vitals, never screenshots, and
   // the capture-wide animation freeze would hide every layout shift an
   // animated banner/drawer causes for real users and for Lighthouse (#190).
-  const makeContext = async () => {
-    const c = await newContext(browser, {
-      viewport,
-      cohortCookieValue: "control",
-      keepMotion: true,
-    });
-    await installVitalsCollector(c);
-    return c;
-  };
+  const makeContext = () =>
+    newVitalsContext(browser, { viewport, cohortCookieValue: "control", keepMotion: true });
   const ctx = await makeContext();
-  const page: Page = await ctx.newPage();
+  let page: Page | undefined;
   try {
+    page = await ctx.newPage();
     const safeName = url
       .replace(/^https?:\/\//, "")
       .replace(/[^a-z0-9_-]+/gi, "_")
@@ -324,7 +318,7 @@ async function captureVitalsPage(
       newSampleContext: makeContext,
     });
   } finally {
-    await page.close().catch(() => undefined);
+    await page?.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
   }
 }

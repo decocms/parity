@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Response } from "playwright";
+import type { Browser, BrowserContext, Page, Response } from "playwright";
 import type {
   ConsoleEntry,
   NetworkEntry,
@@ -9,6 +9,7 @@ import type {
   WebVitals,
   WebVitalsStats,
 } from "../types/schema.ts";
+import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 
@@ -146,6 +147,25 @@ export async function installVitalsCollector(ctx: BrowserContext): Promise<void>
 }
 
 /**
+ * `newContext` + `installVitalsCollector`, closing the context if the install
+ * throws — a context leaked on that path keeps its Chromium renderer alive for
+ * the rest of the crawl (the orphaned-browser OOMs, exit 137).
+ */
+export async function newVitalsContext(
+  browser: Browser,
+  opts: ContextOptions,
+): Promise<BrowserContext> {
+  const ctx = await newContext(browser, opts);
+  try {
+    await installVitalsCollector(ctx);
+    return ctx;
+  } catch (err) {
+    await ctx.close().catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
  * One extra vitals-only navigation for `CaptureOptions.runs` (issue #179).
  * Runs in a throwaway page so it doesn't pollute the primary page's
  * console/network collectors with a second navigation's worth of requests.
@@ -161,9 +181,11 @@ async function captureVitalsSample(
   url: string,
   timeoutMs: number,
 ): Promise<WebVitals | null> {
-  const context = newSampleContext ? await newSampleContext() : primary;
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
+  let page: Page | undefined;
   try {
+    context = newSampleContext ? await newSampleContext() : primary;
+    page = await context.newPage();
     await page
       .goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs })
       .catch(() => undefined);
@@ -179,9 +201,13 @@ async function captureVitalsSample(
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
       ])) ?? null
     );
+  } catch {
+    // A sample that could not even open a page is one data point fewer, not a
+    // reason to throw away the primary capture already in hand.
+    return null;
   } finally {
-    await page.close().catch(() => undefined);
-    if (context !== primary) await context.close().catch(() => undefined);
+    await page?.close().catch(() => undefined);
+    if (context && context !== primary) await context.close().catch(() => undefined);
   }
 }
 

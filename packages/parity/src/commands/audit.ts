@@ -5,7 +5,7 @@ import ora from "ora";
 import type { Browser } from "playwright";
 import { type PageAuditResult, aggregateAudit, runAuditForPage } from "../audit/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { capturePage, installVitalsCollector } from "../engine/collect.ts";
+import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { renderAuditHtmlReport } from "../report/audit-render.ts";
 import { createRunDir, newRunId } from "../storage/fs.ts";
 import type { Issue, PageCapture, Viewport } from "../types/schema.ts";
@@ -103,11 +103,7 @@ export async function auditCommand(opts: AuditCommandOptions): Promise<number> {
           fast: false,
           scrollToLoad: true,
           runs: opts.runs,
-          newSampleContext: async () => {
-            const c = await newContext(browser!, { viewport });
-            await installVitalsCollector(c);
-            return c;
-          },
+          newSampleContext: () => newVitalsContext(browser!, { viewport }),
         });
         captures.push(cap);
       } catch (err) {

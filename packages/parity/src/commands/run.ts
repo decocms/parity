@@ -15,7 +15,7 @@ import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/scor
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
-import { capturePage, installVitalsCollector } from "../engine/collect.ts";
+import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
@@ -1208,16 +1208,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
             const PER_TASK_WALLCLOCK_MS = 35_000 + Math.max(0, vitalsRuns - 1) * 8_000;
             // `keepMotion`: vitals-only capture (no screenshot), so the
             // animation freeze would only hide real layout shifts (#190).
-            const makeContext = async () => {
-              const c = await newContext(browser!, {
+            const makeContext = () =>
+              newVitalsContext(browser!, {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
                 keepMotion: true,
               });
-              await installVitalsCollector(c);
-              return c;
-            };
             try {
               const ctx = await makeContext();
               const page = await ctx.newPage();

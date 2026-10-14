@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
-import { capturePage, navigationTtfb } from "../../src/engine/collect.ts";
+import type { Browser, BrowserContext } from "playwright";
+import { describe, expect, it, vi } from "vitest";
+import { capturePage, navigationTtfb, newVitalsContext } from "../../src/engine/collect.ts";
 import type { WebVitals } from "../../src/types/schema.ts";
 
 /** Issue #190: TTFB off a navigation entry, and the `--runs` samples' context. */
@@ -57,18 +58,18 @@ function fakePage(browser: EventEmitter, vitals: WebVitals, ctx: unknown) {
   return page;
 }
 
-describe("capturePage — extra --runs samples (issue #190)", () => {
-  const opts = {
-    url: "https://example.com/",
-    side: "prod" as const,
-    viewport: "mobile" as const,
-    screenshotPath: "/tmp/fake.png",
-    skipScreenshot: true,
-    settleMs: 0,
-    fast: true,
-    runs: 3,
-  };
+const opts = {
+  url: "https://example.com/",
+  side: "prod" as const,
+  viewport: "mobile" as const,
+  screenshotPath: "/tmp/fake.png",
+  skipScreenshot: true,
+  settleMs: 0,
+  fast: true,
+  runs: 3,
+};
 
+describe("capturePage — extra --runs samples (issue #190)", () => {
   it("takes every extra sample in its own fresh context and closes it", async () => {
     const browser = new EventEmitter();
     const primary = { browser: () => browser, newPage: async () => primaryPage };
@@ -126,5 +127,60 @@ describe("capturePage — extra --runs samples (issue #190)", () => {
     expect(closedPrimary).toBe(false);
     expect(cap.vitalsStats?.ttfb?.samples).toEqual([200, 1, 1]);
     expect(cap.vitals.ttfbCached).toBe(true);
+  });
+});
+
+describe("fresh vitals contexts are closed on error paths (exit-137 leaks)", () => {
+  it("closes the sample context when its newPage throws", async () => {
+    const browser = new EventEmitter();
+    const primary = { browser: () => browser };
+    const primaryPage = fakePage(
+      browser,
+      { lcp: 1000, cls: 0, fcp: 800, ttfb: 200, inp: null },
+      primary,
+    );
+    const close = vi.fn().mockResolvedValue(undefined);
+    const newSampleContext = async () => ({
+      close,
+      newPage: vi.fn().mockRejectedValue(new Error("Target closed")),
+    });
+
+    const cap = await capturePage(
+      // biome-ignore lint/suspicious/noExplicitAny: minimal Playwright stand-ins
+      primaryPage as any,
+      // biome-ignore lint/suspicious/noExplicitAny: minimal Playwright stand-ins
+      { ...opts, runs: 2, newSampleContext } as any,
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(cap.vitals.ttfb).toBe(200);
+  });
+
+  it("closes the context when installing the vitals collector throws", async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const ctx = {
+      addInitScript: vi.fn().mockImplementation(async ({ content }: { content: string }) => {
+        if (content.includes("__parity_vitals_installed")) throw new Error("Target closed");
+      }),
+      addCookies: vi.fn().mockResolvedValue(undefined),
+      close,
+    } as unknown as BrowserContext;
+    const browser = { newContext: vi.fn().mockResolvedValue(ctx) } as unknown as Browser;
+
+    await expect(newVitalsContext(browser, { viewport: "mobile" })).rejects.toThrow(
+      "Target closed",
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the context untouched when the install succeeds", async () => {
+    const close = vi.fn();
+    const ctx = {
+      addInitScript: vi.fn().mockResolvedValue(undefined),
+      close,
+    } as unknown as BrowserContext;
+    const browser = { newContext: vi.fn().mockResolvedValue(ctx) } as unknown as Browser;
+
+    expect(await newVitalsContext(browser, { viewport: "mobile" })).toBe(ctx);
+    expect(close).not.toHaveBeenCalled();
   });
 });
