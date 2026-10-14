@@ -8,6 +8,7 @@ import {
   studioTasksCommand,
 } from "./commands/studio.ts";
 import { auditCommand } from "./commands/audit.ts";
+import { acceptAdd, acceptList, acceptRemove } from "./commands/accept.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
@@ -360,6 +361,42 @@ program
     }),
   )
   .addCommand(buildCompareCommand("diff", false));
+
+program
+  .command("accept")
+  .description(
+    "Record findings the USER accepted as-is, in .parityignore. They stay in the report but leave the headline score (`rawScore` keeps them). Never run by an agent on its own — accepting is how a real gap disappears from view.",
+  )
+  .addCommand(
+    new Command("add")
+      .description(
+        "Accept every finding in a scope. Scope = --check and/or --id, narrowed by --page and --match. No --page = every page.",
+      )
+      .option("--check <name>", "Check name (meta-seo-parity) or module (network)")
+      .option("--id <issueId>", "One issue id (only stable ids are worth accepting)")
+      .option("--page <key>", "Only this page key, e.g. /::desktop")
+      .option(
+        "--match <text>",
+        "Only findings whose summary/details contain this (case-insensitive)",
+      )
+      .requiredOption("--note <why>", "Why the difference is accepted — required")
+      .action((opts) => {
+        process.exit(acceptAdd(opts));
+      }),
+  )
+  .addCommand(
+    new Command("list").description("List recorded acceptances with their index").action(() => {
+      process.exit(acceptList());
+    }),
+  )
+  .addCommand(
+    new Command("remove")
+      .description("Remove an acceptance by index (from `parity accept list`) — e.g. a stale one")
+      .argument("<index>", "Entry index")
+      .action((index) => {
+        process.exit(acceptRemove(Number(index)));
+      }),
+  );
 
 program
   .command("list")

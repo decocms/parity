@@ -102,6 +102,7 @@ export function renderIssueHtml(issue: Issue, opts: RenderIssueOptions = {}): st
       <span class="tag">${escapeHtml(issue.category)}</span>
       <span class="tag tag-mono">${escapeHtml(issue.check)}</span>
       ${pageLabel ? `<span class="tag tag-page">${escapeHtml(pageLabel)}</span>` : ""}
+      ${issue.accepted ? `<span class="tag" title="${escapeHtml(issue.accepted.note)}">accepted as-is</span>` : ""}
     </div>
     <h3>${escapeHtml(issue.summary)}</h3>
     ${

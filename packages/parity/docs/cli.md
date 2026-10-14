@@ -16,6 +16,7 @@
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
+| `parity accept` | Record findings the USER accepted as-is (`add`, `list`, `remove`) — out of the headline score, kept in `rawScore` ([below](#accepted-findings-parity-accept-481)) |
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
@@ -357,6 +358,46 @@ markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a small score chip per module. Score trend (`previousRun`) only compares
 against a prior run that scored the **same module set** — a `--only e2e` run
 is never diffed against a full run's composite.
+
+### Accepted findings: `parity accept` (#481)
+
+Once a migration's remaining gaps are mostly differences the user decided to keep — third-party
+trackers dropped on purpose, rewritten SEO copy, an image CDN swap — the score stops tracking
+remaining work. `parity accept` records each decision as a scoped entry in `.parityignore`'s
+`expectedDivergences` (the same list the visual check already reads, see
+[`config.md`](./config.md#expecteddivergences--decided-not-suppressed-296)):
+
+```bash
+parity accept add --check network --match hotjar.com --note "trackers dropped on purpose"
+parity accept add --check meta-seo-parity --page "/::desktop" --note "home title rewritten by SEO"
+parity accept list           # index · scope · note
+parity accept remove 3       # e.g. a stale one
+```
+
+- Scope = `--check <check|module>` and/or `--id <issueId>`, narrowed by `--page` and `--match`
+  (case-insensitive substring of the summary/details). **No `--page` means every page** — one
+  decision about a tracker should not need one rule per page. Set `--page` (or `--id`) to accept a
+  single occurrence; the same check on another page is still reported.
+- **A `critical` finding is only accepted by its exact `--id`.** A broad rule (`--check network`)
+  is written against today's findings but applies to every later run; a NEW critical that appears
+  under it stays counted, in top issues and in `--fail-on`. `parity accept add` warns about this
+  whenever the rule has no `--id`.
+- `--note` is required, and an unknown check/module name is refused.
+- **This is the user's call.** Agents and the orchestrator never run `parity accept` on their own;
+  accepting is how a real gap disappears from the score.
+
+On `parity run`, matched findings stay in the report, tagged `accepted as-is`, and are left out of
+the headline `verdict.score`, the severity counts, top issues and `--fail-on`. A check whose every
+finding was accepted counts as passing for the headline. `verdict.rawScore` keeps the score with
+them counted, and `report.json.acceptedFindings` carries `{ count, bySeverity, stale }`. The CLI prints
+`score 92/100 · raw 71 · 14 accepted (0 critical, 3 high, 9 medium, 2 low)`, so a total never hides
+what kind of findings were accepted; the HTML dashboard shows the same line under the
+verdict.
+
+An acceptance that matched nothing is listed as **stale** (CLI and HTML) — the difference is gone,
+so remove the entry rather than keep it. It is only judged stale when its scope ran: under
+`--only seo`, a `network` acceptance is not evaluated. Other commands (`vitals`, `cache`) do not
+apply acceptances.
 
 ## Site profile: `--profile` (commerce vs content)
 
