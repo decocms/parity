@@ -71,3 +71,24 @@ End your reply with one prefixed line:
   `LoadingFallback`.
 - Obey `conventions.rules` for class syntax (`className` vs `class`, token names).
 - One section = one commit.
+
+## Checkpoint your work — usage limits happen
+
+A usage limit can end your turn mid-edit, and an edit that lives only in a
+working tree is invisible to `/parity:resume`: the task gets re-dispatched
+from scratch, and your work is found by hand or not at all. So commit as you
+go, on your own branch:
+
+- After the first edit that compiles, and again before every long operation
+  (build, gates, `parity section`, a browser or Lighthouse run):
+  `git add <your files> && git commit -m "wip(fallbacker): <task>"`, where `<task>`
+  is the issue number, component or section you were given. That subject line
+  is how a resume finds the owner. A pre-commit hook that rejects a half-done
+  state is fine — retry at the next checkpoint; never `--no-verify`.
+- Never push a `wip` commit. Before your real commit (or before replying, if
+  your task leaves committing to someone else), fold them:
+  `git reset --soft <the commit before your first wip>`. The commit rules
+  above still hold for what lands.
+- Dispatched onto a branch that already carries `wip(fallbacker): …` commits or
+  uncommitted edits? That is your interrupted previous run. Read `git log` and
+  `git diff` first and continue from there; do not start over.

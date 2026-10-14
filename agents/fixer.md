@@ -14,15 +14,21 @@ fix's branch so the fixes chain.
 
 ## Steps
 
-1. Start from `base_branch`, then cut the fix branch off it:
+1. Cut the fix branch off `base_branch` **in its own worktree**, then work only
+   there (`cd` into it for every step below):
    ```
-   git fetch origin <base_branch> --quiet 2>/dev/null || true
-   git checkout <base_branch> && git pull --ff-only 2>/dev/null || git checkout <base_branch>
-   git checkout -b <branch_prefix>/<issue_number>-<slug>
+   cd <target_dir> && git fetch origin <base_branch> --quiet 2>/dev/null || true
+   git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> origin/<base_branch> \
+     || git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> <base_branch>
+   cd .parity/worktrees/<issue_number> && <package manager> install
    ```
    where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
-   independent fixes truly independent.
+   independent fixes truly independent. `<target_dir>` itself is the
+   orchestrator's workspace: never `git checkout`/`switch` there. Moving its
+   branch pulls every other agent's files out from under them, and the hook
+   denies it. Re-dispatched for the same issue (review blockers, a resume)?
+   The worktree already exists — `cd` into it and continue.
 2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
@@ -83,3 +89,24 @@ must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you.
+
+## Checkpoint your work — usage limits happen
+
+A usage limit can end your turn mid-edit, and an edit that lives only in a
+working tree is invisible to `/parity:resume`: the task gets re-dispatched
+from scratch, and your work is found by hand or not at all. So commit as you
+go, on your own branch:
+
+- After the first edit that compiles, and again before every long operation
+  (build, gates, `parity section`, a browser or Lighthouse run):
+  `git add <your files> && git commit -m "wip(fixer): <task>"`, where `<task>`
+  is the issue number, component or section you were given. That subject line
+  is how a resume finds the owner. A pre-commit hook that rejects a half-done
+  state is fine — retry at the next checkpoint; never `--no-verify`.
+- Never push a `wip` commit. Before your real commit (or before replying, if
+  your task leaves committing to someone else), fold them:
+  `git reset --soft <the commit before your first wip>`. The commit rules
+  above still hold for what lands.
+- Dispatched onto a branch that already carries `wip(fixer): …` commits or
+  uncommitted edits? That is your interrupted previous run. Read `git log` and
+  `git diff` first and continue from there; do not start over.

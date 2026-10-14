@@ -175,8 +175,9 @@ fix and its preview deploy shows all fixes together**. Process issues
    that PR, and with no merge gate the verdict would block nothing anyway. QA
    runs once, at `stack-review`, against the top branch.
 4. **No merge gate.** Leave the PR open. Do NOT merge, do NOT delete branches.
-5. Do NOT restore HEAD to `main` between issues — the next fixer branches off the
-   previous fix branch to continue the chain.
+5. The next fixer branches off the previous fix branch to continue the chain.
+   Each fixer works in its own worktree, so the workspace's HEAD never moves
+   and there is nothing to restore between issues.
 
 After the last issue, go to **stack-review** (below) instead of `parity`. Never
 interleave stack mode with the merge-gated `parity` loop — with nothing merged,
