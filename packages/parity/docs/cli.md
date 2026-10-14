@@ -134,7 +134,9 @@ For an inconclusive run:
   indistinguishable from "evidence, all good".
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
-`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
+`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
+a run whose `--pages` pairs were not measured as requested (#480, [below](#requested-pairs-are-verified-against-what-was-measured-issue-480)).
+Its checks judged other pages, so it has no result for the pages that were asked for.
 
 The same rule holds one level down, in the instruments: geometry that compared
 nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
@@ -256,6 +258,32 @@ To scope which page(s) a flow actually visits:
 
 `parity run` prints a one-line warning when both `--pages`/`--pages-file` and
 a flows crawl are active in the same run, as a reminder of this split.
+
+### Requested pairs are verified against what was measured (issue #480)
+
+With `--pages`/`--pages-file`, every requested pair × viewport is checked
+against the URL each side actually ended on (the capture's `finalUrl`, after
+redirects). The result is written to `report.json.pagePairs` (`requested`,
+`measured`, `match`), printed as a table at the end of the run, and shown at
+the top of `report.html`. If any pair was not captured, or landed on a
+different page, the run's `verdict.status` is **`inconclusive`** (score 0, in
+report.json and the HTML alike). It lists requested vs measured and **exits 1**
+through the same gate as any inconclusive run. This overrides `.parityignore`
+acceptances (#481): acceptances decide how a measured divergence counts, and
+here the requested pages were not measured. So the run is inconclusive however
+many findings were accepted, `verdict.rawScore` is dropped, and the report lists
+the accepted count without a score. Without
+this check a pair that failed to capture left the report describing whatever
+the flows visited, such as the home page.
+
+Differences that are still the same page don't fail the check: a trailing
+slash, query-param order, query params the site adds on redirect, and
+host-only redirects (http→https, apex→www). A redirect to a different path, or
+one that drops a requested query param, fails it.
+
+Module selection (`--only`) no longer zeroes the visual-diff pass when
+`--pages`/`--pages-file` is set, because that pass is the only one that
+captures the requested pages.
 
 > **Noisy findings? Check `--vitals-pages`.** By default `parity run` auto-samples
 > 10 extra pages from the sitemap for Vitals coverage, beyond whatever

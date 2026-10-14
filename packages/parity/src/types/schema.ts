@@ -618,6 +618,22 @@ export const ScoreBand = z.object({
 export type ScoreBand = z.infer<typeof ScoreBand>;
 
 /**
+ * One requested `--pages` pair on one viewport, and the URL each side actually
+ * ended up on. `measured` is the capture's final URL (after redirects), null
+ * when no capture landed for that side. `match` is false when a side was not
+ * measured or ended on a different path/query than requested — the run is then
+ * `inconclusive` (no score, no `rawScore`) and exits 1, instead of reporting on
+ * pages nobody asked for (#480).
+ */
+export const PagePairMeasurement = z.object({
+  viewport: Viewport,
+  requested: z.object({ prod: z.string(), cand: z.string() }),
+  measured: z.object({ prod: z.string().nullable(), cand: z.string().nullable() }),
+  match: z.boolean(),
+});
+export type PagePairMeasurement = z.infer<typeof PagePairMeasurement>;
+
+/**
  * A divergence the team has already decided about: the candidate is deliberately different, often
  * because a better component was brought in from elsewhere, so prod is no longer the reference for
  * it. Issue #296.
@@ -709,6 +725,8 @@ export const Run = z.object({
    * had none worth stating. See `detectRunCaveats`. Issue #292.
    */
   caveats: z.array(RunCaveat).optional(),
+  /** Requested vs measured URL per explicit `--pages` pair; absent without `--pages`. See {@link PagePairMeasurement}. */
+  pagePairs: z.array(PagePairMeasurement).optional(),
   /**
    * Per-phase wall-clock timing for the run. Lets users see where the
    * time actually went (e.g. checks took 60% of the run vs LLM 20%) so

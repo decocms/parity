@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { type RunOptions, applySmartDefaults } from "../../src/commands/run.ts";
+import {
+  type RunOptions,
+  applySelectionDefaults,
+  applySmartDefaults,
+} from "../../src/commands/run.ts";
 
 /**
  * Issue #178 (problem 2, compounding gap): without an LLM provider,
@@ -47,4 +51,41 @@ describe("applySmartDefaults + explicit --pages (#178)", () => {
     const out = applySmartDefaults(base, true);
     expect(out).toBe(base);
   });
+});
+
+/**
+ * #480: the same trap one layer up. `--only e2e` selects no module that needs
+ * the LLM pass, and the selection defaults zeroed the visual-diff pass — the
+ * only one that captures `--pages` — so the requested pages were never measured.
+ */
+describe("applySelectionDefaults + explicit --pages (#480)", () => {
+  const base: RunOptions = {
+    prod: "https://prod.example.com",
+    cand: "https://cand.example.com",
+    flows: "purchase-journey",
+    viewports: "mobile",
+    cep: "01310-100",
+    runs: "1",
+    output: "./parity-output",
+    failOn: "critical",
+    visualPages: 5,
+    vitalsPages: 10,
+  };
+
+  it("still zeroes the visual pass for `--only e2e` without --pages", () => {
+    const opts = { ...base };
+    applySelectionDefaults(opts, ["e2e"]);
+    expect(opts.visualPages).toBe(0);
+    expect(opts.noVisualDiff).toBe(true);
+  });
+
+  it.each([{ pages: "/feminino,/masculino" }, { pagesFile: "./pages.txt" }])(
+    "keeps the visual pass for `--only e2e` with %o",
+    (extra) => {
+      const opts = { ...base, ...extra };
+      applySelectionDefaults(opts, ["e2e"]);
+      expect(opts.visualPages).toBe(5);
+      expect(opts.noVisualDiff).toBeUndefined();
+    },
+  );
 });
