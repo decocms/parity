@@ -1011,6 +1011,11 @@ program
   .option("--measured-runs <n>", "Measured passes per side (median, kills variance)", "3")
   .option("--paginations <n>", "How many times to scroll/paginate the PLP", "3")
   .option(
+    "--pagination-cap-ms <n>",
+    "How long one scroll waits for new cards; slower loads are truncated to this (#274)",
+    "5000",
+  )
+  .option(
     "--plp <path>",
     "Pin the PLP path (skip auto-discovery), e.g. /roupas — useful to force a clothing category with real color variants",
   )
