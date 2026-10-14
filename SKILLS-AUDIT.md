@@ -13,6 +13,7 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | issue-loop | `skills/issue-loop/SKILL.md` | Phase: triage + fix issue management |
 | source-deco-fresh | `skills/source-deco-fresh/SKILL.md` | Source: what to expect in Fresh/Deno repos |
 | source-vtex-io | `skills/source-vtex-io/SKILL.md` | Source: VTEX IO block trees |
+| source-faststore-v4 | `skills/source-faststore-v4/SKILL.md` | Source: FastStore v4 prod — local-first cart, IS redirects, legacy URLs (written locally) |
 | target-tanstack-deco | `skills/target-tanstack-deco/SKILL.md` | Target: TanStack + Deco CMS |
 | target-faststore-v4 | `skills/target-faststore-v4/SKILL.md` | Target: FastStore v4 3-point invariant |
 | stakeholder-report | `skills/stakeholder-report/SKILL.md` | Phase: reporting — deck / one-pager kit + evidence rules |
@@ -35,6 +36,7 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | `knowledge/perf/payload-trim.md` | written locally | Heavy HTML |
 | `knowledge/perf/edge-caching.md` | written locally | Cache-Control |
 | `knowledge/ui/interaction-fidelity.md` | written locally | Porting an interactive component — what `parity states` does not reach and the capture pipeline erases |
+| `knowledge/ui/preflight-ua-defaults.md` | written locally | UA defaults a Tailwind preflight removes (button padding, tap highlight, iOS input size, touch hover) |
 | `knowledge/cms/props.md` | written locally | Section `Props` — annotations, widgets, and the shapes that break the editor's form |
 | `knowledge/security/cms-html.md` | written locally | CMS-authored HTML reaching `dangerouslySetInnerHTML` or JSON-LD |
 | `knowledge/faststore/rendering-split.md` | written locally | SSR/CSR split, App Router route groups, ISR literals |
