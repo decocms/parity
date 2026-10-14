@@ -58,6 +58,18 @@ export interface StepTiming {
    * must never be reported as "no prefetch". See `aggregatePhase` for phases.
    */
   prefetched?: Prefetched;
+  /**
+   * Range of the measured passes behind the median `ms` (#274). Absent on
+   * aggregates built from no samples. With one sample min === max, which says
+   * nothing about noise — `noiseWarning` refuses to judge below 2 samples.
+   */
+  spread?: StepSpread;
+}
+
+export interface StepSpread {
+  minMs: number;
+  maxMs: number;
+  samples: number;
 }
 
 export type PageVitals = Record<"home" | "plp" | "pdp", LhResult>;
@@ -124,6 +136,11 @@ export interface RunSideOptions {
   warmupRuns: number;
   measuredRuns: number;
   paginations: number;
+  /**
+   * How long one scroll waits for new cards (default 5s). A pagination slower
+   * than this is truncated to the cap and read as "no more products" (#274).
+   */
+  paginationCapMs?: number;
   runVitals: boolean;
   /**
    * PLP + PDP paths discovered ONCE (on prod) and reused verbatim on both sides,
@@ -148,6 +165,46 @@ export function median(values: number[]): number {
   if (clean.length === 0) return 0;
   const mid = Math.floor(clean.length / 2);
   return clean.length % 2 ? clean[mid]! : (clean[mid - 1]! + clean[mid]!) / 2;
+}
+
+export function spreadOf(values: number[]): StepSpread | undefined {
+  const clean = values.filter((v) => Number.isFinite(v));
+  if (clean.length === 0) return undefined;
+  return { minMs: Math.min(...clean), maxMs: Math.max(...clean), samples: clean.length };
+}
+
+export interface NoiseWarning {
+  /** Which side's own passes varied the most. */
+  side: Side;
+  /** That side's max − min across its measured passes. */
+  noiseMs: number;
+  /** |cand − prod| of the medians. */
+  deltaMs: number;
+}
+
+/**
+ * Whether the prod↔cand difference of one step is inside the run's own noise
+ * (#274). Prod is not changing between passes, yet its passes can spread by
+ * seconds (network/CDN/machine load); a delta smaller than that spread is not
+ * evidence that the candidate is faster or slower. Uses the wider of the two
+ * sides' ranges — noise on either side swallows the delta equally.
+ *
+ * Returns null when the step cannot be judged (a failed step is already
+ * flagged as such; fewer than 2 passes has no spread at all — callers print a
+ * run-level notice for that case instead of treating null as "clean").
+ */
+export function noiseWarning(
+  prod: StepTiming | undefined,
+  cand: StepTiming | undefined,
+): NoiseWarning | null {
+  if (!prod?.ok || !cand?.ok || !prod.spread || !cand.spread) return null;
+  if (prod.spread.samples < 2 || cand.spread.samples < 2) return null;
+  const prodNoise = prod.spread.maxMs - prod.spread.minMs;
+  const candNoise = cand.spread.maxMs - cand.spread.minMs;
+  const deltaMs = Math.abs(cand.ms - prod.ms);
+  const side: Side = prodNoise >= candNoise ? "prod" : "cand";
+  const noiseMs = Math.max(prodNoise, candNoise);
+  return deltaMs <= noiseMs ? { side, noiseMs, deltaMs } : null;
 }
 
 /** CSS-attribute-selector-safe: only `"` and `\` are meaningful inside `[href="…"]`. */
@@ -715,6 +772,7 @@ async function onePass(
   targets: { category: string; product: string },
   paginations: number,
   measure: boolean,
+  paginationCapMs = 5_000,
 ): Promise<PassResult> {
   const shot = async (label: string, fullPage: boolean): Promise<string> => {
     if (!measure) return "";
@@ -793,7 +851,7 @@ async function onePass(
     await page
       .evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       .catch(() => undefined);
-    const after = await waitForCardGrowth(page, before, 5_000);
+    const after = await waitForCardGrowth(page, before, paginationCapMs);
     if (after <= before) {
       // No more products — a finite grid we've exhausted. Don't keep eating the
       // cap on further scrolls (that inflated the number); stop and mark the rest.
@@ -1576,12 +1634,19 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
         emit(
           `[${opts.viewport}/${opts.side}] aquecendo (borda + navegador) — passe ${r + 1}/${opts.warmupRuns}`,
         );
-        await onePass(page, flowCtx, targets, opts.paginations, false);
+        await onePass(page, flowCtx, targets, opts.paginations, false, opts.paginationCapMs);
       }
       const runs = Math.max(1, opts.measuredRuns);
       for (let r = 0; r < runs; r++) {
         emit(`[${opts.viewport}/${opts.side}] medindo navegação — passe ${r + 1}/${runs}`);
-        const res = await onePass(page, flowCtx, targets, opts.paginations, true);
+        const res = await onePass(
+          page,
+          flowCtx,
+          targets,
+          opts.paginations,
+          true,
+          opts.paginationCapMs,
+        );
         measured.push(res);
         Object.assign(screenshots, res.screenshots);
       }
@@ -1679,6 +1744,7 @@ export function aggregatePhase(step: string, samples: StepTiming[]): StepTiming 
   return {
     step,
     ms: median(samples.map((s) => s.ms)),
+    spread: spreadOf(samples.map((s) => s.ms)),
     url: samples[0]?.url,
     ok: samples.length > 0 && samples.every((s) => s.ok),
     note: (samples.find((s) => !s.ok) ?? samples.find((s) => s.note))?.note,
@@ -1702,6 +1768,7 @@ export function aggregatePaginationTotal(measured: PassResult[]): StepTiming {
   return {
     step: "pagination",
     ms: median(perPass),
+    spread: spreadOf(perPass),
     ok: measured.length > 0 && measured.every((m) => m.pagination.every((p) => p.ok)),
     note: `${measured[0]?.pagination.length ?? 0} scroll(s)`,
   };
@@ -1715,6 +1782,7 @@ export function aggregatePaginationSteps(measured: PassResult[]): StepTiming[] {
     out.push({
       step: `pagination-${i + 1}`,
       ms: median(atI.map((p) => p.ms)),
+      spread: spreadOf(atI.map((p) => p.ms)),
       ok: atI.length > 0 && atI.every((p) => p.ok),
       note: (atI.find((p) => !p.ok) ?? atI[atI.length - 1])?.note,
     });
