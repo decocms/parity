@@ -8,8 +8,8 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { styleOf } from "./transform.ts";
 import type { Source, SourceCategories, VtexCategory, VtexProduct } from "./types.ts";
-import { isAvailable } from "./vtex.ts";
 import { write, writeJsonl } from "./util.ts";
+import { isAvailable } from "./vtex.ts";
 
 export type ExtractOptions = {
   scope: string;
@@ -57,7 +57,8 @@ async function sampleTree(source: Source, tree: VtexCategory[], o: ExtractOption
       if (found.size >= o.perCategory) break;
     }
     const list = [...found.values()];
-    if (list.length) picks.push([...list.filter(isAvailable), ...list.filter((p) => !isAvailable(p))]);
+    if (list.length)
+      picks.push([...list.filter(isAvailable), ...list.filter((p) => !isAvailable(p))]);
   }
   const chosen = new Map<string, VtexProduct>();
   for (let round = 0; round < o.perCategory && chosen.size < o.maxProducts; round++)
@@ -69,7 +70,7 @@ async function sampleTree(source: Source, tree: VtexCategory[], o: ExtractOption
 }
 
 /** Pull every colour product of each picked model; they inherit the pick's collections. */
-export async function withSiblings(
+async function withSiblings(
   source: Source,
   products: VtexProduct[],
   config: Config,

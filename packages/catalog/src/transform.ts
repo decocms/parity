@@ -63,7 +63,11 @@ export function buildDescription(p: VtexProduct, config: Config): string {
     !/<[^>]+>/.test(desc) &&
     desc === desc.toUpperCase() &&
     desc.length < source.internalLabelMaxLength;
-  const repeatsName = [p.productName, p.productTitle, ...(p.items ?? []).map((i) => i.complementName)]
+  const repeatsName = [
+    p.productName,
+    p.productTitle,
+    ...(p.items ?? []).map((i) => i.complementName),
+  ]
     .filter((n): n is string => !!n)
     .some((n) => norm(n) === norm(desc));
   if (desc && !label && !repeatsName) html.push(`<h3>${esc(copy.description)}</h3>${desc}`);
@@ -123,12 +127,20 @@ export function transformProduct(
       // VTEX answers 0/0 for many sold-out SKUs. Dropping them loses the colour/size; borrowing a
       // priced sibling's price keeps it, sold out, at a believable price.
       if (!fallback) {
-        div.push({ key, kind: "no-price", detail: `item ${it.itemId} dropped (no priced sibling)` });
+        div.push({
+          key,
+          kind: "no-price",
+          detail: `item ${it.itemId} dropped (no priced sibling)`,
+        });
         continue;
       }
       list = fallback.ListPrice ?? 0;
       price = fallback.Price ?? 0;
-      div.push({ key, kind: "price-from-sibling", detail: `item ${it.itemId} uses ${money(price || list)}` });
+      div.push({
+        key,
+        kind: "price-from-sibling",
+        detail: `item ${it.itemId} uses ${money(price || list)}`,
+      });
     }
     seenVariant.add(vk);
     const onSale = price > 0 && price < list;
@@ -152,7 +164,11 @@ export function transformProduct(
     images.length = maxImages;
   }
   if (!p.metaTagDescription)
-    div.push({ key, kind: "no-meta-description", detail: "seo_description derived from description" });
+    div.push({
+      key,
+      kind: "no-meta-description",
+      detail: "seo_description derived from description",
+    });
   const description = buildDescription(p, config);
   const base: Omit<ModelPayload, "tags"> = {
     name: loc(p.productName),
@@ -330,18 +346,31 @@ export function transformCatalog(
   // Siblings group only when brand, name and root categories agree: anything else cannot honestly
   // be one product, whatever the grouping spec says.
   const groups = new Map<string, Draft[]>();
-  const rootsOf = (m: Draft) => [...new Set(m.categoryPaths.map((c) => c.split("/")[0]))].sort().join(",");
+  const rootsOf = (m: Draft) =>
+    [...new Set(m.categoryPaths.map((c) => c.split("/")[0]))].sort().join(",");
   for (const m of drafts.filter((d) => d.payload.variants.length)) {
-    const k = [m.groupKey, m.payload.brand, m.payload.name[L]?.trim().toLowerCase(), rootsOf(m)].join("|");
+    const k = [
+      m.groupKey,
+      m.payload.brand,
+      m.payload.name[L]?.trim().toLowerCase(),
+      rootsOf(m),
+    ].join("|");
     groups.set(k, [...(groups.get(k) ?? []), m]);
   }
   const splits: Divergence[] = [];
   const perGroupKey = new Map<string, number>();
-  for (const g of groups.values()) perGroupKey.set(g[0]!.groupKey, (perGroupKey.get(g[0]!.groupKey) ?? 0) + 1);
+  for (const g of groups.values())
+    perGroupKey.set(g[0]!.groupKey, (perGroupKey.get(g[0]!.groupKey) ?? 0) + 1);
   for (const [gk, n] of perGroupKey)
-    if (n > 1) splits.push({ key: gk, kind: "group-split", detail: `${n} subgroups: brand, name or category tree differ` });
+    if (n > 1)
+      splits.push({
+        key: gk,
+        kind: "group-split",
+        detail: `${n} subgroups: brand, name or category tree differ`,
+      });
   // Main sibling = first available one: its description and SEO win.
-  for (const g of groups.values()) g.sort((a, b) => Number(b.payload.published) - Number(a.payload.published));
+  for (const g of groups.values())
+    g.sort((a, b) => Number(b.payload.published) - Number(a.payload.published));
   const used = new Set<string>();
   const merged = [...groups.values()].map((g) => mergeGroup(g, ctx, used));
 
@@ -349,7 +378,8 @@ export function transformCatalog(
   // collections, the union over the colour siblings.
   if (src.collections) {
     const colOf = new Map(products.map((p) => [slugify(String(p.linkText)), p._collections ?? []]));
-    for (const m of merged) m.categoryPaths = [...new Set(m.members.flatMap((k) => colOf.get(k) ?? []))].sort();
+    for (const m of merged)
+      m.categoryPaths = [...new Set(m.members.flatMap((k) => colOf.get(k) ?? []))].sort();
   }
   const modelCategories: ModelCategory[] = src.collections
     ? src.collections.map((c) => ({
@@ -362,7 +392,8 @@ export function transformCatalog(
       }))
     : categories;
   const perCategory: Record<string, number> = {};
-  for (const p of merged) for (const c of p.categoryPaths) perCategory[c] = (perCategory[c] ?? 0) + 1;
+  for (const p of merged)
+    for (const c of p.categoryPaths) perCategory[c] = (perCategory[c] ?? 0) + 1;
   return {
     categories: modelCategories,
     products: merged.map(({ divergences: _d, ...m }) => m),

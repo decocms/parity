@@ -42,10 +42,13 @@ const ConfigSchema = z.strictObject({
       styleRefLength: z.number().int().min(1).default(7),
       /** Product field listing the spec names rendered into a built description. */
       specsField: z.string().default("Especificações_"),
-      variantAttributes: z.array(VariantAttribute).min(1).default([
-        { name: "Cor", fields: ["DESC_COR_ORIGINAL", "COR"] },
-        { name: "Tamanho", fields: ["Tamanho"] },
-      ]),
+      variantAttributes: z
+        .array(VariantAttribute)
+        .min(1)
+        .default([
+          { name: "Cor", fields: ["DESC_COR_ORIGINAL", "COR"] },
+          { name: "Tamanho", fields: ["Tamanho"] },
+        ]),
       /** Trailing colour code dropped from a grouped product's handle ("-040"). */
       colourSuffix: regex.default("-\\d{3}$"),
       /** A plain ALL-CAPS description shorter than this is an internal label, not copy. */
@@ -98,7 +101,7 @@ const ConfigSchema = z.strictObject({
 
 export type Config = z.infer<typeof ConfigSchema>;
 
-export const CONFIG_FILE = "catalog.config.json";
+const CONFIG_FILE = "catalog.config.json";
 
 /** Parse a config object; throws with every offending path, never silently drops a field. */
 export function parseConfig(raw: unknown): Config {

@@ -50,7 +50,12 @@ export function vtexSource(o: VtexSourceOptions): Source & { requests: () => num
     if (!o.refresh && existsSync(file)) {
       const c = readJson<Partial<Cached>>(file);
       // Entries without a timestamp predate the TTL and count as stale.
-      if (typeof c.text === "string" && c.fetchedAt && now() - c.fetchedAt < ttl) return c as Cached;
+      if (
+        typeof c.text === "string" &&
+        typeof c.fetchedAt === "number" &&
+        now() - c.fetchedAt < ttl
+      )
+        return c as Cached;
     }
     while (inflight >= 3) await sleep(50);
     inflight++;
@@ -142,7 +147,10 @@ export function vtexSource(o: VtexSourceOptions): Source & { requests: () => num
           `fq=productClusterIds:${clusterId}&O=${col.sort}`,
           MAX_FROM,
           (f) => f.filter(isAvailable).length >= perCollection,
-        ).catch((e: Error) => (log(`vtex: collection ${path}: ${e.message}`), []));
+        ).catch((e: Error) => {
+          log(`vtex: collection ${path}: ${e.message}`);
+          return [];
+        });
         const picked = [...list.filter(isAvailable), ...list.filter((p) => !isAvailable(p))].slice(
           0,
           perCollection,

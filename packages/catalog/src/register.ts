@@ -31,7 +31,10 @@ type Common = { run: string; config?: string };
 
 function common(cmd: Command): Command {
   return cmd
-    .requiredOption("--run <id>", "Run id: the directory under .parity/catalog/ this run reads and writes")
+    .requiredOption(
+      "--run <id>",
+      "Run id: the directory under .parity/catalog/ this run reads and writes",
+    )
     .option("--config <file>", "Config file (default: ./catalog.config.json when present)");
 }
 
@@ -97,7 +100,12 @@ export function registerCommands(cmd: Command): Command {
         .description(
           "Map source/ to the target model in model/: colour products grouped into one product (variants = attributes from source.variantAttributes), categories by majority of siblings, descriptions built from specs when the source one only repeats the name. Pure and offline; divergences.jsonl lists every rule that changed or dropped something.",
         )
-        .option("--max-images <n>", "Images per product (the target fetches each synchronously)", int, 100)
+        .option(
+          "--max-images <n>",
+          "Images per product (the target fetches each synchronously)",
+          int,
+          100,
+        )
         .action(
           action<Common & { maxImages: number }>((o) => {
             const r = transform(runDir(o.run), {

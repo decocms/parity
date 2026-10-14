@@ -1,3 +1,7 @@
+import {
+  DESCRIPTION as CATALOG_DESCRIPTION,
+  registerCommands as registerCatalogCommands,
+} from "@decocms/catalog";
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
 import { Command, InvalidArgumentError } from "commander";
 import {
@@ -754,6 +758,13 @@ program
 // `parity cms …` keep working without a second install.
 registerCommands(
   program.command("cms").description(`${DESCRIPTION} Same as the standalone \`vtex-cms\` bin.`),
+);
+
+// Same arrangement for the catalog importer (`@decocms/catalog`, bin `catalog`).
+registerCatalogCommands(
+  program
+    .command("catalog")
+    .description(`${CATALOG_DESCRIPTION} Same as the standalone \`catalog\` bin.`),
 );
 
 program

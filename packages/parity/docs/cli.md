@@ -69,6 +69,10 @@
 `parity cms` is the standalone [`vtex-cms`](../../vtex-cms/README.md) CLI (`@decocms/vtex-cms`)
 mounted under parity — same commands, same flags. Full reference lives there.
 
+`parity catalog` is the standalone [`catalog`](../../catalog/README.md) CLI (`@decocms/catalog`),
+mounted the same way: catalog import between commerce platforms (VTEX → Nuvemshop), see
+[`catalog.md`](./catalog.md).
+
 ### Missing selectors (#72)
 
 When a step cannot find its element — the default cascade, any `.parityrc.json` override and LLM

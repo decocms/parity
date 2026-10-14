@@ -8,6 +8,7 @@ that measures a migration, and the Claude Code plugin that runs one.
 | --- | --- |
 | [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
 | [`packages/vtex-cms`](./packages/vtex-cms) | **`@decocms/vtex-cms`** — read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Published to npm. |
+| [`packages/catalog`](./packages/catalog) | **`@decocms/catalog`** — import a product catalog between platforms (VTEX → Nuvemshop): idempotent, dry-run by default, with rollback. Standalone bin `catalog`; also mounted as `parity catalog`. Published to npm. |
 | root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 11 skills, 16 subagents, 7 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---

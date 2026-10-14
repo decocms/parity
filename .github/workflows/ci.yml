@@ -64,6 +64,11 @@ jobs:
         working-directory: packages/vtex-cms
         run: bunx vitest run --changed origin/${{ github.base_ref }}
 
+      - name: Test catalog (changed only)
+        if: github.event_name == 'pull_request'
+        working-directory: packages/catalog
+        run: bunx vitest run --changed origin/${{ github.base_ref }}
+
       - name: Test (all)
         if: github.event_name != 'pull_request'
         run: bun run test

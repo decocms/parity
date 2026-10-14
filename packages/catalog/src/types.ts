@@ -75,7 +75,7 @@ export interface Source {
   }>;
 }
 
-export type Localized = Record<string, string>;
+type Localized = Record<string, string>;
 
 export type ModelVariant = {
   sku: string;
