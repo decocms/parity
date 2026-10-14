@@ -2024,8 +2024,18 @@ function printSummary(
     // dangerous, since `100/100` got quoted as a result.
     console.log(`  ${emoji}  parity INCONCLUSIVE · nothing was measured (0 checks ran)`);
   } else {
+    // Raw beside the headline, not instead of it: the headline is remaining work, the raw number
+    // is how far cand still is from prod once the user's as-is decisions are counted (#481).
+    const accepted = run.acceptedFindings?.count
+      ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} finding(s) accepted`
+      : "";
     console.log(
-      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,
+    );
+  }
+  for (const e of run.acceptedFindings?.stale ?? []) {
+    console.log(
+      `     ${chalk.yellow("⚠")} stale acceptance (matched nothing — \`parity accept remove\`): ${[e.check, e.id, e.page, e.match].filter(Boolean).join(" · ")} — ${e.note}`,
     );
   }
   console.log(

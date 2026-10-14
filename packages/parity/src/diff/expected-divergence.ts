@@ -10,7 +10,7 @@
  * improved component just as effectively as it hides the expected difference.
  */
 
-import { moduleOfCheck } from "../checks/modules.ts";
+import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
 
 /**
@@ -84,13 +84,14 @@ export function applyAcceptedFindings(
     }
   }
   // Stale only when the scope actually ran: under `--only seo` a `network` acceptance matched
-  // nothing because nothing was measured, not because the difference is gone.
-  const ran = new Set(checks.filter((c) => c.status !== "skipped").map((c) => c.name));
-  const stale = rules.filter(
-    (r) =>
-      !hits.has(r) &&
-      (!r.check || [...ran].some((name) => name === r.check || moduleOfCheck(name) === r.check)),
-  );
+  // nothing because nothing was measured, not because the difference is gone. A `check` that names
+  // no known check or module (a typo) can never match, so it is stale on every run.
+  const ran = checks.filter((c) => c.status !== "skipped").map((c) => c.name);
+  const scopeRan = (scope: string) =>
+    !Object.hasOwn(MODULES, scope) && !moduleOfCheck(scope)
+      ? true
+      : ran.some((name) => name === scope || moduleOfCheck(name) === scope);
+  const stale = rules.filter((r) => !hits.has(r) && (!r.check || scopeRan(r.check)));
   return { accepted, stale };
 }
 
