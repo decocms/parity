@@ -54,7 +54,13 @@ parity-output/runs/<latest-runId>/report.json
 → verdict.status         // "pass" | "warn" | "fail"
 → topIssues              // LLM-ranked array, first 5 are actionable
 → visualDiff.parityOk    // boolean — binary signal for visual equality
+→ verdict.rawScore       // present when findings were accepted as-is: the score WITH them
+→ acceptedFindings       // { count, stale } — stale = an acceptance that matched nothing
 ```
+
+`verdict.score` leaves out findings the user accepted with `parity accept`. **Never run
+`parity accept` yourself** — accepting is the user's call, exactly like `plan set-status as-is`.
+Propose it (scope + note) and wait. Report both numbers; flag every stale acceptance to the user.
 
 Score interpretation during migration:
 - < 60: significant gaps, multiple high/critical issues

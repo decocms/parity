@@ -1,4 +1,5 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import type {
   CheckResult,
   Issue,
@@ -117,6 +118,7 @@ function renderDashboard(run: Run): string {
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
       ${inconclusive ? "" : deltaChip}
+      ${renderAcceptedFindings(run)}
       <div class="verdict-sub">${
         inconclusive
           ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
@@ -138,6 +140,29 @@ function renderDashboard(run: Run): string {
   </div>
 
   ${renderTopIssues(run, "")}`;
+}
+
+/**
+ * The headline score leaves out findings the user accepted as-is; this line says so and gives the
+ * raw number, plus every acceptance that matched nothing this run (#481).
+ */
+function renderAcceptedFindings(run: Run): string {
+  const a = run.acceptedFindings;
+  if (!a) return "";
+  // An inconclusive run has no score and no raw score (#350, #480): name the
+  // acceptances, print no number.
+  const line = !a.count
+    ? ""
+    : run.verdict.status === "inconclusive"
+      ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))} · no score: run inconclusive</div>`
+      : `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">score ${run.verdict.score} · raw ${run.verdict.rawScore ?? run.verdict.score} · ${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))}</div>`;
+  const stale = a.stale
+    .map(
+      (e) =>
+        `<div style="color:var(--state-warn);font-size:12px;margin-top:2px">⚠ stale acceptance (matched nothing): ${esc([e.check, e.id, e.page, e.match].filter(Boolean).join(" · "))} — ${esc(e.note)}</div>`,
+    )
+    .join("");
+  return line + stale;
 }
 
 /**
@@ -1846,6 +1871,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
       </div>
     </header>
     ${run.partial ? `<div style="background:#7c2d12;color:#fed7aa;padding:12px 24px;border-bottom:2px solid #ea580c;font-weight:600">⚠ Partial run — interrupted${run.partialReason ? ` (${esc(run.partialReason)})` : ""}. Verdict, top-issues, and some sections may be incomplete.</div>` : ""}
+    ${renderPagePairs(run)}
     ${renderCaveats(run)}
     ${countHiddenLlmTabs(run) > 0 ? `<div class="llm-disabled-banner">LLM disabled — ${countHiddenLlmTabs(run)} tab${countHiddenLlmTabs(run) !== 1 ? "s" : ""} hidden (Visual Diff, LLM Prompt). Set <code>ANTHROPIC_API_KEY</code> or log in to the local <code>claude</code> CLI and re-run for semantic analysis.</div>` : ""}
     ${renderTimingsBar(run)}
@@ -1963,6 +1989,27 @@ function renderTimingsBar(run: Run): string {
  * comparable than it looks. Deliberately above the fold rather than a footnote: a reader who sees
  * a number and not its limits will quote the number. Issue #292.
  */
+function renderPagePairs(run: Run): string {
+  const rows = run.pagePairs ?? [];
+  if (rows.length === 0) return "";
+  const bad = rows.filter((r) => !r.match).length;
+  const cell = (u: string | null) => (u ? esc(u) : "<i>not measured</i>");
+  const body = rows
+    .map(
+      (r) =>
+        `<tr style="color:${r.match ? "inherit" : "#fca5a5"}"><td>${r.match ? "✔" : "✖"}</td><td>${esc(r.viewport)}</td><td>${esc(r.requested.prod)}</td><td>${esc(r.requested.cand)}</td><td>${cell(r.measured.prod)}</td><td>${cell(r.measured.cand)}</td></tr>`,
+    )
+    .join("");
+  return `<div style="background:${bad ? "#450a0a" : "#1c1917"};color:#e7e5e4;padding:12px 24px;border-bottom:1px solid #44403c;font-size:13px">
+    <div style="font-weight:600;margin-bottom:4px">${
+      bad
+        ? `✖ ${bad}/${rows.length} requested page pair(s) were not measured as requested — the results below describe other pages`
+        : `Page pairs — all ${rows.length} measured as requested`
+    }</div>
+    <table style="border-collapse:collapse;width:100%"><thead><tr style="text-align:left;opacity:.7"><th></th><th>viewport</th><th>requested prod</th><th>requested cand</th><th>measured prod</th><th>measured cand</th></tr></thead><tbody>${body}</tbody></table>
+  </div>`;
+}
+
 function renderCaveats(run: Run): string {
   const caveats = run.caveats ?? [];
   if (caveats.length === 0) return "";
