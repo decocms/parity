@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderDeckHtml } from "../../src/report/deck-html.ts";
-import { type DeckModel, same } from "../../src/report/deck-model.ts";
+import { type DeckBlocks, type DeckModel, same } from "../../src/report/deck-model.ts";
 import { DECK_CSS, DECK_JS } from "../../src/report/deck-template.ts";
 
 function model(over: Partial<DeckModel> = {}): DeckModel {
@@ -26,9 +26,73 @@ function model(over: Partial<DeckModel> = {}): DeckModel {
     findings: [],
     findingsOmitted: 0,
     visual: null,
+    blocks: null,
     ...over,
   };
 }
+
+describe("renderDeckHtml blocks (#291)", () => {
+  const blocks: DeckBlocks = {
+    rows: [
+      {
+        component: "Header",
+        role: "header",
+        status: "done",
+        tone: "ok",
+        verified: "pass",
+        note: "",
+      },
+      {
+        component: "Hero",
+        role: "hero",
+        status: "upgrade",
+        tone: "new",
+        verified: null,
+        note: "new carousel",
+      },
+      {
+        component: "Reviews",
+        role: "reviews",
+        status: "pending",
+        tone: "gap",
+        verified: null,
+        note: "",
+      },
+    ],
+    zones: [
+      { zone: "global", components: ["Header"], settled: 1 },
+      { zone: "/p", components: ["Hero", "Reviews"], settled: 1 },
+    ],
+  };
+
+  it("omits the heat map and table entirely when no plan was read", () => {
+    const html = renderDeckHtml(model());
+    expect(html).not.toContain('class="zone"');
+    expect(html).not.toContain("Block by block");
+  });
+
+  it("renders one heat-map cell and one table row per block, tone-coded, with zone scores", () => {
+    const html = renderDeckHtml(model({ blocks }));
+    // Floor: three blocks in, three cells out — a renderer that drops them must not look clean.
+    const cells = html.match(/<div class="cell cell-(ok|new|warn|gap)">/g) ?? [];
+    expect(cells).toHaveLength(3);
+    expect(html).toContain('<div class="cell cell-gap">Reviews</div>');
+    expect(html).toContain('<span class="zone-score num">1/2</span>');
+    expect(html).toContain("Block by block");
+    expect(html).toContain("new carousel");
+    // An unverified row says so instead of borrowing the pass of the row above it.
+    expect(html).toMatch(
+      /Reviews<\/td><td>reviews<\/td><td><span class="pill pill-bad">pending<\/span><\/td><td>—<\/td>/,
+    );
+  });
+
+  it("says the plan was empty instead of drawing an empty grid", () => {
+    const html = renderDeckHtml(model({ blocks: { rows: [], zones: [] } }));
+    expect(html).toContain("lists no components");
+    expect(html).not.toContain('class="zone"');
+    expect(html).not.toContain("<tbody></tbody>");
+  });
+});
 
 describe("renderDeckHtml (#290)", () => {
   it("emits one self-contained document with the CSS and JS inlined", () => {
@@ -79,7 +143,12 @@ describe("renderDeckHtml (#290)", () => {
     const html = renderDeckHtml(
       model({
         findings: [
-          { severity: "critical", category: "functional", summary: "SSR vazio", inconclusive: true },
+          {
+            severity: "critical",
+            category: "functional",
+            summary: "SSR vazio",
+            inconclusive: true,
+          },
         ],
       }),
     );

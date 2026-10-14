@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import open from "open";
+import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
 import { renderDeckHtml } from "../report/deck-html.ts";
 import { buildDeckModel } from "../report/deck-model.ts";
 import {
@@ -26,6 +27,8 @@ export interface ReportCommandOptions {
   lang?: "pt" | "en";
   /** Open the rendered deck in the browser. */
   open?: boolean;
+  /** Dir holding migration-plan.json; adds the heat map + block table to the deck. Issue #291. */
+  planDir?: string;
 }
 
 /**
@@ -45,7 +48,22 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
       console.error(chalk.red(`failed to load run: ${(err as Error).message}`));
       return 1;
     }
-    const html = renderDeckHtml(buildDeckModel(run), opts.lang ?? "en");
+    // A --plan-dir that holds no plan is an error, not a deck without the blocks pages: the user
+    // asked for coverage, and a deck that quietly leaves it out looks like a complete one.
+    let plan: MigrationPlan | null = null;
+    if (opts.planDir) {
+      try {
+        plan = loadPlan(opts.planDir);
+      } catch (err) {
+        console.error(chalk.red(`failed to read migration-plan.json: ${(err as Error).message}`));
+        return 1;
+      }
+      if (!plan) {
+        console.error(chalk.red(`no migration-plan.json in ${opts.planDir}`));
+        return 1;
+      }
+    }
+    const html = renderDeckHtml(buildDeckModel(run, plan), opts.lang ?? "en");
     const dest = opts.out ?? join(paths.runDir, "deck.html");
     writeFileSync(dest, html, "utf8");
     console.log(`${chalk.green("✓")} deck → ${dest}`);

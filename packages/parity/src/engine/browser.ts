@@ -21,6 +21,28 @@ const DISABLE_ANIMATIONS_CSS = `
 `;
 
 /**
+ * Init-script source that appends `css` as a `<style>` as soon as the document
+ * has a root element. An init script runs before it does — `document.head` and
+ * `document.documentElement` are both null — so appending straight away throws,
+ * and for a long time the animation freeze above never landed at all (#467).
+ */
+function injectStyleScript(css: string): string {
+  return `
+    (function () {
+      var apply = function () {
+        var style = document.createElement('style');
+        style.textContent = ${JSON.stringify(css)};
+        document.documentElement.appendChild(style);
+      };
+      if (document.documentElement) return apply();
+      new MutationObserver(function (_, o) {
+        if (document.documentElement) { o.disconnect(); apply(); }
+      }).observe(document, { childList: true });
+    })();
+  `;
+}
+
+/**
  * Per-viewport User-Agent strings. Exposed for callers that issue raw
  * `fetch()` requests (preflight, sitemap warmup, html prefetch) so that
  * those calls match the UA the browser will send for the same viewport.
@@ -234,6 +256,14 @@ export interface ContextOptions {
    */
   hideScrollbars?: boolean;
   /**
+   * Skip the animation/transition freeze. For callers whose subject IS motion
+   * (`states`, `bench`, the migrate theme + interaction scrape): they read
+   * computed `transition-duration` / `animation-duration`, and under the freeze
+   * every element reads `0s` on both sides — a motion diff that compared
+   * nothing and reports identical.
+   */
+  keepMotion?: boolean;
+  /**
    * Playwright `storageState` file (cookies + localStorage) for a logged-in
    * session. Pages behind a login (my account, checkout) redirect to /login for
    * an anonymous context, so without it the comparison measures the login page
@@ -345,34 +375,16 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     }) as BrowserContext["newPage"];
   }
 
-  // Disable animations on every page in this context
-  await ctx.addInitScript({
-    content: `
-      try {
-        const style = document.createElement('style');
-        style.textContent = ${JSON.stringify(DISABLE_ANIMATIONS_CSS)};
-        (document.head || document.documentElement).appendChild(style);
-      } catch (e) {}
-    `,
-  });
+  // Disable animations on every page in this context — unless the caller is
+  // the one measuring them (see `keepMotion`).
+  if (!opts.keepMotion)
+    await ctx.addInitScript({ content: injectStyleScript(DISABLE_ANIMATIONS_CSS) });
 
   if (opts.hideScrollbars) {
-    // An init script runs before the document has a root element, so appending
-    // straight away throws into the catch and the style never lands — wait for it.
     await ctx.addInitScript({
-      content: `
-        (function () {
-          var apply = function () {
-            var style = document.createElement('style');
-            style.textContent = 'html, body, * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }';
-            document.documentElement.appendChild(style);
-          };
-          if (document.documentElement) return apply();
-          new MutationObserver(function (_, o) {
-            if (document.documentElement) { o.disconnect(); apply(); }
-          }).observe(document, { childList: true });
-        })();
-      `,
+      content: injectStyleScript(
+        "html, body, * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }",
+      ),
     });
   }
 

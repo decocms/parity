@@ -363,7 +363,10 @@ async function gatherStates(
     settleMs: number;
   },
 ): Promise<SideStates> {
-  const ctx: BrowserContext = await newContext(browser, { viewport: opts.viewport });
+  const ctx: BrowserContext = await newContext(browser, {
+    viewport: opts.viewport,
+    keepMotion: true,
+  });
   const page = await ctx.newPage();
   const out: SideStates = {
     motion: { found: false, error: "not read" },
