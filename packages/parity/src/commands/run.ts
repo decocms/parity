@@ -6,6 +6,11 @@ import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import {
+  applyAcceptedFindings,
+  formatAcceptedSeverities,
+  withoutAccepted,
+} from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -57,6 +62,7 @@ import type {
   FlowName,
   Issue,
   PageCapture,
+  PagePairMeasurement,
   Run,
   SeoSummary,
   Side,
@@ -354,6 +360,38 @@ export function applySmartDefaults(opts: RunOptions, llmAvailable: boolean): Run
   return merged;
 }
 
+/**
+ * Sitemap/LLM-dependent crawl passes are wasted work when no selected module
+ * needs them — auto-zero them the same way `applySmartDefaults` does for the
+ * no-LLM case, only when the caller never touched the flag. Mutates `opts`;
+ * returns the notes to print. Exported for unit testing.
+ */
+export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]): string[] {
+  const notes: string[] = [];
+  const needsSitemapPages = modules.some((m) => MODULES[m].needsSitemapPages);
+  const needsLlmPass = modules.some((m) => MODULES[m].needsLlm);
+  const VITALS_PAGES_DEFAULT = 10;
+  const VISUAL_PAGES_DEFAULT = 5;
+  if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
+    opts.vitalsPages = 0;
+    notes.push("vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)");
+  }
+  // Explicit --pages are only ever captured by the visual-diff pass; zeroing
+  // it here dropped them silently and the report measured the flows' home
+  // instead (#480).
+  if (
+    !needsLlmPass &&
+    opts.visualPages === VISUAL_PAGES_DEFAULT &&
+    !opts.pages &&
+    !opts.pagesFile
+  ) {
+    opts.visualPages = 0;
+    opts.noVisualDiff = true;
+    notes.push("visual-pages auto-set to 0 (no selected module needs the visual-diff pass)");
+  }
+  return notes;
+}
+
 function applyPreset(opts: RunOptions): RunOptions {
   if (!opts.preset) return opts;
   const preset = PRESETS[opts.preset];
@@ -449,7 +487,8 @@ export function evaluateFailOnGate(
   if (verdictStatus === "inconclusive") {
     return {
       exitCode: 1,
-      message: "\n  ✖ run inconclusivo — nenhum check executou, não há resultado para aprovar — exit 1",
+      message:
+        "\n  ✖ run inconclusivo — nenhum check executou ou as páginas pedidas não foram medidas; não há resultado para aprovar — exit 1",
     };
   }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
@@ -627,26 +666,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.log(chalk.dim(`  ${pagesScopeWarning}`));
   }
 
-  // Sitemap/LLM-dependent crawl passes are wasted work when no selected
-  // module needs them — auto-zero the same way `applySmartDefaults` does
-  // for the no-LLM case, only when the caller never touched the flag.
   if (hasSelection) {
-    const needsSitemapPages = selection.modules.some((m) => MODULES[m].needsSitemapPages);
-    const needsLlmPass = selection.modules.some((m) => MODULES[m].needsLlm);
-    const VITALS_PAGES_DEFAULT = 10;
-    const VISUAL_PAGES_DEFAULT = 5;
-    if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
-      opts.vitalsPages = 0;
-      console.log(
-        chalk.dim("  vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)"),
-      );
-    }
-    if (!needsLlmPass && opts.visualPages === VISUAL_PAGES_DEFAULT) {
-      opts.visualPages = 0;
-      opts.noVisualDiff = true;
-      console.log(
-        chalk.dim("  visual-pages auto-set to 0 (no selected module needs the visual-diff pass)"),
-      );
+    for (const note of applySelectionDefaults(opts, selection.modules)) {
+      console.log(chalk.dim(`  ${note}`));
     }
   }
 
@@ -1415,6 +1437,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     }
 
     const allIssues = checks.flatMap((c) => c.issues);
+    // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
+    // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
+    const acceptance = applyAcceptedFindings(checks, ignore.expectedDivergences ?? []);
+    const remainingChecks = withoutAccepted(checks);
+    const remainingIssues = remainingChecks.flatMap((c) => c.issues);
 
     currentPhase = "llm-aggregate";
     setSpinnerLabel(
@@ -1434,7 +1461,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       candUrl: opts.cand,
       viewports,
       flows,
-      checks,
+      checks: remainingChecks,
       timeoutMs: llmTimeoutSec * 1000,
     });
     llmHb.stop();
@@ -1454,11 +1481,31 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // degrades to the legacy `computeVerdict` only for edge cases where no
     // check name maps to a registered module (e.g. future/unregistered
     // checks) — see docs/ROADMAP-1.0.md M3 phase B.
-    const moduleVerdicts = computeModuleVerdicts(checks, allIssues);
-    const verdict =
-      moduleVerdicts.length > 0
-        ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
-        : computeVerdict(checks, allIssues, { pagesAnalyzed });
+    const scoreOf = (c: CheckResult[], i: Issue[]) => {
+      const mv = computeModuleVerdicts(c, i);
+      return {
+        moduleVerdicts: mv,
+        verdict:
+          mv.length > 0
+            ? computeCompositeVerdict(mv, c, i)
+            : computeVerdict(c, i, { pagesAnalyzed }),
+      };
+    };
+    const scored = scoreOf(remainingChecks, remainingIssues);
+    const { moduleVerdicts } = scored;
+    if (acceptance.accepted > 0) scored.verdict.rawScore = scoreOf(checks, allIssues).verdict.score;
+    // After acceptances, so it overrides them: a run that measured other pages
+    // than the ones asked for has no result to report — accepted findings or
+    // not, and no raw score either (#480).
+    const pagePairs = explicitPaths
+      ? measurePagePairs(
+          explicitPaths,
+          viewports,
+          { prod: opts.prod, cand: opts.cand },
+          allPageCaptures,
+        )
+      : undefined;
+    const verdict = verdictForPagePairs(scored.verdict, pagePairs);
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -1566,6 +1613,14 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       timings: runTimings,
       selectionReason: opts.why,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
+      acceptedFindings:
+        acceptance.accepted > 0 || acceptance.stale.length > 0
+          ? {
+              count: acceptance.accepted,
+              bySeverity: acceptance.bySeverity,
+              stale: acceptance.stale,
+            }
+          : undefined,
       caveats: caveatsOrUndefined(
         detectRunCaveats({
           prodUrl: opts.prod,
@@ -1576,6 +1631,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           llmEnabled: llmStillAvailable,
         }),
       ),
+      pagePairs,
     };
 
     const reportStart = performance.now();
@@ -1604,7 +1660,21 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
-    const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
+    if (pagePairs) {
+      console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
+      const missed = pagePairs.filter((p) => !p.match).length;
+      if (missed > 0) {
+        // No early return: the verdict is already `inconclusive`, so the
+        // fail-on gate below exits 1 the same way it does for #350.
+        console.log(
+          chalk.red(
+            `\n  ✖ ${missed}/${pagePairs.length} requested page pair(s) were not measured as requested — this report describes other pages; fix the URLs or the capture`,
+          ),
+        );
+      }
+    }
+
+    const failOnGate = evaluateFailOnGate(remainingIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;
@@ -1759,6 +1829,109 @@ export function resolveExplicitPages(
 
 function normalizePath(p: string): string {
   return p.startsWith("/") ? p : `/${p}`;
+}
+
+/**
+ * Did a capture that was asked for `requested` actually measure it? Compares
+ * path and query only: http→https, www/apex and other host-only redirects
+ * land on the same page and must not fail the run. A trailing slash and
+ * query-param order are not differences either; params the site ADDS on
+ * redirect (`?sc=1`) are tolerated, params it DROPS are not — `?page=2`
+ * redirected to `/` is a different page.
+ */
+export function measuredSameTarget(requested: string, measured: string): boolean {
+  let a: URL;
+  let b: URL;
+  try {
+    a = new URL(requested);
+    b = new URL(measured);
+  } catch {
+    return false;
+  }
+  const path = (u: URL) => {
+    let p = u.pathname;
+    try {
+      p = decodeURI(p);
+    } catch {
+      /* malformed escape — compare raw */
+    }
+    return p.replace(/\/+$/, "") || "/";
+  };
+  if (path(a) !== path(b)) return false;
+  for (const [k, v] of a.searchParams) {
+    if (!b.searchParams.getAll(k).includes(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * Requested `--pages` pairs vs what the run actually captured, per viewport.
+ * Matches the visual-diff captures by `pairKey` (the prod path on both sides)
+ * and reads their post-redirect `finalUrl`. A pair with no capture is a
+ * mismatch: a pass that threw and was "tolerated" left the report measuring
+ * whatever the flows happened to visit instead (#480).
+ */
+export function measurePagePairs(
+  pairs: PagePathPair[],
+  viewports: Viewport[],
+  bases: { prod: string; cand: string },
+  pages: PageCapture[],
+): PagePairMeasurement[] {
+  const rows: PagePairMeasurement[] = [];
+  for (const viewport of viewports) {
+    for (const pair of pairs) {
+      const measured = { prod: null as string | null, cand: null as string | null };
+      let match = true;
+      for (const side of ["prod", "cand"] as const) {
+        // Last wins, like `pairCaptures`.
+        const cap = pages
+          .filter((p) => p.pairKey === pair.prod && p.side === side && p.viewport === viewport)
+          .pop();
+        measured[side] = cap ? cap.finalUrl || cap.url : null;
+        const requested = new URL(pair[side], bases[side]).toString();
+        if (!measured[side] || !measuredSameTarget(requested, measured[side]!)) match = false;
+      }
+      rows.push({ viewport, requested: { prod: pair.prod, cand: pair.cand }, measured, match });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Any requested pair not measured as requested makes the run `inconclusive`
+ * (score 0, exit 1 via `evaluateFailOnGate`): its checks judged other pages,
+ * so a `pass` in report.json would be a claim about pages nobody asked for.
+ */
+export function verdictForPagePairs(
+  verdict: Verdict,
+  pagePairs: PagePairMeasurement[] | undefined,
+): Verdict {
+  if (!pagePairs?.some((p) => !p.match)) return verdict;
+  // Overrides `.parityignore` acceptances too: they decide how a divergence
+  // counts, and here there is no measurement of the requested pages to count.
+  return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
+}
+
+/** Plain-text requested-vs-measured table for the terminal. */
+export function formatPagePairTable(rows: PagePairMeasurement[]): string {
+  const shown = (u: string | null) => {
+    if (!u) return "(not measured)";
+    try {
+      const x = new URL(u);
+      return `${x.pathname}${x.search}`;
+    } catch {
+      return u;
+    }
+  };
+  return rows
+    .map((r) => {
+      const req =
+        r.requested.prod === r.requested.cand
+          ? r.requested.prod
+          : `${r.requested.prod} -> ${r.requested.cand}`;
+      return `  ${r.match ? "✔" : "✖"} [${r.viewport}] ${req}  →  prod ${shown(r.measured.prod)} · cand ${shown(r.measured.cand)}`;
+    })
+    .join("\n");
 }
 
 async function runWithConcurrency<T>(
@@ -2005,10 +2178,23 @@ function printSummary(
   if (inconclusive) {
     // Say what happened instead of showing a score line — a number here is what made #350
     // dangerous, since `100/100` got quoted as a result.
-    console.log(`  ${emoji}  parity INCONCLUSIVE · nothing was measured (0 checks ran)`);
+    const why = run.pagePairs?.some((p) => !p.match)
+      ? "the requested --pages were not measured (table below)"
+      : "nothing was measured (0 checks ran)";
+    console.log(`  ${emoji}  parity INCONCLUSIVE · ${why}`);
   } else {
+    // Raw beside the headline, not instead of it: the headline is remaining work, the raw number
+    // is how far cand still is from prod once the user's as-is decisions are counted (#481).
+    const accepted = run.acceptedFindings?.count
+      ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} accepted${formatAcceptedSeverities(run.acceptedFindings.bySeverity)}`
+      : "";
     console.log(
-      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,
+    );
+  }
+  for (const e of run.acceptedFindings?.stale ?? []) {
+    console.log(
+      `     ${chalk.yellow("⚠")} stale acceptance (matched nothing — \`parity accept remove\`): ${[e.check, e.id, e.page, e.match].filter(Boolean).join(" · ")} — ${e.note}`,
     );
   }
   console.log(

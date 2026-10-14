@@ -37,6 +37,31 @@ bash on the main thread it is denied with a reminder to dispatch to `runner`.
 To run a command, invoke the Task tool with `subagent_type: "runner"` and pass
 the command as its `cmd`.
 
+## Guardrails — what no agent does
+
+Each of these has broken a real run. Pass them on in every dispatch that runs
+git or long commands.
+
+- **The workspace branch is not yours to move.** The checkout this session runs
+  in stays on its branch: no `git checkout <branch>`, `git switch`,
+  `gh pr checkout`, `git branch -m`, and never re-create a branch the host app
+  (Conductor) renamed. Branch work happens in a worktree
+  (`git worktree add .parity/worktrees/<name> -b <branch> <base>`) or a temp
+  clone. A subagent that checked out a PR branch here left the workspace on a
+  detached HEAD under every other agent.
+- **No deploys, no live syncs.** `wrangler deploy`, `sync:kv` (with or without
+  `--set-live`) and `deploy` scripts are the deco control plane's job: dispatch
+  `deployer`, read deploy logs there. A failing deploy is not unblocked by
+  deploying by hand (see `phases/workflows.md`). Read-only checks against the
+  served site are fine.
+- **Long jobs run detached.** Anything past ~5 minutes (content imports, full
+  crawls) starts with `nohup … > .parity/jobs/<name>.log 2>&1 &`, and you check
+  it later with one runner call, between other work. A subagent watching a
+  30-60 min import spends its whole context on progress lines.
+
+The `PreToolUse` hook denies the first two on any thread during an active
+migration, subagents included; the third is on you.
+
 ## Where the truth is
 
 If `state.source.repo` is set, the implementation is on disk — and a defect
@@ -191,6 +216,12 @@ limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
 `resume-gave-up` after 8h or 12 pauses in a day. You do nothing: resuming is
 just `/parity:resume`, so keep `migration.json` and the plan current, as you
 already must.
+
+The limit kills the subagents too, mid-edit. The editing specialists commit
+`wip(<agent>): <task>` checkpoints on their branch for exactly this, and
+`/parity:resume` step 3 has `runner` list every worktree with uncommitted or
+unpushed work so you re-dispatch its owner onto it instead of starting the task
+over. That listing is the runner's job, like every other git call.
 
 Before leaving a run overnight, the operator should do two things:
 

@@ -6,7 +6,7 @@ import { resolveAliases } from "../migrate/aliases.ts";
 import { formatSettleCaveat, type LayoutSettle, settlePage } from "../engine/collect.ts";
 import { type BoxNode, readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { type MotionSnapshot, readMotion } from "../engine/motion.ts";
+import { type MotionNode, type MotionSnapshot, readMotion } from "../engine/motion.ts";
 import { parseViewport } from "./section.ts";
 
 /**
@@ -58,8 +58,10 @@ export interface StatesOptions {
   planDir?: string;
   viewport: string;
   wait: string;
-  /** How many interactive elements to hover per side. */
+  /** How many interactive elements to hover per component (per card in card mode). */
   maxStates?: string;
+  /** How many product cards to measure per side when the selector matches a repeated card. */
+  maxCards?: string;
   /**
    * Milliseconds to wait after hovering before re-reading the box tree.
    *
@@ -137,16 +139,177 @@ export interface StateEffect {
  * `rect.height` was on the list.
  */
 
-interface SideStates {
+/** One measured root: the component, or one product card of a repeated set. */
+interface RootStates {
   motion: MotionSnapshot | { found: false; error: string };
-  base: BoxNode[] | null;
-  baseError?: string;
   effects: StateEffect[];
-  truncated: boolean;
+  /** Interactive elements under the root; `effects` covers at most `--max-states` of them. */
+  hoverables: number;
+  /** The box tree hit its node cap, so "no delta here" is not evidence. */
+  boxTruncated: boolean;
   /** node+property pairs that moved with no interaction at all. */
   ambient: number;
+}
+
+interface SideStates {
+  resolution?: RootResolution;
+  roots: RootStates[];
+  baseError?: string;
   /** Whether the page stopped growing before it was measured. */
   settle?: LayoutSettle;
+}
+
+/**
+ * What a selector named on one side.
+ *
+ * `single` is the original contract: one visible element, measured as the
+ * component. `cards` is a repeated product card — the selector matched several
+ * visible elements and at least one looks like a card, so the non-cards are
+ * dropped (a header menu `li` caught by `ul li:first-child` is never paired with
+ * a card) and the first `--max-cards` are measured one by one. `ambiguous` is
+ * several visible matches and none of them a card: there is no principled way to
+ * pick one, and picking the first is how a header menu item got reported as the
+ * product card's hover.
+ */
+export type RootResolution =
+  | { kind: "single"; isCard: boolean }
+  | { kind: "cards"; total: number; ignored: number; labels: Array<string | null> }
+  | { kind: "ambiguous"; total: number; samples: string[] }
+  | { kind: "none"; error?: string };
+
+const ROOT_ATTR = "data-parity-states";
+const rootSelector = (i: number): string => `[${ROOT_ATTR}="${i}"]`;
+
+/**
+ * Runs IN THE PAGE (serialized by `page.evaluate`), so it must stay
+ * self-contained. Tags the chosen roots with `attr="<i>"` so the box-tree and
+ * motion readers, which take a selector and read its FIRST match, can be pointed
+ * at the i-th card.
+ *
+ * A product card is an element with an image, a link (its own, an ancestor's —
+ * `a > div.card` — or a descendant's) and a price in its text. Not class names:
+ * the class-based list in `engine/flows/simple.ts` finds zero cards on a port
+ * whose card is `div.card`, and a header menu item has a link and often an icon
+ * but never a price.
+ */
+export function resolveStateRoots(args: {
+  selector: string;
+  max: number;
+  attr: string;
+}): RootResolution {
+  // ponytail: currency-symbol price pattern; misses prices rendered as bare
+  // numbers or into a canvas. Widen here when a storefront needs it.
+  const PRICE = /(?:R\$|US\$|\$|€|£|¥)\s?\d|\d[.,]\d{2}\s?(?:€|zł|kr)/;
+  const linkOf = (el: Element) => el.closest("a[href]") ?? el.querySelector("a[href]");
+  const isCard = (el: Element) =>
+    !!el.querySelector("img") && !!linkOf(el) && PRICE.test(el.textContent ?? "");
+  const visible = (el: Element) => {
+    const check = (el as HTMLElement).checkVisibility;
+    return typeof check === "function" ? check.call(el) : true;
+  };
+  const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+
+  let all: Element[];
+  try {
+    all = Array.from(document.querySelectorAll(args.selector));
+  } catch (err) {
+    return { kind: "none", error: String(err) };
+  }
+  const shown = all.filter(visible);
+  if (shown.length === 0) return { kind: "none" };
+  const first = shown[0] as Element;
+  if (shown.length === 1) {
+    first.setAttribute(args.attr, "0");
+    return { kind: "single", isCard: isCard(first) };
+  }
+  const cards = shown.filter(isCard);
+  // A match holding another matched card is the grid around them, not a card.
+  const inner = cards.filter((c) => !cards.some((o) => o !== c && c.contains(o)));
+  if (inner.length === 0) {
+    return {
+      kind: "ambiguous",
+      total: shown.length,
+      samples: shown.slice(0, 5).map((el) => `${el.tagName.toLowerCase()} "${text(el).slice(0, 40)}"`),
+    };
+  }
+  const take = inner.slice(0, args.max);
+  take.forEach((el, i) => el.setAttribute(args.attr, String(i)));
+  return {
+    kind: "cards",
+    total: inner.length,
+    ignored: shown.length - inner.length,
+    // The product name, when the markup states it. Prices, badges and button
+    // text differ across stacks; an image's alt is the one name both usually keep.
+    labels: take.map((el) => {
+      const name =
+        el.querySelector("img[alt]")?.getAttribute("alt") ??
+        linkOf(el)?.getAttribute("aria-label") ??
+        linkOf(el)?.getAttribute("title") ??
+        "";
+      return name.replace(/\s+/g, " ").trim().toLowerCase() || null;
+    }),
+  };
+}
+
+/**
+ * Which prod card pairs with which cand card.
+ *
+ * By product name first, when the name is unique on both sides — the two
+ * storefronts may sort the grid differently. The rest pair by position, which
+ * is sound for cards specifically: every card on a grid shares one hover rule,
+ * so card #2 against card #2 compares the same effect even when the products
+ * differ. Whatever is left over is unpaired, never compared.
+ */
+export function pairRoots(
+  prod: Array<string | null>,
+  cand: Array<string | null>,
+): { pairs: Array<[number, number]>; unpairedProd: number[]; unpairedCand: number[] } {
+  const unique = (labels: Array<string | null>) => {
+    const seen = new Map<string, number | null>();
+    labels.forEach((l, i) => {
+      if (l) seen.set(l, seen.has(l) ? null : i);
+    });
+    return seen;
+  };
+  const p = unique(prod);
+  const c = unique(cand);
+  const pairs: Array<[number, number]> = [];
+  const usedP = new Set<number>();
+  const usedC = new Set<number>();
+  for (const [label, pi] of p) {
+    const ci = c.get(label);
+    if (pi === null || ci === null || ci === undefined) continue;
+    pairs.push([pi, ci]);
+    usedP.add(pi);
+    usedC.add(ci);
+  }
+  const restP = prod.map((_, i) => i).filter((i) => !usedP.has(i));
+  const restC = cand.map((_, i) => i).filter((i) => !usedC.has(i));
+  const n = Math.min(restP.length, restC.length);
+  for (let k = 0; k < n; k++) pairs.push([restP[k] as number, restC[k] as number]);
+  pairs.sort((a, b) => a[0] - b[0]);
+  return { pairs, unpairedProd: restP.slice(n), unpairedCand: restC.slice(n) };
+}
+
+/**
+ * Pair the two sides' roots. One element on each side is the original
+ * component-vs-component comparison. Against a set of cards, a single element
+ * only takes part when it is itself a card — a header nav item is never paired
+ * with a product card, it is left unpaired and the run is inconclusive.
+ */
+export function pairSides(prod: RootResolution, cand: RootResolution): ReturnType<typeof pairRoots> {
+  const asList = (r: RootResolution, other: RootResolution): Array<string | null> => {
+    if (r.kind === "cards") return r.labels;
+    if (r.kind === "single" && (r.isCard || other.kind === "single")) return [null];
+    return [];
+  };
+  const p = asList(prod, cand);
+  const c = asList(cand, prod);
+  const out = pairRoots(p, c);
+  // A non-card single element is unpaired, by name, rather than silently gone.
+  if (prod.kind === "single" && p.length === 0) out.unpairedProd.push(0);
+  if (cand.kind === "single" && c.length === 0) out.unpairedCand.push(0);
+  return out;
 }
 
 const HOVERABLE = "a,button,summary,[role='button'],[role='menuitem'],label";
@@ -168,7 +331,7 @@ const SETTLE_RETRY_FACTOR = 4;
 async function readStateEffects(
   page: Page,
   opts: { selector: string; base: BoxNode[]; max: number; settleMs: number },
-): Promise<{ effects: StateEffect[]; truncated: boolean; ambient: number }> {
+): Promise<{ effects: StateEffect[]; hoverables: number; ambient: number }> {
   const { selector, base, max, settleMs } = opts;
   // A control read BEFORE touching anything: wait the same settle, hover
   // nothing, and see what moved anyway.
@@ -300,7 +463,7 @@ async function readStateEffects(
     });
   }
 
-  return { effects, truncated: total > take, ambient: ambient.size };
+  return { effects, hoverables: total, ambient: ambient.size };
 }
 
 /**
@@ -360,6 +523,7 @@ async function gatherStates(
     viewport: ReturnType<typeof parseViewport> & string;
     waitMs: number;
     maxStates: number;
+    maxCards: number;
     settleMs: number;
   },
 ): Promise<SideStates> {
@@ -368,13 +532,7 @@ async function gatherStates(
     keepMotion: true,
   });
   const page = await ctx.newPage();
-  const out: SideStates = {
-    motion: { found: false, error: "not read" },
-    base: null,
-    effects: [],
-    truncated: false,
-    ambient: 0,
-  };
+  const out: SideStates = { roots: [] };
   try {
     // Navigation failure is the single most common way to run this wrong — a
     // dev server that is not up. It has to read as a message, not as an
@@ -395,22 +553,30 @@ async function gatherStates(
     // document is cost with nothing bought.
     out.settle = (await settlePage(page, { waitMs: opts.waitMs, scroll: false })).settle;
 
-    out.motion = await readMotion(page, opts.selector);
-    const base = await readBoxTree(page, opts.selector);
-    if (!base.found) {
-      out.baseError = base.error;
-      return out;
-    }
-    out.base = base.nodes;
-    const { effects, truncated, ambient } = await readStateEffects(page, {
+    const resolution = await page.evaluate(resolveStateRoots, {
       selector: opts.selector,
-      base: base.nodes,
-      max: opts.maxStates,
-      settleMs: opts.settleMs,
+      max: opts.maxCards,
+      attr: ROOT_ATTR,
     });
-    out.effects = effects;
-    out.ambient = ambient;
-    out.truncated = truncated || base.truncated;
+    out.resolution = resolution;
+    const count =
+      resolution.kind === "single" ? 1 : resolution.kind === "cards" ? resolution.labels.length : 0;
+    for (let i = 0; i < count; i++) {
+      const selector = rootSelector(i);
+      const motion = await readMotion(page, selector);
+      const base = await readBoxTree(page, selector);
+      if (!base.found) {
+        out.baseError = base.error;
+        return out;
+      }
+      const { effects, hoverables, ambient } = await readStateEffects(page, {
+        selector,
+        base: base.nodes,
+        max: opts.maxStates,
+        settleMs: opts.settleMs,
+      });
+      out.roots.push({ motion, effects, hoverables, ambient, boxTruncated: base.truncated });
+    }
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
@@ -565,6 +731,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
   const waitMs = Number.parseInt(opts.wait, 10) || 0;
   const maxStates = Math.max(1, Number.parseInt(opts.maxStates ?? "12", 10) || 12);
   const settleMs = Math.max(0, Number.parseInt(opts.hoverSettle ?? "250", 10) || 250);
+  const maxCards = Math.max(1, Number.parseInt(opts.maxCards ?? "4", 10) || 4);
   const prodSelector = opts.prodSelector?.trim() || opts.selector?.trim();
   const candSelector = opts.candSelector?.trim() || opts.selector?.trim();
   if (!prodSelector || !candSelector) {
@@ -588,6 +755,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
         viewport,
         waitMs,
         maxStates,
+        maxCards,
         settleMs,
       }),
       gatherStates(browser, {
@@ -596,6 +764,7 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
         viewport,
         waitMs,
         maxStates,
+        maxCards,
         settleMs,
       }),
     ]);
@@ -606,20 +775,94 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       return 2;
     }
 
-    const motion =
-      prodSide.motion.found && candSide.motion.found
-        ? diffMotion(prodSide.motion, candSide.motion, {
-            truncated: prodSide.truncated || candSide.truncated,
-            aliases,
-          })
-        : null;
-    const effects = diffEffects(prodSide.effects, candSide.effects);
+    // A selector that names several things and no card cannot be measured
+    // honestly: the first match is whatever the DOM puts first — on a PLP that
+    // was the header menu, reported as the product card's hover.
+    for (const [name, side, sel] of [
+      ["prod", prodSide, prodSelector],
+      ["cand", candSide, candSelector],
+    ] as const) {
+      const r = side.resolution;
+      if (r?.kind === "ambiguous") {
+        console.error(
+          chalk.red(
+            `  ${name}: ${sel} matches ${r.total} visible elements and none looks like a product card (image + link + price). Narrow it to one:`,
+          ),
+        );
+        for (const sample of r.samples) console.error(chalk.dim(`    ${sample}`));
+        return 2;
+      }
+      if (!r || r.kind === "none") {
+        console.error(
+          chalk.red(`  ${name}: ${sel} matches no visible element${r?.error ? ` — ${r.error}` : ""}`),
+        );
+        return 2;
+      }
+    }
 
-    const { exercised, inconclusive } = statesVerdict({
-      prodEffects: prodSide.effects.length,
-      candEffects: candSide.effects.length,
+    const pairing = pairSides(prodSide.resolution as RootResolution, candSide.resolution as RootResolution);
+    const cardMode =
+      prodSide.resolution?.kind === "cards" || candSide.resolution?.kind === "cards";
+    // Flatten the pairs into one effect list and one motion snapshot per side.
+    // In card mode every path and label is prefixed with its PAIR index, so the
+    // path and label passes of both diffs can only ever match within a pair —
+    // card #1's "Add to bag" never pairs with card #3's.
+    const flatten = (side: SideStates, pick: 0 | 1) => {
+      const effects: StateEffect[] = [];
+      const nodes: MotionNode[] = [];
+      let motionError: string | undefined;
+      let truncated = false;
+      pairing.pairs.forEach((pair, k) => {
+        const root = side.roots[pair[pick]] as RootStates;
+        const tag = (s: string) => (cardMode ? `card#${k + 1} ${s}` : s);
+        const tagLabel = (l: string | null) => (cardMode && l ? tag(l) : l);
+        for (const e of root.effects) effects.push({ ...e, target: tag(e.target), label: tagLabel(e.label) });
+        if (root.motion.found) {
+          truncated ||= root.motion.truncated;
+          for (const n of root.motion.nodes) nodes.push({ ...n, key: tag(n.key), label: tagLabel(n.label) });
+        } else motionError ??= root.motion.error;
+        truncated ||= root.boxTruncated;
+      });
+      const motion: MotionSnapshot | null = motionError ? null : { found: true, nodes, truncated };
+      return { effects, motion, motionError, truncated };
+    };
+    const prodFlat = flatten(prodSide, 0);
+    const candFlat = flatten(candSide, 1);
+    const truncated = prodFlat.truncated || candFlat.truncated;
+
+    const motion =
+      prodFlat.motion && candFlat.motion
+        ? diffMotion(prodFlat.motion, candFlat.motion, { truncated, aliases })
+        : null;
+    const effects = diffEffects(prodFlat.effects, candFlat.effects);
+
+    const verdict = statesVerdict({
+      prodEffects: prodFlat.effects.length,
+      candEffects: candFlat.effects.length,
       motionMatched: motion?.matched ?? 0,
     });
+    const { exercised } = verdict;
+    // Nothing paired means nothing was compared — never a pass.
+    const inconclusive = verdict.inconclusive || pairing.pairs.length === 0;
+
+    // The caps, stated as numbers instead of a silent cut.
+    const caps: string[] = [];
+    for (const [name, side] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      const r = side.resolution;
+      if (r?.kind === "cards" && r.total > r.labels.length) {
+        caps.push(`${name}: compared ${r.labels.length} of ${r.total} product cards; raise with --max-cards N`);
+      }
+      const hoverables = side.roots.reduce((n, root) => n + root.hoverables, 0);
+      const hovered = side.roots.reduce((n, root) => n + Math.min(root.hoverables, maxStates), 0);
+      if (hoverables > hovered) {
+        caps.push(
+          `${name}: hovered ${hovered} of ${hoverables} interactive elements; raise with --max-states N (per ${cardMode ? "card" : "component"})`,
+        );
+      }
+    }
 
     if (opts.json) {
       console.log(
@@ -631,11 +874,14 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
           candSelector,
           viewport,
           motion,
-          motionError: prodSide.motion.found ? undefined : prodSide.motion.error,
+          motionError: prodFlat.motionError ?? candFlat.motionError,
           effects,
-          prodEffects: prodSide.effects,
-          candEffects: candSide.effects,
-          truncated: prodSide.truncated || candSide.truncated,
+          prodEffects: prodFlat.effects,
+          candEffects: candFlat.effects,
+          truncated: truncated || caps.length > 0,
+          roots: { prod: prodSide.resolution, cand: candSide.resolution },
+          pairing,
+          caps,
           settle: { prod: prodSide.settle, cand: candSide.settle },
         }),
       );
@@ -650,18 +896,51 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
       if (caveat) console.log(chalk.yellow(`  ${caveat}`));
     }
 
+    if (cardMode) {
+      console.log("");
+      console.log(
+        chalk.bold(
+          `  Product cards: ${pairing.pairs.length} pair(s) — ${pairing.pairs.map(([p, c]) => `prod #${p + 1} ↔ cand #${c + 1}`).join(", ") || "none"}`,
+        ),
+      );
+      for (const [name, side] of [
+        ["prod", prodSide],
+        ["cand", candSide],
+      ] as const) {
+        const r = side.resolution;
+        if (r?.kind === "cards" && r.ignored > 0) {
+          console.log(chalk.dim(`  ${name}: ${r.ignored} matched element(s) are not product cards and were ignored`));
+        }
+        if (r?.kind === "single" && !r.isCard) {
+          console.log(
+            chalk.yellow(
+              `  ${name}: the selector names one element that is not a product card; it is never paired with a card`,
+            ),
+          );
+        }
+      }
+      const unpaired = [
+        ...pairing.unpairedProd.map((i) => `prod #${i + 1}`),
+        ...pairing.unpairedCand.map((i) => `cand #${i + 1}`),
+      ];
+      if (unpaired.length) console.log(chalk.dim(`  UNPAIRED cards: ${unpaired.join(", ")} — not compared`));
+      if (pairing.pairs.length === 0) {
+        console.log(chalk.yellow("  INCONCLUSIVE — no card paired, so nothing was compared."));
+      }
+    }
+
     console.log("");
     console.log(chalk.bold("  Declared motion"));
     if (!motion) {
-      const err = prodSide.motion.found ? candSide.motion : prodSide.motion;
-      console.log(chalk.yellow(`  não foi possível comparar — ${"error" in err ? err.error : "?"}`));
+      const err = prodFlat.motionError ?? candFlat.motionError ?? "nothing paired";
+      console.log(chalk.yellow(`  não foi possível comparar — ${err}`));
     } else {
       for (const line of formatMotionDiff(motion).split("\n")) console.log(`  ${line}`);
     }
 
     console.log("");
     console.log(
-      chalk.bold(`  Hover effects (${prodSide.effects.length} prod / ${candSide.effects.length} cand)`),
+      chalk.bold(`  Hover effects (${prodFlat.effects.length} prod / ${candFlat.effects.length} cand)`),
     );
     const nothing =
       effects.lost.length === 0 &&
@@ -742,15 +1021,18 @@ export async function statesCommand(opts: StatesOptions): Promise<number> {
     // Say how much was subtracted. A large ambient count means the selector
     // contains something moving on its own, and the reader should narrow it
     // rather than trust a quiet result.
-    if (prodSide.ambient > 0 || candSide.ambient > 0) {
+    const prodAmbient = prodSide.roots.reduce((n, r) => n + r.ambient, 0);
+    const candAmbient = candSide.roots.reduce((n, r) => n + r.ambient, 0);
+    if (prodAmbient > 0 || candAmbient > 0) {
       console.log(
         chalk.dim(
-          `  ${prodSide.ambient} prod / ${candSide.ambient} cand node+property pair(s) were moving with no interaction (carousel, autoplaying video, anything on a timer) and were subtracted. A large count means --selector contains something animating on its own; narrow it.`,
+          `  ${prodAmbient} prod / ${candAmbient} cand node+property pair(s) were moving with no interaction (carousel, autoplaying video, anything on a timer) and were subtracted. A large count means --selector contains something animating on its own; narrow it.`,
         ),
       );
     }
-    if (prodSide.truncated || candSide.truncated) {
-      console.log(chalk.dim("  TRUNCATED — element cap hit; absence of a finding is not proof"));
+    for (const cap of caps) console.log(chalk.yellow(`  CAPPED — ${cap}; absence of a finding is not proof`));
+    if (truncated) {
+      console.log(chalk.dim("  TRUNCATED — box-tree or motion node cap hit; absence of a finding is not proof"));
     }
 
     // `unpaired` deliberately does NOT fail: it means the comparison could not

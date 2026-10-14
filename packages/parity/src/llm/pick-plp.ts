@@ -1,3 +1,4 @@
+import { ACCOUNT_LINK } from "../engine/menu-links.ts";
 import { callTool } from "./client.ts";
 
 export interface CategoryLinkCandidate {
@@ -31,12 +32,17 @@ const PATH_BLOCKLIST = [
 export async function pickCategoryLink(
   candidates: CategoryLinkCandidate[],
 ): Promise<CategoryLinkCandidate | null> {
-  if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0]!;
+  // Account/login/cart links are dropped BEFORE any "only one left" shortcut:
+  // on a mobile header they are often the sole visible link, and returning it
+  // sent the journey to /login as if it were a PLP (#478). No category is a
+  // skip; a login page is a wrong measurement.
+  const usable = candidates.filter((c) => !isAccountLink(c));
+  if (usable.length === 0) return null;
+  if (usable.length === 1) return usable[0]!;
 
   // Deterministic pass — drop obviously non-category links
-  const filtered = candidates.filter((c) => !isBlocked(c.href));
-  if (filtered.length === 0) return candidates[0] ?? null;
+  const filtered = usable.filter((c) => !isBlocked(c.href));
+  if (filtered.length === 0) return usable[0] ?? null;
   if (filtered.length === 1) return filtered[0]!;
 
   // Heuristic — prefer URLs with /c/, /category/, /collections/
@@ -49,6 +55,16 @@ export async function pickCategoryLink(
 
   // LLM among all filtered
   return (await llmPick(filtered)) ?? filtered[0]!;
+}
+
+function isAccountLink(c: CategoryLinkCandidate): boolean {
+  let path = c.href;
+  try {
+    path = new URL(c.href, "http://placeholder.invalid").pathname;
+  } catch {
+    /* keep raw href */
+  }
+  return ACCOUNT_LINK.test(`${c.text} ${path}`);
 }
 
 function isBlocked(href: string): boolean {

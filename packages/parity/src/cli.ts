@@ -8,6 +8,7 @@ import {
   studioTasksCommand,
 } from "./commands/studio.ts";
 import { auditCommand } from "./commands/audit.ts";
+import { acceptAdd, acceptList, acceptRemove } from "./commands/accept.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheCommand } from "./commands/cache.ts";
@@ -360,6 +361,42 @@ program
     }),
   )
   .addCommand(buildCompareCommand("diff", false));
+
+program
+  .command("accept")
+  .description(
+    "Record findings the USER accepted as-is, in .parityignore. They stay in the report but leave the headline score (`rawScore` keeps them). Never run by an agent on its own — accepting is how a real gap disappears from view.",
+  )
+  .addCommand(
+    new Command("add")
+      .description(
+        "Accept every finding in a scope. Scope = --check and/or --id, narrowed by --page and --match. No --page = every page.",
+      )
+      .option("--check <name>", "Check name (meta-seo-parity) or module (network)")
+      .option("--id <issueId>", "One issue id (only stable ids are worth accepting)")
+      .option("--page <key>", "Only this page key, e.g. /::desktop")
+      .option(
+        "--match <text>",
+        "Only findings whose summary/details contain this (case-insensitive)",
+      )
+      .requiredOption("--note <why>", "Why the difference is accepted — required")
+      .action((opts) => {
+        process.exit(acceptAdd(opts));
+      }),
+  )
+  .addCommand(
+    new Command("list").description("List recorded acceptances with their index").action(() => {
+      process.exit(acceptList());
+    }),
+  )
+  .addCommand(
+    new Command("remove")
+      .description("Remove an acceptance by index (from `parity accept list`) — e.g. a stale one")
+      .argument("<index>", "Entry index")
+      .action((index) => {
+        process.exit(acceptRemove(Number(index)));
+      }),
+  );
 
 program
   .command("list")
@@ -1023,6 +1060,10 @@ program
     "--journey <type>",
     "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
   )
+  .option(
+    "--pages <paths>",
+    "Content journey: candidate content pages, comma-separated (e.g. /blog,/sobre). The first two that load on BOTH sites are measured, instead of scraping the home nav. Implies --journey content when --journey is omitted",
+  )
   .option("--cep <cep>", "CEP (kept for overlay/region dismissal parity)", "01310-100")
   .option("--output <dir>", "Output directory for runs/<id>/", "./parity-output")
   .option("--no-vitals", "Skip the Lighthouse web-vitals pass (faster iteration)")
@@ -1595,8 +1636,13 @@ program
   )
   .option(
     "--max-states <n>",
-    "How many interactive elements to hover per side. A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal.",
+    "How many interactive elements to hover per component (per card when the selector matches product cards). A mega-nav has hundreds of links sharing one hover rule; N distinct effects is the signal. The output says when the cap cut anything.",
     "12",
+  )
+  .option(
+    "--max-cards <n>",
+    "When a selector matches several visible elements, the ones that look like a product card (image + link + price) are measured one by one and paired by product name, then by position. This caps how many per side.",
+    "4",
   )
   .option(
     "--hover-settle <ms>",
@@ -1620,6 +1666,7 @@ program
         prodSelector: opts.prodSelector,
         candSelector: opts.candSelector,
         maxStates: opts.maxStates,
+        maxCards: opts.maxCards,
         hoverSettle: opts.hoverSettle,
         viewport: opts.viewport,
         wait: opts.wait,

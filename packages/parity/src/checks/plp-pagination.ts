@@ -1,3 +1,4 @@
+import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
@@ -61,19 +62,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
-  // The journey records the PLP it landed on as step 2 of purchase-journey
-  // (or, now, as the second page of the `plp` flow itself). Pull that URL
-  // per side; if missing, fall back to scraping the home page so the check
-  // still runs in single-check mode (`parity check plp-pagination`).
-  let prodPlp = pickPlpUrl(ctx.prodFlows);
-  let candPlp = pickPlpUrl(ctx.candFlows);
-
-  if (!prodPlp && ctx.prodPages.length > 0) {
-    prodPlp = await discoverPlpFromHome(ctx.prodPages[0]!.url);
-  }
-  if (!candPlp && ctx.candPages.length > 0) {
-    candPlp = await discoverPlpFromHome(ctx.candPages[0]!.url);
-  }
+  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages);
+  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages);
 
   if (!prodPlp && !candPlp) {
     // Even with no URL to fetch against, the interactive flow may have
@@ -95,7 +85,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
       severity: "medium",
       durationMs: Date.now() - start,
       summary:
-        "no PLP captured by purchase-journey step 2 AND no home page to discover one from — skipping",
+        "no PLP page to probe — no flow landed on one, no requested page is a PLP, and none was discoverable from the home; ?page=N is never probed on a non-PLP",
       issues: [],
     };
   }
@@ -350,6 +340,42 @@ export async function discoverPlpFromHome(homeUrl: string): Promise<string | nul
   }
 }
 
+/**
+ * Whether the fetch probes may treat `url` as a PLP. The home is the case that
+ * matters: a flow's captured pages start with it, and `/?page=2` on a home that
+ * ignores `page` "repeats page 1" by design — a false critical (#478). So does
+ * a journey step that landed on /login or a PDP.
+ */
+export function looksLikePlpUrl(url: string): boolean {
+  try {
+    // No depth cap: real PLPs nest (`/mini/infantil/camisetas`,
+    // `/c/feminino/vestidos`), and classifyPath files those under "other".
+    const kind = classifyPath(new URL(url).pathname);
+    return kind !== "home" && kind !== "pdp" && kind !== "auth" && kind !== "search";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where's this side's PLP, in order of trust: the page a flow navigated to,
+ * then a PLP among the explicitly paired pages (`--pages`, carry `pairKey`),
+ * then a category link scraped from the home (single-check mode). Null when
+ * none is a PLP — the caller skips rather than probing a non-PLP.
+ */
+export async function resolvePlpUrl(
+  flows: CheckContext["prodFlows"],
+  pages: CheckContext["prodPages"],
+): Promise<string | null> {
+  const fromFlow = pickPlpUrl(flows);
+  if (fromFlow) return fromFlow;
+  const paired = pages.find((p) => p.pairKey && looksLikePlpUrl(p.finalUrl || p.url));
+  if (paired) return paired.finalUrl || paired.url;
+  if (pages.length === 0) return null;
+  const discovered = await discoverPlpFromHome(pages[0]!.url);
+  return discovered && looksLikePlpUrl(discovered) ? discovered : null;
+}
+
 /** Exported for reuse by `plp-sorting.ts` — same "where's the PLP" heuristic. */
 export function pickPlpUrl(flows: CheckContext["prodFlows"]): string | null {
   for (const fc of flows) {
@@ -360,20 +386,10 @@ export function pickPlpUrl(flows: CheckContext["prodFlows"]): string | null {
     if (fc.flow !== "purchase-journey" && fc.flow !== "plp") continue;
     if (fc.flow === "purchase-journey") {
       const plpStep = fc.steps?.find((s) => s.name === "navigate-plp" && s.status === "ok");
-      if (plpStep?.url) return plpStep.url;
+      if (plpStep?.url && looksLikePlpUrl(plpStep.url)) return plpStep.url;
     }
     // Fallback: any PLP-looking URL in the captured pages
-    const plpPage: PageCapture | undefined = fc.pages.find((p) => {
-      try {
-        const u = new URL(p.url);
-        // PLP heuristic: depth-1 or depth-2 path, not /p or /products
-        return (
-          u.pathname.split("/").filter(Boolean).length <= 2 && !/\/p$|\/products\//.test(u.pathname)
-        );
-      } catch {
-        return false;
-      }
-    });
+    const plpPage: PageCapture | undefined = fc.pages.find((p) => looksLikePlpUrl(p.url));
     if (plpPage) return plpPage.url;
   }
   return null;
