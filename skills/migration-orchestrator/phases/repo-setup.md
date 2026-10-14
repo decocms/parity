@@ -62,3 +62,16 @@ GitHub repo with a remote, not a loose local tree.
   decision, not a migration-time one.
 Load skill `skills/target-faststore-v4/SKILL.md`, `skills/target-faststore-deco-file/SKILL.md`,
 or `skills/target-tanstack-deco/SKILL.md`.
+
+**`tanstack-deco` — two notes its (vendorized) playbook does not carry yet:**
+- **Commerce backend.** Its `Commerce` block assumes VTEX (`@decocms/apps-vtex`).
+  Ask which backend the NEW store runs on and set `target.commerce` — on a
+  replatform it is not prod's. When it is `nuvemshop`, also load
+  `skills/knowledge/commerce/nuvemshop.md` and name it in every `porter`/`fixer`
+  dispatch; `skills/knowledge/vtex/cart.md` and the VTEX invoke references then
+  do not apply.
+- **`bun patch`es on `@decocms/*` are pinned to the exact version.** A patch
+  file is keyed to `name@version`; a bump (or a fresh `npm install` resolving a
+  newer version) silently drops it and the tests that depend on it fail far from
+  the cause. Pin those packages exactly, and have every patch cite the upstream
+  PR it backports so it can be deleted on the bump that ships it.

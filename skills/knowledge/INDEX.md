@@ -24,6 +24,12 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/vtex/invoke.md` | Server functions, createServerFn, CORS, invoke.gen.ts |
 | `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections |
 
+## Commerce backends (non-VTEX)
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/commerce/nuvemshop.md` | Target `tanstack-deco` whose commerce backend is Nuvemshop/Tiendanube — listing/search API limits, category handles, login/account without a customer API, checkout options, catalogue import, `403 cf-mitigated` on server-side calls |
+
 ## Performance
 
 | Path | When to load |
