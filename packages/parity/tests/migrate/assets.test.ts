@@ -20,7 +20,10 @@ describe("pickLargestImage (#466)", () => {
   });
 
   it("falls back to x descriptors, a bare candidate counting as 1x", () => {
-    expect(pickLargestImage(null, "/a.jpg, /b.jpg 2x")).toEqual({ keep: "/b.jpg", smaller: ["/a.jpg"] });
+    expect(pickLargestImage(null, "/a.jpg, /b.jpg 2x")).toEqual({
+      keep: "/b.jpg",
+      smaller: ["/a.jpg"],
+    });
   });
 
   it("no srcset: src is the one to download", () => {

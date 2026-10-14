@@ -241,7 +241,8 @@ function renderComponentReadme(url: string, c: MigratedComponent, compactHtml: s
     const missing = c.imageFiles.filter((f) => !f.path && !f.skipped);
     const smaller = c.imageFiles.filter((f) => f.skipped).length;
     md(`- **Local image copies**: ${saved.length} saved: ${listOrNone(saved.map((f) => f.path!))}`);
-    if (smaller) md(`- **Smaller srcset widths** (${smaller}): listed in capture.json, not downloaded`);
+    if (smaller)
+      md(`- **Smaller srcset widths** (${smaller}): listed in capture.json, not downloaded`);
     if (missing.length)
       md(
         `- **Not saved** (${missing.length}): ${listOrNone(missing.map((f) => `${f.url} — ${f.error}`))}`,
