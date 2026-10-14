@@ -1,5 +1,5 @@
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import {
   studioCommentCommand,
   studioMoveCommand,
@@ -52,6 +52,7 @@ import { cockpitCommand } from "./commands/cockpit.ts";
 import { iosCommand } from "./commands/ios.ts";
 import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
 import { mcpCommand } from "./commands/mcp.ts";
+import { abDetectCommand } from "./commands/ab-detect.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { overlayCommand } from "./commands/overlay.ts";
@@ -1226,6 +1227,27 @@ program
     );
   });
 
+/** Commander collector for `--prod-cookie`: validates here so a typo exits 2 instead of throwing mid-capture. */
+function collectCookie(value: string, prev: string[]): string[] {
+  if (value.indexOf("=") <= 0) throw new InvalidArgumentError("expected name=value");
+  return [...prev, value];
+}
+
+program
+  .command("ab-detect")
+  .description(
+    "Is prod A/B-testing this component? Opens N fresh sessions, hashes what --selector (or the page) rendered in each, and records experiment signals (cookies/storage keys, variant attributes, A/B SDK globals). Exit 0 = no A/B seen (same structure, no signal differs), 1 = A/B detected or possible (same structure but experiment signals differ between sessions — a behaviour-only test); either way it names the signals to pin with --prod-cookie, 2 = inconclusive.",
+  )
+  .requiredOption("--url <url>", "Production page URL")
+  .option("--sessions <n>", "Fresh sessions to open (min 2)", "3")
+  .option("--selector <sel>", "Component to compare across sessions. Without it, the whole page.")
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
+  .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(await abDetectCommand(opts));
+  });
+
 program
   .command("heatmap")
   .description(
@@ -1246,6 +1268,12 @@ program
     "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
   )
   .option("--cand-storage-state <file>", "Same, for the candidate side")
+  .option(
+    "--prod-cookie <name=value>",
+    "Cookie set on the production side before navigation; repeatable. Pins prod to one A/B variant (see `parity ab-detect`) so the comparison stops depending on which bucket a fresh context drew.",
+    collectCookie,
+    [],
+  )
   .option(
     "--viewports <list>",
     "Comma-separated; each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>, and every entry must be clean for the run to pass. `all` expands to the full sweep (mobile→2560px) — worth it to close a page, too slow to put in a per-component loop, which is why it is not the default.",
@@ -1272,6 +1300,7 @@ program
         candSelector: opts.candSelector,
         prodStorageState: opts.prodStorageState,
         candStorageState: opts.candStorageState,
+        prodCookies: opts.prodCookie,
         viewports: opts.viewports,
         wait: opts.wait,
         pr: opts.pr,
@@ -1347,6 +1376,12 @@ program
     "Playwright storageState (cookies + localStorage) for the production side, to compare pages behind a login. Without it an authenticated page measures the login redirect.",
   )
   .option("--cand-storage-state <file>", "Same, for the candidate side")
+  .option(
+    "--prod-cookie <name=value>",
+    "Cookie set on the production side before navigation; repeatable. Pins prod to one A/B variant (see `parity ab-detect`) so the comparison stops depending on which bucket a fresh context drew.",
+    collectCookie,
+    [],
+  )
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option("--wait <ms>", "Extra ms after networkidle so hydration settles", "2000")
   .option("--out-dir <dir>", "Where to write the screenshots", "./parity-output/sections")
@@ -1384,6 +1419,7 @@ program
         candSelector: pick(opts.candSelector, fromTask?.candSelector),
         prodStorageState: opts.prodStorageState,
         candStorageState: opts.candStorageState,
+        prodCookies: opts.prodCookie,
         ...(fromTask?.viewportSize && !viewportTyped ? { viewportSize: fromTask.viewportSize } : {}),
         outputHtml: opts.all ? true : opts.outputHtml,
         screenshot: opts.all ? true : opts.screenshot,

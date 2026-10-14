@@ -26,6 +26,7 @@
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task |
+| `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
@@ -1510,6 +1511,62 @@ parity section --all \
 `parity heatmap` takes the same two flags. `parity capture` reads one site, so it
 takes one: `--storage-state <file>` (see `docs/migrate.md`). Keep the files out
 of git — they hold session cookies.
+
+### Prod runs an A/B test (`parity ab-detect`, `--prod-cookie`, #487)
+
+When a fresh capture and the user's browser land in different buckets, both
+"see prod" and disagree. Settle it before another fix cycle:
+
+```bash
+parity ab-detect --url https://www.example.com/masculino --selector '.product-card' --sessions 5
+#  prod is A/B-testing .product-card: variants seen = [A (sessions 1,3,4; cookie:_abtest=A), B (sessions 2,5; cookie:_abtest=B)] (signals: …)
+```
+
+Each session is a new browser context. The selector's box tree (paths, tags,
+layout styles — not text, rects, `transform` or `opacity`, which change per
+request or per carousel tick) is hashed; sessions with the same hash are one
+variant. Alongside, it records experiment signals: cookies, localStorage /
+sessionStorage keys and response headers whose name looks like an experiment
+(`ab`, `abtest`, `split`, `optimize`, `experiment`, `variant`, …; the bare
+`ab` must stand alone, so `tab`/`label` do not count), `data-variant` / `ab-*`
+/ `*variant*` attributes and classes under the selector, and A/B SDK globals
+(`optimizely`, `VWO`, `_vis_opt_queue`, `google_optimize`, `ABTasty`,
+`Kameleoon`). Per variant it lists the signals that set it apart — those are
+what to pin.
+
+- `no A/B detected` (exit 0): at least two sessions loaded, every one rendered
+  the same structure, and no experiment signal differs between them.
+- `prod is A/B-testing …` (exit 1, verdict `ab-detected`): its own finding, not
+  a candidate defect.
+- `possible A/B …: structure matches but signals differ: …` (exit 1, verdict
+  `possible`): same fingerprint in every session, different buckets. This is a
+  test that only changes behaviour (hover, slide vs fade) over identical
+  markup — the fingerprint is taken after load and cannot see it. Pin the
+  bucket the user sees and compare under it.
+- `inconclusive` (exit 2): fewer than two sessions rendered the target.
+
+Then compare under one variant. `--prod-cookie name=value` (repeatable) on
+`parity heatmap` and `parity section` sets the cookie on the prod host, path
+`/`, before navigation:
+
+```bash
+parity heatmap --prod https://www.example.com/masculino --cand http://localhost:3000/masculino \
+  --selector '.product-card' --prod-cookie _abtest=B
+```
+
+A test bucketed in localStorage is pinned with `--prod-storage-state` instead:
+save a storageState whose `origins[].localStorage` holds the key/value
+`ab-detect` printed. `parity capture` has no cookie flag; use its
+`--storage-state`.
+
+Record which variant the migration follows on the component row, so the next
+run and the next agent compare against the same one:
+
+```bash
+parity plan set-reference ProductCard --note "prod A/B: following variant B (_abtest=B), chosen by the client"
+```
+
+Without `--url` the reference stays prod; the note is what carries the pin.
 
 ### Parallel migrations on one repo (scopes)
 
