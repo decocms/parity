@@ -146,13 +146,26 @@ describe("groupVariants", () => {
     expect(r.loaded).toBe(1);
   });
 
-  it("same structure with signals → none, but says the signals were there", () => {
+  it("same structure with identical signals → none, and lists them", () => {
     const r = groupVariants("https://x", null, [
-      s(1, "aaa", ["cookie:_abtest=A"]),
-      s(2, "aaa", ["cookie:_abtest=A"]),
+      s(1, "aaa", ["cookie:_abtest=A", "global:optimizely"]),
+      s(2, "aaa", ["cookie:_abtest=A", "global:optimizely"]),
     ]);
     expect(r.verdict).toBe("none");
     expect(r.message).toContain("cookie:_abtest=A");
+  });
+
+  it("same structure but differing signals → possible, never none (behaviour-only A/B)", () => {
+    const r = groupVariants("https://x", ".card", [
+      s(1, "aaa", ["cookie:_abtest=A", "global:optimizely"]),
+      s(2, "aaa", ["cookie:_abtest=B", "global:optimizely"]),
+      s(3, "aaa", ["cookie:_abtest=A", "global:optimizely"]),
+    ]);
+    expect(r.verdict).toBe("possible");
+    expect(r.message).toMatch(
+      /^possible A\/B on \.card: structure matches .* signals differ: cookie:_abtest=A, cookie:_abtest=B/,
+    );
+    expect(r.message).not.toContain("global:optimizely —");
   });
 });
 

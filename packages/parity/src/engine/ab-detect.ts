@@ -95,7 +95,7 @@ interface AbVariant {
 }
 
 export interface AbReport {
-  verdict: "ab-detected" | "none" | "inconclusive";
+  verdict: "ab-detected" | "possible" | "none" | "inconclusive";
   url: string;
   selector: string | null;
   loaded: number;
@@ -137,11 +137,23 @@ export function groupVariants(
   }));
   const signalNote = signals.length ? ` (signals: ${signals.join(", ")})` : "";
   if (variants.length === 1) {
+    // Same structure, different buckets: the reserva case (#487) — a slide vs
+    // a fade over identical markup. Reporting "none" here would send QA back
+    // into the A-vs-B argument this command exists to end.
+    const differing = signals.filter((sig) => !inAll(sig));
+    if (differing.length) {
+      return {
+        ...base,
+        verdict: "possible",
+        variants,
+        message: `possible A/B on ${target}: structure matches across ${loaded.length} sessions but signals differ: ${differing.join(", ")} — the variants may differ only in behaviour (hover, transition); pin one with --prod-cookie and compare`,
+      };
+    }
     return {
       ...base,
       verdict: "none",
       variants,
-      message: `no A/B detected on ${target}: ${loaded.length} sessions rendered the same structure${signals.length ? ` — experiment signals present${signalNote}; the buckets may coincide, raise --sessions` : ""}`,
+      message: `no A/B detected on ${target}: ${loaded.length} sessions rendered the same structure${signals.length ? ` with the same experiment signals${signalNote}` : ""}`,
     };
   }
   const seen = variants

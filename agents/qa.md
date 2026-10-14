@@ -88,7 +88,7 @@ rejecting.
    applies the vanished rule in `triage-fix.md`, which owns that row.
 
    **Prod and the user disagree on what prod shows** → run `parity ab-detect --url <prod_url> --selector '<selector>' --sessions 5`
-   before another fix cycle; if it reports A/B, re-run heatmap with `--prod-cookie name=value` for the variant the user chose.
+   before another fix cycle; if it reports A/B or possible A/B (exit 1), re-run heatmap with `--prod-cookie name=value` for the variant the user chose.
 
 3. **`inconclusive` → reject**, quoting the `reason`. Do not retry with
    different flags to get a cleaner answer; there is no flag that loosens this

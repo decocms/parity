@@ -14,8 +14,9 @@ export interface AbDetectOptions {
 
 /**
  * `parity ab-detect` — does prod render the same thing to every fresh visitor?
- * Exit 0 = no A/B seen, 1 = A/B detected, 2 = inconclusive (fewer than two
- * sessions rendered the target, so nothing was compared).
+ * Exit 0 = no A/B seen, 1 = A/B detected or possible (same structure, differing
+ * experiment signals), 2 = inconclusive (fewer than two sessions rendered the
+ * target, so nothing was compared).
  */
 export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
   const n = Math.max(2, Number.parseInt(opts.sessions, 10) || 3);
@@ -43,7 +44,7 @@ export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
   if (opts.json) console.log(JSON.stringify(report));
   else {
     const color =
-      report.verdict === "ab-detected"
+      report.verdict === "ab-detected" || report.verdict === "possible"
         ? chalk.yellow
         : report.verdict === "none"
           ? chalk.green
@@ -53,7 +54,7 @@ export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
       if (s.signature === null)
         console.log(chalk.dim(`  session ${s.index}: not read — ${s.error ?? "unknown"}`));
     }
-    if (report.verdict === "ab-detected") {
+    if (report.verdict === "ab-detected" || report.verdict === "possible") {
       console.log(
         chalk.dim(
           "  Pin one variant with --prod-cookie name=value (or --prod-storage-state) on section/heatmap.",
@@ -61,5 +62,5 @@ export async function abDetectCommand(opts: AbDetectOptions): Promise<number> {
       );
     }
   }
-  return report.verdict === "none" ? 0 : report.verdict === "ab-detected" ? 1 : 2;
+  return report.verdict === "none" ? 0 : report.verdict === "inconclusive" ? 2 : 1;
 }

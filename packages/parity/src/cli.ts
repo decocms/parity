@@ -1236,7 +1236,7 @@ function collectCookie(value: string, prev: string[]): string[] {
 program
   .command("ab-detect")
   .description(
-    "Is prod A/B-testing this component? Opens N fresh sessions, hashes what --selector (or the page) rendered in each, and records experiment signals (cookies/storage keys, variant attributes, A/B SDK globals). Exit 0 = no A/B seen, 1 = A/B detected (variants + the signals that set them apart, to pin with --prod-cookie), 2 = inconclusive.",
+    "Is prod A/B-testing this component? Opens N fresh sessions, hashes what --selector (or the page) rendered in each, and records experiment signals (cookies/storage keys, variant attributes, A/B SDK globals). Exit 0 = no A/B seen (same structure, no signal differs), 1 = A/B detected or possible (same structure but experiment signals differ between sessions — a behaviour-only test); either way it names the signals to pin with --prod-cookie, 2 = inconclusive.",
   )
   .requiredOption("--url <url>", "Production page URL")
   .option("--sessions <n>", "Fresh sessions to open (min 2)", "3")
