@@ -39,7 +39,9 @@ export type FindingType =
   | "image-source"
   | "missing"
   | "extra"
-  | "unattributed";
+  | "unattributed"
+  /** Page-level, not a hotspot: cand scrolls sideways where prod does not. See `commands/heatmap.ts`. */
+  | "horizontal-overflow";
 
 export interface AttributedNode {
   key: string;

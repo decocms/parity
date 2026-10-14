@@ -71,7 +71,25 @@ export interface HeatmapSide {
   devicePixelRatio: number;
   /** `document.fonts.status` at capture time — "loaded" or "loading". */
   fontsStatus: string;
+  /**
+   * Page-level horizontal overflow (`scrollWidth > clientWidth`). `null` when
+   * the page fits; absent when it was not measured — those two must not be
+   * confused, or a failed read would clear a candidate that overflows.
+   */
+  horizontalOverflow?: HorizontalOverflow | null;
   error?: string;
+}
+
+export interface HorizontalOverflow {
+  /** `scrollWidth - clientWidth` of the document. */
+  px: number;
+  clientWidth: number;
+  /** The element whose right edge passes `clientWidth` the most, when one was found. */
+  widest: {
+    selector: string;
+    overflowPx: number;
+    rect: { x: number; y: number; width: number; height: number };
+  } | null;
 }
 
 /**
@@ -519,6 +537,22 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   const blocked = firstBlocker(prod, cand);
   if (blocked) return { ...base, verdict: "inconclusive", reason: blocked };
 
+  // Before the pixels, because overflow moves every one of them: the page
+  // widens, the full-page frame changes size, and the diff reports offset and
+  // letter-spacing noise everywhere instead of the one element that is too wide.
+  const overflow = judgeHorizontalOverflow(prod, cand);
+  if (overflow?.verdict === "inconclusive") {
+    return { ...base, verdict: "inconclusive", reason: overflow.reason };
+  }
+  if (overflow) {
+    return {
+      ...base,
+      findings: [overflow.finding],
+      verdict: "differs",
+      reason: overflow.finding.summary,
+    };
+  }
+
   // The instrument's own reading, before the candidate's. Two captures of PROD
   // taken moments apart: whatever differs between them is this page moving on
   // its own, and no candidate can be held to reproducing it.
@@ -691,6 +725,60 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
 }
 
 /**
+ * Does the candidate overflow sideways where prod does not?
+ *
+ * Only a candidate that overflows MORE than prod is its defect. Equal overflow
+ * on both sides is prod's own layout, reproduced — not a diff, so the pixels
+ * still decide (`null`). Prod-only overflow is not something the candidate can
+ * be failed for either.
+ *
+ * An unmeasured side (`undefined`, the read threw) is the trap. An unmeasured
+ * cand is `inconclusive`, never a fall-through: content sticking out past the
+ * right edge can sit outside a full-page frame, so the pixels may come back
+ * clean about exactly the defect nobody read. An unmeasured prod only matters
+ * when cand overflows — then there is no baseline to call it a regression
+ * against. A cand measured as fitting makes prod's reading irrelevant.
+ */
+export function judgeHorizontalOverflow(
+  prod: Pick<HeatmapSide, "horizontalOverflow">,
+  cand: Pick<HeatmapSide, "horizontalOverflow">,
+):
+  | { verdict: "differs"; finding: HotspotFinding }
+  | { verdict: "inconclusive"; reason: string }
+  | null {
+  const c = cand.horizontalOverflow;
+  if (c === undefined)
+    return { verdict: "inconclusive", reason: "cand horizontal overflow not measured" };
+  if (c === null) return null;
+  if (prod.horizontalOverflow === undefined) {
+    return {
+      verdict: "inconclusive",
+      reason: `prod horizontal overflow not measured, so cand's ${c.px}px overflow cannot be judged a regression`,
+    };
+  }
+  const prodPx = prod.horizontalOverflow?.px ?? 0;
+  if (c.px <= prodPx) return null;
+  const culprit = c.widest
+    ? `widest offender \`${c.widest.selector}\` ends ${c.widest.overflowPx}px past it`
+    : "no single element was found past the edge";
+  const baseline = prodPx > 0 ? `prod overflows ${prodPx}px` : "prod fits";
+  return {
+    verdict: "differs",
+    finding: {
+      type: "horizontal-overflow",
+      // Not a diff region, so no diff pixels: the box is the offender, or the strip past the edge.
+      hotspot: {
+        ...(c.widest?.rect ?? { x: c.clientWidth, y: 0, width: c.px, height: 0 }),
+        pixelCount: 0,
+      },
+      nodes: [],
+      summary: `cand scrolls sideways: the page is ${c.px}px wider than its ${c.clientWidth}px viewport (${baseline}); ${culprit} — fix that before reading any pixel diff, every position is shifted by it`,
+      truncated: false,
+    },
+  };
+}
+
+/**
  * Name what each hotspot is. Best-effort by design: the verdict is already
  * decided by the time this runs, so a box tree that failed to read downgrades
  * the explanation, never the finding. A red blob with no name is still a red
@@ -825,6 +913,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
+    side.horizontalOverflow = await readHorizontalOverflow(page);
 
     if (args.selector) {
       const loc = page.locator(args.selector);
@@ -943,6 +1032,67 @@ async function isAlreadyOnScreen(page: Page, selector: string | null): Promise<b
 }
 
 /**
+ * Page-level horizontal overflow and the element most responsible for it.
+ *
+ * `scrollWidth > clientWidth` stays meaningful under the hidden scrollbars of
+ * `hideScrollbars`: `scrollbar-width: none` removes the bar, not the scroll
+ * range, so a too-wide element still makes the document wider than its viewport.
+ *
+ * The culprit search skips elements clipped by an ancestor whose `overflow-x`
+ * is not `visible`, and fixed ones: a carousel track 4000px wide inside an
+ * `overflow: hidden` frame passes the edge on every storefront and overflows
+ * nothing, so the naive "rightmost edge wins" names the slider every time.
+ * Returns `undefined` when the read throws, never `null` — see HeatmapSide.
+ */
+async function readHorizontalOverflow(page: Page): Promise<HorizontalOverflow | null | undefined> {
+  return page
+    .evaluate(() => {
+      const root = document.documentElement;
+      const clientWidth = root.clientWidth;
+      const px = root.scrollWidth - clientWidth;
+      if (px <= 0) return null;
+      const clipped = (el: Element): boolean => {
+        for (
+          let a = el.parentElement;
+          a && a !== document.body && a !== root;
+          a = a.parentElement
+        ) {
+          if (getComputedStyle(a).overflowX !== "visible") return true;
+        }
+        return false;
+      };
+      let widest: {
+        selector: string;
+        overflowPx: number;
+        rect: { x: number; y: number; width: number; height: number };
+      } | null = null;
+      for (const el of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+        const r = el.getBoundingClientRect();
+        const right = r.right + window.scrollX;
+        const over = Math.round(right - clientWidth);
+        if (over <= 0 || (widest && over <= widest.overflowPx)) continue;
+        if (getComputedStyle(el).position === "fixed" || clipped(el)) continue;
+        const cls = Array.from(el.classList)
+          .slice(0, 2)
+          .map((c) => `.${CSS.escape(c)}`)
+          .join("");
+        widest = {
+          selector: `${el.tagName.toLowerCase()}${el.id ? `#${CSS.escape(el.id)}` : ""}${cls}`,
+          overflowPx: over,
+          rect: {
+            x: Math.round(r.left + window.scrollX),
+            y: Math.round(r.top + window.scrollY),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          },
+        };
+      }
+      return { px, clientWidth, widest };
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Distinct hosts serving images inside the compared scope. A candidate pulling
  * its images through a different CDN will never reach zero no matter how the
  * CSS is fixed — the recompression alone moves pixels — so the agent reading
@@ -1012,6 +1162,23 @@ function printReport(report: HeatmapReport): void {
           `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
         ),
       );
+    }
+    // Overflow that is not a cand finding (prod-only, or equal on both) still
+    // explains offset noise in the diff below it, so say it is there.
+    if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
+      for (const [name, s] of [
+        ["prod", v.prod],
+        ["cand", v.cand],
+      ] as const) {
+        const o = s.horizontalOverflow;
+        if (o) {
+          console.log(
+            chalk.yellow(
+              `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
+            ),
+          );
+        }
+      }
     }
     for (const f of v.findings.slice(0, 5)) {
       console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
