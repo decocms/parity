@@ -197,6 +197,10 @@ describe("measurePagePairs", () => {
     ]);
     const verdict = verdictForPagePairs(pass, missed);
     expect(verdict).toMatchObject({ status: "inconclusive", score: 0 });
+    // Acceptances (#481) don't rescue it, and no raw number survives for unmeasured pages.
+    const accepted = verdictForPagePairs({ ...pass, rawScore: 81 }, missed);
+    expect(accepted.status).toBe("inconclusive");
+    expect(accepted.rawScore).toBeUndefined();
     // What lands in report.json survives the schema and still says inconclusive.
     const run = Run.parse(makeRun({ verdict, pagePairs: missed }));
     expect(run.verdict.status).toBe("inconclusive");

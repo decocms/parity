@@ -170,6 +170,12 @@ with no written reason is indistinguishable from a forgotten gap.
 Suppressing the region instead would hide a real regression *inside* the improved component just as
 effectively as it hides the expected difference.
 
+An entry that also sets `check` or `id` is a different kind of rule: a user-accepted finding for
+any check, written by `parity accept` (#481, see [`cli.md`](./cli.md#accepted-findings-parity-accept-481)).
+Those keep their severity, leave the headline score and stay in `verdict.rawScore` — except
+`critical` findings, which only an entry with an explicit `id` accepts; the visual check
+ignores them and only reclassifies the unscoped (`match`-only) entries described here.
+
 ## Environment variables
 
 | Variable | Purpose |

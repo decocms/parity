@@ -16,6 +16,7 @@
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
+| `parity accept` | Record findings the USER accepted as-is (`add`, `list`, `remove`) — out of the headline score, kept in `rawScore` ([below](#accepted-findings-parity-accept-481)) |
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
@@ -267,7 +268,11 @@ redirects). The result is written to `report.json.pagePairs` (`requested`,
 the top of `report.html`. If any pair was not captured, or landed on a
 different page, the run's `verdict.status` is **`inconclusive`** (score 0, in
 report.json and the HTML alike). It lists requested vs measured and **exits 1**
-through the same gate as any inconclusive run. Without
+through the same gate as any inconclusive run. This overrides `.parityignore`
+acceptances (#481): acceptances decide how a measured divergence counts, and
+here the requested pages were not measured. So the run is inconclusive however
+many findings were accepted, `verdict.rawScore` is dropped, and the report lists
+the accepted count without a score. Without
 this check a pair that failed to capture left the report describing whatever
 the flows visited, such as the home page.
 
@@ -381,6 +386,46 @@ markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a small score chip per module. Score trend (`previousRun`) only compares
 against a prior run that scored the **same module set** — a `--only e2e` run
 is never diffed against a full run's composite.
+
+### Accepted findings: `parity accept` (#481)
+
+Once a migration's remaining gaps are mostly differences the user decided to keep — third-party
+trackers dropped on purpose, rewritten SEO copy, an image CDN swap — the score stops tracking
+remaining work. `parity accept` records each decision as a scoped entry in `.parityignore`'s
+`expectedDivergences` (the same list the visual check already reads, see
+[`config.md`](./config.md#expecteddivergences--decided-not-suppressed-296)):
+
+```bash
+parity accept add --check network --match hotjar.com --note "trackers dropped on purpose"
+parity accept add --check meta-seo-parity --page "/::desktop" --note "home title rewritten by SEO"
+parity accept list           # index · scope · note
+parity accept remove 3       # e.g. a stale one
+```
+
+- Scope = `--check <check|module>` and/or `--id <issueId>`, narrowed by `--page` and `--match`
+  (case-insensitive substring of the summary/details). **No `--page` means every page** — one
+  decision about a tracker should not need one rule per page. Set `--page` (or `--id`) to accept a
+  single occurrence; the same check on another page is still reported.
+- **A `critical` finding is only accepted by its exact `--id`.** A broad rule (`--check network`)
+  is written against today's findings but applies to every later run; a NEW critical that appears
+  under it stays counted, in top issues and in `--fail-on`. `parity accept add` warns about this
+  whenever the rule has no `--id`.
+- `--note` is required, and an unknown check/module name is refused.
+- **This is the user's call.** Agents and the orchestrator never run `parity accept` on their own;
+  accepting is how a real gap disappears from the score.
+
+On `parity run`, matched findings stay in the report, tagged `accepted as-is`, and are left out of
+the headline `verdict.score`, the severity counts, top issues and `--fail-on`. A check whose every
+finding was accepted counts as passing for the headline. `verdict.rawScore` keeps the score with
+them counted, and `report.json.acceptedFindings` carries `{ count, bySeverity, stale }`. The CLI prints
+`score 92/100 · raw 71 · 14 accepted (0 critical, 3 high, 9 medium, 2 low)`, so a total never hides
+what kind of findings were accepted; the HTML dashboard shows the same line under the
+verdict.
+
+An acceptance that matched nothing is listed as **stale** (CLI and HTML) — the difference is gone,
+so remove the entry rather than keep it. It is only judged stale when its scope ran: under
+`--only seo`, a `network` acceptance is not evaluated. Other commands (`vitals`, `cache`) do not
+apply acceptances.
 
 ## Site profile: `--profile` (commerce vs content)
 
@@ -1566,7 +1611,25 @@ unchanged. Before each content hop the anchor is revealed (untimed): the mobile
 hamburger is opened and dropdown triggers are **clicked** (deco dropdowns open on
 click, not hover) until the target link is visible, so the hop is a real hover →
 click instead of a cold `goto`. Nav items that own a submenu are dropdown toggles,
-not pages, and are skipped during discovery.
+not pages, and are skipped during discovery. `--pages /a,/b,...` replaces the nav
+scrape with your own candidates (the migration orchestrator passes the plan's closed
+pages); they are still validated on both sites and the first two that load are used.
+
+**Content steps end at content-ready, not `networkidle` (#259).** A prefetched page is
+readable long before its trackers go idle, so waiting for `networkidle` hid most of
+the prefetch gain. Each content step (home load and both hops) is timed to the first
+moment the main content (`main`/`[role=main]`, else `body`) is visible in the viewport,
+its largest image (≥120px, the LCP-ish element) has decoded — or, with no image, it
+shows real text — no spinner / skeleton / `aria-busy` / indeterminate progressbar is
+visible, and, for a hop, its text differs from the page the click left (a SPA updates
+the URL before it swaps the content). Both sides use the same check, polled every
+50 ms, capped at 8 s (12 s for the home load); a step that never gets there is
+`ok: false`, as below.
+
+**Content-journey numbers from before this change are not comparable.** `home-load`
+and both content hops used to stop at `networkidle`; they now stop at content-ready, so
+they read lower even when nothing on the site changed. Compare runs made on the same
+version only.
 
 **Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
 hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
@@ -1599,6 +1662,7 @@ out, instead of passing the goto off as a click time.
 | `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
 | `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
+| `--pages <paths>` | Content journey: comma-separated candidate pages (e.g. `/blog,/sobre`) instead of scraping the home nav; the first two that load on both sites are measured. Implies `--journey content` when `--journey` is omitted |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
 | `--no-auto-selectors` | Skip LLM selector discovery (defaults + learned only) |
 | `--lang <pt\|en>` | Default report language (the toggle switches live) |
@@ -1608,7 +1672,7 @@ Broken steps (a route the candidate doesn't have, pagination that didn't advance
 flagged red and listed in a warning banner instead of being reported as a fake win.
 
 **A step that hit its readiness cap is marked, not measured (#408).** Each step's
-readiness signal (the product image rendering, or `load`+`networkidle` on the content
+readiness signal (the product image rendering, or content-ready on the content
 journey) either fires before the cap or it doesn't — there's no in-between. A step
 that never got the signal is recorded `ok: false` with a note explaining it hit the
 cap, exactly like an error page or a missing route; a phase aggregated across several

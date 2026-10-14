@@ -90,7 +90,8 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    gate, which is worse than not having it. Report it ONCE to the user as a
    migration-wide blocker, name the two hosts, and say plainly that pixel parity
    is unreachable until it is resolved. Anything the user then decides to accept
-   is an `as-is` decision and theirs to make.
+   is an `as-is` decision and theirs to make — including `parity accept`, which
+   takes findings out of the score; never run it on your own.
 
    **When QA returns `vanished`** — prod matched the component zero times on a
    page that loaded, still zero after consent dismissal and a scroll — the

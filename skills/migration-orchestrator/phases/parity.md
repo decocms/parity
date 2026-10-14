@@ -69,7 +69,17 @@ Cap it at one round. A second perf round belongs to a new run with a fresh
 `parity vitals`, not to a loop here.
 
 ### benchmark
-Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> 2>&1 | tail -60`
+Pin the pages from the plan (`<target.dir>/.parity/migration-plan.json`,
+`pages[]`), so the benchmark times the pages this migration actually closed
+instead of whatever the scout scrapes off the home nav:
+
+- **Content site** (no `plp`/`pdp` pages in the plan): pass every page whose
+  `kind` is not `home`/`auth`/`search` and whose `status` is `done`, in plan
+  order, as `--pages /a,/b,...`. The first two that load on both sites are used.
+- **Storefront**: pass the first `done` page of kind `plp` as `--plp <path>`.
+- No qualifying page → omit the flag; the scout picks one and says which.
+
+Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list> | --plp <path>] 2>&1 | tail -60`
 Report the result to the user. If there are regressions, loop back to
 `performance` — that is where the transforms and the render-location/cache legs
 live; `triage`'s checks are static and will not see a timing regression.

@@ -345,6 +345,18 @@ describe("renderHtmlReport — requested vs measured page pairs (#480)", () => {
     expect(html.indexOf("requested prod")).toBeLessThan(html.indexOf('data-panel="summary"'));
   });
 
+  it("prints no score or raw score for accepted findings on an inconclusive run", () => {
+    const run = makeRun({
+      verdict: { ...makeRun().verdict, status: "inconclusive", score: 0 },
+      pagePairs: [row(false, null)],
+      acceptedFindings: { count: 2, stale: [] },
+    });
+    const html = renderHtmlReport(run, "/tmp");
+    expect(html).toContain("2 accepted as-is");
+    expect(html).toContain("no score: run inconclusive");
+    expect(html).not.toMatch(/· raw \d/);
+  });
+
   it("renders a quiet table when every pair matched, and nothing without --pages", () => {
     const ok = renderHtmlReport(
       makeRun({ pagePairs: [row(true, "https://cand.example.com/feminino/")] }),

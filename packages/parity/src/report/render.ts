@@ -1,4 +1,5 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import type {
   CheckResult,
   Issue,
@@ -117,6 +118,7 @@ function renderDashboard(run: Run): string {
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
       ${inconclusive ? "" : deltaChip}
+      ${renderAcceptedFindings(run)}
       <div class="verdict-sub">${
         inconclusive
           ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
@@ -138,6 +140,29 @@ function renderDashboard(run: Run): string {
   </div>
 
   ${renderTopIssues(run, "")}`;
+}
+
+/**
+ * The headline score leaves out findings the user accepted as-is; this line says so and gives the
+ * raw number, plus every acceptance that matched nothing this run (#481).
+ */
+function renderAcceptedFindings(run: Run): string {
+  const a = run.acceptedFindings;
+  if (!a) return "";
+  // An inconclusive run has no score and no raw score (#350, #480): name the
+  // acceptances, print no number.
+  const line = !a.count
+    ? ""
+    : run.verdict.status === "inconclusive"
+      ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))} · no score: run inconclusive</div>`
+      : `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">score ${run.verdict.score} · raw ${run.verdict.rawScore ?? run.verdict.score} · ${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))}</div>`;
+  const stale = a.stale
+    .map(
+      (e) =>
+        `<div style="color:var(--state-warn);font-size:12px;margin-top:2px">⚠ stale acceptance (matched nothing): ${esc([e.check, e.id, e.page, e.match].filter(Boolean).join(" · "))} — ${esc(e.note)}</div>`,
+    )
+    .join("");
+  return line + stale;
 }
 
 /**

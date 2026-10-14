@@ -359,6 +359,11 @@ export const Issue = z.object({
    * and CI gates should treat them as informational. Issue #47.
    */
   inconclusive: z.boolean().optional(),
+  /**
+   * Set when a scoped `.parityignore` `expectedDivergences` entry matched: the user accepted this
+   * difference as-is (#481). Still reported; left out of the headline score, kept in `rawScore`.
+   */
+  accepted: z.object({ note: z.string() }).optional(),
 });
 export type Issue = z.infer<typeof Issue>;
 
@@ -551,6 +556,11 @@ export const Verdict = z.object({
   modulesSkipped: z
     .array(z.object({ module: z.string(), reason: z.string() }))
     .optional(),
+  /**
+   * The score with user-accepted (as-is) findings counted, i.e. what `score` would be without
+   * `.parityignore` acceptances. Present only when at least one finding was accepted (#481).
+   */
+  rawScore: z.number().optional(),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
@@ -611,8 +621,9 @@ export type ScoreBand = z.infer<typeof ScoreBand>;
  * One requested `--pages` pair on one viewport, and the URL each side actually
  * ended up on. `measured` is the capture's final URL (after redirects), null
  * when no capture landed for that side. `match` is false when a side was not
- * measured or ended on a different path/query than requested — the run then
- * exits non-zero instead of reporting on pages nobody asked for (#480).
+ * measured or ended on a different path/query than requested — the run is then
+ * `inconclusive` (no score, no `rawScore`) and exits 1, instead of reporting on
+ * pages nobody asked for (#480).
  */
 export const PagePairMeasurement = z.object({
   viewport: Viewport,
@@ -621,6 +632,43 @@ export const PagePairMeasurement = z.object({
   match: z.boolean(),
 });
 export type PagePairMeasurement = z.infer<typeof PagePairMeasurement>;
+
+/**
+ * A divergence the team has already decided about: the candidate is deliberately different, often
+ * because a better component was brought in from elsewhere, so prod is no longer the reference for
+ * it. Issue #296.
+ *
+ * This does NOT suppress the finding. Suppression would blind the diff to that region, so a real
+ * regression inside an improved component would stop being reported too. The finding is still
+ * produced and still shown - it is marked `inconclusive`, which keeps it out of the score and off
+ * the blocking path while staying visible with its reason attached.
+ */
+export const ExpectedDivergence = z
+  .object({
+    /**
+     * Case-insensitive substring. Unscoped (no `check`/`id`): matched by the visual check against
+     * the section name and the difference description. Scoped: matched against the issue summary
+     * and details, narrowing the scope further.
+     */
+    match: z.string().optional(),
+    /**
+     * Scopes the entry to every finding of one check (`meta-seo-parity`) or one module (`network`)
+     * — a user-accepted as-is finding (#481). Scoped entries apply to ALL checks after they run,
+     * stay in the report, and are left out of the headline score but kept in `verdict.rawScore`.
+     */
+    check: z.string().optional(),
+    /** Scopes to exactly one issue id. Only useful for ids that are stable across runs. */
+    id: z.string().optional(),
+    /** Scopes to one page key (`/::desktop`). Absent = every page, deliberately. */
+    page: z.string().optional(),
+    /** Why it diverges. Required: an accepted divergence with no reason is a forgotten gap. */
+    note: z.string(),
+  })
+  .refine((e) => Boolean(e.match?.trim() || e.check || e.id), {
+    message:
+      "an expected divergence needs `match`, `check` or `id` — an empty rule matches nothing",
+  });
+export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
 export const Run = z.object({
   schemaVersion: z.literal("0.1"),
@@ -704,6 +752,20 @@ export const Run = z.object({
    * in src/engine/verdict.ts.
    */
   moduleVerdicts: z.array(ModuleVerdict).optional(),
+  /**
+   * User-accepted findings (#481). `stale` lists acceptances whose scope ran but matched nothing —
+   * the difference is gone, so the entry should be removed rather than silently kept.
+   */
+  acceptedFindings: z
+    .object({
+      count: z.number(),
+      /** Accepted findings per severity, so a total never hides what was accepted. */
+      bySeverity: z
+        .object({ critical: z.number(), high: z.number(), medium: z.number(), low: z.number() })
+        .optional(),
+      stale: z.array(ExpectedDivergence),
+    })
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 
@@ -854,24 +916,6 @@ export const ParityRc = z.object({
   cartRevealTimeoutMs: z.number().optional(),
 });
 export type ParityRc = z.infer<typeof ParityRc>;
-
-/**
- * A divergence the team has already decided about: the candidate is deliberately different, often
- * because a better component was brought in from elsewhere, so prod is no longer the reference for
- * it. Issue #296.
- *
- * This does NOT suppress the finding. Suppression would blind the diff to that region, so a real
- * regression inside an improved component would stop being reported too. The finding is still
- * produced and still shown - it is marked `inconclusive`, which keeps it out of the score and off
- * the blocking path while staying visible with its reason attached.
- */
-export const ExpectedDivergence = z.object({
-  /** Case-insensitive substring matched against the section name and the difference description. */
-  match: z.string(),
-  /** Why it diverges. Required: an accepted divergence with no reason is a forgotten gap. */
-  note: z.string(),
-});
-export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
 /**
  * Every key here must be READ by something. `ignoreSelectorsVisual` and `toleratedDomDrift` were
