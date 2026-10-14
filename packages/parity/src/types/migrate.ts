@@ -153,6 +153,21 @@ export interface MigratedComponent extends ExtractedComponent {
    * primary capture; absent = identical HTML and screenshot.
    */
   viewportVariants?: ComponentViewportVariant[];
+  /**
+   * Local copies of `assets.images` + `backgroundImages` URLs (#466), so the
+   * component can be rebuilt after prod drops it. One entry per URL; an entry
+   * without `path` was NOT saved and says why in `error`.
+   */
+  imageFiles?: ComponentImageFile[];
+}
+
+/** One image URL a component references, and what became of it locally. */
+export interface ComponentImageFile {
+  url: string;
+  /** Relative to the run dir. Present ONLY when the bytes were written. */
+  path?: string;
+  /** Why there is no local copy (HTTP status, network error, or the run cap). */
+  error?: string;
 }
 
 /** One non-primary viewport's capture of a component, kept only where it differs. */

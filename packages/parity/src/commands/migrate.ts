@@ -16,7 +16,11 @@ import { type Platform, detectPlatform } from "../learned/platform.ts";
 import {
   browserFetchBytes,
   collectSiteAssets,
+  cssUrls,
+  downloadComponentImages,
   downloadSiteAssets,
+  type FetchBytesOrReason,
+  newComponentImageBudget,
   nodeFetchBytes,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
@@ -105,6 +109,8 @@ export interface MigrateOptions {
   viewports?: string;
   /** Also capture each component at the non-primary --viewports, keeping only what differs. */
   componentViewports?: boolean;
+  /** Save each component's images into its capture dir (`imageFiles`), so a vanished component can be rebuilt. */
+  downloadComponentAssets?: boolean;
   /** Extra pages to sample from the sitemap by kind, e.g. "plp=2,pdp=2,other=3,search=1". */
   sample?: string;
   /**
@@ -446,6 +452,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           vtexScrape: opts.source ? source.kind === "vtex-io" : true,
           auth,
           extraViewports: opts.componentViewports ? viewports.slice(1) : [],
+          downloadComponentAssets: opts.downloadComponentAssets ?? false,
         },
       ));
       writeFileSync(
@@ -613,6 +620,8 @@ async function capturePages(
     auth: { storageState?: string };
     /** Non-primary viewports to re-capture each component at (`--component-viewports`). */
     extraViewports: Viewport[];
+    /** Save each component's images next to it (`imageFiles`). */
+    downloadComponentAssets: boolean;
   },
 ): Promise<{
   pages: MigratedPage[];
@@ -627,10 +636,26 @@ async function capturePages(
   // treePath) — so institutional/PLP/PDP content is captured, not just home's.
   const blocksByPath = new Map<string, VtexBlock>();
   const contentMap: Record<string, string> = {};
+  const imageBudget = cfg.downloadComponentAssets ? newComponentImageBudget() : null;
+  let imageMs = 0;
 
   for (const target of resolvedPages) {
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
+    const fetchImage: FetchBytesOrReason = async (url) => {
+      const viaPage = await browserFetchBytes(page, url);
+      if (viaPage) return viaPage;
+      // CDN images are usually cross-origin without CORS, so the in-page fetch
+      // cannot read them. The context's request client has no CORS and sends
+      // the same cookies (--storage-state), unlike a bare node fetch.
+      try {
+        const res = await ctx.request.get(url, { timeout: 15_000 });
+        if (!res.ok()) return { error: `HTTP ${res.status()}` };
+        return { buf: await res.body(), contentType: res.headers()["content-type"] ?? null };
+      } catch (e) {
+        return { error: String((e as Error).message ?? e).split("\n")[0]! };
+      }
+    };
     const pageComponents: MigratedComponent[] = [];
     // Everything captured on THIS page, globals included (they are captured on
     // the first page they appear on, so that is where their variants come from).
@@ -676,6 +701,18 @@ async function capturePages(
           theme.tokens,
           repeated,
         );
+        if (imageBudget) {
+          const t0 = Date.now();
+          migrated.imageFiles = await downloadComponentImages(
+            [...extracted.assets.images, ...extracted.assets.backgroundImages.flatMap(cssUrls)],
+            page.url(),
+            componentDir,
+            cfg.runDir,
+            fetchImage,
+            imageBudget,
+          );
+          imageMs += Date.now() - t0;
+        }
         components.push(migrated);
         capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
@@ -715,6 +752,20 @@ async function capturePages(
         cfg.auth,
       );
     }
+  }
+  if (imageBudget) {
+    const failed = [...imageBudget.byUrl.values()].filter((f) => !f.path).length - imageBudget.capped;
+    console.log(
+      chalk.dim(
+        `  phase 3 components: ${imageBudget.files} component image(s) saved (${(imageBudget.bytes / 1024 / 1024).toFixed(1)} MB, ${failed} failed) in ${(imageMs / 1000).toFixed(1)}s`,
+      ),
+    );
+    if (imageBudget.capped)
+      console.log(
+        chalk.yellow(
+          `  ⚠ component images: per-run cap hit (${imageBudget.maxFiles} files / ${Math.round(imageBudget.maxBytes / 1024 / 1024)} MB) — ${imageBudget.capped} URL(s) NOT saved, listed per component in imageFiles[].error`,
+        ),
+      );
   }
   return {
     pages,

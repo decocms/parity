@@ -12,9 +12,10 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Page } from "playwright";
-import type { IconRef, RawSiteAssets, SiteAssets } from "../types/migrate.ts";
+import type { ComponentImageFile, IconRef, RawSiteAssets, SiteAssets } from "../types/migrate.ts";
+import { contentImageName } from "./vtex/content-assets.ts";
 
 /** Dedupe icons by kind+id, summing counts. Pure — unit-tested. */
 export function aggregateIcons(icons: IconRef[]): IconRef[] {
@@ -285,4 +286,88 @@ function safeFontName(url: string, i: number): string {
   } catch {
     return `font-${i}.woff2`;
   }
+}
+
+/** Like `FetchBytes`, but a miss says why — an image without a file must carry its reason. */
+export type FetchBytesOrReason = (url: string) => Promise<FetchedBytes | { error: string }>;
+
+/**
+ * Run-wide state shared by every component of every page: `byUrl` is the
+ * dedupe (one file per URL, in the dir of the first component that uses it),
+ * the counters enforce the cap.
+ */
+export interface ComponentImageBudget {
+  maxFiles: number;
+  maxBytes: number;
+  files: number;
+  bytes: number;
+  /** URLs refused because the cap was already reached (each counted once). */
+  capped: number;
+  byUrl: Map<string, ComponentImageFile>;
+}
+
+export function newComponentImageBudget(
+  maxFiles = 200,
+  maxBytes = 50 * 1024 * 1024,
+): ComponentImageBudget {
+  return { maxFiles, maxBytes, files: 0, bytes: 0, capped: 0, byUrl: new Map() };
+}
+
+/** `url(…)` targets inside a computed `background-image` (gradients carry none). */
+export function cssUrls(backgroundImage: string): string[] {
+  return [...backgroundImage.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/g)]
+    .map((m) => m[2]!)
+    .filter(Boolean);
+}
+
+/**
+ * Save a component's images into `<componentDir>/images/` so a component that
+ * later vanishes from prod (campaign over, CDN purged) can still be rebuilt
+ * from the capture (#466). URLs resolve against `pageUrl`; `data:` URIs are
+ * skipped because their bytes already live in the captured HTML.
+ */
+export async function downloadComponentImages(
+  rawUrls: string[],
+  pageUrl: string,
+  componentDir: string,
+  runDir: string,
+  fetchBytes: FetchBytesOrReason,
+  budget: ComponentImageBudget,
+): Promise<ComponentImageFile[]> {
+  const urls = new Set<string>();
+  for (const raw of rawUrls) {
+    try {
+      const abs = new URL(raw, pageUrl);
+      if (abs.protocol === "http:" || abs.protocol === "https:") urls.add(abs.href);
+    } catch {
+      /* unparsable src — nothing to fetch */
+    }
+  }
+  const dir = join(componentDir, "images");
+  const used = new Set<string>();
+  const out: ComponentImageFile[] = [];
+  for (const url of urls) {
+    let entry = budget.byUrl.get(url);
+    if (!entry) {
+      if (budget.files >= budget.maxFiles || budget.bytes >= budget.maxBytes) {
+        budget.capped++;
+        const mb = Math.round(budget.maxBytes / 1024 / 1024);
+        entry = { url, error: `not downloaded: per-run cap reached (${budget.maxFiles} files / ${mb} MB)` };
+      } else {
+        const got = await fetchBytes(url);
+        if ("error" in got) entry = { url, error: got.error };
+        else {
+          mkdirSync(dir, { recursive: true });
+          const name = contentImageName(url, used.size, used);
+          writeFileSync(join(dir, name), got.buf);
+          budget.files++;
+          budget.bytes += got.buf.length;
+          entry = { url, path: relative(runDir, join(dir, name)) };
+        }
+      }
+      budget.byUrl.set(url, entry);
+    }
+    out.push(entry);
+  }
+  return out;
 }
