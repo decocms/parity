@@ -6,6 +6,7 @@ import {
   aggregatePhase,
   labelGotoFallback,
   median,
+  noiseWarning,
   prefetchVerdict,
   sawSpeculativePrefetch,
 } from "../../src/engine/benchmark.ts";
@@ -279,5 +280,81 @@ describe("deltaTone", () => {
   it("stays neutral for a roughly-even result", () => {
     expect(deltaTone(1000, 1000)).not.toBe(GREEN);
     expect(deltaTone(1000, 1000)).not.toBe(RED);
+  });
+});
+
+describe("spread (#274)", () => {
+  it("aggregatePhase carries min/max/sample count next to the median", () => {
+    const agg = aggregatePhase("home-to-plp", [
+      sample(7_140, true),
+      sample(11_960, true),
+      sample(7_300, true),
+    ]);
+    expect(agg.ms).toBe(7_300);
+    expect(agg.spread).toEqual({ minMs: 7_140, maxMs: 11_960, samples: 3 });
+  });
+
+  it("pagination total spreads over per-pass sums, per-index over that index", () => {
+    const pass = (a: number, b: number) => ({
+      home: sample(0, true),
+      homeToPlp: sample(0, true),
+      pagination: [
+        { step: "pagination-1", ms: a, ok: true },
+        { step: "pagination-2", ms: b, ok: true },
+      ],
+      pdp: sample(0, true),
+      shelf: sample(0, true),
+      variant: sample(0, true),
+      screenshots: {},
+    });
+    const measured = [pass(1_000, 2_000), pass(3_000, 500)];
+    expect(aggregatePaginationTotal(measured).spread).toEqual({
+      minMs: 3_000,
+      maxMs: 3_500,
+      samples: 2,
+    });
+    expect(aggregatePaginationSteps(measured)[0]?.spread).toEqual({
+      minMs: 1_000,
+      maxMs: 3_000,
+      samples: 2,
+    });
+  });
+
+  it("no samples → no spread (never a zero-width 'clean' range)", () => {
+    expect(aggregatePhase("pdp-entry", []).spread).toBeUndefined();
+  });
+});
+
+describe("noiseWarning (#274)", () => {
+  const step = (ms: number, min: number, max: number, samples = 3, ok = true): StepTiming => ({
+    step: "home-to-plp",
+    ms,
+    ok,
+    spread: { minMs: min, maxMs: max, samples },
+  });
+
+  it("warns when prod's own spread is wider than the prod↔cand delta (the farmrio case)", () => {
+    // prod 7.1s–12s across passes, median 7.3s; cand 6.8s → a 0.5s "win" inside ~4.8s of noise.
+    const w = noiseWarning(step(7_300, 7_140, 11_960), step(6_780, 6_700, 6_900));
+    expect(w).toEqual({ side: "prod", noiseMs: 4_820, deltaMs: 520 });
+  });
+
+  it("names cand when cand is the noisier side", () => {
+    expect(noiseWarning(step(2_000, 1_950, 2_050), step(2_300, 1_500, 4_100))?.side).toBe("cand");
+  });
+
+  it("false positive: tight spread on both sides + big delta → no warning", () => {
+    expect(noiseWarning(step(7_300, 7_200, 7_400), step(2_000, 1_950, 2_100))).toBeNull();
+  });
+
+  it("refuses to judge with fewer than 2 passes (min === max says nothing about noise)", () => {
+    expect(noiseWarning(step(7_300, 7_300, 7_300, 1), step(7_250, 7_250, 7_250, 1))).toBeNull();
+  });
+
+  it("stays out of failed steps (already flagged as errors) and missing sides", () => {
+    expect(
+      noiseWarning(step(7_300, 5_000, 12_000, 3, false), step(7_000, 6_900, 7_100)),
+    ).toBeNull();
+    expect(noiseWarning(undefined, step(7_000, 6_900, 7_100))).toBeNull();
   });
 });

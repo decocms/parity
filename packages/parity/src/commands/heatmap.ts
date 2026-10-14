@@ -48,6 +48,9 @@ export interface HeatmapOptions {
   cand: string;
   selector?: string;
   candSelector?: string;
+  /** Playwright storageState file per side, for pages that need a login. */
+  prodStorageState?: string;
+  candStorageState?: string;
   viewports: string;
   wait: string;
   outDir: string;
@@ -330,6 +333,8 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           candUrl: opts.cand,
           selector,
           candSelector,
+          prodStorageState: opts.prodStorageState,
+          candStorageState: opts.candStorageState,
           waitMs,
           outDir: opts.outDir,
           prefix,
@@ -371,6 +376,8 @@ interface CompareArgs {
   candUrl: string;
   selector: string | null;
   candSelector: string | null;
+  prodStorageState?: string;
+  candStorageState?: string;
   waitMs: number;
   outDir: string;
   prefix: string;
@@ -388,6 +395,7 @@ async function compareViewport(
       spec,
       url: args.prodUrl,
       selector: args.selector,
+      storageState: args.prodStorageState,
       waitMs: args.waitMs,
       outPath: paths.prod,
       repeatPath: paths.prodRepeat,
@@ -396,6 +404,7 @@ async function compareViewport(
       spec,
       url: args.candUrl,
       selector: args.candSelector,
+      storageState: args.candStorageState,
       waitMs: args.waitMs,
       outPath: paths.cand,
       repeatPath: null,
@@ -861,6 +870,7 @@ interface CaptureArgs {
   spec: ViewportSpec;
   url: string;
   selector: string | null;
+  storageState?: string;
   waitMs: number;
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
@@ -895,6 +905,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // was never captured. This gate compares layout, not rasterisation quality.
     deviceScaleFactor: 1,
     hideScrollbars: true,
+    ...(args.storageState ? { storageState: args.storageState } : {}),
   });
   const page = await ctx.newPage();
   try {

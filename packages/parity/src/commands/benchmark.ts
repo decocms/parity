@@ -6,6 +6,8 @@ import {
   type BenchmarkReport,
   type ContentPaths,
   type SideBenchmark,
+  type StepTiming,
+  noiseWarning,
   resolveContentPaths,
   resolveTargetPaths,
   runSideBenchmark,
@@ -28,6 +30,7 @@ export interface BenchmarkOptions {
   warmupRuns: string | number;
   measuredRuns: string | number;
   paginations: string | number;
+  paginationCapMs?: string | number;
   cep: string;
   output: string;
   /** Pin the PLP path (skip auto-discovery, e.g. a clothing category). */
@@ -65,6 +68,7 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   const warmupRuns = num(opts.warmupRuns, 2);
   const measuredRuns = Math.max(1, num(opts.measuredRuns, 3));
   const paginations = num(opts.paginations, 3);
+  const paginationCapMs = num(opts.paginationCapMs ?? 5_000, 5_000) || 5_000;
   const runVitals = opts.vitals !== false;
   const lang = opts.lang === "en" ? "en" : "pt";
 
@@ -144,6 +148,7 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
         warmupRuns,
         measuredRuns,
         paginations,
+        paginationCapMs,
         runVitals,
         onEvent,
       });
@@ -252,6 +257,12 @@ function fmt(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
 }
 
+/** " (1.20s–1.90s)" when the step has ≥2 passes, else "". */
+function range(s: StepTiming | undefined): string {
+  if (!s?.spread || s.spread.samples < 2) return "";
+  return chalk.dim(` (${fmt(s.spread.minMs)}–${fmt(s.spread.maxMs)})`);
+}
+
 function printSummary(report: BenchmarkReport): void {
   for (const viewport of report.viewports) {
     const prod = report.sides.find((s) => s.viewport === viewport && s.side === "prod");
@@ -277,11 +288,35 @@ function printSummary(report: BenchmarkReport): void {
       const cold = [ps?.prefetched === false ? "prod" : "", cs.prefetched === false ? "cand" : ""]
         .filter(Boolean)
         .join("+");
+      const noise = noiseWarning(ps, cs);
       console.log(
-        `      ${cs.step.padEnd(16)} prod ${fmt(ps?.ms ?? 0).padStart(8)}   cand ${fmt(cs.ms).padStart(8)}${flag}${cold ? chalk.dim(`  sem prefetch: ${cold}`) : ""}`,
+        `      ${cs.step.padEnd(16)} prod ${fmt(ps?.ms ?? 0).padStart(8)}${range(ps)}   cand ${fmt(cs.ms).padStart(8)}${range(cs)}${flag}${cold ? chalk.dim(`  sem prefetch: ${cold}`) : ""}`,
       );
+      if (noise) {
+        console.log(
+          chalk.yellow(
+            `        ~ ${noise.side} variou ${fmt(noise.noiseMs)} entre passes; a diferença de ${fmt(noise.deltaMs)} está dentro desse ruído — não é resultado`,
+          ),
+        );
+      }
     }
   }
+  // #274: prod drifts ~2x between runs (network/CDN/load), so this run's numbers
+  // only compare to each other. Both sides run concurrently in this one run, so
+  // drift hits them alike — which is why an A/B of two candidates belongs here.
+  console.log("");
+  console.log(
+    chalk.dim(
+      report.measuredRuns < 2
+        ? "  ⚠ 1 passe medido por lado: sem dispersão, nenhum delta pode ser separado do ruído. Use --measured-runs ≥ 3."
+        : "  faixa = min–max entre os passes medidos. Números de runs diferentes não são comparáveis (o prod deriva até 2x entre runs).",
+    ),
+  );
+  console.log(
+    chalk.dim(
+      "  Para medir uma mudança do candidato: --prod <cand-antes> --cand <cand-depois> no MESMO run.",
+    ),
+  );
   const failed = report.sides.flatMap((s) =>
     s.steps.filter((st) => st.ok === false).map((st) => `${s.side}/${st.step}`),
   );
