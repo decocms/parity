@@ -40,6 +40,7 @@ import {
 } from "./flows/shared.ts";
 import { countProductCards, measureProductCards, scrollPageInChunks } from "./flows/simple.ts";
 import { type LhResult, measureLighthouse } from "./lighthouse.ts";
+import { MENU_JUNK, openMenu } from "./menu-links.ts";
 
 export interface StepTiming {
   /** Stable key: home-load | home-to-plp | pagination | pdp-entry | variant-switch | pagination-N */
@@ -279,20 +280,6 @@ async function navigateWithHover(
 
 // ── realistic-navigation helpers ─────────────────────────────────────────────
 
-// Mobile hamburger / menu triggers (aria/text-based so it generalises).
-const HAMBURGER_SELECTORS = [
-  'button[aria-label*="menu" i]',
-  '[aria-label*="abrir menu" i]',
-  '[aria-label*="open menu" i]',
-  'header [aria-label*="menu" i]',
-  "button.hamburger",
-  ".hamburger",
-  'label[for*="menu" i]',
-];
-
-// Links that are never the category we want to drill into.
-const MENU_JUNK =
-  /login|entrar|minha conta|conta|account|carrinho|\bcart\b|wishlist|desejos|lojas|stores|blog|ajuda|\bsac\b|central|contato|whatsapp|instagram|facebook|tiktok|pinterest|youtube|troca|frete|rastre|pedido|desconto|cupom|baixar|download|\bselo\b|sustentab|transparen|trabalhe|imprensa|termos|privacidade|pol[ií]tica|%|off/i;
 // "See all" links inside a submenu lead straight to the full listing.
 const SEE_ALL = /ver tudo|ver todos|ver todas|see all|shop all|todos os produtos/i;
 // Prefer a real apparel category (colour-rich PDPs, a clean grid) over the
@@ -311,19 +298,6 @@ async function dismissAll(page: import("playwright").Page, ctx: FlowContext): Pr
 async function scrollToTop(page: import("playwright").Page): Promise<void> {
   await page.evaluate(() => window.scrollTo({ top: 0 })).catch(() => undefined);
   await page.waitForTimeout(200);
-}
-
-/** Open the mobile hamburger menu. Returns true if a trigger was clicked. */
-async function openMenu(page: import("playwright").Page): Promise<boolean> {
-  for (const sel of HAMBURGER_SELECTORS) {
-    const btn = page.locator(sel).first();
-    if (await btn.isVisible({ timeout: 500 }).catch(() => false)) {
-      await btn.click({ timeout: 2_000 }).catch(() => undefined);
-      await page.waitForTimeout(700);
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Pick the next link to click while drilling toward a listing. Prefers the

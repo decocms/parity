@@ -12,6 +12,7 @@ import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../t
 import { stabilizeCarousels } from "../carousel-stabilizer.ts";
 import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
+import { openMenu } from "../menu-links.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
 
@@ -182,11 +183,24 @@ export function makeSkipStep(
   };
 }
 
+const MOBILE_DRAWER_LINKS = [
+  "[role='dialog'] a[href]",
+  "aside a[href]",
+  "nav a[href]",
+];
+
 export async function findCategoryUrl(
   page: Page,
   ctx: FlowContext,
 ): Promise<{ url: string; selector: string } | null> {
-  const selectors = selFor(ctx, "categoryLink");
+  let selectors = selFor(ctx, "categoryLink");
+  if (ctx.viewport === "mobile") {
+    // Mobile headers hide the category nav behind a hamburger; what stays
+    // visible is login/cart, which the picker then took for a category (#478).
+    // The opened drawer is often portalled outside <header>, so widen the
+    // search to it — pickCategoryLink drops account/cart links either way.
+    if (await openMenu(page)) selectors = [...selectors, ...MOBILE_DRAWER_LINKS];
+  }
   const candidates = await collectCandidateLinks(page, selectors, 12);
   if (candidates.length === 0) return null;
   const picked = await pickCategoryLink(candidates.map((c) => ({ text: c.text, href: c.href })));
