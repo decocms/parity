@@ -135,7 +135,7 @@ describe("require-runner guardrails (any thread, active migration)", () => {
   it("allows branch work in a worktree and file restores in the workspace (false-positive fixture)", () => {
     const dir = workspace();
     const wt = join(dir, "wt");
-    for (const [cmd, cwd] of [
+    for (const [cmd, cwd] of <[string, string][]>[
       ["git checkout -b parity-fix/12-header", wt],
       ["gh pr checkout 42", wt],
       ["git -C wt switch main", dir],
