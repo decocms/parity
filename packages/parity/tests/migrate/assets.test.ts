@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type FetchBytesOrReason,
   aggregateIcons,
   cssUrls,
   downloadComponentImages,
-  type FetchBytesOrReason,
   newComponentImageBudget,
 } from "../../src/migrate/assets.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -34,11 +34,20 @@ describe("downloadComponentImages (#466)", () => {
       fetch,
       budget,
     );
-    const second = await downloadComponentImages(["https://shop.test/img/hero.png"], page, b, tmp.path, fetch, budget);
+    const second = await downloadComponentImages(
+      ["https://shop.test/img/hero.png"],
+      page,
+      b,
+      tmp.path,
+      fetch,
+      budget,
+    );
 
     expect(fetch).toHaveBeenCalledTimes(1);
     // Relative src resolved against the page; data: URI skipped (bytes already in the HTML).
-    expect(first).toEqual([{ url: "https://shop.test/img/hero.png", path: "components/01-banner/images/hero.png" }]);
+    expect(first).toEqual([
+      { url: "https://shop.test/img/hero.png", path: "components/01-banner/images/hero.png" },
+    ]);
     expect(second).toEqual(first);
     expect(readFileSync(join(tmp.path, first[0]!.path!), "utf8")).toBe("png");
     expect(existsSync(join(b, "images"))).toBe(false);
@@ -46,7 +55,9 @@ describe("downloadComponentImages (#466)", () => {
 
   it("a failed download carries its reason and no path", async () => {
     const fetch: FetchBytesOrReason = async (url) =>
-      url.endsWith("gone.png") ? { error: "HTTP 404" } : { buf: Buffer.from("x"), contentType: null };
+      url.endsWith("gone.png")
+        ? { error: "HTTP 404" }
+        : { buf: Buffer.from("x"), contentType: null };
     const out = await downloadComponentImages(
       ["https://cdn.test/gone.png", "https://cdn.test/ok.png"],
       page,
@@ -64,7 +75,14 @@ describe("downloadComponentImages (#466)", () => {
     const fetch = ok("12345");
     const budget = newComponentImageBudget(10, 8); // 8 bytes: the 2nd file crosses it
     const urls = ["a.png", "b.png", "c.png", "d.png"].map((n) => `https://cdn.test/${n}`);
-    const out = await downloadComponentImages(urls, page, join(tmp.path, "c"), tmp.path, fetch, budget);
+    const out = await downloadComponentImages(
+      urls,
+      page,
+      join(tmp.path, "c"),
+      tmp.path,
+      fetch,
+      budget,
+    );
 
     expect(out.filter((f) => f.path)).toHaveLength(2);
     const refused = out.filter((f) => !f.path);
@@ -75,10 +93,9 @@ describe("downloadComponentImages (#466)", () => {
   });
 
   it("cssUrls pulls url() targets and ignores gradients", () => {
-    expect(cssUrls(`linear-gradient(red, blue), url("https://cdn.test/bg.jpg"), url(/x.png)`)).toEqual([
-      "https://cdn.test/bg.jpg",
-      "/x.png",
-    ]);
+    expect(
+      cssUrls(`linear-gradient(red, blue), url("https://cdn.test/bg.jpg"), url(/x.png)`),
+    ).toEqual(["https://cdn.test/bg.jpg", "/x.png"]);
     expect(cssUrls("linear-gradient(red, blue)")).toEqual([]);
   });
 });

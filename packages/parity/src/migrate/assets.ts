@@ -352,7 +352,10 @@ export async function downloadComponentImages(
       if (budget.files >= budget.maxFiles || budget.bytes >= budget.maxBytes) {
         budget.capped++;
         const mb = Math.round(budget.maxBytes / 1024 / 1024);
-        entry = { url, error: `not downloaded: per-run cap reached (${budget.maxFiles} files / ${mb} MB)` };
+        entry = {
+          url,
+          error: `not downloaded: per-run cap reached (${budget.maxFiles} files / ${mb} MB)`,
+        };
       } else {
         const got = await fetchBytes(url);
         if ("error" in got) entry = { url, error: got.error };

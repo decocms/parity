@@ -241,7 +241,9 @@ function renderComponentReadme(url: string, c: MigratedComponent, compactHtml: s
     const missing = c.imageFiles.filter((f) => !f.path);
     md(`- **Local image copies**: ${saved.length} saved: ${listOrNone(saved.map((f) => f.path!))}`);
     if (missing.length)
-      md(`- **Not saved** (${missing.length}): ${listOrNone(missing.map((f) => `${f.url} — ${f.error}`))}`);
+      md(
+        `- **Not saved** (${missing.length}): ${listOrNone(missing.map((f) => `${f.url} — ${f.error}`))}`,
+      );
   }
   md(`- **Fonts**: ${listOrNone(c.assets.fonts)}`);
   md("");

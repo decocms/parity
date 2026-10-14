@@ -14,12 +14,12 @@ import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
 import {
+  type FetchBytesOrReason,
   browserFetchBytes,
   collectSiteAssets,
   cssUrls,
   downloadComponentImages,
   downloadSiteAssets,
-  type FetchBytesOrReason,
   newComponentImageBudget,
   nodeFetchBytes,
 } from "../migrate/assets.ts";
@@ -754,7 +754,8 @@ async function capturePages(
     }
   }
   if (imageBudget) {
-    const failed = [...imageBudget.byUrl.values()].filter((f) => !f.path).length - imageBudget.capped;
+    const unsaved = [...imageBudget.byUrl.values()].filter((f) => !f.path).length;
+    const failed = unsaved - imageBudget.capped;
     console.log(
       chalk.dim(
         `  phase 3 components: ${imageBudget.files} component image(s) saved (${(imageBudget.bytes / 1024 / 1024).toFixed(1)} MB, ${failed} failed) in ${(imageMs / 1000).toFixed(1)}s`,
