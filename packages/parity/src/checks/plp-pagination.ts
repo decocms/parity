@@ -348,10 +348,10 @@ export async function discoverPlpFromHome(homeUrl: string): Promise<string | nul
  */
 export function looksLikePlpUrl(url: string): boolean {
   try {
-    const { pathname } = new URL(url);
-    const kind = classifyPath(pathname);
-    if (kind !== "plp" && kind !== "other") return false;
-    return pathname.split("/").filter(Boolean).length <= 2;
+    // No depth cap: real PLPs nest (`/mini/infantil/camisetas`,
+    // `/c/feminino/vestidos`), and classifyPath files those under "other".
+    const kind = classifyPath(new URL(url).pathname);
+    return kind !== "home" && kind !== "pdp" && kind !== "auth" && kind !== "search";
   } catch {
     return false;
   }

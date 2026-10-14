@@ -304,6 +304,15 @@ describe("plpPagination — only ever probes a PLP (#478)", () => {
     expect(probedPageUrls()).toEqual([]);
   });
 
+  it("trusts a deep navigate-plp URL (no depth cap)", async () => {
+    const deep = "https://example.com/mini/infantil/camisetas";
+    await plpPagination(
+      makeContext({ prodFlows: [journey("prod", deep)], candFlows: [journey("cand", deep)] }),
+    );
+    expect(probedPageUrls().length).toBeGreaterThan(0);
+    expect(probedPageUrls().every((u) => u.startsWith(`${deep}?`))).toBe(true);
+  });
+
   it("probes an explicitly requested PLP pair when no flow reached one", async () => {
     const plp = (side: "prod" | "cand") =>
       makePageCapture({
@@ -332,6 +341,12 @@ describe("looksLikePlpUrl", () => {
     "https://example.com/feminino/vestidos",
     "https://example.com/collections/sale",
     "https://example.com/categoria/",
+    // Deep PLPs — a depth cap rejected these (the #478 cand PLP is the first).
+    "https://example.com/mini/infantil/camisetas",
+    "https://example.com/c/feminino/vestidos",
+    "https://example.com/colecao-x?productclusterids=12739",
+    // Nuvemshop /<category>/<sub>
+    "https://example.com/roupas/camisetas-basicas/",
   ])("accepts listing %s", (u) => expect(looksLikePlpUrl(u)).toBe(true));
 
   it.each([
