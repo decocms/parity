@@ -34,6 +34,16 @@ export const markdownExporter: MigrateExporter = {
         "utf8",
       );
     });
+    // Cap-refused URLs are deduped run-wide, so count distinct URLs, not entries.
+    const capped = new Set(
+      bundle.components.flatMap((c) =>
+        (c.imageFiles ?? []).filter((f) => f.error?.includes("per-run cap")).map((f) => f.url),
+      ),
+    );
+    if (capped.size)
+      notes.push(
+        `component images: per-run cap reached — ${capped.size} image URL(s) NOT saved locally (see each component's "Not saved" list)`,
+      );
 
     writeFileSync(join(outDir, "index.md"), renderIndex(bundle, notes), "utf8");
   },
@@ -226,6 +236,13 @@ function renderComponentReadme(url: string, c: MigratedComponent, compactHtml: s
   md("## Assets");
   md("");
   md(`- **Images** (${c.assets.images.length}): ${listOrNone(c.assets.images)}`);
+  if (c.imageFiles) {
+    const saved = c.imageFiles.filter((f) => f.path);
+    const missing = c.imageFiles.filter((f) => !f.path);
+    md(`- **Local image copies**: ${saved.length} saved: ${listOrNone(saved.map((f) => f.path!))}`);
+    if (missing.length)
+      md(`- **Not saved** (${missing.length}): ${listOrNone(missing.map((f) => `${f.url} — ${f.error}`))}`);
+  }
   md(`- **Fonts**: ${listOrNone(c.assets.fonts)}`);
   md("");
 
