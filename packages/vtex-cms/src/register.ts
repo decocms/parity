@@ -409,7 +409,7 @@ export function registerCommands(cmd: Command): Command {
     .addCommand(
       new Command("push")
         .description(
-          "Commit a pulled file back. Dry run unless --yes. Refuses main without --allow-main, refuses a stale baseHash, refuses sections the account cannot render, and backs the remote up before writing.",
+          "Commit a pulled file back. Dry run unless --yes. Refuses main without --allow-main, refuses a stale baseHash, refuses sections the account cannot render, refuses content the published schema rejects (naming the path), and backs the remote up before writing.",
         )
         .requiredOption("--file <path>", "File written by `vtex-cms pull`")
         .option("--branch <id>", "Target branch (default: the branch in the file)")
@@ -417,6 +417,10 @@ export function registerCommands(cmd: Command): Command {
         .option("--author <email>", "Commit author (default: the logged-in VTEX user)")
         .option("--yes", "Actually write. Without it, this is a dry run.", false)
         .option("--allow-main", "Permit committing straight to main", false)
+        .option(
+          "--no-validate",
+          "Skip the local check against the published content-type schema (when the schema itself is suspect)",
+        )
         .option("--json", "Emit structured JSON instead of human-readable text", false)
         .action(async (opts) => {
           process.exit(
@@ -428,6 +432,7 @@ export function registerCommands(cmd: Command): Command {
               yes: Boolean(opts.yes),
               allowMain: Boolean(opts.allowMain),
               json: Boolean(opts.json),
+              validate: opts.validate,
             }),
           );
         }),

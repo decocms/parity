@@ -454,6 +454,34 @@ opaque:
 - If the commit does answer `VALIDATION_ERROR`, appends a note pointing at this exact pattern as the
   one cause on record, since the API's own error body gives nothing to go on.
 
+## `push` validates against the published schema first
+
+Before reading the remote head, `push` checks the payload against the account's published
+`content-types/{ct}` schema and names the failing path, so a schema-level rejection costs one line
+instead of a bisect:
+
+```
+✗ sections[0] RichText: missing required property "content"
+✗ sections[1] Services.layout: "carousel" is not one of ["grid","list"]
+  the account would reject this commit — nothing was written. If the published schema itself is wrong, --no-validate skips this check.
+```
+
+- Runs on the dry run too, and exits 1 without writing.
+- Validates what the schema describes: locale switches unwrapped to `defaultCase`, `{values}`
+  collections as arrays in `$position` order — so `sections[0]` is the first section on the page.
+  `null` on an optional property counts as absent.
+- Covers the JSON Schema subset the content types use: `type`, `required`, `enum`, `properties`,
+  `items`, and `anyOf` (sections are matched to their branch by `$componentKey`). `$ref`, `pattern`,
+  `minItems`, `format`, `additionalProperties` and per-locale `cases` are **not** checked (a switch
+  with no `defaultCase` is skipped entirely), so a clean pass is not a promise the CP accepts the
+  commit — the RichText rejection above passes it.
+- If the schema cannot be fetched, or the content type is not in it, `push` fails and writes
+  nothing — the same schema backs the "not published on this account" check, which would pass on an
+  empty whitelist and let a commit that renders nothing go through.
+- `--no-validate` skips the check when the published schema itself is suspect. If the schema also
+  could not be fetched or does not list the content type, the push goes ahead and warns that both
+  schema validation and the renderability check were skipped.
+
 ## `schema push` — the registry lives on a different host
 
 `vtex content upload-schema` is the interactive CLI for this, and under a non-TTY it silently takes
