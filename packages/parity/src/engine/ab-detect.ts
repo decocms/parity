@@ -23,7 +23,7 @@ const EXPERIMENT_NAME =
   /(?:^|[^a-z])ab(?:[^a-z]|test|$)|split|optimi[sz]|experiment|variant|vwo|kameleoon/i;
 
 /** Known A/B SDK globals — present means an experiment runtime loaded, not that this component is in one. */
-export const AB_SDK_GLOBALS = [
+const AB_SDK_GLOBALS = [
   "optimizely",
   "VWO",
   "_vwo_code",
@@ -86,7 +86,7 @@ export interface SessionRead {
   error?: string;
 }
 
-export interface AbVariant {
+interface AbVariant {
   id: string;
   signature: string;
   sessions: number[];
