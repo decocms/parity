@@ -121,7 +121,10 @@ Extract from these:
 Then append these baseline rules for storefront targets, unless the target
 already states them:
 - Overlays (drawer, sheet, modal, minicart) must keep page width stable on
-  open/close — `html { scrollbar-gutter: stable }`, never a bare scroll lock.
+  open/close — the scroll lock sets `scrollbar-gutter: stable` on `html` while
+  it is active (not permanently: a global gutter narrows every page where the
+  scrollbar is overlay/hidden), never a bare scroll lock. See
+  `skills/knowledge/ui/interaction-fidelity.md` §4.
 
 ## Reconcile — what's already done
 

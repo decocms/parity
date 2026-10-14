@@ -16,8 +16,10 @@ import { parseViewport } from "./section.ts";
  * anchor, at rest → open → closed again. Any delta is `overlay-layout-shift`.
  *
  * Not `documentElement.clientWidth`, which is what one reaches for first. Under
- * `html { scrollbar-gutter: stable }` — the fix this check recommends — locking
- * the root makes Chromium count the reserved gutter as client area: clientWidth
+ * `scrollbar-gutter: stable` on `html` — the fix this check recommends, set by
+ * the lock while it is active (a permanent gutter narrows pages whose scrollbar
+ * is overlay/hidden) — locking the root makes Chromium count the reserved
+ * gutter as client area: clientWidth
  * reads 1425 → 1440 while the layout and the anchor do not move a pixel. The
  * `<html>` box is laid out inside the gutter, so its width is the one that
  * moves only when the layout does.
@@ -313,7 +315,7 @@ export async function overlayCommand(opts: OverlayOptions): Promise<number> {
   if (code === 1) {
     console.log(
       chalk.dim(
-        "\n  The scroll lock removes the scrollbar and the page widens. Fix: `html { scrollbar-gutter: stable }` once in global CSS, or pad the lock by the scrollbar width.",
+        "\n  The scroll lock removes the scrollbar and the page widens. Fix: have the scroll lock set `scrollbar-gutter: stable` on `html` while it is active (not permanently — a global gutter narrows pages whose scrollbar is overlay/hidden), or pad the lock by the scrollbar width.",
       ),
     );
   }
