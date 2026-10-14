@@ -25,6 +25,7 @@ import { htmlCommand } from "./commands/html.ts";
 import { journeyCommand } from "./commands/journey.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
 import { listCommand, listModulesCommand } from "./commands/list.ts";
+import { loadtestCommand, MAX_DURATION_SEC, MAX_RPS } from "./commands/loadtest.ts";
 import { migrateCommand } from "./commands/migrate.ts";
 import {
   planBoardCommand,
@@ -905,6 +906,23 @@ function buildCacheProbeCommand(name: string, deprecated: boolean): Command {
 
 cacheTopCommand.addCommand(buildCacheProbeCommand("probe", false));
 program.addCommand(buildCacheProbeCommand("cache-gap", true));
+
+program
+  .command("loadtest")
+  .description(
+    "Constant-arrival-rate HTTP load (no browser) over sitemap paths, cycling device UAs so every cache segment is warmed; reports latency, status mix and hit rate per segment, device and path kind",
+  )
+  .requiredOption("--url <url>", "Base URL to load")
+  .option("--paths-from <source>", "Where paths come from when --paths is absent", "sitemap")
+  .option("--paths <list-or-file>", "Comma-separated paths or .txt file (1/line). Overrides the sitemap.")
+  .option("--limit <n>", "Cap the number of distinct paths (0 = all)", (v) => Number(v), 0)
+  .option("--rps <n>", `Requests per second, constant arrival (max ${MAX_RPS})`, (v) => Number(v), 10)
+  .option("--duration <s>", `Seconds of load (max ${MAX_DURATION_SEC})`, (v) => Number(v), 60)
+  .option("--devices <list>", "Device UAs to rotate: mobile,tablet,desktop", "mobile,desktop")
+  .option("--json", "Print the full result as JSON", false)
+  .action(async (opts) => {
+    process.exit(await loadtestCommand(opts));
+  });
 
 program
   .command("vitals")

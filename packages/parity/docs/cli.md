@@ -11,6 +11,7 @@
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
 | `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
 | `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. `parity cache-gap` is a deprecated alias |
+| `parity loadtest` | Constant-arrival-rate HTTP load (no browser) over sitemap paths, rotating device UAs so every cache segment is warmed; latency, status mix and hit rate per segment / device / path kind ([below](#parity-loadtest--throughput-and-per-segment-warmup)) |
 | `parity serve` | Local HTTP server with iframe proxy so side-by-side tab works for any site |
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
@@ -1489,3 +1490,51 @@ at least one such step, the report's hero number reads **"inconclusivo"** instea
 bare "N× faster" — the per-step times are still shown (with the failing ones red and
 the warning banner underneath), but the headline claim is withheld until every step on
 both sides actually measured something.
+
+## `parity loadtest` — throughput and per-segment warmup
+
+Does the site hold N req/s, and did the load warm **every** cache segment? Plain
+`fetch` at a constant arrival rate — no browser, so it reaches the whole sitemap
+where `cache`/`vitals`/`benchmark` only go deep on a few pages (issue #353).
+
+```bash
+parity loadtest --url https://cand.example.com --rps 20 --duration 600
+parity loadtest --url https://cand.example.com --paths paths.txt --rps 10 --duration 60 --devices mobile,desktop --json
+```
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--url <url>` | required | Base URL |
+| `--paths-from sitemap` | `sitemap` | Paths from the sitemap (auth pages skipped — they BYPASS by design) |
+| `--paths <list-or-file>` | | Comma list or one path per line; overrides the sitemap |
+| `--limit <n>` | `0` (all) | Cap distinct paths |
+| `--rps <n>` | `10` | Requests per second, hard cap **100** |
+| `--duration <s>` | `60` | Seconds, hard cap **900** |
+| `--devices <list>` | `mobile,desktop` | UAs rotated per request (the same UAs the browser commands use) |
+| `--json` | | Full result on stdout |
+
+**Why rotate devices.** A device-segmented edge cache keeps one entry per
+`x-cache-segment` (`desktop|r=all`, `mobile|r=all`). A generator sending one UA
+warms one segment: a desktop-only run reported a fast p50 while the mobile half —
+most real traffic — stayed cold. Devices rotate fastest, so `paths × devices`
+requests touch every pair once; `coverage` says what share was reached.
+
+**What it reports** — overall and grouped `bySegment` (keyed by the worker's
+`x-cache-segment`, `<device>:unreported` when absent), `byDevice` and `byKind`:
+requests, status mix (`error` = no response), p50/p95/p99 latency, and hit rate
+from `x-cache` (falling back to `cf-cache-status`). `hitRate: null` means no
+response carried a readable cache header — not 0%. Redirects are not followed, so
+a redirect loop shows up as its 3xx.
+
+**Client limits are reported, not hidden.** `sentRps` is what was actually
+offered. When more than 512 requests are in flight, further slots are dropped
+rather than queued, and dispatches more than 250ms late are counted; either sets
+`clientLimited: true` with `clientLimitedWhy`. In that case `sentRps` is this
+machine's ceiling, not the site's.
+
+**Exit codes:** `0` ok · `1` any 5xx or network error · `2` refused (cap
+exceeded, unknown device, **no paths** — nothing measured is never a pass) or every
+request failed · `3` client-limited.
+
+Not yet: a section in the HTML report, and reuse as the warmup stage for
+`benchmark`/`vitals`.
