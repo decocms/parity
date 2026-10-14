@@ -346,6 +346,8 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
   console.log(
     chalk.bold(`\nMigration plan — ${plan.url}${plan.target.name ? ` → ${plan.target.name}` : ""}`),
   );
+  // Only shown when present, so plans that never used the status print exactly as before.
+  const vanished = c.byStatus.vanished ? `, ${chalk.gray(`${c.byStatus.vanished} vanished`)}` : "";
   console.log(
     `\n${chalk.bold("Components")} (${c.total}): ` +
       `${chalk.green(`${c.byStatus.done} done`)}, ` +
@@ -353,8 +355,7 @@ export function planStatusCommand(dir: string, asJson: boolean): number {
       `${chalk.red(`${c.byStatus.pending} pending`)}, ` +
       `${chalk.cyan(`${c.byStatus.upgrade} upgrade`)}, ` +
       `${chalk.gray(`${c.byStatus["as-is"]} as-is`)}, ` +
-      `${chalk.gray(`${c.byStatus.skipped} skipped`)}` +
-      (c.byStatus.vanished ? `, ${chalk.gray(`${c.byStatus.vanished} vanished`)}` : ""),
+      `${chalk.gray(`${c.byStatus.skipped} skipped`)}${vanished}`,
   );
   // Reported apart from `settled`: "we tolerated a difference" and "we did it better" are the
   // two lines a stakeholder asks about, and both look like "not equal" to the visual diff.
