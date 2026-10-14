@@ -108,4 +108,3 @@ describe("pickCategoryLink", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 });
-

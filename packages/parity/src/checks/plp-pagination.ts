@@ -1,6 +1,6 @@
+import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { classifyPath } from "../engine/sitemap-discover.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
 
 /**

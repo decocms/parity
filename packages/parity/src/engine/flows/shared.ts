@@ -183,11 +183,7 @@ export function makeSkipStep(
   };
 }
 
-const MOBILE_DRAWER_LINKS = [
-  "[role='dialog'] a[href]",
-  "aside a[href]",
-  "nav a[href]",
-];
+const MOBILE_DRAWER_LINKS = ["[role='dialog'] a[href]", "aside a[href]", "nav a[href]"];
 
 export async function findCategoryUrl(
   page: Page,
