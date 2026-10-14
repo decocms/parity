@@ -4,7 +4,9 @@ import {
   aggregatePaginationSteps,
   aggregatePaginationTotal,
   aggregatePhase,
+  labelGotoFallback,
   median,
+  prefetchVerdict,
   sawSpeculativePrefetch,
 } from "../../src/engine/benchmark.ts";
 import { deltaTone, pctChange, speedup, speedupHeadline } from "../../src/report/benchmark-html.ts";
@@ -99,6 +101,15 @@ describe("aggregatePhase", () => {
     expect(aggregatePhase("pdp-entry", [warm, cold, cold]).prefetched).toBe(false);
   });
 
+  it("an unobserved pass makes the phase unknown — never a 'no prefetch' claim", () => {
+    const cold = { ...sample(1_400, true), prefetched: false };
+    const unseen = { ...sample(1_400, true), prefetched: "unknown" as const };
+    const warm = { ...sample(150, true), prefetched: true };
+    expect(aggregatePhase("pdp-entry", [cold, unseen]).prefetched).toBe("unknown");
+    expect(aggregatePhase("pdp-entry", [warm, unseen]).prefetched).toBe("unknown");
+    expect(aggregatePhase("pdp-entry", [cold, cold]).prefetched).toBe(false);
+  });
+
   it("leaves prefetched absent on steps that are not link-click hops", () => {
     expect("prefetched" in aggregatePhase("home-load", [sample(900, true)])).toBe(false);
   });
@@ -148,6 +159,48 @@ describe("sawSpeculativePrefetch", () => {
 
   it("no requests at all is not a prefetch", () => {
     expect(sawSpeculativePrefetch([], target)).toBe(false);
+  });
+});
+
+describe("prefetchVerdict", () => {
+  const target = "https://site.example/blog";
+  const docStart = 10_000;
+  const clickAt = 15_000;
+  const hit = (at: number, url = target) => ({ url, headers: { "sec-purpose": "prefetch" }, at });
+
+  it("counts a prefetch fired at page load, long BEFORE the hover (eager/immediate rule)", () => {
+    const tracker = { since: 0, hits: [hit(docStart + 50)] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(true);
+  });
+
+  it("is false only when the whole window was observed and nothing prefetched the target", () => {
+    const tracker = { since: 0, hits: [hit(docStart + 50, "https://site.example/sobre")] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(false);
+  });
+
+  it("ignores a prefetch from a previous document and one issued after the click", () => {
+    const tracker = { since: 0, hits: [hit(docStart - 5_000), hit(clickAt + 10)] };
+    expect(prefetchVerdict(tracker, target, docStart, clickAt)).toBe(false);
+  });
+
+  it("is unknown with no listener, an unreadable document start, or a late listener", () => {
+    expect(prefetchVerdict(undefined, target, docStart, clickAt)).toBe("unknown");
+    expect(prefetchVerdict({ since: 0, hits: [] }, target, undefined, clickAt)).toBe("unknown");
+    expect(prefetchVerdict({ since: docStart + 1, hits: [] }, target, docStart, clickAt)).toBe(
+      "unknown",
+    );
+  });
+});
+
+describe("labelGotoFallback", () => {
+  it("labels a goto-measured hop, keeping the existing note", () => {
+    expect(labelGotoFallback("/blog", true)).toMatch(/^\/blog — medido via goto/);
+    expect(labelGotoFallback(undefined, true)).toMatch(/^medido via goto/);
+  });
+
+  it("leaves a real click hop untouched", () => {
+    expect(labelGotoFallback("/blog", false)).toBe("/blog");
+    expect(labelGotoFallback(undefined, false)).toBeUndefined();
   });
 });
 

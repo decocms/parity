@@ -1428,19 +1428,24 @@ not pages, and are skipped during discovery.
 
 **Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
 hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
-`prefetch;prerender`) request for the target **before the click**, as
-`prefetched: true|false` on the step in `report.json`. A step where it did not
-happen is a cold navigation, and the report says so under the bars ("Sem prefetch /
-No prefetch") and the CLI summary tags it `sem prefetch: prod|cand` — so it is never
-read as a prefetch-enabled number. A phase is `prefetched: true` only when every
-measured pass was. On **mobile** viewports the click is a press → 500 ms hold →
-release (clock starts at the release), because Chromium's `eagerness: moderate`
-triggers on pointerdown there, not on hover. A link whose click does not navigate
-within 6 s (a dropdown toggle, an intercepted click) is measured via `goto` and noted
-as such, instead of waiting out the 12 s cap.
+`prefetch;prerender`) request for the target between the **start of the current
+document and the click**, as `prefetched` on the step in `report.json`. The request
+listener is attached when the browser context is created, so a prefetch fired at page
+load by an `eagerness: eager`/`immediate` rule counts as well as a hover-triggered
+one. `prefetched: false` means that whole window was observed and no prefetch
+happened: the report says so under the bars ("Sem prefetch / No prefetch") and the
+CLI summary tags it `sem prefetch: prod|cand`, so it is never read as a
+prefetch-enabled number. `prefetched: "unknown"` means the window was not fully
+observed (document start unreadable, listener attached late); nothing is printed for
+it, because "no prefetch" would then be a claim nobody checked. A phase is `true`
+only when every measured pass was; any `"unknown"` pass makes it `"unknown"`.
 
-Known limit: a prefetch fired *before* the hover (`eagerness: eager`/`immediate` at
-page load) is not observed and reads as `prefetched: false`.
+On **mobile** viewports the click is a press → 500 ms hold → release (clock starts at
+the release), because Chromium's `eagerness: moderate` triggers on pointerdown there,
+not on hover. When the time comes from a `goto` instead of a click — no visible link,
+or a click that did not navigate within 6 s (a dropdown toggle, an intercepted click)
+— the step note says "medido via goto … sem hover/prefetch" and `prefetched` is left
+out, instead of passing the goto off as a click time.
 
 | Flag | What it does |
 | --- | --- |

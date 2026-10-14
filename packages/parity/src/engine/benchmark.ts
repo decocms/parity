@@ -51,11 +51,13 @@ export interface StepTiming {
   /** False when the phase couldn't complete (element missing, timeout…). */
   ok: boolean;
   /**
-   * Link-click hops only (absent elsewhere). `false` = no `Sec-Purpose: prefetch`
-   * request for the target was seen before the click, so `ms` is a cold
-   * navigation, not a prefetch-warmed one (#259). Aggregated with `every`.
+   * Link-click hops only (absent elsewhere, incl. goto fallbacks). `false` =
+   * the whole window from document start to the click was observed and no
+   * `Sec-Purpose: prefetch` request for the target happened, so `ms` is a cold
+   * navigation (#259). `"unknown"` = that window was not fully observed; it
+   * must never be reported as "no prefetch". See `aggregatePhase` for phases.
    */
-  prefetched?: boolean;
+  prefetched?: Prefetched;
 }
 
 export type PageVitals = Record<"home" | "plp" | "pdp", LhResult>;
@@ -246,10 +248,14 @@ export async function waitForCardGrowth(
  * before the cap — a timeout is not a measurement (#408) — or the page never
  * reached `targetUrl` at all (`landed: false`).
  *
+ * `viaFallback` is true whenever the time is a `goto`, not a click: either no
+ * anchor was visible, or the click did not navigate. Callers must label it.
+ *
  * `prefetched` reports whether the browser issued a `Sec-Purpose: prefetch`
- * (Speculation Rules / `<link rel=prefetch>`) request for the target BEFORE the
- * click (#259). `false` means the number is a cold navigation even though we
- * hovered — the report flags it so it is never read as a prefetch-warmed time.
+ * (Speculation Rules / `<link rel=prefetch>`) request for the target between
+ * the current document's start and the click (#259) — see `prefetchVerdict`.
+ * It is `"unknown"` when that window was not fully observed, and absent on a
+ * goto fallback (no link was used, so prefetch says nothing about the time).
  */
 async function navigateWithHover(
   page: import("playwright").Page,
@@ -260,31 +266,20 @@ async function navigateWithHover(
   navMs: number;
   landed: boolean;
   viaFallback: boolean;
-  prefetched: boolean;
+  prefetched?: Prefetched;
 }> {
   const targetPath = new URL(targetUrl).pathname;
   const sel = `a[href="${cssAttrEscape(targetUrl)}"], a[href="${cssAttrEscape(targetPath)}"], a[href^="${cssAttrEscape(`${targetPath}?`)}"]`;
   const anchor = page.locator(sel).first();
-  // Speculation-rules prefetches are browser-initiated; listen on the CONTEXT
-  // (that is where the HAR saw them) and stop at the click — a request issued
-  // after the click is the navigation itself, not a head start.
-  // ponytail: prefetches fired before this call (eagerness: eager/immediate at
-  // page load) are missed and read as "no prefetch"; track per-page from load
-  // if a site relies on eager rules.
-  const seen: Promise<SeenRequest>[] = [];
-  const onRequest = (r: import("playwright").Request) => {
-    seen.push(
-      r
-        .allHeaders()
-        .catch(() => r.headers())
-        .then((headers) => ({ url: r.url(), headers })),
-    );
-  };
-  page.context().on("request", onRequest);
-  const stopListening = () => page.context().off("request", onRequest);
+  // When the current document started — prefetches fired from its load
+  // (`eagerness: eager`/`immediate`) count as much as the hover-triggered ones.
+  const docStart = await page
+    .evaluate(() => performance.timeOrigin)
+    .catch(() => undefined as number | undefined);
   const visible = await anchor.isVisible({ timeout: 1_500 }).catch(() => false);
   let t: number;
   let viaFallback = false;
+  let prefetched: Prefetched | undefined;
   if (visible) {
     // Prep (UNTIMED): hover so the SPA prefetches, then let it land.
     await anchor.hover({ timeout: 1_500 }).catch(() => undefined);
@@ -300,7 +295,12 @@ async function navigateWithHover(
       await page.mouse.down();
       await page.waitForTimeout(500);
     }
-    stopListening();
+    // Untimed: let in-flight header reads settle, then judge the window that
+    // ends here — a request issued after the click is the navigation itself.
+    const clickAt = Date.now();
+    const tracker = speculationTrackers.get(page.context());
+    if (tracker) await withCap(Promise.all([...tracker.pending]), 2_000, []);
+    prefetched = prefetchVerdict(tracker, targetUrl, docStart, clickAt);
     t = Date.now(); // ⏱ start the clock at the CLICK (release, on mobile)
     await Promise.allSettled([
       // Shorter cap than NAV_CAP_MS: a link that hasn't navigated in 6s is a
@@ -315,13 +315,14 @@ async function navigateWithHover(
       // The click didn't navigate (a dropdown toggle that opens a submenu
       // instead). Measure the page via goto rather than hang; reset the clock.
       viaFallback = true;
+      prefetched = undefined;
       t = Date.now();
       await page
         .goto(targetUrl, { waitUntil: "domcontentloaded", timeout: NAV_CAP_MS })
         .catch(() => undefined);
     }
   } else {
-    stopListening();
+    viaFallback = true;
     t = Date.now(); // ⏱ no anchor to hover — time the goto
     await page
       .goto(targetUrl, { waitUntil: "domcontentloaded", timeout: NAV_CAP_MS })
@@ -336,14 +337,83 @@ async function navigateWithHover(
   }
   const navMs = Date.now() - t;
   const landed = page.url().includes(targetPath);
-  const prefetched =
-    visible && !viaFallback && sawSpeculativePrefetch(await Promise.all(seen), targetUrl);
-  return { ok: ok && landed, navMs, landed, viaFallback, prefetched };
+  return {
+    ok: ok && landed,
+    navMs,
+    landed,
+    viaFallback,
+    ...(prefetched !== undefined ? { prefetched } : {}),
+  };
 }
+
+/** Suffix a step note when its time came from a goto, not a link click. */
+export function labelGotoFallback(
+  note: string | undefined,
+  viaFallback: boolean,
+): string | undefined {
+  if (!viaFallback) return note;
+  const label = "medido via goto (link não visível ou não navegou no clique), sem hover/prefetch";
+  return note ? `${note} — ${label}` : label;
+}
+
+export type Prefetched = boolean | "unknown";
 
 export interface SeenRequest {
   url: string;
   headers: Record<string, string>;
+}
+
+/** Speculative requests seen on one context since `since` (epoch ms). */
+export interface SpeculationTracker {
+  since: number;
+  hits: (SeenRequest & { at: number })[];
+  pending: Set<Promise<unknown>>;
+}
+
+const speculationTrackers = new WeakMap<import("playwright").BrowserContext, SpeculationTracker>();
+
+/**
+ * Record every `Sec-Purpose` request on `ctx` from now on. Installed at context
+ * creation, BEFORE any page loads, so a prefetch fired by an eager/immediate
+ * rule at page load is seen too — attaching at hover time missed those and
+ * reported a prefetching site as "no prefetch" (#259). Listening on the
+ * CONTEXT because speculation prefetches are browser-initiated (that is where
+ * the HAR saw them). Only matching requests are kept, so memory stays flat.
+ */
+function trackSpeculativeRequests(ctx: import("playwright").BrowserContext): void {
+  const tracker: SpeculationTracker = { since: Date.now(), hits: [], pending: new Set() };
+  speculationTrackers.set(ctx, tracker);
+  ctx.on("request", (r) => {
+    const at = Date.now();
+    const p = r
+      .allHeaders()
+      .then((headers) => {
+        if (sawSpeculativePrefetch([{ url: r.url(), headers }], r.url()))
+          tracker.hits.push({ url: r.url(), headers, at });
+      })
+      .catch(() => undefined)
+      .finally(() => tracker.pending.delete(p));
+    tracker.pending.add(p);
+  });
+}
+
+/**
+ * Did the target get prefetched between the current document's start and the
+ * click? `"unknown"` unless that whole window was observed — no tracker, an
+ * unreadable document start, or a tracker installed after the document began
+ * — because "no prefetch" printed on an unobserved window is a false claim
+ * about the site. 250ms of slack absorbs browser/Node clock skew. Pure.
+ */
+export function prefetchVerdict(
+  tracker: Pick<SpeculationTracker, "since" | "hits"> | undefined,
+  targetUrl: string,
+  docStart: number | undefined,
+  clickAt: number,
+): Prefetched {
+  if (!tracker || docStart === undefined || !Number.isFinite(docStart)) return "unknown";
+  if (tracker.since > docStart) return "unknown";
+  const inWindow = tracker.hits.filter((h) => h.at >= docStart - 250 && h.at <= clickAt);
+  return sawSpeculativePrefetch(inWindow, targetUrl);
 }
 
 /**
@@ -591,7 +661,13 @@ interface PassResult {
 async function clickShelfProduct(
   page: import("playwright").Page,
   ctx: FlowContext,
-): Promise<{ url: string; imgOk: boolean; navMs: number; prefetched: boolean } | null> {
+): Promise<{
+  url: string;
+  imgOk: boolean;
+  navMs: number;
+  viaFallback: boolean;
+  prefetched?: Prefetched;
+} | null> {
   let curPath = "/";
   try {
     curPath = new URL(page.url()).pathname;
@@ -615,7 +691,13 @@ async function clickShelfProduct(
     }
   })();
   return now !== curPath
-    ? { url: page.url(), imgOk: nav.ok, navMs: nav.navMs, prefetched: nav.prefetched }
+    ? {
+        url: page.url(),
+        imgOk: nav.ok,
+        navMs: nav.navMs,
+        viaFallback: nav.viaFallback,
+        prefetched: nav.prefetched,
+      }
     : null;
 }
 
@@ -761,14 +843,17 @@ async function onePass(
     ms: pdpNav.navMs,
     url: page.url(),
     ok: pdpOk,
-    prefetched: pdpNav.prefetched,
-    note: pdpOk
-      ? undefined
-      : pdpBroken
-        ? "página não encontrada / erro"
-        : !reachedPdp()
-          ? "produto não encontrado (após retry)"
-          : "imagem do produto não carregou",
+    ...(pdpNav.prefetched !== undefined ? { prefetched: pdpNav.prefetched } : {}),
+    note: labelGotoFallback(
+      pdpOk
+        ? undefined
+        : pdpBroken
+          ? "página não encontrada / erro"
+          : !reachedPdp()
+            ? "produto não encontrado (após retry)"
+            : "imagem do produto não carregou",
+      pdpNav.viaFallback,
+    ),
   };
   await scrollPageInChunks(page).catch(() => undefined); // scroll the whole PDP
   const pdpShot = await shot("pdp", true);
@@ -840,14 +925,19 @@ async function onePass(
     ms: shelfHit?.navMs ?? 0, // click → product image
     url: page.url(),
     ok: shelfOk,
-    ...(shelfHit ? { prefetched: shelfHit.prefetched } : {}),
-    note: shelfBroken
-      ? "página não encontrada / erro"
-      : !shelfHit
-        ? "shelf sem produto (após retry)"
-        : !shelfHit.imgOk
-          ? "imagem do produto da shelf não carregou"
-          : "produto da shelf (SPA→SPA)",
+    ...(shelfHit?.prefetched !== undefined ? { prefetched: shelfHit.prefetched } : {}),
+    note: labelGotoFallback(
+      shelfBroken
+        ? "página não encontrada / erro"
+        : !shelfHit
+          ? "shelf sem produto (após retry)"
+          : !shelfHit.imgOk
+            ? "imagem do produto da shelf não carregou"
+            : shelfHit.viaFallback
+              ? "produto da shelf"
+              : "produto da shelf (SPA→SPA)",
+      !!shelfHit?.viaFallback,
+    ),
   };
   await scrollPageInChunks(page).catch(() => undefined);
   const shelfShot = await shot("shelf", true);
@@ -1468,6 +1558,7 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
     deviceScaleFactor: 1,
     cohortCookieValue: "control",
   });
+  trackSpeculativeRequests(ctx);
   try {
     const page = await ctx.newPage();
     const flowCtx = flowCtxFor(ctx);
@@ -1591,7 +1682,17 @@ export function aggregatePhase(step: string, samples: StepTiming[]): StepTiming 
     url: samples[0]?.url,
     ok: samples.length > 0 && samples.every((s) => s.ok),
     note: (samples.find((s) => !s.ok) ?? samples.find((s) => s.note))?.note,
-    ...(pf.length > 0 ? { prefetched: pf.every((s) => s.prefetched) } : {}),
+    // An unobserved sample poisons a "false" (we cannot claim absence) but
+    // also a "true" (it may be the cold median), so it wins over both.
+    ...(pf.length > 0
+      ? {
+          prefetched: pf.every((s) => s.prefetched === true)
+            ? true
+            : pf.some((s) => s.prefetched === "unknown")
+              ? ("unknown" as const)
+              : false,
+        }
+      : {}),
   };
 }
 
@@ -1859,16 +1960,17 @@ async function onePassContent(
       ms: nav.navMs,
       url: page.url(),
       ok: nav.ok && !broken,
-      prefetched: nav.prefetched,
-      note: !nav.landed
-        ? `${path} — navegação não trocou de página`
-        : !nav.ok
-          ? `atingiu o cap de espera sem sinal de prontidão (${path})`
-          : broken
-            ? "página não encontrada / erro"
-            : nav.viaFallback
-              ? `${path} — link não navegou no clique (dropdown/interceptado); medido via goto, sem prefetch`
+      ...(nav.prefetched !== undefined ? { prefetched: nav.prefetched } : {}),
+      note: labelGotoFallback(
+        !nav.landed
+          ? `${path} — navegação não trocou de página`
+          : !nav.ok
+            ? `atingiu o cap de espera sem sinal de prontidão (${path})`
+            : broken
+              ? "página não encontrada / erro"
               : path,
+        nav.viaFallback,
+      ),
     };
   };
   const nav1 = await hop("nav-to-page-1", paths.pageA); // click → content ready
@@ -1906,6 +2008,7 @@ export async function runSideBenchmarkContent(
     deviceScaleFactor: 1,
     cohortCookieValue: "control",
   });
+  trackSpeculativeRequests(ctx);
   const flowCtx: FlowContext = {
     baseUrl: opts.base,
     side: opts.side,
