@@ -38,7 +38,12 @@ const deny = (reason) => {
 
 // Prefixes that run a binary or package script without being the command.
 const LAUNCHERS = new Set(["npx", "bunx", "pnpx", "exec", "env", "sudo"]);
-const SUBLAUNCH = { bun: ["x", "run"], pnpm: ["exec", "dlx", "run"], yarn: ["dlx", "run"], npm: ["exec", "run", "run-script"] };
+const SUBLAUNCH = {
+  bun: ["x", "run"],
+  pnpm: ["exec", "dlx", "run"],
+  yarn: ["dlx", "run"],
+  npm: ["exec", "run", "run-script"],
+};
 
 // Words of each `;`/`&&`/`||`/`|` segment, quoted strings blanked first so a
 // `grep "wrangler deploy"` or a commit message naming it is never the command.
@@ -59,7 +64,8 @@ function unwrap(words) {
     const head = w[0]?.split("/").pop();
     if (LAUNCHERS.has(head)) w = w.slice(1);
     else if (SUBLAUNCH[head]?.includes(w[1])) w = w.slice(2);
-    else if (head === "yarn" && w.length > 1) w = w.slice(1); // `yarn deploy` runs the script
+    else if (head === "yarn" && w.length > 1)
+      w = w.slice(1); // `yarn deploy` runs the script
     else return w;
   }
 }
@@ -87,7 +93,11 @@ function guardrail(cmd, cwd, workspace) {
     // `--dry-run` only builds the bundle and uploads nothing, so it stays
     // allowed: it is how a size or binding problem gets checked locally.
     const deployVerb = args[0] === "versions" ? args[1] : args[0];
-    if (name === "wrangler" && ["deploy", "publish"].includes(deployVerb) && !args.includes("--dry-run")) {
+    if (
+      name === "wrangler" &&
+      ["deploy", "publish"].includes(deployVerb) &&
+      !args.includes("--dry-run")
+    ) {
       return "a manual `wrangler deploy` publishes outside the deco control plane";
     }
     if (/^(deploy|sync:kv)(:|$)/.test(name)) {
@@ -115,7 +125,9 @@ function guardrail(cmd, cwd, workspace) {
       (name === "git" &&
         sub === "checkout" &&
         !subArgs.includes("--") &&
-        subArgs.some((a) => (a.startsWith("-") ? /^-[bB]$|^--(orphan|detach)$/.test(a) : !existsSync(resolve(dir, a)))));
+        subArgs.some((a) =>
+          a.startsWith("-") ? /^-[bB]$|^--(orphan|detach)$/.test(a) : !existsSync(resolve(dir, a)),
+        ));
     if (moves) return `\`${words.join(" ")}\` moves the orchestrator's workspace branch`;
   }
   return null;

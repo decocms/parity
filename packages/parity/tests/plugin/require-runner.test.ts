@@ -56,3 +56,101 @@ describe("require-runner PreToolUse hook", () => {
     expect(out.includes('"deny"')).toBe(false);
   });
 });
+
+describe("require-runner guardrails (any thread, active migration)", () => {
+  // A workspace checkout (`.git` dir) holding the migration, a worktree nested
+  // inside it (`.git` file, as `git worktree add` and Claude Code leave it)
+  // and a tracked-looking file for the restore case.
+  function workspace(phase = "fix") {
+    const dir = migrationDir(phase);
+    mkdirSync(join(dir, ".git"));
+    mkdirSync(join(dir, "wt"));
+    writeFileSync(join(dir, "wt", ".git"), "gitdir: ../.git/worktrees/wt\n");
+    writeFileSync(join(dir, "README.md"), "x");
+    return dir;
+  }
+  const sub = (command: string, cwd: string) =>
+    runHook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        agent_type: "runner",
+        cwd,
+        tool_input: { command },
+      },
+      cwd,
+    );
+
+  it("denies deploys and live syncs from a subagent", () => {
+    const dir = workspace();
+    for (const cmd of [
+      "wrangler deploy",
+      "bunx wrangler deploy --env production",
+      "npx wrangler@3 versions deploy",
+      "cd app && CI=1 npx wrangler deploy",
+      "bun run sync:kv --set-live",
+      "npm run sync:kv -- --set-live",
+      "yarn deploy",
+      "bun run deploy:prod",
+    ]) {
+      const { denied, stdout } = sub(cmd, dir);
+      expect(denied, cmd).toBe(true);
+      expect(stdout).toContain("deployer");
+    }
+  });
+
+  it("allows commands that only mention or dry-run a deploy (false-positive fixture)", () => {
+    const dir = workspace();
+    for (const cmd of [
+      "wrangler deploy --dry-run --outdir dist",
+      "grep -rn wrangler .",
+      'grep -n "wrangler deploy" wrangler.jsonc',
+      "cat wrangler.jsonc | grep deploy",
+      "wrangler whoami",
+      "git commit -m 'chore: remove deploy workflow, never wrangler deploy'",
+      "bun run build && bun run check",
+      "gh run list --workflow deploy.yml",
+    ]) {
+      expect(sub(cmd, dir).denied, cmd).toBe(false);
+    }
+  });
+
+  it("denies branch moves in the orchestrator's workspace", () => {
+    const dir = workspace();
+    for (const cmd of [
+      "git checkout parity-fix/12-header",
+      "git checkout -b parity-fix/12-header",
+      "git switch main",
+      "gh pr checkout 42",
+      "git branch -m old-name",
+      `git -C ${dir} checkout abc1234`,
+      "cd wt && git checkout x && cd .. && git checkout y",
+    ]) {
+      expect(sub(cmd, dir).denied, cmd).toBe(true);
+    }
+  });
+
+  it("allows branch work in a worktree and file restores in the workspace (false-positive fixture)", () => {
+    const dir = workspace();
+    const wt = join(dir, "wt");
+    for (const [cmd, cwd] of [
+      ["git checkout -b parity-fix/12-header", wt],
+      ["gh pr checkout 42", wt],
+      ["git -C wt switch main", dir],
+      ["cd wt && git checkout main", dir],
+      ["git checkout -- README.md", dir],
+      ["git checkout README.md", dir],
+      ["git checkout main -- README.md", dir],
+      ["git worktree add .parity/wt/12 -b parity-fix/12 origin/main", dir],
+      ["git status && git log --oneline -5 && git pull --ff-only", dir],
+      ["git branch --show-current", dir],
+    ]) {
+      expect(sub(cmd, cwd).denied, cmd).toBe(false);
+    }
+  });
+
+  it("stays out of the way when no migration is active or it is done", () => {
+    expect(sub("wrangler deploy", root).denied).toBe(false);
+    expect(sub("git switch main", workspace("done")).denied).toBe(false);
+  });
+});
