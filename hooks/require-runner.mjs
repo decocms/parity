@@ -37,7 +37,7 @@ const deny = (reason) => {
 };
 
 // Prefixes that run a binary or package script without being the command.
-const LAUNCHERS = new Set(["npx", "bunx", "pnpx", "exec", "env", "sudo"]);
+const LAUNCHERS = new Set(["npx", "bunx", "pnpx", "exec", "env", "sudo", "nohup"]);
 const SUBLAUNCH = {
   bun: ["x", "run"],
   pnpm: ["exec", "dlx", "run"],
@@ -45,13 +45,13 @@ const SUBLAUNCH = {
   npm: ["exec", "run", "run-script"],
 };
 
-// Words of each `;`/`&&`/`||`/`|` segment, quoted strings blanked first so a
+// Words of each `;`/`&`/`&&`/`||`/`|` segment, quoted strings blanked first so a
 // `grep "wrangler deploy"` or a commit message naming it is never the command.
 // ponytail: no subshells/heredocs; a deploy hidden in `$(…)` or `sh -c` passes.
 function segments(cmd) {
   const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
   return bare
-    .split(/;|&&|\|\||\||\n/)
+    .split(/;|&&|\|\||\||&|\n/)
     .map((s) => s.trim().split(/\s+/).filter(Boolean))
     .filter((w) => w.length);
 }
@@ -83,6 +83,7 @@ function guardrail(cmd, cwd, workspace) {
   for (const raw of segments(cmd)) {
     const words = unwrap(raw);
     const [bin, ...args] = words;
+    if (!bin) continue;
     const name = bin.split("/").pop().replace(/@.*$/, "");
     if (name === "cd" && args[0]) {
       here = resolve(here, args[0]);

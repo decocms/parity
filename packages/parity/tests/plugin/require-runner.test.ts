@@ -92,6 +92,7 @@ describe("require-runner guardrails (any thread, active migration)", () => {
       "npm run sync:kv -- --set-live",
       "yarn deploy",
       "bun run deploy:prod",
+      "nohup wrangler deploy > deploy.log 2>&1 &",
     ]) {
       const { denied, stdout } = sub(cmd, dir);
       expect(denied, cmd).toBe(true);
@@ -110,6 +111,7 @@ describe("require-runner guardrails (any thread, active migration)", () => {
       "git commit -m 'chore: remove deploy workflow, never wrangler deploy'",
       "bun run build && bun run check",
       "gh run list --workflow deploy.yml",
+      "mkdir -p .parity/jobs; nohup bun run import > .parity/jobs/import.log 2>&1 & echo $!",
     ]) {
       expect(sub(cmd, dir).denied, cmd).toBe(false);
     }
