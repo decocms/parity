@@ -38,6 +38,18 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally
       error text reaches the client.
    8. **Open redirects** (`returnUrl`, `redirect`) and XSS through
       `dangerouslySetInnerHTML` fed by request data.
+   9. **Upstream session proxying** (account/login layers that call the
+      commerce platform on the buyer's behalf):
+      - account server functions are POST-only — a GET one is edge-cacheable and
+        drops cookies, so item 6 is a blocker here, not a flag;
+      - the `Origin` / `Sec-Fetch-Site` guard (item 5) is on EVERY account call,
+        reads included, when the upstream forms carry no CSRF token of their own;
+      - only the platform's session cookies are forwarded upstream (an explicit
+        allow-list, e.g. Nuvemshop `store_*`), never the buyer's whole `Cookie`
+        header;
+      - an upstream that reflects arbitrary `Origin` with credentials in CORS
+        goes in `findings` — the port must not rely on it.
+      Platform specifics: `skills/knowledge/commerce/nuvemshop.md`.
 3. **Leave a regression test.** Add or extend a `security.test.ts` next to the
    code (forged session, foreign id, cross-origin POST, malformed id) so the
    target keeps these green. Commit it to the PR branch with

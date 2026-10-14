@@ -20,6 +20,9 @@ You receive:
 - `target`: `{name, dir}` — the target repo and tech
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
 - `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+- `knowledge_paths` (optional): extra references to load with it — e.g.
+  `skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
+  They override the target playbook's VTEX-only commerce examples.
 
 ## Where the truth is — READ THIS FIRST
 

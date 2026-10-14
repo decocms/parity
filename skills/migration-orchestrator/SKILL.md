@@ -315,7 +315,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
     "kind": "vtex-io",            // deco-fresh | vtex-io | live-only — what the REPO is
     "repo": null,                 // local path to source repo, found or cloned
     "repoUrl": null,              // git URL, when cloned or supplied by the user
-    "liveKind": null,             // frontend fingerprinted from prod HTML — proof a repo exists
+    "liveKind": null,             // frontend fingerprinted from prod HTML (deco-fresh | vtex-io | faststore | …) — proof a repo exists
     "evidence": [],               // markers/files that proved kind + liveKind
     "confirmed": null,            // "repo" | "live-only" — live-only ONLY from the user's own words
     "prodUrl": "https://...",
@@ -333,6 +333,7 @@ default to something they did not see. `components` is for a from-zero scaffold;
   },
   "target": {
     "name": "faststore-v4",       // tanstack-deco | faststore-v4
+    "commerce": "vtex",           // vtex | nuvemshop — the target's backend; differs from prod's on a replatform
     "repo": "owner/repo",         // GitHub repo of the candidate
     "dir": "/path/to/candidate"   // local clone path
   },
