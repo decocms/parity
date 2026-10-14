@@ -1345,7 +1345,14 @@ animations and transitions (`0s` duration and delay) — before #467 that style
 was injected before the document had a root element and silently never applied,
 so in-flight motion could still differ between the two sides. `states`, `bench`
 and the `migrate` theme/interaction scrape opt out, because motion is what they
-read. Both `heatmap` and `section` also hide scrollbars
+read, and so do the vitals-only captures (`parity vitals --no-lighthouse` and
+`parity run`'s extra vitals pages): a frozen slide-in banner never shifts layout,
+so CLS read under the freeze is lower than what users and Lighthouse see (#190).
+Their extra `--runs` samples each get a fresh context too — a page on the
+first context reused its HTTP cache and sockets, so a cacheable document came
+back with a ~1ms TTFB and the median described a repeat visit. A document that
+still comes from the browser cache is kept but labelled `ttfbCached: true` in
+the vitals JSON. Both `heatmap` and `section` also hide scrollbars
 (including the 15px a `scrollbar-gutter: stable` candidate reserves, which
 otherwise made the boxes 1425 vs 1440 wide and the verdict `inconclusive`),
 accept a visible cookie-consent banner so it cannot overlap the region, and pin
