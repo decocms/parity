@@ -152,7 +152,7 @@ export async function contentFreshness(opts: ContentFreshnessOptions): Promise<F
   };
   const inconclusive = (reason: string): FreshnessResult => ({ ...base, reason });
 
-  let main: Map<string, unknown[]>;
+  let main: Map<string, MainBlock[]>;
   try {
     main = readMainBlocks(opts.repo, opts.ref);
   } catch (err) {

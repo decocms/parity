@@ -20,6 +20,7 @@
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
+| `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
@@ -1301,6 +1302,37 @@ metric and the px. Fix: `html { scrollbar-gutter: stable }` once in global CSS.
   scrollbars and comes back inconclusive; use `desktop` (the default).
 - `--url` takes several pages; each is judged on its own, so passing prod and
   cand shows whether the shift is inherited or introduced by the port.
+
+## `parity check content-freshness` — served CMS content vs main (#484)
+
+"The candidate shows old content" used to be answered by running
+`sync:kv --set-live` by hand, which is a live deploy and the control plane's
+job. This measures the lag instead, and changes nothing:
+
+```bash
+parity check content-freshness --cand https://my-site.deco-cx.workers.dev \
+  --repo ../my-site --ref origin/main      # --repo defaults to ., --ref to origin/main
+```
+
+- **Main side:** every `.deco/blocks/*.json` at `--ref`, read with `git ls-tree`
+  / `git cat-file`. The checkout is never switched; `git fetch` first if the
+  ref should be current. Filenames decode the way the blocks build decodes
+  them, and two files that are the same block under different encodings
+  (`%20` / `%2520`) count as one.
+- **Served side:** `GET <cand>/.decofile`, the admin route `@decocms/blocks`
+  wires on tanstack and Next.js sites. It returns the decofile the answering
+  isolate holds (after fast-deploy KV hydration), and its ETag is the revision
+  hash, printed as `revision`.
+
+| Status | Exit | Meaning |
+|---|---|---|
+| `fresh` | 0 | Every block on main is served, with the same content (JSON-equal, so key order and whitespace do not count) |
+| `stale` | 1 | Lists `on main, not served` and `served with different content` |
+| `inconclusive` | 2 | Nothing was compared, and `reason` says why: `/.decofile` answered non-2xx (route not wired, behind auth), returned HTML or non-JSON, the request failed, or `--ref` has no `.deco/blocks`. Never reported as fresh |
+
+`served, not on main` is listed but does not make the result stale: the build
+adds synthetic blocks of its own (CSV redirects), and a Studio edit not yet
+committed lands there too. `--json` prints the full result on one line.
 
 ## `parity heatmap` — the zero-tolerance gate
 
