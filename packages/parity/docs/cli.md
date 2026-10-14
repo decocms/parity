@@ -1497,6 +1497,11 @@ the URL before it swaps the content). Both sides use the same check, polled ever
 50 ms, capped at 8 s (12 s for the home load); a step that never gets there is
 `ok: false`, as below.
 
+**Content-journey numbers from before this change are not comparable.** `home-load`
+and both content hops used to stop at `networkidle`; they now stop at content-ready, so
+they read lower even when nothing on the site changed. Compare runs made on the same
+version only.
+
 **Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
 hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
 `prefetch;prerender`) request for the target between the **start of the current
