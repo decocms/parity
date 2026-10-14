@@ -375,7 +375,10 @@ program
       .option("--check <name>", "Check name (meta-seo-parity) or module (network)")
       .option("--id <issueId>", "One issue id (only stable ids are worth accepting)")
       .option("--page <key>", "Only this page key, e.g. /::desktop")
-      .option("--match <text>", "Only findings whose summary/details contain this (case-insensitive)")
+      .option(
+        "--match <text>",
+        "Only findings whose summary/details contain this (case-insensitive)",
+      )
       .requiredOption("--note <why>", "Why the difference is accepted — required")
       .action((opts) => {
         process.exit(acceptAdd(opts));

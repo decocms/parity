@@ -16,11 +16,15 @@ const FILE = ".parityignore";
 
 function read(cwd: string): Record<string, unknown> {
   const path = join(cwd, FILE);
-  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};
+  return existsSync(path)
+    ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>)
+    : {};
 }
 
 function entries(raw: Record<string, unknown>): ExpectedDivergence[] {
-  return Array.isArray(raw.expectedDivergences) ? (raw.expectedDivergences as ExpectedDivergence[]) : [];
+  return Array.isArray(raw.expectedDivergences)
+    ? (raw.expectedDivergences as ExpectedDivergence[])
+    : [];
 }
 
 function write(cwd: string, raw: Record<string, unknown>): void {
@@ -47,7 +51,9 @@ export function acceptAdd(
   }
   // A typo here would be an acceptance that never matches; refuse it instead of recording it.
   if (opts.check && !Object.hasOwn(MODULES, opts.check) && !moduleOfCheck(opts.check)) {
-    console.error(chalk.red(`✖ unknown check or module "${opts.check}" — see \`parity list modules\``));
+    console.error(
+      chalk.red(`✖ unknown check or module "${opts.check}" — see \`parity list modules\``),
+    );
     return 2;
   }
   const parsed = ExpectedDivergence.safeParse({
@@ -58,7 +64,9 @@ export function acceptAdd(
     note: opts.note?.trim() || undefined,
   });
   if (!parsed.success) {
-    console.error(chalk.red("✖ --note is required: an accepted finding with no reason is a forgotten gap"));
+    console.error(
+      chalk.red("✖ --note is required: an accepted finding with no reason is a forgotten gap"),
+    );
     return 2;
   }
   const raw = read(cwd);

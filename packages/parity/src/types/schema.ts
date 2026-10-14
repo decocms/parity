@@ -649,7 +649,8 @@ export const ExpectedDivergence = z
     note: z.string(),
   })
   .refine((e) => Boolean(e.match?.trim() || e.check || e.id), {
-    message: "an expected divergence needs `match`, `check` or `id` — an empty rule matches nothing",
+    message:
+      "an expected divergence needs `match`, `check` or `id` — an empty rule matches nothing",
   });
 export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
@@ -737,9 +738,7 @@ export const Run = z.object({
    * User-accepted findings (#481). `stale` lists acceptances whose scope ran but matched nothing —
    * the difference is gone, so the entry should be removed rather than silently kept.
    */
-  acceptedFindings: z
-    .object({ count: z.number(), stale: z.array(ExpectedDivergence) })
-    .optional(),
+  acceptedFindings: z.object({ count: z.number(), stale: z.array(ExpectedDivergence) }).optional(),
 });
 export type Run = z.infer<typeof Run>;
 
@@ -890,7 +889,6 @@ export const ParityRc = z.object({
   cartRevealTimeoutMs: z.number().optional(),
 });
 export type ParityRc = z.infer<typeof ParityRc>;
-
 
 /**
  * Every key here must be READ by something. `ignoreSelectorsVisual` and `toleratedDomDrift` were
