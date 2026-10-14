@@ -129,3 +129,98 @@ export type ModelCategory = {
   seo_title: Localized;
   seo_description: Localized;
 };
+
+/** Target-side shapes, as much of them as the pipeline reads. */
+export type TargetCategory = {
+  id: number;
+  parent?: number | null;
+  name: Localized;
+  handle: Localized;
+  seo_title?: Localized;
+  seo_description?: Localized;
+};
+export type TargetVariant = {
+  id: number;
+  sku?: string | null;
+  price?: string | number | null;
+  promotional_price?: string | number | null;
+  stock?: number | null;
+  values?: Localized[];
+};
+export type TargetImage = { id: number; src: string; position: number };
+export type TargetProduct = {
+  id: number;
+  handle?: Localized;
+  tags?: string;
+  categories?: (number | { id: number })[];
+  variants?: TargetVariant[];
+  images?: TargetImage[];
+};
+
+/**
+ * What the pipeline needs from a target platform: categories and products CRUD plus lookup by
+ * handle. One implementation (Nuvemshop); plan/load/rollback are tested against an in-memory one.
+ */
+export interface Target {
+  readonly storeId: string;
+  listCategories(): Promise<TargetCategory[]>;
+  createCategory(body: Record<string, unknown>): Promise<TargetCategory>;
+  updateCategory(id: number, body: Record<string, unknown>): Promise<void>;
+  deleteCategory(id: number): Promise<void>;
+  /** Exact handle match, or undefined. */
+  findProductByHandle(handle: string): Promise<TargetProduct | undefined>;
+  /** Every product's id and handle. */
+  listProducts(): Promise<TargetProduct[]>;
+  getProduct(id: number): Promise<TargetProduct>;
+  createProduct(body: Record<string, unknown>): Promise<TargetProduct>;
+  updateProduct(id: number, body: Record<string, unknown>): Promise<void>;
+  deleteProduct(id: number): Promise<void>;
+  listVariants(productId: number): Promise<TargetVariant[]>;
+  createVariant(productId: number, body: Record<string, unknown>): Promise<TargetVariant>;
+  updateVariant(productId: number, id: number, body: Record<string, unknown>): Promise<void>;
+  /** Bulk PATCH; points variants at their image. */
+  patchVariants(productId: number, rows: { id: number; image_id: number }[]): Promise<void>;
+  listImages(productId: number): Promise<TargetImage[]>;
+  createImage(productId: number, body: { src: string; position: number }): Promise<TargetImage>;
+  updateImage(productId: number, id: number, body: { position: number }): Promise<void>;
+  deleteImage(productId: number, id: number): Promise<void>;
+  /** Products in a category (verify). */
+  countProducts(categoryId: number): Promise<number>;
+}
+
+/** One line of `manifest.jsonl` (and of the store-wide index). */
+export type ManifestRow = {
+  ts: string;
+  run: string;
+  store: string;
+  type: "category" | "product";
+  key: string;
+  action: "created" | "updated" | "reused" | "skipped" | "failed" | "deleted";
+  id?: number;
+  hash?: string;
+  error?: string;
+};
+
+export type CategoryPlan = {
+  path: string;
+  /** Path the category actually gets on the target (handles are store-unique there). */
+  effPath: string;
+  handle: string;
+  action: "create" | "update" | "skip";
+  id?: number;
+};
+export type ProductPlan = {
+  key: string;
+  action: "create" | "update" | "skip" | "cleanup" | "attach" | "missing";
+  id?: number;
+  /** Earlier per-colour products this grouped product replaces; deleted once it exists. */
+  replaces: number[];
+};
+export type Plan = {
+  store: string;
+  /** Scope of the run (`collections` changes how products are planned). */
+  scope: string;
+  summary: Record<string, unknown>;
+  categories: CategoryPlan[];
+  products: ProductPlan[];
+};

@@ -7,7 +7,7 @@
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { styleOf } from "./transform.ts";
-import type { Source, SourceCategories, VtexCategory, VtexProduct } from "./types.ts";
+import type { Source, SourceCategories, Target, VtexCategory, VtexProduct } from "./types.ts";
 import { write, writeJsonl } from "./util.ts";
 import { isAvailable } from "./vtex.ts";
 
@@ -102,6 +102,7 @@ export async function extract(
   config: Config,
   o: ExtractOptions,
   log: (m: string) => void = (m) => console.error(m),
+  target?: Target,
 ): Promise<{ products: number; picked: number }> {
   const tree = await source.listCategories();
   let out: SourceCategories;
@@ -119,6 +120,28 @@ export async function extract(
     out = { scope: o.scope, selected: [], tree, collections: r.collections, skipped: r.skipped };
     log(
       `extract: ${r.collections.length} collections (${r.skipped.length} empty/unresolved${r.skipped.length ? `: ${r.skipped.join(", ")}` : ""}), ${picked.length} distinct products`,
+    );
+  } else if (o.scope === "store") {
+    // Refresh exactly what the store already has: the model ("style") is read off each handle's
+    // trailing reference; handles without one (gift cards, hand-made products) are left alone.
+    if (!target) throw new Error("--scope store needs the target store (NUVEMSHOP_* env)");
+    const L = config.target.locale;
+    const styleOfHandle = new RegExp(`-(\\d{${config.source.styleRefLength}})$`);
+    const handles = (await target.listProducts()).map((p) => p.handle?.[L] ?? "");
+    const styles = [
+      ...new Set(handles.map((h) => styleOfHandle.exec(h)?.[1]).filter((s): s is string => !!s)),
+    ];
+    picked = [];
+    for (const style of styles) {
+      const mine = (await source.siblings(style)).filter(
+        (p) => styleOf(p, config.source) === style,
+      );
+      if (!mine.length) log(`extract: style ${style} not found in the source`);
+      picked.push(...mine);
+    }
+    out = { scope: o.scope, selected: [], tree };
+    log(
+      `extract: ${handles.length} store products, ${styles.length} styles, ${handles.length - handles.filter((h) => styleOfHandle.test(h)).length} without a style (left alone)`,
     );
   } else if (o.scope === "all") {
     const r = await sampleTree(source, tree, o);
