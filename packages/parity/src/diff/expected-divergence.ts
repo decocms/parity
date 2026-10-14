@@ -10,7 +10,8 @@
  * improved component just as effectively as it hides the expected difference.
  */
 
-import type { ExpectedDivergence } from "../types/schema.ts";
+import { moduleOfCheck } from "../checks/modules.ts";
+import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
 
 /**
  * The first entry whose `match` appears in any of `haystacks` (case-insensitive), or null.
@@ -30,7 +31,7 @@ export function matchExpectedDivergence(
     .toLowerCase();
   if (!text) return null;
   for (const e of expected) {
-    const needle = e.match.trim().toLowerCase();
+    const needle = (e.match ?? "").trim().toLowerCase();
     // An empty `match` would silently swallow every finding — the worst possible failure mode for
     // a feature whose whole point is making decisions visible.
     if (!needle) continue;
@@ -52,4 +53,66 @@ export function partitionExpectedSections(
     else reportable.push(section);
   }
   return { reportable, accepted };
+}
+
+/**
+ * Scoped entries (`check`/`id` set) — findings the USER accepted as-is (#481). Unlike the unscoped
+ * visual rule above, the finding keeps its severity and is not made `inconclusive`: it is tagged
+ * `accepted` and the caller scores twice — headline without it, `rawScore` with it — so the
+ * headline tracks remaining work while the raw number still shows how far cand is from prod.
+ *
+ * Scope is the conjunction of whatever the entry sets. No `page` means every page on purpose: the
+ * motivating cases (third-party trackers, an image CDN, SEO copy) repeat on every page, and one
+ * decision should not need one rule per page. Set `page` (or `id`) to accept a single occurrence —
+ * the same check on another page is then still reported.
+ */
+export function applyAcceptedFindings(
+  checks: CheckResult[],
+  expected: ExpectedDivergence[],
+): { accepted: number; stale: ExpectedDivergence[] } {
+  const rules = expected.filter((e) => e.check || e.id);
+  if (rules.length === 0) return { accepted: 0, stale: [] };
+  const hits = new Set<ExpectedDivergence>();
+  let accepted = 0;
+  for (const check of checks) {
+    for (const issue of check.issues) {
+      const rule = rules.find((r) => ruleMatches(r, issue));
+      if (!rule) continue;
+      hits.add(rule);
+      issue.accepted = { note: rule.note };
+      accepted++;
+    }
+  }
+  // Stale only when the scope actually ran: under `--only seo` a `network` acceptance matched
+  // nothing because nothing was measured, not because the difference is gone.
+  const ran = new Set(checks.filter((c) => c.status !== "skipped").map((c) => c.name));
+  const stale = rules.filter(
+    (r) =>
+      !hits.has(r) &&
+      (!r.check || [...ran].some((name) => name === r.check || moduleOfCheck(name) === r.check)),
+  );
+  return { accepted, stale };
+}
+
+function ruleMatches(rule: ExpectedDivergence, issue: Issue): boolean {
+  if (rule.id && rule.id !== issue.id) return false;
+  if (rule.check && rule.check !== issue.check && moduleOfCheck(issue.check) !== rule.check)
+    return false;
+  if (rule.page && rule.page !== issue.page) return false;
+  if (rule.match?.trim() && !matchExpectedDivergence([issue.summary, issue.details], [rule]))
+    return false;
+  return true;
+}
+
+/**
+ * What the headline verdict is computed over: accepted issues dropped, and a check whose every
+ * finding was accepted counted as passing — otherwise a check that sets `fail` on a non-critical
+ * finding (meta-seo does) keeps the score under `FAIL_SCORE_CAP` forever over a decided difference.
+ */
+export function withoutAccepted(checks: CheckResult[]): CheckResult[] {
+  return checks.map((c) => {
+    const issues = c.issues.filter((i) => !i.accepted);
+    if (issues.length === c.issues.length) return c;
+    return { ...c, issues, status: issues.length === 0 ? "pass" : c.status };
+  });
 }

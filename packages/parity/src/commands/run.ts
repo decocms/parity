@@ -6,6 +6,7 @@ import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -1415,6 +1416,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     }
 
     const allIssues = checks.flatMap((c) => c.issues);
+    // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
+    // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
+    const acceptance = applyAcceptedFindings(checks, ignore.expectedDivergences ?? []);
+    const remainingChecks = withoutAccepted(checks);
+    const remainingIssues = remainingChecks.flatMap((c) => c.issues);
 
     currentPhase = "llm-aggregate";
     setSpinnerLabel(
@@ -1434,7 +1440,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       candUrl: opts.cand,
       viewports,
       flows,
-      checks,
+      checks: remainingChecks,
       timeoutMs: llmTimeoutSec * 1000,
     });
     llmHb.stop();
@@ -1454,11 +1460,18 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // degrades to the legacy `computeVerdict` only for edge cases where no
     // check name maps to a registered module (e.g. future/unregistered
     // checks) — see docs/ROADMAP-1.0.md M3 phase B.
-    const moduleVerdicts = computeModuleVerdicts(checks, allIssues);
-    const verdict =
-      moduleVerdicts.length > 0
-        ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
-        : computeVerdict(checks, allIssues, { pagesAnalyzed });
+    const scoreOf = (c: CheckResult[], i: Issue[]) => {
+      const mv = computeModuleVerdicts(c, i);
+      return {
+        moduleVerdicts: mv,
+        verdict:
+          mv.length > 0
+            ? computeCompositeVerdict(mv, c, i)
+            : computeVerdict(c, i, { pagesAnalyzed }),
+      };
+    };
+    const { moduleVerdicts, verdict } = scoreOf(remainingChecks, remainingIssues);
+    if (acceptance.accepted > 0) verdict.rawScore = scoreOf(checks, allIssues).verdict.score;
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -1566,6 +1579,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       timings: runTimings,
       selectionReason: opts.why,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
+      acceptedFindings:
+        acceptance.accepted > 0 || acceptance.stale.length > 0
+          ? { count: acceptance.accepted, stale: acceptance.stale }
+          : undefined,
       caveats: caveatsOrUndefined(
         detectRunCaveats({
           prodUrl: opts.prod,
@@ -1604,7 +1621,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
-    const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
+    const failOnGate = evaluateFailOnGate(remainingIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;

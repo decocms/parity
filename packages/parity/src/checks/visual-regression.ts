@@ -265,7 +265,11 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
   const diffDir = join(ctx.outDir, "screenshots");
   if (!existsSync(diffDir)) mkdirSync(diffDir, { recursive: true });
 
-  const expectedDivergences = ctx.ignore.expectedDivergences ?? [];
+  // Scoped entries (`check`/`id`) are user-accepted findings, applied to every check after the run
+  // by `applyAcceptedFindings`. Only the unscoped ones are this check's to reclassify.
+  const expectedDivergences = (ctx.ignore.expectedDivergences ?? []).filter(
+    (e) => !e.check && !e.id,
+  );
   const useLlm = isLlmAvailable();
   const maxLlmCalls = getMaxLlmCalls();
   let llmCallsUsed = 0;
