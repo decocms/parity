@@ -11,6 +11,7 @@ import { suggestRecovery } from "../../llm/recover-step.ts";
 import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../types/schema.ts";
 import { stabilizeCarousels } from "../carousel-stabilizer.ts";
 import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
+import { acceptCookieBanner } from "../cookie-banner.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
 
@@ -1110,6 +1111,18 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
   const sels = overlaySelectorsFor(ctx.rc);
   dlog(ctx, `  dismissOverlays: checking ${sels.length} selector(s)…`);
   const dismissals: OverlayDismissal[] = [];
+  // Every flow step that clears overlays routes through here (openMinicart,
+  // checkout, benchmark), so consent is accepted once in this place rather than
+  // per call site. It goes first because a consent banner is rarely named like
+  // the selectors below, and its button is usually text-only (#172).
+  if (await acceptCookieBanner(page).catch(() => false)) {
+    dismissals.push({
+      reason: "selector-match",
+      tag: "cookie-consent",
+      method: "close-button",
+      dismissed: true,
+    });
+  }
   for (const sel of sels) {
     try {
       const overlay = page.locator(sel).first();

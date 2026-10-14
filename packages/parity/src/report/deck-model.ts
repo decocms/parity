@@ -11,6 +11,12 @@
  * nobody trusts. The deck carries what the run measured, and leaves space for the rest.
  */
 
+import {
+  type ComponentStatus,
+  type MigrationPlan,
+  type VerificationVerdict,
+  key as nameKey,
+} from "../migrate/plan.ts";
 import type { Issue, Run, RunCaveat, Severity } from "../types/schema.ts";
 
 /**
@@ -65,6 +71,40 @@ export interface DeckModel {
   /** Findings above the cap, stated rather than silently dropped. */
   findingsOmitted: number;
   visual: { pagesChecked: number; pagesPassed: number; pagesWithDiffs: number } | null;
+  /**
+   * Block-by-block table + heat map, from `migration-plan.json` (#291). `null` means no plan was
+   * read — the renderer then omits both pages rather than drawing an empty grid, which would read
+   * as "every block is fine" about blocks nobody looked at.
+   */
+  blocks: DeckBlocks | null;
+}
+
+/** Heat-map tone, one per `.cell-*` class in the template. */
+export type DeckBlockTone = "ok" | "new" | "warn" | "gap";
+
+export interface DeckBlock {
+  component: string;
+  role: string;
+  /** The plan's status, verbatim — the deck reports what the plan says, it does not infer one. */
+  status: ComponentStatus;
+  tone: DeckBlockTone;
+  /** Last recorded validation; `null` when nobody checked it, which is not the same as a pass. */
+  verified: VerificationVerdict | null;
+  /** `reference.note` — hand-written judgment. Left empty rather than generated. */
+  note: string;
+}
+
+export interface DeckZone {
+  /** A page path, `global` for the shell (header/footer/nav), or `unassigned`. */
+  zone: string;
+  components: string[];
+  /** Blocks in this zone at `done` or `upgrade` — the numerator of the zone score. */
+  settled: number;
+}
+
+export interface DeckBlocks {
+  rows: DeckBlock[];
+  zones: DeckZone[];
 }
 
 /** How many findings a deck page can hold before it stops being readable. */
@@ -79,7 +119,69 @@ function toneForStatus(status: string): DeckTile["tone"] {
   return "bad";
 }
 
-export function buildDeckModel(run: Run): DeckModel {
+/**
+ * `as-is` and `skipped` are not gaps (nobody will open work for them) but they are not parity
+ * either — `as-is` accepts a delta against prod — so they sit with `partial` in the amber band
+ * instead of being folded into green.
+ */
+const TONE_BY_STATUS: Record<ComponentStatus, DeckBlockTone> = {
+  done: "ok",
+  upgrade: "new",
+  partial: "warn",
+  "as-is": "warn",
+  skipped: "warn",
+  pending: "gap",
+};
+
+/**
+ * Zones are pages, plus `global` for shell components. Global components are not page members in
+ * the capture (#294), so grouping by page alone would drop the header and footer from the map
+ * without a trace. Page-scoped rows no page claims go to `unassigned` — the board's bucket, same
+ * rule. Region-within-page (top / buy box / below the fold) is not in the plan and is not guessed.
+ */
+export function buildDeckBlocks(plan: MigrationPlan): DeckBlocks {
+  const rows: DeckBlock[] = plan.components.map((c) => ({
+    component: c.name,
+    role: c.role,
+    status: c.status,
+    // A hand-edited plan can carry a status this build does not know; unknown is not parity.
+    tone: TONE_BY_STATUS[c.status] ?? "gap",
+    verified: c.verified?.verdict ?? null,
+    note: c.reference?.note ?? "",
+  }));
+  const byKey = new Map(rows.map((r) => [nameKey(r.component), r]));
+  const isGlobal = new Set(rows.filter((_, i) => plan.components[i]?.scope === "global"));
+
+  const zones: DeckZone[] = [];
+  const push = (zone: string, members: DeckBlock[]) => {
+    if (members.length === 0) return;
+    zones.push({
+      zone,
+      components: members.map((m) => m.component),
+      settled: members.filter((m) => m.tone === "ok" || m.tone === "new").length,
+    });
+  };
+
+  push("global", [...isGlobal]);
+  const placed = new Set<DeckBlock>();
+  for (const page of plan.pages) {
+    const members = new Set<DeckBlock>();
+    for (const name of page.components ?? []) {
+      const row = byKey.get(nameKey(name));
+      if (row && !isGlobal.has(row)) members.add(row);
+    }
+    for (const m of members) placed.add(m);
+    push(page.path, [...members]);
+  }
+  push(
+    "unassigned",
+    rows.filter((r) => !isGlobal.has(r) && !placed.has(r)),
+  );
+
+  return { rows, zones };
+}
+
+export function buildDeckModel(run: Run, plan: MigrationPlan | null = null): DeckModel {
   const v = run.verdict;
 
   // Ranked, deduped findings first — `topIssues` is what the run already decided matters. Fall
@@ -151,6 +253,7 @@ export function buildDeckModel(run: Run): DeckModel {
           pagesWithDiffs: run.visualDiff.pagesWithDiffs,
         }
       : null,
+    blocks: plan ? buildDeckBlocks(plan) : null,
   };
 }
 

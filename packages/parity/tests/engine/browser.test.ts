@@ -124,3 +124,27 @@ describe("newContext / hideScrollbars", () => {
     expect(scripts(on)).toHaveLength(1);
   });
 });
+
+describe("newContext / animation freeze (#467)", () => {
+  const freezeScripts = (c: { ctx: BrowserContext }) =>
+    (c.ctx.addInitScript as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .map(([a]) => (a as { content: string }).content)
+      .filter((x) => x.includes("animation-duration"));
+
+  it("waits for documentElement instead of appending at document_start", async () => {
+    const m = makeMockContext();
+    await newContext(makeMockBrowser(m.ctx), { viewport: "desktop" });
+    const scripts = freezeScripts(m);
+    expect(scripts).toHaveLength(1);
+    // The old `(document.head || document.documentElement).appendChild` threw on
+    // null at document_start and the catch swallowed it — the style never landed.
+    expect(scripts[0]).toContain("MutationObserver");
+    expect(scripts[0]).not.toContain("document.head ||");
+  });
+
+  it("is skipped when the caller measures motion (keepMotion)", async () => {
+    const m = makeMockContext();
+    await newContext(makeMockBrowser(m.ctx), { viewport: "desktop", keepMotion: true });
+    expect(freezeScripts(m)).toHaveLength(0);
+  });
+});
