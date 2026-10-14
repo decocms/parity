@@ -1,0 +1,55 @@
+{
+  "name": "@decocms/catalog",
+  "version": "0.1.0",
+  "description": "Import a product catalog between commerce platforms (VTEX to Nuvemshop first): extract, transform, plan, load and verify, with an idempotent manifest, dry-run by default, and rollback.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/decocms/parity.git",
+    "directory": "packages/catalog"
+  },
+  "homepage": "https://github.com/decocms/parity/tree/main/packages/catalog#readme",
+  "bugs": {
+    "url": "https://github.com/decocms/parity/issues"
+  },
+  "keywords": ["vtex", "nuvemshop", "catalog", "migration", "cli"],
+  "bin": {
+    "catalog": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "bun": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "bun build src/cli.ts src/index.ts --target=node --outdir=dist --external commander --external zod && chmod +x dist/cli.js",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "deadcode": "knip",
+    "lint": "biome lint .",
+    "fmt": "biome format --write .",
+    "prepublishOnly": "bun run check && bun run build"
+  },
+  "engines": {
+    "node": ">=20",
+    "bun": ">=1.1"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/node": "^22.10.0",
+    "knip": "^6.13.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
