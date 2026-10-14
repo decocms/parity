@@ -355,6 +355,38 @@ export function applySmartDefaults(opts: RunOptions, llmAvailable: boolean): Run
   return merged;
 }
 
+/**
+ * Sitemap/LLM-dependent crawl passes are wasted work when no selected module
+ * needs them — auto-zero them the same way `applySmartDefaults` does for the
+ * no-LLM case, only when the caller never touched the flag. Mutates `opts`;
+ * returns the notes to print. Exported for unit testing.
+ */
+export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]): string[] {
+  const notes: string[] = [];
+  const needsSitemapPages = modules.some((m) => MODULES[m].needsSitemapPages);
+  const needsLlmPass = modules.some((m) => MODULES[m].needsLlm);
+  const VITALS_PAGES_DEFAULT = 10;
+  const VISUAL_PAGES_DEFAULT = 5;
+  if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
+    opts.vitalsPages = 0;
+    notes.push("vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)");
+  }
+  // Explicit --pages are only ever captured by the visual-diff pass; zeroing
+  // it here dropped them silently and the report measured the flows' home
+  // instead (#480).
+  if (
+    !needsLlmPass &&
+    opts.visualPages === VISUAL_PAGES_DEFAULT &&
+    !opts.pages &&
+    !opts.pagesFile
+  ) {
+    opts.visualPages = 0;
+    opts.noVisualDiff = true;
+    notes.push("visual-pages auto-set to 0 (no selected module needs the visual-diff pass)");
+  }
+  return notes;
+}
+
 function applyPreset(opts: RunOptions): RunOptions {
   if (!opts.preset) return opts;
   const preset = PRESETS[opts.preset];
@@ -450,7 +482,8 @@ export function evaluateFailOnGate(
   if (verdictStatus === "inconclusive") {
     return {
       exitCode: 1,
-      message: "\n  ✖ run inconclusivo — nenhum check executou, não há resultado para aprovar — exit 1",
+      message:
+        "\n  ✖ run inconclusivo — nenhum check executou ou as páginas pedidas não foram medidas; não há resultado para aprovar — exit 1",
     };
   }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
@@ -628,34 +661,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.log(chalk.dim(`  ${pagesScopeWarning}`));
   }
 
-  // Sitemap/LLM-dependent crawl passes are wasted work when no selected
-  // module needs them — auto-zero the same way `applySmartDefaults` does
-  // for the no-LLM case, only when the caller never touched the flag.
   if (hasSelection) {
-    const needsSitemapPages = selection.modules.some((m) => MODULES[m].needsSitemapPages);
-    const needsLlmPass = selection.modules.some((m) => MODULES[m].needsLlm);
-    const VITALS_PAGES_DEFAULT = 10;
-    const VISUAL_PAGES_DEFAULT = 5;
-    if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
-      opts.vitalsPages = 0;
-      console.log(
-        chalk.dim("  vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)"),
-      );
-    }
-    // Explicit --pages are only ever captured by the visual-diff pass; zeroing
-    // it here dropped them silently and the report measured the flows' home
-    // instead (#480).
-    if (
-      !needsLlmPass &&
-      opts.visualPages === VISUAL_PAGES_DEFAULT &&
-      !opts.pages &&
-      !opts.pagesFile
-    ) {
-      opts.visualPages = 0;
-      opts.noVisualDiff = true;
-      console.log(
-        chalk.dim("  visual-pages auto-set to 0 (no selected module needs the visual-diff pass)"),
-      );
+    for (const note of applySelectionDefaults(opts, selection.modules)) {
+      console.log(chalk.dim(`  ${note}`));
     }
   }
 
@@ -1464,10 +1472,22 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // check name maps to a registered module (e.g. future/unregistered
     // checks) — see docs/ROADMAP-1.0.md M3 phase B.
     const moduleVerdicts = computeModuleVerdicts(checks, allIssues);
-    const verdict =
+    // Before the verdict: a run that measured other pages than the ones asked
+    // for has no result to report, whatever its checks said (#480).
+    const pagePairs = explicitPaths
+      ? measurePagePairs(
+          explicitPaths,
+          viewports,
+          { prod: opts.prod, cand: opts.cand },
+          allPageCaptures,
+        )
+      : undefined;
+    const verdict = verdictForPagePairs(
       moduleVerdicts.length > 0
         ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
-        : computeVerdict(checks, allIssues, { pagesAnalyzed });
+        : computeVerdict(checks, allIssues, { pagesAnalyzed }),
+      pagePairs,
+    );
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -1552,15 +1572,6 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // bottleneck. Review feedback on PR #60.
     const runTimings = timings.finalize();
 
-    const pagePairs = explicitPaths
-      ? measurePagePairs(
-          explicitPaths,
-          viewports,
-          { prod: opts.prod, cand: opts.cand },
-          allPageCaptures,
-        )
-      : undefined;
-
     const run: Run = {
       schemaVersion: "0.1",
       id: runId,
@@ -1627,12 +1638,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
       const missed = pagePairs.filter((p) => !p.match).length;
       if (missed > 0) {
+        // No early return: the verdict is already `inconclusive`, so the
+        // fail-on gate below exits 1 the same way it does for #350.
         console.log(
           chalk.red(
-            `\n  ✖ ${missed}/${pagePairs.length} requested page pair(s) were not measured as requested — this report describes other pages; fix the URLs or the capture before reading the score — exit 1`,
+            `\n  ✖ ${missed}/${pagePairs.length} requested page pair(s) were not measured as requested — this report describes other pages; fix the URLs or the capture`,
           ),
         );
-        return 1;
       }
     }
 
@@ -1857,6 +1869,19 @@ export function measurePagePairs(
     }
   }
   return rows;
+}
+
+/**
+ * Any requested pair not measured as requested makes the run `inconclusive`
+ * (score 0, exit 1 via `evaluateFailOnGate`): its checks judged other pages,
+ * so a `pass` in report.json would be a claim about pages nobody asked for.
+ */
+export function verdictForPagePairs(
+  verdict: Verdict,
+  pagePairs: PagePairMeasurement[] | undefined,
+): Verdict {
+  if (!pagePairs?.some((p) => !p.match)) return verdict;
+  return { ...verdict, status: "inconclusive", score: 0 };
 }
 
 /** Plain-text requested-vs-measured table for the terminal. */

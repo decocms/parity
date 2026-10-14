@@ -4,14 +4,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { captureKey } from "../../src/checks/lib/pairing.ts";
 import {
+  evaluateFailOnGate,
   formatPagePairTable,
   measurePagePairs,
   measuredSameTarget,
   parsePagePair,
   resolveExplicitPages,
+  verdictForPagePairs,
 } from "../../src/commands/run.ts";
-import type { PageCapture } from "../../src/types/schema.ts";
+import { type PageCapture, Run } from "../../src/types/schema.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
+import { makeRun } from "../helpers/make-run.ts";
 
 /**
  * Explicit prod->cand page pairs.
@@ -184,6 +187,27 @@ describe("measurePagePairs", () => {
     const table = formatPagePairTable(rows);
     expect(table).toContain("(not measured)");
     expect(table).toContain("✖ [mobile] /masculino");
+  });
+
+  it("a mismatch makes the run inconclusive (score 0, exit 1 via the fail-on gate); a match leaves it alone", () => {
+    const pass = makeRun({ verdict: { ...makeRun().verdict, status: "pass", score: 96 } }).verdict;
+    const missed = measurePagePairs([{ prod: "/feminino", cand: "/feminino" }], ["mobile"], bases, [
+      cap("prod", "/feminino", "https://prod.com/"),
+      cap("cand", "/feminino", "https://cand.com/feminino"),
+    ]);
+    const verdict = verdictForPagePairs(pass, missed);
+    expect(verdict).toMatchObject({ status: "inconclusive", score: 0 });
+    // What lands in report.json survives the schema and still says inconclusive.
+    const run = Run.parse(makeRun({ verdict, pagePairs: missed }));
+    expect(run.verdict.status).toBe("inconclusive");
+    expect(evaluateFailOnGate([], ["critical"], run.verdict.status).exitCode).toBe(1);
+
+    const ok = measurePagePairs([{ prod: "/feminino", cand: "/feminino" }], ["mobile"], bases, [
+      cap("prod", "/feminino", "https://prod.com/feminino/"),
+      cap("cand", "/feminino", "https://cand.com/feminino"),
+    ]);
+    expect(verdictForPagePairs(pass, ok)).toBe(pass);
+    expect(verdictForPagePairs(pass, undefined)).toBe(pass);
   });
 
   it("checks every viewport separately", () => {

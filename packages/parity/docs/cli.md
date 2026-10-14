@@ -133,7 +133,9 @@ For an inconclusive run:
   indistinguishable from "evidence, all good".
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
-`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
+`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
+a run whose `--pages` pairs were not measured as requested (#480, [below](#requested-pairs-are-verified-against-what-was-measured-issue-480)).
+Its checks judged other pages, so it has no result for the pages that were asked for.
 
 The same rule holds one level down, in the instruments: geometry that compared
 nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
@@ -263,7 +265,9 @@ against the URL each side actually ended on (the capture's `finalUrl`, after
 redirects). The result is written to `report.json.pagePairs` (`requested`,
 `measured`, `match`), printed as a table at the end of the run, and shown at
 the top of `report.html`. If any pair was not captured, or landed on a
-different page, the run **exits 1** and lists requested vs measured. Without
+different page, the run's `verdict.status` is **`inconclusive`** (score 0, in
+report.json and the HTML alike). It lists requested vs measured and **exits 1**
+through the same gate as any inconclusive run. Without
 this check a pair that failed to capture left the report describing whatever
 the flows visited, such as the home page.
 
