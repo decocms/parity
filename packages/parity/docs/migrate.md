@@ -73,6 +73,9 @@ selector** (no re-detection). Only what differs is kept, on the component as
   stored once.
 - `screenshotPath` is present only when the bytes differ from the primary.
 - `absent` means the selector matched nothing at that viewport.
+- `failed` (a reason string) means that viewport could not be read — the page
+  did not load or the HTML read errored. It says nothing about whether the
+  component is there, and it does not abort the capture.
 - A viewport where nothing differs is not listed. Default output is unchanged.
 
 Files land under `components/<dir>/<viewport>/`. The flag only applies when

@@ -160,6 +160,8 @@ export interface ComponentViewportVariant {
   viewport: string;
   /** The primary selector matched nothing here (component not rendered at this viewport). */
   absent?: true;
+  /** This viewport could not be read (page load or HTML read failed) — says nothing about the component. */
+  failed?: string;
   /** Raw HTML, present only when it differs from the primary after normalisation. */
   html?: string;
   /** Relative to the run dir; present only when the bytes differ from the primary screenshot. */

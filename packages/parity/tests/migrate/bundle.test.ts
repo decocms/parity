@@ -107,13 +107,19 @@ describe("toMigratedComponent / isGlobalRole", () => {
 
 describe("viewportDeltas", () => {
   const png = (s: string) => Buffer.from(s);
-  const primary = { viewport: "mobile", html: '<nav class="a">Menu</nav>', screenshot: png("M") };
+  const primary = { html: '<nav class="a">Menu</nav>', screenshot: png("M") };
+  const ok = (viewport: string, html: string, shot: string) => ({
+    viewport,
+    status: "ok" as const,
+    html,
+    screenshot: png(shot),
+  });
 
   it("drops a viewport whose HTML and screenshot match the primary", () => {
     const others = [
       // doubled whitespace only: normalises to the same HTML
-      { viewport: "tablet", html: '<nav  class="a">Menu</nav>', screenshot: png("M") },
-      { viewport: "desktop", html: '<nav class="a">Menu</nav>', screenshot: png("M") },
+      ok("tablet", '<nav  class="a">Menu</nav>', "M"),
+      ok("desktop", '<nav class="a">Menu</nav>', "M"),
     ];
     expect(others).toHaveLength(2);
     expect(viewportDeltas(primary, others)).toEqual([]);
@@ -121,8 +127,8 @@ describe("viewportDeltas", () => {
 
   it("keeps each viewport that differs, with only the parts that differ", () => {
     const deltas = viewportDeltas(primary, [
-      { viewport: "tablet", html: '<nav class="a">Menu</nav>', screenshot: png("T") },
-      { viewport: "desktop", html: '<nav class="a">Home Shop Sale</nav>', screenshot: png("D") },
+      ok("tablet", '<nav class="a">Menu</nav>', "T"),
+      ok("desktop", '<nav class="a">Home Shop Sale</nav>', "D"),
     ]);
     // Floor: both inputs are judged, not skipped.
     expect(deltas).toHaveLength(2);
@@ -135,16 +141,21 @@ describe("viewportDeltas", () => {
   });
 
   it("keeps a text-only difference instead of collapsing it as structurally equal", () => {
-    const deltas = viewportDeltas(primary, [
-      { viewport: "desktop", html: '<nav class="a">Catalog</nav>', screenshot: png("M") },
-    ]);
+    const deltas = viewportDeltas(primary, [ok("desktop", '<nav class="a">Catalog</nav>', "M")]);
     expect(deltas).toHaveLength(1);
     expect(deltas[0]?.html).toBe('<nav class="a">Catalog</nav>');
     expect(deltas[0]?.keepScreenshot).toBe(false);
   });
 
   it("reports a selector that matched nothing as absent, never as identical", () => {
-    const deltas = viewportDeltas(primary, [{ viewport: "desktop", html: null, screenshot: null }]);
+    const deltas = viewportDeltas(primary, [{ viewport: "desktop", status: "absent" }]);
     expect(deltas).toEqual([{ viewport: "desktop", absent: true, keepScreenshot: false }]);
+  });
+
+  it("reports a failed read as failed, not absent and not identical", () => {
+    const deltas = viewportDeltas(primary, [
+      { viewport: "desktop", status: "failed", reason: "boom" },
+    ]);
+    expect(deltas).toEqual([{ viewport: "desktop", failed: "boom", keepScreenshot: false }]);
   });
 });

@@ -718,7 +718,7 @@ async function capturePages(
  * whatever the detector happens to call it there. Only deltas are kept
  * (`viewportDeltas`), so identical HTML costs nothing in the bundle.
  */
-async function captureViewportVariants(
+export async function captureViewportVariants(
   browser: Awaited<ReturnType<typeof launchBrowser>>,
   url: string,
   extraViewports: Viewport[],
@@ -727,9 +727,12 @@ async function captureViewportVariants(
 ): Promise<void> {
   const perComponent = captured.map(() => [] as ViewportCapture[]);
   for (const vp of extraViewports) {
-    const ctx = await newContext(browser, { viewport: vp });
-    const page = await ctx.newPage();
+    let ctx: Awaited<ReturnType<typeof newContext>> | undefined;
+    let page: Page | undefined;
+    let done = 0;
     try {
+      ctx = await newContext(browser, { viewport: vp });
+      page = await ctx.newPage();
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
       await settlePage(page, { fonts: false, layoutStable: false });
@@ -737,46 +740,67 @@ async function captureViewportVariants(
         .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
         .catch(() => undefined);
       for (const [i, { migrated, componentDir }] of captured.entries()) {
-        const { html } = await captureSectionArtifacts(page, {
+        const art = await captureSectionArtifacts(page, {
           selector: migrated.selector,
           wantHtml: true,
           wantStyles: false,
           wantCssSource: false,
         });
+        if (art.html === null) {
+          // Only a selector that matched nothing means "not rendered here".
+          // Any other null is a read that failed, and calling it absent would
+          // turn a capture failure into a fact about the design.
+          perComponent[i]!.push(
+            art.htmlNoMatch
+              ? { viewport: vp, status: "absent" }
+              : { viewport: vp, status: "failed", reason: art.htmlError ?? "HTML read failed" },
+          );
+          done++;
+          continue;
+        }
         const shot = resolve(componentDir, vp, "screenshot.png");
         mkdirSync(resolve(componentDir, vp), { recursive: true });
         const err = await captureSectionScreenshot(page, migrated.selector, shot, pageScreenshot);
         perComponent[i]!.push({
           viewport: vp,
-          html,
+          status: "ok",
+          html: art.html,
           screenshot: !err && existsSync(shot) ? readFileSync(shot) : null,
         });
+        done++;
+      }
+    } catch (err) {
+      // One viewport that will not load (timeout, crashed context) must not
+      // abort a capture whose primary pass already succeeded. Every component
+      // not yet read at this viewport is recorded as failed, never as absent.
+      const reason = `${vp} load failed: ${(err as Error).message.split("\n")[0]}`;
+      console.warn(chalk.yellow(`  ! --component-viewports: ${url} — ${reason}; skipped`));
+      for (let i = done; i < captured.length; i++) {
+        perComponent[i]!.push({ viewport: vp, status: "failed", reason });
       }
     } finally {
-      await page.close().catch(() => undefined);
-      await ctx.close().catch(() => undefined);
+      await page?.close().catch(() => undefined);
+      await ctx?.close().catch(() => undefined);
     }
   }
   for (const [i, { migrated, componentDir }] of captured.entries()) {
     const primaryShot = existsSync(migrated.screenshotPath)
       ? readFileSync(migrated.screenshotPath)
       : null;
-    const deltas = viewportDeltas(
-      { viewport: "primary", html: migrated.html, screenshot: primaryShot },
-      perComponent[i]!,
-    );
+    const deltas = viewportDeltas({ html: migrated.html, screenshot: primaryShot }, perComponent[i]!);
     const variants: ComponentViewportVariant[] = [];
     for (const vp of extraViewports) {
       const dir = resolve(componentDir, vp);
       const d = deltas.find((x) => x.viewport === vp);
-      // Nothing differs, or nothing was there to read: no files to keep.
-      if (!d || d.absent) rmSync(dir, { recursive: true, force: true });
+      // Nothing differs, or nothing was read: no files to keep.
+      if (!d || d.absent || d.failed) rmSync(dir, { recursive: true, force: true });
       if (!d) continue;
       if (d.html !== undefined) writeFileSync(resolve(dir, "component.html"), d.html, "utf8");
       if (!d.keepScreenshot) rmSync(resolve(dir, "screenshot.png"), { force: true });
       variants.push({
         viewport: vp,
         ...(d.absent ? { absent: true as const } : {}),
+        ...(d.failed ? { failed: d.failed } : {}),
         ...(d.html !== undefined ? { html: d.html } : {}),
         ...(d.keepScreenshot
           ? { screenshotPath: relative(runDir, resolve(dir, "screenshot.png")) }
