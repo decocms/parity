@@ -1971,7 +1971,8 @@ function renderPagePairs(run: Run): string {
   const cell = (u: string | null) => (u ? esc(u) : "<i>not measured</i>");
   const body = rows
     .map(
-      (r) => `<tr style="color:${r.match ? "inherit" : "#fca5a5"}"><td>${r.match ? "✔" : "✖"}</td><td>${esc(r.viewport)}</td><td>${esc(r.requested.prod)}</td><td>${esc(r.requested.cand)}</td><td>${cell(r.measured.prod)}</td><td>${cell(r.measured.cand)}</td></tr>`,
+      (r) =>
+        `<tr style="color:${r.match ? "inherit" : "#fca5a5"}"><td>${r.match ? "✔" : "✖"}</td><td>${esc(r.viewport)}</td><td>${esc(r.requested.prod)}</td><td>${esc(r.requested.cand)}</td><td>${cell(r.measured.prod)}</td><td>${cell(r.measured.cand)}</td></tr>`,
     )
     .join("");
   return `<div style="background:${bad ? "#450a0a" : "#1c1917"};color:#e7e5e4;padding:12px 24px;border-bottom:1px solid #44403c;font-size:13px">

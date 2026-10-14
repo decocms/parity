@@ -329,3 +329,28 @@ describe("renderHtmlReport — structure", () => {
     }
   });
 });
+
+describe("renderHtmlReport — requested vs measured page pairs (#480)", () => {
+  const row = (match: boolean, candMeasured: string | null) => ({
+    viewport: "mobile" as const,
+    requested: { prod: "/feminino", cand: "/feminino" },
+    measured: { prod: "https://prod.example.com/feminino", cand: candMeasured },
+    match,
+  });
+
+  it("shows the pair table above the dashboard and calls out a mismatch", () => {
+    const html = renderHtmlReport(makeRun({ pagePairs: [row(false, null)] }), "/tmp");
+    expect(html).toContain("1/1 requested page pair(s) were not measured as requested");
+    expect(html).toContain("<i>not measured</i>");
+    expect(html.indexOf("requested prod")).toBeLessThan(html.indexOf('data-panel="summary"'));
+  });
+
+  it("renders a quiet table when every pair matched, and nothing without --pages", () => {
+    const ok = renderHtmlReport(
+      makeRun({ pagePairs: [row(true, "https://cand.example.com/feminino/")] }),
+      "/tmp",
+    );
+    expect(ok).toContain("all 1 measured as requested");
+    expect(renderHtmlReport(makeRun(), "/tmp")).not.toContain("requested prod");
+  });
+});

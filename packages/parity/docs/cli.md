@@ -256,6 +256,26 @@ To scope which page(s) a flow actually visits:
 `parity run` prints a one-line warning when both `--pages`/`--pages-file` and
 a flows crawl are active in the same run, as a reminder of this split.
 
+### Requested pairs are verified against what was measured (issue #480)
+
+With `--pages`/`--pages-file`, every requested pair × viewport is checked
+against the URL each side actually ended on (the capture's `finalUrl`, after
+redirects). The result is written to `report.json.pagePairs` (`requested`,
+`measured`, `match`), printed as a table at the end of the run, and shown at
+the top of `report.html`. If any pair was not captured, or landed on a
+different page, the run **exits 1** and lists requested vs measured. Without
+this check a pair that failed to capture left the report describing whatever
+the flows visited, such as the home page.
+
+Differences that are still the same page don't fail the check: a trailing
+slash, query-param order, query params the site adds on redirect, and
+host-only redirects (http→https, apex→www). A redirect to a different path, or
+one that drops a requested query param, fails it.
+
+Module selection (`--only`) no longer zeroes the visual-diff pass when
+`--pages`/`--pages-file` is set, because that pass is the only one that
+captures the requested pages.
+
 > **Noisy findings? Check `--vitals-pages`.** By default `parity run` auto-samples
 > 10 extra pages from the sitemap for Vitals coverage, beyond whatever
 > `--flows`/`--pages` you explicitly asked for. Those extra pages are a real

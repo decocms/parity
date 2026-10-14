@@ -2,9 +2,16 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parsePagePair, resolveExplicitPages } from "../../src/commands/run.ts";
 import { captureKey } from "../../src/checks/lib/pairing.ts";
+import {
+  formatPagePairTable,
+  measurePagePairs,
+  measuredSameTarget,
+  parsePagePair,
+  resolveExplicitPages,
+} from "../../src/commands/run.ts";
 import type { PageCapture } from "../../src/types/schema.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
 
 /**
  * Explicit prod->cand page pairs.
@@ -106,5 +113,87 @@ describe("resolveExplicitPages", () => {
 
   it("neither given: null, so discovery samples the sitemap", () => {
     expect(resolveExplicitPages(undefined, undefined)).toBeNull();
+  });
+});
+
+/**
+ * #480: a PLP baseline asked for PLP pairs and silently measured the home and
+ * `/?page=N`. The run must notice when what it measured is not what was asked.
+ */
+describe("measuredSameTarget", () => {
+  it.each([
+    ["trailing slash", "https://a.com/feminino", "https://a.com/feminino/"],
+    ["http → https", "http://a.com/feminino", "https://a.com/feminino"],
+    ["apex → www", "https://a.com/feminino", "https://www.a.com/feminino"],
+    ["query order", "https://a.com/s?q=x&page=2", "https://a.com/s?page=2&q=x"],
+    ["param added by redirect", "https://a.com/feminino", "https://a.com/feminino?sc=1"],
+    ["percent-encoding", "https://a.com/cal%C3%A7as", "https://a.com/calças"],
+  ])("same page: %s", (_, req, got) => expect(measuredSameTarget(req, got)).toBe(true));
+
+  it.each([
+    ["PLP landed on home", "https://a.com/feminino", "https://a.com/"],
+    ["home ?page probe instead of PLP", "https://a.com/feminino", "https://a.com/?page=2"],
+    ["requested param dropped", "https://a.com/feminino?page=2", "https://a.com/feminino"],
+    ["redirected to login", "https://a.com/account", "https://a.com/login"],
+    ["unparseable", "https://a.com/x", "not a url"],
+  ])("different page: %s", (_, req, got) => expect(measuredSameTarget(req, got)).toBe(false));
+});
+
+describe("measurePagePairs", () => {
+  const bases = { prod: "https://prod.com", cand: "https://cand.com" };
+  const cap = (side: "prod" | "cand", pairKey: string, finalUrl: string): PageCapture =>
+    makePageCapture({ side, pairKey, url: finalUrl, finalUrl, viewport: "mobile" });
+
+  it("matches when each side landed on its requested path (incl. a pinned pair and a slash redirect)", () => {
+    const rows = measurePagePairs(
+      [
+        { prod: "/feminino", cand: "/feminino" },
+        { prod: "/a/p", cand: "/b/p" },
+      ],
+      ["mobile"],
+      bases,
+      [
+        cap("prod", "/feminino", "https://www.prod.com/feminino/"),
+        cap("cand", "/feminino", "https://cand.com/feminino"),
+        cap("prod", "/a/p", "https://prod.com/a/p"),
+        cap("cand", "/a/p", "https://cand.com/b/p"),
+      ],
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.match)).toBe(true);
+  });
+
+  it("flags a pair that was never captured, and one that redirected elsewhere", () => {
+    const rows = measurePagePairs(
+      [
+        { prod: "/feminino", cand: "/feminino" },
+        { prod: "/masculino", cand: "/masculino" },
+      ],
+      ["mobile"],
+      bases,
+      [
+        // Flow captures without pairKey are not the requested pages.
+        makePageCapture({ side: "prod", url: "https://prod.com/", finalUrl: "https://prod.com/" }),
+        cap("prod", "/masculino", "https://prod.com/masculino"),
+        cap("cand", "/masculino", "https://cand.com/"),
+      ],
+    );
+    expect(rows.map((r) => r.match)).toEqual([false, false]);
+    expect(rows[0]!.measured).toEqual({ prod: null, cand: null });
+    expect(rows[1]!.measured.cand).toBe("https://cand.com/");
+    const table = formatPagePairTable(rows);
+    expect(table).toContain("(not measured)");
+    expect(table).toContain("✖ [mobile] /masculino");
+  });
+
+  it("checks every viewport separately", () => {
+    const rows = measurePagePairs([{ prod: "/x", cand: "/x" }], ["mobile", "desktop"], bases, [
+      cap("prod", "/x", "https://prod.com/x"),
+      cap("cand", "/x", "https://cand.com/x"),
+    ]);
+    expect(rows.map((r) => [r.viewport, r.match])).toEqual([
+      ["mobile", true],
+      ["desktop", false],
+    ]);
   });
 });

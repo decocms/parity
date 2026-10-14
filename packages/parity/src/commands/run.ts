@@ -645,7 +645,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // Explicit --pages are only ever captured by the visual-diff pass; zeroing
     // it here dropped them silently and the report measured the flows' home
     // instead (#480).
-    if (!needsLlmPass && opts.visualPages === VISUAL_PAGES_DEFAULT && !opts.pages && !opts.pagesFile) {
+    if (
+      !needsLlmPass &&
+      opts.visualPages === VISUAL_PAGES_DEFAULT &&
+      !opts.pages &&
+      !opts.pagesFile
+    ) {
       opts.visualPages = 0;
       opts.noVisualDiff = true;
       console.log(
@@ -1548,7 +1553,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     const runTimings = timings.finalize();
 
     const pagePairs = explicitPaths
-      ? measurePagePairs(explicitPaths, viewports, { prod: opts.prod, cand: opts.cand }, allPageCaptures)
+      ? measurePagePairs(
+          explicitPaths,
+          viewports,
+          { prod: opts.prod, cand: opts.cand },
+          allPageCaptures,
+        )
       : undefined;
 
     const run: Run = {
@@ -1862,7 +1872,10 @@ export function formatPagePairTable(rows: PagePairMeasurement[]): string {
   };
   return rows
     .map((r) => {
-      const req = r.requested.prod === r.requested.cand ? r.requested.prod : `${r.requested.prod} -> ${r.requested.cand}`;
+      const req =
+        r.requested.prod === r.requested.cand
+          ? r.requested.prod
+          : `${r.requested.prod} -> ${r.requested.cand}`;
       return `  ${r.match ? "✔" : "✖"} [${r.viewport}] ${req}  →  prod ${shown(r.measured.prod)} · cand ${shown(r.measured.cand)}`;
     })
     .join("\n");
