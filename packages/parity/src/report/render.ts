@@ -1846,6 +1846,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
       </div>
     </header>
     ${run.partial ? `<div style="background:#7c2d12;color:#fed7aa;padding:12px 24px;border-bottom:2px solid #ea580c;font-weight:600">⚠ Partial run — interrupted${run.partialReason ? ` (${esc(run.partialReason)})` : ""}. Verdict, top-issues, and some sections may be incomplete.</div>` : ""}
+    ${renderPagePairs(run)}
     ${renderCaveats(run)}
     ${countHiddenLlmTabs(run) > 0 ? `<div class="llm-disabled-banner">LLM disabled — ${countHiddenLlmTabs(run)} tab${countHiddenLlmTabs(run) !== 1 ? "s" : ""} hidden (Visual Diff, LLM Prompt). Set <code>ANTHROPIC_API_KEY</code> or log in to the local <code>claude</code> CLI and re-run for semantic analysis.</div>` : ""}
     ${renderTimingsBar(run)}
@@ -1963,6 +1964,26 @@ function renderTimingsBar(run: Run): string {
  * comparable than it looks. Deliberately above the fold rather than a footnote: a reader who sees
  * a number and not its limits will quote the number. Issue #292.
  */
+function renderPagePairs(run: Run): string {
+  const rows = run.pagePairs ?? [];
+  if (rows.length === 0) return "";
+  const bad = rows.filter((r) => !r.match).length;
+  const cell = (u: string | null) => (u ? esc(u) : "<i>not measured</i>");
+  const body = rows
+    .map(
+      (r) => `<tr style="color:${r.match ? "inherit" : "#fca5a5"}"><td>${r.match ? "✔" : "✖"}</td><td>${esc(r.viewport)}</td><td>${esc(r.requested.prod)}</td><td>${esc(r.requested.cand)}</td><td>${cell(r.measured.prod)}</td><td>${cell(r.measured.cand)}</td></tr>`,
+    )
+    .join("");
+  return `<div style="background:${bad ? "#450a0a" : "#1c1917"};color:#e7e5e4;padding:12px 24px;border-bottom:1px solid #44403c;font-size:13px">
+    <div style="font-weight:600;margin-bottom:4px">${
+      bad
+        ? `✖ ${bad}/${rows.length} requested page pair(s) were not measured as requested — the results below describe other pages`
+        : `Page pairs — all ${rows.length} measured as requested`
+    }</div>
+    <table style="border-collapse:collapse;width:100%"><thead><tr style="text-align:left;opacity:.7"><th></th><th>viewport</th><th>requested prod</th><th>requested cand</th><th>measured prod</th><th>measured cand</th></tr></thead><tbody>${body}</tbody></table>
+  </div>`;
+}
+
 function renderCaveats(run: Run): string {
   const caveats = run.caveats ?? [];
   if (caveats.length === 0) return "";

@@ -57,6 +57,7 @@ import type {
   FlowName,
   Issue,
   PageCapture,
+  PagePairMeasurement,
   Run,
   SeoSummary,
   Side,
@@ -641,7 +642,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         chalk.dim("  vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)"),
       );
     }
-    if (!needsLlmPass && opts.visualPages === VISUAL_PAGES_DEFAULT) {
+    // Explicit --pages are only ever captured by the visual-diff pass; zeroing
+    // it here dropped them silently and the report measured the flows' home
+    // instead (#480).
+    if (!needsLlmPass && opts.visualPages === VISUAL_PAGES_DEFAULT && !opts.pages && !opts.pagesFile) {
       opts.visualPages = 0;
       opts.noVisualDiff = true;
       console.log(
@@ -1543,6 +1547,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // bottleneck. Review feedback on PR #60.
     const runTimings = timings.finalize();
 
+    const pagePairs = explicitPaths
+      ? measurePagePairs(explicitPaths, viewports, { prod: opts.prod, cand: opts.cand }, allPageCaptures)
+      : undefined;
+
     const run: Run = {
       schemaVersion: "0.1",
       id: runId,
@@ -1576,6 +1584,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           llmEnabled: llmStillAvailable,
         }),
       ),
+      pagePairs,
     };
 
     const reportStart = performance.now();
@@ -1603,6 +1612,19 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
 
     printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
+
+    if (pagePairs) {
+      console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
+      const missed = pagePairs.filter((p) => !p.match).length;
+      if (missed > 0) {
+        console.log(
+          chalk.red(
+            `\n  ✖ ${missed}/${pagePairs.length} requested page pair(s) were not measured as requested — this report describes other pages; fix the URLs or the capture before reading the score — exit 1`,
+          ),
+        );
+        return 1;
+      }
+    }
 
     const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
@@ -1759,6 +1781,91 @@ export function resolveExplicitPages(
 
 function normalizePath(p: string): string {
   return p.startsWith("/") ? p : `/${p}`;
+}
+
+/**
+ * Did a capture that was asked for `requested` actually measure it? Compares
+ * path and query only: http→https, www/apex and other host-only redirects
+ * land on the same page and must not fail the run. A trailing slash and
+ * query-param order are not differences either; params the site ADDS on
+ * redirect (`?sc=1`) are tolerated, params it DROPS are not — `?page=2`
+ * redirected to `/` is a different page.
+ */
+export function measuredSameTarget(requested: string, measured: string): boolean {
+  let a: URL;
+  let b: URL;
+  try {
+    a = new URL(requested);
+    b = new URL(measured);
+  } catch {
+    return false;
+  }
+  const path = (u: URL) => {
+    let p = u.pathname;
+    try {
+      p = decodeURI(p);
+    } catch {
+      /* malformed escape — compare raw */
+    }
+    return p.replace(/\/+$/, "") || "/";
+  };
+  if (path(a) !== path(b)) return false;
+  for (const [k, v] of a.searchParams) {
+    if (!b.searchParams.getAll(k).includes(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * Requested `--pages` pairs vs what the run actually captured, per viewport.
+ * Matches the visual-diff captures by `pairKey` (the prod path on both sides)
+ * and reads their post-redirect `finalUrl`. A pair with no capture is a
+ * mismatch: a pass that threw and was "tolerated" left the report measuring
+ * whatever the flows happened to visit instead (#480).
+ */
+export function measurePagePairs(
+  pairs: PagePathPair[],
+  viewports: Viewport[],
+  bases: { prod: string; cand: string },
+  pages: PageCapture[],
+): PagePairMeasurement[] {
+  const rows: PagePairMeasurement[] = [];
+  for (const viewport of viewports) {
+    for (const pair of pairs) {
+      const measured = { prod: null as string | null, cand: null as string | null };
+      let match = true;
+      for (const side of ["prod", "cand"] as const) {
+        // Last wins, like `pairCaptures`.
+        const cap = pages
+          .filter((p) => p.pairKey === pair.prod && p.side === side && p.viewport === viewport)
+          .pop();
+        measured[side] = cap ? cap.finalUrl || cap.url : null;
+        const requested = new URL(pair[side], bases[side]).toString();
+        if (!measured[side] || !measuredSameTarget(requested, measured[side]!)) match = false;
+      }
+      rows.push({ viewport, requested: { prod: pair.prod, cand: pair.cand }, measured, match });
+    }
+  }
+  return rows;
+}
+
+/** Plain-text requested-vs-measured table for the terminal. */
+export function formatPagePairTable(rows: PagePairMeasurement[]): string {
+  const shown = (u: string | null) => {
+    if (!u) return "(not measured)";
+    try {
+      const x = new URL(u);
+      return `${x.pathname}${x.search}`;
+    } catch {
+      return u;
+    }
+  };
+  return rows
+    .map((r) => {
+      const req = r.requested.prod === r.requested.cand ? r.requested.prod : `${r.requested.prod} -> ${r.requested.cand}`;
+      return `  ${r.match ? "✔" : "✖"} [${r.viewport}] ${req}  →  prod ${shown(r.measured.prod)} · cand ${shown(r.measured.cand)}`;
+    })
+    .join("\n");
 }
 
 async function runWithConcurrency<T>(
