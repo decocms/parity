@@ -55,6 +55,8 @@ interface SweepTargets {
 
 interface Probe {
   name: string;
+  /** Per-probe wall-clock cap. Default 45s; the cart seed walks home → PLP → PDP and needs more. */
+  capMs?: number;
   run(
     page: Page,
     ctx: FlowContext,
@@ -307,6 +309,7 @@ const xssExtra = async (page: Page, errors: PageErrorCollector): Promise<ProbeOu
 /** Seed the cart (home → PLP → PDP → add → minicart). Records PLP/PDP for the URL probes too. */
 const seedCart: Probe = {
   name: "seed-cart",
+  capMs: 180_000,
   async run(page, ctx, t) {
     const seed = await seedCartForInteractions(page, ctx);
     t.cartSeeded = seed.opened;
@@ -679,9 +682,10 @@ export async function flowAdversarial(ctx: FlowContext): Promise<FlowResult> {
         // Every probe is capped: a wedged page must cost one probe, not the flow.
         // ponytail: the capped promise keeps running on the shared page; a probe that times out
         // can disturb the next one. Give each probe its own page if that shows up in practice.
-        outcome = await withCap(probe.run(page, ctx, targets, errors), 45_000, {
+        const capMs = probe.capMs ?? 45_000;
+        outcome = await withCap(probe.run(page, ctx, targets, errors), capMs, {
           verdict: "inconclusive",
-          summary: `${probe.name}: excedeu 45s`,
+          summary: `${probe.name}: excedeu ${Math.round(capMs / 1000)}s`,
         } as ProbeOutcome);
       } catch (err) {
         outcome = {
