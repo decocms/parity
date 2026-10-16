@@ -27,7 +27,6 @@ import { metaSeoParity } from "./meta-seo.ts";
 import { navLinksHealth } from "./nav-links-health.ts";
 import { networkSummaryDelta } from "./network-summary.ts";
 import { notFoundParity } from "./not-found-parity.ts";
-import { ssrNoJs } from "./ssr-no-js.ts";
 import { pdpBreadcrumbs } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated } from "./pdp-gallery-related.ts";
 import { pictureMissingDims } from "./picture-missing-dims.ts";
@@ -43,6 +42,8 @@ import { sectionOrderParity } from "./section-order-parity.ts";
 import { seoDeepAudit } from "./seo-deep-audit.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
+import { ssrNoJs } from "./ssr-no-js.ts";
+import { sweepFlows } from "./sweep-flows.ts";
 import { thirdPartyScriptsParity } from "./third-party-scripts-parity.ts";
 import { visualRegressionKeyframes } from "./visual-regression.ts";
 import { webVitalsMobile } from "./web-vitals.ts";
@@ -118,6 +119,8 @@ export const ALL_CHECKS: Check[] = [
   thirdPartyScriptsParity,
   analyticsBeaconParity,
   sectionOrderParity,
+  // parity sweep — account-area / adversarial / checkout probes
+  sweepFlows,
 ];
 
 /**
@@ -154,6 +157,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
+  "sweep-flows": sweepFlows,
   "picture-missing-dims": pictureMissingDims,
   "plp-pagination": plpPagination,
   "pdp-breadcrumbs": pdpBreadcrumbs,
@@ -187,6 +191,7 @@ export const FLOW_DEPENDENT_CHECKS: ReadonlySet<string> = new Set([
   "login-flow",
   "spa-navigation-flow",
   "serverfn-hover-flood",
+  "sweep-flows",
 ]);
 
 /**

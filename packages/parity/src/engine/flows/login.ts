@@ -272,6 +272,10 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
     });
     await screenshotStable(page, { path: screenshotPath(ctx, "login-4-valid") });
     reportEnd(4, "submit-valid", loggedIn ? "ok" : "failed", Date.now() - t4);
+    if (loggedIn && ctx.storageStatePath) {
+      // Best-effort: the sweep still has its logged-in context if this write fails.
+      await ctx.ctx.storageState({ path: ctx.storageStatePath }).catch(() => undefined);
+    }
 
     // Step 5: verify-account-area — navigate to /account and check page renders
     reportStart(5, "verify-account-area");

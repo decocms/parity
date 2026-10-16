@@ -6,6 +6,7 @@
 | `parity pr` | CI/CD entry point: PR-preview vs prod, emits Markdown comment |
 | `parity audit` | Single-site absolute audit (console + vitals + SEO + images) |
 | `parity e2e` | Single-site functional end-to-end: all flows + all checks |
+| `parity sweep` | Monthly QA sweep of one site: bounded whole-site crawl + all flows + logged-in area + adversarial probes + checkout to Pix; trend vs the previous sweep; cards on the Studio board (`sweep file`); control-plane cron payload (`sweep schedule`) |
 | `parity journey` | CI-friendly: only the purchase journey, with JUnit / GitHub annotations |
 | `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
@@ -1676,6 +1677,67 @@ parity e2e --url https://www.example.com --timeout 10   # explicit 10-minute cei
 **Use `parity e2e` when** you want to validate "does this site actually work end-to-end?" — pre-launch, post-deploy, partner sites, or an agent-in-loop validating a migrated build in CI/PR where there's no prod baseline to compare against (issue #141). **Use `parity run` when** you need to detect *regressions* between two versions.
 
 > `parity run` requires both `--prod` and `--cand` (it's a prod↔cand diff). Running it with a single site (`--prod X --cand X`) is wasteful and produces a degenerate self-comparison — omit `--prod` and the CLI will point you at `parity e2e` instead.
+
+## `parity sweep` — monthly QA sweep of one site
+
+`parity e2e` asks "do the flows work?". `parity sweep` asks "is there anything broken on this
+store?" — the pre-go-live / monthly question — and files what it finds where the team works.
+One command, four parts:
+
+1. **Crawl.** Bounded walk of the whole site from the home + sitemap: `--max-pages` (default 150),
+   `--max-depth` (3), and per-kind samples (`sweep.sample`, default 10 PDPs / 5 PLPs — a catalog
+   is one template repeated). Every visited page gets the per-page checks (status, console,
+   images, SEO). What the caps left out is counted and reported, so coverage reads as bounded,
+   never as complete.
+2. **Flows.** All of `e2e`'s, plus three sweep flows: `login` → `account-area` (account pages
+   load with the session, survive a reload, logout ends it), `adversarial` (hostile search terms
+   incl. an XSS payload, `?page=9999|-1|abc`, `?skuId=abc`, `%00`, `/checkout` with an empty
+   cart, quantity 0 / -1 / 9999, double-click add-to-cart, back/forward with a full cart, invalid
+   newsletter email, invalid CEP), and `checkout` (VTEX checkout: email → profile → address →
+   shipping → **Pix selected, stop**). Flow selection follows the config: `login`/`account-area`
+   run only with `PARITY_LOGIN_EMAIL`/`PASSWORD`, `checkout` only with `checkout.enabled`.
+3. **Verdicts.** Every probe ends `ok`, `bug` or `inconclusive`. `inconclusive` = the probe could
+   not run (selector not found, page never settled) — it is listed under "não verificado", never
+   filed as a defect. A sweep where every probe was inconclusive is a `warn`, not a pass.
+4. **Trend.** `report.json` gets `mode: "sweep"`, `crawl`, and `trend` against the newest
+   earlier sweep of the same host: `new` / `recurring` / `resolved`, with `recurring: true` on the
+   issues that survived the month.
+
+```sh
+parity sweep --url https://store.example                      # report only
+parity sweep --url https://store.example --board studio       # + dry-run of the cards
+parity sweep --url https://store.example --board studio --yes # + create/update the cards
+parity sweep file --run <runId> --board studio --yes          # file an earlier run (merges sweeper-issues.json)
+parity sweep schedule --url https://store.example --org acme  # print the control-plane JOB_CREATE payload
+```
+
+**Cards.** One per finding ≥ `--min-severity` (default `medium`), status `triage`, title
+`[QA] [<page>] <check>: <summary>` (dedup boundary, as in the issue loop), body ≤ 1200 chars with
+severity, URL, viewport, expected/actual, numbered reproduction, screenshots (links when
+`--artifacts-url` is set), fix hint and run id. A finding that already has an open card gets its
+description refreshed plus a `[parity] ainda reproduz no sweep <mês>` comment; one whose card was
+closed gets a new card suffixed `(regressão <mês>)`. Plus one summary card per host-month
+(`[QA] Sweep <host> <YYYY-MM>`) with totals, crawl coverage, flows, trend, the cards opened and
+the "não verificado" list. Refuses to file when the board's `triage` column has an automation
+(each card would start an agent run) unless `--allow-automation`.
+
+**Placing the Pix order.** Off by default. `checkout.placeOrder: true` in `.parityrc.json` AND
+`--allow-order` on the command line are both required — it creates a real (unpaid, expiring)
+order in the account's OMS every run, and a config file alone must not be able to do that.
+
+**Agent pass.** `/parity:sweep` (plugin) runs the CLI, then the `sweeper` agent reproduces each
+finding in a real browser, drops false positives, rewrites reproductions as tickets and explores
+what the probes did not; it writes `<run>/sweeper-issues.json`, which `sweep file` merges
+(`dropped` ids removed, agent issues winning on id).
+
+**Scheduling.** `sweep schedule` prints the `JOB_CREATE` payload for a monthly k8s cron job on
+the deco control plane running the `ghcr.io/decocms/parity` image (`packages/parity/Dockerfile`);
+`/parity:sweep schedule` makes the MCP call. Needs the `jobs` feature on the org, the image prefix
+allowed, and a cluster Secret with the credentials — see `docs/sweep.md`.
+
+Exit codes as `e2e`. Env: `PARITY_LOGIN_EMAIL`/`PASSWORD`, optional `PARITY_CHECKOUT_NAME` /
+`PARITY_CHECKOUT_DOCUMENT` / `PARITY_CHECKOUT_PHONE` (only when the VTEX checkout asks),
+`PARITY_STUDIO_*` for the board.
 
 ## `parity benchmark` — User Navigation Benchmark
 

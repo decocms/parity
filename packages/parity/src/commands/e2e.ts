@@ -1,6 +1,6 @@
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 import chalk from "chalk";
 import ora from "ora";
 import type { Browser } from "playwright";
@@ -8,11 +8,9 @@ import { aggregateAudit, runAuditForPage } from "../audit/index.ts";
 import { ALL_CHECKS, type CheckContext } from "../checks/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { installVitalsCollector } from "../engine/collect.ts";
+import { type CrawlOptions, type CrawlSummary, crawlSite } from "../engine/crawl.ts";
 import { FLOW_DEADLINE_MS, runFlow } from "../engine/flows.ts";
-import {
-  fetchHomeHtml,
-  runSelectorDiscoveryPass,
-} from "../engine/selector-discovery-pass.ts";
+import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
@@ -51,6 +49,24 @@ export interface E2eCommandOptions {
   refreshSelectors?: boolean;
   /** When false, don't write to learned-selectors.json (read-only mode). */
   learn?: boolean;
+  /**
+   * `parity sweep` rides on this command: same flows loop, same checks, same report — plus a
+   * whole-site crawl, the sweep flows, and `mode: "sweep"` in report.json so the trend and the
+   * board know which runs to compare. Kept here instead of a copy of the watchdog/discovery
+   * machinery so the two commands cannot drift.
+   */
+  sweep?: {
+    crawl: Omit<CrawlOptions, "baseUrl">;
+    /** `--allow-order`: let the checkout flow submit the Pix order. */
+    allowOrder?: boolean;
+  };
+  /** Called once the report is written; the sweep command reads the run back from here. */
+  onComplete?: (info: {
+    runId: string;
+    runDir: string;
+    reportJson: string;
+    reportHtml: string;
+  }) => void;
 }
 
 const SEVERITY_RANK: Record<Issue["severity"], number> = {
@@ -167,7 +183,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const startedAt = Date.now();
 
   if (!opts.json) {
-    console.log(chalk.bold(`\n  parity e2e ${runId}`));
+    console.log(chalk.bold(`\n  parity ${opts.sweep ? "sweep" : "e2e"} ${runId}`));
     console.log(chalk.dim(`  url:       ${opts.url}`));
     console.log(chalk.dim(`  flows:     ${flows.join(", ")}`));
     console.log(chalk.dim(`  viewports: ${viewports.join(", ")}`));
@@ -217,10 +233,12 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   // Cap: derived from the flows actually selected (issue #412 — a hardcoded
   // 3-minute cap was smaller than a single flow's own deadline, so `e2e`
   // with its defaults could never finish before being killed).
+  // A sweep adds the crawl on top of the flows: budget ~8s per page it may visit.
+  const crawlBudgetMs = opts.sweep ? (opts.sweep.crawl.maxPages ?? 150) * 8_000 : 0;
   const E2E_TIMEOUT_MS =
     typeof opts.timeout === "number" && Number.isFinite(opts.timeout) && opts.timeout > 0
       ? opts.timeout * 60_000
-      : computeWatchdogMs(flows, viewports.length);
+      : computeWatchdogMs(flows, viewports.length) + crawlBudgetMs;
   const watchdogScript = `
     const PID = ${process.pid};
     setTimeout(() => {
@@ -251,15 +269,16 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
 
-  const spinner =
-    opts.json
-      ? null
-      : discoveryBrowser
-        ? ora("Iniciando fluxos…").start()
-        : ora("Lançando browser…").start();
+  const spinner = opts.json
+    ? null
+    : discoveryBrowser
+      ? ora("Iniciando fluxos…").start()
+      : ora("Lançando browser…").start();
   let browser: Browser | null = discoveryBrowser;
   const allFlows: FlowCapture[] = [];
   const allPages: PageCapture[] = [];
+  let crawl: CrawlSummary | undefined;
+  const storageStatePath = opts.sweep ? join(paths.runDir, "storage-state.json") : undefined;
 
   try {
     if (!browser) {
@@ -284,6 +303,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
             learned,
             platform,
             recoveryBudget: 2,
+            storageStatePath,
+            allowOrder: opts.sweep?.allowOrder,
           });
           allFlows.push(cap);
           for (const p of cap.pages) allPages.push(p);
@@ -300,8 +321,35 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
       }
       await ctx.close().catch(() => undefined);
     }
+    // Sweep: walk the site AFTER the flows, in its own context, so a wedged crawl page can never
+    // cost a flow and the flows' logged-in session is not what the crawl sees.
+    if (opts.sweep && !watchdogTimedOut) {
+      if (spinner) spinner.text = "crawl: descobrindo páginas…";
+      const ctx = await newContext(browser, { viewport: primaryViewport });
+      try {
+        const result = await crawlSite(
+          ctx,
+          {
+            ...opts.sweep.crawl,
+            baseUrl: opts.url,
+            side: "cand",
+            viewport: primaryViewport,
+            screenshotsDir: paths.screenshotsDir,
+          },
+          (p, status, n) => {
+            if (spinner) spinner.text = `crawl ${n}: ${p.kind} ${p.path} → ${status}`;
+          },
+        );
+        crawl = result.summary;
+        for (const p of result.captures) allPages.push(p);
+      } finally {
+        await ctx.close().catch(() => undefined);
+      }
+    }
     if (spinner)
-      spinner.succeed(`${allFlows.length} flow capture(s), ${allPages.length} página(s)`);
+      spinner.succeed(
+        `${allFlows.length} flow capture(s), ${allPages.length} página(s)${crawl ? ` (crawl: ${crawl.visited.length})` : ""}`,
+      );
   } finally {
     watchdog.kill();
     process.off("SIGINT", onSignal);
@@ -397,7 +445,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   writeFileSync(paths.reportHtml, html, "utf8");
   writeRunReportJson(paths.runDir, {
     runId,
-    mode: "e2e",
+    mode: opts.sweep ? "sweep" : "e2e",
     url: opts.url,
     flows,
     viewports,
@@ -407,6 +455,25 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     ...enriched,
     flowCaptures: allFlows,
     flowChecks: flowCheckResults,
+    ...(crawl
+      ? {
+          crawl: {
+            visited: crawl.visited.length,
+            discovered: Object.values(crawl.discoveredByKind).reduce((a, b) => a + b, 0),
+            skippedByCap: crawl.skippedByCap,
+            visitedByKind: crawl.visitedByKind,
+            discoveredByKind: crawl.discoveredByKind,
+            pages: crawl.visited,
+            durationMs: crawl.durationMs,
+          },
+        }
+      : {}),
+  });
+  opts.onComplete?.({
+    runId,
+    runDir: paths.runDir,
+    reportJson: paths.reportJson,
+    reportHtml: paths.reportHtml,
   });
 
   if (opts.json) {
@@ -472,6 +539,9 @@ function parseFlows(raw: string | undefined): FlowName[] {
     "cart-interactions",
     "login",
     "spa-navigation",
+    "account-area",
+    "adversarial",
+    "checkout",
   ];
   return list.filter((f) => valid.includes(f));
 }

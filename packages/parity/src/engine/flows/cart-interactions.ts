@@ -69,7 +69,7 @@ export function pickDifferentProductHref(hrefs: string[], exclude: string): stri
  * (same heuristic purchase-journey uses) so apparel/variant-gated stores
  * no longer skip this whole flow.
  */
-async function seedCartForInteractions(
+export async function seedCartForInteractions(
   page: Page,
   ctx: FlowContext,
 ): Promise<{

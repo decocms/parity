@@ -1,0 +1,69 @@
+# /parity:sweep
+
+Monthly QA sweep of ONE live store: crawl it, run every flow (purchase, search, cart, coupon,
+login + account area, adversarial probes, checkout up to Pix), confirm and extend the findings
+with the `sweeper` agent, and file them as detailed cards on the deco Studio task board.
+
+Arguments:
+- `<url>` — the store (required for a run)
+- `--repo <owner/name>` — repository to put on the cards (must be imported into the Studio org)
+- `--min-severity <sev>` — lowest severity that becomes a card (default `medium`)
+- `--max-pages <n>` — crawl cap (default 150)
+- `--allow-order` — let the checkout flow SUBMIT the Pix order (also needs `checkout.placeOrder`)
+- `--no-agent` — skip the `sweeper` pass (deterministic findings only)
+- `--dry-run` — print the cards instead of creating them
+- `schedule <url> [--site <site> | --org <org>] [--cron <expr>]` — create the monthly control-plane job instead of running
+
+Dispatch everything; do not run commands yourself. Every shell command goes through `runner`.
+
+## Preflight (runner)
+
+1. `parity --version` — the CLI must be ≥ 0.34 (has `sweep`).
+2. `test -f .parityrc.json && cat .parityrc.json | head -60` — if there is none, tell the user
+   what the sweep will skip without it (login, checkout, coupon) and continue; a sweep with no
+   config is still a sweep.
+3. `env | grep -c '^PARITY_LOGIN_'` — `2` means login + account area + checkout can run. `0` is
+   fine; say so in the report.
+4. `parity studio tasks --limit 1` — proves the Studio board is reachable. If it fails, run the
+   sweep anyway and file nothing; the report on disk is the deliverable.
+
+## Run (runner, detached — this takes 20–60 minutes)
+
+```
+parity sweep --url <url> --json [--max-pages N] [--allow-order] [--repo R]
+```
+
+Do NOT pass `--board` here: the agent pass comes first. Read `runId` from the JSON line.
+
+## Agent pass (unless `--no-agent`)
+
+Dispatch `sweeper` via the Task tool with `subagent_type: "sweeper"`, passing `url`,
+`run_dir: parity-output/runs/<runId>`, and any `focus` the user gave. It writes
+`sweeper-issues.json` next to the report and answers with `PARITY_RESULT`.
+
+## File (runner)
+
+```
+parity sweep file --run <runId> --board studio [--repo R] [--min-severity S] [--yes]
+```
+
+Without `--dry-run` from the user, pass `--yes`. If the command refuses because the board's
+`triage` column has an automation, STOP and ask — filing would start one agent run per card.
+
+## Report back
+
+Severity totals, the trend line (new / recurring / resolved vs the previous sweep), the cards
+created (`#keySeq` + title), the summary card, and the "não verificado" list verbatim — those
+are the places the sweep could not look, and the client should know coverage was bounded.
+
+## `schedule`
+
+```
+parity sweep schedule --url <url> [--site S | --org O] [--cron "0 6 1 * *"] --json
+```
+
+Take the JSON payload and call the `deco-control-plane` MCP tool `JOB_SCHEDULE_PREVIEW` with its
+`schedule`, show the next fire times, then call `JOB_CREATE` with the payload. If the control
+plane answers that the `jobs` feature is disabled or the image prefix is not allowed, relay the
+exact message and the three platform-side requirements the CLI printed — the user has to ask
+the control-plane team; there is nothing to retry here.

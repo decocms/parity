@@ -33,6 +33,19 @@ Selector overrides and run defaults. Placed at the project root.
     "testUrl": "/this-page-definitely-does-not-exist"
   },
   "login": { "enabled": true },
+  "sweep": {
+    "maxPages": 150,
+    "maxDepth": 3,
+    "sample": { "pdp": 10, "plp": 5 },
+    "accountPaths": ["/account/wishlist"],
+    "excludePaths": ["/blog"]
+  },
+  "checkout": {
+    "enabled": true,
+    "placeOrder": false,
+    "address": { "postalCode": "01310-100", "street": "Av. Paulista", "number": "1000", "neighborhood": "Bela Vista", "city": "São Paulo", "state": "SP" },
+    "paymentLabel": "pix"
+  },
   "coupon": {
     "invalidCode": "INVALIDCOUPON123-XYZ",
     "validCode": "PARITY10"
@@ -50,6 +63,16 @@ Selector overrides and run defaults. Placed at the project root.
 > stats` or check `ParityRc` in `src/types/schema.ts` for the full list; any
 > key you don't set falls back to defaults → learned-selectors → LLM
 > discovery, in that order.
+
+`sweep` and `checkout` are read by `parity sweep` only. `sweep` bounds the whole-site crawl
+(`maxPages`, `maxDepth`, per-kind `sample`), names extra logged-in paths to verify
+(`accountPaths`) and path prefixes never to follow (`excludePaths`, merged with the built-in
+logout/api/checkout/cart excludes). `checkout` gates the VTEX checkout flow: `enabled` lets it run
+(stops with Pix selected), `address` is the shipping address for the test account (postal code
+falls back to `cep`), `paymentLabel` the payment option to pick. `placeOrder: true` **alone does
+nothing** — the command must also get `--allow-order`, because submitting creates a real order.
+Credentials never live here: `PARITY_LOGIN_EMAIL`/`PASSWORD`, and when the checkout asks,
+`PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE`.
 
 `serverFnFloodBudget` / `serverFnPattern` configure the `serverfn-hover-flood`
 check (issue #54): hovering a handful of PLP product cards shouldn't fire
@@ -184,5 +207,7 @@ ignores them and only reclassifies the unscoped (`match`-only) entries described
 | `OPENROUTER_API_KEY` | Use OpenRouter as LLM provider |
 | `PARITY_OPENROUTER_MODEL` | Override default OpenRouter model |
 | `PARITY_OPENROUTER_MODEL_HAIKU` / `_OPUS` | Override per-tier OpenRouter slugs |
-| `PARITY_LOGIN_EMAIL` / `_PASSWORD` | Credentials for the `login` flow |
+| `PARITY_LOGIN_EMAIL` / `_PASSWORD` | Credentials for the `login` flow (and `parity sweep`'s account-area / checkout flows) |
+| `PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE` | Profile fields for `parity sweep`'s checkout flow, only when the VTEX checkout asks for them |
+| `PARITY_STUDIO_URL` / `_TOKEN` / `_ORG` | deco Studio task board (`parity studio`, `parity sweep --board studio`); default is the `bunx decocms auth login` session |
 | `GITHUB_STEP_SUMMARY` | (CI-set) When set, `parity pr --github` appends Markdown |

@@ -26,6 +26,11 @@ export const FlowName = z.enum([
   "cart-interactions",
   "login",
   "spa-navigation",
+  // `parity sweep` flows. They run AFTER `login` in the same browser context, so the account
+  // area and the checkout see the session the login flow opened — no storage-state plumbing.
+  "account-area",
+  "adversarial",
+  "checkout",
 ]);
 export type FlowName = z.infer<typeof FlowName>;
 
@@ -366,6 +371,12 @@ export const Issue = z.object({
    * difference as-is (#481). Still reported; left out of the headline score, kept in `rawScore`.
    */
   accepted: z.object({ note: z.string() }).optional(),
+  /**
+   * `parity sweep`: the same issue (by id) was already in the previous sweep of this host. A
+   * finding that survives a month is a different conversation from a new one — the board card
+   * says so instead of reading like a fresh discovery.
+   */
+  recurring: z.boolean().optional(),
 });
 export type Issue = z.infer<typeof Issue>;
 
@@ -555,9 +566,7 @@ export const Verdict = z.object({
    * `content` profile. Distinct from a module that ran and found nothing:
    * this is "not measured", not "measured, no issues" (#409, #417).
    */
-  modulesSkipped: z
-    .array(z.object({ module: z.string(), reason: z.string() }))
-    .optional(),
+  modulesSkipped: z.array(z.object({ module: z.string(), reason: z.string() })).optional(),
   /**
    * The score with user-accepted (as-is) findings counted, i.e. what `score` would be without
    * `.parityignore` acceptances. Present only when at least one finding was accepted (#481).
@@ -853,6 +862,55 @@ export const ParityRc = z.object({
   login: z
     .object({
       enabled: z.boolean().default(false),
+    })
+    .optional(),
+  /**
+   * `parity sweep` — the whole-site crawl + break-it probes. Every field has a default so a
+   * site with no `sweep` block still sweeps; the block exists to bound the crawl on a catalog
+   * with 50k PDPs and to name the account pages a store actually has.
+   */
+  sweep: z
+    .object({
+      /** Hard cap on pages the crawler visits. Default 150. */
+      maxPages: z.number().optional(),
+      /** Link depth from the home. Default 3. */
+      maxDepth: z.number().optional(),
+      /** Per-kind sample caps for the crawl — PDPs/PLPs beyond these are counted, not visited. */
+      sample: z.object({ pdp: z.number().optional(), plp: z.number().optional() }).optional(),
+      /** Extra logged-in paths to verify, beyond the built-in /account, /account/orders, … */
+      accountPaths: z.array(z.string()).optional(),
+      /** Path prefixes the crawler never follows (logout, admin, external checkout). */
+      excludePaths: z.array(z.string()).optional(),
+    })
+    .optional(),
+  /**
+   * `parity sweep` checkout flow — continues past `go-checkout` into the VTEX checkout: email,
+   * profile, address, shipping, payment method (Pix). Gated by `enabled` because it fills real
+   * forms on a real store. `placeOrder` goes one step further and submits the order, which
+   * creates a REAL (unpaid, expiring) Pix order in the account's OMS — it needs BOTH this flag
+   * and `--allow-order` on the command line, so a config file alone can never place orders.
+   * Profile data comes from env (`PARITY_LOGIN_EMAIL`) and from `address`; no document numbers
+   * or card data are ever read from this file.
+   */
+  checkout: z
+    .object({
+      enabled: z.boolean().default(false),
+      placeOrder: z.boolean().default(false),
+      /** Shipping address for the test account. Postal code falls back to `cep`. */
+      address: z
+        .object({
+          postalCode: z.string().optional(),
+          street: z.string().optional(),
+          number: z.string().optional(),
+          complement: z.string().optional(),
+          neighborhood: z.string().optional(),
+          city: z.string().optional(),
+          state: z.string().optional(),
+          receiverName: z.string().optional(),
+        })
+        .optional(),
+      /** Substring the payment option's label must contain. Default "pix". */
+      paymentLabel: z.string().optional(),
     })
     .optional(),
   /** Footer-links-health check config. */

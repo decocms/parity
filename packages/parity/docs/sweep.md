@@ -1,0 +1,154 @@
+# `parity sweep` — the monthly QA sweep
+
+The pre-go-live and monthly question is not "does the purchase journey pass?" (that is
+`parity e2e` / `parity journey`) but "is there anything broken on this store, including the
+parts a happy-path test never touches?" — and the answer has to land where the team works, as
+tasks with enough detail to be picked up without re-investigating.
+
+`parity sweep` does that for ONE live site. Reference for flags is in [`cli.md`](./cli.md#parity-sweep--monthly-qa-sweep-of-one-site); this page is the operating guide.
+
+## What runs, in order
+
+| Part | What | Needs |
+| --- | --- | --- |
+| Flows | `homepage, plp, pdp, purchase-journey, search, cart-interactions, spa-navigation` — the `e2e` set | nothing |
+| `login` → `account-area` | log in, then visit `/account`, `/account/orders`, `/account/profile`, `/account/addresses`, `/minha-conta…` + `sweep.accountPaths`; reload keeps the session; logout ends it | `PARITY_LOGIN_EMAIL` + `PARITY_LOGIN_PASSWORD`; `login.enabled` not `false` |
+| `adversarial` | ~20 break-it probes (below) | nothing; cart probes need a seedable cart |
+| `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
+| Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
+| Checks | every parity check in single-site mode + `sweep-flows` | nothing |
+| Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
+| Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |
+
+### Adversarial probes
+
+| Probe | Bug when |
+| --- | --- |
+| `search-xss` (`<img onerror=alert>`), `search-long` (500 chars), `search-unicode`, `search-whitespace` | 5xx / error page / runtime error; XSS: the payload executes or lands unescaped in the DOM (critical) |
+| `plp-page-overflow` (`?page=9999`), `plp-page-negative`, `plp-page-nan`, `pdp-sku-invalid`, `pdp-nonexistent`, `path-null-byte`, `checkout-direct` | 5xx / error page / runtime error; overflow + invalid SKU also fail on a blank 200 |
+| `cart-qty-zero`, `cart-qty-negative`, `cart-qty-huge` | runtime error, negative total (critical), quantity ≤ 0 accepted |
+| `double-click-add-to-cart` | runtime error / error page |
+| `cart-survives-back-forward` | cart empty after history navigation |
+| `newsletter-invalid-email` | success message for an invalid address (low) |
+| `cep-invalid` | runtime error |
+
+Adding a probe = adding an object to `PROBES` in `src/engine/flows/adversarial.ts`. It returns a
+`ProbeOutcome` (`ok` / `bug` + severity + reproduction / `inconclusive`); nothing else to register.
+
+### Three verdicts, on purpose
+
+`inconclusive` means the probe could not run — the input was not found, the page never settled,
+the store has no such page. It is **not** a site bug and is never filed as one. It is counted and
+listed ("não verificado") in the terminal, in `report.json` (`flowChecks[sweep-flows].summary`)
+and on the summary card, because a sweep that could not look at the checkout must say so. A sweep
+where every probe was inconclusive is a `warn`, not a pass.
+
+This is the answer to selector discovery being imperfect on real stores: a miss reads as a miss.
+When the "não verificado" list names the same probe across several sites, that is a default
+selector to add, not a bug to file.
+
+## Setup per site
+
+Everything non-secret lives in `.parityrc.json` (committed to the store repo):
+
+```jsonc
+{
+  "cep": "01310-100",
+  "login": { "enabled": true },
+  "coupon": { "validCode": "QA10", "invalidCode": "NAO-EXISTE" },
+  "sweep": { "maxPages": 150, "sample": { "pdp": 10, "plp": 5 }, "accountPaths": ["/account/wishlist"] },
+  "checkout": {
+    "enabled": true,
+    "placeOrder": false,
+    "address": { "postalCode": "01310-100", "street": "Av. Paulista", "number": "1000", "neighborhood": "Bela Vista", "city": "São Paulo", "state": "SP" }
+  }
+}
+```
+
+Secrets only in the environment:
+
+| Variable | Used by |
+| --- | --- |
+| `PARITY_LOGIN_EMAIL`, `PARITY_LOGIN_PASSWORD` | login, account-area, checkout (identification) |
+| `PARITY_CHECKOUT_NAME`, `PARITY_CHECKOUT_DOCUMENT`, `PARITY_CHECKOUT_PHONE` | checkout profile step, only when the VTEX checkout asks |
+| `PARITY_STUDIO_URL`, `PARITY_STUDIO_TOKEN`, `PARITY_STUDIO_ORG` | the board (or the `decocms auth login` session) |
+
+**Use a dedicated test account** (e.g. a `teste+<store>@…` mailbox) with a saved address. The
+sweep logs in with it monthly, fills the checkout with it and, with `--allow-order`, places Pix
+orders in its name. Never point it at a real customer.
+
+## Placing the Pix order
+
+`checkout.placeOrder: true` in the config AND `--allow-order` on the command are both required.
+Submitting creates a real order in the account's OMS: unpaid Pix, it expires, but it is there with
+the test account's data every month, and someone in the operation will see it. Agree on that with
+the store before turning it on; keep the default (stop with Pix selected, screenshot) otherwise.
+
+## Cards on the board
+
+- One card per finding at or above `--min-severity` (default `medium`), status `triage`.
+- Title: `[QA] [<page>] <check>: <summary>` — the dedup key. Body ≤ 1200 chars: severity,
+  category, absolute URL, viewport, expected/actual, numbered reproduction, screenshots, fix hint,
+  run id. With `--artifacts-url https://…/` screenshot paths become links.
+- Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.
+  Already closed → new card `… (regressão <mês>)`.
+- One summary card per host-month: `[QA] Sweep <host> <YYYY-MM>` — totals, crawl coverage,
+  flows, trend, cards opened, "não verificado".
+- Refused when `triage` has an automation (each card would start an agent run) unless
+  `--allow-automation`. Dry run without `--yes`.
+
+Run → review → file is three steps on purpose:
+
+```sh
+parity sweep --url https://store.example --json            # 1. run
+# 2. (plugin) the `sweeper` agent reproduces findings, drops false positives, explores → sweeper-issues.json
+parity sweep file --run <runId> --board studio --yes       # 3. file (merges sweeper-issues.json)
+```
+
+`/parity:sweep <url>` in Claude Code does all three.
+
+## Scheduling (control plane)
+
+```sh
+parity sweep schedule --url https://store.example --org acme --cron "0 6 1 * *" --json
+```
+
+prints the `JOB_CREATE` payload: a `cronjob` with a `k8s-job` target running
+`ghcr.io/decocms/parity` (`packages/parity/Dockerfile`, published by the `docker` job in
+`publish.yml` with the same version as npm) with args `sweep --url … --board studio --yes --json`,
+secrets by reference (`secretRefs: ["parity-sweep-<host>"]`). `/parity:sweep schedule` calls
+`JOB_SCHEDULE_PREVIEW` then `JOB_CREATE` on the `deco-control-plane` MCP.
+
+Platform-side requirements, verified 2026-10-16 against a tenant identity:
+
+| Requirement | Status |
+| --- | --- |
+| `jobs` feature enabled for the org | **off** for tenants (`FEATURES_GET` → `jobs: false`) — ask the control-plane team |
+| image prefix `ghcr.io/decocms/` allowed (`allowed image prefixes` setting) | super-admin setting |
+| cluster Secret `parity-sweep-<host>` with `PARITY_LOGIN_*`, `PARITY_STUDIO_*` mounted via `secretRefs` | `secretRefs` is super-admin only |
+
+Until those land, the same command runs on any machine or CI runner with a browser. The
+`@decocms/qa` journey (`E2E_RUN --schedule`) already runs as a monthly deterministic smoke on the
+platform — it is the smoke, not the sweep.
+
+## Local run
+
+```sh
+cd <store repo>            # where .parityrc.json lives
+export PARITY_LOGIN_EMAIL=… PARITY_LOGIN_PASSWORD=…
+bunx decocms auth login     # once; PARITY_STUDIO_ORG=<org>
+parity sweep --url https://store.example --viewports desktop --max-pages 60 --board studio
+parity sweep file --board studio --yes   # when the dry run looks right
+```
+
+A full sweep (two viewports, 150 pages, all flows) takes 20–60 minutes; the watchdog is derived
+from the flows plus ~8s per crawl page (`--timeout <min>` overrides).
+
+## Docker
+
+```sh
+docker build -t ghcr.io/decocms/parity:local packages/parity
+docker run --rm -e PARITY_LOGIN_EMAIL -e PARITY_LOGIN_PASSWORD -e PARITY_STUDIO_URL -e PARITY_STUDIO_TOKEN \
+  -v "$PWD/.parityrc.json:/work/.parityrc.json:ro" -v "$PWD/parity-output:/work/parity-output" \
+  ghcr.io/decocms/parity:local sweep --url https://store.example --board studio --yes
+```
