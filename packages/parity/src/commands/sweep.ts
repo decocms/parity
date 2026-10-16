@@ -1,0 +1,512 @@
+/**
+ * `parity sweep` — the monthly "try to break the whole store" run.
+ *
+ * Three verbs:
+ *   - `sweep --url`          crawl + every functional flow + the sweep flows (account area,
+ *                            adversarial probes, checkout to Pix) + all checks → report.json with
+ *                            `mode: "sweep"`, a trend against the previous sweep of the same host,
+ *                            and optionally the Studio board cards (`--board studio --yes`).
+ *   - `sweep file --run`     file an existing run's findings on the board. Separate from the run
+ *                            so the `sweeper` agent can confirm/enrich findings in between — it
+ *                            writes `<run>/sweeper-issues.json`, which this verb merges in.
+ *   - `sweep schedule`       build (and preview) the control-plane `JOB_CREATE` payload for a
+ *                            monthly cron job. It does not call the control plane: that MCP is
+ *                            authenticated by the Claude Code session, so the plugin's
+ *                            `/parity:sweep schedule` makes the call with the payload printed here.
+ *
+ * The run itself is `e2eCommand` with `sweep` set (see `e2e.ts`): one flows loop, one watchdog,
+ * one report shape. This file owns what is sweep-specific — flow selection, the trend, the board.
+ */
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import chalk from "chalk";
+import { z } from "zod";
+import {
+  type FileResult,
+  type SweepRunInfo,
+  fileSweepCards,
+  hostOf,
+} from "../board/sweep-cards.ts";
+import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
+import { loadParityRc } from "../ignore/parser.ts";
+import { getRunPaths, listRuns } from "../storage/fs.ts";
+import { type FlowName, Issue } from "../types/schema.ts";
+import { e2eCommand } from "./e2e.ts";
+
+export interface SweepCommandOptions {
+  url: string;
+  viewports: string;
+  cep?: string;
+  maxPages?: number;
+  maxDepth?: number;
+  /** Explicit flow list; default is every flow the config enables. */
+  flows?: string;
+  skipAdversarial?: boolean;
+  allowOrder?: boolean;
+  board?: string;
+  yes?: boolean;
+  allowAutomation?: boolean;
+  minSeverity?: string;
+  repo?: string;
+  artifactsUrl?: string;
+  output: string;
+  json?: boolean;
+  open?: boolean;
+  timeout?: number;
+  failOn?: string;
+  autoSelectors?: boolean;
+  refreshSelectors?: boolean;
+  learn?: boolean;
+  loginEmail?: string;
+  loginPassword?: string;
+}
+
+const BASE_FLOWS: FlowName[] = [
+  "homepage",
+  "plp",
+  "pdp",
+  "purchase-journey",
+  "search",
+  "cart-interactions",
+  "spa-navigation",
+];
+
+/**
+ * Which flows a sweep runs, from the config and the environment. Pure, exported for the test:
+ * the gating is the contract ("checkout only runs when you asked for it").
+ */
+export function selectSweepFlows(
+  rc: { login?: { enabled?: boolean }; checkout?: { enabled?: boolean } },
+  env: { PARITY_LOGIN_EMAIL?: string; PARITY_LOGIN_PASSWORD?: string },
+  opts: { skipAdversarial?: boolean } = {},
+): FlowName[] {
+  const flows: FlowName[] = [...BASE_FLOWS];
+  const creds = !!env.PARITY_LOGIN_EMAIL && !!env.PARITY_LOGIN_PASSWORD;
+  // `login` must come right before `account-area`: the account flow reads the session login left
+  // in the shared context, and nothing else runs in between to disturb it.
+  if (rc.login?.enabled !== false && creds) flows.push("login", "account-area");
+  if (!opts.skipAdversarial) flows.push("adversarial");
+  if (rc.checkout?.enabled) flows.push("checkout");
+  return flows;
+}
+
+export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
+  const rc = loadParityRc();
+  if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
+  if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
+  const flows = opts.flows?.trim()
+    ? opts.flows
+    : selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }).join(",");
+
+  let completed: { runId: string; runDir: string; reportJson: string; reportHtml: string } | null =
+    null;
+  const code = await e2eCommand({
+    url: opts.url,
+    flows,
+    viewports: opts.viewports,
+    cep: opts.cep ?? rc.cep,
+    timeout: opts.timeout,
+    output: opts.output,
+    open: false,
+    json: opts.json,
+    failOn: opts.failOn ?? "critical,high",
+    autoSelectors: opts.autoSelectors,
+    refreshSelectors: opts.refreshSelectors,
+    learn: opts.learn,
+    sweep: {
+      crawl: {
+        maxPages: opts.maxPages ?? rc.sweep?.maxPages,
+        maxDepth: opts.maxDepth ?? rc.sweep?.maxDepth,
+        sample: rc.sweep?.sample,
+        excludePaths: rc.sweep?.excludePaths,
+      },
+      allowOrder: opts.allowOrder,
+    },
+    onComplete: (info) => {
+      completed = info;
+    },
+  });
+  if (!completed) return code === 0 ? 2 : code; // nothing written: the run never got to a report
+  const done = completed as {
+    runId: string;
+    runDir: string;
+    reportJson: string;
+    reportHtml: string;
+  };
+
+  const trend = annotateTrend(opts.output, done.runId);
+  if (!opts.json) {
+    if (trend) {
+      console.log(
+        chalk.dim(
+          `  trend vs ${trend.previousRunId}: ${trend.new} new · ${trend.recurring} recurring · ${trend.resolved} resolved`,
+        ),
+      );
+    } else {
+      console.log(chalk.dim("  trend: first sweep of this host"));
+    }
+    const unverified = readUnverified(done.reportJson);
+    if (unverified.length) {
+      console.log(
+        chalk.yellow(
+          `  não verificado (${unverified.length}): ${unverified.slice(0, 8).join(", ")}${unverified.length > 8 ? "…" : ""}`,
+        ),
+      );
+    }
+  }
+
+  if (opts.board) {
+    const fileCode = await sweepFileCommand({
+      run: done.runId,
+      output: opts.output,
+      board: opts.board,
+      yes: opts.yes,
+      allowAutomation: opts.allowAutomation,
+      minSeverity: opts.minSeverity,
+      repo: opts.repo,
+      artifactsUrl: opts.artifactsUrl,
+      json: opts.json,
+    });
+    if (fileCode !== 0) return fileCode;
+  }
+  if (opts.open) {
+    try {
+      const { default: open } = await import("open");
+      await open(done.reportHtml);
+    } catch {
+      /* optional */
+    }
+  }
+  return code;
+}
+
+/* ───────────────────────────── trend ───────────────────────────── */
+
+interface RawSweepReport {
+  runId: string;
+  mode?: string;
+  url: string;
+  timestamp: string;
+  allIssues?: Issue[];
+  totals?: SweepRunInfo["totals"];
+  crawl?: { visited: number; discovered: number; skippedByCap: number };
+  flowChecks?: { name: string; status: string; summary: string }[];
+  flowCaptures?: { flow: string; viewport: string; steps?: { status: string }[] }[];
+  trend?: SweepRunInfo["trend"];
+}
+
+function readReport(path: string): RawSweepReport | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as RawSweepReport;
+  } catch {
+    return null;
+  }
+}
+
+/** Newest earlier sweep of the same host. Raw read — older report shapes must not throw here. */
+function findPreviousSweep(
+  outputDir: string,
+  host: string,
+  excludeRunId: string,
+): { runId: string; report: RawSweepReport } | null {
+  for (const r of listRuns(outputDir)) {
+    if (r.id === excludeRunId) continue;
+    const rep = readReport(r.reportPath);
+    if (!rep || rep.mode !== "sweep" || hostOf(rep.url) !== host) continue;
+    return { runId: r.id, report: rep };
+  }
+  return null;
+}
+
+/** Pure diff of issue ids between two sweeps. Exported for the test. */
+export function diffIssues(
+  current: Issue[],
+  previous: Issue[],
+): { recurringIds: Set<string>; resolved: number; new: number } {
+  const prev = new Set(previous.map((i) => i.id));
+  const cur = new Set(current.map((i) => i.id));
+  const recurringIds = new Set([...cur].filter((id) => prev.has(id)));
+  return {
+    recurringIds,
+    resolved: [...prev].filter((id) => !cur.has(id)).length,
+    new: cur.size - recurringIds.size,
+  };
+}
+
+/**
+ * Mark `recurring` on the run's issues and write `trend` into report.json. Mutates the file in
+ * place: the report is the one artifact the board and the agent read, so the flags have to live
+ * there, not in a sidecar.
+ */
+export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["trend"] {
+  const paths = getRunPaths(outputDir, runId);
+  const report = readReport(paths.reportJson);
+  if (!report) return null;
+  const prev = findPreviousSweep(outputDir, hostOf(report.url), runId);
+  if (!prev) {
+    report.trend = null;
+    writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    return null;
+  }
+  const d = diffIssues(report.allIssues ?? [], prev.report.allIssues ?? []);
+  for (const issue of report.allIssues ?? []) {
+    if (d.recurringIds.has(issue.id)) issue.recurring = true;
+  }
+  report.trend = {
+    previousRunId: prev.runId,
+    recurring: d.recurringIds.size,
+    resolved: d.resolved,
+    new: d.new,
+  };
+  writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  return report.trend;
+}
+
+/** `flow/probe` names the sweep check reported as not verified. */
+function readUnverified(reportJson: string): string[] {
+  const report = readReport(reportJson);
+  const sweep = report?.flowChecks?.find((c) => c.name === "sweep-flows");
+  const m = sweep?.summary.match(/não verificada\(s\) — (.+)$/);
+  return m
+    ? m[1]!
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s && s !== "…")
+    : [];
+}
+
+/* ───────────────────────────── file ───────────────────────────── */
+
+export interface SweepFileOptions {
+  /** Run id; default: the newest sweep run in `output`. */
+  run?: string;
+  output: string;
+  board?: string;
+  yes?: boolean;
+  allowAutomation?: boolean;
+  minSeverity?: string;
+  repo?: string;
+  artifactsUrl?: string;
+  json?: boolean;
+}
+
+const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+const SWEEPER_ISSUES_FILE = "sweeper-issues.json";
+
+/** Issues the `sweeper` agent wrote next to the report (confirmed, enriched, or newly found). */
+function readSweeperIssues(runDir: string): { issues: Issue[]; dropped: Set<string> } {
+  const path = join(runDir, SWEEPER_ISSUES_FILE);
+  if (!existsSync(path)) return { issues: [], dropped: new Set() };
+  const parsed = z
+    .object({
+      issues: z.array(Issue).default([]),
+      /** Ids the agent reproduced and found NOT to be bugs — filtered out of the filing. */
+      dropped: z.array(z.string()).default([]),
+    })
+    .safeParse(JSON.parse(readFileSync(path, "utf8")));
+  if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
+  return { issues: parsed.data.issues, dropped: new Set(parsed.data.dropped) };
+}
+
+/** Report issues + agent issues, agent version winning on id, agent-dropped ids removed. Pure. */
+export function mergeIssues(report: Issue[], agent: Issue[], dropped: Set<string>): Issue[] {
+  const byId = new Map(report.filter((i) => !dropped.has(i.id)).map((i) => [i.id, i]));
+  for (const i of agent) if (!dropped.has(i.id)) byId.set(i.id, { ...byId.get(i.id), ...i });
+  return [...byId.values()];
+}
+
+export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> {
+  if ((opts.board ?? "studio") !== "studio") {
+    console.error(chalk.red(`--board ${opts.board}: only "studio" is supported`));
+    return 2;
+  }
+  const minSeverity = (opts.minSeverity ?? "medium") as (typeof SEVERITIES)[number];
+  if (!SEVERITIES.includes(minSeverity)) {
+    console.error(chalk.red(`--min-severity ${opts.minSeverity}: use ${SEVERITIES.join("|")}`));
+    return 2;
+  }
+  const runId =
+    opts.run ?? listRuns(opts.output).find((r) => readReport(r.reportPath)?.mode === "sweep")?.id;
+  if (!runId) {
+    console.error(chalk.red(`no sweep run in ${opts.output} — run \`parity sweep --url …\` first`));
+    return 2;
+  }
+  const paths = getRunPaths(opts.output, runId);
+  const report = readReport(paths.reportJson);
+  if (!report || report.mode !== "sweep") {
+    console.error(chalk.red(`${runId} is not a sweep run`));
+    return 2;
+  }
+  const cfg = studioConfigFromEnv();
+  if (!cfg) {
+    console.error(
+      chalk.red(
+        `Studio not configured — ${STUDIO_LOGIN_HINT}; org via PARITY_STUDIO_ORG or PARITY_STUDIO_URL.`,
+      ),
+    );
+    return 2;
+  }
+
+  const agent = readSweeperIssues(paths.runDir);
+  const issues = mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped);
+  const info: SweepRunInfo = {
+    runId,
+    url: report.url,
+    timestamp: report.timestamp,
+    reportHtml: paths.reportHtml,
+    artifactsUrl: opts.artifactsUrl,
+    totals: report.totals ?? countTotals(issues),
+    crawl: report.crawl,
+    unverified: readUnverified(paths.reportJson),
+    trend: report.trend ?? null,
+    flows: (report.flowCaptures ?? []).map((f) => ({
+      flow: f.flow,
+      viewport: f.viewport,
+      failed: (f.steps ?? []).filter((s) => s.status === "failed").length,
+      ok: (f.steps ?? []).filter((s) => s.status === "ok").length,
+      skipped: (f.steps ?? []).filter((s) => s.status === "skipped").length,
+    })),
+  };
+
+  let result: FileResult;
+  try {
+    result = await fileSweepCards(issues, info, cfg, {
+      minSeverity,
+      repo: opts.repo,
+      dryRun: !opts.yes,
+      allowAutomation: opts.allowAutomation,
+    });
+  } catch (err) {
+    console.error(chalk.red(err instanceof Error ? err.message : String(err)));
+    return 1;
+  }
+
+  if (opts.json) {
+    console.log(
+      JSON.stringify({
+        runId,
+        dryRun: !opts.yes,
+        ...result,
+        entries: result.entries.map((e) => ({ action: e.action, title: e.title })),
+      }),
+    );
+    return 0;
+  }
+  const head = opts.yes
+    ? chalk.bold("  filed on the Studio board")
+    : chalk.bold("  dry run — add --yes to file");
+  console.log(
+    `\n${head} (run ${runId}, ≥ ${minSeverity}${agent.issues.length ? `, +${agent.issues.length} from sweeper` : ""})`,
+  );
+  for (const e of result.entries) {
+    const tag =
+      e.action === "create"
+        ? chalk.green("create ")
+        : e.action === "update"
+          ? chalk.yellow("update ")
+          : e.action === "regression"
+            ? chalk.red("regress")
+            : chalk.dim("skip   ");
+    console.log(`  ${tag} ${e.title}`);
+  }
+  console.log(
+    chalk.dim(
+      `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${result.skipped} skipped${result.summaryRef ? ` · summary ${result.summaryRef}` : ""}`,
+    ),
+  );
+  return 0;
+}
+
+function countTotals(issues: Issue[]): SweepRunInfo["totals"] {
+  return {
+    pages: 0,
+    issues: issues.length,
+    critical: issues.filter((i) => i.severity === "critical").length,
+    high: issues.filter((i) => i.severity === "high").length,
+    medium: issues.filter((i) => i.severity === "medium").length,
+    low: issues.filter((i) => i.severity === "low").length,
+  };
+}
+
+/* ───────────────────────────── schedule ───────────────────────────── */
+
+export interface SweepScheduleOptions {
+  url: string;
+  /** Registered control-plane site (derives the org) — or pass `org`. */
+  site?: string;
+  org?: string;
+  cron: string;
+  image: string;
+  name?: string;
+  maxPages?: number;
+  minSeverity?: string;
+  repo?: string;
+  json?: boolean;
+}
+
+export const DEFAULT_SWEEP_IMAGE = "ghcr.io/decocms/parity";
+export const DEFAULT_SWEEP_CRON = "0 6 1 * *"; // 06:00 UTC on the 1st
+
+/**
+ * The `JOB_CREATE` arguments for a monthly sweep. Pure, exported for the test and for the plugin
+ * command, which passes exactly this object to the control-plane MCP tool.
+ *
+ * Secrets are NOT in here on purpose: a k8s job gets them from a cluster Secret (`secretRefs`,
+ * super-admin only today) — the payload names the variables the container expects so whoever
+ * creates that Secret knows what to put in it.
+ */
+export function buildScheduleJob(opts: SweepScheduleOptions): Record<string, unknown> {
+  const host = hostOf(opts.url);
+  const args = ["sweep", "--url", opts.url, "--board", "studio", "--yes", "--json"];
+  if (opts.maxPages) args.push("--max-pages", String(opts.maxPages));
+  if (opts.minSeverity) args.push("--min-severity", opts.minSeverity);
+  if (opts.repo) args.push("--repo", opts.repo);
+  return {
+    name: opts.name ?? `parity-sweep-${host.replace(/[^a-z0-9]+/gi, "-")}`,
+    description: `Monthly QA sweep of ${opts.url}: crawl, flows, adversarial probes, checkout; files findings on the Studio board.`,
+    kind: "cronjob",
+    schedule: opts.cron,
+    ...(opts.site ? { site: opts.site } : {}),
+    ...(opts.org ? { org: opts.org } : {}),
+    timeoutMs: 300_000,
+    target: {
+      kind: "k8s-job",
+      image: opts.image,
+      args,
+      activeDeadlineSeconds: 5_400,
+      backoffLimit: 0,
+      resources: { cpuRequest: "1", cpuLimit: "2", memoryRequest: "2Gi", memoryLimit: "4Gi" },
+      env: { PARITY_STUDIO_ORG: opts.org ?? "", CI: "1" },
+      // Cluster Secret to mount; expected keys: PARITY_LOGIN_EMAIL, PARITY_LOGIN_PASSWORD,
+      // PARITY_STUDIO_URL, PARITY_STUDIO_TOKEN, optional PARITY_CHECKOUT_NAME/DOCUMENT/PHONE.
+      secretRefs: [`parity-sweep-${host.replace(/[^a-z0-9]+/gi, "-")}`],
+    },
+  };
+}
+
+export async function sweepScheduleCommand(opts: SweepScheduleOptions): Promise<number> {
+  const job = buildScheduleJob(opts);
+  if (opts.json) {
+    console.log(JSON.stringify(job));
+    return 0;
+  }
+  console.log(chalk.bold("\n  control-plane JOB_CREATE payload (monthly sweep)\n"));
+  console.log(JSON.stringify(job, null, 2));
+  console.log(
+    chalk.dim(
+      [
+        "",
+        "  How to create it:",
+        "    • from Claude Code with the parity plugin: /parity:sweep schedule … (calls the deco-control-plane MCP `JOB_CREATE` with this payload)",
+        "    • preview the cron first with `JOB_SCHEDULE_PREVIEW`",
+        "  Requirements on the platform side (ask the control-plane team):",
+        "    • the `jobs` feature enabled for the org",
+        `    • image prefix \`${opts.image.split(":")[0]}\` allowed`,
+        `    • a cluster Secret \`${(job.target as { secretRefs: string[] }).secretRefs[0]}\` with PARITY_LOGIN_EMAIL, PARITY_LOGIN_PASSWORD, PARITY_STUDIO_URL, PARITY_STUDIO_TOKEN`,
+        "  Until then the same command runs anywhere with a browser: `parity sweep --url … --board studio --yes`.",
+      ].join("\n"),
+    ),
+  );
+  return 0;
+}

@@ -1,0 +1,366 @@
+/**
+ * `parity sweep` findings → deco Studio task-board cards.
+ *
+ * One card per finding at or above `minSeverity`, plus one summary card per host-month. Cards
+ * land in `triage`: a sweep REPORTS, a person (or the board's agent) decides. The dedup boundary
+ * is the title, as in `skills/issue-loop` — the board has no upsert, and without this every
+ * monthly run would file the same card again.
+ *
+ * Recurrence is spelled out rather than silently merged: a card that already exists and is still
+ * open gets its description refreshed and a `[parity]` comment naming the month; one that was
+ * closed gets a NEW card with a "regressão" suffix, because "fixed and came back" is a different
+ * piece of work from "still open".
+ */
+
+import type { Issue } from "../types/schema.ts";
+import {
+  PARITY_COMMENT_PREFIX,
+  type StudioConfig,
+  type StudioTask,
+  type ToolCaller,
+  automatedColumns,
+  callTool,
+  listTasks,
+} from "./studio.ts";
+
+const QA_PREFIX = "[QA]";
+/** Mirrors `issue-loop`: a body longer than this links to the report instead of carrying it. */
+export const CARD_BODY_MAX = 1200;
+const CLOSED = new Set(["done", "archived", "merged"]);
+const SEVERITY_RANK: Record<Issue["severity"], number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+/** What the card builders need from a sweep run — a subset of the report, not the whole thing. */
+export interface SweepRunInfo {
+  runId: string;
+  url: string;
+  timestamp: string;
+  reportHtml?: string;
+  /** Public base URL where this run's artifacts were uploaded, so screenshot paths become links. */
+  artifactsUrl?: string;
+  totals: {
+    pages: number;
+    issues: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
+  crawl?: { visited: number; discovered: number; skippedByCap: number };
+  /** `flow/probe` names the probes could not verify. */
+  unverified?: string[];
+  trend?: { previousRunId: string; recurring: number; resolved: number; new: number } | null;
+  flows?: { flow: string; viewport: string; failed: number; ok: number; skipped: number }[];
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function monthOf(iso: string): string {
+  return iso.slice(0, 7);
+}
+
+/** `[QA] [/vestidos?page=9999] sweep-flows: PLP ?page=9999: HTTP 500` */
+export function issueCardTitle(issue: Issue): string {
+  const summary = issue.summary
+    .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const page = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const head = `${QA_PREFIX} ${page ? `[${truncate(page, 60)}] ` : ""}${issue.check}: `;
+  return `${head}${truncate(summary, Math.max(20, 140 - head.length))}`;
+}
+
+export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
+  const lines: string[] = [
+    `Severidade: ${issue.severity}${issue.recurring ? " · RECORRENTE (já estava no sweep anterior)" : ""}`,
+    `Categoria: ${issue.category} · Check: ${issue.check}`,
+  ];
+  const pagePath = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  if (pagePath) lines.push(`Página: ${new URL(pagePath, run.url).toString()}`);
+  const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
+  if (viewport) lines.push(`Viewport: ${viewport}`);
+  lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
+  if (issue.details) lines.push("", issue.details);
+  if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
+  const media = (issue.evidence ?? []).filter(
+    (e) => (e.kind === "screenshot" || e.kind === "video") && e.path,
+  );
+  if (media.length) {
+    lines.push("", "## Evidência");
+    for (const m of media.slice(0, 4))
+      lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${evidenceRef(m.path, run)}`);
+  }
+  if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
+  lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
+  const body = lines.join("\n");
+  if (body.length <= CARD_BODY_MAX) return body;
+  // Over budget: keep the head, point at the report for the rest.
+  const cut = body.slice(0, CARD_BODY_MAX - 120);
+  return `${cut}\n\n…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
+}
+
+function evidenceRef(path: string, run: SweepRunInfo): string {
+  if (!run.artifactsUrl) return path;
+  const idx = Math.max(path.indexOf("/screenshots/"), path.indexOf("/videos/"));
+  const rel = idx >= 0 ? path.slice(idx + 1) : (path.split("/").pop() ?? path);
+  return `${run.artifactsUrl.replace(/\/$/, "")}/${rel}`;
+}
+
+export function summaryCardTitle(run: SweepRunInfo): string {
+  return `${QA_PREFIX} Sweep ${hostOf(run.url)} ${monthOf(run.timestamp)}`;
+}
+
+export function summaryCardBody(
+  run: SweepRunInfo,
+  filed: { title: string; ref: string; severity: Issue["severity"] }[],
+  belowThreshold: number,
+): string {
+  const t = run.totals;
+  const lines: string[] = [
+    `Site: ${run.url}`,
+    `Run: ${run.runId} (${run.timestamp.slice(0, 10)})`,
+    "",
+    "## Resultado",
+    `${t.issues} achado(s): ${t.critical} critical · ${t.high} high · ${t.medium} medium · ${t.low} low`,
+  ];
+  if (run.crawl) {
+    lines.push(
+      `Crawl: ${run.crawl.visited} página(s) visitada(s) de ${run.crawl.discovered} descoberta(s)${
+        run.crawl.skippedByCap ? ` (${run.crawl.skippedByCap} fora do limite)` : ""
+      }`,
+    );
+  }
+  if (run.flows?.length) {
+    const failed = run.flows.filter((f) => f.failed > 0);
+    lines.push(
+      `Flows: ${run.flows.length} rodado(s), ${failed.length} com falha${
+        failed.length
+          ? ` (${failed
+              .map((f) => `${f.flow}/${f.viewport}`)
+              .slice(0, 6)
+              .join(", ")})`
+          : ""
+      }`,
+    );
+  }
+  if (run.trend) {
+    lines.push(
+      `Vs. sweep anterior (${run.trend.previousRunId}): ${run.trend.new} novo(s) · ${run.trend.recurring} recorrente(s) · ${run.trend.resolved} resolvido(s)`,
+    );
+  } else {
+    lines.push("Primeiro sweep deste host — sem comparação mensal ainda.");
+  }
+  lines.push("", "## Cards abertos");
+  if (filed.length === 0) lines.push("(nenhum achado ≥ limiar)");
+  for (const f of filed.slice(0, 25))
+    lines.push(`- ${f.ref} [${f.severity}] ${f.title.replace(`${QA_PREFIX} `, "")}`);
+  if (filed.length > 25) lines.push(`- … +${filed.length - 25}`);
+  if (belowThreshold > 0)
+    lines.push("", `${belowThreshold} achado(s) abaixo do limiar ficaram só no relatório.`);
+  if (run.unverified?.length) {
+    lines.push(
+      "",
+      "## Não verificado (cobertura)",
+      ...run.unverified.slice(0, 15).map((u) => `- ${u}`),
+    );
+    if (run.unverified.length > 15) lines.push(`- … +${run.unverified.length - 15}`);
+  }
+  if (run.reportHtml) lines.push("", `Relatório: ${run.reportHtml}`);
+  return lines.join("\n");
+}
+
+export interface FileOptions {
+  minSeverity?: Issue["severity"];
+  repo?: string;
+  dryRun?: boolean;
+  allowAutomation?: boolean;
+  call?: ToolCaller;
+}
+
+export interface FilePlanEntry {
+  action: "create" | "update" | "regression" | "skip";
+  title: string;
+  issue?: Issue;
+  existing?: StudioTask;
+}
+
+export interface FileResult {
+  created: number;
+  updated: number;
+  regressions: number;
+  skipped: number;
+  summaryRef?: string;
+  entries: FilePlanEntry[];
+}
+
+/** One key per distinct defect: same check, same page, same text — regardless of viewport or how many captures saw it. */
+function issueKey(issue: Issue): string {
+  const summary = issue.summary
+    .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    .replace(/\s*\(×\d+\)$/, "");
+  const page = (issue.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
+  return `${issue.check}|${page}|${summary.toLowerCase().slice(0, 160)}`;
+}
+
+/**
+ * Which findings become cards. Pure, exported for the test.
+ *
+ * Dedup is the load-bearing part: `parity e2e` captures the home once per flow, so the same
+ * hydration error shows up nine times in `allIssues` — nine cards for one bug is the fastest way
+ * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted).
+ */
+export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "medium"): Issue[] {
+  const max = SEVERITY_RANK[minSeverity];
+  const seen = new Set<string>();
+  return issues
+    .filter((i) => !i.inconclusive && !i.accepted && SEVERITY_RANK[i.severity] <= max)
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+    .filter((i) => {
+      const k = issueKey(i);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+}
+
+/** Decide create / update / regression per finding against the live board. Pure, exported for the test. */
+export function planCards(
+  issues: Issue[],
+  existing: StudioTask[],
+  run: SweepRunInfo,
+): FilePlanEntry[] {
+  const byTitle = new Map(existing.map((t) => [t.title, t]));
+  const month = monthOf(run.timestamp);
+  const entries: FilePlanEntry[] = [];
+  const planned = new Set<string>();
+  for (const issue of issues) {
+    const title = issueCardTitle(issue);
+    // Two findings can collapse onto one title (truncation); the board must still get one card.
+    if (planned.has(title)) continue;
+    planned.add(title);
+    const found = byTitle.get(title);
+    if (!found) {
+      entries.push({ action: "create", title, issue });
+      continue;
+    }
+    if (CLOSED.has(found.status)) {
+      const regTitle = `${title} (regressão ${month})`;
+      if (byTitle.get(regTitle))
+        entries.push({ action: "skip", title: regTitle, issue, existing: byTitle.get(regTitle) });
+      else entries.push({ action: "regression", title: regTitle, issue, existing: found });
+      continue;
+    }
+    entries.push({ action: "update", title, issue, existing: found });
+  }
+  return entries;
+}
+
+export async function fileSweepCards(
+  issues: Issue[],
+  run: SweepRunInfo,
+  cfg: StudioConfig,
+  opts: FileOptions = {},
+): Promise<FileResult> {
+  const call = opts.call ?? callTool;
+  const board = await listTasks(cfg, call);
+  if (!opts.allowAutomation) {
+    const automated = await automatedColumns(cfg, call);
+    if (automated.includes("triage")) {
+      throw new Error(
+        "the board starts an agent on every card that lands in `triage` — filing a sweep there would start one run per finding. Re-run with --allow-automation if that is what you want.",
+      );
+    }
+  }
+  if (opts.repo && board.repos.length && !board.repos.includes(opts.repo)) {
+    throw new Error(
+      `repo "${opts.repo}" is not imported into this org. Board repos: ${board.repos.join(", ")}`,
+    );
+  }
+
+  const selected = selectIssues(issues, opts.minSeverity);
+  const entries = planCards(selected, board.items, run);
+  const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
+  const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
+  const month = monthOf(run.timestamp);
+
+  for (const e of entries) {
+    if (e.action === "skip") {
+      result.skipped += 1;
+      continue;
+    }
+    const body = issueCardBody(e.issue!, run);
+    if (opts.dryRun) {
+      if (e.action === "create") result.created += 1;
+      else if (e.action === "update") result.updated += 1;
+      else result.regressions += 1;
+      filed.push({ title: e.title, ref: "(dry-run)", severity: e.issue!.severity });
+      continue;
+    }
+    if (e.action === "update") {
+      await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: e.existing!.id, description: body });
+      await call(cfg, "TASK_BOARD_COMMENT_CREATE", {
+        taskBoardItemId: e.existing!.id,
+        body: `${PARITY_COMMENT_PREFIX} ainda reproduz no sweep ${month} (run ${run.runId}).`,
+      });
+      result.updated += 1;
+      filed.push({ title: e.title, ref: refOf(e.existing!), severity: e.issue!.severity });
+      continue;
+    }
+    const created = await call<{ item?: StudioTask }>(cfg, "TASK_BOARD_ITEM_CREATE", {
+      title: e.title,
+      description:
+        e.action === "regression"
+          ? `REGRESSÃO — card anterior ${refOf(e.existing!)} estava ${e.existing!.status}.\n\n${body}`
+          : body,
+      status: "triage",
+      ...(opts.repo ? { repo: opts.repo } : {}),
+    });
+    if (e.action === "regression") result.regressions += 1;
+    else result.created += 1;
+    filed.push({
+      title: e.title,
+      ref: created.item ? refOf(created.item) : "?",
+      severity: e.issue!.severity,
+    });
+  }
+
+  // Summary card — one per host-month, upserted by title.
+  const sTitle = summaryCardTitle(run);
+  const belowThreshold =
+    issues.filter((i) => !i.inconclusive && !i.accepted).length - selected.length;
+  const sBody = summaryCardBody(run, filed, belowThreshold);
+  const existingSummary = board.items.find((t) => t.title === sTitle);
+  if (!opts.dryRun) {
+    if (existingSummary) {
+      await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: existingSummary.id, description: sBody });
+      result.summaryRef = refOf(existingSummary);
+    } else {
+      const created = await call<{ item?: StudioTask }>(cfg, "TASK_BOARD_ITEM_CREATE", {
+        title: sTitle,
+        description: sBody,
+        status: "triage",
+        ...(opts.repo ? { repo: opts.repo } : {}),
+      });
+      result.summaryRef = created.item ? refOf(created.item) : undefined;
+    }
+  }
+  return result;
+}
+
+function refOf(t: StudioTask): string {
+  return t.keySeq != null ? `#${t.keySeq}` : t.id;
+}
+
+function truncate(s: string, n: number): string {
+  return s.length <= n ? s : `${s.slice(0, n - 1)}…`;
+}

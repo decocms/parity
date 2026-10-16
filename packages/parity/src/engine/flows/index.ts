@@ -1,5 +1,8 @@
 import type { FlowCapture, FlowName, PageCapture, StepCapture } from "../../types/schema.ts";
+import { flowAccountArea } from "./account-area.ts";
+import { flowAdversarial } from "./adversarial.ts";
 import { flowCartInteractions } from "./cart-interactions.ts";
+import { flowCheckout } from "./checkout.ts";
 import { flowLogin } from "./login.ts";
 import { flowPurchaseJourney } from "./purchase-journey.ts";
 import { flowSearch } from "./search.ts";
@@ -34,6 +37,10 @@ export const FLOW_DEADLINE_MS: Record<FlowName, number> = {
   "cart-interactions": 360_000, // 13 steps (seed + multi-item add/validate + persistence reload + qty +/- + qty-input + coupon + VTEX seller-null probe + remove) — one extra PLP+PDP round trip plus a page reload
   login: 180_000, // 5 steps (gated, only with credentials)
   "spa-navigation": 120_000, // 3 steps (F5 load + click-nav + verify F5 of destination) — lighter than purchase-journey
+  // parity sweep flows. Each probe is capped at 45s inside the flow; these are the outer nets.
+  "account-area": 240_000, // ~8 account pages + reload + logout
+  adversarial: 600_000, // ~20 probes incl. a cart seed (home → PLP → PDP → add → minicart)
+  checkout: 420_000, // cart seed + 6 VTEX checkout steps, each waiting on the orderForm
 };
 
 /**
@@ -78,6 +85,18 @@ export async function runFlow(flow: FlowName, ctx: FlowContext): Promise<FlowCap
         }
         case "spa-navigation": {
           const { pages, steps } = await flowSpaNavigation(ctx);
+          return finalize(flow, ctx, pages, steps, start);
+        }
+        case "account-area": {
+          const { pages, steps } = await flowAccountArea(ctx);
+          return finalize(flow, ctx, pages, steps, start);
+        }
+        case "adversarial": {
+          const { pages, steps } = await flowAdversarial(ctx);
+          return finalize(flow, ctx, pages, steps, start);
+        }
+        case "checkout": {
+          const { pages, steps } = await flowCheckout(ctx);
           return finalize(flow, ctx, pages, steps, start);
         }
       }

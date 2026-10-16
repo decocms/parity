@@ -1,9 +1,4 @@
 import type { BrowserContext, Locator, Page } from "playwright";
-import {
-  buildStructuredError,
-  isInteractiveMode,
-  promptForSelector,
-} from "../interactive-selector-prompt.ts";
 import type { Platform } from "../../learned/platform.ts";
 import type { LearnedSelectors } from "../../learned/repo.ts";
 import { pickCategoryLink } from "../../llm/pick-plp.ts";
@@ -12,6 +7,11 @@ import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../t
 import { stabilizeCarousels } from "../carousel-stabilizer.ts";
 import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
+import {
+  buildStructuredError,
+  isInteractiveMode,
+  promptForSelector,
+} from "../interactive-selector-prompt.ts";
 import { openMenu } from "../menu-links.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
@@ -100,6 +100,18 @@ export interface FlowContext {
    * a no-op so we never mask a real markup regression (issue #12).
    */
   acceptProdQuirks?: boolean;
+  /**
+   * `parity sweep`: where the login flow saves the Playwright storage state after a successful
+   * login. The sweep's own flows don't need it (they share the context), but the `sweeper` agent
+   * drives a separate browser and would otherwise have to log in again — with a second
+   * invalid-credential attempt against the same account.
+   */
+  storageStatePath?: string;
+  /**
+   * `parity sweep --allow-order`: lets the checkout flow submit the order. Off, the flow stops at
+   * the payment step with Pix selected. A config file cannot set this — see `ParityRc.checkout`.
+   */
+  allowOrder?: boolean;
 }
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";

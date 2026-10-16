@@ -295,6 +295,14 @@ export interface ContextOptions {
   viewportSize?: { width: number; height: number };
   harPath?: string;
   tracesDir?: string;
+  /**
+   * Record a .webm per page into this directory (Playwright `recordVideo`). `parity sweep` uses
+   * it so a drawer that opens with a jump, a carousel that stutters or a modal that never
+   * animates in is REVIEWABLE — a screenshot cannot show motion. Pair with `keepMotion`, or the
+   * video shows the frozen page. Files get Playwright's random names until the context closes;
+   * the caller renames them (`page.video().path()`).
+   */
+  recordVideo?: { dir: string };
   /** Force cohort/A-B cookies to a stable bucket */
   cohortCookieValue?: string;
   /**
@@ -355,6 +363,13 @@ async function disableHttpCache(page: Page): Promise<void> {
   }
 }
 
+/** The preset's viewport, for the video frame size (Playwright scales the page to fit). */
+function sizeOf(preset: BrowserContextOptions): { width: number; height: number } | undefined {
+  return preset.viewport
+    ? { width: preset.viewport.width, height: preset.viewport.height }
+    : undefined;
+}
+
 export async function newContext(browser: Browser, opts: ContextOptions): Promise<BrowserContext> {
   const baseContext = VIEWPORT_PRESETS[opts.viewport];
   const ctx = await browser.newContext({
@@ -367,6 +382,9 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     // "validate the time of each thing"; `content: "omit"` drops response
     // bodies so the artifact stays shareable (timings/sizes/headers kept).
     recordHar: opts.harPath ? { path: opts.harPath, mode: "full", content: "omit" } : undefined,
+    recordVideo: opts.recordVideo
+      ? { dir: opts.recordVideo.dir, size: opts.viewportSize ?? sizeOf(baseContext) }
+      : undefined,
     bypassCSP: true,
     ignoreHTTPSErrors: true,
     extraHTTPHeaders: opts.noCache

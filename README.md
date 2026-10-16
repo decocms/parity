@@ -118,6 +118,7 @@ Seven slash commands, one orchestrator, fifteen specialists.
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
 | `/parity:report` | Stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Probe the candidate worker's edge-cache gaps |
+| `/parity:sweep` | Monthly QA sweep of a live store: crawl, flows, logged-in area, break-it probes, checkout to Pix → detailed cards on the Studio board; `schedule` creates the control-plane cron job |
 | `/parity:reconcile` | Bring source changes made since the migration cut into the target |
 
 **The phase machine** (`skills/migration-orchestrator/SKILL.md`, the entry point):

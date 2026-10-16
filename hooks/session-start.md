@@ -13,6 +13,7 @@ The **parity** plugin is active. It orchestrates site migrations end-to-end.
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
 | `/parity:report` | Build a stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Find cache gaps on the candidate worker — key leaks, routes that never cache, loader entry size |
+| `/parity:sweep` | Monthly QA sweep of a live store — crawl, flows, logged-in area, break-it probes, checkout to Pix → cards on the Studio board; `schedule` creates the control-plane cron job |
 
 ## Critical rule: dispatch — never work inline
 

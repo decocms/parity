@@ -578,6 +578,33 @@ the Admin's API. Publishing stays a human action; `open --branch` gets them to i
   client's board instead of only publishing to it — decide whether that is a direction worth
   having before wiring it.
 
+## 19. `parity sweep` — the monthly QA sweep (shipped) and what is still open
+
+`parity sweep` (crawl + flows + account-area/adversarial/checkout + Studio cards + trend), the
+`sweeper` agent, `/parity:sweep`, `packages/parity/Dockerfile` and the `docker` publish job landed
+together. Left open, by dependency rather than by effort:
+
+- **Scheduling on the control plane is blocked on platform features, not on code.** `sweep
+  schedule` builds the `JOB_CREATE` payload (k8s cron job, `ghcr.io/decocms/parity`), but the
+  tenant identity this repo's users have reports `jobs: false`, and a container job's secrets
+  (`secretRefs`) are super-admin only. Ask the control-plane team for: `jobs` on the org, the
+  `ghcr.io/decocms/` image prefix allowed, a Secret `parity-sweep-<host>` with
+  `PARITY_LOGIN_*` + `PARITY_STUDIO_*`. Until then the sweep runs anywhere with a browser.
+  `E2E_RUN --schedule` (the `@decocms/qa` journey) already covers a monthly deterministic smoke.
+- **Checkout is VTEX checkout-ui only.** Custom/headless checkouts get `inconclusive` at the
+  first unknown step. A second driver (FastStore checkout, Shopify) is a new file in
+  `engine/flows/`, same `ProbeOutcome` contract.
+- **Evidence on cards is a path unless `--artifacts-url` is given.** Nothing uploads the run dir
+  yet; in the k8s job the screenshots die with the pod. Either upload `screenshots/` to the E2E
+  artifact bucket the control plane already has (`E2E_RUN_GET` returns presigned URLs) or attach
+  them via a Studio upload tool if one appears.
+- **The `sweeper` agent's exploration is unmeasured.** No run has yet shown how many of its new
+  issues survive a human look; `/parity:sweep` should record `confirmed/dropped/new` per run so
+  the budget (`explore_minutes`) can be tuned on data.
+- **Selector discovery is the sweep's weakest link** (the user's own warning). Every probe that
+  depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
+  the summary card — the next step is to read those lists across sites and add defaults.
+
 ---
 
 ## Priority order for a follow-up PR
@@ -596,6 +623,8 @@ What is actually left, most useful first:
    porter tiering with data instead of a guess.
 4. **17b/17c — verify `vtex-cms login` against real SSO** and pin the unseen response shapes.
 5. **§18 — Studio board follow-ups** (assignee, the new lanes, whether the orchestrator reads it).
+   **§19 — sweep follow-ups**: platform `jobs` feature for the cron job, artifact upload for card
+   evidence, a non-VTEX checkout driver.
 6. **16e** — the heatmap mask ceiling, once more than one site has been measured.
 
 Two calls belong to a person, not a queue: the name of the isolated-component command

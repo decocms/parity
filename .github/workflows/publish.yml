@@ -57,6 +57,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.next }}
+      parity_changed: ${{ steps.changes.outputs.parity }}
     # See ci.yml for why: an unbounded step holds its runner for 6 hours, and
     # a starved pool is how one registry stall cancelled three queued
     # publishes on 2026-09-21. This job is ~2 minutes when healthy.
@@ -355,3 +358,42 @@ jobs:
                 -H 'Content-Type: application/json' \
                 -d @-
           echo "Notified Discord: $TAG"
+
+  # Container for `parity sweep schedule` (the control-plane k8s cron job) and anyone who wants
+  # the CLI without a local Playwright. Built FROM the npm version this run just published, so
+  # the image tag and the package version are the same code. Only when the CLI changed: a
+  # docs-only or plugin-only merge publishes npm (version bump) but has nothing new to containerize.
+  docker:
+    needs: publish
+    if: needs.publish.outputs.parity_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # npm is eventually consistent after publish; the install inside the build retries once.
+      - name: Wait for npm to serve the new version
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            if npm view "@decocms/parity@${{ needs.publish.outputs.version }}" version >/dev/null 2>&1; then exit 0; fi
+            sleep 10
+          done
+          echo "npm never served @decocms/parity@${{ needs.publish.outputs.version }}" >&2
+          exit 1
+      - uses: docker/build-push-action@v6
+        with:
+          context: packages/parity
+          push: true
+          build-args: PARITY_VERSION=${{ needs.publish.outputs.version }}
+          tags: |
+            ghcr.io/decocms/parity:${{ needs.publish.outputs.version }}
+            ghcr.io/decocms/parity:latest
