@@ -215,11 +215,13 @@ export async function crawlSite(
 }
 
 function rank(kind: PageKind): number {
+  // Templates first (plp, pdp — the per-kind samples must fill before `other` eats the cap: on
+  // the first real store 1300 two-segment "other" paths starved the PDP sample to zero).
   return kind === "home"
     ? 0
     : kind === "plp"
       ? 1
-      : kind === "other"
+      : kind === "pdp"
         ? 2
         : kind === "search"
           ? 3

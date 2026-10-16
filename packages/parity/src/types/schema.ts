@@ -337,11 +337,13 @@ export const FlowCapture = z.object({
   pages: z.array(PageCapture),
   steps: z.array(StepCapture).optional(),
   totalDurationMs: z.number(),
+  /** `parity sweep`: one .webm per page the flow opened, renamed `<flow>-<viewport>-<n>.webm`. */
+  videoPaths: z.array(z.string()).optional(),
 });
 export type FlowCapture = z.infer<typeof FlowCapture>;
 
 export const EvidenceRef = z.object({
-  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html"]),
+  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video"]),
   path: z.string(),
   label: z.string().optional(),
 });

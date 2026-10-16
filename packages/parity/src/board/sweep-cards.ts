@@ -75,7 +75,8 @@ export function issueCardTitle(issue: Issue): string {
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
     .replace(/\s+/g, " ")
     .trim();
-  const head = `${QA_PREFIX} ${issue.page ? `[${truncate(issue.page, 60)}] ` : ""}${issue.check}: `;
+  const page = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const head = `${QA_PREFIX} ${page ? `[${truncate(page, 60)}] ` : ""}${issue.check}: `;
   return `${head}${truncate(summary, Math.max(20, 140 - head.length))}`;
 }
 
@@ -84,16 +85,20 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
     `Severidade: ${issue.severity}${issue.recurring ? " · RECORRENTE (já estava no sweep anterior)" : ""}`,
     `Categoria: ${issue.category} · Check: ${issue.check}`,
   ];
-  if (issue.page) lines.push(`Página: ${new URL(issue.page, run.url).toString()}`);
+  const pagePath = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  if (pagePath) lines.push(`Página: ${new URL(pagePath, run.url).toString()}`);
   const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
   if (viewport) lines.push(`Viewport: ${viewport}`);
   lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
   if (issue.details) lines.push("", issue.details);
   if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
-  const shots = (issue.evidence ?? []).filter((e) => e.kind === "screenshot" && e.path);
-  if (shots.length) {
+  const media = (issue.evidence ?? []).filter(
+    (e) => (e.kind === "screenshot" || e.kind === "video") && e.path,
+  );
+  if (media.length) {
     lines.push("", "## Evidência");
-    for (const s of shots.slice(0, 3)) lines.push(`- ${evidenceRef(s.path, run)}`);
+    for (const m of media.slice(0, 4))
+      lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${evidenceRef(m.path, run)}`);
   }
   if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
   lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
@@ -106,7 +111,7 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
 
 function evidenceRef(path: string, run: SweepRunInfo): string {
   if (!run.artifactsUrl) return path;
-  const idx = path.indexOf("/screenshots/");
+  const idx = Math.max(path.indexOf("/screenshots/"), path.indexOf("/videos/"));
   const rel = idx >= 0 ? path.slice(idx + 1) : (path.split("/").pop() ?? path);
   return `${run.artifactsUrl.replace(/\/$/, "")}/${rel}`;
 }
@@ -198,12 +203,34 @@ export interface FileResult {
   entries: FilePlanEntry[];
 }
 
-/** Which findings become cards. Pure, exported for the test. */
+/** One key per distinct defect: same check, same page, same text — regardless of viewport or how many captures saw it. */
+function issueKey(issue: Issue): string {
+  const summary = issue.summary
+    .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    .replace(/\s*\(×\d+\)$/, "");
+  const page = (issue.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
+  return `${issue.check}|${page}|${summary.toLowerCase().slice(0, 160)}`;
+}
+
+/**
+ * Which findings become cards. Pure, exported for the test.
+ *
+ * Dedup is the load-bearing part: `parity e2e` captures the home once per flow, so the same
+ * hydration error shows up nine times in `allIssues` — nine cards for one bug is the fastest way
+ * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted).
+ */
 export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "medium"): Issue[] {
   const max = SEVERITY_RANK[minSeverity];
+  const seen = new Set<string>();
   return issues
     .filter((i) => !i.inconclusive && !i.accepted && SEVERITY_RANK[i.severity] <= max)
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+    .filter((i) => {
+      const k = issueKey(i);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
 }
 
 /** Decide create / update / regression per finding against the live board. Pure, exported for the test. */
@@ -215,8 +242,12 @@ export function planCards(
   const byTitle = new Map(existing.map((t) => [t.title, t]));
   const month = monthOf(run.timestamp);
   const entries: FilePlanEntry[] = [];
+  const planned = new Set<string>();
   for (const issue of issues) {
     const title = issueCardTitle(issue);
+    // Two findings can collapse onto one title (truncation); the board must still get one card.
+    if (planned.has(title)) continue;
+    planned.add(title);
     const found = byTitle.get(title);
     if (!found) {
       entries.push({ action: "create", title, issue });

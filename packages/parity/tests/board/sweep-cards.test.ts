@@ -116,12 +116,13 @@ describe("card text", () => {
 
 describe("selectIssues / planCards", () => {
   it("filters by severity and drops inconclusive/accepted — those are not bugs to file", () => {
+    // Distinct summaries: identical ones would (correctly) collapse into one card.
     const list = [
-      issue({ id: "a", severity: "low" }),
-      issue({ id: "b", severity: "medium" }),
-      issue({ id: "c", severity: "critical", inconclusive: true }),
-      issue({ id: "d", severity: "high", accepted: { note: "known" } }),
-      issue({ id: "e", severity: "critical" }),
+      issue({ id: "a", severity: "low", summary: "a" }),
+      issue({ id: "b", severity: "medium", summary: "b" }),
+      issue({ id: "c", severity: "critical", inconclusive: true, summary: "c" }),
+      issue({ id: "d", severity: "high", accepted: { note: "known" }, summary: "d" }),
+      issue({ id: "e", severity: "critical", summary: "e" }),
     ];
     expect(selectIssues(list).map((i) => i.id)).toEqual(["e", "b"]);
     expect(selectIssues(list, "low").map((i) => i.id)).toEqual(["e", "b", "a"]);
@@ -183,5 +184,42 @@ describe("fileSweepCards", () => {
       dryRun: true,
     });
     expect(ok.created).toBe(1);
+  });
+});
+
+describe("selectIssues dedup", () => {
+  it("collapses the same defect seen on several captures/viewports into one card", () => {
+    const base = issue({
+      check: "audit-console",
+      page: "/::desktop",
+      summary: "[desktop] [hydration] Minified React error #418 (×3)",
+    });
+    const list = [
+      base,
+      issue({
+        ...base,
+        id: "dup-1",
+        page: "/::mobile",
+        summary: "[mobile] [hydration] Minified React error #418",
+      }),
+      issue({ ...base, id: "dup-2", page: "/::desktop" }),
+      issue({ ...base, id: "other", page: "/vestidos::desktop" }),
+    ];
+    const picked = selectIssues(list, "low");
+    expect(picked.map((i) => i.page)).toEqual(["/::desktop", "/vestidos::desktop"]);
+    expect(issueCardTitle(picked[0]!)).toBe(
+      "[QA] [/] audit-console: [hydration] Minified React error #418 (×3)",
+    );
+    expect(issueCardBody(picked[0]!, run)).toContain("Página: https://shop.example/");
+  });
+
+  it("lists a flow video as evidence", () => {
+    const b = issueCardBody(
+      issue({
+        evidence: [{ kind: "video", path: "/out/runs/r1/videos/adversarial-desktop-1.webm" }],
+      }),
+      { ...run, artifactsUrl: "https://cdn.example/r1" },
+    );
+    expect(b).toContain("vídeo: https://cdn.example/r1/videos/adversarial-desktop-1.webm");
   });
 });

@@ -84,6 +84,7 @@ export async function flowAccountArea(ctx: FlowContext): Promise<FlowResult> {
       verdict: "ok",
       summary: "Sessão logada detectada no header",
     });
+    errors.markBaseline();
 
     let firstOkPath: string | null = null;
     const notFound: string[] = [];
@@ -134,12 +135,12 @@ export async function flowAccountArea(ctx: FlowContext): Promise<FlowResult> {
         });
         continue;
       }
-      if (errors.pageErrors.length) {
+      if (errors.novel().length) {
         await record(name, t, {
           verdict: "bug",
           severity: "medium",
-          summary: `Área logada ${path}: ${errors.pageErrors.length} erro(s) de runtime`,
-          actual: errors.pageErrors[0],
+          summary: `Área logada ${path}: ${errors.novel().length} erro(s) de runtime`,
+          actual: errors.novel()[0],
           reproduction: repro,
           url,
         });

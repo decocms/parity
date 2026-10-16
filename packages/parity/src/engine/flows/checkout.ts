@@ -166,6 +166,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
       return { pages, steps };
     }
     await record({ verdict: "ok", summary: "Carrinho semeado com 1 item" }, t);
+    errors.markBaseline();
 
     // 2. reach-checkout
     t = Date.now();
@@ -478,7 +479,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
           severity: "critical",
           summary: "Checkout não chegou à etapa de pagamento",
           expected: "Lista de meios de pagamento",
-          actual: `URL ${page.url()}${errors.pageErrors[0] ? ` · erro: ${errors.pageErrors[0]}` : ""}`,
+          actual: `URL ${page.url()}${errors.novel()[0] ? ` · erro: ${errors.novel()[0]}` : ""}`,
           reproduction: [
             "Adicionar item",
             "Ir ao checkout",
@@ -565,7 +566,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
           severity: "critical",
           summary: "Pedido Pix não foi concluído",
           expected: "Página de pedido realizado com QR/código Pix",
-          actual: `URL ${page.url()}${errors.pageErrors[0] ? ` · erro: ${errors.pageErrors[0]}` : ""}`,
+          actual: `URL ${page.url()}${errors.novel()[0] ? ` · erro: ${errors.novel()[0]}` : ""}`,
           reproduction: ["Checkout até o pagamento", "Selecionar Pix", "Finalizar compra"],
           url: page.url(),
         },

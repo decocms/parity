@@ -43,7 +43,7 @@ export function sweepFlows(ctx: CheckContext): CheckResult {
         continue;
       }
       if (d.verdict !== "bug") continue;
-      issues.push(issueFromProbe(flow.flow, step, d));
+      issues.push(issueFromProbe(flow.flow, step, d, flow.videoPaths ?? []));
     }
   }
 
@@ -69,7 +69,12 @@ export function sweepFlows(ctx: CheckContext): CheckResult {
   };
 }
 
-function issueFromProbe(flow: string, step: StepCapture, d: ProbeDetail): Issue {
+function issueFromProbe(
+  flow: string,
+  step: StepCapture,
+  d: ProbeDetail,
+  videoPaths: string[],
+): Issue {
   const page = step.url ? safePath(step.url) : undefined;
   const lines: string[] = [];
   if (d.expected) lines.push(`Esperado: ${d.expected}`);
@@ -86,9 +91,13 @@ function issueFromProbe(flow: string, step: StepCapture, d: ProbeDetail): Issue 
     check: "sweep-flows",
     summary: `[${step.viewport}] ${step.note ?? step.actionDescription ?? step.name}`,
     details: lines.length ? lines.join("\n") : undefined,
-    evidence: step.screenshotPath
-      ? [{ kind: "screenshot", path: step.screenshotPath, label: step.name }]
-      : [],
+    evidence: [
+      ...(step.screenshotPath
+        ? [{ kind: "screenshot" as const, path: step.screenshotPath, label: step.name }]
+        : []),
+      // The whole flow's recording: the probe's moment is in there, with the motion around it.
+      ...videoPaths.map((path) => ({ kind: "video" as const, path, label: `${flow} recording` })),
+    ],
     reproduction: d.reproduction?.map((r, i) => `${i + 1}. ${r}`).join("\n"),
     suggestedFix: d.suggestedFix,
   };

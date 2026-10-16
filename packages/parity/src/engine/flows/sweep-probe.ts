@@ -59,17 +59,46 @@ export function isProbeDetail(d: unknown): d is ProbeDetail {
   );
 }
 
-/** Runtime errors the page threw while a probe ran — the strongest evidence a probe can carry. */
+/**
+ * Runtime errors the page threw while a probe ran — the strongest evidence a probe can carry,
+ * IF they are new. Real stores throw on every page (`readCookieClient is not defined` and React
+ * #418 on each load of the first store this ran against); `audit-console` already reports those.
+ * A probe only gets to claim an error it CAUSED, so the collector keeps a baseline of what the
+ * site throws anyway (`markBaseline()` after a benign visit) and `novel()` is what probes read.
+ */
 export interface PageErrorCollector {
   pageErrors: string[];
   dialogs: string[];
+  /** Errors seen during benign navigation; anything matching is background noise, not a finding. */
+  baseline: Set<string>;
+  /** Fold the errors seen so far into the baseline and clear. Call after a known-good page load. */
+  markBaseline(): void;
+  /** Errors since the last reset that are NOT in the baseline. */
+  novel(): string[];
   reset(): void;
+}
+
+/** Same error, different page/stack/ids → same key. */
+export function errorKey(msg: string): string {
+  return msg
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, "<url>")
+    .replace(/\d+/g, "<n>")
+    .slice(0, 120);
 }
 
 export function attachPageErrorCollector(page: Page): PageErrorCollector {
   const state: PageErrorCollector = {
     pageErrors: [],
     dialogs: [],
+    baseline: new Set(),
+    markBaseline() {
+      for (const e of state.pageErrors) state.baseline.add(errorKey(e));
+      state.reset();
+    },
+    novel() {
+      return state.pageErrors.filter((e) => !state.baseline.has(errorKey(e)));
+    },
     reset() {
       state.pageErrors.length = 0;
       state.dialogs.length = 0;
@@ -119,7 +148,7 @@ export async function probeStep(args: ProbeStepArgs): Promise<StepCapture> {
     actual: outcome.actual,
     reproduction: outcome.reproduction,
     suggestedFix: outcome.suggestedFix,
-    pageErrors: errors?.pageErrors.slice(0, 5),
+    pageErrors: errors?.novel().slice(0, 5),
   };
   ctx.onStep?.({
     phase: "end",

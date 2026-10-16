@@ -3,7 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
-import type { Browser } from "playwright";
+import { renameSync } from "node:fs";
+import type { Browser, Video } from "playwright";
 import { aggregateAudit, runAuditForPage } from "../audit/index.ts";
 import { ALL_CHECKS, type CheckContext } from "../checks/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
@@ -286,11 +287,29 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     }
     for (const viewport of viewports) {
       if (watchdogTimedOut) break;
-      const ctx = await newContext(browser, { viewport });
+      // Sweep: record every page as .webm and keep the site's motion. A sweep's reader wants to
+      // SEE the drawer open; the freeze that makes `run`'s pixel diff stable would show a page
+      // where nothing ever moves. Costs determinism on overlay timing — accepted for this mode.
+      const videosDir = opts.sweep ? join(paths.runDir, "videos") : undefined;
+      const ctx = await newContext(browser, {
+        viewport,
+        ...(videosDir ? { recordVideo: { dir: videosDir }, keepMotion: true } : {}),
+      });
       await installVitalsCollector(ctx);
+      // Which pages each flow opened, so their videos can be renamed after the context closes.
+      const flowVideos: { flow: FlowName; cap: FlowCapture | null; videos: Video[] }[] = [];
+      let currentFlow: (typeof flowVideos)[number] | null = null;
+      if (videosDir) {
+        ctx.on("page", (p) => {
+          const v = p.video();
+          if (v && currentFlow) currentFlow.videos.push(v);
+        });
+      }
       for (const flow of flows) {
         if (watchdogTimedOut) break;
         if (spinner) spinner.text = `[${viewport}] flow "${flow}"…`;
+        currentFlow = { flow, cap: null, videos: [] };
+        flowVideos.push(currentFlow);
         try {
           const cap = await runFlow(flow, {
             baseUrl: opts.url,
@@ -307,6 +326,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
             allowOrder: opts.sweep?.allowOrder,
           });
           allFlows.push(cap);
+          currentFlow.cap = cap;
           for (const p of cap.pages) allPages.push(p);
           // Learn from this real single-site run: successful steps promote
           // their selectors (verified), failures deprecate them. This is how
@@ -320,6 +340,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
         }
       }
       await ctx.close().catch(() => undefined);
+      // Videos are finalized on context close; only now do they have a stable path to rename.
+      if (videosDir) await collectFlowVideos(flowVideos, videosDir, viewport);
     }
     // Sweep: walk the site AFTER the flows, in its own context, so a wedged crawl page can never
     // cost a flow and the flows' logged-in session is not what the crawl sees.
@@ -506,6 +528,31 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   if (opts.open) await openReport(paths.reportHtml);
   if (worstSev && failOn.includes(worstSev as Issue["severity"])) return 1;
   return 0;
+}
+
+/**
+ * Rename each flow's recordings to `<flow>-<viewport>-<n>.webm` and list them on the capture.
+ * Best-effort per file: a video Playwright failed to finalize costs one path, not the run.
+ */
+async function collectFlowVideos(
+  flowVideos: { flow: FlowName; cap: FlowCapture | null; videos: Video[] }[],
+  videosDir: string,
+  viewport: Viewport,
+): Promise<void> {
+  for (const entry of flowVideos) {
+    const paths: string[] = [];
+    for (const [i, v] of entry.videos.entries()) {
+      try {
+        const from = await v.path();
+        const to = join(videosDir, `${entry.flow}-${viewport}-${i + 1}.webm`);
+        renameSync(from, to);
+        paths.push(to);
+      } catch {
+        /* unfinished recording — skip */
+      }
+    }
+    if (entry.cap && paths.length) entry.cap.videoPaths = paths;
+  }
 }
 
 function hostOf(url: string): string {

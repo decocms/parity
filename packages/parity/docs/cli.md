@@ -1711,10 +1711,19 @@ parity sweep file --run <runId> --board studio --yes          # file an earlier 
 parity sweep schedule --url https://store.example --org acme  # print the control-plane JOB_CREATE payload
 ```
 
+**Video, not just screenshots.** In sweep mode every flow page is recorded
+(`<run>/videos/<flow>-<viewport>-<n>.webm`) and the animation freeze that keeps `parity run`'s
+pixel diff stable is OFF — the point is to see the drawer slide, the modal fade, the carousel
+move. Each sweep finding carries its flow's recording as `video` evidence; the `sweeper` agent
+reviews motion from it (frame extraction), and a person can just watch it. The crawl is not
+recorded (150 pages of video for status/console checks would be noise). Runtime errors the store
+throws on a plain page load are a baseline, not a finding: a probe only reports errors it caused.
+
 **Cards.** One per finding ≥ `--min-severity` (default `medium`), status `triage`, title
 `[QA] [<page>] <check>: <summary>` (dedup boundary, as in the issue loop), body ≤ 1200 chars with
-severity, URL, viewport, expected/actual, numbered reproduction, screenshots (links when
-`--artifacts-url` is set), fix hint and run id. A finding that already has an open card gets its
+severity, URL, viewport, expected/actual, numbered reproduction, screenshots and videos (links
+when `--artifacts-url` is set), fix hint and run id. The same defect seen on several captures or
+viewports (the home is captured once per flow) is one card, not nine. A finding that already has an open card gets its
 description refreshed plus a `[parity] ainda reproduz no sweep <mês>` comment; one whose card was
 closed gets a new card suffixed `(regressão <mês>)`. Plus one summary card per host-month
 (`[QA] Sweep <host> <YYYY-MM>`) with totals, crawl coverage, flows, trend, the cards opened and

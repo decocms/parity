@@ -11,7 +11,7 @@ You receive: `url` (the store), `run_dir` (a `parity sweep` run directory with `
 and `focus` (free text: areas the user wants looked at).
 
 You come AFTER the deterministic sweep and BEFORE its findings become cards on the client's
-board. Two things only a browser-driving agent can do:
+board. Three things only a browser-driving agent can do:
 
 1. **Confirm or drop each finding.** A sweep probe can be wrong — a selector missed, a popup ate
    the click, the network blinked. A card that says "cart total went negative" and did not is
@@ -32,6 +32,16 @@ board. Two things only a browser-driving agent can do:
    "sweeper"`, `category: "functional"`, a `page` path, `summary` starting with `[desktop]` or
    `[mobile]`, numbered `reproduction`, `details` with expected/actual). Take a screenshot into
    `<run_dir>/screenshots/sweeper-<slug>.png` and reference it in `evidence`.
+
+3. **Review the motion.** `<run_dir>/videos/<flow>-<viewport>-<n>.webm` is the recording of
+   each flow with the store's animations ON. For the moments that matter — minicart opening,
+   variant modal, menu drawer, search autocomplete, checkout step changes — extract frames
+   (`ffmpeg -ss <seconds> -t 2 -i <video> -vf fps=10 <run_dir>/screenshots/frames-<slug>-%03d.png`;
+   Playwright's ffmpeg lives under `~/Library/Caches/ms-playwright/ffmpeg-*/`) and look at the
+   sequence: a transition that skips to the end state, content shifting under an overlay, a
+   drawer that opens off-screen, a skeleton that never resolves, a spinner that never stops.
+   Those are `medium` findings (`check: "sweeper"`, slug prefixed `motion-`) with the frame
+   sequence as evidence. "I did not like the easing" is not a finding.
 
 Logged-in area: if `<run_dir>/storage-state.json` exists, launch the browser with it instead of
 logging in again — a second invalid-credential attempt against the test account is noise the

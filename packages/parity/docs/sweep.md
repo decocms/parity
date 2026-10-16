@@ -35,6 +35,29 @@ tasks with enough detail to be picked up without re-investigating.
 Adding a probe = adding an object to `PROBES` in `src/engine/flows/adversarial.ts`. It returns a
 `ProbeOutcome` (`ok` / `bug` + severity + reproduction / `inconclusive`); nothing else to register.
 
+### Video: how animations get validated
+
+A screenshot cannot show a drawer that jumps instead of sliding, a carousel that stutters or a
+modal that never fades in. In sweep mode the flows' browser context records every page
+(`<run>/videos/<flow>-<viewport>-<n>.webm`, Playwright `recordVideo`) and the animation freeze
+the comparison commands apply is **off** (`keepMotion`), so the recording shows the store's real
+motion. Each finding from a sweep flow carries its flow's video as `video` evidence; on the card
+it is listed under *Evidência* (a link when `--artifacts-url` is set).
+
+Reviewing motion is the `sweeper` agent's job (and a person's): extract frames around the moment
+(`ffmpeg -ss <t> -t 2 -i adversarial-desktop-1.webm -vf fps=10 frames/%03d.png` — Playwright
+ships ffmpeg under `~/Library/Caches/ms-playwright/ffmpeg-*/`) and look for the transition
+skipping, content shifting under the overlay, or the end state never arriving. The crawl is not
+recorded; `parity states` remains the deterministic prod-vs-cand motion diff.
+
+### Runtime errors: baseline, not finding
+
+Real stores throw on every page load (the first store this ran against threw
+`readCookieClient is not defined` and React #418 everywhere). `audit-console` reports those once
+per page. A probe therefore records what the site throws on a benign visit (home, a plain search)
+as its **baseline** and only flags runtime errors it caused — otherwise every probe on such a
+store is a false "bug".
+
 ### Three verdicts, on purpose
 
 `inconclusive` means the probe could not run — the input was not found, the page never settled,

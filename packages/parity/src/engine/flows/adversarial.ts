@@ -118,13 +118,13 @@ function probeUrl(
             "Validar/sanear o parâmetro no loader e cair num fallback (página 1, 404 amigável) em vez de propagar o erro.",
         };
       }
-      if (errors.pageErrors.length) {
+      if (errors.novel().length) {
         return {
           verdict: "bug",
           severity: "medium",
-          summary: `${describe}: ${errors.pageErrors.length} erro(s) de runtime no browser`,
+          summary: `${describe}: ${errors.novel().length} erro(s) de runtime no browser`,
           expected: "Nenhum erro não tratado no console",
-          actual: errors.pageErrors[0],
+          actual: errors.novel()[0],
           reproduction: repro,
           url,
         };
@@ -185,7 +185,7 @@ async function submitSearch(page: Page, input: Locator, term: string): Promise<v
 /** Learn the search URL shape from a benign term so the hostile ones can go straight to it. */
 const learnSearch: Probe = {
   name: "learn-search-url",
-  async run(page, ctx, t) {
+  async run(page, ctx, t, errors) {
     await safeGoto(page, ctx.baseUrl);
     await dismissOverlays(page, ctx).catch(() => undefined);
     const input = await openSearchInput(page, ctx);
@@ -196,6 +196,8 @@ const learnSearch: Probe = {
       };
     const term = `parity${Date.now().toString(36).slice(-4)}`;
     await submitSearch(page, input, term);
+    // A benign search is the baseline for the hostile ones.
+    errors.markBaseline();
     const url = page.url();
     if (url.includes(term)) {
       t.searchUrlTemplate = url.replace(term, SEARCH_TERM_PLACEHOLDER);
@@ -259,12 +261,12 @@ function searchProbe(
       }
       const extra = check.extra ? await check.extra(page, errors) : null;
       if (extra) return { ...extra, url, reproduction: extra.reproduction ?? [`Abrir ${url}`] };
-      if (errors.pageErrors.length) {
+      if (errors.novel().length) {
         return {
           verdict: "bug",
           severity: "medium",
-          summary: `${describe}: ${errors.pageErrors.length} erro(s) de runtime`,
-          actual: errors.pageErrors[0],
+          summary: `${describe}: ${errors.novel().length} erro(s) de runtime`,
+          actual: errors.novel()[0],
           reproduction: [`Abrir ${url}`],
           url,
         };
@@ -354,13 +356,13 @@ function cartQtyProbe(name: string, value: string, describe: string): Probe {
         "Adicionar um produto ao carrinho e abrir o minicart",
         `Digitar ${JSON.stringify(value)} no campo de quantidade e confirmar`,
       ];
-      if (errors.pageErrors.length) {
+      if (errors.novel().length) {
         return {
           verdict: "bug",
           severity: "high",
-          summary: `${describe}: erro de runtime (${errors.pageErrors[0]})`,
+          summary: `${describe}: erro de runtime (${errors.novel()[0]})`,
           expected: "Quantidade rejeitada ou normalizada, sem erro",
-          actual: errors.pageErrors[0],
+          actual: errors.novel()[0],
           reproduction: repro,
         };
       }
@@ -422,13 +424,13 @@ const doubleAdd: Probe = {
     await waitForCartMutation(page, ctx, (x) => (x.qty ?? 0) > 0, 4_000);
     const countAfter = await readCartCount(page, ctx);
     const repro = [`Abrir ${t.pdpUrl}`, "Clicar duas vezes rapidamente em comprar"];
-    if (errors.pageErrors.length) {
+    if (errors.novel().length) {
       return {
         verdict: "bug",
         severity: "medium",
-        summary: `Duplo clique no comprar: erro de runtime (${errors.pageErrors[0]})`,
+        summary: `Duplo clique no comprar: erro de runtime (${errors.novel()[0]})`,
         expected: "Segundo clique ignorado ou quantidade +2, sem erro",
-        actual: errors.pageErrors[0],
+        actual: errors.novel()[0],
         reproduction: repro,
         url: t.pdpUrl,
       };
@@ -551,13 +553,13 @@ const cepInvalid: Probe = {
     await input.locator.press("Enter").catch(() => undefined);
     await page.waitForTimeout(2_500);
     const repro = [`Abrir ${t.pdpUrl}`, "Digitar 00000-000 no cálculo de frete e confirmar"];
-    if (errors.pageErrors.length) {
+    if (errors.novel().length) {
       return {
         verdict: "bug",
         severity: "medium",
-        summary: `CEP inválido: erro de runtime (${errors.pageErrors[0]})`,
+        summary: `CEP inválido: erro de runtime (${errors.novel()[0]})`,
         expected: "Mensagem 'CEP inválido/não encontrado'",
-        actual: errors.pageErrors[0],
+        actual: errors.novel()[0],
         reproduction: repro,
         url: t.pdpUrl,
       };
@@ -655,6 +657,8 @@ export async function flowAdversarial(ctx: FlowContext): Promise<FlowResult> {
       durationMs: home.durationMs,
     });
     if (home.status >= 400) return { pages, steps };
+    // What the store throws on a plain home load is noise for every probe below.
+    errors.markBaseline();
 
     // Discover a PLP/PDP up front; the cart seed may refine them.
     const plp = ctx.rc.plpUrlHint
