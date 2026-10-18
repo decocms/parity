@@ -29,6 +29,7 @@ import {
   fileSweepCards,
   hostOf,
 } from "../board/sweep-cards.ts";
+import { a11yIssues, probeA11y } from "../engine/a11y-audit.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
@@ -154,6 +155,9 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     } else {
       console.log(chalk.dim("  trend: first sweep of this host"));
     }
+    const missed = missedFloors(readReport(done.reportJson) ?? { flowCaptures: [] });
+    if (missed.length)
+      console.log(chalk.yellow(`  não alcançado (${missed.length}): ${missed.join(", ")}`));
     const unverified = readUnverified(done.reportJson);
     if (unverified.length) {
       console.log(
@@ -200,7 +204,7 @@ interface RawSweepReport {
   totals?: SweepRunInfo["totals"];
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   flowChecks?: { name: string; status: string; summary: string }[];
-  flowCaptures?: { flow: string; viewport: string; steps?: { status: string }[] }[];
+  flowCaptures?: { flow: string; viewport: string; steps?: { name?: string; status: string }[] }[];
   trend?: SweepRunInfo["trend"];
 }
 
@@ -296,10 +300,16 @@ async function addProbeFindings(
   );
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
+  const listing = menu.find((v) => v.listingUi && v.products > 0);
+  const a11y = await probeA11y(
+    url,
+    listing ? new URL(listing.link.href).pathname : undefined,
+  ).catch(() => []);
   const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
   const issues = [
     ...overlayIssues(probes),
     ...menuLinkIssues(menu),
+    ...a11yIssues(a11y),
     // --specs given but no tests/qa: say so, a missing suite is not a passing one.
     ...(specsRepo ? regressionIssues(regression) : []),
   ];
@@ -317,6 +327,38 @@ async function addProbeFindings(
   if (!json) {
     for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
   }
+}
+
+/**
+ * What every sweep has to have reached, or it says so. A run whose cart never filled reports no
+ * cart bugs — not because there are none, but because nothing was tried — and its summary looked
+ * as clean as a store with a perfect cart. Each floor is a shopper milestone; one not reached in
+ * any viewport is listed as "não alcançado" on the run and on the board's summary card
+ * (Antithesis calls these "sometimes" properties: they fail when never true). Pure, exported for
+ * the test.
+ */
+export function missedFloors(report: Pick<RawSweepReport, "flowCaptures" | "allIssues">): string[] {
+  const caps = report.flowCaptures ?? [];
+  const ok = (flow: string, step: string) =>
+    caps.some(
+      (f) => f.flow === flow && (f.steps ?? []).some((s) => s.name === step && s.status === "ok"),
+    );
+  const ran = (flow: string) => caps.some((f) => f.flow === flow);
+  const searchEmpty = (report.allIssues ?? []).some(
+    (i) => i.check === "search-results" && !i.inconclusive,
+  );
+  const floors: [string, boolean][] = [
+    [
+      "adicionar ao carrinho",
+      ok("purchase-journey", "add-to-cart") || ok("cart-interactions", "seed-cart"),
+    ],
+    ["escolher uma variante", ok("purchase-journey", "select-variant")],
+    ["busca com resultado", ok("search", "submit-results") && !searchEmpty],
+    ["chegar ao checkout", ok("purchase-journey", "go-checkout")],
+  ];
+  if (ran("checkout")) floors.push(["selecionar Pix", ok("checkout", "select-payment")]);
+  if (ran("account-area")) floors.push(["área logada", ok("account-area", "verify-session")]);
+  return floors.filter(([, reached]) => !reached).map(([name]) => name);
 }
 
 /** `flow/probe` names the sweep check reported as not verified. */
@@ -419,7 +461,10 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     artifactsUrl: opts.artifactsUrl,
     totals: report.totals ?? countTotals(issues),
     crawl: report.crawl,
-    unverified: readUnverified(paths.reportJson),
+    unverified: [
+      ...missedFloors(report).map((f) => `não alcançado: ${f}`),
+      ...readUnverified(paths.reportJson),
+    ],
     trend: report.trend ?? null,
     flows: (report.flowCaptures ?? []).map((f) => ({
       flow: f.flow,

@@ -6,6 +6,7 @@ import {
   buildScheduleJob,
   diffIssues,
   mergeIssues,
+  missedFloors,
   selectSweepFlows,
 } from "../../src/commands/sweep.ts";
 import type { Issue } from "../../src/types/schema.ts";
@@ -165,5 +166,63 @@ describe("buildScheduleJob", () => {
     ]);
     expect(target.secretRefs).toEqual(["parity-sweep-shop-example"]);
     expect(JSON.stringify(job)).not.toMatch(/PASSWORD=|TOKEN=/);
+  });
+});
+
+describe("missedFloors", () => {
+  const cap = (flow: string, steps: [string, string][]) => ({
+    flow,
+    viewport: "desktop",
+    steps: steps.map(([name, status]) => ({ name, status })),
+  });
+
+  it("a run that reached every milestone misses nothing", () => {
+    expect(
+      missedFloors({
+        flowCaptures: [
+          cap("purchase-journey", [
+            ["add-to-cart", "ok"],
+            ["select-variant", "ok"],
+            ["go-checkout", "ok"],
+          ]),
+          cap("search", [["submit-results", "ok"]]),
+        ],
+        allIssues: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("an out-of-stock store, an empty search and a checkout that never got to Pix are said out loud", () => {
+    const missed = missedFloors({
+      flowCaptures: [
+        cap("purchase-journey", [
+          ["select-variant", "skipped"],
+          ["add-to-cart", "failed"],
+        ]),
+        cap("cart-interactions", [["seed-cart", "skipped"]]),
+        cap("search", [["submit-results", "ok"]]),
+        cap("checkout", [["select-payment", "skipped"]]),
+      ],
+      allIssues: [
+        {
+          id: "s",
+          severity: "high",
+          category: "functional",
+          check: "search-results",
+          summary: "0",
+        },
+      ],
+    });
+    expect(missed).toEqual([
+      "adicionar ao carrinho",
+      "escolher uma variante",
+      "busca com resultado",
+      "chegar ao checkout",
+      "selecionar Pix",
+    ]);
+  });
+
+  it("an empty report misses every base floor — nothing tried is not everything passed", () => {
+    expect(missedFloors({ flowCaptures: [] })).toHaveLength(4);
   });
 });
