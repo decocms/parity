@@ -299,7 +299,6 @@ export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
         summary: `${tag} Categoria do menu "${label}" abre sem nenhum produto (${path})`,
         details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar. Causas comuns: coleção vazia no catálogo, query/coleção errada no CMS, ou o loader da listagem falhando.`,
       });
-      continue;
     }
   }
   return issues;
