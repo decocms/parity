@@ -110,8 +110,10 @@ the store before turning it on; keep the default (stop with Pix selected, screen
 
 ## Cards on the board
 
-- One card per finding at or above `--min-severity` (default `medium`), status `triage`.
-- Title: `[QA] [<page>] <check>: <summary>` — the dedup key. Body ≤ 1200 chars: severity,
+- One card per finding at or above `--min-severity` (default `medium`), status `triage`. The same
+  defect on several pages (a template-wide 404, a missing canonical, page weight) is one card with
+  no page in the title and the affected pages listed in the body.
+- Title: `[QA] [<page>] <check>: <summary>`, without the `(×N)` count — the dedup key. Body ≤ 1200 chars: severity,
   category, absolute URL, viewport, expected/actual, numbered reproduction, screenshots, fix hint,
   run id. With `--artifacts-url https://…/` screenshot paths become links.
 - Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.

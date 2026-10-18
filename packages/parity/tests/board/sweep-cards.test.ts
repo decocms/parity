@@ -237,12 +237,52 @@ describe("selectIssues dedup", () => {
       issue({ ...base, id: "dup-2", page: "/::desktop" }),
       issue({ ...base, id: "other", page: "/vestidos::desktop" }),
     ];
-    const picked = selectIssues(list, "low");
-    expect(picked.map((i) => i.page)).toEqual(["/::desktop", "/vestidos::desktop"]);
+    const picked = selectIssues(list.slice(0, 3), "low");
+    expect(picked.map((i) => i.page)).toEqual(["/::desktop"]);
     expect(issueCardTitle(picked[0]!)).toBe(
-      "[QA] [/] audit-console: [hydration] Minified React error #418 (×3)",
+      "[QA] [/] audit-console: [hydration] Minified React error #418",
     );
     expect(issueCardBody(picked[0]!, run)).toContain("Página: https://shop.example/");
+  });
+
+  it("collapses the same defect across pages into one card that lists them, with a page-free title", () => {
+    const at = (page: string, mb: string) =>
+      issue({
+        id: page,
+        check: "audit-network",
+        page: `${page}::desktop`,
+        summary: `[desktop] Page peso ${mb}MB total — acima de 5MB`,
+      });
+    const picked = selectIssues([at("/", "18.9"), at("/men", "17.1"), at("/women", "16.7")], "low");
+    expect(picked).toHaveLength(1);
+    expect(picked[0]!.page).toBeUndefined();
+    expect(issueCardTitle(picked[0]!)).toBe(
+      "[QA] audit-network: Page peso 18.9MB total — acima de 5MB",
+    );
+    const body = issueCardBody(picked[0]!, run);
+    expect(body).toContain("Páginas afetadas (3):");
+    for (const p of ["- /", "- /men", "- /women"]) expect(body).toContain(p);
+  });
+
+  it("keeps different defects apart even when only a number differs", () => {
+    const picked = selectIssues(
+      [
+        issue({
+          id: "a",
+          check: "audit-console",
+          page: "/::desktop",
+          summary: "[desktop] Minified React error #418",
+        }),
+        issue({
+          id: "b",
+          check: "audit-console",
+          page: "/men::desktop",
+          summary: "[desktop] Minified React error #423",
+        }),
+      ],
+      "low",
+    );
+    expect(picked).toHaveLength(2);
   });
 
   it("lists a flow video as evidence", () => {

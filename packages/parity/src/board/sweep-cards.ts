@@ -73,6 +73,9 @@ function monthOf(iso: string): string {
 export function issueCardTitle(issue: Issue): string {
   const summary = issue.summary
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    // The occurrence count moves every month; in the title it would turn the same 404 into a
+    // new card each sweep instead of updating last month's.
+    .replace(/\s*\(×\d+\)$/, "")
     .replace(/\s+/g, " ")
     .trim();
   const page = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
@@ -203,13 +206,27 @@ export interface FileResult {
   entries: FilePlanEntry[];
 }
 
-/** One key per distinct defect: same check, same page, same text — regardless of viewport or how many captures saw it. */
+const pageOf = (i: Issue) => (i.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
+
+/**
+ * One key per distinct defect: same check, same text — regardless of viewport, how many captures
+ * saw it, or which page. A template-wide 404 or a missing canonical shows up on every crawled
+ * page; one card per page buried the three real bugs of the first storefront-tanstack sweep under
+ * seventeen copies of one. The page path and the numbers are cut out of the text so "Page peso
+ * 18.9MB" on / and "17.1MB" on /men are the same finding.
+ */
 function issueKey(issue: Issue): string {
-  const summary = issue.summary
+  const page = pageOf(issue);
+  let summary = issue.summary
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
     .replace(/\s*\(×\d+\)$/, "");
-  const page = (issue.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
-  return `${issue.check}|${page}|${summary.toLowerCase().slice(0, 160)}`;
+  if (page) summary = summary.split(page).join("");
+  // Only measurements are blanked, never bare integers: React #418 and #423 are different bugs.
+  summary = summary
+    .replace(/::(mobile|desktop|tablet)/g, "")
+    .replace(/\d+(\.\d+)?\s*(MB|KB|ms|%)/gi, "#")
+    .replace(/\b\d+\.\d+\b/g, "#");
+  return `${issue.check}|${summary.toLowerCase().slice(0, 160)}`;
 }
 
 /**
@@ -217,20 +234,36 @@ function issueKey(issue: Issue): string {
  *
  * Dedup is the load-bearing part: `parity e2e` captures the home once per flow, so the same
  * hydration error shows up nine times in `allIssues` — nine cards for one bug is the fastest way
- * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted).
+ * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted); when
+ * the same defect hit several pages, the card drops the page from its title and lists them all.
  */
 export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "medium"): Issue[] {
   const max = SEVERITY_RANK[minSeverity];
-  const seen = new Set<string>();
-  return issues
+  const groups = new Map<string, Issue[]>();
+  for (const i of issues
     .filter((i) => !i.inconclusive && !i.accepted && SEVERITY_RANK[i.severity] <= max)
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-    .filter((i) => {
-      const k = issueKey(i);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])) {
+    const k = issueKey(i);
+    const g = groups.get(k);
+    if (g) g.push(i);
+    else groups.set(k, [i]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0]!;
+    const pages = [...new Set(group.map(pageOf).filter(Boolean))];
+    if (pages.length < 2) return first;
+    const list = pages.slice(0, 15).map((p) => `- ${p}`);
+    if (pages.length > 15) list.push(`- … +${pages.length - 15}`);
+    return {
+      ...first,
+      // No page and no count in the title: planCards matches last month's card by title, and
+      // "14 páginas" becoming "15 páginas" would open a duplicate instead of updating it.
+      page: undefined,
+      details: [`Páginas afetadas (${pages.length}):`, ...list, first.details ?? ""]
+        .join("\n")
+        .trim(),
+    };
+  });
 }
 
 /** Decide create / update / regression per finding against the live board. Pure, exported for the test. */
