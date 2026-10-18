@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { Page } from "playwright";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import type { Issue } from "../types/schema.ts";
 import { parseViewport } from "./section.ts";
 
 /**
@@ -182,7 +183,15 @@ async function measureTrigger(
   page: Page,
   url: string,
   trigger: string,
-  opts: { open?: string; close?: string; anchor: string; waitMs: number; settleMs: number },
+  opts: {
+    open?: string;
+    close?: string;
+    anchor: string;
+    waitMs: number;
+    settleMs: number;
+    /** Runs while the overlay is open, after the open frame is read. */
+    onOpen?: () => Promise<void>;
+  },
 ): Promise<TriggerResult> {
   const fail = (reason: string): TriggerResult => ({
     trigger,
@@ -221,6 +230,7 @@ async function measureTrigger(
   }
   await page.waitForTimeout(opts.settleMs);
   const open = await readFrame(page, opts.anchor);
+  await opts.onOpen?.();
 
   if (opts.close) {
     await page
@@ -320,4 +330,142 @@ export async function overlayCommand(opts: OverlayOptions): Promise<number> {
     );
   }
   return code;
+}
+
+/* ─────────────────────────── sweep probe ─────────────────────────── */
+
+export interface OverlayTarget {
+  /** What the shopper opens — "minicart", "busca", "menu". Names the card. */
+  label: string;
+  selectors: string[];
+}
+
+export interface OverlayProbe {
+  label: string;
+  result: TriggerResult;
+  /** `scrollbar-gutter` on `<html>` while the overlay was open — "auto" is the missing fix. */
+  gutterOpen: string | null;
+}
+
+/**
+ * The sweep's use of this command: open each drawer the store has on the home, at a desktop
+ * viewport with real scrollbars, and keep what moved. Flows cannot measure it — they run with
+ * scrollbars hidden so their screenshots stay comparable — so this is its own browser.
+ *
+ * A target whose selectors match nothing visible is skipped, not inconclusive: a store without a
+ * hamburger on desktop has no menu drawer to judge.
+ *
+ * Linux only, in practice. macOS headless Chromium draws overlay scrollbars, so every page reads
+ * "no scrollbar at rest" and comes back inconclusive — correctly. Forcing a classic one with a
+ * styled `::-webkit-scrollbar` was tried and is wrong: such a scrollbar ignores
+ * `scrollbar-gutter: stable` under a scroll lock, so a page with the fix still "shifts" 15px.
+ * Measured both ways in the Playwright Linux image, where native scrollbars behave.
+ */
+export async function probeOverlays(
+  url: string,
+  targets: OverlayTarget[],
+  opts: { viewport?: string; anchor?: string } = {},
+): Promise<OverlayProbe[]> {
+  const viewport = parseViewport(opts.viewport ?? "desktop");
+  if (!viewport) return [];
+  const anchor = opts.anchor ?? "header a";
+  const browser = await launchBrowser({ headless: true, showScrollbars: true });
+  const out: OverlayProbe[] = [];
+  try {
+    const ctx = await newContext(browser, { viewport });
+    const page = await ctx.newPage();
+    try {
+      for (const t of targets) {
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+        await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+        // Default selector lists are broad: `[aria-label*='cart']` also matches an add-to-cart
+        // button that opens nothing. A candidate that opened no overlay is the wrong element, not
+        // a verdict — try the next one (bounded: each try is a page load).
+        let best: { result: TriggerResult; gutterOpen: string | null } | undefined;
+        let tries = 0;
+        for (const sel of t.selectors) {
+          if (tries >= 4) break;
+          const n = await page
+            .locator(`${sel} >> visible=true`)
+            .count()
+            .catch(() => 0);
+          if (n === 0) continue;
+          tries++;
+          let gutterOpen: string | null = null;
+          const result = await measureTrigger(page, url, sel, {
+            anchor,
+            waitMs: 1_500,
+            settleMs: 400,
+            onOpen: async () => {
+              gutterOpen = await page
+                .evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter)
+                .catch(() => null);
+            },
+          });
+          best = { result, gutterOpen };
+          const wrongElement =
+            result.status === "inconclusive" &&
+            /no overlay opened|could not be clicked|matched no visible/.test(result.reason ?? "");
+          if (!wrongElement) break;
+        }
+        if (!best) continue;
+        const { result, gutterOpen } = best;
+        out.push({ label: t.label, result, gutterOpen });
+      }
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+  return out;
+}
+
+/** Probes → report issues. Pure, exported for the test. */
+export function overlayIssues(probes: OverlayProbe[]): Issue[] {
+  const issues: Issue[] = [];
+  for (const { label, result: r, gutterOpen } of probes) {
+    const id = `sweep:overlay:${label}`;
+    if (r.status === "inconclusive") {
+      issues.push({
+        id,
+        severity: "medium",
+        category: "visual",
+        check: "overlay-layout-shift",
+        page: "/",
+        summary: `[desktop] Deslocamento ao abrir ${label}: não medido (${r.reason ?? "inconclusivo"})`,
+        inconclusive: true,
+      });
+      continue;
+    }
+    if (r.status !== "shift") continue;
+    const px = Math.max(...r.shifts.map((s) => Math.abs(s.to - s.from)));
+    const px1 = Math.round(px * 10) / 10;
+    issues.push({
+      id,
+      severity: "medium",
+      category: "visual",
+      check: "overlay-layout-shift",
+      page: "/",
+      summary: `[desktop] Abrir ${label} desloca a página ${px1}px na horizontal — scroll lock sem scrollbar-gutter`,
+      details: [
+        `Esperado: com o ${label} aberto, o conteúdo atrás dele não se move.`,
+        `Observado: o scroll lock remove a barra de rolagem e a página alarga ${px1}px; o header e todo conteúdo centralizado pulam para o lado ao abrir${r.shifts.some((s) => s.phase === "closed") ? " e voltam ao fechar" : ""}.`,
+        `scrollbar-gutter no <html> com o ${label} aberto: ${gutterOpen ?? "?"}`,
+        "",
+        ...r.shifts.map(
+          (s) =>
+            `- ${s.phase} ${s.metric}: ${s.from} → ${s.to} (${s.to - s.from > 0 ? "+" : ""}${Math.round((s.to - s.from) * 100) / 100}px)`,
+        ),
+      ].join("\n"),
+      reproduction: [
+        "1. Abrir a home num desktop com barra de rolagem clássica (Windows, ou macOS com 'Mostrar barras de rolagem: sempre').",
+        `2. Clicar em \`${r.trigger}\` (${label}).`,
+        "3. Observar o header: ele pula para a direita quando o drawer abre.",
+      ].join("\n"),
+      suggestedFix:
+        "Enquanto o scroll lock estiver ativo, aplicar `scrollbar-gutter: stable` no `html` (ex.: `html:has(.drawer-toggle:checked) { scrollbar-gutter: stable }`, ou no mesmo lugar que seta `overflow: hidden`). Não deixar o gutter permanente: ele estreita páginas com barra overlay. Alternativa: compensar com `padding-right` igual à largura da barra.",
+    });
+  }
+  return issues;
 }

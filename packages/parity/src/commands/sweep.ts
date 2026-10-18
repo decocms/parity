@@ -22,17 +22,20 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { z } from "zod";
+import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
 import {
   type FileResult,
   type SweepRunInfo,
   fileSweepCards,
   hostOf,
 } from "../board/sweep-cards.ts";
-import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
+import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
+import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
 import { type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
+import { overlayIssues, probeOverlays } from "./overlay.ts";
 
 export interface SweepCommandOptions {
   url: string;
@@ -135,6 +138,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     reportHtml: string;
   };
 
+  await addOverlayFindings(opts.url, done.reportJson, rc, opts.json);
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
     if (trend) {
@@ -261,6 +265,40 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
   };
   writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   return report.trend;
+}
+
+/**
+ * Drawers that shove the page sideways when they open. Runs after the flows, in its own browser
+ * with real scrollbars (see `probeOverlays`), and appends to report.json so the trend, the board
+ * and the sweeper see it like any other finding. The HTML report is already written and does not
+ * list these.
+ */
+async function addOverlayFindings(
+  url: string,
+  reportJson: string,
+  rc: ReturnType<typeof loadParityRc>,
+  json?: boolean,
+): Promise<void> {
+  const probes = await probeOverlays(url, [
+    { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
+    { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
+    { label: "menu", selectors: HAMBURGER_SELECTORS },
+  ]).catch(() => []);
+  const issues = overlayIssues(probes);
+  const report = readReport(reportJson);
+  if (!report || !issues.length) return;
+  report.allIssues = [...(report.allIssues ?? []), ...issues];
+  const t = report.totals as Record<string, number> | undefined;
+  if (t) {
+    for (const i of issues.filter((x) => !x.inconclusive)) {
+      t.issues = (t.issues ?? 0) + 1;
+      t[i.severity] = (t[i.severity] ?? 0) + 1;
+    }
+  }
+  writeFileSync(reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  if (!json) {
+    for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
+  }
 }
 
 /** `flow/probe` names the sweep check reported as not verified. */

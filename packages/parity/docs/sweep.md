@@ -17,6 +17,7 @@ tasks with enough detail to be picked up without re-investigating.
 | `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
 | Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
 | Checks | every parity check in single-site mode + `sweep-flows` | nothing |
+| Drawers | open minicart, search and menu on the home (desktop, real scrollbars, own browser); a scroll lock that widens the page → `overlay-layout-shift` (medium) with the `scrollbar-gutter: stable` fix. Same measurement as `parity overlay` | Linux — macOS draws overlay scrollbars, so locally every drawer reads inconclusive |
 | Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
 | Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |
 
