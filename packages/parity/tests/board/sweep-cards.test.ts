@@ -264,6 +264,31 @@ describe("selectIssues dedup", () => {
     for (const p of ["- /", "- /men", "- /women"]) expect(body).toContain(p);
   });
 
+  it("reads the page from every spelling a check uses, so titles name a path and they dedup", () => {
+    const spell = (id: string, page: string) =>
+      issue({
+        id,
+        check: "picture-missing-dims",
+        page,
+        summary: "[desktop] 4 <Picture><img/> sem width/height",
+      });
+    const picked = selectIssues(
+      [
+        spell("a", "desktop:https://shop.example/men"),
+        spell("b", "mobile:https://shop.example/men"),
+        spell("c", "/men::desktop"),
+      ],
+      "low",
+    );
+    expect(picked).toHaveLength(1);
+    expect(issueCardTitle(picked[0]!)).toBe(
+      "[QA] [/men] picture-missing-dims: 4 <Picture><img/> sem width/height",
+    );
+    expect(
+      issueCardTitle(issue({ page: "https://shop.example/products/onsen-robe-48014290813105" })),
+    ).toContain("[/products/onsen-robe-48014290813105]");
+  });
+
   it("keeps different defects apart even when only a number differs", () => {
     const picked = selectIssues(
       [

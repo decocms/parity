@@ -69,6 +69,24 @@ function monthOf(iso: string): string {
   return iso.slice(0, 7);
 }
 
+/**
+ * The page as a path. Checks key pages three ways — `/men::desktop`, `desktop:https://host/men`,
+ * or the absolute URL — and a card title cut at 60 chars of `https://host/products/on…` names
+ * no page at all, while the three spellings of one page never dedup against each other.
+ */
+function pageOf(i: Issue): string {
+  const raw = (i.page ?? "")
+    .replace(/::(mobile|desktop|tablet)$/, "")
+    .replace(/^(mobile|desktop|tablet):/, "");
+  if (!/^https?:\/\//.test(raw)) return raw;
+  try {
+    const u = new URL(raw);
+    return u.pathname + u.search;
+  } catch {
+    return raw;
+  }
+}
+
 /** `[QA] [/vestidos?page=9999] sweep-flows: PLP ?page=9999: HTTP 500` */
 export function issueCardTitle(issue: Issue): string {
   const summary = issue.summary
@@ -78,7 +96,7 @@ export function issueCardTitle(issue: Issue): string {
     .replace(/\s*\(×\d+\)$/, "")
     .replace(/\s+/g, " ")
     .trim();
-  const page = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const page = pageOf(issue);
   const head = `${QA_PREFIX} ${page ? `[${truncate(page, 60)}] ` : ""}${issue.check}: `;
   return `${head}${truncate(summary, Math.max(20, 140 - head.length))}`;
 }
@@ -88,7 +106,7 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
     `Severidade: ${issue.severity}${issue.recurring ? " · RECORRENTE (já estava no sweep anterior)" : ""}`,
     `Categoria: ${issue.category} · Check: ${issue.check}`,
   ];
-  const pagePath = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const pagePath = pageOf(issue);
   if (pagePath) lines.push(`Página: ${new URL(pagePath, run.url).toString()}`);
   const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
   if (viewport) lines.push(`Viewport: ${viewport}`);
@@ -205,8 +223,6 @@ export interface FileResult {
   summaryRef?: string;
   entries: FilePlanEntry[];
 }
-
-const pageOf = (i: Issue) => (i.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
 
 /**
  * One key per distinct defect: same check, same text — regardless of viewport, how many captures

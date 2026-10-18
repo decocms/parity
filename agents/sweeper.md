@@ -22,6 +22,14 @@ board. Three things only a browser-driving agent can do:
    honest attempts → add its `id` to `dropped`. Could not even attempt (page down, login wall) →
    leave it alone and say so in your result.
 
+   Then the probes the sweep could NOT judge — `report.json` → `allIssues` with `inconclusive:
+   true`, and the "não verificado" list the sweep prints (adversarial probes whose seed failed, a
+   flow whose selector was not found). Those are exactly where a person clicking through does
+   better than a script: try each one by hand. Works → nothing to file. Broken → a new issue as
+   in step 2, citing the probe id. Still cannot reach it (out-of-stock catalog, login wall) →
+   list the id in `unattempted` with the reason. An `inconclusive` that is parity's own
+   measurement failing (`[capture-timeout]`, `[browser-disconnected]`) is not a probe — skip it.
+
 2. **Explore what the probes did not.** Spend `explore_minutes` trying to break the store the way
    a shopper would, on pages and interactions the sweep did not cover: combine two filters then
    paginate; sort then change page size; pick an out-of-stock variant; change the CEP with a full
