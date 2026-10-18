@@ -419,3 +419,29 @@ describe("evidence on the board", () => {
     }
   });
 });
+
+describe("regression spec on the card", () => {
+  it("carries the whole test outside the body cap, with where to commit it", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const spec = join(tmp.path, "variant-image.spec.ts");
+      const src = `import { test, expect } from "@playwright/test";\ntest("lilac shows lilac", async ({ page }) => {\n  ${"// step\n  ".repeat(60)}await expect(page.getByRole("img").first()).toHaveAttribute("src", /lila/);\n});\n`;
+      writeFileSync(spec, src);
+      const r = recorder();
+      await fileSweepCards(
+        [issue({ details: "x".repeat(3000), evidence: [{ kind: "spec", path: spec }] })],
+        run,
+        cfg,
+        { call: r.call, upload: async () => null },
+      );
+      const body = r.calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE")!.args
+        .description as string;
+      expect(body).toContain("## Teste de regressão");
+      expect(body).toContain("tests/qa/variant-image.spec.ts");
+      expect(body).toContain('toHaveAttribute("src", /lila/)'); // the end of the test survived
+      expect(body).toContain("cortado"); // the details were still capped
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});

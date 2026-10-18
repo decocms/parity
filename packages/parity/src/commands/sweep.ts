@@ -31,6 +31,7 @@ import {
 } from "../board/sweep-cards.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
+import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
@@ -47,6 +48,8 @@ export interface SweepCommandOptions {
   /** Explicit flow list; default is every flow the config enables. */
   flows?: string;
   skipAdversarial?: boolean;
+  /** Store repo checkout whose tests/qa regression suite runs against the site. */
+  specs?: string;
   allowOrder?: boolean;
   board?: string;
   yes?: boolean;
@@ -139,7 +142,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     reportHtml: string;
   };
 
-  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json);
+  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json, opts.specs);
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
     if (trend) {
@@ -281,6 +284,7 @@ async function addProbeFindings(
   reportJson: string,
   rc: ReturnType<typeof loadParityRc>,
   json?: boolean,
+  specsRepo?: string,
 ): Promise<void> {
   const probes = await probeOverlays(url, [
     { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
@@ -292,7 +296,13 @@ async function addProbeFindings(
   );
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
-  const issues = [...overlayIssues(probes), ...menuLinkIssues(menu)];
+  const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
+  const issues = [
+    ...overlayIssues(probes),
+    ...menuLinkIssues(menu),
+    // --specs given but no tests/qa: say so, a missing suite is not a passing one.
+    ...(specsRepo ? regressionIssues(regression) : []),
+  ];
   const report = readReport(reportJson);
   if (!report || !issues.length) return;
   report.allIssues = [...(report.allIssues ?? []), ...issues];
@@ -395,6 +405,11 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
   }
 
   const agent = readSweeperIssues(paths.runDir);
+  // The agent writes evidence relative to the run dir ("screenshots/x.png"); upload and spec
+  // reading resolve paths from the cwd, where those do not exist.
+  for (const i of agent.issues)
+    for (const e of i.evidence ?? [])
+      if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
   const issues = mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped);
   const info: SweepRunInfo = {
     runId,

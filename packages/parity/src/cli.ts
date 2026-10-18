@@ -364,6 +364,10 @@ const sweep = program
   .option("--flows <list>", "Explicit flow list (default: every flow the config enables)")
   .option("--skip-adversarial", "Skip the break-it probes", false)
   .option(
+    "--specs <repoDir>",
+    "Store repo checkout (installed): run its tests/qa regression suite against --url; a test that fails again is a high finding",
+  )
+  .option(
     "--allow-order",
     "Let the checkout flow SUBMIT the Pix order (also needs checkout.placeOrder=true in .parityrc.json). Creates a real unpaid order.",
     false,

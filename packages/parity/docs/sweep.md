@@ -19,6 +19,7 @@ tasks with enough detail to be picked up without re-investigating.
 | Checks | every parity check in single-site mode + `sweep-flows` | nothing |
 | Menu | every header/nav link (after hydration) on desktop, plus what the mobile drawer adds; each opened in a real page (max 40), screenshotted, product cards read. Facts only: 4xx/5xx or error screen → high; "not found" page served 200 (soft 404) → high; listing with filters/sort but no product → high; redirect to home → medium. Whether the page is the RIGHT one for its label ("Ofertas" shows discounts, "Vestidos" shows dresses) is judged by the `sweeper` agent from `<run>/menu-links.json` | nothing; the judgement needs the agent |
 | Drawers | open minicart, search and menu on the home (desktop, real scrollbars, own browser); a scroll lock that widens the page → `overlay-layout-shift` (medium) with the `scrollbar-gutter: stable` fix. Same measurement as `parity overlay` | Linux — macOS draws overlay scrollbars, so locally every drawer reads inconclusive |
+| Regression suite | `--specs <repo checkout>`: runs the store's `tests/qa` Playwright suite (`-c tests/qa/playwright.config.ts`, `BASE_URL=--url`). A test that fails again → `regression-spec` high; a suite that ran nothing (missing install, all skipped, crash) → inconclusive, never a pass | an installed checkout with `@playwright/test` |
 | Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
 | Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |
 
@@ -186,3 +187,18 @@ docker run --rm -e PARITY_LOGIN_EMAIL -e PARITY_LOGIN_PASSWORD -e PARITY_STUDIO_
   -v "$PWD/.parityrc.json:/work/.parityrc.json:ro" -v "$PWD/parity-output:/work/parity-output" \
   ghcr.io/decocms/parity:local sweep --url https://store.example --board studio --yes
 ```
+
+## Regression tests: every fix leaves one in the store's repo
+
+The sweeper writes a Playwright test for each bug it confirms (`<run>/specs/<slug>.spec.ts`), one
+that fails on the site today. The card carries the whole test under "Teste de regressão", and the
+board's agent commits it next to the fix, in `tests/qa/` of the **client's repository**:
+read-only (no order, no account change), no credentials, `baseURL` only, a `test.skip` when the
+catalog no longer has the product, its own `tests/qa/playwright.config.ts`, and no change to the
+repo's `test` script or CI unless the client's team asks. `parity sweep --specs <checkout>` then
+runs that suite every month, so a bug that comes back is a `high` "Regressão" card.
+
+Validated on storefront-tanstack (card #29, variant photo): the test fails on production (bug
+present) and passes on the fix's PR preview. A first version of it skipped every time — its
+"product still offered?" guard ran before hydration — and the run correctly came out
+`inconclusive` ("no test ran") instead of green.

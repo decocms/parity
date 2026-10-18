@@ -12,7 +12,7 @@
  * piece of work from "still open".
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Issue } from "../types/schema.ts";
 import {
   PARITY_COMMENT_PREFIX,
@@ -46,6 +46,8 @@ export interface SweepRunInfo {
   artifactsUrl?: string;
   /** Local evidence path → URL it was uploaded to (the org Library). Wins over `artifactsUrl`. */
   evidenceUrls?: Record<string, string>;
+  /** Regression spec path → its source, so the card carries the test the fix must make pass. */
+  specSources?: Record<string, string>;
   totals: {
     pages: number;
     issues: number;
@@ -106,6 +108,10 @@ export function issueCardTitle(issue: Issue): string {
 }
 
 export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
+  return capBody(issue, run) + specSection(issue, run);
+}
+
+function capBody(issue: Issue, run: SweepRunInfo): string {
   const lines: string[] = [
     `Severidade: ${issue.severity}${issue.recurring ? " · RECORRENTE (já estava no sweep anterior)" : ""}`,
     `Categoria: ${issue.category} · Check: ${issue.check}`,
@@ -152,6 +158,28 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
   const room = CARD_BODY_MAX - (skeleton.length - DETAILS.length) - more.length - 1;
   if (room > 80) return skeleton.replace(DETAILS, `${details.slice(0, room)}\n${more}`);
   return `${body.slice(0, CARD_BODY_MAX - more.length - 2)}\n\n${more}`;
+}
+/**
+ * The regression test, outside the body cap: it is the part the board's agent commits, and a
+ * truncated test is worse than none. Every bug the sweep confirms leaves a test in the store's
+ * repo, so the suite grows with each fix and the next sweep catches a regression.
+ */
+function specSection(issue: Issue, run: SweepRunInfo): string {
+  const spec = (issue.evidence ?? []).find((e) => e.kind === "spec");
+  const src = spec ? run.specSources?.[spec.path] : undefined;
+  if (!spec || !src) return "";
+  const name = spec.path.split("/").pop() ?? "regression.spec.ts";
+  return [
+    "",
+    "",
+    "## Teste de regressão (commitar junto com a correção)",
+    `Falha hoje e deve passar depois da correção. Salvar como \`tests/qa/${name}\` e rodar com \`BASE_URL=<base> npx playwright test -c tests/qa/playwright.config.ts ${name}\` (local: build + preview; na revisão: o preview do PR).`,
+    "Repositório do cliente: só `tests/qa/` (com um `playwright.config.ts` próprio que lê `BASE_URL`) e `@playwright/test` em devDependencies, se ainda não houver. Não alterar o script `test` nem o CI. O teste é só leitura e não pode levar credencial.",
+    "",
+    "```ts",
+    src.trim().slice(0, 4000),
+    "```",
+  ].join("\n");
 }
 
 function evidenceRef(path: string, run: SweepRunInfo): string {
@@ -366,9 +394,10 @@ export async function fileSweepCards(
 
   const selected = selectIssues(issues, opts.minSeverity);
   const entries = planCards(selected, board.items, runIn);
+  const withSpecs = { ...runIn, specSources: readSpecs(entries) };
   const run = opts.dryRun
-    ? runIn
-    : { ...runIn, evidenceUrls: await uploadEvidence(entries, runIn, cfg, call, opts) };
+    ? withSpecs
+    : { ...withSpecs, evidenceUrls: await uploadEvidence(entries, runIn, cfg, call, opts) };
   const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
@@ -437,6 +466,15 @@ export async function fileSweepCards(
     }
   }
   return result;
+}
+
+/** Sources of the regression specs attached to the cards being filed. Missing files are skipped. */
+function readSpecs(entries: FilePlanEntry[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of entries)
+    for (const ev of e.issue?.evidence ?? [])
+      if (ev.kind === "spec" && existsSync(ev.path)) out[ev.path] = readFileSync(ev.path, "utf8");
+  return out;
 }
 
 /** The screenshots and videos the cards will show, uploaded once each. Missing files are skipped. */

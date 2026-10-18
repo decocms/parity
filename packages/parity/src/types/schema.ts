@@ -343,7 +343,8 @@ export const FlowCapture = z.object({
 export type FlowCapture = z.infer<typeof FlowCapture>;
 
 export const EvidenceRef = z.object({
-  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video"]),
+  // `spec`: a Playwright regression test the sweeper wrote for a confirmed bug (fails today).
+  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video", "spec"]),
   path: z.string(),
   label: z.string().optional(),
 });
