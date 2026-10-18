@@ -124,12 +124,13 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
   }
   if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
   // The board's agent verifies whatever the card tells it to, and with nothing here it verified on
-  // its dev server: a fix that was "200 locally" stayed 404 on the deployed build. The preview is
-  // the production build. See skills/board-task-writing/SKILL.md.
+  // its dev server: a fix that was "200 locally" stayed 404 on the deployed build. The board's
+  // default prompts have the implementer verify locally and the Reviewer on the preview, so the
+  // card asks for a production build in both. See skills/board-task-writing/SKILL.md.
   lines.push(
     "",
     "## Como verificar",
-    `No preview do PR (build de produção, não o dev server local), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
+    `Com o build de produção (local: \`build\` + \`preview\`, não o dev server; na revisão: o preview do PR), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
   );
   lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
   const skeleton = lines.join("\n");

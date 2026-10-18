@@ -10,12 +10,12 @@ deploy preview builds at `https://pr-<n>-<site>.deco-cx.workers.dev`. It cannot 
 Whatever the card leaves out, it guesses. Two runs on `storefront-tanstack` (2026-10-18) show
 what the guess costs:
 
-- **Cache card:** fixed correctly, but the agent wrote "I couldn't test it on the live site, I
-  didn't find a public address". The card never said where to check. A person had to verify.
+- **Cache card:** fixed correctly, but the implementer wrote "I couldn't test it on the live site,
+  I didn't find a public address". The card never said what to check or where.
 - **404 card:** the card said "Failed to load resource: 404" with no URL. The agent found the
-  request anyway, but its first fix was "200 locally" and still 404 on the preview: the
-  production build re-runs setup and wiped the registration. It got it right only after a
-  comment gave the exact `curl` against the preview and the expected output.
+  request anyway, but its first fix was "200 locally" on the dev server and still 404 on the
+  preview: the production build re-runs setup and wiped the registration. It got it right only
+  after a comment gave the exact `curl` and its expected output.
 
 Both gaps are the card's, not the agent's. A card is done when the agent could close it without
 a human, and a human could check the result in one command.
@@ -36,10 +36,11 @@ Em toda página (94× no console da home). Desktop e mobile.
 1. curl -s -X POST -H 'content-type: application/json' -d '{}' https://<site>/deco/invoke/site/loaders/wishlist
 2. …
 
-## Como verificar (no preview do PR, não local)
+## Como verificar (build de produção, não o dev server)
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
-  https://pr-<n>-<site>.deco-cx.workers.dev/deco/invoke/site/loaders/wishlist
-→ 200. Cole a saída no card antes de pedir review.
+  <base>/deco/invoke/site/loaders/wishlist
+→ 200. Local: `<base>` = `npm run build && npm run preview`, não `vite dev`.
+Na revisão: `<base>` = https://pr-<n>-<site>.deco-cx.workers.dev. Cole a saída no card.
 
 ## Pista
 `src/setup.ts` registra os loaders só para o resolve do CMS; o endpoint de invoke usa outro registro.
@@ -56,12 +57,14 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
    the network audit of the same page before filing.
 2. **Absolute URLs for the page and the request.** A truncated `https://host/products/on…` names
    nothing. Use the path in the title and the full URL in the body.
-3. **A verification command with its expected output, run against the PR preview.** This is the
-   rule that matters most. The agent verifies whatever the card tells it to. If the card says
-   nothing, it verifies on the dev server, and dev is not what ships. Say "no preview do PR, não
-   local". Write the command so a person can paste it: `curl` for network, `parity check <check>
-   --prod <live> --cand <preview> --page <path>` or `parity overlay --url <preview> --trigger
-   <sel>` for behaviour.
+3. **A verification command with its expected output, against a production build.** This is
+   the rule that matters most. The agent verifies whatever the card tells it to, and with nothing
+   it checks on the dev server, which is not what ships. The board's default `in_progress` prompt
+   has the implementer verify locally and not wait for the preview, and the `in_review` Reviewer
+   exercises the preview. So write the command once with a `<base>`: locally that is the
+   production build served (`build` + `preview`), and in review it is the PR preview. Write it so
+   a person can paste it: `curl` for network, `parity check <check> --prod <live> --cand <base>
+   --page <path>` or `parity overlay --url <base> --trigger <sel>` for behaviour.
 4. **Esperado in one line, measurable.** "Should work" cannot be checked. Write "200", "0
    requests > 3000ms", "the header does not move when the minicart opens" instead.
 5. **One defect per card, said once.** The same 404 on 17 pages is one card listing 17 pages.
@@ -79,20 +82,15 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
 Language: the card body follows the board's audience (PT-BR on a Brazilian client's board).
 Code, commands and URLs stay as they are.
 
-## The board prompt: the rule every run inherits
+## Board prompts: read them before adding one
 
-Rule 3 belongs on every card, so put it on the board once. `TASK_BOARD_PROMPT_UPSERT` (deco
-Studio MCP) appends instructions to every Super Agent run started from that board:
-
-```text
-Antes de mover para review: valide a correção no preview do PR
-(https://pr-<n>-<site>.deco-cx.workers.dev), que é o build de produção, não no dev server local.
-Rode o comando de "Como verificar" do card contra o preview e cole a saída no card.
-Se o card não tiver esse comando, escreva um e diga qual foi. "Funcionou local" não é verificação.
-```
-
-`TASK_BOARD_PROMPT_LIST` shows what is set. `TASK_BOARD_PROMPT_DELETE` clears it, and that is
-the only off switch.
+Every board ships default prompts per column (`TASK_BOARD_PROMPT_LIST`). `in_progress`: change
+only what the task needs, make it reachable, verify **locally** and do not wait for the preview.
+`in_review`: review the diff, fix on the PR branch, exercise the **preview**, record what was
+checked, approve or request changes. `TASK_BOARD_PROMPT_UPSERT` **replaces** the prompt on that
+scope, so an "add one rule" upsert silently drops the defaults. Prefer putting the rule on the
+card ("Como verificar"). If a board needs a house rule, list first, then upsert the default text
+with your line added. `TASK_BOARD_PROMPT_DELETE` clears a scope.
 
 ## Monitoring a run
 
