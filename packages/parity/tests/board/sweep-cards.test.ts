@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { StudioConfig, StudioTask, ToolCaller } from "../../src/board/studio.ts";
 import {
   CARD_BODY_MAX,
   type SweepRunInfo,
@@ -10,7 +11,6 @@ import {
   summaryCardBody,
   summaryCardTitle,
 } from "../../src/board/sweep-cards.ts";
-import type { StudioConfig, StudioTask, ToolCaller } from "../../src/board/studio.ts";
 import type { Issue } from "../../src/types/schema.ts";
 
 const cfg: StudioConfig = { url: "https://studio.example", token: "t" };
@@ -54,8 +54,13 @@ function recorder(items: StudioTask[] = [], automations: string[] = []) {
   const call: ToolCaller = async <T>(_c: StudioConfig, name: string, args: unknown) => {
     calls.push({ name, args: args as Record<string, unknown> });
     if (name === "TASK_BOARD_ITEM_LIST") return { items, repos: [], columns: [] } as T;
-    if (name === "TASK_BOARD_AUTOMATION_LIST")
-      return { automations: automations.map((columnKey) => ({ columnKey })) } as T;
+    if (name === "AUTOMATION_LIST")
+      return {
+        automations: automations.map((column_key) => ({
+          active: true,
+          board_triggers: [{ type: "board_column_transition", column_key }],
+        })),
+      } as T;
     if (name === "TASK_BOARD_ITEM_CREATE")
       return {
         item: {
@@ -147,10 +152,7 @@ describe("fileSweepCards", () => {
     const r = recorder();
     const res = await fileSweepCards([issue()], run, cfg, { dryRun: true, call: r.call });
     expect(res.created).toBe(1);
-    expect(r.calls.map((c) => c.name)).toEqual([
-      "TASK_BOARD_ITEM_LIST",
-      "TASK_BOARD_AUTOMATION_LIST",
-    ]);
+    expect(r.calls.map((c) => c.name)).toEqual(["TASK_BOARD_ITEM_LIST", "AUTOMATION_LIST"]);
   });
 
   it("files cards in triage, comments on recurring open cards, and upserts the summary card", async () => {
@@ -184,6 +186,36 @@ describe("fileSweepCards", () => {
       dryRun: true,
     });
     expect(ok.created).toBe(1);
+  });
+
+  it("only an active column-transition trigger counts as automation — not a paused one, not a PR trigger", async () => {
+    const call: ToolCaller = async <T>(_c: StudioConfig, name: string) => {
+      if (name === "TASK_BOARD_ITEM_LIST") return { items: [], repos: [], columns: [] } as T;
+      if (name === "AUTOMATION_LIST")
+        return {
+          automations: [
+            {
+              active: false,
+              board_triggers: [{ type: "board_column_transition", column_key: "triage" }],
+            },
+            { active: true, board_triggers: [{ type: "board_pr_ready", column_key: "triage" }] },
+          ],
+        } as T;
+      return {} as T;
+    };
+    const res = await fileSweepCards([issue()], run, cfg, { call, dryRun: true });
+    expect(res.created).toBe(1);
+  });
+
+  it("scopes cards and the automation lookup to the Studio project when one is configured", async () => {
+    const r = recorder();
+    await fileSweepCards([issue()], run, { ...cfg, project: "vir_abc" }, { call: r.call });
+    const creates = r.calls.filter((c) => c.name === "TASK_BOARD_ITEM_CREATE");
+    expect(creates.length).toBeGreaterThan(0);
+    for (const c of creates) expect(c.args.virtualMcpId).toBe("vir_abc");
+    expect(r.calls.find((c) => c.name === "AUTOMATION_LIST")?.args).toEqual({
+      virtual_mcp_id: "vir_abc",
+    });
   });
 });
 

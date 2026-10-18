@@ -56,6 +56,11 @@ export const LANE_TO_STUDIO: Record<PageColumn, StudioStatus | null> = {
 export interface StudioConfig {
   url: string;
   token: string;
+  /**
+   * Studio project (`vir_…`) the cards belong to — `PARITY_STUDIO_PROJECT`. A card created without
+   * one lands on the org board but on no project board, so the project's Board tab stays empty.
+   */
+  project?: string;
 }
 
 /** What the Studio CLI writes after `decocms auth login`; only the fields parity reads. */
@@ -94,7 +99,8 @@ export function studioConfigFromEnv(
 ): StudioConfig | null {
   const url = env.PARITY_STUDIO_URL;
   const token = env.PARITY_STUDIO_TOKEN;
-  if (url && token) return { url: mcpEndpoint(url), token };
+  const project = env.PARITY_STUDIO_PROJECT || undefined;
+  if (url && token) return { url: mcpEndpoint(url), token, project };
 
   const host = url ? new URL(mcpEndpoint(url)).host : "studio.decocms.com";
   const home = env.DECOCMS_HOME || join(env.HOME || homedir(), "deco");
@@ -117,7 +123,7 @@ export function studioConfigFromEnv(
     : env.PARITY_STUDIO_ORG
       ? `${origin}/api/${env.PARITY_STUDIO_ORG}/mcp/self`
       : `${origin}/mcp/self`;
-  return { url: endpoint, token: session.accessToken };
+  return { url: endpoint, token: session.accessToken, project };
 }
 
 function readSessionFile(file: string): StudioSession | null {
@@ -289,6 +295,7 @@ export async function syncBoardToStudio(
       description,
       status,
       ...(opts.repo ? { repo: opts.repo } : {}),
+      ...(cfg.project ? { virtualMcpId: cfg.project } : {}),
     });
     result.created += 1;
     return created.item?.id;
@@ -508,12 +515,16 @@ export async function automatedColumns(
   cfg: StudioConfig,
   call: ToolCaller = callTool,
 ): Promise<string[]> {
-  const res = await call<{ automations?: { columnKey?: string }[] }>(
-    cfg,
-    "TASK_BOARD_AUTOMATION_LIST",
-    {},
-  );
-  return (res.automations ?? []).map((a) => a.columnKey).filter((k): k is string => Boolean(k));
+  // TASK_BOARD_AUTOMATION_LIST is gone; automations are generic now and a board trigger is one
+  // trigger kind among cron/webhook/event. Only an active `board_column_transition` starts a run.
+  const res = await call<{
+    automations?: { active?: boolean; board_triggers?: { type: string; column_key: string }[] }[];
+  }>(cfg, "AUTOMATION_LIST", cfg.project ? { virtual_mcp_id: cfg.project } : {});
+  return (res.automations ?? [])
+    .filter((a) => a.active !== false)
+    .flatMap((a) => a.board_triggers ?? [])
+    .filter((t) => t.type === "board_column_transition")
+    .map((t) => t.column_key);
 }
 
 export async function moveTask(
