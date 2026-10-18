@@ -445,3 +445,27 @@ describe("regression spec on the card", () => {
     }
   });
 });
+
+describe("card-reviewer hooks", () => {
+  it("holding one id drops its whole card — siblings on other pages/viewports do not rebuild it", () => {
+    const at = (id: string, page: string) =>
+      issue({ id, check: "audit-seo", page, summary: "[desktop] <link rel=canonical> ausente" });
+    const all = [at("a", "/::desktop"), at("b", "/men::mobile"), at("c", "/women::desktop")];
+    expect(selectIssues(all, "low")).toHaveLength(1);
+    expect(selectIssues(all, "low", new Set(["b"]))).toEqual([]);
+  });
+
+  it("expected and verify written by the reviewer replace the generic sections", () => {
+    const b = issueCardBody(
+      issue({
+        expected: '200 com {"productIDs":[]}',
+        verify:
+          "curl -s -o /dev/null -w '%{http_code}' -X POST <base>/deco/invoke/site/loaders/wishlist → 200",
+      }),
+      run,
+    );
+    expect(b).toContain("## Esperado\n200 com");
+    expect(b).toContain("## Como verificar\ncurl -s");
+    expect(b).not.toContain("Com o build de produção (local");
+  });
+});

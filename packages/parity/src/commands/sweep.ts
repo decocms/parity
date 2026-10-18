@@ -398,13 +398,78 @@ function readSweeperIssues(runDir: string): { issues: Issue[]; dropped: Set<stri
   if (!existsSync(path)) return { issues: [], dropped: new Set() };
   const parsed = z
     .object({
-      issues: z.array(Issue).default([]),
+      issues: agentIssues,
       /** Ids the agent reproduced and found NOT to be bugs — filtered out of the filing. */
       dropped: z.array(z.string()).default([]),
     })
     .safeParse(JSON.parse(readFileSync(path, "utf8")));
   if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
   return { issues: parsed.data.issues, dropped: new Set(parsed.data.dropped) };
+}
+
+const CARD_REVIEW_FILE = "card-review.json";
+
+/**
+ * Agents write the Issue shape loosely: the first real sweeper runs gave `evidence` as bare paths
+ * and `reproduction` as an array of steps, and `sweep file` threw on the whole file — every
+ * finding lost to one field's shape. Normalize the shapes an agent naturally produces; anything
+ * else still fails loudly. Pure, exported for the test.
+ */
+export function normalizeAgentIssue(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const i = { ...(raw as Record<string, unknown>) };
+  if (Array.isArray(i.reproduction))
+    i.reproduction = i.reproduction
+      .map((step, n) => `${n + 1}. ${String(step).replace(/^\d+[.)]\s*/, "")}`)
+      .join("\n");
+  if (Array.isArray(i.evidence))
+    i.evidence = i.evidence.map((e) =>
+      typeof e === "string"
+        ? {
+            kind: /\.spec\.[tj]s$/.test(e) ? "spec" : /\.webm$/.test(e) ? "video" : "screenshot",
+            path: e,
+          }
+        : e,
+    );
+  return i;
+}
+
+const agentIssues = z.preprocess(
+  (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),
+  z.array(Issue).default([]),
+);
+
+/**
+ * The card-reviewer agent's verdict on a dry run: cards to hold back (with why) and rewrites.
+ * Held cards stay off the board and are listed on the summary card — said out loud, not dropped.
+ */
+function readCardReview(runDir: string): { issues: Issue[]; hold: Map<string, string> } {
+  const path = join(runDir, CARD_REVIEW_FILE);
+  if (!existsSync(path)) return { issues: [], hold: new Map() };
+  const parsed = z
+    .object({
+      issues: agentIssues,
+      hold: z.array(z.object({ id: z.string(), reason: z.string() })).default([]),
+    })
+    .safeParse(JSON.parse(readFileSync(path, "utf8")));
+  if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
+  return {
+    issues: parsed.data.issues,
+    hold: new Map(parsed.data.hold.map((h) => [h.id, h.reason])),
+  };
+}
+
+/** Reviewer rewrites win on id; held ids leave the filing and become summary-card lines. Pure. */
+export function applyCardReview(
+  issues: Issue[],
+  review: { issues: Issue[]; hold: Map<string, string> },
+): { issues: Issue[]; held: string[] } {
+  const held = issues
+    .filter((i) => review.hold.has(i.id))
+    .map((i) => `retido pela revisão: ${i.summary.slice(0, 80)} — ${review.hold.get(i.id)}`);
+  // Held ids stay in the list: selectIssues drops their whole card (see its `hold`), and removing
+  // them here would let their siblings rebuild it.
+  return { issues: mergeIssues(issues, review.issues, new Set()), held };
 }
 
 /** Report issues + agent issues, agent version winning on id, agent-dropped ids removed. Pure. */
@@ -452,7 +517,11 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
   for (const i of agent.issues)
     for (const e of i.evidence ?? [])
       if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
-  const issues = mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped);
+  const review = readCardReview(paths.runDir);
+  const { issues, held } = applyCardReview(
+    mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped),
+    review,
+  );
   const info: SweepRunInfo = {
     runId,
     url: report.url,
@@ -463,6 +532,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     crawl: report.crawl,
     unverified: [
       ...missedFloors(report).map((f) => `não alcançado: ${f}`),
+      ...held,
       ...readUnverified(paths.reportJson),
     ],
     trend: report.trend ?? null,
@@ -481,6 +551,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
       minSeverity,
       repo: opts.repo,
       dryRun: !opts.yes,
+      hold: new Set(review.hold.keys()),
       allowAutomation: opts.allowAutomation,
     });
   } catch (err) {
@@ -494,7 +565,12 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
         runId,
         dryRun: !opts.yes,
         ...result,
-        entries: result.entries.map((e) => ({ action: e.action, title: e.title })),
+        entries: result.entries.map((e) => ({
+          action: e.action,
+          id: e.issue?.id,
+          title: e.title,
+          ...(e.body ? { body: e.body } : {}),
+        })),
       }),
     );
     return 0;

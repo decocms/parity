@@ -41,6 +41,13 @@ Dispatch `sweeper` via the Task tool with `subagent_type: "sweeper"`, passing `u
 `run_dir: parity-output/runs/<runId>`, and any `focus` the user gave. It writes
 `sweeper-issues.json` next to the report and answers with `PARITY_RESULT`.
 
+## Card review (unless `--no-agent`)
+
+Dispatch `card-reviewer` via the Task tool with `subagent_type: "card-reviewer"`, passing
+`run_dir` and the dry-run command `parity sweep file --run <runId> --board studio [--repo R] --json`.
+It is a different agent from the one that wrote the cards on purpose. It writes
+`card-review.json` (rewrites + held cards with reasons) and answers with `PARITY_RESULT`.
+
 ## File (runner)
 
 ```
@@ -53,7 +60,7 @@ Without `--dry-run` from the user, pass `--yes`. If the command refuses because 
 ## Report back
 
 Severity totals, the trend line (new / recurring / resolved vs the previous sweep), the cards
-created (`#keySeq` + title), the summary card, and the "não verificado" list verbatim — those
+created (`#keySeq` + title), the cards the reviewer held and why, the summary card, and the "não verificado" list verbatim — those
 are the places the sweep could not look, and the client should know coverage was bounded.
 
 ## `schedule`

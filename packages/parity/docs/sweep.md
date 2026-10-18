@@ -134,12 +134,14 @@ the store before turning it on; keep the default (stop with Pix selected, screen
 - Refused when `triage` has an automation (each card would start an agent run) unless
   `--allow-automation`. Dry run without `--yes`.
 
-Run → review → file is three steps on purpose:
+Run → review → file is three steps on purpose (review = the `sweeper`, then the `card-reviewer`):
 
 ```sh
 parity sweep --url https://store.example --json            # 1. run
 # 2. (plugin) the `sweeper` agent reproduces findings, drops false positives, explores → sweeper-issues.json
-parity sweep file --run <runId> --board studio --yes       # 3. file (merges sweeper-issues.json)
+# 2b. (plugin) the `card-reviewer` agent reads the dry-run cards against skills/board-task-writing
+#     → card-review.json (rewrites; held cards with a reason, listed on the summary card)
+parity sweep file --run <runId> --board studio --yes       # 3. file (merges both files)
 ```
 
 `/parity:sweep <url>` in Claude Code does all three.

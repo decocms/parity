@@ -380,6 +380,10 @@ export const Issue = z.object({
    * says so instead of reading like a fresh discovery.
    */
   recurring: z.boolean().optional(),
+  /** One measurable line: what should happen. Written by the sweeper / card-reviewer. */
+  expected: z.string().optional(),
+  /** Paste-ready verification (command + expected output); replaces the card's generic one. */
+  verify: z.string().optional(),
 });
 export type Issue = z.infer<typeof Issue>;
 

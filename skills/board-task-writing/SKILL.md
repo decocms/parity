@@ -65,9 +65,19 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
    production build served (`build` + `preview`), and in review it is the PR preview. Write it so
    a person can paste it: `curl` for network, `parity check <check> --prod <live> --cand <base>
    --page <path>` or `parity overlay --url <base> --trigger <sel>` for behaviour.
+   - **Headers come from the edge.** Cache-Control, redirects and anything the worker or CDN
+     sets are not reproduced by a local `build` + `preview` — verify those on the PR preview only,
+     and say so in the card.
+   - **Browser-rendered behaviour** (a CSR listing, a variant switch, a drawer) has no `curl`.
+     The paste-ready check is a Playwright test reading `BASE_URL` — the card's "Teste de
+     regressão" when the sweeper wrote one, `BASE_URL=<base> npx playwright test -c
+     tests/qa/playwright.config.ts <file>`.
+   - Put the check in the issue's `verify` field and the one-line expectation in `expected`: they
+     replace the card's generic "Como verificar" instead of sitting next to it.
 4. **Esperado in one line, measurable.** "Should work" cannot be checked. Write "200", "0
    requests > 3000ms", "the header does not move when the minicart opens" instead.
-5. **One defect per card, said once.** The same 404 on 17 pages is one card listing 17 pages.
+5. **One defect per card, said once — and not one already on the board.** A bug with an open card
+   (or a fix in review) is not filed again; update that card instead. The same 404 on 17 pages is one card listing 17 pages.
    A card per page splits the agent's work and the reviewer's attention. Unrelated defects seen
    together go in separate cards: name them under "Fora de escopo" so the agent does not widen
    the PR.

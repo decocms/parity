@@ -121,6 +121,7 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
   const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
   if (viewport) lines.push(`Viewport: ${viewport}`);
   lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
+  if (issue.expected) lines.push("", "## Esperado", issue.expected);
   const DETAILS = "\u0000details\u0000";
   if (issue.details) lines.push("", DETAILS);
   if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
@@ -145,7 +146,8 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
   lines.push(
     "",
     "## Como verificar",
-    `Com o build de produção (local: \`build\` + \`preview\`, não o dev server; na revisão: o preview do PR), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
+    issue.verify ??
+      `Com o build de produção (local: \`build\` + \`preview\`, não o dev server; na revisão: o preview do PR), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
   );
   lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
   const skeleton = lines.join("\n");
@@ -255,6 +257,8 @@ export function summaryCardBody(
 }
 
 export interface FileOptions {
+  /** Ids the card-reviewer held; any card containing one is not filed. */
+  hold?: Set<string>;
   /** Uploads one evidence file and returns its URL (default: the org Library). Injected by tests. */
   upload?: (localPath: string, libraryPath: string) => Promise<string | null>;
   minSeverity?: Issue["severity"];
@@ -267,6 +271,8 @@ export interface FileOptions {
 export interface FilePlanEntry {
   action: "create" | "update" | "regression" | "skip";
   title: string;
+  /** The card body as it would be filed — what the card-reviewer agent reads in a dry run. */
+  body?: string;
   issue?: Issue;
   existing?: StudioTask;
 }
@@ -309,7 +315,16 @@ function issueKey(issue: Issue): string {
  * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted); when
  * the same defect hit several pages, the card drops the page from its title and lists them all.
  */
-export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "medium"): Issue[] {
+export function selectIssues(
+  issues: Issue[],
+  minSeverity: Issue["severity"] = "medium",
+  /**
+   * Ids the card-reviewer held. A hold drops the whole card (the group), not the one id: removing
+   * only that id let its siblings — the mobile twin, the same defect on another page — rebuild the
+   * card it had just stopped, and the first review had to list 139 ids to hold 31 cards.
+   */
+  hold: Set<string> = new Set(),
+): Issue[] {
   const max = SEVERITY_RANK[minSeverity];
   const groups = new Map<string, Issue[]>();
   for (const i of issues
@@ -320,22 +335,24 @@ export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "
     if (g) g.push(i);
     else groups.set(k, [i]);
   }
-  return [...groups.values()].map((group) => {
-    const first = group[0]!;
-    const pages = [...new Set(group.map(pageOf).filter(Boolean))];
-    if (pages.length < 2) return first;
-    const list = pages.slice(0, 15).map((p) => `- ${p}`);
-    if (pages.length > 15) list.push(`- … +${pages.length - 15}`);
-    return {
-      ...first,
-      // No page and no count in the title: planCards matches last month's card by title, and
-      // "14 páginas" becoming "15 páginas" would open a duplicate instead of updating it.
-      page: undefined,
-      details: [`Páginas afetadas (${pages.length}):`, ...list, first.details ?? ""]
-        .join("\n")
-        .trim(),
-    };
-  });
+  return [...groups.values()]
+    .filter((group) => !group.some((i) => hold.has(i.id)))
+    .map((group) => {
+      const first = group[0]!;
+      const pages = [...new Set(group.map(pageOf).filter(Boolean))];
+      if (pages.length < 2) return first;
+      const list = pages.slice(0, 15).map((p) => `- ${p}`);
+      if (pages.length > 15) list.push(`- … +${pages.length - 15}`);
+      return {
+        ...first,
+        // No page and no count in the title: planCards matches last month's card by title, and
+        // "14 páginas" becoming "15 páginas" would open a duplicate instead of updating it.
+        page: undefined,
+        details: [`Páginas afetadas (${pages.length}):`, ...list, first.details ?? ""]
+          .join("\n")
+          .trim(),
+      };
+    });
 }
 
 /** Decide create / update / regression per finding against the live board. Pure, exported for the test. */
@@ -392,7 +409,7 @@ export async function fileSweepCards(
     );
   }
 
-  const selected = selectIssues(issues, opts.minSeverity);
+  const selected = selectIssues(issues, opts.minSeverity, opts.hold);
   const entries = planCards(selected, board.items, runIn);
   const withSpecs = { ...runIn, specSources: readSpecs(entries) };
   const run = opts.dryRun
@@ -408,6 +425,7 @@ export async function fileSweepCards(
       continue;
     }
     const body = issueCardBody(e.issue!, run);
+    e.body = body;
     if (opts.dryRun) {
       if (e.action === "create") result.created += 1;
       else if (e.action === "update") result.updated += 1;
