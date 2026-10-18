@@ -120,7 +120,9 @@ the store before turning it on; keep the default (stop with Pix selected, screen
 - `[capture-timeout]` / `[browser-disconnected]` console lines are parity's capture giving up, not
   the site: they are `inconclusive` and never become cards. Body ≤ 1200 chars: severity,
   category, absolute URL, viewport, expected/actual, numbered reproduction, screenshots, fix hint,
-  run id. With `--artifacts-url https://…/` screenshot paths become links.
+  run id. Screenshots and videos are uploaded to the org Library (`PUT_PRESIGNED_URL`,
+  `_fs/org/parity-sweep/<host>/<runId>/…`) and render inline for org members; `--artifacts-url`
+  is the fallback when the endpoint names no org.
 - Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.
   Already closed → new card `… (regressão <mês>)`.
 - One summary card per host-month: `[QA] Sweep <host> <YYYY-MM>` — totals, crawl coverage,

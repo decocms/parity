@@ -1,5 +1,12 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { StudioConfig, StudioTask, ToolCaller } from "../../src/board/studio.ts";
+import {
+  type StudioConfig,
+  type StudioTask,
+  type ToolCaller,
+  uploadToLibrary,
+} from "../../src/board/studio.ts";
 import {
   CARD_BODY_MAX,
   type SweepRunInfo,
@@ -12,6 +19,7 @@ import {
   summaryCardTitle,
 } from "../../src/board/sweep-cards.ts";
 import type { Issue } from "../../src/types/schema.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const cfg: StudioConfig = { url: "https://studio.example", token: "t" };
 
@@ -321,5 +329,93 @@ describe("selectIssues dedup", () => {
       { ...run, artifactsUrl: "https://cdn.example/r1" },
     );
     expect(b).toContain("vídeo: https://cdn.example/r1/videos/adversarial-desktop-1.webm");
+  });
+});
+
+describe("evidence on the board", () => {
+  it("uploads each screenshot once and the card shows it inline instead of a local path", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const shots = join(tmp.path, "runs", "r1", "screenshots");
+      mkdirSync(shots, { recursive: true });
+      const shot = join(shots, "pdp-desktop.png");
+      writeFileSync(shot, "png");
+      const missing = join(shots, "gone.png");
+      const uploads: string[] = [];
+      const r = recorder();
+      await fileSweepCards(
+        [
+          issue({
+            evidence: [
+              { kind: "screenshot", path: shot },
+              { kind: "screenshot", path: missing },
+            ],
+          }),
+          issue({
+            id: "b",
+            check: "other",
+            summary: "[desktop] other",
+            evidence: [{ kind: "screenshot", path: shot }],
+          }),
+        ],
+        run,
+        cfg,
+        {
+          call: r.call,
+          upload: async (_local, lib) => {
+            uploads.push(lib);
+            return `https://studio.example/api/acme/fs/org/read?path=${encodeURIComponent(lib)}`;
+          },
+        },
+      );
+      expect(uploads).toEqual([
+        `parity-sweep/shop.example/${run.runId}/screenshots/pdp-desktop.png`,
+      ]);
+      const body = r.calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE")!.args
+        .description as string;
+      expect(body).toContain("![screenshot](https://studio.example/api/acme/fs/org/read?path=");
+      expect(body).not.toContain(shot);
+      expect(body).toContain(missing); // not uploaded → the path stays, as before
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("dry run uploads nothing", async () => {
+    let n = 0;
+    await fileSweepCards(
+      [issue({ evidence: [{ kind: "screenshot", path: "/x.png" }] })],
+      run,
+      cfg,
+      {
+        call: recorder().call,
+        dryRun: true,
+        upload: async () => {
+          n++;
+          return null;
+        },
+      },
+    );
+    expect(n).toBe(0);
+  });
+
+  it("uploadToLibrary reads the org from the endpoint, and gives up without one", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const f = join(tmp.path, "a.png");
+      writeFileSync(f, "png");
+      const call: ToolCaller = async <T>() => ({ url: "https://studio.example/upload/tok" }) as T;
+      const put = (async () => new Response(null, { status: 200 })) as unknown as typeof fetch;
+      const org = { url: "https://studio.example/api/acme/mcp/self", token: "t" };
+      expect(await uploadToLibrary(org, f, "parity-sweep/h/r/a.png", call, put)).toBe(
+        "https://studio.example/api/acme/fs/org/read?path=parity-sweep%2Fh%2Fr%2Fa.png",
+      );
+      const bare = { url: "https://studio.example/mcp/self", token: "t" };
+      expect(await uploadToLibrary(bare, f, "x.png", call, put)).toBeNull();
+      const failing = (async () => new Response(null, { status: 403 })) as unknown as typeof fetch;
+      expect(await uploadToLibrary(org, f, "x.png", call, failing)).toBeNull();
+    } finally {
+      tmp.cleanup();
+    }
   });
 });

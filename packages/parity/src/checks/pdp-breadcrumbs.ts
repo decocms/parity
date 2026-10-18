@@ -2,7 +2,8 @@ import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { hasAnyBreadcrumbSignal } from "./lib/breadcrumb-detect.ts";
 
-const PDP_PATH_REGEX = /\/p\/|\/products?\//i;
+// VTEX's canonical PDP is `/<slug>/p` with nothing after it; `/p/` alone missed every one of them.
+const PDP_PATH_REGEX = /\/p(\/|$|\?|#)|\/products?\//i;
 
 /**
  * PDP breadcrumb presence/parity. Operates on ALREADY-CAPTURED PDP page

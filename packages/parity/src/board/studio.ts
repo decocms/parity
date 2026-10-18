@@ -209,6 +209,50 @@ export function parseRpcBody(body: string): RpcPayload {
   return JSON.parse(last) as RpcPayload;
 }
 
+/**
+ * Put a local file in the org's Library (`org` volume) and return a URL that renders on the board.
+ *
+ * Cards used to carry the screenshot's local path (`/Users/…/screenshots/x.png`), which nobody
+ * reading the board can open. `PUT_PRESIGNED_URL` with a `_fs/` key uploads through Studio, and
+ * `/api/<org>/fs/org/read` serves the file to any logged-in member of the org — and to nobody
+ * else, which is right for screenshots of a client's store. A presigned GET would expire and
+ * leave a broken image on a card that lives for months.
+ *
+ * Null when the endpoint names no org (a bare `/mcp/self` session) or the upload fails: the card
+ * then keeps the path, as before.
+ */
+export async function uploadToLibrary(
+  cfg: StudioConfig,
+  localPath: string,
+  libraryPath: string,
+  call: ToolCaller = callTool,
+  put: typeof fetch = fetch,
+): Promise<string | null> {
+  const base = cfg.url.match(/^(https?:\/\/[^/]+\/api\/[^/]+)\/mcp(\/|$)/)?.[1];
+  if (!base) return null;
+  const contentType = /\.webm$/i.test(localPath)
+    ? "video/webm"
+    : /\.jpe?g$/i.test(localPath)
+      ? "image/jpeg"
+      : "image/png";
+  try {
+    const { url } = await call<{ url?: string }>(cfg, "PUT_PRESIGNED_URL", {
+      key: `_fs/org/${libraryPath}`,
+      contentType,
+    });
+    if (!url) return null;
+    const res = await put(url, {
+      method: "PUT",
+      headers: { "content-type": contentType },
+      body: readFileSync(localPath),
+    });
+    if (!res.ok) return null;
+    return `${base}/fs/org/read?path=${encodeURIComponent(libraryPath)}`;
+  } catch {
+    return null;
+  }
+}
+
 export type ToolCaller = <T>(cfg: StudioConfig, name: string, args: unknown) => Promise<T>;
 
 /** Minimal MCP `tools/call` over StreamableHTTP. Throws with the server's message on failure. */

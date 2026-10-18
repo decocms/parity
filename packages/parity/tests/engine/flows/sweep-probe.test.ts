@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { attachPageErrorCollector, errorKey } from "../../../src/engine/flows/sweep-probe.ts";
+import {
+  attachPageErrorCollector,
+  errorKey,
+  isErrorPageText,
+} from "../../../src/engine/flows/sweep-probe.ts";
 
 /** A page that only knows how to emit events — all the collector uses. */
 function fakePage() {
@@ -63,5 +67,29 @@ describe("attachPageErrorCollector", () => {
     });
     expect(dismissed).toBe(true);
     expect(errors.dialogs).toEqual(["alert: parity-xss"]);
+  });
+});
+
+describe("isErrorPageText", () => {
+  it("a price or free-shipping threshold with 500 is not an error page", () => {
+    for (const t of [
+      "frete grátis acima de r$ 500",
+      "camiseta básica r$ 500,00 em até 10x",
+      "mais de 500 produtos em oferta",
+    ])
+      expect(isErrorPageText(t)).toBe(false);
+  });
+
+  it("real error screens still are", () => {
+    for (const t of [
+      "500 internal server error",
+      "error 500 — something broke",
+      "erro 500",
+      "http 500",
+      "500 | erro no servidor",
+      "application error: a client-side exception has occurred",
+      "algo deu errado. tente novamente",
+    ])
+      expect(isErrorPageText(t)).toBe(true);
   });
 });

@@ -12,6 +12,7 @@
  * piece of work from "still open".
  */
 
+import { existsSync } from "node:fs";
 import type { Issue } from "../types/schema.ts";
 import {
   PARITY_COMMENT_PREFIX,
@@ -21,6 +22,7 @@ import {
   automatedColumns,
   callTool,
   listTasks,
+  uploadToLibrary,
 } from "./studio.ts";
 
 const QA_PREFIX = "[QA]";
@@ -42,6 +44,8 @@ export interface SweepRunInfo {
   reportHtml?: string;
   /** Public base URL where this run's artifacts were uploaded, so screenshot paths become links. */
   artifactsUrl?: string;
+  /** Local evidence path → URL it was uploaded to (the org Library). Wins over `artifactsUrl`. */
+  evidenceUrls?: Record<string, string>;
   totals: {
     pages: number;
     issues: number;
@@ -119,8 +123,13 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
   );
   if (media.length) {
     lines.push("", "## Evidência");
-    for (const m of media.slice(0, 4))
-      lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${evidenceRef(m.path, run)}`);
+    for (const m of media.slice(0, 4)) {
+      const ref = evidenceRef(m.path, run);
+      // A reachable screenshot renders inline; the board shows it without a click.
+      if (m.kind === "screenshot" && /^https?:\/\//.test(ref))
+        lines.push(`![${m.label ?? "screenshot"}](${ref})`);
+      else lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${ref}`);
+    }
   }
   if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
   // The board's agent verifies whatever the card tells it to, and with nothing here it verified on
@@ -146,6 +155,8 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
 }
 
 function evidenceRef(path: string, run: SweepRunInfo): string {
+  const uploaded = run.evidenceUrls?.[path];
+  if (uploaded) return uploaded;
   if (!run.artifactsUrl) return path;
   const idx = Math.max(path.indexOf("/screenshots/"), path.indexOf("/videos/"));
   const rel = idx >= 0 ? path.slice(idx + 1) : (path.split("/").pop() ?? path);
@@ -216,6 +227,8 @@ export function summaryCardBody(
 }
 
 export interface FileOptions {
+  /** Uploads one evidence file and returns its URL (default: the org Library). Injected by tests. */
+  upload?: (localPath: string, libraryPath: string) => Promise<string | null>;
   minSeverity?: Issue["severity"];
   repo?: string;
   dryRun?: boolean;
@@ -353,6 +366,8 @@ export async function fileSweepCards(
 
   const selected = selectIssues(issues, opts.minSeverity);
   const entries = planCards(selected, board.items, run);
+  if (!opts.dryRun)
+    run = { ...run, evidenceUrls: await uploadEvidence(entries, run, cfg, call, opts) };
   const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
@@ -421,6 +436,35 @@ export async function fileSweepCards(
     }
   }
   return result;
+}
+
+/** The screenshots and videos the cards will show, uploaded once each. Missing files are skipped. */
+async function uploadEvidence(
+  entries: FilePlanEntry[],
+  run: SweepRunInfo,
+  cfg: StudioConfig,
+  call: ToolCaller,
+  opts: FileOptions,
+): Promise<Record<string, string>> {
+  const upload =
+    opts.upload ?? ((local: string, lib: string) => uploadToLibrary(cfg, local, lib, call));
+  const paths = new Set<string>();
+  for (const e of entries) {
+    if (e.action === "skip" || !e.issue) continue;
+    for (const m of (e.issue.evidence ?? [])
+      .filter((x) => (x.kind === "screenshot" || x.kind === "video") && x.path)
+      .slice(0, 4))
+      paths.add(m.path);
+  }
+  const out: Record<string, string> = {};
+  for (const p of paths) {
+    if (!existsSync(p)) continue;
+    const idx = Math.max(p.indexOf("/screenshots/"), p.indexOf("/videos/"));
+    const rel = idx >= 0 ? p.slice(idx + 1) : (p.split("/").pop() ?? p);
+    const url = await upload(p, `parity-sweep/${hostOf(run.url)}/${run.runId}/${rel}`);
+    if (url) out[p] = url;
+  }
+  return out;
 }
 
 function refOf(t: StudioTask): string {
