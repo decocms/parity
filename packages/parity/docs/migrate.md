@@ -546,6 +546,8 @@ parity plan board --dir <target>/.parity --board studio
 org's token. `PARITY_STUDIO_URL` alone picks the host and org and keeps the CLI session's
 token. Use `decocms`, not the bare `deco` on your PATH: that is often the legacy
 `deco-cli`, whose session Studio rejects.
+Set `PARITY_STUDIO_PROJECT=vir_…` (the id in the project URL) to put the cards on that
+project's board; without it they land on the org board only.
 
 One card per page in the org's task board, so a client watches progress without a
 terminal. Lanes map onto the board's five fixed columns — `triage`→`triage`,

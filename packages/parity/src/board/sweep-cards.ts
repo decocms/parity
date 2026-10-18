@@ -324,6 +324,7 @@ export async function fileSweepCards(
           : body,
       status: "triage",
       ...(opts.repo ? { repo: opts.repo } : {}),
+      ...(cfg.project ? { virtualMcpId: cfg.project } : {}),
     });
     if (e.action === "regression") result.regressions += 1;
     else result.created += 1;
@@ -350,6 +351,7 @@ export async function fileSweepCards(
         description: sBody,
         status: "triage",
         ...(opts.repo ? { repo: opts.repo } : {}),
+        ...(cfg.project ? { virtualMcpId: cfg.project } : {}),
       });
       result.summaryRef = created.item ? refOf(created.item) : undefined;
     }
