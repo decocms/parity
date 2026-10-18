@@ -111,7 +111,8 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
   const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
   if (viewport) lines.push(`Viewport: ${viewport}`);
   lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
-  if (issue.details) lines.push("", issue.details);
+  const DETAILS = "\u0000details\u0000";
+  if (issue.details) lines.push("", DETAILS);
   if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
   const media = (issue.evidence ?? []).filter(
     (e) => (e.kind === "screenshot" || e.kind === "video") && e.path,
@@ -122,12 +123,25 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
       lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${evidenceRef(m.path, run)}`);
   }
   if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
+  // The board's agent verifies whatever the card tells it to, and with nothing here it verified on
+  // its dev server: a fix that was "200 locally" stayed 404 on the deployed build. The preview is
+  // the production build. See skills/board-task-writing/SKILL.md.
+  lines.push(
+    "",
+    "## Como verificar",
+    `No preview do PR (build de produção, não o dev server local), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
+  );
   lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
-  const body = lines.join("\n");
+  const skeleton = lines.join("\n");
+  const details = issue.details ?? "";
+  const body = skeleton.replace(DETAILS, details);
   if (body.length <= CARD_BODY_MAX) return body;
-  // Over budget: keep the head, point at the report for the rest.
-  const cut = body.slice(0, CARD_BODY_MAX - 120);
-  return `${cut}\n\n…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
+  // Over budget: shorten the details — the long part — and keep the sections around them, so
+  // "Como verificar" survives. Cutting the tail instead dropped exactly that.
+  const more = `…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
+  const room = CARD_BODY_MAX - (skeleton.length - DETAILS.length) - more.length - 1;
+  if (room > 80) return skeleton.replace(DETAILS, `${details.slice(0, room)}\n${more}`);
+  return `${body.slice(0, CARD_BODY_MAX - more.length - 2)}\n\n${more}`;
 }
 
 function evidenceRef(path: string, run: SweepRunInfo): string {

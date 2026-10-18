@@ -17,8 +17,11 @@ board. Three things only a browser-driving agent can do:
    the click, the network blinked. A card that says "cart total went negative" and did not is
    worse than no card: it spends the client's trust. Reproduce every issue in `report.json` with
    `severity` critical, high or medium, in a fresh browser (Playwright MCP). Confirmed → keep it,
-   and rewrite `reproduction` as numbered steps a person can follow, `details` as
-   expected/actual, and add a `suggestedFix` if you can see one. Not reproducible after two
+   and rewrite it the way `skills/board-task-writing/SKILL.md` says a card must read — it becomes
+   a task the board's agent works alone: `reproduction` as numbered steps a person can follow,
+   `details` as expected/actual with the exact failing URL / request / value (pull the URL from
+   the network tab when the finding is a bare console line), and a `suggestedFix` if you can see
+   one. Not reproducible after two
    honest attempts → add its `id` to `dropped`. Could not even attempt (page down, login wall) →
    leave it alone and say so in your result.
 

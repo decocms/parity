@@ -95,6 +95,9 @@ describe("card text", () => {
     const long = issueCardBody(issue({ details: "x".repeat(3000) }), run);
     expect(long.length).toBeLessThanOrEqual(CARD_BODY_MAX);
     expect(long).toContain("cortado");
+    // The verification step is what the board's agent acts on; a long details block must not push it out.
+    expect(b).toContain("## Como verificar");
+    expect(long).toContain("## Como verificar");
   });
 
   it("evidence paths become links when an artifacts URL is given; recurring is called out", () => {
