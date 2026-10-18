@@ -344,7 +344,7 @@ export function planCards(
 
 export async function fileSweepCards(
   issues: Issue[],
-  run: SweepRunInfo,
+  runIn: SweepRunInfo,
   cfg: StudioConfig,
   opts: FileOptions = {},
 ): Promise<FileResult> {
@@ -365,9 +365,10 @@ export async function fileSweepCards(
   }
 
   const selected = selectIssues(issues, opts.minSeverity);
-  const entries = planCards(selected, board.items, run);
-  if (!opts.dryRun)
-    run = { ...run, evidenceUrls: await uploadEvidence(entries, run, cfg, call, opts) };
+  const entries = planCards(selected, board.items, runIn);
+  const run = opts.dryRun
+    ? runIn
+    : { ...runIn, evidenceUrls: await uploadEvidence(entries, runIn, cfg, call, opts) };
   const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
