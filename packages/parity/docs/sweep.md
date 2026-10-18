@@ -17,6 +17,7 @@ tasks with enough detail to be picked up without re-investigating.
 | `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
 | Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
 | Checks | every parity check in single-site mode + `sweep-flows` | nothing |
+| Menu | every header/nav link (after hydration) on desktop, plus what the mobile drawer adds; each opened in a real page (max 40). 4xx/5xx or error screen → high; redirect to home → medium; category with filters/sort but no product link → high; a page whose heading/title/breadcrumb/path shares no word with the link label → medium (sweeper confirms). Institutional links (login, lojas, ajuda…) only get the status check | nothing |
 | Drawers | open minicart, search and menu on the home (desktop, real scrollbars, own browser); a scroll lock that widens the page → `overlay-layout-shift` (medium) with the `scrollbar-gutter: stable` fix. Same measurement as `parity overlay` | Linux — macOS draws overlay scrollbars, so locally every drawer reads inconclusive |
 | Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
 | Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |

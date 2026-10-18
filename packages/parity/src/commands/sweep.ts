@@ -29,6 +29,7 @@ import {
   fileSweepCards,
   hostOf,
 } from "../board/sweep-cards.ts";
+import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
@@ -268,7 +269,8 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
 }
 
 /**
- * Drawers that shove the page sideways when they open. Runs after the flows, in its own browser
+ * Probes that need their own browser, after the flows: every menu link opened and judged
+ * (`menu-audit.ts`), and drawers that shove the page sideways when they open. Runs after the flows, in its own browser
  * with real scrollbars (see `probeOverlays`), and appends to report.json so the trend, the board
  * and the sweeper see it like any other finding. The HTML report is already written and does not
  * list these.
@@ -284,7 +286,10 @@ async function addOverlayFindings(
     { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
     { label: "menu", selectors: HAMBURGER_SELECTORS },
   ]).catch(() => []);
-  const issues = overlayIssues(probes);
+  const issues = [
+    ...overlayIssues(probes),
+    ...menuLinkIssues(await probeMenuLinks(url).catch(() => [])),
+  ];
   const report = readReport(reportJson);
   if (!report || !issues.length) return;
   report.allIssues = [...(report.allIssues ?? []), ...issues];

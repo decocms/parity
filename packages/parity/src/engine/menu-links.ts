@@ -32,7 +32,8 @@ export const MENU_JUNK = new RegExp(
 /** Open the mobile hamburger menu. Returns true if a trigger was clicked. */
 export async function openMenu(page: Page): Promise<boolean> {
   for (const sel of HAMBURGER_SELECTORS) {
-    const btn = page.locator(sel).first();
+    // Visible match, not the first: the desktop twin (`hidden sm:flex`) is often first in the DOM.
+    const btn = page.locator(sel).filter({ visible: true }).first();
     if (await btn.isVisible({ timeout: 500 }).catch(() => false)) {
       await btn.click({ timeout: 2_000 }).catch(() => undefined);
       await page.waitForTimeout(700);
