@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type MenuLinkVisit, labelMatches, menuLinkIssues } from "../../src/engine/menu-audit.ts";
+import { type MenuLinkVisit, isNotFoundText, menuLinkIssues } from "../../src/engine/menu-audit.ts";
 
 const visit = (o: Partial<MenuLinkVisit> & { text: string; path: string }): MenuLinkVisit => ({
   link: { href: `https://shop.example${o.path}`, text: o.text, menu: o.link?.menu ?? "desktop" },
@@ -10,18 +10,21 @@ const visit = (o: Partial<MenuLinkVisit> & { text: string; path: string }): Menu
   breadcrumb: "",
   products: 12,
   errorPage: false,
+  softNotFound: false,
   listingUi: true,
   textLength: 5000,
+  cards: [],
   ...o,
 });
 
 describe("menuLinkIssues", () => {
-  it("flags what a shopper hits on one tap: 404, error screen, redirect to home, empty category, wrong page", () => {
+  it("files the facts a shopper hits on one tap: 404, error screen, redirect to home, empty category", () => {
     const issues = menuLinkIssues([
       visit({ text: "Bolsas", path: "/bolsas", status: 404 }),
       visit({ text: "Sapatos", path: "/sapatos", errorPage: true }),
       visit({ text: "Verão", path: "/verao", finalPath: "/" }),
       visit({ text: "Women", path: "/women", products: 0 }),
+      visit({ text: "Deals", path: "/deals", products: 0, listingUi: false, softNotFound: true }),
       visit({
         text: "Vestidos",
         path: "/c/123",
@@ -35,13 +38,16 @@ describe("menuLinkIssues", () => {
       ["sweep:menu:/sapatos:broken", "high"],
       ["sweep:menu:/verao:to-home", "medium"],
       ["sweep:menu:/women:empty", "high"],
-      ["sweep:menu:/c/123:mismatch", "medium"],
+      ["sweep:menu:/deals:soft-404", "high"],
     ]);
   });
 
-  it("does not file a working menu: real categories, institutional links, landing pages, icon links", () => {
+  it("does not judge meaning: a working page under any label is the sweeper's call, not a finding", () => {
     const issues = menuLinkIssues([
       visit({ text: "Vestidos", path: "/vestidos", heading: "Vestidos" }),
+      // Synonym, and even a page that looks wrong: no word-matching verdict here.
+      visit({ text: "Ofertas", path: "/promocoes", heading: "Promoções" }),
+      visit({ text: "Vestidos", path: "/c/123", heading: "Calçados" }),
       // Plural/accents/case differ — still the same thing.
       visit({ text: "Calçado", path: "/c/9", finalPath: "/c/9", breadcrumb: "Calçados" }),
       // Institutional pages have no products and a heading unrelated to "Sign in".
@@ -73,11 +79,14 @@ describe("menuLinkIssues", () => {
   });
 });
 
-describe("labelMatches", () => {
-  it("the path counts as evidence when the page has no heading", () => {
-    expect(labelMatches(visit({ text: "Deals", path: "/deals" }))).toBe(true);
-    expect(labelMatches(visit({ text: "Masculino", path: "/feminino", heading: "Feminino" }))).toBe(
-      false,
-    );
+describe("isNotFoundText", () => {
+  it("reads the store's 404 component, not a sentence that mentions not finding something later", () => {
+    expect(isNotFoundText("Not Found! Get to the home")).toBe(true);
+    expect(isNotFoundText("Página não encontrada. Voltar")).toBe(true);
+    expect(isNotFoundText("Erro 404 — a página que você procura não existe")).toBe(true);
+    expect(isNotFoundText("Vestidos 120 produtos Ordenar por relevância")).toBe(false);
+    expect(
+      isNotFoundText(`${"Coleção verão ".repeat(20)} não encontrou o que procurava? fale conosco`),
+    ).toBe(false);
   });
 });

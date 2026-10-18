@@ -139,7 +139,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     reportHtml: string;
   };
 
-  await addOverlayFindings(opts.url, done.reportJson, rc, opts.json);
+  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json);
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
     if (trend) {
@@ -275,8 +275,9 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
  * and the sweeper see it like any other finding. The HTML report is already written and does not
  * list these.
  */
-async function addOverlayFindings(
+async function addProbeFindings(
   url: string,
+  runDir: string,
   reportJson: string,
   rc: ReturnType<typeof loadParityRc>,
   json?: boolean,
@@ -286,10 +287,12 @@ async function addOverlayFindings(
     { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
     { label: "menu", selectors: HAMBURGER_SELECTORS },
   ]).catch(() => []);
-  const issues = [
-    ...overlayIssues(probes),
-    ...menuLinkIssues(await probeMenuLinks(url).catch(() => [])),
-  ];
+  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots") }).catch(
+    () => [],
+  );
+  // The evidence the sweeper judges "is this the right page for its label" from.
+  writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
+  const issues = [...overlayIssues(probes), ...menuLinkIssues(menu)];
   const report = readReport(reportJson);
   if (!report || !issues.length) return;
   report.allIssues = [...(report.allIssues ?? []), ...issues];

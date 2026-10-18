@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Page } from "playwright";
 import type { Issue } from "../types/schema.ts";
 import { launchBrowser, newContext } from "./browser.ts";
@@ -17,6 +18,12 @@ import { classifyPath } from "./sitemap-discover.ts";
  * on mobile, after opening the drawer — the mobile menu is a different component and drifts
  * from the desktop one. Each link is opened in a real page, not fetched: a CSR category that
  * answers 200 with "0 results" is exactly the defect a status code hides.
+ *
+ * This is a tool, not the judge. It files only what is a fact — a 404, an error screen, a
+ * redirect to the home, a listing with no product — and records the rest (screenshot, heading,
+ * product cards with prices) for the `sweeper` agent, which decides whether "Ofertas" shows
+ * discounts or "Vestidos" shows dresses. Word overlap was tried for that and cannot tell a
+ * synonym from a wrong page.
  */
 
 export interface MenuLink {
@@ -34,8 +41,14 @@ export interface MenuLinkVisit {
   breadcrumb: string;
   products: number;
   errorPage: boolean;
+  /** The content (header/nav/footer stripped) opens with "not found"-style text: a soft 404. */
+  softNotFound: boolean;
   listingUi: boolean;
   textLength: number;
+  /** Text of the first product cards (name, prices) as rendered — evidence for the agent. */
+  cards: string[];
+  /** Viewport screenshot of the opened page, when a directory was given. */
+  screenshot?: string;
 }
 
 // ~10s per link on a slow store; 40 covers a full mega menu's top two levels.
@@ -70,7 +83,7 @@ async function collectLinks(page: Page, origin: string, scope: string): Promise<
     .filter((l) => new URL(l.href).pathname !== "/") as MenuLink[];
 }
 
-async function visit(page: Page, link: MenuLink): Promise<MenuLinkVisit> {
+async function visit(page: Page, link: MenuLink, shotPath?: string): Promise<MenuLinkVisit> {
   const res = await page
     .goto(link.href, { waitUntil: "domcontentloaded", timeout: 30_000 })
     .catch(() => null);
@@ -99,10 +112,36 @@ async function visit(page: Page, link: MenuLink): Promise<MenuLinkVisit> {
         listingUi:
           /\b(filtr|ordenar|sort by|order by|resultados|results|produtos encontrados)/i.test(text),
         head: text.slice(0, 4000).toLowerCase(),
+        // Chrome stripped: the store's header usually sits inside <main>, so "Not Found!" is
+        // never at the top of the body text. textContent, because a detached clone has no layout.
+        content: (() => {
+          const c = document.body.cloneNode(true) as HTMLElement;
+          for (const el of c.querySelectorAll(
+            "header, nav, footer, aside, dialog, [role='dialog'], script, style, noscript",
+          ))
+            el.remove();
+          return (c.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+        })(),
         textLength: text.length,
+        cards: Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))
+          .filter((a) => /\/p(\/|$|\?)|\/products?\/|\/produto/.test(a.pathname))
+          .map((a) => {
+            const card = a.closest("article, li, [class*='card' i], [class*='product' i]") ?? a;
+            return (card as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(0, 160);
+          })
+          .filter((t, i, all) => t && all.indexOf(t) === i)
+          .slice(0, 8),
       };
     })
     .catch(() => null);
+  let screenshot: string | undefined;
+  if (shotPath) {
+    await page.mouse.wheel(0, -1200).catch(() => undefined);
+    screenshot = await page
+      .screenshot({ path: shotPath, type: "jpeg", quality: 60 })
+      .then(() => shotPath)
+      .catch(() => undefined);
+  }
   const pdps = new Set((info?.hrefs ?? []).filter((p) => classifyPath(p) === "pdp"));
   return {
     link,
@@ -119,13 +158,30 @@ async function visit(page: Page, link: MenuLink): Promise<MenuLinkVisit> {
     breadcrumb: info?.breadcrumb ?? "",
     products: pdps.size,
     errorPage: info ? isErrorPageText(info.head) : false,
+    softNotFound: info ? isNotFoundText(info.content) : false,
     listingUi: info?.listingUi ?? false,
     textLength: info?.textLength ?? 0,
+    cards: info?.cards ?? [],
+    ...(screenshot ? { screenshot } : {}),
   };
 }
 
+/**
+ * "Not Found!" answered with HTTP 200 — the store's 404 component rendered on a live route. The
+ * status check passes it, and so did isErrorPageText (that one is for 5xx screens). Found by the
+ * sweeper on storefront-tanstack: four menu items opened this page. Pure, exported for the test.
+ */
+export function isNotFoundText(content: string): boolean {
+  return /\b(page not found|not found|p[aá]gina n[aã]o encontrada|n[aã]o encontramos (a|essa|esta) p[aá]gina|erro 404|error 404|404)\b/i.test(
+    content.slice(0, 200),
+  );
+}
+
 /** Open the menu on desktop and mobile, collect its links, open each one. */
-export async function probeMenuLinks(url: string): Promise<MenuLinkVisit[]> {
+export async function probeMenuLinks(
+  url: string,
+  opts: { screenshotsDir?: string } = {},
+): Promise<MenuLinkVisit[]> {
   const origin = new URL(url).origin;
   const browser = await launchBrowser({ headless: true });
   const links = new Map<string, MenuLink>();
@@ -161,7 +217,13 @@ export async function probeMenuLinks(url: string): Promise<MenuLinkVisit[]> {
     const page = await ctx.newPage();
     const out: MenuLinkVisit[] = [];
     try {
-      for (const link of [...links.values()].slice(0, MAX_LINKS)) out.push(await visit(page, link));
+      for (const link of [...links.values()].slice(0, MAX_LINKS)) {
+        const slug = new URL(link.href).pathname.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+        const shot = opts.screenshotsDir
+          ? join(opts.screenshotsDir, `menu-${slug || "root"}.jpg`)
+          : undefined;
+        out.push(await visit(page, link, shot));
+      }
     } finally {
       await ctx.close().catch(() => undefined);
     }
@@ -171,37 +233,10 @@ export async function probeMenuLinks(url: string): Promise<MenuLinkVisit[]> {
   }
 }
 
-const STOP = new Set(
-  "de da do das dos e a o as os em para com the and of for in na no nas nos por ver todos todas tudo all shop loja comprar".split(
-    " ",
-  ),
-);
-
-/** Lowercase, accent-free, singular-ish word set. */
-function words(s: string): Set<string> {
-  return new Set(
-    s
-      .normalize("NFD")
-      .replace(/\p{Diacritic}/gu, "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((w) => w.length > 2 && !STOP.has(w))
-      .map((w) => w.replace(/(es|s)$/, "")),
-  );
-}
-
-/** Does the page say it is what the link promised? Any shared word in heading/title/breadcrumb/path. */
-export function labelMatches(
-  v: Pick<MenuLinkVisit, "link" | "heading" | "title" | "breadcrumb" | "finalPath">,
-): boolean {
-  const want = words(v.link.text);
-  if (want.size === 0) return true; // an icon link promises nothing checkable
-  const got = words(`${v.heading} ${v.title} ${v.breadcrumb} ${v.finalPath.replace(/[-/]/g, " ")}`);
-  for (const w of want) if (got.has(w)) return true;
-  return false;
-}
-
-/** Visits → report issues. Pure, exported for the test. */
+/**
+ * Visits → the issues that are facts. Whether a working page is the RIGHT page for its label is
+ * the sweeper's call (see menu-links.json). Pure, exported for the test.
+ */
 export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
   const issues: Issue[] = [];
   for (const v of visits) {
@@ -234,6 +269,16 @@ export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
       });
       continue;
     }
+    if (v.softNotFound && v.products === 0) {
+      issues.push({
+        ...base,
+        id: `sweep:menu:${path}:soft-404`,
+        severity: "high",
+        summary: `${tag} Link do menu "${label}" abre a página "não encontrada" (HTTP 200) — ${path}`,
+        details: `Esperado: a página de "${label}". Observado: o conteúdo da página é a mensagem de página não encontrada, servida com HTTP 200 (soft 404). A rota não existe no CMS/roteador ou a página foi removida, e o link do menu ficou.`,
+      });
+      continue;
+    }
     if (v.finalPath === "/" && path !== "/") {
       issues.push({
         ...base,
@@ -255,15 +300,6 @@ export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
         details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar. Causas comuns: coleção vazia no catálogo, query/coleção errada no CMS, ou o loader da listagem falhando.`,
       });
       continue;
-    }
-    if (!labelMatches(v)) {
-      issues.push({
-        ...base,
-        id: `sweep:menu:${path}:mismatch`,
-        severity: "medium",
-        summary: `${tag} Link do menu "${label}" abre uma página que não fala de "${label}" (h1: "${v.heading || v.title}")`,
-        details: `Esperado: página de "${label}". Observado: h1 "${v.heading}", título "${v.title}", breadcrumb "${v.breadcrumb}", caminho ${v.finalPath} — nenhuma palavra em comum com o rótulo. Pode ser link trocado no menu ou sinônimo (ex.: "Ofertas" → "Promoções"); confirmar antes de corrigir.`,
-      });
     }
   }
   return issues;
