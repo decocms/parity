@@ -13,7 +13,8 @@ Drives the migration lifecycle from first capture to benchmark sign-off.
 a migration: commit messages, PR titles and bodies, GitHub issue titles and
 descriptions, code comments, and any prose written to files. The only exception
 is user-facing guidance delivered interactively in the chat — match the user's
-language there. When dispatching to subagents, instruct them to write in English.
+language there — and the prose of board cards, which follows the board's audience
+(PT-BR on a Brazilian client's board; `skills/board-task-writing/SKILL.md`). When dispatching to subagents, instruct them to write in English.
 
 ## Dispatching — READ THIS FIRST
 
@@ -26,8 +27,8 @@ and "via X" below all mean exactly one thing:
 > the plan entry). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
-`fixer`, `reviewer`, `qa`, `security`, `briefer`, `parity-specialist`, `perf-optimizer`, `fallbacker`,
-`cms-writer`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
+`fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
+`perf-optimizer`, `fallbacker`, `cms-writer`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
@@ -98,6 +99,23 @@ can be clean code and a visibly wrong page, and it used to merge. `reviewer`
 fails open (cannot read the diff → approves); `qa` and `security` fail closed.
 `security` reads sensitive diffs (auth, account, cart, checkout, server
 functions) for IDOR, CSRF, cacheable per-user data and leaked secrets.
+
+## One QA — findings are board cards
+
+Migration findings use the same QA core as the monthly `/parity:sweep`: the
+`triager` (or `sweeper`) drafts them in the shared `Issue` shape, `card-reviewer`
+gates the `parity qa file --json` dry run, and `parity qa file --yes` puts them
+on the deco Studio board — not GitHub issues. Who fixes them is
+`state.qa.fixMode`, set only by the user:
+
+- `plugin` (default) — this plugin's `fixer`, behind `reviewer` + `qa` + `security`.
+- `board` (orchestrator-only) — the board's Super Agent fixes (cards assigned to
+  `super-agent`); you monitor the run, verify the PR preview with the card's own
+  check and the `qa` gate, and ship through the board.
+
+Ask it once, during `discovery`, with `plugin` as the default, and record the
+answer — never pick `board` on the user's behalf. Both are in `phases/triage-fix.md`. The run ends with a `qa-sweep` of the
+candidate (`phases/parity.md`), so the site leaves with its `tests/qa/` suite.
 
 ## State file location
 
@@ -262,7 +280,7 @@ file**, by explicit path, on entry to that phase.
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → transpile → [migrate-script | porting] → build-green → content → nav-strategy
 → triage → fix → parity
-→ [loop back to triage if score < target] → performance → benchmark → source-drift → done
+→ [loop back to triage if score < target] → performance → benchmark → qa-sweep → source-drift → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 ```
@@ -277,7 +295,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `migrate-script`, `porting`, `build-green`, `nav-strategy` | `skills/migration-orchestrator/phases/porting.md` |
 | `content` | `skills/migration-orchestrator/phases/content.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
-| `parity`, `performance`, `benchmark` | `skills/migration-orchestrator/phases/parity.md` |
+| `parity`, `performance`, `benchmark`, `qa-sweep` | `skills/migration-orchestrator/phases/parity.md` |
 | `source-drift` | `skills/migration-orchestrator/phases/source-drift.md` |
 
 Two cross-phase concerns have their own file, loaded when they apply:
@@ -357,7 +375,8 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.
   "gates": {},                    // { "<pr>": { review, qa, qaCycles, security } }
-  "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top
+  "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top; `issue` is the card number
+  "qa": { "fixMode": "plugin" },  // plugin (default) | board — who fixes filed cards; the user's choice
   "parity": { "lastScore": null, "target": 97, "reportPath": null }
 }
 ```

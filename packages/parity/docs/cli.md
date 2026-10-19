@@ -7,6 +7,7 @@
 | `parity audit` | Single-site absolute audit (console + vitals + SEO + images) |
 | `parity e2e` | Single-site functional end-to-end: all flows + all checks |
 | `parity sweep` | Monthly QA sweep of one site: bounded whole-site crawl + all flows + logged-in area + adversarial probes + checkout to Pix; trend vs the previous sweep; cards on the Studio board (`sweep file`); control-plane cron payload (`sweep schedule`) |
+| `parity qa file` | File any list of findings (`Issue[]`) as Studio board cards through the same core as `sweep file` (card review, grouping, evidence, regression specs, update instead of duplicate), without a summary card — a migration's triage and pixel-gate findings. See [`sweep.md`](./sweep.md#one-qa-two-modes) |
 | `parity journey` | CI-friendly: only the purchase journey, with JUnit / GitHub annotations |
 | `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
@@ -1738,6 +1739,12 @@ order in the account's OMS every run, and a config file alone must not be able t
 finding in a real browser, drops false positives, rewrites reproductions as tickets and explores
 what the probes did not; it writes `<run>/sweeper-issues.json`, which `sweep file` merges
 (`dropped` ids removed, agent issues winning on id).
+
+**Findings that are not a sweep.** `parity qa file --issues <file.json> --url <site> [--repo
+owner/name] [--min-severity S] [--json] [--yes]` files an `Issue[]` (or `{issues}`) through the
+same card core, applying `card-review.json` found next to the file; no summary card, dry run
+unless `--yes`. A migration files its triage and pixel-gate findings this way — see
+[`sweep.md`](./sweep.md#one-qa-two-modes).
 
 **Scheduling.** `sweep schedule` prints the `JOB_CREATE` payload for a monthly k8s cron job on
 the deco control plane running the `ghcr.io/decocms/parity` image (`packages/parity/Dockerfile`);

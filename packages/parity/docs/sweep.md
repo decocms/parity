@@ -7,6 +7,25 @@ tasks with enough detail to be picked up without re-investigating.
 
 `parity sweep` does that for ONE live site. Reference for flags is in [`cli.md`](./cli.md#parity-sweep--monthly-qa-sweep-of-one-site); this page is the operating guide.
 
+## One QA, two modes
+
+There is one QA in parity: findings in the `Issue` shape, the `sweeper` agent to confirm and
+extend them, the `card-reviewer` gate, and cards on the deco Studio board with evidence and a
+regression spec. It runs in two modes:
+
+| Mode | Findings come from | Filed with | Who fixes |
+| --- | --- | --- | --- |
+| **Monthly sweep** (`/parity:sweep`) | `parity sweep` + `sweeper` on the live store | `parity sweep file` (adds the summary card and the month trend) | the board's Super Agent |
+| **Migration** (`/parity:migrate`) | the `triager`, a failed pixel gate, and a final sweep of the candidate before go-live | `parity qa file` (no summary card); the final sweep uses `parity sweep file` | the plugin's `fixer` behind its gates, or — orchestrator-only mode — the board's Super Agent |
+
+`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes]`
+files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card-review.json` next
+to the file applies, duplicates are grouped, evidence is uploaded, regression specs are embedded,
+and a finding with an open card updates it instead of opening another. Dry run unless `--yes`;
+`--json` includes each card's body, which is what `card-reviewer` reads. The migration's final
+sweep leaves the site with its `tests/qa` suite and the first sweep the monthly trend compares
+against.
+
 ## What runs, in order
 
 | Part | What | Needs |

@@ -1,4 +1,4 @@
-# Phase: parity / performance / benchmark
+# Phase: parity / performance / benchmark / qa-sweep
 
 Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
@@ -83,4 +83,29 @@ Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list
 Report the result to the user. If there are regressions, loop back to
 `performance` — that is where the transforms and the render-location/cache legs
 live; `triage`'s checks are static and will not see a timing regression.
-Otherwise → `done`.
+Otherwise → `qa-sweep`.
+
+### qa-sweep — the shared QA on the candidate
+Parity says the candidate matches prod; it does not say nothing is broken where
+the two never differed (a coupon, the account area, a double-click on "add").
+Before handing off, run the same QA the store will get every month, in migration
+mode. These are `/parity:sweep`'s steps, so there is nothing else to load; pass
+`skills/board-task-writing/SKILL.md` to the agents by path:
+
+1. Via `runner`, detached: `parity sweep --url <cand_url> --repo <target.repo> --json`.
+2. `sweeper` with `url`/`cand_url`, `run_dir`, `prod_url`, `plan_path`, `target_repo`
+   (its "Migration mode"): a defect prod has too is filed `low` as pre-existing or
+   left out, never as a migration regression; decided plan rows are never filed.
+3. `card-reviewer` on `parity sweep file --run <runId> --board studio --repo <target.repo> --json`,
+   then via `runner` the same command with `--yes`.
+4. The cards it filed go through `fix` like any other — `state.qa.fixMode` decides
+   who fixes. Each fix commits its card's spec into the target's `tests/qa/`.
+5. Once those land: `parity sweep regress --url <cand_url> --specs <target.dir> --json`.
+   Exit 0 → report "regression suite: all passed (N tests)"; 1 → a fix regressed,
+   back to `fix`; 2 → the suite did not run — say why, it is not a pass.
+
+The site leaves the migration with its `tests/qa/` suite and its first sweep on
+record, which is the baseline the monthly `/parity:sweep` trends against (the
+trend matches by host, so run this against the URL that goes live when it already
+serves the candidate, and say so when it does not). Then the next phase
+(`source-drift`, then `done`).

@@ -10,7 +10,7 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 | migration-orchestrator | `skills/migration-orchestrator/SKILL.md` | Main entry point — phase machine |
 | migration-discovery | `skills/migration-discovery/SKILL.md` | Phase: discovery + reconcile |
 | parity-validation | `skills/parity-validation/SKILL.md` | Phase: parity measurement |
-| issue-loop | `skills/issue-loop/SKILL.md` | Phase: triage + fix issue management |
+| board-task-writing | `skills/board-task-writing/SKILL.md` | Phase: triage + fix + sweep — one card rubric for the Studio board (replaced issue-loop) |
 | source-deco-fresh | `skills/source-deco-fresh/SKILL.md` | Source: what to expect in Fresh/Deno repos |
 | source-vtex-io | `skills/source-vtex-io/SKILL.md` | Source: VTEX IO block trees |
 | source-faststore-v4 | `skills/source-faststore-v4/SKILL.md` | Source: FastStore v4 prod — local-first cart, IS redirects, legacy URLs (written locally) |

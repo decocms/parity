@@ -39,4 +39,4 @@ needed (see "Unattended runs" in the orchestrator skill).
 Migration state lives in `.parity/migration.json` in the TARGET repo being
 migrated — not in this repo. Phases: discovery → reconcile → repo-setup →
 template-bootstrap → workflows → (migrate-script | porting) → build-green →
-nav-strategy → triage → fix → parity → performance → benchmark → source-drift → done.
+nav-strategy → triage → fix → parity → performance → benchmark → qa-sweep → source-drift → done.

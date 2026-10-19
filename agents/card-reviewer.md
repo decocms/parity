@@ -10,6 +10,16 @@ You receive `run_dir` (a `parity sweep` run, after the `sweeper` wrote
 `sweeper-issues.json`) and the command to dry-run the filing (normally
 `parity sweep file --run <runId> --output <dir> --json`, Studio env vars set).
 
+**Migration mode.** For findings from a migration (the triager's drafts, a failed pixel gate,
+the sweeper on the candidate) you receive the issues file instead of a sweep run — write
+`card-review.json` next to it — and the dry run is `parity qa file --issues <file> --url
+<cand_url> [--repo R] --json`. You also get `cand_url`, `prod_url` (when unsure whether a defect
+is the migration's or the store's: check prod; pre-existing → `low` marked "pré-existente em
+produção", or hold — never a migration regression), `plan_path` (hold any card about a row marked
+`as-is`, `upgrade`, `skipped` or `vanished`: those are user decisions) and `target_repo` (its
+`tests/qa/` is where a card's regression spec lands with the fix). Rubric: "Migration findings" in
+`skills/board-task-writing/SKILL.md`.
+
 You did not write these cards, and that is the point: whoever wrote a card reads it with the
 context it left out. You read it the way the board's Super Agent will — alone, with only the card
 and the repo — and ask one question per card: **could an agent fix and verify this on the first

@@ -90,8 +90,14 @@ already closed.
    you want to UNDERSTAND a delta — `parity section` explains, `parity heatmap`
    decides. And a `qa` verdict of `inconclusive` is not a pass: it means nothing
    was measured, so the row stays open.
-4. A `fail` becomes an issue. Title MUST carry the page (see `issue-loop`) — dedup
-   is by title, so two pages sharing a component would collide otherwise.
+4. A `fail` becomes a card, through the same filing as `triage`
+   (`phases/triage-fix.md`): pass the `qa` reply to `triager` as `qa_findings`
+   with `page`, `issues_path: <target.dir>/.parity/qa/pages-<page-slug>.json`, then
+   `card-reviewer` on the `parity qa file --json` dry run, then `parity qa file
+   --yes`. Its `page` MUST be set (rubric: "Migration findings" in
+   `skills/board-task-writing/SKILL.md`) — the board dedups by title, so two pages
+   sharing a component would collide otherwise. Who fixes it follows
+   `state.qa.fixMode`.
 4b. **Whenever the USER points at a defect the tooling did not surface**, record
    it before fixing it: `parity plan touch <page> --dir <target.dir>/.parity`.
    That counter is the one number that says whether this loop is converging —

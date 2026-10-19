@@ -153,5 +153,6 @@ For every component whose name appears in both lists, mark it done via the CLI
 ## Importing existing backlog
 
 If the target has `docs/todo-radar.md`, read it and extract open `[ ]` items.
-For each, check `gh issue list --label parity-migrate` for the same title
-before creating. Import only items that are NOT already issues.
+Write them as `Issue` drafts and file them with `parity qa file` (dry run first:
+it marks anything already on the board as "update" rather than a new card), so
+they join the same board as every other finding.
