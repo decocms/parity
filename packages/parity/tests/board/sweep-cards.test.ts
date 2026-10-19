@@ -524,3 +524,26 @@ describe("qa file (non-sweep findings)", () => {
     expect(titles[0]).not.toMatch(/^\[QA\] Sweep /);
   });
 });
+
+describe("body cap protects what the board's agent acts on", () => {
+  it("long details, hint and repro shrink; Esperado, Evidência and Como verificar survive whole", () => {
+    const b = issueCardBody(
+      issue({
+        details: "d".repeat(2000),
+        suggestedFix: "h".repeat(900),
+        reproduction: "1. r".repeat(300),
+        expected: "Trocar a variante não remonta o header.",
+        verify: "parity rerender --url <base>/p --text Adult --json → flashes: []",
+      }),
+      run,
+    );
+    expect(b).toContain("## Esperado\nTrocar a variante não remonta o header.");
+    expect(b).toContain(
+      "## Como verificar\nparity rerender --url <base>/p --text Adult --json → flashes: []",
+    );
+    expect(b).toContain("## Evidência");
+    expect(b).toContain("cortado");
+    expect(b.length).toBeLessThanOrEqual(CARD_BODY_MAX);
+    expect(b).not.toContain("report.html"); // no report for this run: no dead link
+  });
+});
