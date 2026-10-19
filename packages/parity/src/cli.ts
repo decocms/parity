@@ -424,13 +424,15 @@ sweep.addCommand(
     .option("--json", "Emit one-line JSON", false)
     .action(async (opts) => {
       const issues = regressionIssues(runRegressionSpecs(opts.specs, opts.url));
-      const noneRan = issues.some((i) => i.inconclusive);
+      const regressed = issues.some((i) => !i.inconclusive);
+      const unverified = issues.some((i) => i.inconclusive);
       if (opts.json) console.log(JSON.stringify({ url: opts.url, issues }));
       else if (!issues.length) console.log(chalk.green("  regression suite: all passed"));
       else
         for (const i of issues)
           console.log((i.inconclusive ? chalk.yellow : chalk.red)(`  ${i.summary}`));
-      process.exit(noneRan ? 2 : issues.length ? 1 : 0);
+      // A real regression wins over a setup problem: exit 1 means "a fixed bug is back".
+      process.exit(regressed ? 1 : unverified ? 2 : 0);
     }),
 );
 

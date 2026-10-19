@@ -20,6 +20,14 @@ export function runRegressionSpecs(repoDir: string, baseUrl: string): unknown | 
   if (!existsSync(dir)) return null;
   // The suite's config lives in tests/qa (it is what sets baseURL from BASE_URL); run from the
   // repo root without -c and Playwright never finds it, so every goto("/…") is an invalid URL.
+  // The store pins its own @playwright/test; its browser build is not the one parity uses. Without
+  // this every test died at browserType.launch and was filed as a "Regressão" — six high cards for
+  // a missing binary. Idempotent: a no-op when the build is already there.
+  spawnSync("npx", ["playwright", "install", "chromium"], {
+    cwd: repoDir,
+    encoding: "utf8",
+    timeout: 10 * 60_000,
+  });
   const config = join(dir, "playwright.config.ts");
   const args = existsSync(config)
     ? ["playwright", "test", "-c", config, "--reporter=json"]
@@ -37,6 +45,9 @@ export function runRegressionSpecs(repoDir: string, baseUrl: string): unknown | 
     return { errors: [{ message: (res.stderr || res.stdout || "no output").slice(0, 500) }] };
   }
 }
+
+const SETUP_FAILURE =
+  /Executable doesn't exist|browserType\.launch|Cannot find module|ERR_MODULE_NOT_FOUND|Please run the following command to download new browsers/i;
 
 interface PwResult {
   status?: string;
@@ -86,11 +97,22 @@ export function regressionIssues(report: unknown): Issue[] {
     ];
   }
   const issues: Issue[] = [];
+  const setupFailures: string[] = [];
   for (const s of ran) {
     const results = (s.tests ?? []).flatMap((t) => t.results ?? []);
     const last = results[results.length - 1];
     if (!last || last.status === "passed" || last.status === "skipped") continue;
     const file = (s.file ?? "").split("/").pop() ?? "";
+    // The test never reached the site: a missing browser, a launch crash, an import that does not
+    // resolve. That is the runner, not a regression — said as not verified, never as a bug.
+    if (SETUP_FAILURE.test(last.error?.message ?? "")) {
+      setupFailures.push(
+        `${file}: ${stripVTControlCharacters(last.error?.message ?? "")
+          .split("\n")[0]
+          ?.slice(0, 120)}`,
+      );
+      continue;
+    }
     issues.push({
       id: `sweep:regression:${file}:${s.title}`,
       severity: "high",
@@ -104,5 +126,15 @@ export function regressionIssues(report: unknown): Issue[] {
       reproduction: `1. No repositório da loja: \`BASE_URL=<site> npx playwright test -c tests/qa/playwright.config.ts ${file}\`.`,
     });
   }
+  if (setupFailures.length)
+    issues.push({
+      id: "sweep:regression:setup-failed",
+      severity: "high",
+      category: "functional",
+      check: "regression-spec",
+      summary: `Suíte de regressão: ${setupFailures.length} teste(s) não chegaram ao site (falha de setup, não do site)`,
+      details: setupFailures.slice(0, 10).join("\n"),
+      inconclusive: true,
+    });
   return issues;
 }
