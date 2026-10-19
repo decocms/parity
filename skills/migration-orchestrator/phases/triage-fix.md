@@ -276,6 +276,11 @@ For each filed card (same 5-per-round cap; specialist issues — `fallbacker`,
 5. **Wrong fix:** comment the exact failing command and its output on the card,
    then `TASK_BOARD_ITEM_RERUN`. Max 2 reruns per card, then escalate to the user
    and name it as deferred in the round summary.
+   If the target repo runs `tests/qa` on every PR preview (a CI check, usually `qa`), that
+   check must have **finished and passed** before shipping — a check still running reports an
+   empty conclusion, not "pending"; the first hand-run shipped a PR while it was still going. If
+   the repo has no such check yet, add one (it is what stopped a merged regression from
+   recurring) — the board's GitHub App cannot push `.github/workflows/`, so push it via `runner`.
 6. **Ship one at a time:** move the card to `ready_for_deployment` (`parity studio move <card>
    ready_for_deployment --yes`), then `TASK_BOARD_PROMOTE_TO_PRODUCTION`. Every fix
    PR adds the same `tests/qa/playwright.config.ts` and `@playwright/test` entry, so

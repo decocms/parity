@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { Issue } from "../types/schema.ts";
 
@@ -15,7 +15,11 @@ import type { Issue } from "../types/schema.ts";
  * directory), so `repoDir` must be an installed checkout. `BASE_URL` is how each spec finds the
  * site; the sweeper writes them against `baseURL`, never a hardcoded host.
  */
-export function runRegressionSpecs(repoDir: string, baseUrl: string): unknown | null {
+export function runRegressionSpecs(repoDirArg: string, baseUrl: string): unknown | null {
+  // Absolute: the runner spawns with cwd = repoDir AND passes the config path, so a relative
+  // `--specs ../repo` was resolved twice ("…/.context/.context/repo/tests/qa/…") and the suite
+  // reported "nothing ran".
+  const repoDir = resolve(repoDirArg);
   const dir = join(repoDir, "tests", "qa");
   if (!existsSync(dir)) return null;
   // The suite's config lives in tests/qa (it is what sets baseURL from BASE_URL); run from the
