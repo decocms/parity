@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   annotateTrend,
+  applyCardReview,
   buildScheduleJob,
   diffIssues,
   mergeIssues,
+  missedFloors,
+  normalizeAgentIssue,
   selectSweepFlows,
 } from "../../src/commands/sweep.ts";
 import type { Issue } from "../../src/types/schema.ts";
@@ -165,5 +168,106 @@ describe("buildScheduleJob", () => {
     ]);
     expect(target.secretRefs).toEqual(["parity-sweep-shop-example"]);
     expect(JSON.stringify(job)).not.toMatch(/PASSWORD=|TOKEN=/);
+  });
+});
+
+describe("missedFloors", () => {
+  const cap = (flow: string, steps: [string, string][]) => ({
+    flow,
+    viewport: "desktop",
+    steps: steps.map(([name, status]) => ({ name, status })),
+  });
+
+  it("a run that reached every milestone misses nothing", () => {
+    expect(
+      missedFloors({
+        flowCaptures: [
+          cap("purchase-journey", [
+            ["add-to-cart", "ok"],
+            ["select-variant", "ok"],
+            ["go-checkout", "ok"],
+          ]),
+          cap("search", [["submit-results", "ok"]]),
+        ],
+        allIssues: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("an out-of-stock store, an empty search and a checkout that never got to Pix are said out loud", () => {
+    const missed = missedFloors({
+      flowCaptures: [
+        cap("purchase-journey", [
+          ["select-variant", "skipped"],
+          ["add-to-cart", "failed"],
+        ]),
+        cap("cart-interactions", [["seed-cart", "skipped"]]),
+        cap("search", [["submit-results", "ok"]]),
+        cap("checkout", [["select-payment", "skipped"]]),
+      ],
+      allIssues: [
+        {
+          id: "s",
+          severity: "high",
+          category: "functional",
+          check: "search-results",
+          summary: "0",
+        },
+      ],
+    });
+    expect(missed).toEqual([
+      "adicionar ao carrinho",
+      "escolher uma variante",
+      "busca com resultado",
+      "chegar ao checkout",
+      "selecionar Pix",
+    ]);
+  });
+
+  it("an empty report misses every base floor — nothing tried is not everything passed", () => {
+    expect(missedFloors({ flowCaptures: [] })).toHaveLength(4);
+  });
+});
+
+describe("applyCardReview", () => {
+  const i = (id: string, summary = id): Issue => ({
+    id,
+    severity: "high",
+    category: "functional",
+    check: "c",
+    summary,
+  });
+  it("held cards are said out loud and left for selectIssues to drop; rewrites replace the card", () => {
+    const r = applyCardReview([i("a"), i("b"), i("c", "old")], {
+      hold: new Map([["b", "sem URL do request que falha"]]),
+      issues: [{ ...i("c", "new"), details: "Esperado: 200" }],
+    });
+    // b stays listed: selectIssues drops its whole card group (see its hold test).
+    expect(r.issues.map((x) => [x.id, x.summary])).toEqual([
+      ["a", "a"],
+      ["b", "b"],
+      ["c", "new"],
+    ]);
+    expect(r.held).toEqual(["retido pela revisão: b — sem URL do request que falha"]);
+  });
+  it("no review file changes nothing", () => {
+    expect(applyCardReview([i("a")], { issues: [], hold: new Map() }).issues).toHaveLength(1);
+  });
+});
+
+describe("normalizeAgentIssue", () => {
+  it("accepts the shapes agents actually write: bare evidence paths, steps as an array", () => {
+    const n = normalizeAgentIssue({
+      id: "x",
+      reproduction: ["Open the PDP", "2. Click Lilac"],
+      evidence: [
+        "screenshots/a.png",
+        "specs/b.spec.ts",
+        "videos/c.webm",
+        { kind: "har", path: "h.har" },
+      ],
+    }) as { reproduction: string; evidence: { kind: string; path: string }[] };
+    expect(n.reproduction).toBe("1. Open the PDP\n2. Click Lilac");
+    expect(n.evidence.map((e) => e.kind)).toEqual(["screenshot", "spec", "video", "har"]);
   });
 });

@@ -1,7 +1,8 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 
-const PDP_PATH_REGEX = /\/p\/|\/products?\//i;
+// VTEX's canonical PDP is `/<slug>/p` with nothing after it; `/p/` alone missed every one of them.
+const PDP_PATH_REGEX = /\/p(\/|$|\?|#)|\/products?\//i;
 
 const GALLERY_MAIN_PATTERNS = [
   /data-gallery-main/i,

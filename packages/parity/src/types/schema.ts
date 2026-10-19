@@ -343,7 +343,8 @@ export const FlowCapture = z.object({
 export type FlowCapture = z.infer<typeof FlowCapture>;
 
 export const EvidenceRef = z.object({
-  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video"]),
+  // `spec`: a Playwright regression test the sweeper wrote for a confirmed bug (fails today).
+  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video", "spec"]),
   path: z.string(),
   label: z.string().optional(),
 });
@@ -379,6 +380,10 @@ export const Issue = z.object({
    * says so instead of reading like a fresh discovery.
    */
   recurring: z.boolean().optional(),
+  /** One measurable line: what should happen. Written by the sweeper / card-reviewer. */
+  expected: z.string().optional(),
+  /** Paste-ready verification (command + expected output); replaces the card's generic one. */
+  verify: z.string().optional(),
 });
 export type Issue = z.infer<typeof Issue>;
 

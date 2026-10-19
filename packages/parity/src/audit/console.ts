@@ -18,6 +18,13 @@ import type { ConsoleEntry, Issue, Severity } from "../types/schema.ts";
  * Errors are deduplicated by classification + a normalized text key, so a
  * single re-thrown error doesn't create 20 issues.
  */
+/**
+ * Lines `capturePage` writes into the page's console log when parity itself gave up — the outer
+ * deadline or a crashed browser. They are our measurement failing, not the site erroring: filed
+ * as `[generic]` they became a "console error" card on every slow page of a sweep.
+ */
+const MEASUREMENT_FAILURE = /^\[(capture-timeout|browser-disconnected)\]/;
+
 export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] {
   const seen = new Map<string, { issue: Issue; count: number; firstEntry: ConsoleEntry }>();
   for (const entry of entries) {
@@ -43,6 +50,7 @@ export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] 
         check: "audit-console",
         summary: `[${cls}] ${truncate(entry.text, 200)}`,
         details: detailsFor(cls, entry),
+        ...(MEASUREMENT_FAILURE.test(entry.text) ? { inconclusive: true } : {}),
       },
     });
   }

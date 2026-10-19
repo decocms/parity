@@ -12,6 +12,7 @@
  * piece of work from "still open".
  */
 
+import { existsSync, readFileSync } from "node:fs";
 import type { Issue } from "../types/schema.ts";
 import {
   PARITY_COMMENT_PREFIX,
@@ -21,6 +22,7 @@ import {
   automatedColumns,
   callTool,
   listTasks,
+  uploadToLibrary,
 } from "./studio.ts";
 
 const QA_PREFIX = "[QA]";
@@ -42,6 +44,10 @@ export interface SweepRunInfo {
   reportHtml?: string;
   /** Public base URL where this run's artifacts were uploaded, so screenshot paths become links. */
   artifactsUrl?: string;
+  /** Local evidence path → URL it was uploaded to (the org Library). Wins over `artifactsUrl`. */
+  evidenceUrls?: Record<string, string>;
+  /** Regression spec path → its source, so the card carries the test the fix must make pass. */
+  specSources?: Record<string, string>;
   totals: {
     pages: number;
     issues: number;
@@ -69,47 +75,118 @@ function monthOf(iso: string): string {
   return iso.slice(0, 7);
 }
 
+/**
+ * The page as a path. Checks key pages three ways — `/men::desktop`, `desktop:https://host/men`,
+ * or the absolute URL — and a card title cut at 60 chars of `https://host/products/on…` names
+ * no page at all, while the three spellings of one page never dedup against each other.
+ */
+function pageOf(i: Issue): string {
+  const raw = (i.page ?? "")
+    .replace(/::(mobile|desktop|tablet)$/, "")
+    .replace(/^(mobile|desktop|tablet):/, "");
+  if (!/^https?:\/\//.test(raw)) return raw;
+  try {
+    const u = new URL(raw);
+    return u.pathname + u.search;
+  } catch {
+    return raw;
+  }
+}
+
 /** `[QA] [/vestidos?page=9999] sweep-flows: PLP ?page=9999: HTTP 500` */
 export function issueCardTitle(issue: Issue): string {
   const summary = issue.summary
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    // The occurrence count moves every month; in the title it would turn the same 404 into a
+    // new card each sweep instead of updating last month's.
+    .replace(/\s*\(×\d+\)$/, "")
     .replace(/\s+/g, " ")
     .trim();
-  const page = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const page = pageOf(issue);
   const head = `${QA_PREFIX} ${page ? `[${truncate(page, 60)}] ` : ""}${issue.check}: `;
   return `${head}${truncate(summary, Math.max(20, 140 - head.length))}`;
 }
 
 export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
+  return capBody(issue, run) + specSection(issue, run);
+}
+
+function capBody(issue: Issue, run: SweepRunInfo): string {
   const lines: string[] = [
     `Severidade: ${issue.severity}${issue.recurring ? " · RECORRENTE (já estava no sweep anterior)" : ""}`,
     `Categoria: ${issue.category} · Check: ${issue.check}`,
   ];
-  const pagePath = issue.page?.replace(/::(mobile|desktop|tablet)$/, "");
+  const pagePath = pageOf(issue);
   if (pagePath) lines.push(`Página: ${new URL(pagePath, run.url).toString()}`);
   const viewport = issue.summary.match(/^\[(mobile|desktop|tablet)\]/)?.[1];
   if (viewport) lines.push(`Viewport: ${viewport}`);
   lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
-  if (issue.details) lines.push("", issue.details);
+  if (issue.expected) lines.push("", "## Esperado", issue.expected);
+  const DETAILS = "\u0000details\u0000";
+  if (issue.details) lines.push("", DETAILS);
   if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
   const media = (issue.evidence ?? []).filter(
     (e) => (e.kind === "screenshot" || e.kind === "video") && e.path,
   );
   if (media.length) {
     lines.push("", "## Evidência");
-    for (const m of media.slice(0, 4))
-      lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${evidenceRef(m.path, run)}`);
+    for (const m of media.slice(0, 4)) {
+      const ref = evidenceRef(m.path, run);
+      // A reachable screenshot renders inline; the board shows it without a click.
+      if (m.kind === "screenshot" && /^https?:\/\//.test(ref))
+        lines.push(`![${m.label ?? "screenshot"}](${ref})`);
+      else lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${ref}`);
+    }
   }
   if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
+  // The board's agent verifies whatever the card tells it to, and with nothing here it verified on
+  // its dev server: a fix that was "200 locally" stayed 404 on the deployed build. The board's
+  // default prompts have the implementer verify locally and the Reviewer on the preview, so the
+  // card asks for a production build in both. See skills/board-task-writing/SKILL.md.
+  lines.push(
+    "",
+    "## Como verificar",
+    issue.verify ??
+      `Com o build de produção (local: \`build\` + \`preview\`, não o dev server; na revisão: o preview do PR), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
+  );
   lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
-  const body = lines.join("\n");
+  const skeleton = lines.join("\n");
+  const details = issue.details ?? "";
+  const body = skeleton.replace(DETAILS, details);
   if (body.length <= CARD_BODY_MAX) return body;
-  // Over budget: keep the head, point at the report for the rest.
-  const cut = body.slice(0, CARD_BODY_MAX - 120);
-  return `${cut}\n\n…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
+  // Over budget: shorten the details — the long part — and keep the sections around them, so
+  // "Como verificar" survives. Cutting the tail instead dropped exactly that.
+  const more = `…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
+  const room = CARD_BODY_MAX - (skeleton.length - DETAILS.length) - more.length - 1;
+  if (room > 80) return skeleton.replace(DETAILS, `${details.slice(0, room)}\n${more}`);
+  return `${body.slice(0, CARD_BODY_MAX - more.length - 2)}\n\n${more}`;
+}
+/**
+ * The regression test, outside the body cap: it is the part the board's agent commits, and a
+ * truncated test is worse than none. Every bug the sweep confirms leaves a test in the store's
+ * repo, so the suite grows with each fix and the next sweep catches a regression.
+ */
+function specSection(issue: Issue, run: SweepRunInfo): string {
+  const spec = (issue.evidence ?? []).find((e) => e.kind === "spec");
+  const src = spec ? run.specSources?.[spec.path] : undefined;
+  if (!spec || !src) return "";
+  const name = spec.path.split("/").pop() ?? "regression.spec.ts";
+  return [
+    "",
+    "",
+    "## Teste de regressão (commitar junto com a correção)",
+    `Falha hoje e deve passar depois da correção. Salvar como \`tests/qa/${name}\` e rodar com \`BASE_URL=<base> npx playwright test -c tests/qa/playwright.config.ts ${name}\` (local: build + preview; na revisão: o preview do PR).`,
+    "Repositório do cliente: só `tests/qa/` (com um `playwright.config.ts` próprio que lê `BASE_URL`) e `@playwright/test` em devDependencies, se ainda não houver. Não alterar o script `test` nem o CI. O teste é só leitura e não pode levar credencial.",
+    "",
+    "```ts",
+    src.trim().slice(0, 4000),
+    "```",
+  ].join("\n");
 }
 
 function evidenceRef(path: string, run: SweepRunInfo): string {
+  const uploaded = run.evidenceUrls?.[path];
+  if (uploaded) return uploaded;
   if (!run.artifactsUrl) return path;
   const idx = Math.max(path.indexOf("/screenshots/"), path.indexOf("/videos/"));
   const rel = idx >= 0 ? path.slice(idx + 1) : (path.split("/").pop() ?? path);
@@ -180,6 +257,10 @@ export function summaryCardBody(
 }
 
 export interface FileOptions {
+  /** Ids the card-reviewer held; any card containing one is not filed. */
+  hold?: Set<string>;
+  /** Uploads one evidence file and returns its URL (default: the org Library). Injected by tests. */
+  upload?: (localPath: string, libraryPath: string) => Promise<string | null>;
   minSeverity?: Issue["severity"];
   repo?: string;
   dryRun?: boolean;
@@ -190,6 +271,8 @@ export interface FileOptions {
 export interface FilePlanEntry {
   action: "create" | "update" | "regression" | "skip";
   title: string;
+  /** The card body as it would be filed — what the card-reviewer agent reads in a dry run. */
+  body?: string;
   issue?: Issue;
   existing?: StudioTask;
 }
@@ -203,13 +286,25 @@ export interface FileResult {
   entries: FilePlanEntry[];
 }
 
-/** One key per distinct defect: same check, same page, same text — regardless of viewport or how many captures saw it. */
+/**
+ * One key per distinct defect: same check, same text — regardless of viewport, how many captures
+ * saw it, or which page. A template-wide 404 or a missing canonical shows up on every crawled
+ * page; one card per page buried the three real bugs of the first storefront-tanstack sweep under
+ * seventeen copies of one. The page path and the numbers are cut out of the text so "Page peso
+ * 18.9MB" on / and "17.1MB" on /men are the same finding.
+ */
 function issueKey(issue: Issue): string {
-  const summary = issue.summary
+  const page = pageOf(issue);
+  let summary = issue.summary
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
     .replace(/\s*\(×\d+\)$/, "");
-  const page = (issue.page ?? "").replace(/::(mobile|desktop|tablet)$/, "");
-  return `${issue.check}|${page}|${summary.toLowerCase().slice(0, 160)}`;
+  if (page) summary = summary.split(page).join("");
+  // Only measurements are blanked, never bare integers: React #418 and #423 are different bugs.
+  summary = summary
+    .replace(/::(mobile|desktop|tablet)/g, "")
+    .replace(/\d+(\.\d+)?\s*(MB|KB|ms|%)/gi, "#")
+    .replace(/\b\d+\.\d+\b/g, "#");
+  return `${issue.check}|${summary.toLowerCase().slice(0, 160)}`;
 }
 
 /**
@@ -217,19 +312,46 @@ function issueKey(issue: Issue): string {
  *
  * Dedup is the load-bearing part: `parity e2e` captures the home once per flow, so the same
  * hydration error shows up nine times in `allIssues` — nine cards for one bug is the fastest way
- * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted).
+ * to make a board unread. First occurrence per `issueKey` wins (the list is severity-sorted); when
+ * the same defect hit several pages, the card drops the page from its title and lists them all.
  */
-export function selectIssues(issues: Issue[], minSeverity: Issue["severity"] = "medium"): Issue[] {
+export function selectIssues(
+  issues: Issue[],
+  minSeverity: Issue["severity"] = "medium",
+  /**
+   * Ids the card-reviewer held. A hold drops the whole card (the group), not the one id: removing
+   * only that id let its siblings — the mobile twin, the same defect on another page — rebuild the
+   * card it had just stopped, and the first review had to list 139 ids to hold 31 cards.
+   */
+  hold: Set<string> = new Set(),
+): Issue[] {
   const max = SEVERITY_RANK[minSeverity];
-  const seen = new Set<string>();
-  return issues
+  const groups = new Map<string, Issue[]>();
+  for (const i of issues
     .filter((i) => !i.inconclusive && !i.accepted && SEVERITY_RANK[i.severity] <= max)
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-    .filter((i) => {
-      const k = issueKey(i);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])) {
+    const k = issueKey(i);
+    const g = groups.get(k);
+    if (g) g.push(i);
+    else groups.set(k, [i]);
+  }
+  return [...groups.values()]
+    .filter((group) => !group.some((i) => hold.has(i.id)))
+    .map((group) => {
+      const first = group[0]!;
+      const pages = [...new Set(group.map(pageOf).filter(Boolean))];
+      if (pages.length < 2) return first;
+      const list = pages.slice(0, 15).map((p) => `- ${p}`);
+      if (pages.length > 15) list.push(`- … +${pages.length - 15}`);
+      return {
+        ...first,
+        // No page and no count in the title: planCards matches last month's card by title, and
+        // "14 páginas" becoming "15 páginas" would open a duplicate instead of updating it.
+        page: undefined,
+        details: [`Páginas afetadas (${pages.length}):`, ...list, first.details ?? ""]
+          .join("\n")
+          .trim(),
+      };
     });
 }
 
@@ -267,7 +389,7 @@ export function planCards(
 
 export async function fileSweepCards(
   issues: Issue[],
-  run: SweepRunInfo,
+  runIn: SweepRunInfo,
   cfg: StudioConfig,
   opts: FileOptions = {},
 ): Promise<FileResult> {
@@ -287,8 +409,12 @@ export async function fileSweepCards(
     );
   }
 
-  const selected = selectIssues(issues, opts.minSeverity);
-  const entries = planCards(selected, board.items, run);
+  const selected = selectIssues(issues, opts.minSeverity, opts.hold);
+  const entries = planCards(selected, board.items, runIn);
+  const withSpecs = { ...runIn, specSources: readSpecs(entries) };
+  const run = opts.dryRun
+    ? withSpecs
+    : { ...withSpecs, evidenceUrls: await uploadEvidence(entries, runIn, cfg, call, opts) };
   const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
@@ -299,6 +425,7 @@ export async function fileSweepCards(
       continue;
     }
     const body = issueCardBody(e.issue!, run);
+    e.body = body;
     if (opts.dryRun) {
       if (e.action === "create") result.created += 1;
       else if (e.action === "update") result.updated += 1;
@@ -357,6 +484,44 @@ export async function fileSweepCards(
     }
   }
   return result;
+}
+
+/** Sources of the regression specs attached to the cards being filed. Missing files are skipped. */
+function readSpecs(entries: FilePlanEntry[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of entries)
+    for (const ev of e.issue?.evidence ?? [])
+      if (ev.kind === "spec" && existsSync(ev.path)) out[ev.path] = readFileSync(ev.path, "utf8");
+  return out;
+}
+
+/** The screenshots and videos the cards will show, uploaded once each. Missing files are skipped. */
+async function uploadEvidence(
+  entries: FilePlanEntry[],
+  run: SweepRunInfo,
+  cfg: StudioConfig,
+  call: ToolCaller,
+  opts: FileOptions,
+): Promise<Record<string, string>> {
+  const upload =
+    opts.upload ?? ((local: string, lib: string) => uploadToLibrary(cfg, local, lib, call));
+  const paths = new Set<string>();
+  for (const e of entries) {
+    if (e.action === "skip" || !e.issue) continue;
+    for (const m of (e.issue.evidence ?? [])
+      .filter((x) => (x.kind === "screenshot" || x.kind === "video") && x.path)
+      .slice(0, 4))
+      paths.add(m.path);
+  }
+  const out: Record<string, string> = {};
+  for (const p of paths) {
+    if (!existsSync(p)) continue;
+    const idx = Math.max(p.indexOf("/screenshots/"), p.indexOf("/videos/"));
+    const rel = idx >= 0 ? p.slice(idx + 1) : (p.split("/").pop() ?? p);
+    const url = await upload(p, `parity-sweep/${hostOf(run.url)}/${run.runId}/${rel}`);
+    if (url) out[p] = url;
+  }
+  return out;
 }
 
 function refOf(t: StudioTask): string {

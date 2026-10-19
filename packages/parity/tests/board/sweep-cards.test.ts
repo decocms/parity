@@ -1,5 +1,12 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { StudioConfig, StudioTask, ToolCaller } from "../../src/board/studio.ts";
+import {
+  type StudioConfig,
+  type StudioTask,
+  type ToolCaller,
+  uploadToLibrary,
+} from "../../src/board/studio.ts";
 import {
   CARD_BODY_MAX,
   type SweepRunInfo,
@@ -12,6 +19,7 @@ import {
   summaryCardTitle,
 } from "../../src/board/sweep-cards.ts";
 import type { Issue } from "../../src/types/schema.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const cfg: StudioConfig = { url: "https://studio.example", token: "t" };
 
@@ -95,6 +103,9 @@ describe("card text", () => {
     const long = issueCardBody(issue({ details: "x".repeat(3000) }), run);
     expect(long.length).toBeLessThanOrEqual(CARD_BODY_MAX);
     expect(long).toContain("cortado");
+    // The verification step is what the board's agent acts on; a long details block must not push it out.
+    expect(b).toContain("## Como verificar");
+    expect(long).toContain("## Como verificar");
   });
 
   it("evidence paths become links when an artifacts URL is given; recurring is called out", () => {
@@ -237,12 +248,77 @@ describe("selectIssues dedup", () => {
       issue({ ...base, id: "dup-2", page: "/::desktop" }),
       issue({ ...base, id: "other", page: "/vestidos::desktop" }),
     ];
-    const picked = selectIssues(list, "low");
-    expect(picked.map((i) => i.page)).toEqual(["/::desktop", "/vestidos::desktop"]);
+    const picked = selectIssues(list.slice(0, 3), "low");
+    expect(picked.map((i) => i.page)).toEqual(["/::desktop"]);
     expect(issueCardTitle(picked[0]!)).toBe(
-      "[QA] [/] audit-console: [hydration] Minified React error #418 (×3)",
+      "[QA] [/] audit-console: [hydration] Minified React error #418",
     );
     expect(issueCardBody(picked[0]!, run)).toContain("Página: https://shop.example/");
+  });
+
+  it("collapses the same defect across pages into one card that lists them, with a page-free title", () => {
+    const at = (page: string, mb: string) =>
+      issue({
+        id: page,
+        check: "audit-network",
+        page: `${page}::desktop`,
+        summary: `[desktop] Page peso ${mb}MB total — acima de 5MB`,
+      });
+    const picked = selectIssues([at("/", "18.9"), at("/men", "17.1"), at("/women", "16.7")], "low");
+    expect(picked).toHaveLength(1);
+    expect(picked[0]!.page).toBeUndefined();
+    expect(issueCardTitle(picked[0]!)).toBe(
+      "[QA] audit-network: Page peso 18.9MB total — acima de 5MB",
+    );
+    const body = issueCardBody(picked[0]!, run);
+    expect(body).toContain("Páginas afetadas (3):");
+    for (const p of ["- /", "- /men", "- /women"]) expect(body).toContain(p);
+  });
+
+  it("reads the page from every spelling a check uses, so titles name a path and they dedup", () => {
+    const spell = (id: string, page: string) =>
+      issue({
+        id,
+        check: "picture-missing-dims",
+        page,
+        summary: "[desktop] 4 <Picture><img/> sem width/height",
+      });
+    const picked = selectIssues(
+      [
+        spell("a", "desktop:https://shop.example/men"),
+        spell("b", "mobile:https://shop.example/men"),
+        spell("c", "/men::desktop"),
+      ],
+      "low",
+    );
+    expect(picked).toHaveLength(1);
+    expect(issueCardTitle(picked[0]!)).toBe(
+      "[QA] [/men] picture-missing-dims: 4 <Picture><img/> sem width/height",
+    );
+    expect(
+      issueCardTitle(issue({ page: "https://shop.example/products/onsen-robe-48014290813105" })),
+    ).toContain("[/products/onsen-robe-48014290813105]");
+  });
+
+  it("keeps different defects apart even when only a number differs", () => {
+    const picked = selectIssues(
+      [
+        issue({
+          id: "a",
+          check: "audit-console",
+          page: "/::desktop",
+          summary: "[desktop] Minified React error #418",
+        }),
+        issue({
+          id: "b",
+          check: "audit-console",
+          page: "/men::desktop",
+          summary: "[desktop] Minified React error #423",
+        }),
+      ],
+      "low",
+    );
+    expect(picked).toHaveLength(2);
   });
 
   it("lists a flow video as evidence", () => {
@@ -253,5 +329,143 @@ describe("selectIssues dedup", () => {
       { ...run, artifactsUrl: "https://cdn.example/r1" },
     );
     expect(b).toContain("vídeo: https://cdn.example/r1/videos/adversarial-desktop-1.webm");
+  });
+});
+
+describe("evidence on the board", () => {
+  it("uploads each screenshot once and the card shows it inline instead of a local path", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const shots = join(tmp.path, "runs", "r1", "screenshots");
+      mkdirSync(shots, { recursive: true });
+      const shot = join(shots, "pdp-desktop.png");
+      writeFileSync(shot, "png");
+      const missing = join(shots, "gone.png");
+      const uploads: string[] = [];
+      const r = recorder();
+      await fileSweepCards(
+        [
+          issue({
+            evidence: [
+              { kind: "screenshot", path: shot },
+              { kind: "screenshot", path: missing },
+            ],
+          }),
+          issue({
+            id: "b",
+            check: "other",
+            summary: "[desktop] other",
+            evidence: [{ kind: "screenshot", path: shot }],
+          }),
+        ],
+        run,
+        cfg,
+        {
+          call: r.call,
+          upload: async (_local, lib) => {
+            uploads.push(lib);
+            return `https://studio.example/api/acme/fs/org/read?path=${encodeURIComponent(lib)}`;
+          },
+        },
+      );
+      expect(uploads).toEqual([
+        `parity-sweep/shop.example/${run.runId}/screenshots/pdp-desktop.png`,
+      ]);
+      const body = r.calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE")!.args
+        .description as string;
+      expect(body).toContain("![screenshot](https://studio.example/api/acme/fs/org/read?path=");
+      expect(body).not.toContain(shot);
+      expect(body).toContain(missing); // not uploaded → the path stays, as before
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("dry run uploads nothing", async () => {
+    let n = 0;
+    await fileSweepCards(
+      [issue({ evidence: [{ kind: "screenshot", path: "/x.png" }] })],
+      run,
+      cfg,
+      {
+        call: recorder().call,
+        dryRun: true,
+        upload: async () => {
+          n++;
+          return null;
+        },
+      },
+    );
+    expect(n).toBe(0);
+  });
+
+  it("uploadToLibrary reads the org from the endpoint, and gives up without one", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const f = join(tmp.path, "a.png");
+      writeFileSync(f, "png");
+      const call: ToolCaller = async <T>() => ({ url: "https://studio.example/upload/tok" }) as T;
+      const put = (async () => new Response(null, { status: 200 })) as unknown as typeof fetch;
+      const org = { url: "https://studio.example/api/acme/mcp/self", token: "t" };
+      expect(await uploadToLibrary(org, f, "parity-sweep/h/r/a.png", call, put)).toBe(
+        "https://studio.example/api/acme/fs/org/read?path=parity-sweep%2Fh%2Fr%2Fa.png",
+      );
+      const bare = { url: "https://studio.example/mcp/self", token: "t" };
+      expect(await uploadToLibrary(bare, f, "x.png", call, put)).toBeNull();
+      const failing = (async () => new Response(null, { status: 403 })) as unknown as typeof fetch;
+      expect(await uploadToLibrary(org, f, "x.png", call, failing)).toBeNull();
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("regression spec on the card", () => {
+  it("carries the whole test outside the body cap, with where to commit it", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const spec = join(tmp.path, "variant-image.spec.ts");
+      const src = `import { test, expect } from "@playwright/test";\ntest("lilac shows lilac", async ({ page }) => {\n  ${"// step\n  ".repeat(60)}await expect(page.getByRole("img").first()).toHaveAttribute("src", /lila/);\n});\n`;
+      writeFileSync(spec, src);
+      const r = recorder();
+      await fileSweepCards(
+        [issue({ details: "x".repeat(3000), evidence: [{ kind: "spec", path: spec }] })],
+        run,
+        cfg,
+        { call: r.call, upload: async () => null },
+      );
+      const body = r.calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE")!.args
+        .description as string;
+      expect(body).toContain("## Teste de regressão");
+      expect(body).toContain("tests/qa/variant-image.spec.ts");
+      expect(body).toContain('toHaveAttribute("src", /lila/)'); // the end of the test survived
+      expect(body).toContain("cortado"); // the details were still capped
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("card-reviewer hooks", () => {
+  it("holding one id drops its whole card — siblings on other pages/viewports do not rebuild it", () => {
+    const at = (id: string, page: string) =>
+      issue({ id, check: "audit-seo", page, summary: "[desktop] <link rel=canonical> ausente" });
+    const all = [at("a", "/::desktop"), at("b", "/men::mobile"), at("c", "/women::desktop")];
+    expect(selectIssues(all, "low")).toHaveLength(1);
+    expect(selectIssues(all, "low", new Set(["b"]))).toEqual([]);
+  });
+
+  it("expected and verify written by the reviewer replace the generic sections", () => {
+    const b = issueCardBody(
+      issue({
+        expected: '200 com {"productIDs":[]}',
+        verify:
+          "curl -s -o /dev/null -w '%{http_code}' -X POST <base>/deco/invoke/site/loaders/wishlist → 200",
+      }),
+      run,
+    );
+    expect(b).toContain("## Esperado\n200 com");
+    expect(b).toContain("## Como verificar\ncurl -s");
+    expect(b).not.toContain("Com o build de produção (local");
   });
 });

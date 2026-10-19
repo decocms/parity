@@ -197,11 +197,20 @@ export async function visibleTextLength(page: Page): Promise<number> {
 }
 
 /** True when the rendered page says "something went wrong" in the usual ways. */
+/**
+ * A bare `500` was in this list and matched "frete grátis acima de R$ 500" — every URL probe,
+ * account page and checkout step on such a store came back a high "tela de erro". The number only
+ * counts next to an error word. Pure, exported for the test.
+ */
+export function isErrorPageText(text: string): boolean {
+  return /internal server error|application error|something went wrong|algo deu errado|erro interno|unhandled|\b(error|erro|http)\s*500\b|\b500\s*[-–:|]?\s*(error|erro|internal)/i.test(
+    text,
+  );
+}
+
 export async function looksLikeErrorPage(page: Page): Promise<boolean> {
   const text = await page
     .evaluate(() => (document.body?.innerText ?? "").slice(0, 4000).toLowerCase())
     .catch(() => "");
-  return /internal server error|application error|something went wrong|algo deu errado|erro interno|unhandled|500\b/.test(
-    text,
-  );
+  return isErrorPageText(text);
 }

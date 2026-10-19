@@ -17,6 +17,11 @@ tasks with enough detail to be picked up without re-investigating.
 | `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
 | Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
 | Checks | every parity check in single-site mode + `sweep-flows` | nothing |
+| Menu | every header/nav link (after hydration) on desktop, plus what the mobile drawer adds; each opened in a real page (max 40), screenshotted, product cards read. Facts only: 4xx/5xx or error screen → high; "not found" page served 200 (soft 404) → high; listing with filters/sort but no product → high; redirect to home → medium. Whether the page is the RIGHT one for its label ("Ofertas" shows discounts, "Vestidos" shows dresses) is judged by the `sweeper` agent from `<run>/menu-links.json` | nothing; the judgement needs the agent |
+| Drawers | open minicart, search and menu on the home (desktop, real scrollbars, own browser); a scroll lock that widens the page → `overlay-layout-shift` (medium) with the `scrollbar-gutter: stable` fix. Same measurement as `parity overlay` | Linux — macOS draws overlay scrollbars, so locally every drawer reads inconclusive |
+| Accessibility | axe-core WCAG 2.0/2.1 A+AA on the home, the first menu listing with products and its first product; one issue per rule across pages (critical → high, serious → medium, else low) with axe's rule link and example selectors | nothing |
+| Floors | milestones every sweep must reach: add to cart, choose a variant, search with results, reach checkout (+ select Pix with `checkout`, logged-in area with `account-area`). One not reached → "não alcançado" in the terminal and on the summary card — a run that never filled a cart reports no cart bugs, which is not a clean cart | nothing |
+| Regression suite | `--specs <repo checkout>`: runs the store's `tests/qa` Playwright suite (`-c tests/qa/playwright.config.ts`, `BASE_URL=--url`). A test that fails again → `regression-spec` high; a suite that ran nothing (missing install, all skipped, crash) → inconclusive, never a pass | an installed checkout with `@playwright/test` |
 | Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
 | Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |
 
@@ -110,10 +115,18 @@ the store before turning it on; keep the default (stop with Pix selected, screen
 
 ## Cards on the board
 
-- One card per finding at or above `--min-severity` (default `medium`), status `triage`.
-- Title: `[QA] [<page>] <check>: <summary>` — the dedup key. Body ≤ 1200 chars: severity,
+- One card per finding at or above `--min-severity` (default `medium`), status `triage`. The same
+  defect on several pages (a template-wide 404, a missing canonical, page weight) is one card with
+  no page in the title and the affected pages listed in the body.
+- Title: `[QA] [<page>] <check>: <summary>`, without the `(×N)` count — the dedup key. `<page>`
+  is always a path, whichever way the check spelled it (`/men::desktop`, `desktop:https://…/men`,
+  an absolute URL).
+- `[capture-timeout]` / `[browser-disconnected]` console lines are parity's capture giving up, not
+  the site: they are `inconclusive` and never become cards. Body ≤ 1200 chars: severity,
   category, absolute URL, viewport, expected/actual, numbered reproduction, screenshots, fix hint,
-  run id. With `--artifacts-url https://…/` screenshot paths become links.
+  run id. Screenshots and videos are uploaded to the org Library (`PUT_PRESIGNED_URL`,
+  `_fs/org/parity-sweep/<host>/<runId>/…`) and render inline for org members; `--artifacts-url`
+  is the fallback when the endpoint names no org.
 - Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.
   Already closed → new card `… (regressão <mês>)`.
 - One summary card per host-month: `[QA] Sweep <host> <YYYY-MM>` — totals, crawl coverage,
@@ -121,12 +134,14 @@ the store before turning it on; keep the default (stop with Pix selected, screen
 - Refused when `triage` has an automation (each card would start an agent run) unless
   `--allow-automation`. Dry run without `--yes`.
 
-Run → review → file is three steps on purpose:
+Run → review → file is three steps on purpose (review = the `sweeper`, then the `card-reviewer`):
 
 ```sh
 parity sweep --url https://store.example --json            # 1. run
 # 2. (plugin) the `sweeper` agent reproduces findings, drops false positives, explores → sweeper-issues.json
-parity sweep file --run <runId> --board studio --yes       # 3. file (merges sweeper-issues.json)
+# 2b. (plugin) the `card-reviewer` agent reads the dry-run cards against skills/board-task-writing
+#     → card-review.json (rewrites; held cards with a reason, listed on the summary card)
+parity sweep file --run <runId> --board studio --yes       # 3. file (merges both files)
 ```
 
 `/parity:sweep <url>` in Claude Code does all three.
@@ -176,3 +191,41 @@ docker run --rm -e PARITY_LOGIN_EMAIL -e PARITY_LOGIN_PASSWORD -e PARITY_STUDIO_
   -v "$PWD/.parityrc.json:/work/.parityrc.json:ro" -v "$PWD/parity-output:/work/parity-output" \
   ghcr.io/decocms/parity:local sweep --url https://store.example --board studio --yes
 ```
+
+## Regression tests: every fix leaves one in the store's repo
+
+The sweeper writes a Playwright test for each bug it confirms (`<run>/specs/<slug>.spec.ts`), one
+that fails on the site today. The card carries the whole test under "Teste de regressão", and the
+board's agent commits it next to the fix, in `tests/qa/` of the **client's repository**:
+read-only (no order, no account change), no credentials, `baseURL` only, a `test.skip` when the
+catalog no longer has the product, its own `tests/qa/playwright.config.ts`, and no change to the
+repo's `test` script or CI unless the client's team asks. `parity sweep --specs <checkout>` then
+runs that suite every month, so a bug that comes back is a `high` "Regressão" card.
+
+Validated on storefront-tanstack (card #29, variant photo): the test fails on production (bug
+present) and passes on the fix's PR preview. A first version of it skipped every time — its
+"product still offered?" guard ran before hydration — and the run correctly came out
+`inconclusive` ("no test ran") instead of green.
+
+## `parity stress` — the sweeper's tool for "what if I click it ten times?"
+
+```
+parity stress --url <page> --text "Add to cart" --times 10 --json
+```
+
+Clicks one element N times through the mouse and reports requests, duplicates (same method + URL +
+body), failed requests, console errors, whether the control disabled itself, and an optional final
+screenshot. It judges nothing: the sweeper decides whether ten requests were intended and checks
+the outcome (reload the cart), repeating 3–5 times because races are intermittent. On
+storefront-tanstack, rapid clicks on "Add to cart" sometimes fire two identical adds: the cart holds
+2 while the badge shows 1.
+
+## Cadence: the agent monthly, the regression suite on every change
+
+| When | What runs | Who judges |
+|---|---|---|
+| Monthly | `/parity:sweep`: the CLI gathers evidence, the `sweeper` navigates as a shopper and tries to break things (`parity stress`), the `card-reviewer` gates the cards | the agents |
+| Daily / every deploy | `parity sweep regress --url <site> --specs <checkout> --json` — only the store's `tests/qa`, no crawl, no LLM; exit 0 passed, 1 regression, 2 nothing ran | the tests; on exit 1 or 2 the agent audits the output (reproduces, confirms, files) |
+
+The suite is cheap enough to run on every PR preview; the agent is what finds the bugs worth a
+test in the first place.

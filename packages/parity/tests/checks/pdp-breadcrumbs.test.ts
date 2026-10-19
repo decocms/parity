@@ -7,6 +7,19 @@ const HTML_WITH_BREADCRUMB = `<html><body><nav aria-label="Breadcrumb"><a href="
 const HTML_NO_BREADCRUMB = "<html><body><h1>Product</h1></body></html>";
 
 describe("pdpBreadcrumbs", () => {
+  it("recognises VTEX's canonical /<slug>/p as a PDP, and a category path as not one", () => {
+    const at = (url: string) =>
+      pdpBreadcrumbs(
+        makeContext({
+          candPages: [makePageCapture({ url, html: HTML_NO_BREADCRUMB, side: "cand" })],
+        }),
+      );
+    expect(at("https://x.com/vestido-azul-123/p").issues).toHaveLength(1);
+    expect(at("https://x.com/vestido-azul-123/p?skuId=9").issues).toHaveLength(1);
+    expect(at("https://x.com/vestidos").status).toBe("skipped");
+    expect(at("https://x.com/promo/pt").status).toBe("skipped");
+  });
+
   it("skipped when no PDP pages captured", () => {
     const r = pdpBreadcrumbs(makeContext());
     expect(r.status).toBe("skipped");

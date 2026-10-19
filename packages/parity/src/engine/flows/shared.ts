@@ -230,7 +230,7 @@ async function firstVisibleHref(
 ): Promise<{ url: string; selector: string } | null> {
   for (const sel of selectors) {
     try {
-      const el = page.locator(sel).first();
+      const el = page.locator(sel).filter({ visible: true }).first();
       if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
         const href = await el.getAttribute("href");
         if (href) {
@@ -268,7 +268,10 @@ export async function firstVisibleLocator(
 ): Promise<{ locator: Locator; selector: string } | null> {
   for (const sel of selectors) {
     try {
-      const el = page.locator(sel).first();
+      // The first DOM match is often a hidden twin — the desktop trigger on mobile (`hidden
+      // sm:flex`) or a modal-backdrop label — and `.first().isVisible()` then rejects a selector
+      // whose visible match sits right behind it.
+      const el = page.locator(sel).filter({ visible: true }).first();
       if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
         return { locator: el, selector: sel };
       }
@@ -503,7 +506,7 @@ export async function findElement(
   if (opts.key) {
     const supplied = await resolveMissingSelector(page, opts.key, opts.intent, tried);
     if (supplied) {
-      const el = page.locator(supplied).first();
+      const el = page.locator(supplied).filter({ visible: true }).first();
       if (await el.isVisible({ timeout: 2_000 }).catch(() => false)) {
         return { locator: el, selector: supplied, recoveredByLlm: false };
       }
@@ -568,7 +571,7 @@ export async function attemptRecovery(
   });
   if (!suggestion) return null;
   try {
-    const el = page.locator(suggestion.selector).first();
+    const el = page.locator(suggestion.selector).filter({ visible: true }).first();
     if (await el.isVisible({ timeout: 2_000 }).catch(() => false)) {
       return { locator: el, selector: suggestion.selector };
     }
@@ -654,7 +657,7 @@ export async function attemptStepAction(args: {
   const llmAction = suggestion.action ?? action;
   const llmValue = suggestion.value ?? value;
   try {
-    const el = page.locator(suggestion.selector).first();
+    const el = page.locator(suggestion.selector).filter({ visible: true }).first();
     if (!(await el.isVisible({ timeout: 2_000 }).catch(() => false))) {
       return { performed: false, selector: "", action: llmAction, recoveredByLlm: false };
     }
