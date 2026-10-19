@@ -231,3 +231,18 @@ storefront-tanstack, rapid clicks on "Add to cart" sometimes fire two identical 
 
 The suite is cheap enough to run on every PR preview; the agent is what finds the bugs worth a
 test in the first place.
+
+## `parity rerender` — what one interaction repaints
+
+```
+parity rerender --url <pdp> --text "Adult" --sheet rerender.png --json
+```
+
+Clicks one element and reports remounted sections (tagged before the click; a new element after
+= unmounted and rebuilt), sections only updated, skeletons that appeared, white flashes in the
+screencast (white coverage jumping ≥20 points over the frame before the click), the requests fired,
+and the settle time; `--sheet` writes the key frames. On storefront-tanstack, choosing a size
+remounted Header, Footer, Newsletter, the shelf and the product section, showed 8 skeletons and
+blanked the page (98% white) behind a spinner and a placeholder header with another template's
+logo — a full route navigation for a selection that changes one price. The sweeper judges which
+regions should have changed for the action.
