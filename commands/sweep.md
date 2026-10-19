@@ -63,6 +63,13 @@ Severity totals, the trend line (new / recurring / resolved vs the previous swee
 created (`#keySeq` + title), the cards the reviewer held and why, the summary card, and the "não verificado" list verbatim — those
 are the places the sweep could not look, and the client should know coverage was bounded.
 
+## `regress`
+
+`parity sweep regress --url <url> --specs <checkout> --json` runs only the store's `tests/qa`
+suite. Exit 1 → reproduce each failing test in the browser and file it as a regression card
+(same rubric); exit 2 → say the suite did not run and why. Exit 0 → report "regression suite:
+all passed (N tests)".
+
 ## `schedule`
 
 ```

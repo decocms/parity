@@ -79,6 +79,33 @@ Logged-in area: if `<run_dir>/storage-state.json` exists, launch the browser wit
 logging in again — a second invalid-credential attempt against the test account is noise the
 store's security team does not need.
 
+## Stress what you see
+
+Exploring is not only visiting: when you see a control that changes state — add to cart, + / −,
+apply coupon, calculate shipping, wishlist, newsletter, a variant swatch, "Finalizar compra" —
+try it the way an impatient or unlucky shopper would, and measure instead of eyeballing:
+
+```
+parity stress --url <page> --text "Add to cart" --times 10 [--before <sel>] [--screenshot <png>] --json
+```
+
+It clicks N times through the mouse (no actionability waits that would serialize the race) and
+reports requests per click, **duplicates** (same method + URL + body: no debounce, no disabled
+state), failed requests, console errors, whether the control disabled itself, and the final state.
+The numbers are facts; the verdict is yours:
+
+- Ten identical mutations from ten clicks on "+" may be fine (quantity 11 is what was asked);
+  two adds from a double-click on "Add to cart" are not, nor is any duplicate on a coupon,
+  payment or order submit.
+- **Check the outcome, not the UI**: reload and read the cart. A badge saying 1 while the cart
+  holds 2 is the bug (found this way on storefront-tanstack).
+- **Races are intermittent — repeat 3–5 times** before deciding either way; one clean round
+  proves nothing, one bad round in five is a bug. Record how many rounds failed.
+
+Other recipes: click, then navigate back before the response lands; change the variant while
+add-to-cart is in flight; two tabs mutating the same cart; slow network
+(`page.route` with a delay) to widen a race; submit a form twice with Enter.
+
 ## What a bug is
 
 The site misbehaving: 5xx, blank page, runtime error, wrong total, lost cart, lost session,

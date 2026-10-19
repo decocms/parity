@@ -206,3 +206,26 @@ Validated on storefront-tanstack (card #29, variant photo): the test fails on pr
 present) and passes on the fix's PR preview. A first version of it skipped every time — its
 "product still offered?" guard ran before hydration — and the run correctly came out
 `inconclusive` ("no test ran") instead of green.
+
+## `parity stress` — the sweeper's tool for "what if I click it ten times?"
+
+```
+parity stress --url <page> --text "Add to cart" --times 10 --json
+```
+
+Clicks one element N times through the mouse and reports requests, duplicates (same method + URL +
+body), failed requests, console errors, whether the control disabled itself, and an optional final
+screenshot. It judges nothing: the sweeper decides whether ten requests were intended and checks
+the outcome (reload the cart), repeating 3–5 times because races are intermittent. On
+storefront-tanstack, rapid clicks on "Add to cart" sometimes fire two identical adds: the cart holds
+2 while the badge shows 1.
+
+## Cadence: the agent monthly, the regression suite on every change
+
+| When | What runs | Who judges |
+|---|---|---|
+| Monthly | `/parity:sweep`: the CLI gathers evidence, the `sweeper` navigates as a shopper and tries to break things (`parity stress`), the `card-reviewer` gates the cards | the agents |
+| Daily / every deploy | `parity sweep regress --url <site> --specs <checkout> --json` — only the store's `tests/qa`, no crawl, no LLM; exit 0 passed, 1 regression, 2 nothing ran | the tests; on exit 1 or 2 the agent audits the output (reproduces, confirms, files) |
+
+The suite is cheap enough to run on every PR preview; the agent is what finds the bugs worth a
+test in the first place.

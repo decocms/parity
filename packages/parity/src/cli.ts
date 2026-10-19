@@ -1,4 +1,5 @@
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
+import chalk from "chalk";
 import { Command, InvalidArgumentError } from "commander";
 import { abDetectCommand } from "./commands/ab-detect.ts";
 import { acceptAdd, acceptList, acceptRemove } from "./commands/accept.ts";
@@ -52,6 +53,7 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
+import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
   studioMoveCommand,
@@ -68,6 +70,7 @@ import {
 } from "./commands/sweep.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
+import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
 import { getPackageVersion } from "./util/version.ts";
 
 const program = new Command();
@@ -410,6 +413,26 @@ const sweep = program
     }
     process.exit(await sweepCommand(opts));
   });
+
+sweep.addCommand(
+  new Command("regress")
+    .description(
+      "Run only the store's tests/qa regression suite against --url — fast, no browser crawl, no LLM; for a daily job or every deploy. Exit 0 all passed, 1 a test failed again (regression), 2 nothing ran (missing install, all skipped). --json for the agent that audits the output.",
+    )
+    .requiredOption("--url <url>", "Site to test (production, or a PR preview)")
+    .requiredOption("--specs <repoDir>", "Store repo checkout with tests/qa installed")
+    .option("--json", "Emit one-line JSON", false)
+    .action(async (opts) => {
+      const issues = regressionIssues(runRegressionSpecs(opts.specs, opts.url));
+      const noneRan = issues.some((i) => i.inconclusive);
+      if (opts.json) console.log(JSON.stringify({ url: opts.url, issues }));
+      else if (!issues.length) console.log(chalk.green("  regression suite: all passed"));
+      else
+        for (const i of issues)
+          console.log((i.inconclusive ? chalk.yellow : chalk.red)(`  ${i.summary}`));
+      process.exit(noneRan ? 2 : issues.length ? 1 : 0);
+    }),
+);
 
 sweep.addCommand(
   new Command("file")
@@ -1943,6 +1966,43 @@ program
         viewport: opts.viewport,
         wait: opts.wait,
         settle: opts.settle,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("stress")
+  .description(
+    "Click one element N times like an impatient shopper and measure what the site did: requests per click, duplicates (same method+URL+body = no debounce), failed requests, console errors, whether the control disabled itself, the final state. A tool for the sweeper agent: the numbers are facts, whether the outcome is a bug is its call.",
+  )
+  .requiredOption("--url <url>", "Page to open")
+  .option("--selector <sel>", "Element to click (visible match)")
+  .option("--text <text>", "Element to click, by exact visible text")
+  .option("--before <sel>", "Click this once before the burst (e.g. open the minicart)")
+  .option("--times <n>", "Clicks", (v) => Number(v), 10)
+  .option(
+    "--interval <ms>",
+    "Pause between clicks (0 = as fast as the mouse goes)",
+    (v) => Number(v),
+    0,
+  )
+  .option("--settle <ms>", "Wait after the burst before reading", (v) => Number(v), 4000)
+  .option("--viewport <viewport>", "desktop | mobile", "desktop")
+  .option("--screenshot <path>", "Save the final state")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(
+      await stressCommand({
+        url: opts.url,
+        selector: opts.selector,
+        text: opts.text,
+        before: opts.before,
+        times: opts.times,
+        intervalMs: opts.interval,
+        settleMs: opts.settle,
+        viewport: opts.viewport,
+        screenshot: opts.screenshot,
         json: opts.json,
       }),
     );
