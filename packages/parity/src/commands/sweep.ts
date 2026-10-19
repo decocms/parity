@@ -474,7 +474,16 @@ export function applyCardReview(
 
 /** Report issues + agent issues, agent version winning on id, agent-dropped ids removed. Pure. */
 export function mergeIssues(report: Issue[], agent: Issue[], dropped: Set<string>): Issue[] {
-  const byId = new Map(report.filter((i) => !dropped.has(i.id)).map((i) => [i.id, i]));
+  // The same page is captured by several flows and audited each time, so one id can appear five
+  // times with different numbers ("18.9MB" on one capture, "31.9MB" on another). A Map kept the
+  // last one, arbitrarily; keep the most severe, then the first seen.
+  const rank = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+  const byId = new Map<string, Issue>();
+  for (const i of report) {
+    if (dropped.has(i.id)) continue;
+    const prev = byId.get(i.id);
+    if (!prev || rank[i.severity] < rank[prev.severity]) byId.set(i.id, i);
+  }
   for (const i of agent) if (!dropped.has(i.id)) byId.set(i.id, { ...byId.get(i.id), ...i });
   return [...byId.values()];
 }
@@ -518,6 +527,11 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     for (const e of i.evidence ?? [])
       if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
   const review = readCardReview(paths.runDir);
+  // Same for the reviewer's rewrites: a relative spec path silently dropped the card's regression
+  // test, and a relative screenshot its image — the first review had to fall back to absolute paths.
+  for (const i of review.issues)
+    for (const e of i.evidence ?? [])
+      if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
   const { issues, held } = applyCardReview(
     mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped),
     review,

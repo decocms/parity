@@ -298,6 +298,9 @@ function issueKey(issue: Issue): string {
   let summary = issue.summary
     .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
     .replace(/\s*\(×\d+\)$/, "");
+  // picture-missing-dims writes "em desktop:https://host/…" into the text; the viewport prefix kept
+  // its desktop and mobile copies apart. Before the page cut, which would eat the URL's slashes.
+  summary = summary.replace(/\b(mobile|desktop|tablet):(?=https?:\/\/)/g, "");
   if (page) summary = summary.split(page).join("");
   // Only measurements are blanked, never bare integers: React #418 and #423 are different bugs.
   summary = summary
@@ -412,9 +415,15 @@ export async function fileSweepCards(
   const selected = selectIssues(issues, opts.minSeverity, opts.hold);
   const entries = planCards(selected, board.items, runIn);
   const withSpecs = { ...runIn, specSources: readSpecs(entries) };
-  const run = opts.dryRun
-    ? withSpecs
-    : { ...withSpecs, evidenceUrls: await uploadEvidence(entries, runIn, cfg, call, opts) };
+  // The dry run renders the URLs the upload WOULD produce, without uploading: a card's length is
+  // checked against the body cap in the dry run (the card-reviewer reads it there), and local paths
+  // are ~85 chars shorter per image than the Library URLs the real filing embeds.
+  const run = {
+    ...withSpecs,
+    evidenceUrls: opts.dryRun
+      ? plannedEvidenceUrls(entries, runIn, cfg)
+      : await uploadEvidence(entries, runIn, cfg, call, opts),
+  };
   const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
@@ -495,6 +504,39 @@ function readSpecs(entries: FilePlanEntry[]): Record<string, string> {
   return out;
 }
 
+function evidenceLibraryPath(p: string, run: SweepRunInfo): string {
+  const idx = Math.max(p.indexOf("/screenshots/"), p.indexOf("/videos/"));
+  const rel = idx >= 0 ? p.slice(idx + 1) : (p.split("/").pop() ?? p);
+  return `parity-sweep/${hostOf(run.url)}/${run.runId}/${rel}`;
+}
+
+function cardEvidencePaths(entries: FilePlanEntry[]): Set<string> {
+  const paths = new Set<string>();
+  for (const e of entries) {
+    if (e.action === "skip" || !e.issue) continue;
+    for (const m of (e.issue.evidence ?? [])
+      .filter((x) => (x.kind === "screenshot" || x.kind === "video") && x.path)
+      .slice(0, 4))
+      paths.add(m.path);
+  }
+  return paths;
+}
+
+/** What uploadEvidence would return, without uploading. Empty when the endpoint names no org. */
+function plannedEvidenceUrls(
+  entries: FilePlanEntry[],
+  run: SweepRunInfo,
+  cfg: StudioConfig,
+): Record<string, string> {
+  const base = cfg.url.match(/^(https?:\/\/[^/]+\/api\/[^/]+)\/mcp(\/|$)/)?.[1];
+  if (!base) return {};
+  const out: Record<string, string> = {};
+  for (const p of cardEvidencePaths(entries))
+    if (existsSync(p))
+      out[p] = `${base}/fs/org/read?path=${encodeURIComponent(evidenceLibraryPath(p, run))}`;
+  return out;
+}
+
 /** The screenshots and videos the cards will show, uploaded once each. Missing files are skipped. */
 async function uploadEvidence(
   entries: FilePlanEntry[],
@@ -505,20 +547,10 @@ async function uploadEvidence(
 ): Promise<Record<string, string>> {
   const upload =
     opts.upload ?? ((local: string, lib: string) => uploadToLibrary(cfg, local, lib, call));
-  const paths = new Set<string>();
-  for (const e of entries) {
-    if (e.action === "skip" || !e.issue) continue;
-    for (const m of (e.issue.evidence ?? [])
-      .filter((x) => (x.kind === "screenshot" || x.kind === "video") && x.path)
-      .slice(0, 4))
-      paths.add(m.path);
-  }
   const out: Record<string, string> = {};
-  for (const p of paths) {
+  for (const p of cardEvidencePaths(entries)) {
     if (!existsSync(p)) continue;
-    const idx = Math.max(p.indexOf("/screenshots/"), p.indexOf("/videos/"));
-    const rel = idx >= 0 ? p.slice(idx + 1) : (p.split("/").pop() ?? p);
-    const url = await upload(p, `parity-sweep/${hostOf(run.url)}/${run.runId}/${rel}`);
+    const url = await upload(p, evidenceLibraryPath(p, run));
     if (url) out[p] = url;
   }
   return out;

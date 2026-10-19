@@ -271,3 +271,22 @@ describe("normalizeAgentIssue", () => {
     expect(n.evidence.map((e) => e.kind)).toEqual(["screenshot", "spec", "video", "har"]);
   });
 });
+
+describe("mergeIssues with repeated report ids", () => {
+  it("keeps the most severe copy, then the first seen — not whichever came last", () => {
+    const at = (severity: Issue["severity"], summary: string): Issue => ({
+      id: "audit:network:bloat:/::desktop",
+      severity,
+      category: "performance",
+      check: "audit-network",
+      summary,
+    });
+    const merged = mergeIssues(
+      [at("medium", "18.9MB"), at("high", "31.9MB"), at("medium", "12MB")],
+      [],
+      new Set(),
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.summary).toBe("31.9MB");
+  });
+});

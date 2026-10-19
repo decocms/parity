@@ -469,3 +469,46 @@ describe("card-reviewer hooks", () => {
     expect(b).not.toContain("Com o build de produção (local");
   });
 });
+
+describe("pipeline fixes from the second card review", () => {
+  it("the dry run renders the Library URLs the filing would embed, without uploading", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const shots = join(tmp.path, "screenshots");
+      mkdirSync(shots, { recursive: true });
+      const shot = join(shots, "a.png");
+      writeFileSync(shot, "png");
+      let uploads = 0;
+      const r = await fileSweepCards(
+        [issue({ evidence: [{ kind: "screenshot", path: shot }] })],
+        run,
+        { url: "https://studio.example/api/acme/mcp/self", token: "t" },
+        {
+          call: recorder().call,
+          dryRun: true,
+          upload: async () => {
+            uploads++;
+            return null;
+          },
+        },
+      );
+      expect(uploads).toBe(0);
+      expect(r.entries[0]?.body).toContain(
+        "![screenshot](https://studio.example/api/acme/fs/org/read?path=parity-sweep",
+      );
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("picture-missing-dims on desktop and mobile is one card", () => {
+    const dims = (vp: string) =>
+      issue({
+        id: vp,
+        check: "picture-missing-dims",
+        page: `${vp}:https://shop.example/`,
+        summary: `4 <Picture><img/> sem width/height em ${vp}:https://shop.example/`,
+      });
+    expect(selectIssues([dims("desktop"), dims("mobile")], "low")).toHaveLength(1);
+  });
+});
