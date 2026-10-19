@@ -171,7 +171,15 @@ export function snapshotDom(html: string): DomSnapshot {
     total: imgs.length,
     withSrcset: imgs.filter((_, el) => Boolean($(el).attr("srcset"))).length,
     withAlt: imgs.filter((_, el) => Boolean($(el).attr("alt"))).length,
-    withoutAlt: imgs.filter((_, el) => !$(el).attr("alt")).length,
+    // Missing, not empty: alt="" is how a decorative image is marked correctly (WCAG H67), and
+    // counting it made this audit report 29/45 where axe found one real miss. Images hidden from
+    // assistive tech (aria-hidden, role=presentation/none) need no alt either.
+    withoutAlt: imgs.filter((_, el) => {
+      const $el = $(el);
+      if ($el.attr("alt") !== undefined) return false;
+      if ($el.attr("aria-hidden") === "true") return false;
+      return !/^(presentation|none)$/.test($el.attr("role") ?? "");
+    }).length,
     src: imgs
       .map((_, el) => $(el).attr("src") ?? "")
       .get()
