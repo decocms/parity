@@ -49,6 +49,7 @@ import {
 import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { reportCommand } from "./commands/report.ts";
+import { rerenderCommand } from "./commands/rerender.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -1968,6 +1969,32 @@ program
         viewport: opts.viewport,
         wait: opts.wait,
         settle: opts.settle,
+        json: opts.json,
+      }),
+    );
+  });
+
+program
+  .command("rerender")
+  .description(
+    "What does one interaction repaint? Click an element and report which page sections were remounted (a new element) vs only updated, skeletons that appeared, white flashes in the screencast, the requests fired, and when the screen settled. A tool for the sweeper: e.g. choosing a size should update the price, never remount the header or blank the page. --sheet writes the key frames.",
+  )
+  .requiredOption("--url <url>", "Page to open")
+  .option("--selector <sel>", "Element to click (visible match)")
+  .option("--text <text>", "Element to click, by exact visible text")
+  .option("--settle <ms>", "Wait after the click before reading", (v) => Number(v), 4000)
+  .option("--viewport <viewport>", "desktop | mobile", "desktop")
+  .option("--sheet <png>", "Write a contact sheet of the key frames")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(
+      await rerenderCommand({
+        url: opts.url,
+        selector: opts.selector,
+        text: opts.text,
+        settleMs: opts.settle,
+        viewport: opts.viewport,
+        sheet: opts.sheet,
         json: opts.json,
       }),
     );

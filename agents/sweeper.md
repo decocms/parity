@@ -106,6 +106,31 @@ Other recipes: click, then navigate back before the response lands; change the v
 add-to-cart is in flight; two tabs mutating the same cart; slow network
 (`page.route` with a delay) to widen a race; submit a form twice with Enter.
 
+## Watch what an interaction repaints
+
+A store can work and still feel broken: choose a size and the header blinks, the page goes white,
+skeletons flash over a price that did not change. The page before and after is identical, so no
+audit sees it. For every in-page interaction that should be local — a variant swatch, a size,
+quantity +/−, a filter, a tab, opening a drawer — measure it:
+
+```
+parity rerender --url <page> --text "Adult" --sheet <run_dir>/screenshots/rerender-<slug>.png --json
+```
+
+It reports which sections were **remounted** (a new element: unmounted and rebuilt), which were
+only updated, skeletons that appeared, **white flashes** in the screencast, the requests fired
+(a re-run of the page loader vs. a call for the variant's data), and when the screen settled.
+Then decide what SHOULD have changed for that action:
+
+- Size or color → price, availability, SKU, the selected swatch; for color, the gallery. Never the
+  header, footer, shelves or newsletter; never a blank page; skeletons only where data is really
+  pending, and only if it takes long enough to be seen.
+- Quantity → that line and the totals. A filter → the listing, not the header.
+- Anything else remounted, any white flash, any skeleton over unchanged content is a finding
+  (`medium`; `high` when the page goes blank). Attach the sheet; the fix is usually updating the
+  URL/state without a route navigation (replaceState, a client-side variant switch) or keeping
+  the loader's previous data during the transition.
+
 ## What a bug is
 
 The site misbehaving: 5xx, blank page, runtime error, wrong total, lost cart, lost session,
