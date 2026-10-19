@@ -14,6 +14,11 @@ Arguments:
 - `--dry-run` — print the cards instead of creating them
 - `schedule <url> [--site <site> | --org <org>] [--cron <expr>]` — create the monthly control-plane job instead of running
 
+This is the same QA core a migration uses (`sweeper` → `card-reviewer` → board cards): a
+migration runs it on the candidate before go-live (`qa-sweep` in
+`skills/migration-orchestrator/phases/parity.md`), and files non-sweep findings (triage, the pixel
+gate) with `parity qa file --issues <file.json> --url <site>`.
+
 Dispatch everything; do not run commands yourself. Every shell command goes through `runner`.
 
 ## Preflight (runner)

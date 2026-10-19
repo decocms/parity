@@ -434,7 +434,7 @@ export function normalizeAgentIssue(raw: unknown): unknown {
   return i;
 }
 
-const agentIssues = z.preprocess(
+export const agentIssues = z.preprocess(
   (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),
   z.array(Issue).default([]),
 );
@@ -443,7 +443,7 @@ const agentIssues = z.preprocess(
  * The card-reviewer agent's verdict on a dry run: cards to hold back (with why) and rewrites.
  * Held cards stay off the board and are listed on the summary card — said out loud, not dropped.
  */
-function readCardReview(runDir: string): { issues: Issue[]; hold: Map<string, string> } {
+export function readCardReview(runDir: string): { issues: Issue[]; hold: Map<string, string> } {
   const path = join(runDir, CARD_REVIEW_FILE);
   if (!existsSync(path)) return { issues: [], hold: new Map() };
   const parsed = z
@@ -614,7 +614,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
   return 0;
 }
 
-function countTotals(issues: Issue[]): SweepRunInfo["totals"] {
+export function countTotals(issues: Issue[]): SweepRunInfo["totals"] {
   return {
     pages: 0,
     issues: issues.length,

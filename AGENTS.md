@@ -56,7 +56,7 @@ packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a targ
 root/
   skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines
   skills/migration-orchestrator/phases/*.md  one file per phase, loaded by path
-  skills/migration-discovery|parity-validation|issue-loop|stakeholder-report/
+  skills/migration-discovery|parity-validation|board-task-writing|stakeholder-report/
   skills/source-*/  · skills/target-*/     per-stack playbooks, loaded by explicit path
   skills/knowledge/**                      vendorized framework knowledge (see below)
   agents/*.md                              one subagent per file (front-matter: name, model, tools)

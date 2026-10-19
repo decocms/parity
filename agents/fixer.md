@@ -4,13 +4,20 @@ model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
-# fixer — resolves ONE GitHub issue
+# fixer — resolves ONE finding (a board card)
 
-You receive: `issue_number`, `issue_title`, `issue_body`, `target_dir`,
+You receive: `card` (`{number, title, body}` — a deco Studio board card filed by
+`parity qa file`; a GitHub issue still works as `issue_number`/`issue_title`/`issue_body`),
+`target_dir`,
 `conventions`, `build_cmd`, `branch_prefix` (e.g. "parity-fix"), and
 `base_branch` — the branch this fix must build on. Defaults to the repo's
 default branch (`main`); in **stack mode** the orchestrator passes the PREVIOUS
-fix's branch so the fixes chain.
+fix's branch so the fixes chain. Below, `<n>` is the card number (or the issue
+number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
+
+The card's `Como verificar` / regression test is the check you run before the PR
+(rule "Verify the symptom" below). When it ships a spec, commit it to the target's
+`tests/qa/` with the fix — that is how the store's suite grows.
 
 ## Steps
 
@@ -18,9 +25,9 @@ fix's branch so the fixes chain.
    there (`cd` into it for every step below):
    ```
    cd <target_dir> && git fetch origin <base_branch> --quiet 2>/dev/null || true
-   git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> origin/<base_branch> \
-     || git worktree add .parity/worktrees/<issue_number> -b <branch_prefix>/<issue_number>-<slug> <base_branch>
-   cd .parity/worktrees/<issue_number> && <package manager> install
+   git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> origin/<base_branch> \
+     || git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> <base_branch>
+   cd .parity/worktrees/<n> && <package manager> install
    ```
    where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
@@ -29,13 +36,14 @@ fix's branch so the fixes chain.
    branch pulls every other agent's files out from under them, and the hook
    denies it. Re-dispatched for the same issue (review blockers, a resume)?
    The worktree already exists — `cd` into it and continue.
-2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
+2. Read the files named in the card body. **If it names a `Source:` path, read THAT
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
 4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
-6. `git add <changed files> && git commit -m "fix: <issue title> (#<issue_number>)"`
+6. `git add <changed files> && git commit -m "fix: <title> (card #<n>)"` (a GitHub
+   issue: `(#<n>)`)
    **Size check before the PR.** Run `git diff --shortstat <base_branch>...HEAD`
    (ignore lockfiles and generated files). If you were given `maxPrFiles` /
    `maxPrLines` and the diff exceeds either, do NOT append to a big PR: stop
@@ -45,12 +53,14 @@ fix's branch so the fixes chain.
 7. Open the PR **against `base_branch`** (so a stacked PR shows only its own
    incremental diff, and the top of the stack accumulates every fix):
    ```
-   gh pr create --base <base_branch> --title "fix: <issue title>" \
-     --body "Closes #<issue_number>\n\nAutomated fix." --label parity-migrate
+   gh pr create --base <base_branch> --title "fix: <title>" \
+     --body "Board card #<n>: <title>\n\n<what changed and how it was verified>" --label parity-migrate
    ```
+   A board card has no GitHub issue to close, so no `Closes #`: the orchestrator
+   moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
 
 ## Rules
 
@@ -78,7 +88,8 @@ End your reply with one prefixed line:
   opening the PR.
 - One issue = one PR. Never bundle unrelated fixes.
 - If the fix requires a Design decision (color-contrast, token choice), add a
-  `// TODO` comment and file a NEW issue instead of guessing.
+  `// TODO` comment and add `"needs_decision": "<what, one line>"` to your
+  PARITY_RESULT instead of guessing — the orchestrator asks the user and files it.
 - Never force-push. Never skip pre-commit hooks.
 
 ## Leave nothing running

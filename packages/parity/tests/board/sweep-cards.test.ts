@@ -512,3 +512,15 @@ describe("pipeline fixes from the second card review", () => {
     expect(selectIssues([dims("desktop"), dims("mobile")], "low")).toHaveLength(1);
   });
 });
+
+describe("qa file (non-sweep findings)", () => {
+  it("summary: false files the cards and no 'Sweep <host> <month>' card", async () => {
+    const r = recorder();
+    await fileSweepCards([issue()], run, cfg, { call: r.call, summary: false });
+    const titles = r.calls
+      .filter((c) => c.name === "TASK_BOARD_ITEM_CREATE")
+      .map((c) => c.args.title as string);
+    expect(titles).toHaveLength(1);
+    expect(titles[0]).not.toMatch(/^\[QA\] Sweep /);
+  });
+});

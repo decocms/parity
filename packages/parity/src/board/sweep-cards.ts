@@ -3,7 +3,7 @@
  *
  * One card per finding at or above `minSeverity`, plus one summary card per host-month. Cards
  * land in `triage`: a sweep REPORTS, a person (or the board's agent) decides. The dedup boundary
- * is the title, as in `skills/issue-loop` — the board has no upsert, and without this every
+ * is the title (see `skills/board-task-writing`) — the board has no upsert, and without this every
  * monthly run would file the same card again.
  *
  * Recurrence is spelled out rather than silently merged: a card that already exists and is still
@@ -26,7 +26,7 @@ import {
 } from "./studio.ts";
 
 const QA_PREFIX = "[QA]";
-/** Mirrors `issue-loop`: a body longer than this links to the report instead of carrying it. */
+/** A body longer than this links to the report instead of carrying it (skills/board-task-writing). */
 export const CARD_BODY_MAX = 1200;
 const CLOSED = new Set(["done", "archived", "merged"]);
 const SEVERITY_RANK: Record<Issue["severity"], number> = {
@@ -59,6 +59,8 @@ export interface SweepRunInfo {
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   /** `flow/probe` names the probes could not verify. */
   unverified?: string[];
+  /** What produced the findings, for the card footer. Default "parity sweep". */
+  source?: string;
   trend?: { previousRunId: string; recurring: number; resolved: number; new: number } | null;
   flows?: { flow: string; viewport: string; failed: number; ok: number; skipped: number }[];
 }
@@ -149,7 +151,7 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
     issue.verify ??
       `Com o build de produção (local: \`build\` + \`preview\`, não o dev server; na revisão: o preview do PR), abrir ${pagePath ? new URL(pagePath, run.url).pathname : "a mesma página"} e confirmar que o observado acima não acontece mais. Colar no card o que foi checado.`,
   );
-  lines.push("", `_parity sweep ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
+  lines.push("", `_${run.source ?? "parity sweep"} ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
   const skeleton = lines.join("\n");
   const details = issue.details ?? "";
   const body = skeleton.replace(DETAILS, details);
@@ -257,6 +259,11 @@ export function summaryCardBody(
 }
 
 export interface FileOptions {
+  /**
+   * One summary card per host-month. Off for findings that are not a sweep (a migration's triage,
+   * the pixel gate): those are cards on their own, and a "Sweep <host> <month>" card would lie.
+   */
+  summary?: boolean;
   /** Ids the card-reviewer held; any card containing one is not filed. */
   hold?: Set<string>;
   /** Uploads one evidence file and returns its URL (default: the org Library). Injected by tests. */
@@ -471,6 +478,7 @@ export async function fileSweepCards(
     });
   }
 
+  if (opts.summary === false) return result;
   // Summary card — one per host-month, upserted by title.
   const sTitle = summaryCardTitle(run);
   const belowThreshold =

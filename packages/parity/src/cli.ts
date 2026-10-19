@@ -48,6 +48,7 @@ import {
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
 import { promptCommand } from "./commands/prompt.ts";
+import { qaFileCommand } from "./commands/qa.ts";
 import { reportCommand } from "./commands/report.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
 import { runCommand } from "./commands/run.ts";
@@ -1973,6 +1974,40 @@ program
       }),
     );
   });
+
+const qa = program
+  .command("qa")
+  .description(
+    "The shared QA core, for findings that are not a monthly sweep (a migration's triage, the pixel gate).",
+  );
+qa.addCommand(
+  new Command("file")
+    .description(
+      "File a JSON list of findings (Issue[] or {issues}) as cards on the Studio board through the same core as `sweep file`: grouping, card-reviewer holds/rewrites from card-review.json next to the file, Library evidence, regression-spec section, update instead of duplicate. No summary card. Dry run unless --yes.",
+    )
+    .requiredOption("--issues <file>", "JSON file with the findings")
+    .requiredOption("--url <url>", "Site the findings are about")
+    .option("--board <name>", "Board: studio", "studio")
+    .option("--yes", "Actually create/update cards", false)
+    .option("--allow-automation", "File even if the board's triage column starts an agent", false)
+    .option("--min-severity <sev>", "critical|high|medium|low", "medium")
+    .option("--repo <owner/name>", "Repository on the cards")
+    .option("--json", "Emit JSON (dry run includes each card's body)", false)
+    .action(async (opts) => {
+      process.exit(
+        await qaFileCommand({
+          issues: opts.issues,
+          url: opts.url,
+          board: opts.board,
+          yes: opts.yes,
+          allowAutomation: opts.allowAutomation,
+          minSeverity: opts.minSeverity,
+          repo: opts.repo,
+          json: opts.json,
+        }),
+      );
+    }),
+);
 
 program
   .command("rerender")

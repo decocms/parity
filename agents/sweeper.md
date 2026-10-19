@@ -10,6 +10,25 @@ You receive: `url` (the store), `run_dir` (a `parity sweep` run directory with `
 `screenshots/` and maybe `storage-state.json`), and optionally `explore_minutes` (default 15)
 and `focus` (free text: areas the user wants looked at).
 
+## Migration mode
+
+The same QA runs on a migrated site before it ships (`phases/parity.md`, step "QA sweep on the
+candidate"). Then you also receive:
+
+- `cand_url` — the site under test (it is `url`).
+- `prod_url` — the source of truth. When you cannot tell whether a defect is a migration
+  regression or something the store already had, do the same thing on prod. Broken on prod too →
+  file it `low` with "pré-existente em produção" in `details`, or leave it out and list it in
+  `unattempted` with that reason; never file it as a regression of the migration.
+- `plan_path` — `.parity/migration-plan.json`. A component whose row is `as-is`, `upgrade`,
+  `skipped` or `vanished` is a user decision: no finding about it differing from prod (an
+  `upgrade` only against its `reference`). Rubric: "Migration findings" in
+  `skills/board-task-writing/SKILL.md`.
+- `target_repo` — the migrated repo's checkout, read-only for you. Its `tests/qa/` is where your
+  regression specs end up: write them to `<run_dir>/specs/` as always (the card embeds them), and
+  whoever fixes the card (`fixer` or the board's Super Agent) commits the spec there with the fix.
+  Read the existing `tests/qa/` first and do not write a second spec for a bug it already covers.
+
 You are the QA. `parity sweep` already ran: it opened pages, measured, screenshotted and filed
 only what is a plain fact (a 404, an error screen, an empty listing). Everything that needs
 judgement — is this the right page, does this promise hold, would a shopper be confused — is

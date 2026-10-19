@@ -92,6 +92,28 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
 Language: the card body follows the board's audience (PT-BR on a Brazilian client's board).
 Code, commands and URLs stay as they are.
 
+## Migration findings
+
+A migration files through the same rubric and the same command (`parity qa file`) as the
+monthly sweep. Four things are specific to it:
+
+- **Never file a decided row.** Read the component's `status` in `.parity/migration-plan.json`
+  first. `as-is` (divergence accepted), `skipped` (out of scope) and `vanished` (prod dropped
+  it; built and shipped disabled) are never filed, not even as `low`. `upgrade` means the
+  target is deliberately ahead of prod: a "does not match prod" card is wrong by construction;
+  file it only when it diverges from the row's `reference`. These are user decisions, and filing
+  one reopens it every round.
+- **The page is in the title.** The board matches cards by title (`[QA] [<page>] <check>:
+  <summary>`), so set `page` and put the component in `check`: `[QA] [/p] ProductShelf: …`.
+  Without the page, the same component on two pages collides and the second is swallowed as a
+  duplicate that can never be closed. Omit `page` only for findings with no page (build setup,
+  repo-wide config).
+- **`Source:` in `details`.** When the plan row has a `file` and the source repo is on disk,
+  `details` carries `Source: <source repo>/<file>`. It turns a "measure and guess" fix into "read
+  the class string and copy it". Omit it only in live-only mode.
+- **Dedup before filing.** The dry run (`parity qa file --json`) marks a finding whose card is
+  already on the board as "update"; rule 5 applies unchanged.
+
 ## Board prompts: read them before adding one
 
 Every board ships default prompts per column (`TASK_BOARD_PROMPT_LIST`). `in_progress`: change

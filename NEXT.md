@@ -601,6 +601,12 @@ together. Left open, by dependency rather than by effort:
 - **The `sweeper` agent's exploration is unmeasured.** No run has yet shown how many of its new
   issues survive a human look; `/parity:sweep` should record `confirmed/dropped/new` per run so
   the budget (`explore_minutes`) can be tuned on data.
+- **One QA for sweep and migration (partly resolves PLAN.md's "does the loop keep running after
+  go-live?").** A migration now files through the same core (`parity qa file`, board cards, not
+  GitHub issues), fixes with the plugin's `fixer` or — `state.qa.fixMode: "board"` — the board's
+  Super Agent, and ends with a sweep of the candidate that leaves `tests/qa` and the first monthly
+  baseline. Still open: the monthly job itself (scheduling, above), and whether `parity pr` in CI
+  is the documented per-change gate next to `sweep regress`.
 - **Selector discovery is the sweep's weakest link** (the user's own warning). Every probe that
   depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
   the summary card — the next step is to read those lists across sites and add defaults.
