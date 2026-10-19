@@ -136,7 +136,8 @@ quantity +/−, a filter, a tab, opening a drawer — measure it:
 parity rerender --url <page> --text "Adult" --sheet <run_dir>/screenshots/rerender-<slug>.png --json
 ```
 
-It reports which sections were **remounted** (a new element: unmounted and rebuilt), which were
+It reports the **main visible image before and after** (painted, not DOM order — a color
+swatch should change it, a size should not), which sections were **remounted** (a new element: unmounted and rebuilt), which were
 only updated, skeletons that appeared, **white flashes** in the screencast, the requests fired
 (a re-run of the page loader vs. a call for the variant's data), and when the screen settled.
 Then decide what SHOULD have changed for that action:
@@ -195,6 +196,12 @@ once the bug is fixed:
 - Shopper-level steps and assertions: `getByRole`/`getByText` and visible behaviour ("after
   choosing Lilac, the first gallery image is the lilac one"), not CSS internals. Assert the
   outcome, not timing.
+- **Assert what the shopper sees, never DOM order.** "The first `<img>` is the lilac one" passed
+  for days while the screen kept showing the yellow hat: the carousel reordered its slides and
+  stayed parked on the old one. A visual outcome is checked on the element actually painted — its
+  own centre inside the viewport and `document.elementFromPoint(centre)` being that element (no
+  clamping the point into view) — or with a screenshot comparison. Same for text: `toBeVisible()`
+  on the element the shopper reads, not `textContent` of something hidden.
 - One bug per file, named for the bug. Run it once against the live site and confirm it fails
   for the reason in the card (`BASE_URL=<site> npx playwright test -c <run_dir>/specs/playwright.config.ts`
   with a minimal config there: `testDir: "."`, `use: { baseURL: process.env.BASE_URL }`). The

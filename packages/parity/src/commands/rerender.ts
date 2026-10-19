@@ -64,6 +64,13 @@ export interface RerenderReport {
   flashes: { from: number; to: number; peakWhite: number }[];
   /** ms after the action when the screen stopped changing. */
   settledAt: number | null;
+  /**
+   * The largest images actually painted (in the viewport, on top at their centre), before and
+   * after. DOM order lies: a carousel can reorder its slides while the screen keeps showing the
+   * old one — a color swatch that "changed the photo" in the DOM and not on screen passed every
+   * DOM-based check on storefront-tanstack.
+   */
+  visibleImages: { before: string[]; after: string[] };
   frames: number;
 }
 
@@ -139,6 +146,33 @@ async function scoreFrames(
     },
     { base, frames },
   );
+}
+
+/** The largest images the shopper actually sees, by painted area. Runs in the page. */
+function visibleImagesInPage(): string[] {
+  const vw = innerWidth;
+  const vh = innerHeight;
+  return [...document.querySelectorAll("img")]
+    .filter((img) => {
+      const r = img.getBoundingClientRect();
+      if (r.width < 120) return false;
+      // The image's own centre, never clamped into the viewport: a carousel slide parked at
+      // x=-499 has its centre off screen, and clamping that point into view tested a pixel that
+      // is not the image — the first version of this check reported the off-screen slide as
+      // "visible", the very mistake it exists to catch.
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (x < 0 || x >= vw || y < 0 || y >= vh) return false;
+      const top = document.elementFromPoint(x, y);
+      return !!top && (top === img || img.contains(top) || top.contains(img));
+    })
+    .sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    })
+    .slice(0, 3)
+    .map((img) => (img.currentSrc || img.src).split("/").pop()?.split("?")[0] ?? "");
 }
 
 const SKELETON = "[class*='skeleton' i], .animate-pulse, [aria-busy='true'], .loading";
@@ -245,6 +279,7 @@ export async function rerenderCommand(opts: RerenderOptions): Promise<number> {
     )
       .filter({ visible: true })
       .first();
+    const imagesBefore = await page.evaluate(visibleImagesInPage).catch(() => [] as string[]);
     t0 = Date.now();
     const clicked = await target
       .click({ timeout: 5_000 })
@@ -257,6 +292,7 @@ export async function rerenderCommand(opts: RerenderOptions): Promise<number> {
     await page.waitForTimeout(opts.settleMs);
     await cdp.send("Page.stopScreencast").catch(() => undefined);
     page.off("request", onReq);
+    const imagesAfter = await page.evaluate(visibleImagesInPage).catch(() => [] as string[]);
 
     const dom = await page.evaluate(() => {
       const w = window as unknown as Record<string, unknown>;
@@ -311,6 +347,7 @@ export async function rerenderCommand(opts: RerenderOptions): Promise<number> {
       flashes,
       settledAt,
       frames: post.length,
+      visibleImages: { before: imagesBefore, after: imagesAfter },
     };
 
     if (opts.sheet && base) {
@@ -367,6 +404,12 @@ export async function rerenderCommand(opts: RerenderOptions): Promise<number> {
       );
     for (const s of report.skeletons)
       console.log(chalk.yellow(`  skeletons ×${s.count} in ${s.region}`));
+    const [b0, a0] = [report.visibleImages.before[0], report.visibleImages.after[0]];
+    console.log(
+      b0 === a0
+        ? `  main visible image unchanged: ${a0 ?? "none"}`
+        : `  main visible image: ${b0 ?? "none"} → ${a0 ?? "none"}`,
+    );
     for (const f of flashes)
       console.log(
         chalk.red(`  white flash +${f.from}–${f.to}ms (peak ${f.peakWhite.toFixed(0)}% white)`),
