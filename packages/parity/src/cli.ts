@@ -1501,6 +1501,10 @@ program
     "Where to write the screenshots and heatmaps",
     "./parity-output/heatmap",
   )
+  .option(
+    "--browser-policy <file>",
+    'Trusted LOCAL ES module (default export) controlling the browser for this comparison: launch.executablePath (an existing Chromium; never auto-downloaded), consent "preserve" (never auto-click a consent banner), configureContext(ctx) (runs before any navigation — install request interception here) and preparePage(page) (authored UI actions before capture). Its sha256 is recorded in the output; a hook that throws makes the result inconclusive. It must not alter the app\'s appearance to force a match.',
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
@@ -1518,6 +1522,7 @@ program
         repo: opts.repo,
         outDir: opts.outDir,
         json: opts.json,
+        browserPolicy: opts.browserPolicy,
       }),
     );
   });
@@ -1603,6 +1608,10 @@ program
     "--plan-dir <dir>",
     "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
   )
+  .option(
+    "--browser-policy <file>",
+    'Trusted LOCAL ES module (default export) controlling the browser for this comparison: launch.executablePath (an existing Chromium; never auto-downloaded), consent "preserve" (never auto-click a consent banner), configureContext(ctx) (runs before any navigation — install request interception here) and preparePage(page) (authored UI actions before capture). Its sha256 is recorded in the output; a hook that throws makes the result inconclusive. It must not alter the app\'s appearance to force a match.',
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts, cmd) => {
     let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;
@@ -1634,6 +1643,7 @@ program
         prodStorageState: opts.prodStorageState,
         candStorageState: opts.candStorageState,
         prodCookies: opts.prodCookie,
+        browserPolicy: opts.browserPolicy,
         ...(fromTask?.viewportSize && !viewportTyped
           ? { viewportSize: fromTask.viewportSize }
           : {}),

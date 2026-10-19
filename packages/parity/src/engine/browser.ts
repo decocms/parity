@@ -111,6 +111,13 @@ export interface LaunchOptions {
    * measures exactly that gap, would read every scroll lock as stable.
    */
   showScrollbars?: boolean;
+  /**
+   * Use this Chromium binary instead of Playwright's bundled one (from
+   * `--browser-policy`). Explicit means explicit: if it fails to launch, the
+   * error is surfaced as-is and the auto-install below never runs — downloading
+   * a different browser would compare with a binary nobody chose.
+   */
+  executablePath?: string;
 }
 
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
@@ -124,6 +131,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> 
       chromium.launch({
         headless: opts.headless ?? true,
         slowMo: opts.slowMo ?? 0,
+        ...(opts.executablePath ? { executablePath: opts.executablePath } : {}),
         // 30 s hard ceiling on the launch handshake at the subprocess/pipe
         // level — fires even when libuv is blocked (unlike JS timers).
         timeout: 30_000,
@@ -152,6 +160,9 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> 
     return await doLaunch();
   } catch (err) {
     const msg = (err as Error).message ?? "";
+    if (opts.executablePath) {
+      throw new Error(`Chromium failed to launch from ${opts.executablePath}: ${msg}`);
+    }
     // Playwright TimeoutError or JS-level race timeout.
     // Common on macOS with headless-shell against localhost (issue #163).
     if (

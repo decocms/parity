@@ -10,6 +10,14 @@ import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type BrowserPolicy,
+  type BrowserPolicyMeta,
+  type PolicySide,
+  loadBrowserPolicy,
+  runPolicyHook,
+  shouldDismissCookies,
+} from "../engine/browser-policy.ts";
 import { settlePage } from "../engine/collect.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
@@ -62,6 +70,8 @@ export interface HeatmapOptions {
   pr?: string;
   /** Repo `owner/name` for `--pr`. Defaults to the one `gh` infers from cwd. */
   repo?: string;
+  /** `--browser-policy <file>`: trusted local ESM module, see `engine/browser-policy.ts`. */
+  browserPolicy?: string;
 }
 
 export type HeatmapVerdict = "identical" | "differs" | "inconclusive";
@@ -157,6 +167,8 @@ export interface HeatmapReport {
   prodUrl: string;
   candUrl: string;
   viewports: HeatmapViewportResult[];
+  /** Present only when `--browser-policy` was used — what ran, by content hash. */
+  browserPolicy?: BrowserPolicyMeta;
 }
 
 /** One entry of `--viewports`: a named preset, optionally resized. */
@@ -325,7 +337,40 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   mkdirSync(opts.outDir, { recursive: true });
   const prefix = `heatmap-${hashSelector(`${opts.prod}|${opts.cand}|${selector ?? "page"}`)}`;
 
-  const browser = await launchBrowser({ headless: true });
+  // A policy that fails to load, or a browser that refuses to launch, means
+  // nothing was compared. Both must arrive as `inconclusive` — an uncaught
+  // rejection would exit 1, which this command defines as "differs", and
+  // running without the policy the caller asked for would measure a page the
+  // caller explicitly said not to measure that way.
+  let policy: BrowserPolicy | undefined;
+  let policyMeta: BrowserPolicyMeta | undefined;
+  let browser: Browser;
+  try {
+    if (opts.browserPolicy) {
+      const loaded = await loadBrowserPolicy(opts.browserPolicy);
+      policy = loaded.policy;
+      policyMeta = loaded.meta;
+    }
+    browser = await launchBrowser({
+      headless: true,
+      executablePath: policy?.launch?.executablePath,
+    });
+  } catch (err) {
+    const reason = `setup failed: ${(err as Error).message}`;
+    if (opts.json) {
+      const report: HeatmapReport = {
+        verdict: "inconclusive",
+        reason,
+        mode,
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        viewports: [],
+        ...(policyMeta ? { browserPolicy: policyMeta } : {}),
+      };
+      console.log(JSON.stringify(report));
+    } else console.error(chalk.red(`  inconclusive — ${reason}`));
+    return EXIT_INCONCLUSIVE;
+  }
   const results: HeatmapViewportResult[] = [];
   try {
     for (const spec of specs) {
@@ -342,6 +387,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           waitMs,
           outDir: opts.outDir,
           prefix,
+          policy,
         }),
       );
     }
@@ -357,6 +403,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     prodUrl: opts.prod,
     candUrl: opts.cand,
     viewports: results,
+    ...(policyMeta ? { browserPolicy: policyMeta } : {}),
   };
 
   if (opts.pr) {
@@ -369,7 +416,12 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   }
 
   if (opts.json) console.log(JSON.stringify(report));
-  else printReport(report);
+  else {
+    if (policyMeta) {
+      console.log(chalk.dim(`  browser policy: ${policyMeta.path} sha256=${policyMeta.sha256}`));
+    }
+    printReport(report);
+  }
 
   return exitCodeFor(verdict);
 }
@@ -386,6 +438,7 @@ interface CompareArgs {
   waitMs: number;
   outDir: string;
   prefix: string;
+  policy?: BrowserPolicy;
 }
 
 async function compareViewport(
@@ -405,6 +458,8 @@ async function compareViewport(
       waitMs: args.waitMs,
       outPath: paths.prod,
       repeatPath: paths.prodRepeat,
+      side: "prod",
+      policy: args.policy,
     }),
     captureSide(browser, {
       spec,
@@ -414,6 +469,8 @@ async function compareViewport(
       waitMs: args.waitMs,
       outPath: paths.cand,
       repeatPath: null,
+      side: "cand",
+      policy: args.policy,
     }),
   ]);
 
@@ -882,6 +939,8 @@ interface CaptureArgs {
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
   repeatPath: string | null;
+  side: PolicySide;
+  policy?: BrowserPolicy;
 }
 
 async function captureSide(browser: Browser, args: CaptureArgs): Promise<CaptureResult> {
@@ -915,8 +974,13 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     ...(args.storageState ? { storageState: args.storageState } : {}),
     cookies: args.cookies,
   });
-  const page = await ctx.newPage();
+  const hookInfo = { side: args.side, url: args.url };
+  let page: Page | undefined;
   try {
+    // Before `newPage`, not just before `goto`: a route installed here covers
+    // every request the page will ever make, including the first document.
+    await runPolicyHook("configureContext", args.policy?.configureContext, ctx, hookInfo);
+    page = await ctx.newPage();
     await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     // The full-page scroll owns a 30s budget and is the most expensive step in
@@ -926,9 +990,10 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // there the subject IS everything below the fold.
     await settlePage(page, {
       waitMs: args.waitMs,
-      dismissCookies: true,
+      dismissCookies: shouldDismissCookies(args.policy),
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
     });
+    await runPolicyHook("preparePage", args.policy?.preparePage, page, hookInfo);
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
@@ -993,7 +1058,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     side.error = (err as Error).message;
     repeatError ??= (err as Error).message;
   } finally {
-    await page.close().catch(() => undefined);
+    await page?.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
   }
   return { side, repeatScreenshot, repeatError, boxTree };

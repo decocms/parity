@@ -9,6 +9,14 @@ import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type BrowserPolicy,
+  type BrowserPolicyMeta,
+  type PolicySide,
+  loadBrowserPolicy,
+  runPolicyHook,
+  shouldDismissCookies,
+} from "../engine/browser-policy.ts";
 
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
@@ -44,6 +52,8 @@ export interface SectionOptions {
   candStorageState?: string;
   /** `--prod-cookie name=value`, repeatable: pins prod to one A/B variant (#487). */
   prodCookies?: string[];
+  /** `--browser-policy <file>`: trusted local ESM module, see `engine/browser-policy.ts`. */
+  browserPolicy?: string;
   outputHtml?: boolean;
   screenshot?: boolean;
   computedStyles?: boolean;
@@ -157,7 +167,30 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
   const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
   if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
 
-  const browser = await launchBrowser({ headless: true });
+  // Same rule as `heatmap`: a policy that cannot be honoured stops the run
+  // (exit 2, "nothing compared") instead of comparing without it.
+  let policy: BrowserPolicy | undefined;
+  let policyMeta: BrowserPolicyMeta | undefined;
+  if (opts.browserPolicy) {
+    try {
+      ({ policy, meta: policyMeta } = await loadBrowserPolicy(opts.browserPolicy));
+    } catch (err) {
+      console.error(chalk.red(`  ${(err as Error).message}`));
+      return 2;
+    }
+  }
+
+  let browser: Awaited<ReturnType<typeof launchBrowser>>;
+  try {
+    browser = await launchBrowser({
+      headless: true,
+      executablePath: policy?.launch?.executablePath,
+    });
+  } catch (err) {
+    if (!policy) throw err;
+    console.error(chalk.red(`  ${(err as Error).message}`));
+    return 2;
+  }
   try {
     const [prodSide, candSide] = await Promise.all([
       gatherSide(browser, {
@@ -174,6 +207,8 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
         wantCssSource: want.cssSource,
         wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.prod,
+        side: "prod",
+        policy,
       }),
       gatherSide(browser, {
         url: opts.cand,
@@ -188,6 +223,8 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
         wantCssSource: want.cssSource,
         wantBoxTree: want.boxTree,
         screenshotPath: screenshotPaths.cand,
+        side: "cand",
+        policy,
       }),
     ]);
 
@@ -236,9 +273,19 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
           boxTree: boxTree ?? null,
           bundle: bundlePaths,
           llmSummary,
+          ...(policyMeta ? { browserPolicy: policyMeta } : {}),
         }),
       );
       return verdict(prodSide, candSide);
+    }
+    if (policyMeta) {
+      console.log(chalk.dim(`  browser policy: ${policyMeta.path} sha256=${policyMeta.sha256}`));
+    }
+    for (const [side, data] of [
+      ["prod", prodSide],
+      ["cand", candSide],
+    ] as const) {
+      if (data.policyError) console.log(chalk.red(`  ${side}: ${data.policyError}`));
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
     if (boxTree) printBoxTree(boxTree);
@@ -273,6 +320,8 @@ export interface SideData {
   boxTree?: BoxTreeResult | BoxTreeNotFound;
   /** Whether the page stopped growing before it was measured. */
   settle?: LayoutSettle;
+  /** A `--browser-policy` hook threw; nothing on this side was measured. */
+  policyError?: string;
 }
 
 /**
@@ -322,6 +371,8 @@ async function gatherSide(
     wantCssSource: boolean;
     wantBoxTree: boolean;
     screenshotPath: string;
+    side: PolicySide;
+    policy?: BrowserPolicy;
   },
 ): Promise<SideData> {
   const ctx: BrowserContext = await newContext(browser, {
@@ -331,12 +382,20 @@ async function gatherSide(
     cookies: opts.cookies,
     hideScrollbars: true,
   });
-  const page = await ctx.newPage();
   const result: SideData = {
     html: null,
     styles: null,
     screenshotTaken: false,
   };
+  const hookInfo = { side: opts.side, url: opts.url };
+  try {
+    await runPolicyHook("configureContext", opts.policy?.configureContext, ctx, hookInfo);
+  } catch (err) {
+    result.policyError = (err as Error).message;
+    await ctx.close().catch(() => undefined);
+    return result;
+  }
+  const page = await ctx.newPage();
   try {
     await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
@@ -345,10 +404,16 @@ async function gatherSide(
     // parallel, so the wall-clock cost is ~37s, not 74s.
     const settled = await settlePage(page, {
       waitMs: opts.waitMs,
-      dismissCookies: true,
+      dismissCookies: shouldDismissCookies(opts.policy),
       scroll: opts.wantScreenshot,
     });
     result.settle = settled.settle;
+    try {
+      await runPolicyHook("preparePage", opts.policy?.preparePage, page, hookInfo);
+    } catch (err) {
+      result.policyError = (err as Error).message;
+      return result;
+    }
 
     // Per-selector reads (HTML/computed-styles/CSS-source) live in the
     // shared `captureSectionArtifacts` primitive (M5 extraction) — this
@@ -414,6 +479,9 @@ export function hashSelector(selector: string): string {
 }
 
 export function verdict(prod: SideData, cand: SideData): number {
+  // Checked first: a side whose policy hook failed was never measured, and
+  // its empty facets would otherwise compare equal to anything.
+  if (prod.policyError || cand.policyError) return 2;
   // Exit 1 when prod and cand disagree on ANYTHING the pretty output
   // surfaces — HTML, styles, hidden status, OR bounding rect. Cubic
   // flagged that the previous verdict missed boundingRect even though
