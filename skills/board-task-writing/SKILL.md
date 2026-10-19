@@ -74,6 +74,12 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
      tests/qa/playwright.config.ts <file>`.
    - Put the check in the issue's `verify` field and the one-line expectation in `expected`: they
      replace the card's generic "Como verificar" instead of sitting next to it.
+   - **Verify the visible outcome.** A check that reads the DOM can pass while the screen is
+     wrong: the variant-photo test read the first `<img>` and passed after a change left the
+     carousel showing the old slide. Check the element actually painted (centre in the
+     viewport, `elementFromPoint` hits it) or compare screenshots.
+   - **The suite runs on every PR**, against that PR's preview, not only when someone remembers:
+     a regression merged once because nobody ran it.
 4. **Esperado in one line, measurable.** "Should work" cannot be checked. Write "200", "0
    requests > 3000ms", "the header does not move when the minicart opens" instead.
 5. **One defect per card, said once — and not one already on the board.** A bug with an open card

@@ -40,6 +40,8 @@ fixed right the first time.
    - **Exact evidence:** the failing URL / request / value / selector is in the body, not just a
      symptom. A screenshot that renders (an `https://` image), when the bug is visual.
    - **Esperado** in one measurable line.
+   - **A regression test that checks what is painted**, not DOM order or hidden text (see the
+     rubric). A test that would pass with the wrong thing on screen is a rewrite.
    - **Como verificar** that a person can paste, against a production build — and, for a
      confirmed functional bug, a "Teste de regressão" that is read-only, credential-free and uses
      `baseURL`.
