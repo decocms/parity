@@ -79,6 +79,33 @@ Logged-in area: if `<run_dir>/storage-state.json` exists, launch the browser wit
 logging in again — a second invalid-credential attempt against the test account is noise the
 store's security team does not need.
 
+## Stress what you see
+
+Exploring is not only visiting: when you see a control that changes state — add to cart, + / −,
+apply coupon, calculate shipping, wishlist, newsletter, a variant swatch, "Finalizar compra" —
+try it the way an impatient or unlucky shopper would, and measure instead of eyeballing:
+
+```
+parity stress --url <page> --text "Add to cart" --times 10 [--before <sel>] [--screenshot <png>] --json
+```
+
+It clicks N times through the mouse (no actionability waits that would serialize the race) and
+reports requests per click, **duplicates** (same method + URL + body: no debounce, no disabled
+state), failed requests, console errors, whether the control disabled itself, and the final state.
+The numbers are facts; the verdict is yours:
+
+- Ten identical mutations from ten clicks on "+" may be fine (quantity 11 is what was asked);
+  two adds from a double-click on "Add to cart" are not, nor is any duplicate on a coupon,
+  payment or order submit.
+- **Check the outcome, not the UI**: reload and read the cart. A badge saying 1 while the cart
+  holds 2 is the bug (found this way on storefront-tanstack).
+- **Races are intermittent — repeat 3–5 times** before deciding either way; one clean round
+  proves nothing, one bad round in five is a bug. Record how many rounds failed.
+
+Other recipes: click, then navigate back before the response lands; change the variant while
+add-to-cart is in flight; two tabs mutating the same cart; slow network
+(`page.route` with a delay) to widen a race; submit a form twice with Enter.
+
 ## What a bug is
 
 The site misbehaving: 5xx, blank page, runtime error, wrong total, lost cart, lost session,
@@ -89,6 +116,66 @@ flow for some shoppers; `medium` wrong but recoverable; `low` cosmetic/wording.
 
 Never place an order, never pay, never change the test account's data (password, addresses)
 beyond what the checkout flow already filled.
+
+## When an expectation fails: stop, record, then judge
+
+Two habits make a browsing agent miss real bugs (GUITester, arXiv 2601.04500):
+
+- **Routing around the defect.** A control that does nothing becomes an obstacle, you find
+  another way to the goal, and the broken control is never reported. Example from a real run:
+  "could not click the trash button, the cart stayed consistent" was filed as "couldn't" when it
+  was a candidate bug.
+- **Blaming yourself.** A state that did not change gets put down to your own misclick, and the
+  bug disappears into a retry.
+
+So when an action's expected result does not happen (the click did not add, the drawer did not
+open, the price did not change), **stop that path and write it down before any workaround**:
+the action, the expected state, the observed state, and a screenshot. Then judge the cause as a
+**separate step**, after the path, with the trace and screenshots in front of you:
+
+1. Retry once, cleanly: fresh page, the visible element, a real click, wait for the network.
+2. Check that the element was the right one: visible, enabled, not covered by an overlay, and
+   the one a shopper would use. Try a second route a shopper would also use (the same button on
+   mobile, the keyboard).
+3. Still fails → it is the site's defect, file it. Works now → note which of your actions was
+   wrong. Cannot tell → `unattempted` with what you saw. Never silently drop it.
+
+## Every confirmed bug leaves a regression test
+
+A card fixes a bug once; a test keeps it fixed. For every issue you confirm or find, write a
+Playwright test at `<run_dir>/specs/<slug>.spec.ts` that **fails on the site today** and passes
+once the bug is fixed:
+
+- `import { test, expect } from "@playwright/test";` and use `baseURL` (no hardcoded host), so
+  the same file runs against production, `npm run preview` and the PR preview.
+- Shopper-level steps and assertions: `getByRole`/`getByText` and visible behaviour ("after
+  choosing Lilac, the first gallery image is the lilac one"), not CSS internals. Assert the
+  outcome, not timing.
+- One bug per file, named for the bug. Run it once against the live site and confirm it fails
+  for the reason in the card (`BASE_URL=<site> npx playwright test -c <run_dir>/specs/playwright.config.ts`
+  with a minimal config there: `testDir: "."`, `use: { baseURL: process.env.BASE_URL }`). The
+  same config goes to the store as `tests/qa/playwright.config.ts`. A test that passes today is not a
+  regression test: fix it or drop it.
+- Put its path in the issue (`evidence: [{ kind: "spec", path }]`) and its run command in the
+  card's "Como verificar". The board's agent commits it into the store's repo next to the fix
+  (`tests/qa/`), so the store's suite grows with every bug found.
+
+**It lives in the client's repository** — their team reads it, their CI may run it. So:
+
+- **Read-only.** Never place an order, submit a payment, create an account, change profile or
+  address data, or post a review. Adding to cart and opening checkout are fine; submitting is not.
+- **No secrets, no host.** No credentials, tokens, emails or CPFs in the file; `baseURL` only.
+- **Survives catalog churn.** If the product the test needs is gone or out of stock, `test.skip`
+  with the reason — never fail for that. A skip guard must **wait for the page to render** before
+  deciding (`await el.waitFor({ timeout: 15_000 })`, not `count()`): a guard that runs before
+  hydration skips every time, and a test that never runs reads as "not failed". Prefer reaching the product the way a shopper would (a
+  category, the search) over a hardcoded slug when the bug is not tied to one product. The test
+  fails only when the fixed behaviour breaks again.
+- **Isolated.** Its own `tests/qa/playwright.config.ts`; no change to the repo's `test` script or
+  CI unless the client's team asks. A flaky or slow test in their pipeline costs more trust than
+  the bug did.
+- **Readable.** English test title naming the behaviour, a one-line comment citing the card, one
+  bug per file.
 
 ## Output
 

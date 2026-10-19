@@ -29,8 +29,10 @@ import {
   fileSweepCards,
   hostOf,
 } from "../board/sweep-cards.ts";
+import { a11yIssues, probeA11y } from "../engine/a11y-audit.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
+import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
@@ -47,6 +49,8 @@ export interface SweepCommandOptions {
   /** Explicit flow list; default is every flow the config enables. */
   flows?: string;
   skipAdversarial?: boolean;
+  /** Store repo checkout whose tests/qa regression suite runs against the site. */
+  specs?: string;
   allowOrder?: boolean;
   board?: string;
   yes?: boolean;
@@ -139,7 +143,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     reportHtml: string;
   };
 
-  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json);
+  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json, opts.specs);
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
     if (trend) {
@@ -151,6 +155,9 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     } else {
       console.log(chalk.dim("  trend: first sweep of this host"));
     }
+    const missed = missedFloors(readReport(done.reportJson) ?? { flowCaptures: [] });
+    if (missed.length)
+      console.log(chalk.yellow(`  não alcançado (${missed.length}): ${missed.join(", ")}`));
     const unverified = readUnverified(done.reportJson);
     if (unverified.length) {
       console.log(
@@ -197,7 +204,7 @@ interface RawSweepReport {
   totals?: SweepRunInfo["totals"];
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   flowChecks?: { name: string; status: string; summary: string }[];
-  flowCaptures?: { flow: string; viewport: string; steps?: { status: string }[] }[];
+  flowCaptures?: { flow: string; viewport: string; steps?: { name?: string; status: string }[] }[];
   trend?: SweepRunInfo["trend"];
 }
 
@@ -281,6 +288,7 @@ async function addProbeFindings(
   reportJson: string,
   rc: ReturnType<typeof loadParityRc>,
   json?: boolean,
+  specsRepo?: string,
 ): Promise<void> {
   const probes = await probeOverlays(url, [
     { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
@@ -292,7 +300,19 @@ async function addProbeFindings(
   );
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
-  const issues = [...overlayIssues(probes), ...menuLinkIssues(menu)];
+  const listing = menu.find((v) => v.listingUi && v.products > 0);
+  const a11y = await probeA11y(
+    url,
+    listing ? new URL(listing.link.href).pathname : undefined,
+  ).catch(() => []);
+  const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
+  const issues = [
+    ...overlayIssues(probes),
+    ...menuLinkIssues(menu),
+    ...a11yIssues(a11y),
+    // --specs given but no tests/qa: say so, a missing suite is not a passing one.
+    ...(specsRepo ? regressionIssues(regression) : []),
+  ];
   const report = readReport(reportJson);
   if (!report || !issues.length) return;
   report.allIssues = [...(report.allIssues ?? []), ...issues];
@@ -307,6 +327,38 @@ async function addProbeFindings(
   if (!json) {
     for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
   }
+}
+
+/**
+ * What every sweep has to have reached, or it says so. A run whose cart never filled reports no
+ * cart bugs — not because there are none, but because nothing was tried — and its summary looked
+ * as clean as a store with a perfect cart. Each floor is a shopper milestone; one not reached in
+ * any viewport is listed as "não alcançado" on the run and on the board's summary card
+ * (Antithesis calls these "sometimes" properties: they fail when never true). Pure, exported for
+ * the test.
+ */
+export function missedFloors(report: Pick<RawSweepReport, "flowCaptures" | "allIssues">): string[] {
+  const caps = report.flowCaptures ?? [];
+  const ok = (flow: string, step: string) =>
+    caps.some(
+      (f) => f.flow === flow && (f.steps ?? []).some((s) => s.name === step && s.status === "ok"),
+    );
+  const ran = (flow: string) => caps.some((f) => f.flow === flow);
+  const searchEmpty = (report.allIssues ?? []).some(
+    (i) => i.check === "search-results" && !i.inconclusive,
+  );
+  const floors: [string, boolean][] = [
+    [
+      "adicionar ao carrinho",
+      ok("purchase-journey", "add-to-cart") || ok("cart-interactions", "seed-cart"),
+    ],
+    ["escolher uma variante", ok("purchase-journey", "select-variant")],
+    ["busca com resultado", ok("search", "submit-results") && !searchEmpty],
+    ["chegar ao checkout", ok("purchase-journey", "go-checkout")],
+  ];
+  if (ran("checkout")) floors.push(["selecionar Pix", ok("checkout", "select-payment")]);
+  if (ran("account-area")) floors.push(["área logada", ok("account-area", "verify-session")]);
+  return floors.filter(([, reached]) => !reached).map(([name]) => name);
 }
 
 /** `flow/probe` names the sweep check reported as not verified. */
@@ -346,13 +398,78 @@ function readSweeperIssues(runDir: string): { issues: Issue[]; dropped: Set<stri
   if (!existsSync(path)) return { issues: [], dropped: new Set() };
   const parsed = z
     .object({
-      issues: z.array(Issue).default([]),
+      issues: agentIssues,
       /** Ids the agent reproduced and found NOT to be bugs — filtered out of the filing. */
       dropped: z.array(z.string()).default([]),
     })
     .safeParse(JSON.parse(readFileSync(path, "utf8")));
   if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
   return { issues: parsed.data.issues, dropped: new Set(parsed.data.dropped) };
+}
+
+const CARD_REVIEW_FILE = "card-review.json";
+
+/**
+ * Agents write the Issue shape loosely: the first real sweeper runs gave `evidence` as bare paths
+ * and `reproduction` as an array of steps, and `sweep file` threw on the whole file — every
+ * finding lost to one field's shape. Normalize the shapes an agent naturally produces; anything
+ * else still fails loudly. Pure, exported for the test.
+ */
+export function normalizeAgentIssue(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const i = { ...(raw as Record<string, unknown>) };
+  if (Array.isArray(i.reproduction))
+    i.reproduction = i.reproduction
+      .map((step, n) => `${n + 1}. ${String(step).replace(/^\d+[.)]\s*/, "")}`)
+      .join("\n");
+  if (Array.isArray(i.evidence))
+    i.evidence = i.evidence.map((e) =>
+      typeof e === "string"
+        ? {
+            kind: /\.spec\.[tj]s$/.test(e) ? "spec" : /\.webm$/.test(e) ? "video" : "screenshot",
+            path: e,
+          }
+        : e,
+    );
+  return i;
+}
+
+const agentIssues = z.preprocess(
+  (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),
+  z.array(Issue).default([]),
+);
+
+/**
+ * The card-reviewer agent's verdict on a dry run: cards to hold back (with why) and rewrites.
+ * Held cards stay off the board and are listed on the summary card — said out loud, not dropped.
+ */
+function readCardReview(runDir: string): { issues: Issue[]; hold: Map<string, string> } {
+  const path = join(runDir, CARD_REVIEW_FILE);
+  if (!existsSync(path)) return { issues: [], hold: new Map() };
+  const parsed = z
+    .object({
+      issues: agentIssues,
+      hold: z.array(z.object({ id: z.string(), reason: z.string() })).default([]),
+    })
+    .safeParse(JSON.parse(readFileSync(path, "utf8")));
+  if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
+  return {
+    issues: parsed.data.issues,
+    hold: new Map(parsed.data.hold.map((h) => [h.id, h.reason])),
+  };
+}
+
+/** Reviewer rewrites win on id; held ids leave the filing and become summary-card lines. Pure. */
+export function applyCardReview(
+  issues: Issue[],
+  review: { issues: Issue[]; hold: Map<string, string> },
+): { issues: Issue[]; held: string[] } {
+  const held = issues
+    .filter((i) => review.hold.has(i.id))
+    .map((i) => `retido pela revisão: ${i.summary.slice(0, 80)} — ${review.hold.get(i.id)}`);
+  // Held ids stay in the list: selectIssues drops their whole card (see its `hold`), and removing
+  // them here would let their siblings rebuild it.
+  return { issues: mergeIssues(issues, review.issues, new Set()), held };
 }
 
 /** Report issues + agent issues, agent version winning on id, agent-dropped ids removed. Pure. */
@@ -395,7 +512,16 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
   }
 
   const agent = readSweeperIssues(paths.runDir);
-  const issues = mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped);
+  // The agent writes evidence relative to the run dir ("screenshots/x.png"); upload and spec
+  // reading resolve paths from the cwd, where those do not exist.
+  for (const i of agent.issues)
+    for (const e of i.evidence ?? [])
+      if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
+  const review = readCardReview(paths.runDir);
+  const { issues, held } = applyCardReview(
+    mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped),
+    review,
+  );
   const info: SweepRunInfo = {
     runId,
     url: report.url,
@@ -404,7 +530,11 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     artifactsUrl: opts.artifactsUrl,
     totals: report.totals ?? countTotals(issues),
     crawl: report.crawl,
-    unverified: readUnverified(paths.reportJson),
+    unverified: [
+      ...missedFloors(report).map((f) => `não alcançado: ${f}`),
+      ...held,
+      ...readUnverified(paths.reportJson),
+    ],
     trend: report.trend ?? null,
     flows: (report.flowCaptures ?? []).map((f) => ({
       flow: f.flow,
@@ -421,6 +551,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
       minSeverity,
       repo: opts.repo,
       dryRun: !opts.yes,
+      hold: new Set(review.hold.keys()),
       allowAutomation: opts.allowAutomation,
     });
   } catch (err) {
@@ -434,7 +565,12 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
         runId,
         dryRun: !opts.yes,
         ...result,
-        entries: result.entries.map((e) => ({ action: e.action, title: e.title })),
+        entries: result.entries.map((e) => ({
+          action: e.action,
+          id: e.issue?.id,
+          title: e.title,
+          ...(e.body ? { body: e.body } : {}),
+        })),
       }),
     );
     return 0;

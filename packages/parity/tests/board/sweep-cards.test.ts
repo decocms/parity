@@ -419,3 +419,53 @@ describe("evidence on the board", () => {
     }
   });
 });
+
+describe("regression spec on the card", () => {
+  it("carries the whole test outside the body cap, with where to commit it", async () => {
+    const tmp = makeTmpDir();
+    try {
+      const spec = join(tmp.path, "variant-image.spec.ts");
+      const src = `import { test, expect } from "@playwright/test";\ntest("lilac shows lilac", async ({ page }) => {\n  ${"// step\n  ".repeat(60)}await expect(page.getByRole("img").first()).toHaveAttribute("src", /lila/);\n});\n`;
+      writeFileSync(spec, src);
+      const r = recorder();
+      await fileSweepCards(
+        [issue({ details: "x".repeat(3000), evidence: [{ kind: "spec", path: spec }] })],
+        run,
+        cfg,
+        { call: r.call, upload: async () => null },
+      );
+      const body = r.calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE")!.args
+        .description as string;
+      expect(body).toContain("## Teste de regressão");
+      expect(body).toContain("tests/qa/variant-image.spec.ts");
+      expect(body).toContain('toHaveAttribute("src", /lila/)'); // the end of the test survived
+      expect(body).toContain("cortado"); // the details were still capped
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("card-reviewer hooks", () => {
+  it("holding one id drops its whole card — siblings on other pages/viewports do not rebuild it", () => {
+    const at = (id: string, page: string) =>
+      issue({ id, check: "audit-seo", page, summary: "[desktop] <link rel=canonical> ausente" });
+    const all = [at("a", "/::desktop"), at("b", "/men::mobile"), at("c", "/women::desktop")];
+    expect(selectIssues(all, "low")).toHaveLength(1);
+    expect(selectIssues(all, "low", new Set(["b"]))).toEqual([]);
+  });
+
+  it("expected and verify written by the reviewer replace the generic sections", () => {
+    const b = issueCardBody(
+      issue({
+        expected: '200 com {"productIDs":[]}',
+        verify:
+          "curl -s -o /dev/null -w '%{http_code}' -X POST <base>/deco/invoke/site/loaders/wishlist → 200",
+      }),
+      run,
+    );
+    expect(b).toContain("## Esperado\n200 com");
+    expect(b).toContain("## Como verificar\ncurl -s");
+    expect(b).not.toContain("Com o build de produção (local");
+  });
+});
