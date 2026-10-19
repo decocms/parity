@@ -53,3 +53,23 @@ describe("regressionIssues", () => {
     ).toContain("Cannot find module");
   });
 });
+
+describe("regressionIssues: the runner failing is not the site regressing", () => {
+  it("a test that died launching the browser is not verified, never a Regressão", () => {
+    const issues = regressionIssues(
+      report([
+        {
+          title: "double-click adds one",
+          status: "failed",
+          error: "Error: browserType.launch: Executable doesn't exist at /x/headless_shell",
+        },
+        { title: "sort works", status: "failed", error: "expected 39.9 to be greater than 189" },
+        { title: "canonical present", status: "passed" },
+      ]),
+    );
+    expect(issues.map((i) => [i.check, Boolean(i.inconclusive), i.summary.slice(0, 40)])).toEqual([
+      ["regression-spec", false, 'Regressão: "sort works" voltou a falhar '],
+      ["regression-spec", true, "Suíte de regressão: 1 teste(s) não chega"],
+    ]);
+  });
+});
