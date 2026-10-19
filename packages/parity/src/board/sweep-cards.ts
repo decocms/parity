@@ -125,8 +125,10 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
   lines.push("", "## Observado", issue.summary.replace(/^\[(mobile|desktop|tablet)\]\s*/, ""));
   if (issue.expected) lines.push("", "## Esperado", issue.expected);
   const DETAILS = "\u0000details\u0000";
+  const REPRO = "\u0000repro\u0000";
+  const HINT = "\u0000hint\u0000";
   if (issue.details) lines.push("", DETAILS);
-  if (issue.reproduction) lines.push("", "## Como reproduzir", issue.reproduction);
+  if (issue.reproduction) lines.push("", "## Como reproduzir", REPRO);
   const media = (issue.evidence ?? []).filter(
     (e) => (e.kind === "screenshot" || e.kind === "video") && e.path,
   );
@@ -140,7 +142,7 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
       else lines.push(`- ${m.kind === "video" ? "vídeo: " : ""}${ref}`);
     }
   }
-  if (issue.suggestedFix) lines.push("", "## Pista de correção", issue.suggestedFix);
+  if (issue.suggestedFix) lines.push("", "## Pista de correção", HINT);
   // The board's agent verifies whatever the card tells it to, and with nothing here it verified on
   // its dev server: a fix that was "200 locally" stayed 404 on the deployed build. The board's
   // default prompts have the implementer verify locally and the Reviewer on the preview, so the
@@ -153,15 +155,35 @@ function capBody(issue: Issue, run: SweepRunInfo): string {
   );
   lines.push("", `_${run.source ?? "parity sweep"} ${run.runId} · ${run.timestamp.slice(0, 10)}_`);
   const skeleton = lines.join("\n");
-  const details = issue.details ?? "";
-  const body = skeleton.replace(DETAILS, details);
-  if (body.length <= CARD_BODY_MAX) return body;
-  // Over budget: shorten the details — the long part — and keep the sections around them, so
-  // "Como verificar" survives. Cutting the tail instead dropped exactly that.
-  const more = `…(cortado — detalhes completos em ${run.reportHtml ?? `parity-output/runs/${run.runId}/report.html`})`;
-  const room = CARD_BODY_MAX - (skeleton.length - DETAILS.length) - more.length - 1;
-  if (room > 80) return skeleton.replace(DETAILS, `${details.slice(0, room)}\n${more}`);
-  return `${body.slice(0, CARD_BODY_MAX - more.length - 2)}\n\n${more}`;
+  // Only these three shrink, in this order. Esperado, Evidência and Como verificar never do: the
+  // first cap cut the tail and dropped exactly "Como verificar", the evidence and the hint on a
+  // real card — the parts the board's agent acts on.
+  const parts: [string, string][] = [
+    [DETAILS, issue.details ?? ""],
+    [HINT, issue.suggestedFix ?? ""],
+    [REPRO, issue.reproduction ?? ""],
+  ];
+  const full = parts.reduce((t, [k, v]) => t.replace(k, v), skeleton);
+  if (full.length <= CARD_BODY_MAX) return full;
+  const more = run.reportHtml ? `…(cortado — completo em ${run.reportHtml})` : "…(cortado)";
+  let room =
+    CARD_BODY_MAX -
+    parts.reduce((t, [k]) => (skeleton.includes(k) ? t - k.length : t), skeleton.length);
+  // Give room back-to-front: reproduction first, then the hint, then details get what is left.
+  const kept = new Map<string, string>();
+  for (const [k, v] of [...parts].reverse()) {
+    const fit =
+      v.length <= room
+        ? v
+        : room > 80
+          ? `${v.slice(0, room - more.length - 1)}\n${more}`
+          : room >= more.length
+            ? more
+            : "";
+    kept.set(k, fit);
+    room = Math.max(0, room - fit.length);
+  }
+  return parts.reduce((t, [k]) => t.replace(k, kept.get(k) ?? ""), skeleton);
 }
 /**
  * The regression test, outside the body cap: it is the part the board's agent commits, and a
