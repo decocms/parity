@@ -184,8 +184,11 @@ h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-sp
 .cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
 
 /* install steps */
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:40px;counter-reset:s}
-@media(max-width:960px){.steps{grid-template-columns:1fr}}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:16px;margin-top:40px;counter-reset:s}
+/* subgrid: title, code block and caption share rows across the three steps, so the blocks line up */
+.step{display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0}
+.step pre{margin:12px 0 0}
+@media(max-width:960px){.steps{grid-template-columns:1fr}.step p{margin-bottom:24px}}
 .step h4{font-size:16px;font-weight:600;display:flex;gap:10px;align-items:center}
 .step h4::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--lime);color:var(--forest);font-size:13px}
 .step pre{padding-top:40px;white-space:pre-wrap;word-break:break-all}
