@@ -1,0 +1,57 @@
+{
+  "name": "@decocms/catalog",
+  "version": "0.1.0",
+  "description": "Move a product catalog between commerce platforms: independent source and target modules joined by a canonical model, idempotent plans, a resumable load, rollback.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/decocms/parity.git",
+    "directory": "packages/catalog"
+  },
+  "homepage": "https://github.com/decocms/parity/tree/main/packages/catalog#readme",
+  "bugs": {
+    "url": "https://github.com/decocms/parity/issues"
+  },
+  "keywords": ["catalog", "migration", "vtex", "nuvemshop", "tiendanube", "ecommerce", "cli"],
+  "bin": {
+    "catalog": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "bun": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "bun build src/cli.ts src/index.ts --target=node --outdir=dist --external chalk --external commander && chmod +x dist/cli.js",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "deadcode": "knip",
+    "lint": "biome lint .",
+    "fmt": "biome format --write .",
+    "prepublishOnly": "bun run check && bun run build",
+    "test:coverage": "vitest run --coverage.enabled --coverage.include='src/**'"
+  },
+  "engines": {
+    "node": ">=20",
+    "bun": ">=1.1"
+  },
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/node": "^22.10.0",
+    "@vitest/coverage-v8": "^2.1.8",
+    "knip": "^6.13.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
