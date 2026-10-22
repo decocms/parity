@@ -28,7 +28,7 @@ and "via X" below all mean exactly one thing:
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
-`perf-optimizer`, `fallbacker`, `cms-writer`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
+`perf-optimizer`, `fallbacker`, `cms-writer`, `catalog-migrator`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
@@ -283,6 +283,8 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 → [loop back to triage if score < target] → performance → benchmark → qa-sweep → source-drift → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
+
+  catalog — only when the commerce backend changes; starts after repo-setup and runs ALONGSIDE porting
 ```
 
 | Phase | Load |
@@ -294,6 +296,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `transpile` | `skills/migration-orchestrator/phases/transpile.md` |
 | `migrate-script`, `porting`, `build-green`, `nav-strategy` | `skills/migration-orchestrator/phases/porting.md` |
 | `content` | `skills/migration-orchestrator/phases/content.md` |
+| `catalog` | `skills/migration-orchestrator/phases/catalog.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
 | `parity`, `performance`, `benchmark`, `qa-sweep` | `skills/migration-orchestrator/phases/parity.md` |
 | `source-drift` | `skills/migration-orchestrator/phases/source-drift.md` |
@@ -363,6 +366,9 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // The Content Platform branch the content phase writes to, and the snapshot
   // taken before its first write. Created once; a resume reuses both.
   "cms": { "branchId": null, "snapshot": null },  // snapshot: the `parity cms export` dir
+  // Only on a backend change (target.commerce ≠ prod's). `parity catalog` run ids, the detached
+  // load's log, and whether the full scope verified. Each run is its own rollback unit.
+  "catalog": { "runs": [], "job": null, "verified": false },
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
   "decisions": [],                // [{date, surface, decision, why}] — owner decisions that deviate from (or knowingly keep) prod behaviour
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,

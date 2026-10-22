@@ -62,7 +62,7 @@ function classify(command) {
   if (/\b(bun (install|add|link)|npm (install|i|ci)|yarn(\s+(install|add))?)\b/.test(command)) return { type: "setup" };
   // Any other substantive command run by a working agent → a live "work" pulse.
   const NOISE = /^\s*(#|cd|ls|pwd|cat|echo|grep|rg|find|head|tail|wc|which|mkdir|touch|export|true|:|sleep|chmod|cp|mv|sed|awk|jq|env|printf|source)\b/;
-  const working = /porter|builder|fixer|cms-writer|fallbacker|perf-optimizer|runner|scout|triager|spa-strategist/i.test(input.agent_type || "");
+  const working = /porter|builder|fixer|cms-writer|catalog-migrator|fallbacker|perf-optimizer|runner|scout|triager|spa-strategist/i.test(input.agent_type || "");
   if (working && command.trim() && !NOISE.test(command)) return { type: "work" };
   return null;
 }

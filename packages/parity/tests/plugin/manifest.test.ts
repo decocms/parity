@@ -342,3 +342,23 @@ describe("every dispatched agent exists", () => {
     expect(agentFiles.has(agent as string)).toBe(true);
   });
 });
+
+describe("catalog is a phase with its own writer", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+
+  // A replatform's PLPs render empty until the products exist in the new store, and the first load
+  // of a large catalog takes hours: the phase has to start next to porting, not after it.
+  it("the phase machine routes `catalog` to its own file and runs it alongside porting", () => {
+    const router = read("skills", "migration-orchestrator", "SKILL.md");
+    expect(router).toContain("phases/catalog.md");
+    expect(router).toContain("`catalog-migrator`");
+    expect(read("skills", "migration-orchestrator", "phases", "catalog.md")).toContain("alongside porting");
+  });
+
+  // A wrong grouping or spec mapping on tens of thousands of products is undone record by record.
+  it("the catalog writer stops at the dry run until the plan is approved", () => {
+    const agent = read("agents", "catalog-migrator.md");
+    expect(agent).toContain("approved: true");
+    expect(agent).toContain("The first write of a run needs approval");
+  });
+});

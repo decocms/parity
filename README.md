@@ -7,8 +7,9 @@ that measures a migration, and the Claude Code plugin that runs one.
 | Path | What it is |
 | --- | --- |
 | [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
+| [`packages/catalog`](./packages/catalog) | **`@decocms/catalog`** — move a product catalog between commerce platforms (VTEX → Nuvemshop): independent source/target modules, idempotent plan, resumable load, rollback. Standalone bin `catalog`; also mounted as `parity catalog`. Published to npm. |
 | [`packages/vtex-cms`](./packages/vtex-cms) | **`@decocms/vtex-cms`** — read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Published to npm. |
-| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 11 skills, 16 subagents, 7 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
+| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 13 skills, 20 subagents, 9 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---
 
@@ -104,7 +105,7 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 [`checks.md`](./packages/parity/docs/checks.md) (every check),
 [`migrate.md`](./packages/parity/docs/migrate.md) (capture + the plan contract),
 [`reports.md`](./packages/parity/docs/reports.md),
-[`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`packages/vtex-cms/README.md`](./packages/vtex-cms/README.md).
+[`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`packages/vtex-cms/README.md`](./packages/vtex-cms/README.md). The catalog CLI: [`packages/catalog/README.md`](./packages/catalog/README.md).
 
 ## The plugin surface
 
@@ -120,6 +121,7 @@ Seven slash commands, one orchestrator, fifteen specialists.
 | `/parity:cache-gap` | Probe the candidate worker's edge-cache gaps |
 | `/parity:sweep` | Monthly QA sweep of a live store: crawl, flows, logged-in area, break-it probes, checkout to Pix → detailed cards on the Studio board; `schedule` creates the control-plane cron job |
 | `/parity:reconcile` | Bring source changes made since the migration cut into the target |
+| `/parity:catalog` | Move the product catalog to a new commerce backend (POC plan → approved load → verify → delta sync), plus storefront assets |
 
 **The phase machine** (`skills/migration-orchestrator/SKILL.md`, the entry point):
 
@@ -149,6 +151,7 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 | `fallbacker` | Sonnet | Sizes a `LoadingFallback` to prod's real measured rect |
 | `perf-optimizer` | Sonnet | Applies the transform catalog to Lighthouse opportunities |
 | `cms-writer` | Sonnet | The only agent that writes to the target's CMS |
+| `catalog-migrator` | Sonnet | The only agent that writes to a target commerce catalog (`parity catalog`); stops at the dry run until the plan is approved |
 | `deployer` | Sonnet | Hosts a `tanstack-deco` site on the deco control plane (`SITE_CREATE` over MCP), after the user approves |
 | `parity-specialist` | Sonnet | Read-only — picks the right parity command |
 
