@@ -166,12 +166,33 @@ describe("mapeamento de raia", () => {
 });
 
 describe("cardTitle / cardDescription", () => {
-  it("usa o path puro — o repo vai no campo próprio do card", () => {
-    expect(cardTitle("/p")).toBe("/p");
+  it("título legível: o tipo da página, e o path quando não é a home", () => {
+    expect(cardTitle({ path: "/", kind: "home" })).toBe("Home");
+    expect(cardTitle({ path: "/p", kind: "pdp" })).toBe("Produto · /p");
   });
 
-  it("descreve o que bloqueia a página", () => {
-    expect(cardDescription(card("/p", "backlog", ["hero"]))).toContain("blocked by: hero");
+  it("página de amostra não mostra o placeholder como se fosse path", () => {
+    expect(cardTitle({ path: "category-auto", kind: "plp" })).toBe("Listagem (página de amostra)");
+  });
+
+  it("descrição em markdown: status, checklist do que falta e quando está pronta", () => {
+    const d = cardDescription(card("/p", "backlog", ["hero"]));
+    expect(d).toContain("**Status:** Na fila");
+    expect(d).toContain("- [ ] hero");
+    expect(d).toContain("### Pronto quando");
+    expect(d).not.toContain("blocked by:");
+  });
+});
+
+describe("syncBoardToStudio — título antigo", () => {
+  it("acha o card espelhado com o path cru e atualiza em vez de duplicar", async () => {
+    const { calls, call } = recorder([{ id: "velho", title: "/p", status: "todo" }]);
+    const res = await syncBoardToStudio(boardWith([card("/p", "building")]), cfg, {}, call);
+    expect(res).toMatchObject({ created: 0, updated: 1 });
+    expect(calls.find((x) => x.name === "TASK_BOARD_ITEM_UPDATE")?.args).toMatchObject({
+      id: "velho",
+      title: "Produto · /p",
+    });
   });
 });
 

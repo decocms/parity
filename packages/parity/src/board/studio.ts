@@ -162,19 +162,60 @@ export function mcpEndpoint(url: string): string {
  * One card per page. The board item carries `repo`, so the site does not belong in the title —
  * a clean path is what the client reads on the card.
  */
-export function cardTitle(path: string): string {
-  return path;
+/** What a page is, in words the client uses. Unknown kinds fall back to the kind itself. */
+const KIND_LABEL: Record<string, string> = {
+  home: "Home",
+  plp: "Listagem",
+  pdp: "Produto",
+  search: "Busca",
+  institutional: "Institucional",
+  blog: "Blog",
+  account: "Minha conta",
+  checkout: "Checkout",
+};
+
+/**
+ * A card title a client can read on the board. It used to be the bare path, so the home card was
+ * titled "/" and a sampled listing "category-auto": correct, and meaningless to the person the
+ * board exists for. Sampled pages have a placeholder instead of a path; say so instead of showing it.
+ */
+export function cardTitle(card: Pick<BoardCard, "path" | "kind">): string {
+  const label = KIND_LABEL[card.kind] ?? card.kind;
+  if (!card.path.startsWith("/")) return `${label} (página de amostra)`;
+  return card.path === "/" ? label : `${label} · ${card.path}`;
 }
 
 /** Comments we wrote. Prefixed so reading client input back never echoes our own confirmations. */
 export const PARITY_COMMENT_PREFIX = "[parity]";
 
+const LANE_TEXT: Record<string, string> = {
+  triage: "Em triagem: a captura ainda não ligou componentes a esta página.",
+  backlog: "Na fila: falta construir os componentes abaixo.",
+  building: "Em construção.",
+  review: "Em revisão: PR aberto, aguardando os gates.",
+  done: "Concluída: componentes construídos e comparação aprovada.",
+};
+
+/**
+ * Markdown, because Studio renders it and the old `kind: … lane: … blocked by: …` lines collapsed
+ * into one run-on sentence on the card.
+ */
 export function cardDescription(card: BoardCard): string {
-  const lines = [`kind: ${card.kind}`, `lane: ${card.column}`];
-  if (card.blockers.length) lines.push(`blocked by: ${card.blockers.join(", ")}`);
-  else if (card.column === "triage") {
-    lines.push("scope not confirmed — no page/component edges yet");
+  const where = card.path.startsWith("/") ? `\`${card.path}\`` : "página de amostra da captura";
+  const lines = [
+    `Migrar **${KIND_LABEL[card.kind] ?? card.kind}** (${where}) para o site novo.`,
+    "",
+    `**Status:** ${LANE_TEXT[card.column] ?? card.column}`,
+  ];
+  if (card.blockers.length) {
+    lines.push("", "### O que falta", ...card.blockers.map((b) => `- [ ] ${b}`));
   }
+  lines.push(
+    "",
+    "### Pronto quando",
+    "- todos os componentes da página estão construídos",
+    "- `parity heatmap` da página não acusa diferença de pixel (mobile e desktop)",
+  );
   return lines.join("\n");
 }
 
@@ -336,8 +377,14 @@ export async function syncBoardToStudio(
     description: string,
     status: StudioStatus,
     knownId?: string,
+    legacyTitle?: string,
   ): Promise<string | undefined> => {
-    const found = (knownId ? byId.get(knownId) : undefined) ?? byTitle.get(title);
+    // `legacyTitle`: cards mirrored before titles became readable were titled with the bare path.
+    // Matching it too keeps a re-run from duplicating every page's card.
+    const found =
+      (knownId ? byId.get(knownId) : undefined) ??
+      byTitle.get(title) ??
+      (legacyTitle ? byTitle.get(legacyTitle) : undefined);
     if (found) {
       await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: found.id, title, status, description });
       result.updated += 1;
@@ -362,10 +409,11 @@ export async function syncBoardToStudio(
         continue;
       }
       const id = await upsert(
-        cardTitle(card.path),
+        cardTitle(card),
         cardDescription(card),
         status,
         card.boardItemId,
+        card.path,
       );
       if (id) result.ids[card.path] = id;
     }
