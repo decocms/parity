@@ -20,7 +20,8 @@ the deck is served to anyone who has the link.
 
 | path | what |
 |---|---|
-| `public/index.html` | The deck. One file with inline CSS and JS, no build step. |
+| `public/index.html` | The landing: a replayed `/parity:migrate` session, the board lanes, stacks, features, install and FAQ. One file, inline CSS and JS, no build step. |
+| `public/tour.html` | The full onboarding deck, linked from the landing. Side rail + progress bar, clickable phases (detail lives in `PHASES` in its `<script>`, sourced from `skills/migration-orchestrator/phases/*.md`), tabbed CLI section. Same constraints. |
 | `public/img/*.webp` | Screenshots, about 300 KB in total. |
 | `wrangler.jsonc` | A Worker with static assets only and no script. |
 
@@ -32,17 +33,25 @@ bunx wrangler login     # once, into the account that should own it
 bunx wrangler deploy    # prints the workers.dev URL
 ```
 
-To preview locally, run `bunx wrangler dev`, or open `public/index.html` directly.
+To preview locally, run `bunx wrangler dev`, or open `public/index.html` directly. The terminal replay on the landing is scripted (`SCRIPT` in its `<script>`); its numbers are illustrative and the page says so.
 
 ## Regenerating the screenshots
 
 1. `parity capture --url https://storefront-tanstack.deco-cx.workers.dev --viewports mobile,desktop`
    gives you the capture report.
 2. `parity run --prod <sf> --cand <sf>` gives you the run report.
-3. `parity heatmap --prod <sf> --cand <sf> --viewports desktop` gives you the triptych images in
-   `parity-output/heatmap/`.
+3. The heatmap triptych (landing and tour) uses the staged `img/demo-*.webp` images; see below.
 4. For the cockpit, run `parity plan merge parity-migrate/<host> --dir <scratch>/.parity`, then start
    `bash packages/cockpit/scripts/demo-real-up.sh <scratch> <sf> <sf>` and drive
    `localhost:5599` (Page, then Annotate, then click an element). **Don't press "Fix with agents"
    for a screenshot.** It starts a headless `claude` that opens PRs.
 5. Crop, then export as WebP at quality ~0.72 and at most 1600px wide.
+
+## The landing's diff demo (`img/demo-*.webp`)
+
+The "different" panel is a staged regression, and the page says so. To regenerate:
+capture the template home at 1440×1500 with animations disabled (`demo-prod`). On the same load, inject `transform: translateY(18px)` on the hero CTA, `color: #fde68a`
+on the hero title and `padding-left: 24px` on the "Discover Our Featured Picks" heading,
+capture again (`demo-cand`) and diff it against prod (`demo-diff`). Scale everything to 720×750
+WebP. If you change the regressions, update the three findings in `index.html`.
+
