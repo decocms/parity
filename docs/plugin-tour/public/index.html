@@ -322,6 +322,7 @@ html[lang="pt-BR"] .en{display:none!important}
         <tr><td><code>/parity:report</code></td><td><span class="pt">Relatório pra stakeholder: deck ou one-pager</span><span class="en">Stakeholder report: deck or one-pager</span></td></tr>
         <tr><td><code>/parity:cache-gap</code></td><td><span class="pt">Achar buracos de cache de edge no worker candidato</span><span class="en">Probe the candidate worker's edge-cache gaps</span></td></tr>
         <tr><td><code>/parity:reconcile</code></td><td><span class="pt">Trazer pro site novo o que mudou na loja antiga desde o corte</span><span class="en">Bring source changes made since the cut into the target</span></td></tr>
+        <tr><td><code>/parity:catalog</code></td><td><span class="pt">Levar o catálogo de produtos pro backend novo (ex.: VTEX → Nuvemshop), mais banners, vídeos e swatches</span><span class="en">Move the product catalog to the new backend (e.g. VTEX → Nuvemshop), plus banners, videos and swatches</span></td></tr>
       </tbody>
     </table></div>
 
@@ -350,6 +351,11 @@ html[lang="pt-BR"] .en{display:none!important}
       <div class="step"><span class="dot" data-i="Rocket01"></span><div><b>workflows</b><small><span class="pt">CI e o site no control plane da deco: deploy a cada push, preview por PR</span><span class="en">CI, and the site on the deco control plane: deploy on push, preview per PR</span></small><small><code>deployer</code></small></div></div>
       <div class="step"><span class="dot" data-i="Code02"></span><div><b>porting</b><small><span class="pt">Globais um a um, depois componentes em lotes paralelos</span><span class="en">Globals one by one, then components in parallel batches</span></small><small><code>porter</code></small></div></div>
     </div></div>
+
+    <div class="callout" style="background:rgba(255,255,255,.06);border-left-color:var(--lime);color:#fff;margin-top:24px">
+      <span class="pt"><b>Trocou de backend? Fase <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog</code>, em paralelo ao porting.</b> Sem produtos na loja nova não há PLP pra comparar, e a primeira carga de um catálogo grande leva horas. O <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog-migrator</code> faz um POC, mostra o plano e as divergências, e só grava depois do seu ok.</span>
+      <span class="en"><b>Changing backends? The <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog</code> phase runs alongside porting.</b> With no products in the new store there is no PLP to compare, and the first load of a large catalog takes hours. <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog-migrator</code> runs a POC, shows the plan and the divergences, and only writes after your ok.</span>
+    </div>
 
     <div class="sub" style="color:var(--lime)"><span class="pt">Convergir</span><span class="en">Converge</span></div>
     <div class="track rv"><div class="rail"></div><div class="steps">
@@ -394,6 +400,7 @@ html[lang="pt-BR"] .en{display:none!important}
           <li><b><span class="pt">Board no terminal ou no deco Studio?</span><span class="en">Board in the terminal or deco Studio?</span></b><span><code>--board terminal|studio</code></span></li>
           <li><b><span class="pt">Crio <code>org/loja-tanstack</code> (privado)?</span><span class="en">Create <code>org/store-tanstack</code> (private)?</span></b><span><span class="pt">Nome, dono, visibilidade</span><span class="en">Name, owner, visibility</span></span></li>
           <li><b><span class="pt">Posso criar o site no control plane?</span><span class="en">May I create the site on the control plane?</span></b><span><span class="pt">Mostra os argumentos do <code>SITE_CREATE</code> e espera seu sim: é escrita em produção</span><span class="en">Shows the <code>SITE_CREATE</code> arguments and waits for your yes: it writes to production</span></span></li>
+          <li><b><span class="pt">Backend muda? Aprova o plano do catálogo?</span><span class="en">Backend changes? Approve the catalog plan?</span></b><span><span class="pt">Mostra o POC (contagens, divergências, handles renomeados) e as decisões de mapeamento (spec de cor, agrupamento, limite de imagens) antes do primeiro <code>load --yes</code></span><span class="en">Shows the POC (counts, divergences, renamed handles) and the mapping decisions (colour spec, grouping, image cap) before the first <code>load --yes</code></span></span></li>
           <li><b><span class="pt">Rodadas acabaram abaixo da meta: mais budget ou aceita?</span><span class="en">Rounds used up below target: more budget, or accept?</span></b><span><code>budget.fixRounds</code></span></li>
         </ol>
       </div>
@@ -404,6 +411,7 @@ html[lang="pt-BR"] .en{display:none!important}
           <li><b><code>gh auth login</code></b><span><span class="pt">Com permissão de escrita na org onde o repo vai nascer</span><span class="en">With write access to the org where the repo will live</span></span></li>
           <li><b><span class="pt">Login no control plane</span><span class="en">Logged in to the control plane</span></b><span><span class="pt">No Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → login com o Studio. O agente <code>deployer</code> cria o site, liga o repo e acompanha o deploy, sem clique no Cloudflare</span><span class="en">In Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → log in with Studio. The <code>deployer</code> agent creates the site, wires the repo and follows the deploy, with no Cloudflare click</span></span></li>
           <li><b><code>parity cms login &lt;account&gt;</code></b><span><span class="pt">Se a fase de conteúdo vai escrever no CMS da VTEX</span><span class="en">If the content phase writes to the VTEX CMS</span></span></li>
+          <li><b><code>NUVEMSHOP_ADMIN_TOKEN</code> · <code>NUVEMSHOP_STORE_ID</code></b><span><span class="pt">Só num replatform pra Nuvemshop: a fase <code>catalog</code> escreve na loja nova com eles. Fica no ambiente, nunca no chat</span><span class="en">Only on a replatform to Nuvemshop: the <code>catalog</code> phase writes to the new store with them. In the environment, never in the chat</span></span></li>
           <li><b><code>bunx decocms auth login</code></b><span><span class="pt">Só se quiser o board no deco Studio. O parity lê essa sessão sozinho; com mais de uma org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span><span class="en">Only if you want the board in deco Studio. parity reads that session itself; with more than one org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span></span></li>
           <li><b><code>permissions.allow</code></b><span><span class="pt">Pra rodar a noite toda sem prompt: <code>parity</code>, <code>git</code>, <code>gh pr</code>, o package manager e os gates do target</span><span class="en">To run overnight without prompts: <code>parity</code>, <code>git</code>, <code>gh pr</code>, the package manager and the target's gates</span></span></li>
           <li><b><code>AGENTS.md</code> <span class="pt">no site novo</span><span class="en">in the new site</span></b><span><span class="pt">O scout lê as convenções e os gates de lá e repassa a quem porta e corrige</span><span class="en">Scout reads conventions and gates from it and hands them to porter and fixer</span></span></li>
@@ -446,9 +454,9 @@ html[lang="pt-BR"] .en{display:none!important}
       </div>
       <div class="down"></div>
       <div class="layer">
-        <div class="who"><small><span class="pt">16 subagentes</span><span class="en">16 subagents</span></small><span class="pt">Especialistas</span><span class="en">Specialists</span></div>
+        <div class="who"><small><span class="pt">19 subagentes</span><span class="en">19 subagents</span></small><span class="pt">Especialistas</span><span class="en">Specialists</span></div>
         <div><div class="what"><span class="pt">Um arquivo por agente em <code>agents/*.md</code>. Sonnet onde um falso negativo custa caro; Haiku no <code>runner</code>. Toda resposta termina numa linha <code>PARITY_RESULT: {json}</code>, que o orquestrador lê.</span><span class="en">One file per agent in <code>agents/*.md</code>. Sonnet where a false negative is expensive; Haiku for <code>runner</code>. Every reply ends in a <code>PARITY_RESULT: {json}</code> line the orchestrator reads.</span></div>
-          <div class="chips"><span>scout</span><span>porter</span><span>builder</span><span>cms-writer</span><span>deployer</span><span>spa-strategist</span><span>triager</span><span>fixer</span><span>fallbacker</span><span>reviewer</span><span>qa</span><span>security</span><span>parity-specialist</span><span>perf-optimizer</span><span>reconciler</span><span>briefer</span></div></div>
+          <div class="chips"><span>scout</span><span>porter</span><span>builder</span><span>cms-writer</span><span>catalog-migrator</span><span>deployer</span><span>spa-strategist</span><span>triager</span><span>fixer</span><span>fallbacker</span><span>reviewer</span><span>qa</span><span>security</span><span>sweeper</span><span>card-reviewer</span><span>parity-specialist</span><span>perf-optimizer</span><span>reconciler</span><span>briefer</span></div></div>
       </div>
       <div class="down"></div>
       <div class="layer hi">
@@ -459,7 +467,7 @@ html[lang="pt-BR"] .en{display:none!important}
       <div class="layer">
         <div class="who"><small>@decocms/parity</small><span class="pt">A CLI</span><span class="en">The CLI</span></div>
         <div><div class="what"><span class="pt">Mede, captura, planeja e reporta. Não depende do plugin: dá pra rodar à mão ou no CI.</span><span class="en">Measures, captures, plans, reports. Independent of the plugin: run it by hand or in CI.</span></div>
-          <div class="chips"><span>capture</span><span>plan</span><span>run</span><span>section</span><span>heatmap</span><span>vitals</span><span>benchmark</span><span>report</span><span>cms</span><span>cockpit</span></div></div>
+          <div class="chips"><span>capture</span><span>plan</span><span>run</span><span>section</span><span>heatmap</span><span>vitals</span><span>benchmark</span><span>report</span><span>cms</span><span>catalog</span><span>cockpit</span></div></div>
       </div>
       <div class="down"></div>
       <div class="layer">
@@ -471,7 +479,7 @@ html[lang="pt-BR"] .en{display:none!important}
       <div class="layer">
         <div class="who"><small><span class="pt">No repo do site novo</span><span class="en">In the new site's repo</span></small><span class="pt">Artefatos</span><span class="en">Artifacts</span></div>
         <div><div class="what"><span class="pt">Só o plano é versionado. O resto é estado local, relatório ou feed.</span><span class="en">Only the plan is committed. The rest is local state, reports or feeds.</span></div>
-          <div class="chips"><span>.parity/migration-plan.json</span><span>.parity/migration.json</span><span>.parity/events.jsonl</span><span>parity-output/runs/*/report.json</span></div></div>
+          <div class="chips"><span>.parity/migration-plan.json</span><span>.parity/migration.json</span><span>.parity/events.jsonl</span><span>.parity/catalog/&lt;run&gt;/</span><span>parity-output/runs/*/report.json</span></div></div>
       </div>
     </div>
 
@@ -492,6 +500,7 @@ html[lang="pt-BR"] .en{display:none!important}
         <tr><td>porting</td><td><code>plan set-status &lt;component&gt; done</code> · <code>plan set-provenance</code></td></tr>
         <tr><td><span class="pt">loop de página</span><span class="en">page loop</span></td><td><code>plan page &lt;path&gt;</code> · <code>parity heatmap</code> · <code>parity section --box-tree</code> · <code>parity states</code> · <code>plan verify</code></td></tr>
         <tr><td>content</td><td><code>parity cms export</code> · <code>cms branch create</code> · <code>cms push</code></td></tr>
+        <tr><td>catalog</td><td><code>parity catalog extract</code> → <code>transform</code> → <code>plan</code> → <code>load --yes</code> → <code>verify</code> · <code>catalog assets</code></td></tr>
         <tr><td>parity</td><td><code>parity run</code> · <code>parity section</code> · <code>parity e2e</code> <span class="dim">(<span class="pt">o parity-specialist escolhe</span><span class="en">parity-specialist picks</span>)</span></td></tr>
         <tr><td>performance · benchmark</td><td><code>parity vitals</code> · <code>parity benchmark</code></td></tr>
       </tbody>
@@ -557,6 +566,21 @@ backlog (2)
       <div class="tcol"><span class="red"><span class="pt">Diferença</span><span class="en">Difference</span></span><div class="shot fade"><img src="img/heatmap-diff.webp" alt="pixel diff: empty" loading="lazy"></div></div>
     </div>
     <p class="legend"><span class="sw" style="background:var(--bad)"></span><span class="pt">pixel que não bate</span><span class="en">pixel that doesn't match</span> · <code>parity heatmap</code> → <b>✓ identical, 0 pixels</b>. <span class="pt">Tolerância zero: um pixel diferente reprova. Antes de culpar o candidato, captura o prod duas vezes, pra medir o ruído do próprio site.</span><span class="en">Zero tolerance: one differing pixel fails. It captures prod twice first, so a page that isn't identical to itself reports its own noise floor instead of blaming the candidate.</span></p>
+
+    <div class="sub"><span class="pt">Quando o backend muda: parity catalog</span><span class="en">When the backend changes: parity catalog</span></div>
+    <p><span class="pt">Origem e destino são módulos independentes que só se encontram num modelo canônico; o par sai do comando. Também roda sozinho como <code>catalog</code> (<code>@decocms/catalog</code>), sem o resto do parity.</span><span class="en">Source and target are independent modules that only meet in a canonical model; the pair comes from the command. It also runs on its own as <code>catalog</code> (<code>@decocms/catalog</code>), without the rest of parity.</span></p>
+<pre><code><span class="p">$</span> parity catalog import --run poc \
+    --from vtex --from-url https://www.example-store.com --from-scope all --from-per-category 20 \
+    --to nuvemshop --to-store &lt;id&gt;                <span class="c"># dry run: plano + divergências / plan + divergences</span>
+<span class="p">$</span> parity catalog load   --run poc --to nuvemshop --to-store &lt;id&gt; --yes
+<span class="p">$</span> parity catalog verify --run poc --to nuvemshop --to-store &lt;id&gt; --storefront https://cand.example
+<span class="p">$</span> parity catalog assets banners --from vtex --from-url https://www.example-store.com \
+    --to deco-tanstack --storefront https://cand.example</code></pre>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h4><span class="ic" data-i="RefreshCcw02"></span><span class="pt">Idempotente</span><span class="en">Idempotent</span></h4><p><span class="pt">Rodar de novo converge em vez de duplicar: sem mudança, o plano sai todo <code>skip</code>; só preço ou estoque mudou, grava só as variantes.</span><span class="en">Running again converges instead of duplicating: unchanged, the plan is all <code>skip</code>; price or stock only, it writes just the variants.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Hourglass01"></span><span class="pt">Retomável</span><span class="en">Resumable</span></h4><p><span class="pt">Cada escrita vai pro manifest. Caiu no meio? <code>--resume</code> continua; <code>rollback --yes</code> apaga só o que aquela run criou.</span><span class="en">Every write lands in the manifest. Crashed halfway? <code>--resume</code> continues; <code>rollback --yes</code> deletes only what that run created.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Package"></span><span class="pt">Plugável</span><span class="en">Pluggable</span></h4><p><span class="pt">Destino novo = uma pasta em <code>targets/</code>. Um teste reprova o build se um módulo importar outro.</span><span class="en">A new target is one folder under <code>targets/</code>. A test fails the build when one module imports another.</span></p></div>
+    </div>
 
     <div class="callout">
       <span class="pt"><b>Tudo é dirigível por agente:</b> <code>report.json</code> por run, streams JSONL com <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;nome&gt; --json</code> e <code>parity prompt</code>, que monta um brief em Markdown pronto pra colar.</span>
@@ -637,6 +661,8 @@ backlog (2)
         <tr><td><code>packages/parity/docs/cli.md</code></td><td><span class="pt">Todo comando da CLI</span><span class="en">Every CLI command</span></td></tr>
         <tr><td><code>packages/parity/docs/checks.md</code></td><td><span class="pt">Todo check, o que pega e o que ignora</span><span class="en">Every check, what it catches and what it ignores</span></td></tr>
         <tr><td><code>packages/parity/docs/migrate.md</code></td><td><span class="pt">A captura e o contrato do plano</span><span class="en">Capture and the plan contract</span></td></tr>
+        <tr><td><code>packages/catalog/README.md</code></td><td><span class="pt">Migração de catálogo: módulos, fases, armadilhas de cada plataforma</span><span class="en">Catalog migration: modules, phases, each platform's traps</span></td></tr>
+        <tr><td><code>skills/catalog-migration/SKILL.md</code></td><td><span class="pt">O playbook do catálogo e as decisões que são suas</span><span class="en">The catalog playbook and the decisions that are yours</span></td></tr>
         <tr><td><code>packages/parity/docs/reports.md</code></td><td><span class="pt">Como ler um relatório</span><span class="en">How to read a report</span></td></tr>
         <tr><td><code>docs/cli-tour/</code></td><td><span class="pt">Os comandos rodados contra um site real (foto de 16/09/2026)</span><span class="en">The commands run against a real site (snapshot, 2026-09-16)</span></td></tr>
       </tbody>
