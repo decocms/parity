@@ -182,6 +182,8 @@ interface StudioItem {
   id: string;
   title: string;
   status: StudioStatus;
+  virtualMcpId?: string | null;
+  repo?: string | null;
 }
 
 interface RpcPayload {
@@ -317,8 +319,15 @@ export async function syncBoardToStudio(
   call: ToolCaller = callTool,
 ): Promise<SyncResult> {
   const existing = await call<{ items?: StudioItem[] }>(cfg, "TASK_BOARD_ITEM_LIST", {});
-  const byTitle = new Map((existing.items ?? []).map((i) => [i.title, i]));
-  const byId = new Map((existing.items ?? []).map((i) => [i.id, i]));
+  // The list is the whole org, and titles are page paths: every migrated site has a "/" card. An
+  // unscoped match updated another site's card, or a project-less one, instead of creating ours in
+  // the project — and the project's board stayed empty while the sync reported success. Scope to
+  // the project when there is one, else to the repo.
+  const inScope = (i: StudioItem) =>
+    cfg.project ? i.virtualMcpId === cfg.project : opts.repo ? i.repo === opts.repo : true;
+  const scoped = (existing.items ?? []).filter(inScope);
+  const byTitle = new Map(scoped.map((i) => [i.title, i]));
+  const byId = new Map(scoped.map((i) => [i.id, i]));
 
   const result: SyncResult = { created: 0, updated: 0, skipped: 0, ids: {} };
 
