@@ -6,7 +6,7 @@ it:
 
 | Output | Written by | Shape | Self-contained? |
 | --- | --- | --- | --- |
-| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dark dashboard, sidebar + tab per module | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
+| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dashboard, sidebar + tab per module. Light and dark themes in the deco palette: follows the OS preference until the reader picks one (`t` or the header button, saved in `localStorage` as `parity-theme`) | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
 | `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle | Yes — screenshots are base64 data URIs (`src/report/benchmark-html.ts`) |
 | `<outDir>/report.html` | `parity capture` | Light card stack: theme, assets, block mapping, per-page inventory | Yes — screenshots are base64 data URIs (`src/migrate/exporters/html.ts`) |
 | `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways | Yes — carries no screenshots at all, just text/metrics (`src/report/deck-html.ts`) |

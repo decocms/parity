@@ -10,7 +10,7 @@ import type {
   VisualDiffPage,
 } from "../types/schema.ts";
 import { groupIssues } from "./group-issues.ts";
-import { REPORT_CSS, REPORT_JS } from "./html-template.ts";
+import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
 import { buildLlmPrompt } from "./prompt-builder.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
@@ -182,13 +182,13 @@ function renderModuleScores(run: Run): string {
           : mv.status === "warn"
             ? "var(--state-warn)"
             : "var(--state-bad)";
-      return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(128,128,128,0.12);font-size:12px" title="${esc(mv.checksRun)} check(s) · ${esc(mv.pagesAnalyzed)} page(s) analyzed">
+      return `<span class="module-chip" title="${esc(mv.checksRun)} check(s) · ${esc(mv.pagesAnalyzed)} page(s) analyzed">
         <strong>${esc(mv.module)}</strong>
         <span style="color:${color};font-variant-numeric:tabular-nums">${mv.score}</span>
       </span>`;
     })
     .join("");
-  return `<div class="module-scores" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${chips}</div>`;
+  return `<div class="module-scores" style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px">${chips}</div>`;
 }
 
 interface Tile {
@@ -1327,7 +1327,8 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
   // "failed" means the vision call didn't run to completion (413/400/timeout/etc) — the page was
   // never actually compared. That's inconclusive, not a defect, so it gets the muted pill instead
   // of the alarm red `.bad` a real regression gets (#410).
-  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
+  const verdictClass =
+    page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
   const verdictLabel =
     page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "INCONCLUSIVE" : "DIFFS";
   const diffsCount = page.differences.length;
@@ -1831,6 +1832,8 @@ export function renderHtmlReport(run: Run, runDir: string): string {
   <meta charset="utf-8"/>
   <title>parity — ${esc(run.id)}</title>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <script>${THEME_BOOT}</script>
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap"/>
   <style>${REPORT_CSS}</style>
 </head>
 <body>
