@@ -37,6 +37,7 @@
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
+| `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |

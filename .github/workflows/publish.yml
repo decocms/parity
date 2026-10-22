@@ -105,6 +105,7 @@ jobs:
           }
           echo "parity=$(changed packages/parity)" >> "$GITHUB_OUTPUT"
           echo "vtexcms=$(changed packages/vtex-cms)" >> "$GITHUB_OUTPUT"
+          echo "catalog=$(changed packages/catalog)" >> "$GITHUB_OUTPUT"
           # Not .claude-plugin/plugin.json: every release bumps it, so it would always read "changed".
           echo "plugin=$(changed skills agents commands hooks)" >> "$GITHUB_OUTPUT"
           # One line per change since the last release: "#446 feat(vtex-cms): …". PRs land both as
@@ -185,6 +186,28 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "Published @decocms/vtex-cms@$NEXT"
 
+      # Same rule as vtex-cms: parity's published package.json pins it, so it publishes first.
+      - name: Publish @decocms/catalog
+        id: catalog
+        shell: bash
+        working-directory: packages/catalog
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.changes.outputs.catalog }}" != "true" ]; then
+            CURRENT=$(npm view @decocms/catalog version)
+            echo "next=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "catalog unchanged since ${{ steps.changes.outputs.prev }} — pinning $CURRENT"
+            exit 0
+          fi
+          NEXT=$(node ../../.github/scripts/next-version.cjs .)
+          node ../../.github/scripts/set-version.cjs package.json "$NEXT"
+          bun run build
+          npm publish
+          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "Published @decocms/catalog@$NEXT"
+
       - name: Set version
         # Edit package.json directly. `npm version` chokes inside a workspace
         # member ("Cannot read properties of null (reading 'matches')"), so we
@@ -196,7 +219,8 @@ jobs:
         run: |
           node .github/scripts/set-version.cjs packages/parity/package.json \
             "${{ steps.version.outputs.next }}" \
-            "@decocms/vtex-cms=^${{ steps.vtexcms.outputs.next }}"
+            "@decocms/vtex-cms=^${{ steps.vtexcms.outputs.next }}" \
+            "@decocms/catalog=^${{ steps.catalog.outputs.next }}"
 
       - name: Build
         working-directory: packages/parity
@@ -279,6 +303,8 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           VTEX_CMS_VERSION: ${{ steps.vtexcms.outputs.next }}
           VTEX_CMS_PUBLISHED: ${{ steps.vtexcms.outputs.published }}
+          CATALOG_VERSION: ${{ steps.catalog.outputs.next }}
+          CATALOG_PUBLISHED: ${{ steps.catalog.outputs.published }}
           PARITY_CHANGED: ${{ steps.changes.outputs.parity }}
           PLUGIN_CHANGED: ${{ steps.changes.outputs.plugin }}
           PRS: ${{ steps.changes.outputs.prs }}
@@ -321,6 +347,8 @@ jobs:
             --arg image "$IMAGE_URL" \
             --arg vtexVersion "$VTEX_CMS_VERSION" \
             --arg vtexPublished "$VTEX_CMS_PUBLISHED" \
+            --arg catalogVersion "$CATALOG_VERSION" \
+            --arg catalogPublished "$CATALOG_PUBLISHED" \
             --arg parityChanged "$PARITY_CHANGED" \
             --arg pluginChanged "$PLUGIN_CHANGED" \
             --arg prs "$PRS" \
@@ -328,6 +356,7 @@ jobs:
             def block(s): "```\n" + s + "\n```";
             ([ (if $parityChanged == "true" then "CLI parity" else empty end),
                (if $vtexPublished == "true" then "vtex-cms" else empty end),
+               (if $catalogPublished == "true" then "catalog" else empty end),
                (if $pluginChanged == "true" then "plugin" else empty end) ]) as $parts
             | {
                username: "parity",
@@ -346,6 +375,9 @@ jobs:
                       else empty end),
                      (if $vtexPublished == "true" then
                        { name: ("vtex-cms v" + $vtexVersion), value: block("npm i -g @decocms/vtex-cms@" + $vtexVersion) }
+                      else empty end),
+                     (if $catalogPublished == "true" then
+                       { name: ("catalog v" + $catalogVersion), value: block("npm i -g @decocms/catalog@" + $catalogVersion) }
                       else empty end),
                      (if $pluginChanged == "true" then
                        { name: "Plugin do Claude Code",

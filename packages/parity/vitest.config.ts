@@ -6,6 +6,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@decocms/vtex-cms": fileURLToPath(new URL("../vtex-cms/src/index.ts", import.meta.url)),
+      "@decocms/catalog": fileURLToPath(new URL("../catalog/src/index.ts", import.meta.url)),
     },
   },
   test: {

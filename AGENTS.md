@@ -31,6 +31,7 @@ which one you are changing.
 | --- | --- |
 | Capture, checks, reports, the `parity` command surface | `packages/parity/` — obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must update `packages/parity/docs/` |
 | Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | `packages/vtex-cms/` — its `README.md` is the reference; parity only mounts the command tree |
+| Moving a product catalog between commerce platforms (`parity catalog` / `catalog`) | `packages/catalog/` — sources and targets are independent modules joined by `src/model.ts`; a module never imports another (`tests/boundaries.test.ts`). Its `README.md` is the reference; parity only mounts the command tree |
 | How a migration is *orchestrated* (phases, agent roles, prompts, knowledge) | root `skills/` + `agents/` + `commands/` + `hooks/` |
 
 ## Map
@@ -52,6 +53,14 @@ packages/parity/src/
 
 packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a target CMS);
                         standalone bin `vtex-cms`, mounted in parity as `parity cms`
+
+packages/catalog/src/   catalog migration CLI (the only write path to a target commerce catalog);
+  model.ts              the canonical catalog — the one contract between sources and targets
+  engine/               plan (hash diff), load (levels, manifest, resume), verify, rollback
+  sources/<name>/       platform → canonical (vtex)
+  targets/<name>/       canonical → platform writes (nuvemshop)
+  sinks/<name>/         storefront assets (deco-tanstack)
+                        standalone bin `catalog`, mounted in parity as `parity catalog`
 
 root/
   skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines
