@@ -111,7 +111,7 @@ program
       "Default behavior (no preset):",
       "  flows=purchase-journey, viewports=mobile,desktop, vitals-pages=10,",
       "  visual-pages=5, auto-selectors=ON (if LLM), learn=ON, visual-diff=ON,",
-      "  warmup=OFF, bypass-cache=OFF, fail-on=critical (exit 1 if hit).",
+      "  warmup=OFF, vitals warm=ON, bypass-cache=OFF, fail-on=critical (exit 1 if hit).",
     ].join("\n"),
   )
   .option(
@@ -189,8 +189,17 @@ program
     false,
   )
   .option(
+    "--no-warm",
+    "Don't warm each side's URL before measuring vitals. By default every vitals-measured page is loaded once on BOTH sides first, in a throwaway page (same device + cookies), so a cold edge/loader cache on whichever side hit the route first isn't reported as a Web Vitals or CLS regression. Ignored under --bypass-cache, which measures cold on purpose. Distinct from --warmup (a cache-busted homepage hit after a deploy).",
+  )
+  .option(
     "--accept-prod-quirks",
     "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    false,
+  )
+  .option(
+    "--cand-is-production",
+    "Cand is the final production domain, not a staging host. Disables staging detection (cand on another host with noindex everywhere), so noindex/nofollow on cand is critical and third-party origins missing on cand are high again.",
     false,
   )
   .option(

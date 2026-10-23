@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright";
 import { suggestRecovery } from "../../llm/recover-step.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { acceptCookieBanner } from "../cookie-banner.ts";
 import {
   detectCartRevealMode,
   detectEmptyCartBanner,
@@ -9,8 +10,10 @@ import {
   openMinicart,
   readCartCount,
   summarizeCartRevealDiagnostics,
+  titlesMatch,
   validateCartContainsTitle,
   waitForCartHydration,
+  watchCartMutation,
 } from "./cart-helpers.ts";
 import type { FlowContext, OverlayDismissal, StepActionResult } from "./shared.ts";
 import {
@@ -221,6 +224,13 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       `Abriu PDP \`${pdpHit.url}\` (via \`${pdpHit.selector}\`${pdpRecoveredByLlm ? " — recovery LLM" : ""})`;
     steps[steps.length - 1]!.beforeUrl = plpHit.url;
 
+    // Steps 4–9 interact with the page, and a consent banner is in the way of
+    // all of them: on mobile OneTrust covers the size picker, and its visible
+    // `[role='dialog']` reads as "cart drawer open" to every cart probe. A real
+    // shopper accepts it first. Done after the PDP capture so the step-3
+    // screenshot is unchanged.
+    await acceptCookieBanner(page).catch(() => false);
+
     // Pull the product title while we're still on the PDP — used later
     // (steps 7 and 9) to verify the SAME product shows up in the cart
     // drawer and on the checkout page. Validates the cart actually has
@@ -299,9 +309,12 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       });
       reportEnd(4, "select-variant", "ok", Date.now() - t4);
     } else {
-      const skipNote = variantResult.variantRequired
-        ? "variant required by store but no selectors matched (LLM recovery also failed)"
-        : "no variant selectors found on PDP (assuming single-SKU product)";
+      const skipNote =
+        variantResult.unverified.length > 0
+          ? `clicked ${variantResult.unverified.join(", ")} but no selection registered (no checked input, aria/class change or navigation)`
+          : variantResult.variantRequired
+            ? "variant required by store but no selectors matched (LLM recovery also failed)"
+            : "no variant selectors found on PDP (assuming single-SKU product)";
       steps.push(makeSkipStep(4, "select-variant", ctx, skipNote));
       reportEnd(4, "select-variant", "skipped", 0, skipNote);
     }
@@ -413,9 +426,18 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     const spBefore6 = screenshotPath(ctx, "pj-6-add-cart-before");
     await screenshotStable(page, { path: spBefore6, fullPage: false });
     const cartCountBefore = await readCartCount(page, ctx);
+    const drawersBefore = await visibleDrawerSelectors(page, ctx);
+    const cartWatch = watchCartMutation(page);
     const buyText = await buyHit.locator.innerText().catch(() => "");
     await buyHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
-    let validation = await validateAddToCart(page, ctx, cartCountBefore, beforeUrl6);
+    let validation = await validateAddToCart(
+      page,
+      ctx,
+      cartCountBefore,
+      beforeUrl6,
+      drawersBefore,
+      cartWatch.hit,
+    );
 
     // If the click triggered a "select a variant" warning, the variant
     // picker is now guaranteed to be rendered (the warning is shown next
@@ -448,7 +470,14 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       if (variantRetryNote) {
         await page.waitForTimeout(500);
         await buyHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
-        validation = await validateAddToCart(page, ctx, cartCountBefore, beforeUrl6);
+        validation = await validateAddToCart(
+          page,
+          ctx,
+          cartCountBefore,
+          beforeUrl6,
+          drawersBefore,
+          cartWatch.hit,
+        );
       }
     }
 
@@ -465,11 +494,19 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
         if (od.dismissed) {
           await page.waitForTimeout(300);
           await buyHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
-          validation = await validateAddToCart(page, ctx, cartCountBefore, beforeUrl6);
+          validation = await validateAddToCart(
+            page,
+            ctx,
+            cartCountBefore,
+            beforeUrl6,
+            drawersBefore,
+            cartWatch.hit,
+          );
         }
       }
     }
 
+    cartWatch.stop();
     const sp6 = screenshotPath(ctx, "pj-6-add-cart");
     await screenshotStable(page, { path: sp6, fullPage: false });
     const buyActionDesc = `Clicou no botão${buyText ? ` '${buyText.slice(0, 40).trim()}'` : ""} (\`${buyHit.selector}\`)${buyRecovered ? " — selector veio de recovery LLM" : ""}`;
@@ -878,6 +915,12 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     let usedSelector = checkoutHit.selector;
     let clickedText = await checkoutHit.locator.innerText().catch(() => "");
     let reachedCheckout = false;
+    let embeddedCheckout = false;
+    const atCheckout = async () => {
+      if (CHECKOUT_URL.test(page.url())) return true;
+      embeddedCheckout = await hasEmbeddedCheckout(page);
+      return embeddedCheckout;
+    };
     let attempt = 0;
     const triedSelectors = new Set<string>([usedSelector]);
     while (attempt < 3) {
@@ -887,7 +930,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
         checkoutHit!.locator.click({ timeout: 5_000 }).catch(() => undefined),
       ]);
       await page.waitForTimeout(1_500);
-      reachedCheckout = /\/(checkout|carrinho)(\/|$|\?)/i.test(page.url());
+      reachedCheckout = await atCheckout();
       if (reachedCheckout) break;
       // If a blocking overlay intercepted the click, dismiss it structurally
       // and retry once before falling back to LLM selector recovery (issue #165).
@@ -900,7 +943,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
             checkoutHit.locator.click({ timeout: 5_000 }).catch(() => undefined),
           ]);
           await page.waitForTimeout(1_500);
-          reachedCheckout = /\/(checkout|carrinho)(\/|$|\?)/i.test(page.url());
+          reachedCheckout = await atCheckout();
           if (reachedCheckout) break;
         }
       }
@@ -930,7 +973,10 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     }
     // Reached checkout? Validate the product is there.
     let step9Validation: StepCapture["cartValidation"];
-    if (reachedCheckout && expectedProductTitle) {
+    if (reachedCheckout && expectedProductTitle && embeddedCheckout) {
+      step9Validation =
+        (await validateEmbeddedCheckoutTitle(page, expectedProductTitle)) ?? undefined;
+    } else if (reachedCheckout && expectedProductTitle) {
       await waitForCartHydration(page);
       const v = await validateCartContainsTitle(page, expectedProductTitle, ctx);
       step9Validation = {
@@ -962,7 +1008,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       screenshotBeforePath: spBefore9,
       beforeUrl: beforeUrl9,
       cartValidation: step9Validation,
-      actionDescription: `Clicou em${clickedText ? ` '${clickedText.slice(0, 30).trim()}'` : ""} (\`${usedSelector}\`); URL final: ${page.url()}${reachedCheckout ? " ✓ atingiu checkout" : " ✗ não foi pra checkout"}${attempt > 1 ? ` (após ${attempt} tentativas com recovery LLM)` : ""}${
+      actionDescription: `Clicou em${clickedText ? ` '${clickedText.slice(0, 30).trim()}'` : ""} (\`${usedSelector}\`); URL final: ${page.url()}${reachedCheckout ? (embeddedCheckout ? " ✓ atingiu checkout (iframe embutido)" : " ✓ atingiu checkout") : " ✗ não foi pra checkout"}${attempt > 1 ? ` (após ${attempt} tentativas com recovery LLM)` : ""}${
         step9Validation
           ? step9Validation.found
             ? " ✓ produto persiste no checkout"
@@ -972,6 +1018,11 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       selectorKey: "checkoutButton",
       usedSelector,
       recoveredByLlm: checkoutRecovered || undefined,
+      detail: embeddedCheckout ? { reachedVia: "embedded-checkout-iframe" } : undefined,
+      note:
+        embeddedCheckout && reachedCheckout && expectedProductTitle && !step9Validation
+          ? "embedded checkout reached; its order summary does not show item names here, product not re-checked (verified in the minicart)"
+          : undefined,
     });
     reportEnd(9, "go-checkout", step9Status, Date.now() - t9);
 
@@ -979,6 +1030,50 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
   } finally {
     await page.close();
   }
+}
+
+const CHECKOUT_URL = /\/(checkout|carrinho)(\/|$|\?)/i;
+
+/**
+ * An embedded checkout: a visible iframe whose src is a checkout, mounted over
+ * the store page while the top URL stays put. oficina's "Continuar" opens
+ * `checkout.trinio.co/checkout/<id>` in SDK mode on the PDP URL, so the
+ * `/checkout` URL test alone can never see that checkout was reached.
+ */
+const EMBEDDED_CHECKOUT = "iframe[src*='/checkout' i]";
+
+async function hasEmbeddedCheckout(page: Page): Promise<boolean> {
+  return (
+    (await page
+      .locator(EMBEDDED_CHECKOUT)
+      .filter({ visible: true })
+      .count()
+      .catch(() => 0)) > 0
+  );
+}
+
+/**
+ * Look for the product inside the embedded checkout. The frame renders its
+ * order summary after its own API round-trip, so poll instead of reading once.
+ *
+ * Returns null when the title never shows up. That is NOT "product missing":
+ * on mobile, Trinio collapses the summary to a total and a badge, so the name
+ * is simply not on screen. The cart contents were already verified by title in
+ * the minicart (step 7); failing here would be a false failure.
+ */
+async function validateEmbeddedCheckoutTitle(
+  page: Page,
+  expectedTitle: string,
+): Promise<NonNullable<StepCapture["cartValidation"]> | null> {
+  const body = page.frameLocator(EMBEDDED_CHECKOUT).first().locator("body");
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+    const text = await body.innerText({ timeout: 2_000 }).catch(() => "");
+    if (text.split("\n").some((l) => l.trim().length >= 4 && titlesMatch(l.trim(), expectedTitle))) {
+      return { expectedTitle, found: true, method: "selector", observedTitles: [] };
+    }
+    await page.waitForTimeout(500);
+  }
+  return null;
 }
 
 export interface VariantSelectionResult {
@@ -990,6 +1085,8 @@ export interface VariantSelectionResult {
   primarySelector?: string;
   /** True when we detected a "select-first" warning text on the page (so a skip is suspicious). */
   variantRequired: boolean;
+  /** Options that were clicked but whose selection never registered (not counted as actions). */
+  unverified: string[];
 }
 
 /**
@@ -1001,6 +1098,7 @@ export interface VariantSelectionResult {
  */
 export async function selectVariant(page: Page, ctx: FlowContext): Promise<VariantSelectionResult> {
   const actions: string[] = [];
+  const unverified: string[] = [];
   let primarySelectorKey: string | undefined;
   let primarySelector: string | undefined;
 
@@ -1045,32 +1143,33 @@ export async function selectVariant(page: Page, ctx: FlowContext): Promise<Varia
   if (actions.length === 0) {
     const sizeHit = await firstVisibleLocator(page, selFor(ctx, "sizeSwatch"));
     if (sizeHit && !(await sizeHit.locator.isDisabled().catch(() => false))) {
-      const sizeText = (await sizeHit.locator.innerText().catch(() => "")).slice(0, 20).trim();
-      // Deco TanStack variants are `<a href=".../p?skuId=N">` LINKS that
-      // navigate to a different SKU URL — clicking triggers a full nav,
-      // and the post-click work has to wait for the new page to settle
-      // before checking selected-state or trying add-to-cart. `clickAndMaybeWait`
-      // races the click with a short navigation wait; if no nav happens
-      // (button radio case) it falls through immediately.
-      await clickAndMaybeWait(page, sizeHit.locator, "sizeSwatch");
-      actions.push(
-        `Selecionou tamanho${sizeText ? ` '${sizeText}'` : ""} (\`${sizeHit.selector}\`)`,
-      );
-      trackPrimary("sizeSwatch", sizeHit.selector);
+      const sizeText = (await choiceText(sizeHit.locator)).slice(0, 20);
+      if (await selectChoice(page, sizeHit.locator, "sizeSwatch")) {
+        actions.push(
+          `Selecionou tamanho${sizeText ? ` '${sizeText}'` : ""} (\`${sizeHit.selector}\`)`,
+        );
+        trackPrimary("sizeSwatch", sizeHit.selector);
+      } else {
+        unverified.push(`tamanho \`${sizeHit.selector}\``);
+      }
     }
   }
 
   // 3) Color swatch — first available (independent of size; some PDPs require both).
   const colorHit = await firstVisibleLocator(page, selFor(ctx, "colorSwatch"));
   if (colorHit && !(await colorHit.locator.isDisabled().catch(() => false))) {
-    const colorText = (await colorHit.locator.innerText().catch(() => "")).slice(0, 20).trim();
     const colorLabel =
-      colorText || (await colorHit.locator.getAttribute("aria-label").catch(() => null)) || "";
-    await clickAndMaybeWait(page, colorHit.locator, "colorSwatch");
-    actions.push(
-      `Selecionou cor${colorLabel ? ` '${colorLabel}'` : ""} (\`${colorHit.selector}\`)`,
-    );
-    trackPrimary("colorSwatch", colorHit.selector);
+      (await choiceText(colorHit.locator)).slice(0, 20) ||
+      (await colorHit.locator.getAttribute("aria-label").catch(() => null)) ||
+      "";
+    if (await selectChoice(page, colorHit.locator, "colorSwatch")) {
+      actions.push(
+        `Selecionou cor${colorLabel ? ` '${colorLabel}'` : ""} (\`${colorHit.selector}\`)`,
+      );
+      trackPrimary("colorSwatch", colorHit.selector);
+    } else {
+      unverified.push(`cor \`${colorHit.selector}\``);
+    }
   }
 
   // 4) Quantity inputs — covers both single-SKU (one input) and "variant
@@ -1097,7 +1196,116 @@ export async function selectVariant(page: Page, ctx: FlowContext): Promise<Varia
     /* ignore */
   }
 
-  return { actions, primarySelectorKey, primarySelector, variantRequired };
+  return { actions, primarySelectorKey, primarySelector, variantRequired, unverified };
+}
+
+/**
+ * Selection state of a variant choice, read in the page. `control` says how to
+ * reach the radio/checkbox behind it: "self", "nested" (a label/wrapper around
+ * the input), an element id (a `label[for]`), or null (a plain button/link).
+ * `state` is a fingerprint compared before/after acting — any change in the
+ * control's `checked` or the element's aria/class state means the click took.
+ *
+ * Self-contained: it runs inside the page via `locator.evaluate`.
+ */
+export function readChoiceState(el: Element): {
+  control: string | null;
+  checked: boolean;
+  state: string;
+  text: string;
+} {
+  const asChoice = (n: Element | null | undefined): HTMLInputElement | null =>
+    n && n.tagName === "INPUT" && /^(radio|checkbox)$/i.test((n as HTMLInputElement).type)
+      ? (n as HTMLInputElement)
+      : null;
+  // Ids are NOT unique on real PDPs: oficina's mobile layout renders the size
+  // picker three times, every copy with `id="20041"`. getElementById returns
+  // the first (hidden) copy, so look outward from `el` for the nearest one.
+  const near = (sel: string): Element | null => {
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const hit = a.querySelector(sel);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  let input = asChoice(el);
+  let control: string | null = input ? "self" : null;
+  const forId = el.tagName === "LABEL" ? el.getAttribute("for") : null;
+  if (!input && forId && !/["'\\]/.test(forId)) {
+    input = asChoice(near(`[id="${forId}"]`));
+    if (input) control = forId;
+  }
+  if (!input) {
+    input = asChoice(el.querySelector("input"));
+    if (input) control = "nested";
+  }
+  // A bare radio has no text of its own — its size lives in its label.
+  const label = input?.id && !/["'\\]/.test(input.id) ? near(`label[for="${input.id}"]`) : null;
+  const text = ((el.textContent ?? "").trim() || (label?.textContent ?? "").trim()).slice(0, 40);
+  const attrs = [
+    "aria-checked",
+    "aria-pressed",
+    "aria-selected",
+    "aria-current",
+    "data-selected",
+    "class",
+  ];
+  const checked = !!input?.checked || el.getAttribute("aria-checked") === "true";
+  return {
+    control,
+    checked,
+    state: [String(input?.checked ?? ""), ...attrs.map((a) => el.getAttribute(a) ?? "")].join("|"),
+    text,
+  };
+}
+
+async function choiceText(locator: Locator): Promise<string> {
+  return (await locator.evaluate(readChoiceState).catch(() => null))?.text ?? "";
+}
+
+/**
+ * Select one variant option and report whether the selection actually took.
+ *
+ * Sizes are often `<input type=radio class="opacity-0 absolute">` stacked ON
+ * TOP of their `<label for>`: clicking the label times out on "input intercepts
+ * pointer events" and nothing gets selected — and the step used to say ok
+ * anyway because the click error was swallowed. A user clicks the input, so
+ * when the target has a radio/checkbox behind it we `check()` that control.
+ * Plain buttons/links keep the click. Either way the result is verified: a
+ * navigation (deco variant links go to `?skuId=`), a checked control, or a
+ * changed aria/class state. Anything else is not a selection.
+ */
+async function selectChoice(page: Page, locator: Locator, label: string): Promise<boolean> {
+  const before = await locator.evaluate(readChoiceState).catch(() => null);
+  if (before?.checked) return true;
+  const urlBefore = page.url();
+  const control = !before?.control
+    ? null
+    : before.control === "self"
+      ? locator
+      : before.control === "nested"
+        ? locator.locator("input").first()
+        : // The same nearest-ancestor walk readChoiceState did, as XPath —
+          // a page-wide `[id=…]` would hit the first (hidden) duplicate.
+          locator
+            .locator(
+              `xpath=ancestor::*[.//input[@id='${before.control}']][1]//input[@id='${before.control}']`,
+            )
+            .first();
+  await clickAndMaybeWait(
+    page,
+    locator,
+    label,
+    control
+      ? () =>
+          control
+            .check({ timeout: 2_000 })
+            .catch(() => control.check({ force: true, timeout: 1_000 }))
+      : undefined,
+  );
+  if (page.url() !== urlBefore) return true;
+  const after = await locator.evaluate(readChoiceState).catch(() => null);
+  return !!before && !!after && (after.checked || after.state !== before.state);
 }
 
 interface VariantIncrementResult {
@@ -1217,6 +1425,7 @@ async function findPlusButtonNear(input: Locator): Promise<Locator | null> {
 interface AddToCartValidation {
   status: StepCapture["status"];
   signal:
+    | "cart-request"
     | "count-increased"
     | "drawer-open"
     | "url-changed"
@@ -1236,11 +1445,51 @@ interface AddToCartValidation {
  * variant, out of stock, etc). Only "ok" if a positive signal materialized
  * without an accompanying error.
  */
+/**
+ * Selectors whose appearance after the buy click means "the cart reacted".
+ * Combines the legacy hardcoded list with the `cartOpenedIndicator` key
+ * (Issue #102 follow-up) so a site can override it via `.parityrc.json`.
+ */
+function addToCartDrawerSelectors(ctx: FlowContext): string[] {
+  return [
+    ...selFor(ctx, "cartOpenedIndicator"),
+    "[role='dialog']",
+    "[data-minicart][aria-expanded='true']",
+    "[data-cart-drawer].open",
+    "[data-minicart-drawer]:not([hidden])",
+    ".minicart--open",
+    ".cart-drawer--open",
+  ];
+}
+
+/**
+ * The drawer selectors already visible BEFORE the buy click. They cannot be
+ * evidence of anything: on oficina the OneTrust consent banner is a visible
+ * `[role='dialog']` from page load, and "a dialog is visible" made add-to-cart
+ * report ok on every run while nothing was ever added.
+ */
+async function visibleDrawerSelectors(page: Page, ctx: FlowContext): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const sel of addToCartDrawerSelectors(ctx)) {
+    if (
+      await page
+        .locator(sel)
+        .first()
+        .isVisible()
+        .catch(() => false)
+    )
+      out.add(sel);
+  }
+  return out;
+}
+
 async function validateAddToCart(
   page: Page,
   ctx: FlowContext,
   cartCountBefore: number,
   beforeUrl: string,
+  drawersBefore: Set<string>,
+  cartMutation: () => string | null,
 ): Promise<AddToCartValidation> {
   // The confirmation window is configurable (issue #143): a site whose
   // success toast is short-lived, or one with slow TTFB / popup overlays,
@@ -1253,22 +1502,20 @@ async function validateAddToCart(
   let lastErrorText: string | undefined;
   let pollCount = 0;
   // A dialog/drawer/notification that wasn't visible before became visible.
-  // Combines the legacy hardcoded list with the new `cartOpenedIndicator`
-  // selector key (Issue #102 follow-up) so users can override per-site via
-  // `.parityrc.json` and the Deco TanStack `[aria-label='Fechar notificação']`
-  // / `[aria-label='Fechar carrinho']` patterns are tried automatically.
-  const drawerSelectors = [
-    ...selFor(ctx, "cartOpenedIndicator"),
-    "[role='dialog']",
-    "[data-minicart][aria-expanded='true']",
-    "[data-cart-drawer].open",
-    "[data-minicart-drawer]:not([hidden])",
-    ".minicart--open",
-    ".cart-drawer--open",
-  ];
+  const drawerSelectors = addToCartDrawerSelectors(ctx).filter((s) => !drawersBefore.has(s));
 
   while (Date.now() < deadline) {
     pollCount++;
+    // The cart API accepted a write — the most direct evidence there is, and
+    // the only one that does not depend on how the site chose to show it.
+    const mutation = cartMutation();
+    if (mutation) {
+      return {
+        status: "ok",
+        signal: "cart-request",
+        note: `Requisição de carrinho confirmada (\`${mutation}\`)`,
+      };
+    }
     // URL change to cart/checkout is a strong positive.
     const currentUrl = page.url();
     if (currentUrl !== beforeUrl && /\/(cart|carrinho|checkout)(\/|$|\?)/i.test(currentUrl)) {

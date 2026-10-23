@@ -70,6 +70,11 @@ export interface CheckContext {
   visualProbes?: Map<string, CaptureResult>;
   /** Viewports under test */
   viewports: Viewport[];
+  /**
+   * `--cand-is-production`: cand is the final domain, so staging leniency (see
+   * `lib/staging.ts`) is off and noindex on cand is critical again.
+   */
+  candIsProduction?: boolean;
 }
 
 export type Check = (ctx: CheckContext) => Promise<CheckResult> | CheckResult;

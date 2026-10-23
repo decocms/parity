@@ -141,8 +141,20 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
         var anims = document.getAnimations();
         for (var a = 0; a < anims.length; a++) {
           try {
+            // A CSS transition is a one-shot move to a state the DOM already
+            // committed (a class/attribute flipped). Rewinding it to frame 0
+            // freezes the UI in the state it is LEAVING: the purchase journey
+            // screenshots right after add-to-cart, and oficina's minicart
+            // drawer stayed parked off-screen for every later step. Finishing
+            // is just as deterministic and shows the state the page is in.
+            if (anims[a].transitionProperty !== undefined && typeof anims[a].finish === 'function') {
+              anims[a].finish();
+              counts.animations++;
+              continue;
+            }
             anims[a].currentTime = 0;
             anims[a].pause();
+            (window.__parityPausedAnims = window.__parityPausedAnims || []).push(anims[a]);
             counts.animations++;
           } catch (_) {}
         }
@@ -168,6 +180,24 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
     //    that check this flag before mutating slide index).
     window.__parityCarouselStop = true;
     return counts;
+  };
+
+  // Undo layer 6 once the screenshot is taken. A flow keeps using the page
+  // after its screenshot, and an animation left paused at frame 0 is UI that
+  // never arrives: oficina's minicart drawer, caught sliding in by the
+  // add-to-cart shot, stayed parked off-screen and checkout was unreachable.
+  // Finite animations jump to their end state; looping ones resume.
+  window.__parityReleaseAnimations = function () {
+    var list = window.__parityPausedAnims || [];
+    window.__parityPausedAnims = [];
+    for (var i = 0; i < list.length; i++) {
+      try {
+        var t = list[i].effect && list[i].effect.getComputedTiming ? list[i].effect.getComputedTiming() : null;
+        if (t && isFinite(t.endTime)) list[i].finish();
+        else list[i].play();
+      } catch (_) {}
+    }
+    return list.length;
   };
 })();
 `.trim();
@@ -244,4 +274,19 @@ export async function stabilizeCarousels(page: Page): Promise<StabilizeResult> {
   } catch {
     return empty;
   }
+}
+
+/**
+ * Let the animations the last {@link stabilizeCarousels} call paused run again.
+ * Call it after the screenshot whenever the page stays in use — see the
+ * in-page `__parityReleaseAnimations` for why. Never throws.
+ */
+export async function releaseAnimations(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      const fn = (window as unknown as { __parityReleaseAnimations?: () => number })
+        .__parityReleaseAnimations;
+      return fn ? fn() : 0;
+    })
+    .catch(() => 0);
 }

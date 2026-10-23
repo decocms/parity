@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CheckContext } from "../../src/checks/index.ts";
+import { PJ_STEP_LABELS } from "../../src/checks/lib/step-names.ts";
 import { purchaseJourneyFlow } from "../../src/checks/purchase-journey-flow.ts";
 import type { FlowCapture, ParityIgnore, ParityRc, StepCapture } from "../../src/types/schema.ts";
 
@@ -27,6 +28,14 @@ function flow(side: "prod" | "cand", steps: StepCapture[]): FlowCapture {
   };
 }
 
+// The whole journey, every step ok. Fixtures that only list a few steps used to
+// pass because the steps they left out were never looked at — which is exactly
+// how a run that stopped at add-to-cart on both sides read as a pass.
+const JOURNEY = Object.keys(PJ_STEP_LABELS);
+function journey(overrides: Record<string, StepCapture["status"]> = {}): StepCapture[] {
+  return JOURNEY.map((n) => step(n, overrides[n] ?? "ok"));
+}
+
 const RC: ParityRc = { cep: "01310-100", selectors: {}, skipSteps: [] };
 const IGNORE: ParityIgnore = {
   ignoreRequestPatterns: [],
@@ -49,10 +58,35 @@ function ctx(prod: FlowCapture[], cand: FlowCapture[]): CheckContext {
 
 describe("purchaseJourneyFlow check", () => {
   it("passa quando todos os steps casam", () => {
-    const steps = [step("visit-home", "ok"), step("navigate-plp", "ok"), step("add-to-cart", "ok")];
-    const r = purchaseJourneyFlow(ctx([flow("prod", steps)], [flow("cand", steps)]));
+    expect(JOURNEY.length).toBe(9);
+    const r = purchaseJourneyFlow(ctx([flow("prod", journey())], [flow("cand", journey())]));
     expect(r.status).toBe("pass");
     expect(r.issues).toHaveLength(0);
+    expect(r.data?.comparedSteps).toBe(9);
+  });
+
+  it("falha simétrica em open-minicart é inconclusiva, nunca pass (oficina: 18 steps, 0 falhas, PASS)", () => {
+    // The real run: steps 1–6 ok on both sides (add-to-cart a false ok), then
+    // open-minicart failed on both and the flow returned — go-checkout never ran.
+    const stopped = journey({ "open-minicart": "failed" }).filter(
+      (s) => !["shipping-calc-cart", "go-checkout"].includes(s.name),
+    );
+    const r = purchaseJourneyFlow(ctx([flow("prod", stopped)], [flow("cand", stopped)]));
+    expect(r.status).not.toBe("pass");
+    const inc = r.issues.filter((i) => i.inconclusive);
+    expect(inc).toHaveLength(1);
+    expect(inc[0]!.id).toBe("pj:mobile:uncompared");
+    expect(inc[0]!.summary).toMatch(/Abrir minicart.*Ir para checkout/);
+    expect(r.summary).toMatch(/^inconclusivo/);
+    expect(r.data?.comparedSteps).toBe(6);
+  });
+
+  it("nada comparado (home falhou nos dois lados) → inconclusivo com 0 steps comparados", () => {
+    const both = [step("visit-home", "failed")];
+    const r = purchaseJourneyFlow(ctx([flow("prod", both)], [flow("cand", both)]));
+    expect(r.status).not.toBe("pass");
+    expect(r.data?.comparedSteps).toBe(0);
+    expect(r.issues.some((i) => i.inconclusive && i.id === "pj:mobile:uncompared")).toBe(true);
   });
 
   it("vira critical quando step crítico falha em cand mas passa em prod", () => {
@@ -64,15 +98,15 @@ describe("purchaseJourneyFlow check", () => {
   });
 
   it("aponta skipped assimétrico como regressão", () => {
-    const prod = [step("shipping-calc-pdp", "ok")];
-    const cand = [step("shipping-calc-pdp", "skipped", "no CEP input on PDP")];
+    const prod = journey();
+    const cand = journey({ "shipping-calc-pdp": "skipped" });
     const r = purchaseJourneyFlow(ctx([flow("prod", prod)], [flow("cand", cand)]));
     expect(r.issues).toHaveLength(1);
     expect(r.issues[0]!.summary).toMatch(/pulou em cand/);
   });
 
   it("aceita skip simétrico sem reportar", () => {
-    const both = [step("shipping-calc-pdp", "skipped", "no CEP input on PDP")];
+    const both = journey({ "shipping-calc-pdp": "skipped" });
     const r = purchaseJourneyFlow(ctx([flow("prod", both)], [flow("cand", both)]));
     expect(r.issues).toHaveLength(0);
     expect(r.status).toBe("pass");
@@ -83,16 +117,12 @@ describe("purchaseJourneyFlow check", () => {
     // failures pra `skipped`. O check purchase-journey-flow não deve marcar
     // isso como regressão — a divergência REAL (se houver) será emitida
     // pelo check separado cart-reveal-mode-divergence.
-    const prod = [
-      step("add-to-cart", "ok"),
-      step("open-minicart", "skipped", "cart-empty-prod-quirk: aceito via --accept-prod-quirks"),
-      step("go-checkout", "skipped", "cart-empty-prod-quirk: skipped"),
-    ];
-    const cand = [
-      step("add-to-cart", "ok"),
-      step("open-minicart", "ok"),
-      step("go-checkout", "ok"),
-    ];
+    const prod = journey({
+      "open-minicart": "skipped",
+      "shipping-calc-cart": "skipped",
+      "go-checkout": "skipped",
+    });
+    const cand = journey();
     const r = purchaseJourneyFlow(ctx([flow("prod", prod)], [flow("cand", cand)]));
     expect(r.issues).toHaveLength(0);
     expect(r.status).toBe("pass");
