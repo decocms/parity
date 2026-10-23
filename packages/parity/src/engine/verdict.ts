@@ -446,7 +446,20 @@ export function explainCompositeScore(
     moduleVerdicts.reduce((s, mv) => s + mv.score * moduleWeight(mv), 0) / weightSum,
   );
   const failed = verdict.status === "fail";
-  const failedBy = failed ? [...failedChecks(), ...criticalNote(verdict.critical)] : [];
+  // `verdict.critical` counts inconclusive criticals too, and the status rule fails on them, so
+  // they belong here — but named as unjudged, or "status from 1 critical issue" sits next to a
+  // dashboard that (rightly) counts zero live criticals.
+  const liveCritical = checks
+    .flatMap((c) => c.issues)
+    .filter((i) => i.severity === "critical" && !i.inconclusive && !i.accepted).length;
+  const unjudgedCritical = Math.max(0, verdict.critical - liveCritical);
+  const failedBy = failed
+    ? [
+        ...failedChecks(),
+        ...criticalNote(verdict.critical - unjudgedCritical),
+        ...(unjudgedCritical > 0 ? [`${unjudgedCritical} critical, inconclusive or accepted`] : []),
+      ]
+    : [];
   const capBy = capRuleV3 ? triggers() : failedBy;
   if (
     (capBy.length > 0 ? Math.min(uncappedScore, FAIL_SCORE_CAP) : uncappedScore) !== verdict.score

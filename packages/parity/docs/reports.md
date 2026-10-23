@@ -49,8 +49,20 @@ re-derived with the composite's own formula (`explainCompositeScore` in
 `src/engine/verdict.ts`) and must reproduce the headline — if they can't (a legacy flat verdict,
 an inconclusive run), the table is left out rather than drawn wrong.
 
+Each row also names what weighed: its checks with live findings and how many —
+`html-structural-diff 23 · picture-missing-dims 19`. A module is a bag of checks, so the
+**visual** row leads with the heatmap result and then the layout checks that share its module:
+`visual parity 10/10 pages match · cookie-cep-modal-cls 2` is a 63 that comes from CLS, not
+from pages that look different. The Visual tile reads the same way (`10/10`, pages matching
+over pages checked, plus `not pixel diffs: …`).
+
 Visual parity gets its own line next to the verdict — `Visual: 13 of 14 pages match prod` —
 so a site that looks identical but carries SEO or console findings doesn't read as broken.
+
+Every count on the dashboard is **live findings** — not inconclusive, not accepted as-is: the
+tiles, the "N blocking issues" line, the "Critical" label (only with a live critical), and the
+sidebar badges, which put the unjudged ones after a `+` (`SEO 6 · +44`, `Visual Diff 0 · +2`
+for pages not compared). The per-row counts in **Why NN?** sum to the Issues badge.
 
 The same breakdown is available to agents without HTML:
 `parity report <runId> --section summary --json` includes it as `scoreBreakdown`.

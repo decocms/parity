@@ -1,5 +1,6 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
 import type {
   CheckResult,
@@ -70,6 +71,12 @@ function tabHelp(text: string | undefined): string {
 function renderDashboard(run: Run): string {
   const v = run.verdict;
   const inconclusive = v.status === "inconclusive";
+  // `verdict.critical/high` count every finding, inconclusive and accepted included (the schema
+  // keeps them for the record). "31 blocking" or "Critical" printed from those disagrees with the
+  // tiles and the sidebar, which count live findings — so the hero counts live ones too.
+  const { live } = splitFindings(run.issues);
+  const critical = live.filter((i) => i.severity === "critical").length;
+  const blocking = critical + live.filter((i) => i.severity === "high").length;
   const statusLabel = inconclusive
     ? "Inconclusive"
     : v.status === "pass"
@@ -78,7 +85,7 @@ function renderDashboard(run: Run): string {
         ? "Warnings"
         : // A FAIL from high findings no longer pins the score (v3), so "91 · Critical" would
           // contradict itself; "Critical" is kept for runs that actually carry one.
-          v.critical > 0
+          critical > 0
           ? "Critical"
           : "Fail";
   const ringColor = inconclusive
@@ -127,7 +134,7 @@ function renderDashboard(run: Run): string {
       <div class="verdict-sub">${
         inconclusive
           ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
-          : `${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}`
+          : `${blocking} blocking issue${blocking !== 1 ? "s" : ""} ${critical > 0 ? `(${critical} critical)` : ""}`
       }</div>
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
@@ -216,10 +223,14 @@ function renderScoreBreakdown(run: Run): string {
     by.length > 0
       ? `<div class="sb-cap">held at ${FAIL_SCORE_CAP} by ${esc(by.join(", "))}</div>`
       : "";
+  const weighed = (mod: string) => {
+    const line = moduleWeighedBy(run, mod);
+    return line ? `<div class="sb-weighed">${esc(line)}</div>` : "";
+  };
   const rows = ex.modules
     .map(
       (m) => `<tr>
-        <td><strong>${esc(m.module)}</strong>${capNote(m.cappedBy)}</td>
+        <td><strong>${esc(m.module)}</strong>${weighed(m.module)}${capNote(m.cappedBy)}</td>
         <td><span class="sb-status" style="color:${STATUS_COLOR[m.status]}">${m.status}</span></td>
         <td class="num" style="color:${STATUS_COLOR[m.status]}">${m.score}</td>
         <td class="num">${Math.round(m.weightShare * 100)}%<small> · ${m.weight} page${m.weight === 1 ? "" : "s"}</small></td>
@@ -278,7 +289,38 @@ function splitFindings(issues: Issue[]) {
     (accepted > 0 ? ` · ${accepted} accepted` : "");
   // Nothing live but something unjudged is not a pass: it's "we couldn't tell".
   const state: Tile["state"] = notJudged > 0 ? "info" : "pass";
-  return { live, suffix, state };
+  return { live, notJudged, suffix, state };
+}
+
+/** Sidebar badge: the live count, with the not-judged ones after it — "4 · +44", never "48". */
+function liveBadge(issues: Issue[]): string {
+  const s = splitFindings(issues);
+  return `${s.live.length}${s.notJudged > 0 ? ` · +${s.notJudged}` : ""}`;
+}
+
+/** `"<check> <n>"` for each of the module's checks with live findings. */
+function liveByCheck(run: Run, module: string): string[] {
+  return run.checks
+    .filter((c) => moduleOfCheck(c.name) === module)
+    .map((c) => [c.name, splitFindings(c.issues).live.length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([name, n]) => `${name} ${n}`);
+}
+
+/**
+ * What a module's score is made of, in one line under its row: each of its checks with live
+ * findings and how many. A module is a bag of checks, not one measurement — "visual 63" was two
+ * cookie/CEP CLS findings on a run whose heatmap matched 10 of 10 pages, and nothing on the row
+ * said so. The visual module also leads with the heatmap result, so pixel parity and the layout
+ * checks that share its module can't be mistaken for each other.
+ */
+function moduleWeighedBy(run: Run, module: string): string {
+  const parts = liveByCheck(run, module);
+  const vd = run.visualDiff;
+  if (module === "visual" && vd && vd.pagesChecked > 0) {
+    parts.unshift(`visual parity ${vd.pagesPassed}/${vd.pagesChecked} pages match`);
+  }
+  return parts.join(" · ");
 }
 
 /**
@@ -364,12 +406,14 @@ function buildTiles(run: Run): Tile[] {
   // Vitals
   const vitals = run.checks.find((c) => c.name === "web-vitals-mobile");
   if (vitals) {
+    const s = splitFindings(vitals.issues);
     tiles.push({
       icon: "📊",
       label: "Vitals",
-      value: vitals.status === "pass" ? "✓" : vitals.issues.length.toString(),
-      meta: vitals.status === "pass" ? "no regressions" : `${vitals.issues.length} regression(s)`,
-      state: vitals.status === "pass" ? "pass" : "fail",
+      value: vitals.status === "pass" ? "✓" : `${s.live.length}`,
+      meta:
+        vitals.status === "pass" ? "no regressions" : `${s.live.length} regression(s)${s.suffix}`,
+      state: vitals.status === "pass" ? "pass" : s.live.length > 0 ? "fail" : s.state,
       href: "#detail/web-vitals-mobile",
     });
   }
@@ -408,10 +452,17 @@ function buildTiles(run: Run): Tile[] {
   const visual = run.checks.find((c) => c.name === "visual-regression-keyframes");
   if (visual) {
     const vd = run.visualDiff;
-    const value = vd ? `${vd.pagesWithDiffs}/${vd.pagesChecked}` : visual.issues.length.toString();
+    // Pages that MATCH over pages checked — the hero's "10 of 10 pages match prod". It was
+    // diffs/checked, so a clean run printed "0/10" next to "all pages identical".
+    const value = vd ? `${vd.pagesPassed}/${vd.pagesChecked}` : visual.issues.length.toString();
+    // The visual module's score also carries layout checks (banner aspect, cookie/CEP CLS) that
+    // are not pixel diffs; name them here so "visual 63" in the breakdown and a 10/10 tile
+    // don't read as a contradiction.
+    const layout = liveByCheck(run, "visual").filter((p) => !p.startsWith(`${visual.name} `));
+    const layoutNote = layout.length > 0 ? ` · not pixel diffs: ${layout.join(", ")}` : "";
     // "all pages OK" over zero pages, or over pages that were never compared,
     // is the empty read rendered as a pass — the one thing this tile must not say.
-    const meta =
+    const pixelMeta =
       visual.status === "skipped"
         ? "not run"
         : vd && vd.pagesChecked > 0
@@ -427,7 +478,7 @@ function buildTiles(run: Run): Tile[] {
       icon: "🖼",
       label: "Visual",
       value,
-      meta,
+      meta: pixelMeta + layoutNote,
       state: visual.status === "pass" ? "pass" : visual.status === "skipped" ? "info" : "warn",
       href: "#detail/visual-regression-keyframes",
     });
@@ -1772,18 +1823,44 @@ interface NavEntry {
   tab: string;
   label: string;
   icon: string;
-  count?: number;
+  count?: string | number;
+  /** Hover text for the badge, when its number needs saying what it counts. */
+  countTitle?: string;
 }
 
 function buildNav(run: Run): NavEntry[] {
   // Visual Diff and Prompt used to hide without an LLM (#75). Both are
   // deterministic now — the visual tab is the heatmap engine's output — so
   // hiding them would hide the very evidence the issues point at.
+  const vd = run.visualDiff;
   const entries: NavEntry[] = [
     { tab: "summary", label: "Dashboard", icon: "🏠" },
-    { tab: "visualdiff", label: "Visual Diff", icon: "🖼", count: run.visualDiff?.pagesWithDiffs },
-    { tab: "seo", label: "SEO", icon: "🔍", count: run.seo?.issues.length },
-    { tab: "issues", label: "Issues", icon: "⚠", count: run.issues.length },
+    // Badges count what the verdict is about — pages that differ, live findings — and put the
+    // not-judged ones (pages not compared, inconclusive findings) after a "+", the same split the
+    // dashboard tiles make. Counting everything made "Issues 172" of a run with 68 live findings.
+    {
+      tab: "visualdiff",
+      label: "Visual Diff",
+      icon: "🖼",
+      count: vd
+        ? `${vd.pagesWithDiffs}${vd.pagesFailed > 0 ? ` · +${vd.pagesFailed}` : ""}`
+        : undefined,
+      countTitle: "pages with differences · +pages not compared",
+    },
+    {
+      tab: "seo",
+      label: "SEO",
+      icon: "🔍",
+      count: run.seo ? liveBadge(run.seo.issues) : undefined,
+      countTitle: "live findings · +not judged (inconclusive)",
+    },
+    {
+      tab: "issues",
+      label: "Issues",
+      icon: "⚠",
+      count: liveBadge(run.issues),
+      countTitle: "live findings · +not judged (inconclusive)",
+    },
     { tab: "vitals", label: "Vitals", icon: "📊" },
     { tab: "cache", label: "Cache", icon: "💾" },
     { tab: "checks", label: "Checks", icon: "✓", count: run.checks.length },
@@ -1826,7 +1903,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
             (n) => `<div class="nav-item" data-tab="${esc(n.tab)}">
           <span class="icon">${n.icon}</span>
           <span class="label">${esc(n.label)}</span>
-          ${n.count != null ? `<span class="count">${n.count}</span>` : ""}
+          ${n.count != null ? `<span class="count"${n.countTitle ? ` title="${esc(n.countTitle)}"` : ""}>${esc(String(n.count))}</span>` : ""}
         </div>`,
           )
           .join("")}
