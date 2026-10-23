@@ -88,17 +88,19 @@ const SIZE_PROPS = /^(rect\.(width|height)|width|height)$/;
 const POSITION_PROPS = /^rect\.(offsetX|offsetY)$/;
 
 /**
- * Below this a position delta is rasterisation, not layout: a box at 920.02px
- * and one at 920px land on the same device pixel and differ only in how the
- * edge is anti-aliased. It is the same 1px line `diff/box-tree.ts` draws by
- * default ("subpixel rounding and font-metric noise"); the heatmap explainer
- * has to run that diff at zero tolerance so every differing pixel can still be
- * named, which is why the floor lives here, at classification, instead.
+ * Below this a box-geometry delta is rasterisation, not layout: a box at
+ * 920.02px and one at 920px (or 219.98px wide against 220px) land on the same
+ * device pixels and differ only in how an edge is anti-aliased. It is the same
+ * 1px line `diff/box-tree.ts` draws by default ("subpixel rounding and
+ * font-metric noise"); the heatmap explainer has to run that diff at zero
+ * tolerance so every differing pixel can still be named, which is why the
+ * floor lives here, at classification, instead. `rect.*` only: a 0.5px
+ * `font-size` or `letter-spacing` change re-flows text and is real.
  */
-export const SUBPIXEL_OFFSET_PX = 1;
+export const SUBPIXEL_PX = 1;
 
-export function isSubpixelOffset(d: Pick<BoxDelta, "prop" | "deltaPx"> | undefined): boolean {
-  return d != null && POSITION_PROPS.test(d.prop) && Math.abs(d.deltaPx ?? 0) < SUBPIXEL_OFFSET_PX;
+export function isSubpixelGeometry(d: Pick<BoxDelta, "prop" | "deltaPx"> | undefined): boolean {
+  return !!d?.prop.startsWith("rect.") && d.deltaPx != null && Math.abs(d.deltaPx) < SUBPIXEL_PX;
 }
 
 const WHITE = /^(white|#fff|#ffffff|rgba?\(255, 255, 255(, 1)?\))$/i;
@@ -222,17 +224,19 @@ function classify(
   // strongest thing we can say, and saying it first stops a fixer from
   // rewriting a component whose only problem is a margin.
   //
-  // Except a sub-pixel one, which goes last: it explains a ring of anti-aliased
-  // edges and nothing more, and letting it win would file a real colour change
-  // on the same node as "0.02px further left" — a claim `parity run` drops as
-  // imperceptible, taking the colour change down with it.
+  // Except sub-pixel geometry, which goes last: it explains a ring of
+  // anti-aliased edges and nothing more, and letting it win would file a real
+  // colour change on the same node as "0.02px further left" — a claim
+  // `parity run` drops as imperceptible, taking the colour change down with it.
+  const real = (d: BoxDelta) => !isSubpixelGeometry(d);
   const byKind: [FindingType, (d: BoxDelta) => boolean][] = [
-    ["offset", (d) => POSITION_PROPS.test(d.prop) && !isSubpixelOffset(d)],
+    ["offset", (d) => POSITION_PROPS.test(d.prop) && real(d)],
     ["typography", (d) => TYPOGRAPHY_PROPS.test(d.prop)],
     ["color", (d) => COLOR_PROPS.test(d.prop)],
-    ["size", (d) => SIZE_PROPS.test(d.prop)],
+    ["size", (d) => SIZE_PROPS.test(d.prop) && real(d)],
     ["spacing", (d) => SPACING_PROPS.test(d.prop)],
     ["offset", (d) => POSITION_PROPS.test(d.prop)],
+    ["size", (d) => SIZE_PROPS.test(d.prop)],
   ];
   for (const [type, matches] of byKind) {
     const because = deltas.find(matches);

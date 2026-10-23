@@ -5,12 +5,14 @@ import {
   type HeatmapSide,
   type HeatmapViewportResult,
   artifactPaths,
+  explainHotspots,
   judgePair,
 } from "../commands/heatmap.ts";
 import { hashSelector } from "../commands/section.ts";
 import { snapshotDom } from "../diff/dom.ts";
 import { matchExpectedDivergence, partitionExpectedSections } from "../diff/expected-divergence.ts";
-import { type HotspotFinding, isSubpixelOffset } from "../diff/hotspot-findings.ts";
+import { analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
+import { type HotspotFinding, isSubpixelGeometry } from "../diff/hotspot-findings.ts";
 import type {
   CheckResult,
   Issue,
@@ -79,14 +81,36 @@ export const MIN_REGION_PIXELS = 9;
 
 /**
  * A region that cannot be a defect anyone would see: a speck, or an element
- * the box tree measured as moved by less than a pixel (`920.02px → 920px`,
- * three findings per page on a site compared against itself). Everything else
- * stays, including small regions explained by something real.
+ * the box tree measured as moved or resized by less than a pixel (`920.02px →
+ * 920px`, three findings per page on a site compared against itself).
+ * Everything else stays, including small regions explained by something real.
  */
 export function isImperceptible(f: HotspotFinding): boolean {
   if (f.type === "horizontal-overflow") return false; // page-level, carries no pixels
   if (f.hotspot.pixelCount < MIN_REGION_PIXELS) return true;
-  return f.type === "offset" && isSubpixelOffset(f.because);
+  return isSubpixelGeometry(f.because);
+}
+
+function everyRegionImperceptible(
+  heatmapPath: string,
+  prod: CaptureResult,
+  cand: CaptureResult,
+  diffDir: string,
+  prefix: string,
+  viewport: string,
+): boolean {
+  const all = analyzeHeatmapRegions(heatmapPath, {
+    minComponentPixels: 1,
+    maxHotspots: Number.POSITIVE_INFINITY,
+  });
+  return explainHotspots(
+    all.hotspots,
+    prod.side,
+    cand.side,
+    artifactPaths(diffDir, prefix, viewport),
+    prod.boxTree,
+    cand.boxTree,
+  ).every(isImperceptible);
 }
 
 const WHERE_RE = / ?at \d+,\d+ — \d+×\d+/;
@@ -266,16 +290,17 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       })),
     ];
     // Every region dropped as imperceptible → the page passes, but only when
-    // those regions account for EVERY differing pixel. The engine names the
-    // five largest regions only; a sixth, unnamed one could be a real defect,
-    // and a pass resting on "the ones we looked at were noise" is a pass
-    // produced by not looking.
-    const noisePixels = noise.reduce((n, f) => n + f.hotspot.pixelCount, 0);
+    // EVERY differing pixel was judged. The engine names the five largest
+    // regions only, and a page of sub-pixel footer text leaves ~30; a sixth,
+    // unnamed one could be a real defect, and a pass resting on "the ones we
+    // looked at were noise" is a pass produced by not looking. So the rest are
+    // named here, uncapped — only on this path, where nothing else is filed.
     const allNoise =
       r.verdict === "differs" &&
       findings.length === 0 &&
       noise.length > 0 &&
-      noisePixels === r.diffPixels;
+      r.heatmapPath != null &&
+      everyRegionImperceptible(r.heatmapPath, prod, cand, diffDir, prefix, pair.viewport);
     const verdict = allNoise ? "pass" : VERDICT[r.verdict];
     const reason = allNoise
       ? `${r.diffPixels} differing px, all imperceptible: sub-pixel offsets or regions under ${MIN_REGION_PIXELS}px`

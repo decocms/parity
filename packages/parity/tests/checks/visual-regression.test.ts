@@ -2,7 +2,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findingSeverity, visualRegressionKeyframes } from "../../src/checks/visual-regression.ts";
+import {
+  findingSeverity,
+  isImperceptible,
+  visualRegressionKeyframes,
+} from "../../src/checks/visual-regression.ts";
 import type { CaptureResult, HeatmapSide } from "../../src/commands/heatmap.ts";
 import type { BoxNode, BoxTreeResult } from "../../src/engine/box-tree.ts";
 import type { PageCapture } from "../../src/types/schema.ts";
@@ -346,6 +350,38 @@ describe("visualRegressionKeyframes (heatmap engine)", () => {
     expect(r.issues).toEqual([]);
   });
 
+  it("noise in the five named regions does not pass a page whose sixth region is real", async () => {
+    // The engine names the five largest regions. Passing on those alone would
+    // be a pass resting on the regions we happened to look at.
+    const boxes = [0, 1, 2, 3, 4].map((i) => ({ x: 20 + i * 70, y: 100, w: 30, h: 30 }));
+    // 7×7: real, but smaller than each 2×30 edge — so it ranks sixth.
+    const real = { x: 20, y: 600, w: 7, h: 7 };
+    const tr = (dx: number, bg: string): BoxTreeResult =>
+      tree([
+        ...boxes.map((b, i) =>
+          node(`body>div[${i}]`, { x: b.x + dx, y: b.y, width: b.w, height: b.h }),
+        ),
+        {
+          ...node("body>span[0]", { x: real.x, y: real.y, width: real.w, height: real.h }),
+          styles: { color: bg },
+        },
+      ]);
+    const { r, page } = await judge(
+      [
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [0, 0, 255] },
+      ],
+      [
+        ...boxes.map((b) => ({ ...b, w: 2, rgb: [255, 255, 255] as [number, number, number] })),
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [255, 0, 0] },
+      ],
+      { prodTree: tr(0.02, "rgb(0, 0, 255)"), candTree: tr(0, "rgb(255, 0, 0)") },
+    );
+    expect(r.issues).toEqual([]); // the five named regions are all sub-pixel noise…
+    expect(page?.verdict).toBe("diffs"); // …and the page still does not pass
+  });
+
   it("a 12px button shift is still a finding — the sub-pixel floor is not a tolerance", async () => {
     const button = { x: 100, w: 200, h: 40, rgb: [20, 20, 200] as [number, number, number] };
     const at = (x: number) =>
@@ -502,6 +538,27 @@ describe("visualRegressionKeyframes (heatmap engine)", () => {
     const sectionIssue = r.issues.find((i) => i.id.startsWith("visual:sections:"));
     expect(sectionIssue?.severity).toBe("high");
     expect(sectionIssue?.summary).toMatch(/Shelf/);
+  });
+});
+
+describe("isImperceptible", () => {
+  const f = (type: "offset" | "size" | "typography", prop: string, deltaPx: number, px = 40) => ({
+    type,
+    hotspot: { x: 0, y: 0, width: 10, height: 10, pixelCount: px },
+    nodes: [],
+    summary: "",
+    truncated: false,
+    because: { key: "a", label: null, prop, prod: "", cand: "", deltaPx, weight: 1 },
+  });
+  it.each([
+    ["sub-pixel offset", f("offset", "rect.offsetX", -0.02), true],
+    ["sub-pixel width (219.98 → 220px, live footer)", f("size", "rect.width", 0.02), true],
+    ["speck under 9px", f("offset", "rect.offsetX", -12, 2), true],
+    ["12px offset", f("offset", "rect.offsetX", 12), false],
+    ["1px width", f("size", "rect.width", 1), false],
+    ["0.5px font-size — re-flows text, real", f("typography", "font-size", 0.5), false],
+  ] as const)("%s → %s", (_, finding, expected) => {
+    expect(isImperceptible(finding)).toBe(expected);
   });
 });
 

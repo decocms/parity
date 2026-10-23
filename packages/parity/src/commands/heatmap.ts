@@ -799,7 +799,7 @@ export function judgeHorizontalOverflow(
  * the explanation, never the finding. A red blob with no name is still a red
  * blob — it just costs the fixer more.
  */
-function explainHotspots(
+export function explainHotspots(
   hotspots: readonly BBox[],
   prod: HeatmapSide,
   cand: HeatmapSide,
