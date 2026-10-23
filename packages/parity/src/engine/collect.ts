@@ -12,6 +12,7 @@ import type {
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { warmBeforeCapture } from "./vitals-warm.ts";
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
 const DEBUG_START = Date.now();
@@ -909,6 +910,10 @@ export interface CaptureOptions {
 }
 
 export async function capturePage(page: Page, opts: CaptureOptions): Promise<PageCapture> {
+  // Before `start`: warming is its own bounded cost and must not eat the
+  // capture's budget, nor show up in `durationMs`. No-op unless the run
+  // turned warming on for this context (see vitals-warm.ts).
+  await warmBeforeCapture(page.context(), opts.url, opts.viewport);
   const start = Date.now();
   const state = attachCollectors(page);
   /** Hard total cap so a single bad page can never hang the whole crawl. */

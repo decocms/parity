@@ -72,6 +72,13 @@ import type {
 } from "../types/schema.ts";
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
+import {
+  type VitalsWarmConfig,
+  newVitalsWarmStats,
+  resolveVitalsWarm,
+  setVitalsWarm,
+  VITALS_WARM_TIMEOUT_MS,
+} from "../engine/vitals-warm.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList, validatePageEntry } from "../util/pages.ts";
 import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
@@ -141,6 +148,13 @@ export interface RunOptions {
    * Worker serves a fresh response. Pairs with --bypass-cache after deploys.
    */
   warmup?: boolean;
+  /**
+   * Warm each side's URL before every vitals-measured navigation, so a cold
+   * first hit on one side is not reported as a regression. Default true;
+   * `--no-warm` turns it off, `--bypass-cache` overrides it. See
+   * engine/vitals-warm.ts.
+   */
+  warm?: boolean;
   /**
    * Demote prod-side cart-empty failures to `skipped` when the VTEX
    * session quirk hits (cart genuinely empty after navigation). The
@@ -922,6 +936,22 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
+  // One config shared by both sides and every viewport: equal treatment is
+  // the whole point — warming only one side would manufacture the very
+  // asymmetry it exists to remove.
+  const warmPlan = resolveVitalsWarm(opts);
+  const vitalsWarm: VitalsWarmConfig | undefined =
+    warmPlan.loads > 0 ? { loads: warmPlan.loads, stats: newVitalsWarmStats() } : undefined;
+  if (vitalsWarm) {
+    console.log(
+      chalk.dim(
+        `  vitals warm-up: ${vitalsWarm.loads} throwaway load(s) per page on both sides before measuring (--no-warm to disable)`,
+      ),
+    );
+  } else if (warmPlan.skippedReason === "bypass-cache") {
+    console.log(chalk.dim("  vitals warm-up: off (--bypass-cache measures cold on purpose)"));
+  }
+
   const timeoutMinutes = Math.max(1, Math.floor(opts.timeout ?? 30));
   const globalTimeoutTimer = setTimeout(() => {
     void shutdown(`timeout ${timeoutMinutes}min`);
@@ -990,6 +1020,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         cohortCookieValue: "control",
         noCache: opts.bypassCache,
       });
+      setVitalsWarm(ctx, vitalsWarm);
       await installVitalsCollector(ctx);
       const captures: FlowCapture[] = [];
       const pages: PageCapture[] = [];
@@ -1206,16 +1237,23 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
             // Must stay >= capturePage's own outer deadline or this race would
             // fire first and silently drop the capture instead of returning
             // capturePage's own partial result. Issue #55.
-            const PER_TASK_WALLCLOCK_MS = 35_000 + Math.max(0, vitalsRuns - 1) * 8_000;
+            // Plus the warm-up, which capturePage runs before its own budget starts.
+            const PER_TASK_WALLCLOCK_MS =
+              35_000 +
+              Math.max(0, vitalsRuns - 1) * 8_000 +
+              (vitalsWarm ? vitalsWarm.loads * (VITALS_WARM_TIMEOUT_MS + 2_000) : 0);
             // `keepMotion`: vitals-only capture (no screenshot), so the
             // animation freeze would only hide real layout shifts (#190).
-            const makeContext = () =>
-              newVitalsContext(browser!, {
+            const makeContext = async () => {
+              const c = await newVitalsContext(browser!, {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
                 keepMotion: true,
               });
+              setVitalsWarm(c, vitalsWarm);
+              return c;
+            };
             try {
               const ctx = await makeContext();
               const page = await ctx.newPage();
@@ -1358,6 +1396,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
               });
+              // These captures carry vitals too, and pairing keeps the last
+              // capture per page — so they must be as warm as the flow ones.
+              setVitalsWarm(ctx, vitalsWarm);
               await installVitalsCollector(ctx);
               const page = await ctx.newPage();
               try {
@@ -1402,6 +1443,17 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       } finally {
         stampPhase("visual-diff");
       }
+    }
+
+    if (vitalsWarm) {
+      const w = vitalsWarm.stats;
+      // Summed per capture; captures overlap (sides, viewports, 4 workers),
+      // so the wall-clock cost is a fraction of this.
+      console.log(
+        chalk.dim(
+          `  vitals warm-up: ${w.pages} page(s), ${w.loads} load(s)${w.failed ? `, ${w.failed} failed` : ""}, +${(w.totalMs / 1000).toFixed(1)}s summed across captures`,
+        ),
+      );
     }
 
     currentPhase = "checks";
@@ -1618,6 +1670,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       seo,
       baseline: baselineSection,
       timings: runTimings,
+      vitalsWarmup: vitalsWarm
+        ? { enabled: true, loadsPerPage: vitalsWarm.loads, ...vitalsWarm.stats }
+        : { enabled: false, skippedReason: warmPlan.skippedReason },
       selectionReason: opts.why,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       acceptedFindings:

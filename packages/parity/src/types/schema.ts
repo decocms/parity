@@ -760,6 +760,26 @@ export const Run = z.object({
     })
     .optional(),
   /**
+   * Whether vitals/CLS were measured warm: each side's URL loaded in a throwaway
+   * page before every
+   * measured navigation so a cold first hit on one side isn't read as a
+   * regression (engine/vitals-warm.ts). `enabled: false` with
+   * `skippedReason` means the numbers include cold first hits. Absent on
+   * reports written before warming existed — those were not warmed.
+   */
+  vitalsWarmup: z
+    .object({
+      enabled: z.boolean(),
+      skippedReason: z.enum(["bypass-cache", "no-warm"]).optional(),
+      loadsPerPage: z.number().optional(),
+      pages: z.number().optional(),
+      loads: z.number().optional(),
+      failed: z.number().optional(),
+      /** Summed across captures, which overlap — not wall-clock. */
+      totalMs: z.number().optional(),
+    })
+    .optional(),
+  /**
    * Free-text reason for this run's module scope, passed via `--why`
    * (M3 module selection). Purely informational — not parsed or used in
    * scoring. Optional so older reports still validate.

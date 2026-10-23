@@ -157,7 +157,7 @@ red one does, at every level.
 - `visual-pages=5` (auto-zeroed when no LLM provider available, unless `--pages`/`--pages-file` was explicitly set — explicit page selection still gets the prod/cand screenshot + pixelmatch heatmap capture even without an LLM verdict)
 - `auto-selectors=ON` (if LLM available)
 - `learn=ON, cache=ON, visual-diff=ON`
-- `warmup=OFF, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
+- `warmup=OFF, vitals warm=ON, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
   blocking-severity issue is present — no extra flag needed)
 
 ## Flag convention
@@ -197,6 +197,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--max-viewport-concurrency <n>` | How many viewports run in parallel (default 2) — lower this on resource-constrained machines if a full run stalls |
 | `--pages <list>` | Comma-separated paths for deterministic visual-diff coverage instead of sampled sitemap pages. Accepts `prod->cand` pairs — see below. **Scopes the visual-diff + vitals-extra-pages passes only** — see warning below |
 | `--pages-file <path>` | Same as `--pages`, read from a text file (one entry per line, `#` comments). Overrides `--pages` when both are set |
+| `--no-warm` | Don't warm each side's URL before measuring vitals. By default every vitals-measured page (flow pages, `--vitals-pages`, visual-diff captures) is loaded once on **both** sides first, in a throwaway page with the measurement's device and cookies (its own context, so the measured load still has a cold browser cache), so a cold edge/loader/deferred-section cache on whichever side hit the route first isn't reported as a `web-vitals-mobile` or `cookie-cep-modal-cls` regression. Adds roughly one page load per measured page. Ignored under `--bypass-cache`, which measures cold on purpose. `report.json` records it under `vitalsWarmup` (`enabled`, `skippedReason`, `loadsPerPage`, `pages`, `loads`, `failed`, `totalMs`) |
 | `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
 | `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
