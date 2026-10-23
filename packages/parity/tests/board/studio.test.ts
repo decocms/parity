@@ -48,7 +48,15 @@ function boardWith(cards: BoardCard[]): Board {
 }
 
 /** Records calls so a sync can be asserted without a network. */
-function recorder(items: { id: string; title: string; status: string }[] = []) {
+function recorder(
+  items: {
+    id: string;
+    title: string;
+    status: string;
+    virtualMcpId?: string | null;
+    repo?: string;
+  }[] = [],
+) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const call: ToolCaller = async <T>(_c: StudioConfig, name: string, args: unknown) => {
     calls.push({ name, args: args as Record<string, unknown> });
@@ -158,12 +166,33 @@ describe("mapeamento de raia", () => {
 });
 
 describe("cardTitle / cardDescription", () => {
-  it("usa o path puro — o repo vai no campo próprio do card", () => {
-    expect(cardTitle("/p")).toBe("/p");
+  it("título legível: o tipo da página, e o path quando não é a home", () => {
+    expect(cardTitle({ path: "/", kind: "home" })).toBe("Home");
+    expect(cardTitle({ path: "/p", kind: "pdp" })).toBe("Produto · /p");
   });
 
-  it("descreve o que bloqueia a página", () => {
-    expect(cardDescription(card("/p", "backlog", ["hero"]))).toContain("blocked by: hero");
+  it("página de amostra não mostra o placeholder como se fosse path", () => {
+    expect(cardTitle({ path: "category-auto", kind: "plp" })).toBe("Listagem (página de amostra)");
+  });
+
+  it("descrição em markdown: status, checklist do que falta e quando está pronta", () => {
+    const d = cardDescription(card("/p", "backlog", ["hero"]));
+    expect(d).toContain("**Status:** Na fila");
+    expect(d).toContain("- [ ] hero");
+    expect(d).toContain("### Pronto quando");
+    expect(d).not.toContain("blocked by:");
+  });
+});
+
+describe("syncBoardToStudio — título antigo", () => {
+  it("acha o card espelhado com o path cru e atualiza em vez de duplicar", async () => {
+    const { calls, call } = recorder([{ id: "velho", title: "/p", status: "todo" }]);
+    const res = await syncBoardToStudio(boardWith([card("/p", "building")]), cfg, {}, call);
+    expect(res).toMatchObject({ created: 0, updated: 1 });
+    expect(calls.find((x) => x.name === "TASK_BOARD_ITEM_UPDATE")?.args).toMatchObject({
+      id: "velho",
+      title: "Produto · /p",
+    });
   });
 });
 
@@ -254,6 +283,55 @@ describe("syncBoardToStudio — âncora por id e fixes", () => {
     const created = calls.find((c) => c.name === "TASK_BOARD_ITEM_CREATE");
     expect(created?.args).toMatchObject({ status: "done" });
     expect(String(created?.args.description)).toContain("https://github.com/o/r/pull/9");
+  });
+});
+
+describe("syncBoardToStudio — escopo do match", () => {
+  it("com projeto, ignora o card de mesmo título fora do projeto e cria dentro dele", async () => {
+    const { calls, call } = recorder([
+      { id: "orfao", title: "/a", status: "todo", virtualMcpId: null, repo: "org/site" },
+    ]);
+    const c = { ...card("/a", "backlog"), boardItemId: "orfao" };
+    const res = await syncBoardToStudio(
+      boardWith([c]),
+      { ...cfg, project: "vir_1" },
+      { repo: "org/site" },
+      call,
+    );
+    expect(res).toMatchObject({ created: 1, updated: 0 });
+    expect(calls.find((x) => x.name === "TASK_BOARD_ITEM_CREATE")?.args).toMatchObject({
+      virtualMcpId: "vir_1",
+    });
+  });
+
+  it("com projeto, ainda atualiza o card que já está no projeto", async () => {
+    const { calls, call } = recorder([
+      { id: "meu", title: "/a", status: "todo", virtualMcpId: "vir_1" },
+    ]);
+    const res = await syncBoardToStudio(
+      boardWith([card("/a", "building")]),
+      { ...cfg, project: "vir_1" },
+      {},
+      call,
+    );
+    expect(res).toMatchObject({ created: 0, updated: 1 });
+    expect(calls.find((x) => x.name === "TASK_BOARD_ITEM_UPDATE")?.args).toMatchObject({
+      id: "meu",
+    });
+  });
+
+  it("sem projeto, casa só no mesmo repo — o '/' de outro site não é o nosso", async () => {
+    const { calls, call } = recorder([
+      { id: "outro", title: "/", status: "done", repo: "org/outro" },
+    ]);
+    const res = await syncBoardToStudio(
+      boardWith([card("/", "backlog")]),
+      cfg,
+      { repo: "org/site" },
+      call,
+    );
+    expect(res).toMatchObject({ created: 1, updated: 0 });
+    expect(calls.some((x) => x.name === "TASK_BOARD_ITEM_UPDATE")).toBe(false);
   });
 });
 
