@@ -120,12 +120,22 @@ function ruleMatches(rule: ExpectedDivergence, issue: Issue): boolean {
  * What the headline verdict is computed over: accepted issues dropped, and a check whose every
  * finding was accepted counted as passing — otherwise a check that sets `fail` on a non-critical
  * finding (meta-seo does) keeps the score under `FAIL_SCORE_CAP` forever over a decided difference.
+ *
+ * Same when what is left is only `inconclusive`: those are informational and carry no penalty, so
+ * a `fail` resting on them alone capped a run whose every real finding was decided. It drops to
+ * `warn`, not `pass` — the check still could not judge something, and that has to stay visible.
  */
 export function withoutAccepted(checks: CheckResult[]): CheckResult[] {
   return checks.map((c) => {
     const issues = c.issues.filter((i) => !i.accepted);
     if (issues.length === c.issues.length) return c;
-    return { ...c, issues, status: issues.length === 0 ? "pass" : c.status };
+    const status =
+      issues.length === 0
+        ? "pass"
+        : c.status === "fail" && issues.every((i) => i.inconclusive)
+          ? "warn"
+          : c.status;
+    return { ...c, issues, status };
   });
 }
 
