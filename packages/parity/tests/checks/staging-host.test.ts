@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { consoleErrorsBaseline } from "../../src/checks/console-errors.ts";
+import { htmlStructuralDiff } from "../../src/checks/html-structural.ts";
 import type { CheckContext } from "../../src/checks/index.ts";
 import { isCandOnStagingHost, registrableDomain } from "../../src/checks/lib/staging.ts";
 import { metaSeoParity } from "../../src/checks/meta-seo.ts";
@@ -267,6 +268,121 @@ describe("console-errors-baseline on a staging host", () => {
     const r = consoleErrorsBaseline(withFlag(makeContext({ prodPages, candPages })));
     expect(r.issues[0]?.severity).toBe("high");
     expect(r.status).toBe("fail");
+  });
+
+  // Chrome's own line for a failed load names no URL; the console message's location does.
+  const bare = (location?: string) => ({
+    type: "error" as const,
+    text: "Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+    ...(location ? { location } : {}),
+  });
+
+  it("bare ERR_NAME_NOT_RESOLVED: URL recovered from location, third-party → inconclusive", () => {
+    const { prodPages, candPages } = stagingPair(STAGING, {
+      cand: { console: [bare("https://i.liadm.com/s/28292?bidder_id=1")] },
+    });
+    const r = consoleErrorsBaseline(makeContext({ prodPages, candPages }));
+    expect(r.issues.length).toBe(1);
+    expect(r.issues[0]?.inconclusive).toBe(true);
+    expect(r.issues[0]?.severity).toBe("low");
+    expect(r.issues[0]?.details).toContain("i.liadm.com");
+  });
+
+  it("bare line without location: URL recovered from the page's request-failed lines", () => {
+    const { prodPages, candPages } = stagingPair(STAGING, {
+      cand: { console: [bare(), failed(`${STAGING}/live/invoke`)] },
+    });
+    const r = consoleErrorsBaseline(makeContext({ prodPages, candPages }));
+    const issue = r.issues.find((i) => i.summary.includes("Failed to load resource"));
+    // The only same-code failure on the page is the site's own host → reported.
+    expect(issue?.severity).toBe("high");
+    expect(issue?.inconclusive).toBeFalsy();
+    expect(issue?.details).toContain(`${STAGING}/live/invoke`);
+  });
+
+  it("false-positive guard: first-party ERR_NAME_NOT_RESOLVED stays high", () => {
+    const { prodPages, candPages } = stagingPair(STAGING, {
+      cand: { console: [bare(`${STAGING}/api/cart`)] },
+    });
+    const r = consoleErrorsBaseline(makeContext({ prodPages, candPages }));
+    expect(r.issues[0]?.severity).toBe("high");
+    expect(r.issues[0]?.inconclusive).toBeFalsy();
+  });
+
+  it("bare line nothing can attribute → inconclusive, not high", () => {
+    const { prodPages, candPages } = stagingPair(STAGING, { cand: { console: [bare()] } });
+    const r = consoleErrorsBaseline(makeContext({ prodPages, candPages }));
+    expect(r.issues[0]?.inconclusive).toBe(true);
+    expect(r.issues[0]?.severity).toBe("low");
+  });
+
+  it("false-positive guard: not staging → a bare line stays high", () => {
+    const { prodPages, candPages } = stagingPair(PROD, {
+      cand: { console: [bare("https://i.liadm.com/s/1")] },
+    });
+    const r = consoleErrorsBaseline(makeContext({ prodPages, candPages }));
+    expect(r.issues[0]?.severity).toBe("high");
+    expect(r.issues[0]?.inconclusive).toBeFalsy();
+  });
+});
+
+describe("html-structural-diff on a staging host", () => {
+  const VENDORS =
+    '<script src="https://connect.facebook.net/fbevents.js"></script><iframe src="https://checkout.trinio.co/c/1"></iframe><iframe></iframe><iframe></iframe><iframe></iframe>';
+  const body = (extra: string, robots: string) =>
+    `<!doctype html><html><head><title>T</title><meta name="robots" content="${robots}"/></head><body><script>1</script><script src="/app.js"></script>${extra}</body></html>`;
+  const pairWith = (candHost: string, prodExtra: string, candExtra: string) => {
+    const paths = ["/", "/x/p"];
+    return {
+      prodPages: paths.map((p) =>
+        page("prod", `${PROD}${p}`, { html: body(prodExtra, "index, follow") }),
+      ),
+      candPages: paths.map((p) =>
+        page("cand", `${candHost}${p}`, { html: body(candExtra, "noindex, nofollow") }),
+      ),
+    };
+  };
+  // Vendors that only mount on the production domain: four iframes and extra scripts gone on cand.
+  const prodVendors = `${VENDORS}${'<script src="https://s.pinimg.com/core.js"></script>'.repeat(3)}`;
+
+  it("vendor-only script/iframe deltas are not counted; one inconclusive issue names the origins", () => {
+    const { prodPages, candPages } = pairWith(STAGING, prodVendors, "");
+    const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+    expect(r.issues.filter((i) => i.id.startsWith("html-structural:counts:"))).toEqual([]);
+    const vendor = r.issues.filter((i) => i.id === "html-structural:staging-vendors");
+    expect(vendor.length).toBe(1);
+    expect(vendor[0]?.inconclusive).toBe(true);
+    expect(vendor[0]?.severity).toBe("low");
+    expect(vendor[0]?.details).toContain("trinio.co ×1→0");
+    expect(vendor[0]?.details).toContain("(sem src) ×3→0");
+    expect(r.status).toBe("warn");
+  });
+
+  it("a script on prod's own domain loaded from cand is first-party, not a vendor", () => {
+    const own = '<script src="https://load.metricsvtex.oficina.com/x.js"></script>'.repeat(3);
+    const { prodPages, candPages } = pairWith(STAGING, "", own);
+    const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+    expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(
+      /scripts: 2→5/,
+    );
+  });
+
+  it("false-positive guard: first-party extra scripts on cand stay high", () => {
+    const { prodPages, candPages } = pairWith(STAGING, "", "<script>a</script>".repeat(3));
+    const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+    const counts = r.issues.filter((i) => i.id.startsWith("html-structural:counts:"));
+    expect(counts.length).toBe(2);
+    expect(counts.every((i) => i.severity === "high" && !i.inconclusive)).toBe(true);
+    expect(r.status).toBe("fail");
+  });
+
+  it("false-positive guard: not staging → vendor deltas still count", () => {
+    const { prodPages, candPages } = pairWith(PROD, prodVendors, "");
+    const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+    expect(r.issues.some((i) => i.id === "html-structural:staging-vendors")).toBe(false);
+    expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(
+      /scripts: 6→2.*iframes: 4→0/,
+    );
   });
 });
 
