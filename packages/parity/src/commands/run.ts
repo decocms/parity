@@ -74,6 +74,14 @@ import type {
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import {
+  type SidePin,
+  describePin,
+  isEmptyPin,
+  pinFetchHeaders,
+  pinNames,
+  resolveSidePin,
+} from "../engine/side-pin.ts";
+import {
   type VitalsWarmConfig,
   newVitalsWarmStats,
   resolveVitalsWarm,
@@ -90,6 +98,12 @@ export interface RunOptions {
   flows: string;
   viewports: string;
   cep: string;
+  /** `--prod-cookie name=value`, repeatable — pins prod to one A/B variant (see engine/side-pin.ts). */
+  prodCookie?: string[];
+  candCookie?: string[];
+  /** `--prod-header "Name: value"`, repeatable — the header twin of `prodCookie`. */
+  prodHeader?: string[];
+  candHeader?: string[];
   /** Site profile scoping. Auto-detected from platform when unset. #254/#255. */
   profile?: "commerce" | "content";
   runs: string;
@@ -527,6 +541,23 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   if (rawOpts.preset) {
     console.log(chalk.dim(`  preset: ${rawOpts.preset}`));
   }
+  // Resolved before the first request: the profile/platform probe below is
+  // already a prod fetch, and an unpinned one can read the other build.
+  let pins: Record<Side, SidePin>;
+  try {
+    const pinRc = loadParityRc().pin;
+    pins = {
+      prod: resolveSidePin(opts.prod, pinRc?.prod, opts.prodCookie, opts.prodHeader),
+      cand: resolveSidePin(opts.cand, pinRc?.cand, opts.candCookie, opts.candHeader),
+    };
+  } catch (err) {
+    console.error(chalk.red(`  ${(err as Error).message}`));
+    return 2;
+  }
+  for (const side of ["prod", "cand"] as const) {
+    if (!isEmptyPin(pins[side])) console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
+  }
+  const pinContext = (side: Side) => ({ cookies: pins[side].cookies, headers: pins[side].headers });
   if (opts.pt) setLlmLanguage("pt");
   // commander stores --no-interactive as `interactive: false`. We only act
   // on the explicit false; undefined leaves auto-detect alone. Issue #72.
@@ -567,7 +598,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     profile = opts.profile;
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
-    earlyProdHtml = await fetchHomeHtml(opts.prod, pv);
+    earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
     profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
   }
   const isContentProfile = profile === "content";
@@ -699,7 +730,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // doomed run. We send the UA of the first viewport so the warm-up hits the
   // same device-segmented cache bucket the measurement loop will read from.
   const primaryViewport = viewports[0] ?? "mobile";
-  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport);
+  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport, pins);
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
     for (const err of preflight.errors) console.error(chalk.red(`    - ${err}`));
@@ -713,7 +744,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let platform: Platform = "custom";
   // Reuse the home HTML already fetched for profile auto-detection (avoids a
   // second GET); re-fetch only if profile was set explicitly via --profile.
-  const prodHomeHtml = earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport));
+  const prodHomeHtml =
+    earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod)));
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
     if (platform !== "custom") {
@@ -922,6 +954,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       const warmupSpinner = ora("Warmup: bustando cache em prod + cand…").start();
       const result = await warmupTargets({
         urls: [opts.prod, opts.cand],
+        headersFor: [pinFetchHeaders(pins.prod), pinFetchHeaders(pins.cand)],
         viewports,
         bypassCache: opts.bypassCache !== false,
       });
@@ -972,6 +1005,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         tracesDir: traceEnabled ? paths.tracesDir : undefined,
         cohortCookieValue: "control",
         noCache: opts.bypassCache,
+        ...pinContext(side),
       });
       setVitalsWarm(ctx, vitalsWarm);
       await installVitalsCollector(ctx);
@@ -1203,6 +1237,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
                 keepMotion: true,
+                ...pinContext(task.side),
               });
               setVitalsWarm(c, vitalsWarm);
               return c;
@@ -1353,6 +1388,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                 // screenshot ceiling (see `captureSide` in heatmap.ts).
                 deviceScaleFactor: 1,
                 hideScrollbars: true,
+                ...pinContext(task.side),
               });
               // These captures carry vitals too, and pairing keeps the last
               // capture per page — so they must be as warm as the flow ones.
@@ -1662,8 +1698,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           verdict,
           llmEnabled: llmStillAvailable,
           candIsProduction: opts.candIsProduction,
+          prodPinned: !isEmptyPin(pins.prod),
         }),
       ),
+      pinned:
+        isEmptyPin(pins.prod) && isEmptyPin(pins.cand)
+          ? undefined
+          : { prod: pinNames(pins.prod), cand: pinNames(pins.cand) },
       pagePairs,
     };
 
@@ -1996,6 +2037,7 @@ async function preflightCheck(
   prodUrl: string,
   candUrl: string,
   viewport: Viewport,
+  pins: Record<Side, SidePin>,
 ): Promise<PreflightResult> {
   const spinner = ora("Pre-flight: verificando URLs…").start();
   const errors: string[] = [];
@@ -2007,11 +2049,15 @@ async function preflightCheck(
   // JS challenge; a plain fetch always gets blocked by it.
   const browser = await launchBrowser({ headless: true }).catch(() => null);
 
-  async function probeWithBrowser(label: string, url: string): Promise<void> {
+  async function probeWithBrowser(label: Side, url: string): Promise<void> {
+    // Pinned like the measurement: a fallback cookie can route to a build
+    // whose health is the one worth checking.
     const ctx = await browser!.newContext({
       userAgent: ua,
       ignoreHTTPSErrors: true,
+      extraHTTPHeaders: pins[label].headers,
     });
+    if (pins[label].cookies.length > 0) await ctx.addCookies(pins[label].cookies);
     const page = await ctx.newPage();
     try {
       const res = await page.goto(url, { waitUntil: "commit", timeout: 30_000 });
@@ -2028,7 +2074,7 @@ async function preflightCheck(
     }
   }
 
-  async function probeWithFetch(label: string, url: string): Promise<void> {
+  async function probeWithFetch(label: Side, url: string): Promise<void> {
     // Fallback when Playwright is not available (PARITY_SKIP_PLAYWRIGHT_INSTALL=1
     // or the binary download failed). Best-effort — JS-challenge sites will
     // still return 403 here, but that's better than crashing.
@@ -2040,7 +2086,7 @@ async function preflightCheck(
         method: "GET",
         redirect: "follow",
         signal: controller.signal,
-        headers: { "User-Agent": ua },
+        headers: { "User-Agent": ua, ...pinFetchHeaders(pins[label]) },
       });
       if (res.status >= 500) errors.push(`${label}: HTTP ${res.status} ${res.statusText} (${url})`);
       else if (res.status >= 400)
@@ -2054,7 +2100,7 @@ async function preflightCheck(
     }
   }
 
-  async function probe(label: string, url: string): Promise<void> {
+  async function probe(label: Side, url: string): Promise<void> {
     try {
       new URL(url);
     } catch {
@@ -2108,15 +2154,18 @@ interface WarmupResult {
 
 async function warmupTargets(opts: {
   urls: string[];
+  /** Per-url pin headers, same index as `urls` — warming the other A/B variant warms nothing. */
+  headersFor?: Array<Record<string, string>>;
   viewports: Viewport[];
   bypassCache: boolean;
 }): Promise<WarmupResult> {
-  const headers: Record<string, string> = opts.bypassCache
+  const noCache: Record<string, string> = opts.bypassCache
     ? { "Cache-Control": "no-cache", Pragma: "no-cache" }
     : {};
   type Outcome = { ok: true } | { ok: false; url: string; viewport: Viewport; reason: string };
   const jobs: Array<Promise<Outcome>> = [];
-  for (const url of opts.urls) {
+  for (const [i, url] of opts.urls.entries()) {
+    const headers = { ...opts.headersFor?.[i], ...noCache };
     for (const viewport of opts.viewports) {
       // Use the same per-viewport UA the browser will send (issue #25),
       // so the warmup populates the device-segmented cache bucket the

@@ -106,6 +106,8 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 | `llm-disabled` | Top-issue ranking fell back to the deterministic merge. The visual module does not use an LLM and ran normally |
 | `checks-skipped` | A skipped check is not a passing check |
 | `partial-run` | The run was interrupted; what did not run did not pass |
+| `prod-mixed-variants` / `cand-mixed-variants` | That side was served more than one build in one run (an A/B split, e.g. Fresh vs TanStack) — see [Pinning an A/B variant](#pinning-an-ab-variant-on-parity-run---prod-cookie---prod-header) |
+| `prod-ab-unpinned` (info) | Prod set an A/B cookie (`_deco_bucket`, `*abtest*`, …) and no prod pin was given: every page came from one build, but which one was luck |
 
 The field is absent when a run has none. Findings whose validity depends on one of these are
 marked `inconclusive`, which already keeps them out of the score (`engine/verdict.ts`) and off the
@@ -202,6 +204,69 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
+| `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
+| `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
+
+### Pinning an A/B variant on `parity run` (`--prod-cookie`, `--prod-header`)
+
+A store mid-migration often A/B-tests its legacy build against the new one on
+the production domain — each fresh browser context is bucketed at random (for
+deco sites, a `_deco_bucket` cookie). `parity run` opens many fresh contexts
+(flows per viewport, vitals pages, visual pass), so without a pin prod is a
+different reference page by page: a Fresh prod page against a TanStack cand
+reports "+3 scripts", a vitals swing and a different checkout, none of which is
+the migration. Seen on oficina.com: prod set `_deco_bucket=worker:50`, one
+browser drew Fresh 8 times in a row while a parity run the same day drew
+TanStack.
+
+Every captured page records which build served it (`flowCaptures[].pages[].variant`:
+`stack` = `fresh` | `tanstack` | `unknown`, plus `signals` — `x-powered-by`,
+`x-deco-platform`, `__FRSH_STATE` / `/_frsh/js` / `island-*.js` for Fresh,
+`$_TSR` for TanStack, `/assets/*.js` (recorded, never decisive), and A/B cookie
+**names**). When one side was served more than one stack in a run:
+
+- `caveats` gets `prod-mixed-variants` — `prod served mixed variants: 4 pages
+  Fresh, 2 TanStack — pin with --prod-cookie/--prod-header`;
+- `html-structural-diff`, `network-summary-delta` and `web-vitals-mobile` do
+  not judge the pairs whose prod and cand stacks differ: each is an
+  `inconclusive` issue naming both stacks instead of a finding. Same-stack pairs
+  are still judged.
+
+A Fresh prod against a TanStack cand with **no** mixing is the normal migration
+and is judged as always — the guard only fires when a side is inconsistent with
+itself.
+
+To pin: ask the site owner for the bucket/fallback cookie or header that forces
+the build you want as the reference (parity cannot guess it — the value is the
+site's routing rule), then pass it on that side:
+
+```bash
+parity run --prod https://www.example.com --cand https://example.deco.site \
+  --prod-cookie '<bucket-cookie>=<value-that-forces-the-legacy-build>'
+# or, if the edge routes on a header:
+parity run --prod https://www.example.com --cand https://example.deco.site \
+  --prod-header '<Header-Name>: <value>'
+```
+
+Or once, in `.parityrc.json` (CLI flags are added after, and override a file
+entry of the same name):
+
+```json
+{ "pin": { "prod": { "cookies": ["<bucket-cookie>=<value>"], "headers": [] } } }
+```
+
+The pin reaches the flow contexts, the vitals-page and visual-pass contexts,
+the vitals warm-up's throwaway context, the pre-flight probe, `--warmup`, and
+the home fetch used for profile/platform detection. Not yet: the LLM selector
+discovery pass and the sitemap fetch. Cookies are host-only on the side's host,
+path `/`. Headers go to **every** origin the page loads (Playwright has no
+per-origin header, and request interception would disable the HTTP cache), so
+never pass a credential that way.
+
+Values are redacted: the run log prints `prod pinned: cookie <name>=***`, and
+`report.json.pinned` records only names (`{ prod: { cookies, headers }, cand: … }`).
+HAR files under `har/` record request headers as sent — treat a pinned run's
+HAR like any other artifact carrying session cookies.
 
 ### Comparing pages that live at different paths (`prod->cand`)
 

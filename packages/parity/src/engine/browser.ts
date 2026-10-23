@@ -285,6 +285,14 @@ export interface ContextOptions {
    */
   cookies?: Array<{ name: string; value: string; domain: string; path: string }>;
   /**
+   * Extra request headers for every request this context makes — `--prod-header`
+   * / `--cand-header`, the header twin of `cookies` (a CDN bucket override, a
+   * "serve the legacy build" flag). Playwright sends them to third parties too:
+   * it has no per-origin variant, and `context.route()` would scope them at the
+   * price of disabling the HTTP cache, which every vitals number depends on.
+   */
+  headers?: Record<string, string>;
+  /**
    * Exact pixel size, overriding the preset's. The preset still supplies the
    * UA / isMobile / hasTouch, because those are what a site branches on to pick
    * a layout — a 1024x768 context carrying a Pixel 7 UA gets served the mobile
@@ -370,6 +378,16 @@ function sizeOf(preset: BrowserContextOptions): { width: number; height: number 
     : undefined;
 }
 
+// Playwright has no getter for a context's extraHTTPHeaders, and the vitals
+// warm-up builds its throwaway context from the measured one — without this it
+// would warm a different variant than the one it is warming for.
+const headersByContext = new WeakMap<BrowserContext, Record<string, string>>();
+
+/** The `ContextOptions.headers` a context was created with (never the no-cache pair). */
+export function contextPinHeaders(ctx: BrowserContext): Record<string, string> | undefined {
+  return headersByContext.get(ctx);
+}
+
 export async function newContext(browser: Browser, opts: ContextOptions): Promise<BrowserContext> {
   const baseContext = VIEWPORT_PRESETS[opts.viewport];
   const ctx = await browser.newContext({
@@ -387,10 +405,15 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
       : undefined,
     bypassCSP: true,
     ignoreHTTPSErrors: true,
-    extraHTTPHeaders: opts.noCache
-      ? { "Cache-Control": "no-cache", Pragma: "no-cache" }
-      : undefined,
+    extraHTTPHeaders:
+      opts.noCache || opts.headers
+        ? {
+            ...opts.headers,
+            ...(opts.noCache ? { "Cache-Control": "no-cache", Pragma: "no-cache" } : {}),
+          }
+        : undefined,
   });
+  if (opts.headers && Object.keys(opts.headers).length > 0) headersByContext.set(ctx, opts.headers);
 
   if (opts.noCache || opts.diskCacheDisabled) {
     // Every call site across the codebase creates pages via `ctx.newPage()`

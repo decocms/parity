@@ -21,6 +21,8 @@ import { validateSelectors } from "./validate-selectors.ts";
 export async function fetchHomeHtml(
   url: string,
   viewport: Viewport = "desktop",
+  /** Side pin headers (`pinFetchHeaders`), so this probe reads the same A/B variant the browser will. */
+  extraHeaders: Record<string, string> = {},
 ): Promise<string | null> {
   try {
     const res = await fetch(url, {
@@ -28,6 +30,7 @@ export async function fetchHomeHtml(
         "User-Agent": userAgentFor(viewport),
         Accept: "text/html,application/xhtml+xml",
         "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+        ...extraHeaders,
       },
       redirect: "follow",
     });
