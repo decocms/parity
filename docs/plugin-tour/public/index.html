@@ -87,6 +87,28 @@ h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-sp
 .term .score{color:var(--lime);min-width:7ch;text-align:right}
 .sim{font-size:12px;color:var(--faint);margin-top:10px;text-align:right}
 
+/* real case */
+.case-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:32px}
+@media(max-width:860px){.case-stats{grid-template-columns:1fr 1fr}}
+.case-stats>div{background:#fff;border:1px solid var(--border);border-radius:14px;padding:16px}
+.case-stats b{display:block;font-size:30px;font-weight:600;letter-spacing:-.02em;color:var(--forest)}
+.case-stats span{font-size:13px;color:var(--muted)}
+.case-h{font-size:18px;font-weight:600;margin:40px 0 14px}
+.psi{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:860px){.psi{grid-template-columns:1fr}}
+.psi>div{background:#fff;border:1px solid var(--border);border-radius:14px;padding:10px 10px 4px;overflow:hidden}
+.psi img{display:block;width:100%;height:auto}
+.tag-l{display:inline-block;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:2px 4px 6px}
+.tag-l.ok{color:var(--soft)}
+.case-vids{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:40px}
+@media(max-width:960px){.case-vids{grid-template-columns:1fr}}
+.case-vids figure{margin:0}
+.case-vids video{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#12110f;border-radius:14px;border:1px solid var(--border)}
+.case-vids figcaption,.case-menu figcaption{font-size:13px;color:var(--muted);margin-top:8px}
+.case-vids b{color:var(--ink)}
+.case-menu{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+@media(max-width:760px){.case-menu{grid-template-columns:1fr}}
+.case-menu figure{margin:0}.case-menu img{display:block;width:100%;border-radius:12px;border:1px solid var(--border)}
 /* hero demo */
 .hero-demo .cmp{border-color:var(--border);box-shadow:0 30px 80px -30px rgba(7,64,26,.45)}
 .hero-find{margin:14px 0 0;font-size:14px;color:var(--ink)}
@@ -220,6 +242,7 @@ html[lang="pt-BR"] .en{display:none!important}
   <b>parity</b>
   <div class="spacer"></div>
   <div class="navlinks">
+    <a href="#caso"><span class="pt">Caso real</span><span class="en">Real case</span></a>
     <a href="#como"><span class="pt">Como funciona</span><span class="en">How it works</span></a>
     <a href="#sozinho"><span class="pt">Quem decide</span><span class="en">Who decides</span></a>
     <a href="#testes"><span class="pt">O que testa</span><span class="en">What it tests</span></a>
@@ -259,6 +282,41 @@ html[lang="pt-BR"] .en{display:none!important}
       </div>
       <p class="hero-find"><span class="ft">offset</span><span class="pt">O botão "Grab Yours Now!" ficou <b>18px mais baixo</b> que no site atual.</span><span class="en">The "Grab Yours Now!" button sits <b>18px lower</b> than on the current site.</span> <span class="tech">rect.offsetY: 572 → 590</span></p>
       <div class="sim"><span class="pt">Demonstração: template público com regressões injetadas. O diff de pixel é real.</span><span class="en">Demo: public template with injected regressions. The pixel diff is real.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="paper" id="caso">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">Caso real · Portal da Vinci</span><span class="en">Real case · Portal da Vinci</span></div>
+    <h2 class="sec"><span class="pt">Migrado em uma tarde. <span class="accent">E mais rápido que o original.</span></span><span class="en">Migrated in one afternoon. <span class="accent">And faster than the original.</span></span></h2>
+    <p class="lede"><span class="pt">O portaldavinci.com.br saiu de deco Fresh para TanStack Start com o parity, cronometrado do zero. Em ~1h50 o site novo estava no ar, igual ao original; o QA no site no ar e o PageSpeed levaram mais ~2h.</span><span class="en">portaldavinci.com.br moved from deco Fresh to TanStack Start with parity, timed from scratch. The new site was live and matching the original in ~1h50; QA on the live site and PageSpeed took ~2h more.</span></p>
+    <div class="case-stats">
+      <div><b>~1h50</b><span class="pt">do repositório antigo ao site novo no ar</span><span class="en">from the old repo to the new site live</span></div>
+      <div><b>20</b><span class="pt">PRs, cada um com review e prova no navegador</span><span class="en">PRs, each with review and browser proof</span></div>
+      <div><b>18 → 3</b><span class="pt">críticos no QA sweep do site no ar</span><span class="en">criticals in the live-site QA sweep</span></div>
+      <div><b>27 → 95</b><span class="pt">PageSpeed mobile (Google)</span><span class="en">PageSpeed mobile (Google)</span></div>
+    </div>
+
+    <h3 class="case-h"><span class="pt">PageSpeed Insights, antes e depois</span><span class="en">PageSpeed Insights, before and after</span></h3>
+    <div class="psi">
+      <div><span class="tag-l"><span class="pt">Mobile · site antigo</span><span class="en">Mobile · old site</span></span><img src="case/psi-antigo-mobile.webp" alt="PageSpeed mobile do site antigo: 27, 90, 96, 92" loading="lazy"></div>
+      <div><span class="tag-l ok"><span class="pt">Mobile · site novo</span><span class="en">Mobile · new site</span></span><img src="case/psi-novo-mobile.webp" alt="PageSpeed mobile do site novo: 95, 100, 100, 100, navegação agêntica 4/4" loading="lazy"></div>
+      <div><span class="tag-l"><span class="pt">Desktop · site antigo</span><span class="en">Desktop · old site</span></span><img src="case/psi-antigo-desktop.webp" alt="PageSpeed desktop do site antigo: 56, 92, 96, 92" loading="lazy"></div>
+      <div><span class="tag-l ok"><span class="pt">Desktop · site novo</span><span class="en">Desktop · new site</span></span><img src="case/psi-novo-desktop.webp" alt="PageSpeed desktop do site novo: 100, 100, 100, 100" loading="lazy"></div>
+    </div>
+
+    <div class="case-vids">
+      <figure class="rv"><video src="case/home-timelapse-desktop.mp4" poster="case/poster-home.webp" muted loop playsinline preload="none" data-autoplay></video>
+        <figcaption><span class="pt"><b>A home sendo montada</b>, commit a commit, com a hora de cada um.</span><span class="en"><b>The home coming together</b>, commit by commit, with the time of each.</span></figcaption></figure>
+      <figure class="rv"><video src="case/cockpit-qa-por-clique.mp4" poster="case/poster-cockpit.webp" muted loop playsinline preload="none" data-autoplay></video>
+        <figcaption><span class="pt"><b>QA por clique:</b> aponta o menu fino, escreve o que mudar, e 8 agentes corrigem e abrem o PR em ~4 min.</span><span class="en"><b>QA by clicking:</b> point at the thin menu, say what to change, and 8 agents fix it and open the PR in ~4 min.</span></figcaption></figure>
+      <figure class="rv"><video src="case/studio-board-timelapse.mp4" poster="case/poster-board.webp" muted loop playsinline preload="none" data-autoplay></video>
+        <figcaption><span class="pt"><b>O board no deco Studio</b> andando sozinho: cada correção é um card, do "A Fazer" ao "Concluído".</span><span class="en"><b>The deco Studio board</b> moving on its own: each fix is a card, from "To do" to "Done".</span></figcaption></figure>
+    </div>
+    <div class="case-menu">
+      <figure><img src="case/menu-antes.webp" alt="Menu: site antigo em cima, novo embaixo, antes da correção" loading="lazy"><figcaption><span class="pt">Antes: menu mais fino no site novo (embaixo).</span><span class="en">Before: thinner menu on the new site (bottom).</span></figcaption></figure>
+      <figure><img src="case/menu-depois.webp" alt="Menu: site antigo em cima, novo embaixo, depois da correção" loading="lazy"><figcaption><span class="pt">Depois do QA por clique: igual, e com o sublinhado de seção como melhoria.</span><span class="en">After QA by clicking: identical, plus the section underline as an upgrade.</span></figcaption></figure>
     </div>
   </div>
 </section>
@@ -544,6 +602,13 @@ const sweep = 'IntersectionObserver' in window && !reduce && new IntersectionObs
 }, { threshold: .6 });
 if (sweep) sweep.observe(cmp);
 
+
+// Case videos: play only while on screen, never for reduced motion.
+const vids = [...document.querySelectorAll('video[data-autoplay]')];
+if (!reduce && 'IntersectionObserver' in window) {
+  const vio = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: .35 });
+  vids.forEach(v => vio.observe(v));
+} else vids.forEach(v => v.setAttribute('controls', ''));
 const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
 }), { threshold: .15 });
