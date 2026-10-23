@@ -60,6 +60,7 @@ section.forest .lede,section.forest .muted{color:rgba(255,255,255,.72)}
 section.forest .eyebrow{color:var(--lime)}
 h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-spacing:-.015em}
 .lede{color:var(--muted);font-size:17px;max-width:70ch;margin:14px 0 0}
+.blk{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:600;letter-spacing:-.01em;margin:34px 0 10px}
 .sub{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:44px 0 14px}
 
 /* cover */
@@ -238,8 +239,9 @@ html[lang="pt-BR"] .en{display:none!important}
   <a href="#perguntas"><i></i>03<span class="t"><span class="pt">O que ele pergunta</span><span class="en">What it asks</span></span></a>
   <a href="#arquitetura"><i></i>04<span class="t"><span class="pt">Arquitetura</span><span class="en">Architecture</span></span></a>
   <a href="#cli"><i></i>05<span class="t"><span class="pt">A CLI por dentro</span><span class="en">Inside the CLI</span></span></a>
-  <a href="#cockpit"><i></i>06<span class="t"><span class="pt">Cockpit</span><span class="en">Cockpit</span></span></a>
-  <a href="#docs"><i></i>07<span class="t"><span class="pt">Pra ler depois</span><span class="en">Further reading</span></span></a>
+  <a href="#conteudo"><i></i>06<span class="t"><span class="pt">Conteúdo e catálogo</span><span class="en">Content and catalog</span></span></a>
+  <a href="#cockpit"><i></i>07<span class="t"><span class="pt">Cockpit</span><span class="en">Cockpit</span></span></a>
+  <a href="#docs"><i></i>08<span class="t"><span class="pt">Pra ler depois</span><span class="en">Further reading</span></span></a>
 </nav>
 
 <nav class="nav">
@@ -252,6 +254,7 @@ html[lang="pt-BR"] .en{display:none!important}
     <a href="#perguntas"><span class="pt">O que ele pergunta</span><span class="en">What it asks</span></a>
     <a href="#arquitetura"><span class="pt">Arquitetura</span><span class="en">Architecture</span></a>
     <a href="#cli">CLI</a>
+    <a href="#conteudo"><span class="pt">Conteúdo</span><span class="en">Content</span></a>
     <a href="#cockpit">Cockpit</a>
     <a href="#docs">Docs</a>
   </div>
@@ -510,7 +513,6 @@ html[lang="pt-BR"] .en{display:none!important}
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="t-build"><span class="pt">O que construir: capture → plan</span><span class="en">What to build: capture → plan</span></button>
       <button role="tab" aria-selected="false" data-tab="t-match"><span class="pt">Se ficou igual: run → heatmap</span><span class="en">Whether it matches: run → heatmap</span></button>
-      <button role="tab" aria-selected="false" data-tab="t-cat"><span class="pt">Quando o backend muda: catalog</span><span class="en">When the backend changes: catalog</span></button>
     </div>
     <div class="tabpanel" role="tabpanel" id="t-build">
     <div class="grid two" style="margin-bottom:26px">
@@ -555,8 +557,8 @@ backlog (2)
       </div>
     </div>
     <div class="shots wide">
-      <figure><div class="shot fade"><img src="img/case-report.webp" alt="parity run report: score 97, warnings, module tiles" loading="lazy"></div>
-        <figcaption><span class="pt"><code>parity run</code> com o mesmo site nos dois lados: 97, não 100. O que sobra são achados reais da própria loja (aqui, <code>&lt;img&gt;</code> sem width/height, risco de CLS), ranqueados com reprodução e sugestão de fix.</span><span class="en"><code>parity run</code> with the same site on both sides: 97, not 100. What's left are real findings on the store itself (here, <code>&lt;img&gt;</code> without width/height, a CLS risk), ranked with repro steps and a suggested fix.</span></figcaption></figure>
+      <figure><div class="shot fade"><img src="img/case-report.webp" alt="parity run report of the Portal da Vinci migration: score 100 after review, raw 79, 72 accepted" loading="lazy"></div>
+        <figcaption><span class="pt"><code>parity run</code> no fim da migração do Portal da Vinci: 100 depois da revisão, com o score bruto (79) ao lado e 72 diferenças aceitas, cada uma com o motivo escrito (melhorias intencionais e falsos positivos conferidos no navegador).</span><span class="en"><code>parity run</code> at the end of the Portal da Vinci migration: 100 after review, with the raw score (79) beside it and 72 differences accepted, each with a written reason (intentional upgrades and false positives checked in a browser).</span></figcaption></figure>
     </div>
 
     <div class="triptych">
@@ -571,7 +573,45 @@ backlog (2)
   spacing  span "Discover Our Featured Picks": padding-left: 0px → 24px (+24px)</code></pre>
     <p class="legend"><span class="sw" style="background:var(--bad)"></span><span class="pt">pixel que não bate. Aqui o candidato tem 3 regressões injetadas por CSS para demonstração; o diff é real. Cada região vira elemento + propriedade + px, cruzando o heatmap com a árvore de caixas, e é isso que o <code>fixer</code> recebe. Tolerância zero: um pixel diferente reprova. Antes de culpar o candidato, captura o prod duas vezes, pra medir o ruído do próprio site. Com o mesmo site dos dois lados, dá <b>✓ identical, 0 pixels</b>.</span><span class="en">pixel that doesn't match. Here the candidate has 3 regressions injected with CSS for the demo; the diff is real. Each region becomes element + property + px by joining the heatmap to the box tree, and that is what the <code>fixer</code> receives. Zero tolerance: one differing pixel fails. It captures prod twice first, so a page that isn't identical to itself reports its own noise floor instead of blaming the candidate. With the same site on both sides it reports <b>✓ identical, 0 pixels</b>.</span></p>
     </div>
-    <div class="tabpanel" role="tabpanel" id="t-cat" hidden>
+    <div class="callout">
+      <span class="pt"><b>Tudo é dirigível por agente:</b> <code>report.json</code> por run, streams JSONL com <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;nome&gt; --json</code> e <code>parity prompt</code>, que monta um brief em Markdown pronto pra colar.</span>
+      <span class="en"><b>Everything is agent-drivable:</b> a <code>report.json</code> per run, JSONL streams with <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;name&gt; --json</code>, and <code>parity prompt</code>, which builds a paste-ready Markdown brief.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 6 · content + catalog ───────────────────────── -->
+<section class="paper" id="conteudo">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">06 · Conteúdo e catálogo</span><span class="en">06 · Content and catalog</span></div>
+    <h2 class="sec"><span class="pt">O código é metade. <span class="accent">O conteúdo e os produtos vêm junto.</span></span><span class="en">Code is half of it. <span class="accent">Content and products come along.</span></span></h2>
+    <p class="lede"><span class="pt">Uma migração costumava terminar com o código no ar e alguém redigitando as páginas no Admin, ou recadastrando produto na plataforma nova. As duas ferramentas abaixo fecham essa última milha. Rodam dentro do parity (<code>parity cms</code>, <code>parity catalog</code>) e também sozinhas, como CLIs próprias.</span><span class="en">A migration used to end with the code live and someone retyping pages into the Admin, or re-entering products on the new platform. These two tools close that last mile. They run inside parity (<code>parity cms</code>, <code>parity catalog</code>) and on their own, as standalone CLIs.</span></p>
+
+    <h3 class="blk"><span class="pt">Conteúdo: deco → CMS do FastStore (VTEX Content Platform)</span><span class="en">Content: deco → FastStore's CMS (VTEX Content Platform)</span></h3>
+    <p><span class="pt">O conteúdo não está faltando, está na origem: os decofiles de um site deco guardam a ordem das seções <b>e</b> o que o lojista digitou. Migrar é tradução, não digitação. Na fase <code>content</code>, página por página, o agente <code>cms-writer</code> mapeia cada seção da origem para a entrada correspondente no CMS e grava numa branch. O site novo já sai com as páginas preenchidas, e você só revisa e publica.</span><span class="en">The content is not missing, it is in the source: a deco site's decofiles hold the section order <b>and</b> what the merchant typed. Migrating it is translation, not data entry. In the <code>content</code> phase, page by page, the <code>cms-writer</code> agent maps each source section onto its CMS entry and writes it to a branch. The new site ships with its pages filled, and you review and publish.</span></p>
+    <div class="flow">
+      <span class="st"><span class="pt">decofile da origem</span><span class="en">source decofile</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">mapa seção → entrada</span><span class="en">section → entry map</span></span><span class="ar">→</span>
+      <span class="st hi">cms export</span><span class="ar">→</span>
+      <span class="st hi"><span class="pt">push numa branch</span><span class="en">push to a branch</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">lê de volta e confere a página</span><span class="en">read back, check the page</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">você publica</span><span class="en">you publish</span></span>
+    </div>
+<pre><code><span class="p">$</span> parity cms login mystore                      <span class="c"># SSO no navegador, uma vez / browser SSO, once</span>
+<span class="p">$</span> parity cms doctor --repo .                    <span class="c"># seção no código mas não na conta? avisa antes / section in code but not on the account? says so first</span>
+<span class="p">$</span> parity cms export --branch main               <span class="c"># snapshot de tudo antes da 1ª escrita / snapshot before the first write</span>
+<span class="p">$</span> parity cms pull --content-type home --entry &lt;id&gt; --branch &lt;id&gt; --out home.json
+<span class="p">$</span> parity cms diff --file home.json
+  HeroSwiper (slides=12) → HeroSwiper (slides=13)
+<span class="p">$</span> parity cms push --file home.json --yes        <span class="c"># commit na branch + backup + dica de restore</span>
+<span class="p">$</span> parity cms status --branch &lt;id&gt;             <span class="c"># o que o merge muda / what merging changes</span></code></pre>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h4><span class="ic" data-i="GitBranch01"></span><span class="pt">Conteúdo é git</span><span class="en">Content is git</span></h4><p><span class="pt">Salvar é um commit numa branch, com o hash da versão lida. Se alguém editou no meio, o commit falha em vez de passar por cima. <code>main</code> é recusada.</span><span class="en">Saving is a commit on a branch, carrying the hash it was read at. A concurrent edit makes the commit fail instead of winning. <code>main</code> is refused.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="RefreshCcw02"></span><span class="pt">Volta atrás de verdade</span><span class="en">A real rollback</span></h4><p><span class="pt">Dry run por padrão, backup antes de cada escrita, <code>export</code> de tudo antes da primeira e <code>restore</code> a partir do histórico da própria plataforma.</span><span class="en">Dry run by default, a backup before every write, an <code>export</code> of everything before the first, and <code>restore</code> from the platform's own history.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Flag01"></span><span class="pt">Não falha em silêncio</span><span class="en">Never fails silently</span></h4><p><span class="pt">Conteúdo numa seção cujo schema não subiu "funciona" e não renderiza nada. O <code>doctor</code> e o <code>push</code> recusam antes; store id errado, que responde vazio em vez de erro, também.</span><span class="en">Content in a section whose schema was never uploaded "works" and renders nothing. <code>doctor</code> and <code>push</code> refuse first; so does a wrong store id, which answers empty instead of erroring.</span></p></div>
+    </div>
+
+    <h3 class="blk" style="margin-top:44px"><span class="ic" data-i="Package"></span><span class="pt">Catálogo: quando o backend muda (ex.: VTEX → Nuvemshop)</span><span class="en">Catalog: when the backend changes (e.g. VTEX → Nuvemshop)</span></h3>
     <p><span class="pt">Origem e destino são módulos independentes que só se encontram num modelo canônico; o par sai do comando. Também roda sozinho como <code>catalog</code> (<code>@decocms/catalog</code>), sem o resto do parity.</span><span class="en">Source and target are independent modules that only meet in a canonical model; the pair comes from the command. It also runs on its own as <code>catalog</code> (<code>@decocms/catalog</code>), without the rest of parity.</span></p>
 <pre><code><span class="p">$</span> parity catalog import --run poc \
     --from vtex --from-url https://www.example-store.com --from-scope all --from-per-category 20 \
@@ -585,20 +625,14 @@ backlog (2)
       <div class="card"><h4><span class="ic" data-i="Hourglass01"></span><span class="pt">Retomável</span><span class="en">Resumable</span></h4><p><span class="pt">Cada escrita vai pro manifest. Caiu no meio? <code>--resume</code> continua; <code>rollback --yes</code> apaga só o que aquela run criou.</span><span class="en">Every write lands in the manifest. Crashed halfway? <code>--resume</code> continues; <code>rollback --yes</code> deletes only what that run created.</span></p></div>
       <div class="card"><h4><span class="ic" data-i="Package"></span><span class="pt">Plugável</span><span class="en">Pluggable</span></h4><p><span class="pt">Destino novo = uma pasta em <code>targets/</code>. Um teste reprova o build se um módulo importar outro.</span><span class="en">A new target is one folder under <code>targets/</code>. A test fails the build when one module imports another.</span></p></div>
     </div>
-
-    </div>
-
-    <div class="callout">
-      <span class="pt"><b>Tudo é dirigível por agente:</b> <code>report.json</code> por run, streams JSONL com <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;nome&gt; --json</code> e <code>parity prompt</code>, que monta um brief em Markdown pronto pra colar.</span>
-      <span class="en"><b>Everything is agent-drivable:</b> a <code>report.json</code> per run, JSONL streams with <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;name&gt; --json</code>, and <code>parity prompt</code>, which builds a paste-ready Markdown brief.</span>
-    </div>
+    <p class="legend"><span class="pt">Também leva o que fica em volta do produto para o site novo: <code>parity catalog assets banners|videos|swatches</code>. Na migração, a fase <code>catalog</code> roda em paralelo ao porting, e o plano passa por você antes de qualquer escrita na loja.</span><span class="en">It also carries what sits around the product to the new site: <code>parity catalog assets banners|videos|swatches</code>. In a migration the <code>catalog</code> phase runs alongside porting, and the plan goes past you before anything is written to the store.</span></p>
   </div>
 </section>
 
 <!-- ───────────────────────── 7 · cockpit ───────────────────────── -->
-<section class="paper" id="cockpit">
+<section id="cockpit">
   <div class="wrap">
-    <div class="eyebrow"><span class="pt">06 · Cockpit</span><span class="en">06 · Cockpit</span> <span class="pill pill-warn" style="vertical-align:2px">beta</span></div>
+    <div class="eyebrow"><span class="pt">07 · Cockpit</span><span class="en">07 · Cockpit</span> <span class="pill pill-warn" style="vertical-align:2px">beta</span></div>
     <h2 class="sec"><span class="pt">QA clicando. <span class="accent">Aponte o que está errado e o agente corrige.</span></span><span class="en">QA by clicking. <span class="accent">Point at what's wrong; an agent fixes it.</span></span></h2>
     <p class="lede"><span class="pt">Um painel React que acompanha a migração ao vivo: overview, board, páginas, atividade e tasks. Na aba de página, prod e cand ficam lado a lado. Você clica no elemento errado, escreve o que deveria mudar, e isso vira uma task com prompt, medidas e screenshots para um agente.</span><span class="en">A React panel that follows the migration live: overview, board, pages, activity and tasks. The page tab puts prod and cand side by side. Click the wrong element, write what should change, and it becomes a task with a prompt, measurements and screenshots for an agent.</span></p>
 
@@ -655,9 +689,9 @@ backlog (2)
 </section>
 
 <!-- ───────────────────────── 8 · docs ───────────────────────── -->
-<section id="docs">
+<section class="paper" id="docs">
   <div class="wrap">
-    <div class="eyebrow"><span class="pt">07 · Pra ler depois</span><span class="en">07 · Further reading</span></div>
+    <div class="eyebrow"><span class="pt">08 · Pra ler depois</span><span class="en">08 · Further reading</span></div>
     <h2 class="sec"><span class="pt">A referência mora no repo.</span><span class="en">The reference lives in the repo.</span></h2>
     <div class="tw"><table style="margin-top:24px">
       <thead><tr><th><span class="pt">Arquivo</span><span class="en">File</span></th><th><span class="pt">O que tem</span><span class="en">What's in it</span></th></tr></thead>
