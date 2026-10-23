@@ -86,7 +86,7 @@ The four that carry the weight:
 
 | Command | What it does |
 | --- | --- |
-| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 by any critical. |
+| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 only by a live critical finding or a check that failed without a finding (score v3). |
 | `parity capture --url X [--source <dir>]` | Phased capture: theme + brand assets + icons → sitemap classification → per-component HTML/computed-styles/screenshot/Tailwind/interaction-hints/e2e-selectors. Resumable per host. Writes `migration-plan.json`. |
 | `parity plan …` | The migration's spine: `status`, `page <path>` (per-page worksheet), `board` (per-page kanban, mirrorable into deco Studio), `set-status`, `verify`, `set-reference`, `notes`, `merge`. |
 | `parity section --prod X --cand Y --selector S` | One component, both sides, with computed styles + CSS source attribution. The instrument behind every "why does this look different". |

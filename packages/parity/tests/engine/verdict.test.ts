@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FAIL_SCORE_CAP,
   SCORE_VERSION,
+  capTriggers,
   computeCompositeVerdict,
   computeModuleVerdicts,
   computeScore,
@@ -209,16 +210,38 @@ describe("computeVerdict", () => {
     expect(v.score).toBe(FAIL_SCORE_CAP);
   });
 
-  it("a failed check with only non-critical issues also caps the score (no 'FAIL · score 91')", () => {
-    // e.g. meta-seo-parity fails on a single medium divergence across many pages —
-    // the raw density score would be ~100, but the FAIL verdict must cap it.
-    const v = computeVerdict(
-      [makeCheck({ status: "fail" })],
-      [makeIssue({ severity: "medium", page: "/p1::mobile" })],
-      { pagesAnalyzed: 40 },
-    );
+  // v2 capped every FAIL, and its test passed the issue beside the check instead of on it — so it
+  // was really exercising "a check failed with no finding", the case that still caps.
+  it("a check failing on its own high findings keeps status FAIL but the score is the formula", () => {
+    const issues = [makeIssue({ severity: "high", page: "/p1::mobile" })];
+    const v = computeVerdict([makeCheck({ status: "fail", issues })], issues, {
+      pagesAnalyzed: 20,
+    });
     expect(v.status).toBe("fail");
-    expect(v.score).toBeLessThanOrEqual(FAIL_SCORE_CAP);
+    expect(v.score).toBe(computeScore(issues, { pagesAnalyzed: 20 }).score);
+    expect(v.score).toBeGreaterThan(FAIL_SCORE_CAP);
+  });
+
+  it("a check that failed with no finding (it threw) caps the score: zero penalty is not health", () => {
+    const v = computeVerdict([makeCheck({ status: "fail", issues: [] })], [], {
+      pagesAnalyzed: 20,
+    });
+    expect(v.status).toBe("fail");
+    expect(v.score).toBe(FAIL_SCORE_CAP);
+  });
+
+  it("an inconclusive or accepted critical does not cap", () => {
+    const issues = [
+      makeIssue({ id: "a", severity: "critical", inconclusive: true }),
+      makeIssue({ id: "b", severity: "critical", accepted: { note: "decided" } }),
+    ];
+    expect(capTriggers([makeCheck({ issues })], issues)).toEqual([]);
+  });
+
+  it("an empty run stays inconclusive at 0 — the cap change does not touch it", () => {
+    const v = computeVerdict([], []);
+    expect(v.status).toBe("inconclusive");
+    expect(v.score).toBe(0);
   });
 
   it("warn verdicts are not capped", () => {
@@ -364,14 +387,55 @@ describe("computeCompositeVerdict", () => {
     expect(composite.score).toBe(Math.round((consoleMv.score + cacheMv.score) / 2));
   });
 
-  it("any module in fail status caps the composite score, even if the weighted average would be higher", () => {
+  it("a check that failed with no finding caps the composite, even if the weighted average would be higher", () => {
     const checks = [
       makeCheck({ name: "cache-coverage", status: "fail", data: { pairs: 1 } }),
       makeCheck({ name: "web-vitals-mobile", data: { pairs: 1 } }),
     ];
     const composite = computeCompositeVerdict(computeModuleVerdicts(checks, []), checks, []);
     expect(composite.status).toBe("fail");
-    expect(composite.score).toBeLessThanOrEqual(FAIL_SCORE_CAP);
+    expect(composite.score).toBe(FAIL_SCORE_CAP);
+  });
+
+  /** Shaped like a real run that froze at 79 under v2: FAIL checks carrying only high findings. */
+  function highOnlyRun(extra: Issue[] = []) {
+    const vitals = Array.from({ length: 5 }, (_, n) =>
+      makeIssue({ id: `v${n}`, check: "web-vitals-mobile", severity: "high", page: `/${n}` }),
+    );
+    const consoleIssues = [
+      makeIssue({ id: "c", check: "console-errors-baseline", severity: "high" }),
+      ...extra,
+    ];
+    const checks = [
+      makeCheck({ name: "web-vitals-mobile", status: "fail", issues: vitals, data: { pairs: 40 } }),
+      makeCheck({
+        name: "console-errors-baseline",
+        status: "fail",
+        issues: consoleIssues,
+        data: { pairs: 40 },
+      }),
+    ];
+    const issues = checks.flatMap((c) => c.issues);
+    const mv = computeModuleVerdicts(checks, issues);
+    return { mv, verdict: computeCompositeVerdict(mv, checks, issues) };
+  }
+
+  it("high-only FAIL run: status fail, score is the weighted formula (not 79)", () => {
+    const { mv, verdict } = highOnlyRun();
+    expect(mv.length).toBe(2);
+    expect(mv.every((m) => m.status === "fail" && m.score === m.uncappedScore)).toBe(true);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.score).toBe(Math.round((mv[0]!.score + mv[1]!.score) / 2));
+    expect(verdict.score).toBeGreaterThan(FAIL_SCORE_CAP);
+    expect(verdict.scoreVersion).toBe(3);
+  });
+
+  it("a live critical anywhere caps the composite at 79", () => {
+    const { verdict } = highOnlyRun([
+      makeIssue({ id: "x", check: "console-errors-baseline", severity: "critical" }),
+    ]);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.score).toBe(FAIL_SCORE_CAP);
   });
 
   it("modulesRun is populated and sorted", () => {
@@ -463,6 +527,36 @@ describe("explainCompositeScore", () => {
     expect(explainCompositeScore(legacy, verdict, checks)!.modules[0]!.cappedBy).toEqual([
       "cache-coverage",
     ]);
+  });
+
+  it("a FAIL that does not cap names its failing checks and reports no cap", () => {
+    const issues = [makeIssue({ id: "h", check: "web-vitals-mobile", severity: "high" })];
+    const checks = [
+      makeCheck({ name: "web-vitals-mobile", status: "fail", issues, data: { pairs: 20 } }),
+    ];
+    const mv = computeModuleVerdicts(checks, issues);
+    const verdict = computeCompositeVerdict(mv, checks, issues);
+    const ex = explainCompositeScore(mv, verdict, checks)!;
+    expect(verdict.score).toBeGreaterThan(FAIL_SCORE_CAP);
+    expect(ex.capped).toBe(false);
+    expect(ex.capBy).toEqual([]);
+    expect(ex.failedBy).toEqual(["web-vitals-mobile"]);
+  });
+
+  it("a v2 report (capped by any FAIL) still reproduces its own headline", () => {
+    const issues = [makeIssue({ id: "h", check: "web-vitals-mobile", severity: "high" })];
+    const checks = [
+      makeCheck({ name: "web-vitals-mobile", status: "fail", issues, data: { pairs: 20 } }),
+    ];
+    const v2mv = computeModuleVerdicts(checks, issues).map((m) => ({
+      ...m,
+      score: FAIL_SCORE_CAP,
+    }));
+    const v2 = { ...computeCompositeVerdict(v2mv, checks, issues), scoreVersion: 2 };
+    const ex = explainCompositeScore(v2mv, v2, checks)!;
+    expect(ex).not.toBeNull();
+    expect(ex.score).toBe(FAIL_SCORE_CAP);
+    expect(ex.modules[0]!.cappedBy).toEqual(["web-vitals-mobile"]);
   });
 
   it("returns null rather than a breakdown that doesn't reproduce the headline", () => {

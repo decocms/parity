@@ -69,6 +69,11 @@ Score interpretation during migration:
 - 95–97: target threshold — benchmark is next
 - ≥ 97: ready for benchmark sign-off
 
+Score and status are separate signals (score v3): a run can read `91 · FAIL` — high findings
+make the status FAIL but only weigh into the score. The score is held at 79 only by a live
+critical finding or a check that failed without a finding. Gate on `status`; track progress
+with `score`.
+
 ## When a parity run produces issues about parity itself
 
 A bug in parity (hanging browser, wrong selector, broken screenshot) is NOT a

@@ -386,12 +386,14 @@ composite blends both, weighted by how many page-pairs each module actually
 analyzed (a module that covered more ground counts for more). `report.json`
 carries the full breakdown under `moduleVerdicts` (one entry per module:
 `score`, `status`, severity counts, `checksRun`, `pagesAnalyzed`, and
-`uncappedScore` — the score before the FAIL cap), and the
+`uncappedScore` — the score before the cap at 79, which since score v3 binds
+only on a live critical finding or a check that failed without a finding, not
+on every FAIL), and the
 top-level `verdict.modulesRun` lists which modules contributed. The CLI
 summary prints a `modules: e2e 72 · seo 91 → composite 78` line, `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off
-100, plus the FAIL cap when it is what sets the number (see
+100, the failing checks next to the score, plus the cap when it is what sets the number (see
 [`reports.md`](./reports.md#why-the-score-is-what-it-is)). Score trend (`previousRun`) only compares
 against a prior run that scored the **same module set** — a `--only e2e` run
 is never diffed against a full run's composite.
