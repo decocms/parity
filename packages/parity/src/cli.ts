@@ -131,6 +131,20 @@ program
   .option("--viewports <list>", "Comma-separated viewports: mobile,desktop", "mobile,desktop")
   .option("--cep <cep>", "CEP for shipping calculation", "01310-100")
   .option(
+    "--prod-cookie <name=value>",
+    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
+    collectCookie,
+    [],
+  )
+  .option("--cand-cookie <name=value>", "Same as --prod-cookie, for the candidate side", collectCookie, [])
+  .option(
+    "--prod-header <Name: value>",
+    "Request header sent on every prod request (all origins — no credentials); repeatable. The header twin of --prod-cookie. Values are redacted in logs and report.json.",
+    collectHeader,
+    [],
+  )
+  .option("--cand-header <Name: value>", "Same as --prod-header, for the candidate side", collectHeader, [])
+  .option(
     "--add-to-cart-timeout <ms>",
     "How long (ms) the add-to-cart step polls for a success signal before failing. Default 3000. Raise/lower to match your site's success-toast lifetime (issue #143).",
     (v) => Number(v),
@@ -209,9 +223,13 @@ program
   )
   .option(
     "--llm-timeout <seconds>",
-    "Hard timeout for the LLM aggregation call (seconds). The run completes in offline mode if the LLM hangs past this. Default: 60.",
+    "Deprecated, no effect: topIssues is ranked deterministically now, there is no LLM aggregation call to time out.",
+  )
+  .option(
+    "--keep-runs <n>",
+    "After the run, delete all but the n newest runs of this prod/cand host pair under --output (other host pairs, runs without a readable report.json and baseline-referenced runs are never touched). 0 keeps everything. Default: 10.",
     (v) => Number(v),
-    60,
+    10,
   )
   .option(
     "--timeout <minutes>",
@@ -237,7 +255,7 @@ program
   )
   .option(
     "--llm-model <overrides>",
-    "Per-feature model override, e.g. visual-diff=claude-opus-5,explain=claude-opus-5. Features: selector-discovery, step-recovery, search-terms, plp-matching, pdp-matching, section-understanding, visual-diff, issue-aggregation, explain, component-detection. Issue #66.",
+    "Per-feature model override, e.g. visual-diff=claude-opus-5,explain=claude-opus-5. Features: selector-discovery, step-recovery, search-terms, plp-matching, pdp-matching, section-understanding, visual-diff, explain, component-detection. Issue #66.",
   )
   .option(
     "--llm-tier-default <tier>",
@@ -249,7 +267,7 @@ program
   )
   .option(
     "--llm-premium",
-    "Bump the reasoning-heavy features (explain/issue-aggregation/visual-diff) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes. Issue #256.",
+    "Bump the reasoning-heavy features (explain/visual-diff) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes. Issue #256.",
   )
   .option(
     "--no-interactive",
@@ -1461,6 +1479,12 @@ program
 /** Commander collector for `--prod-cookie`: validates here so a typo exits 2 instead of throwing mid-capture. */
 function collectCookie(value: string, prev: string[]): string[] {
   if (value.indexOf("=") <= 0) throw new InvalidArgumentError("expected name=value");
+  return [...prev, value];
+}
+
+/** Commander collector for `--prod-header`/`--cand-header`. The error never echoes the value. */
+function collectHeader(value: string, prev: string[]): string[] {
+  if (value.indexOf(":") <= 0) throw new InvalidArgumentError('expected "Name: value"');
   return [...prev, value];
 }
 

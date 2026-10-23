@@ -1,6 +1,6 @@
 import type { BrowserContext } from "playwright";
 import type { Viewport } from "../types/schema.ts";
-import { VIEWPORT_PRESETS } from "./browser.ts";
+import { VIEWPORT_PRESETS, contextPinHeaders } from "./browser.ts";
 
 /**
  * Pre-measurement warm-up for Web Vitals and CLS (the "cold first hit" problem).
@@ -93,12 +93,19 @@ export async function warmBeforeCapture(
   if (!cfg || !browser) return;
   const start = Date.now();
   const cookies = await ctx.cookies(url).catch(() => []);
+  // A pin header selects the variant just like a cookie does: warming without
+  // it fills the cache of the variant the measurement will NOT be served.
+  const headers = contextPinHeaders(ctx);
   for (let i = 0; i < cfg.loads; i++) {
     cfg.stats.loads++;
     const deadline = Date.now() + VITALS_WARM_TIMEOUT_MS;
     let warm: BrowserContext | undefined;
     try {
-      warm = await browser.newContext({ ...VIEWPORT_PRESETS[viewport], ignoreHTTPSErrors: true });
+      warm = await browser.newContext({
+        ...VIEWPORT_PRESETS[viewport],
+        ignoreHTTPSErrors: true,
+        extraHTTPHeaders: headers,
+      });
       if (cookies.length > 0) await warm.addCookies(cookies);
       const page = await warm.newPage();
       // Not `load`: third-party tags hold it back past 15s on real stores (a

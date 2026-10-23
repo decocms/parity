@@ -13,6 +13,8 @@
 import { isCandOnStagingHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
+import { describeMix, stackCounts } from "./variant.ts";
 
 export interface RunCaveat {
   id: string;
@@ -34,6 +36,8 @@ export interface DetectRunCaveatsInput {
   partialReason?: string;
   /** `--cand-is-production` — no staging caveat, the checks judge noindex as a defect. */
   candIsProduction?: boolean;
+  /** `--prod-cookie`/`--prod-header` (or rc `pin.prod`) was given — the A/B split is already handled. */
+  prodPinned?: boolean;
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
@@ -78,6 +82,36 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
         .slice(0, 3)
         .join(", ")}${mismatched.length > 3 ? "…" : ""}). O módulo visual vai apontar diferenças que são de produto, não de migração — leia estrutura e hierarquia, não conteúdo.`,
     });
+  }
+
+  for (const side of ["prod", "cand"] as const) {
+    const mix = describeMix(
+      stackCounts(side === "prod" ? input.prodPages : input.candPages, captureKey),
+    );
+    if (!mix) continue;
+    out.push({
+      id: `${side}-mixed-variants`,
+      level: "warn",
+      summary: `${side} served mixed variants: ${mix} — pin with --${side}-cookie/--${side}-header`,
+      detail: `${side} answered with more than one build in this run (an A/B split between stacks), so its pages are not one reference. Script counts, network volume and vitals of pairs served by different stacks were marked inconclusive. Ask the site owner for the bucket/fallback cookie or header that forces one build, and pass it with --${side}-cookie name=value or --${side}-header "Name: value".`,
+    });
+  }
+  // A uniform run can still have drawn the wrong bucket: say the split exists.
+  if (!input.prodPinned && !out.some((c) => c.id === "prod-mixed-variants")) {
+    const abCookies = new Set(
+      input.prodPages.flatMap((p) =>
+        (p.variant?.signals ?? []).filter((s) => s.startsWith("cookie:")).map((s) => s.slice(7)),
+      ),
+    );
+    if (abCookies.size > 0) {
+      out.push({
+        id: "prod-ab-unpinned",
+        level: "info",
+        summary: `prod sets A/B cookie(s) ${[...abCookies].join(", ")} and no variant was pinned`,
+        detail:
+          "Every page here came from one build, but which one was the bucket each fresh context drew. If prod is splitting traffic between builds, pin the reference with --prod-cookie/--prod-header.",
+      });
+    }
   }
 
   if (!input.llmEnabled) {

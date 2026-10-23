@@ -73,7 +73,7 @@ Three providers, auto-detected in this order — **none required** if you have t
 2. `OPENROUTER_API_KEY` — OpenRouter
 3. **Local `claude` CLI** — uses [`@anthropic-ai/claude-agent-sdk`](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk); goes through your existing Claude plan. No env vars needed
 
-Force with `--llm <anthropic|openrouter|claude-code|none|auto>`. Override per-feature with `--llm-model visual-diff=claude-opus-5,explain=claude-opus-5`, or flatten everything to one tier with `--llm-tier-default <haiku|sonnet|opus>`. Default tiers: **Sonnet** for selector discovery / recovery / matching / vision / aggregation (the structural-reasoning calls), **Haiku** for short copy-list classification (`search-terms`), **Opus** for `explain`. Cost-conscious? Try `--llm-tier-default haiku` and bump features back to Sonnet selectively if you hit selector misses.
+Force with `--llm <anthropic|openrouter|claude-code|none|auto>`. Override per-feature with `--llm-model visual-diff=claude-opus-5,explain=claude-opus-5`, or flatten everything to one tier with `--llm-tier-default <haiku|sonnet|opus>`. Default tiers: **Sonnet** for selector discovery / recovery / matching / vision (the structural-reasoning calls), **Haiku** for short copy-list classification (`search-terms`), **Opus** for `explain`. Cost-conscious? Try `--llm-tier-default haiku` and bump features back to Sonnet selectively if you hit selector misses.
 
 Without any provider, the CLI still runs and outputs raw check results.
 
@@ -85,8 +85,8 @@ Without any provider, the CLI still runs and outputs raw check results.
 ├── report.html       # only with --html/--open, or rendered later by `parity report <runId>`;
 │                     # links to screenshots/ by relative path — keep the two together
 ├── screenshots/      # per-page, per-viewport, per-side; includes pixelmatch heatmaps
-├── har/              # Playwright HARs (one per viewport/side)
-└── traces/           # Playwright traces — drag into trace.playwright.dev
+├── har/              # Playwright HARs, one per viewport/side — only with PARITY_HAR=1
+└── traces/           # Playwright traces (drag into trace.playwright.dev) — only with PARITY_TRACE=1
 ```
 
 ## Presets

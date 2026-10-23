@@ -18,7 +18,6 @@ describe("model tiers (#256)", () => {
   it("--llm-premium bumps reasoning-heavy features to opus, leaves mechanical ones cheap", () => {
     applyModelOverrides({ premium: true });
     expect(resolveModel("explain", "anthropic")).toBe(PROVIDER_MODELS.anthropic.opus);
-    expect(resolveModel("issue-aggregation", "anthropic")).toBe(PROVIDER_MODELS.anthropic.opus);
     expect(resolveModel("visual-diff", "anthropic")).toBe(PROVIDER_MODELS.anthropic.opus);
     // mechanical features stay on their cheaper default
     expect(resolveModel("selector-discovery", "anthropic")).toBe(PROVIDER_MODELS.anthropic.sonnet);
