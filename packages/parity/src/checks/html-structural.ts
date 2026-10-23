@@ -1,17 +1,48 @@
+import * as cheerio from "cheerio";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
+
+const COUNT_TOLERANCE = 2;
 
 export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
+  /** page key → per-tag vendor-origin deltas excluded from the count on a staging host. */
+  const vendorDeltas: Array<{ page: string; lines: string[] }> = [];
 
   for (const pair of pairs) {
     const prodSnap = snapshotDom(pair.prod.html ?? "");
     const candSnap = snapshotDom(pair.cand.html ?? "");
-    const diff = diffDom(prodSnap, candSnap, { countTolerance: 2 });
+    const diff = diffDom(prodSnap, candSnap, { countTolerance: COUNT_TOLERANCE });
+
+    // On a staging host, vendors licensed per domain (pixels, anti-fraud, checkout SDKs like
+    // Trinio's iframe) mount on prod and stay silent on cand, and each one drops its own
+    // <script>/<iframe> into the DOM. Counted raw, that is a `high` on every page that flips by
+    // itself on the domain switch. Count only what the site itself ships (inline, relative, or on
+    // either side's own domain); the vendor delta is reported once, inconclusive, with the origins.
+    if (staging) {
+      const site = new Set(
+        [pair.prod, pair.cand].map((p) => hostDomain(p.finalUrl || p.url)).filter(Boolean),
+      );
+      const lines: string[] = [];
+      for (const tag of ["scripts", "iframes"] as const) {
+        const prod = embeds(pair.prod.html ?? "", tag, site);
+        const cand = embeds(pair.cand.html ?? "", tag, site);
+        delete diff.countsDelta[tag];
+        const d = cand.firstParty - prod.firstParty;
+        if (Math.abs(d) > COUNT_TOLERANCE) {
+          diff.countsDelta[tag] = { prod: prod.firstParty, cand: cand.firstParty, delta: d };
+        }
+        const vendorLine = originDelta(prod.vendor, cand.vendor);
+        if (vendorLine) lines.push(`${tag}: ${vendorLine}`);
+      }
+      if (lines.length > 0) vendorDeltas.push({ page: pair.key, lines });
+    }
 
     // Split the count deltas: structural tags (h1/forms/buttons/…) are a
     // reliable regression signal, but `imgs` (and to a lesser degree `links`)
@@ -36,6 +67,12 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         page: pair.key,
         check: "html-structural-diff",
         summary: `Contagem de elementos divergente em ${pair.key}: ${summary}`,
+        ...(staging
+          ? {
+              details:
+                "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors.",
+            }
+          : {}),
         evidence: [
           { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
           { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
@@ -77,6 +114,19 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     }
   }
 
+  if (vendorDeltas.length > 0) {
+    issues.push({
+      id: "html-structural:staging-vendors",
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: vendorDeltas[0]!.page,
+      check: "html-structural-diff",
+      summary: `Scripts/iframes de terceiros divergentes em ${vendorDeltas.length} página(s) — não contados (cand em host de staging)`,
+      details: `${vendorDeltas.map((v) => `${v.page}\n  ${v.lines.join("\n  ")}`).join("\n")}\n\n${STAGING_NOTE}`,
+    });
+  }
+
   const hasBlocking = issues.some((i) => i.severity === "high" && !i.inconclusive);
   return {
     name: "html-structural-diff",
@@ -86,4 +136,52 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     summary: `${issues.length} divergência(s) estrutural(is) detectada(s)`,
     issues,
   };
+}
+
+function hostDomain(url: string): string | null {
+  try {
+    return registrableDomain(new URL(url).hostname);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Split a page's <script>/<iframe> into what the site ships and what a vendor put there. Inline and
+ * `data:` scripts are the site's own (framework state, deco runtime). A src-less iframe is the
+ * opposite: sites render iframes with a src, vendors (pixels, consent, ads) inject blank ones to
+ * sandbox themselves — so it goes to the vendor bucket, keyed "(sem src)".
+ */
+function embeds(
+  html: string,
+  tag: "scripts" | "iframes",
+  site: Set<string | null>,
+): { firstParty: number; vendor: Map<string, number> } {
+  const $ = cheerio.load(html);
+  let firstParty = 0;
+  const vendor = new Map<string, number>();
+  $(tag === "scripts" ? "script" : "iframe").each((_, el) => {
+    const src = ($(el).attr("src") ?? "").trim();
+    let origin: string | null;
+    if (!src || src === "about:blank") origin = tag === "scripts" ? null : "(sem src)";
+    else if (/^(data|blob|javascript):/i.test(src) || !/^(https?:)?\/\//i.test(src)) origin = null;
+    else {
+      const d = hostDomain(src.startsWith("//") ? `https:${src}` : src);
+      origin = d && !site.has(d) ? d : null;
+    }
+    if (origin == null) firstParty++;
+    else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
+  });
+  return { firstParty, vendor };
+}
+
+/** `checkout.trinio.co ×1→0, criteo.com ×2→1` — only the origins whose counts differ. */
+function originDelta(prod: Map<string, number>, cand: Map<string, number>): string | null {
+  const parts: string[] = [];
+  for (const origin of new Set([...prod.keys(), ...cand.keys()])) {
+    const p = prod.get(origin) ?? 0;
+    const c = cand.get(origin) ?? 0;
+    if (p !== c) parts.push(`${origin} ×${p}→${c}`);
+  }
+  return parts.length > 0 ? parts.join(", ") : null;
 }
