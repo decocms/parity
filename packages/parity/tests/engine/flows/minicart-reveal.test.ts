@@ -22,8 +22,11 @@ function fakePage(
     visible?: string[];
     scopeText?: Record<string, string>;
     revealAfter?: { selector: string; polls: number };
+    /** Selectors laid out but translated outside the viewport (a closed slide-in drawer). */
+    offScreen?: string[];
   } = {},
 ): Page {
+  const offScreen = new Set(opts.offScreen ?? []);
   const visible = new Set(opts.visible ?? []);
   const scopeText = opts.scopeText ?? {};
   const reveal = opts.revealAfter;
@@ -41,6 +44,15 @@ function fakePage(
       first: () => ({
         isVisible: () => Promise.resolve(isVisibleFor(sel)),
         innerText: () => Promise.resolve(scopeText[sel] ?? ""),
+        // Rect probe: off-screen selectors sit right of a 1280×800 viewport.
+        evaluate: () =>
+          Promise.resolve({
+            r: offScreen.has(sel)
+              ? { top: 0, left: 1300, bottom: 800, right: 1700, width: 400, height: 800 }
+              : { top: 0, left: 880, bottom: 800, right: 1280, width: 400, height: 800 },
+            vw: 1280,
+            vh: 800,
+          }),
       }),
       count: () => Promise.resolve(sel in scopeText || isVisibleFor(sel) ? 1 : 0),
     }),
@@ -68,6 +80,14 @@ describe("minicartPanel selector (#149)", () => {
 });
 
 describe("isCartUiVisible — reveal detection (#149)", () => {
+  it("a closed drawer parked off-screen is not revealed (oficina's bare <aside>)", async () => {
+    const sel = "aside:has-text('Sacola')";
+    const page = fakePage({ visible: [sel], offScreen: [sel] });
+    expect(await isCartUiVisible(page, ctxWith())).toBeNull();
+    // ...and the same drawer slid in on screen is.
+    expect(await isCartUiVisible(fakePage({ visible: [sel] }), ctxWith())).toBe(sel);
+  });
+
   it("detects a data-qa/Tailwind drawer via the minicartPanel default (montecarlo case)", async () => {
     // Drawer root is `<div data-qa-minicart class="flex flex-col ...">` — no
     // role=dialog, no `data-minicart`, no cart-ish class. The hardcoded list

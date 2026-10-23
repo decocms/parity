@@ -11,6 +11,11 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
   let totalSteps = 0;
   let failedSteps = 0;
   let asymmetricSkips = 0;
+  // Steps that reached `ok` on BOTH sides — the only ones that compared
+  // anything. `totalSteps` counts every step name seen, including ones that
+  // failed on both sides, which is how "18 step(s), 0 falha(s)" read as a pass
+  // on a run where neither side ever got past add-to-cart.
+  let comparedSteps = 0;
 
   // Was the purchase-journey flow even in scope for this run? If neither
   // side has any flow capture for it, the user didn't request it — skip
@@ -27,7 +32,7 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
       durationMs: Date.now() - start,
       summary: "purchase-journey não estava no escopo do run (sem captura de flow)",
       issues: [],
-      data: { totalSteps: 0, failedSteps: 0, asymmetricSkips: 0 },
+      data: { totalSteps: 0, failedSteps: 0, asymmetricSkips: 0, comparedSteps: 0 },
     };
   }
 
@@ -134,6 +139,43 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
     const candSteps = indexBy(candFlow.steps ?? [], (s) => s.name);
     const allNames = new Set([...prodSteps.keys(), ...candSteps.keys()]);
 
+    // A critical step neither side completed compared nothing: a symmetric
+    // failure is not a regression, but it is not a pass either — the harness
+    // (or both sites) stopped there and everything after it went unjudged.
+    // Absent-on-both counts too: the flow returns early after a failed
+    // add-to-cart, so open-minicart / go-checkout never even get a step.
+    const uncompared = [...CRITICAL_STEPS].filter(
+      (n) => prodSteps.get(n)?.status !== "ok" && candSteps.get(n)?.status !== "ok",
+    );
+    if (uncompared.length > 0 && allNames.size > 0) {
+      const first = uncompared[0]!;
+      const why = [prodSteps.get(first), candSteps.get(first)]
+        .map(
+          (s, i) =>
+            `${i === 0 ? "prod" : "cand"}: ${s ? `${s.status}${s.note ? ` (${s.note.slice(0, 80)})` : ""}` : "não executou"}`,
+        )
+        .join("; ");
+      issues.push({
+        id: `pj:${viewport}:uncompared`,
+        severity: "high",
+        inconclusive: true,
+        category: "functional",
+        check: "purchase-journey-flow",
+        summary: `[${viewport}] inconclusivo — nenhum dos lados completou ${uncompared.map((n) => `"${STEP_LABELS[n] ?? n}"`).join(", ")}; nada a partir daí foi comparado (${why})`,
+        evidence: [prodSteps.get(first), candSteps.get(first)].flatMap((s, i) =>
+          s?.screenshotPath
+            ? [
+                {
+                  kind: "screenshot" as const,
+                  path: s.screenshotPath,
+                  label: i === 0 ? "prod" : "cand",
+                },
+              ]
+            : [],
+        ),
+      });
+    }
+
     for (const name of allNames) {
       totalSteps++;
       const p = prodSteps.get(name);
@@ -156,6 +198,7 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
         continue;
       }
       if (!p || !c) continue;
+      if (p.status === "ok" && c.status === "ok") comparedSteps++;
 
       // Both present — compare
       if (p.status === "ok" && c.status === "failed") {
@@ -210,9 +253,12 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
     status,
     severity: "critical",
     durationMs: Date.now() - start,
-    summary: `${totalSteps} step(s) avaliado(s), ${failedSteps} falha(s), ${asymmetricSkips} skip(s) assimétrico(s)`,
+    // CheckResult.status has no `inconclusive` (report.json is additive-only and
+    // every consumer switches on the four values), so the verdict rides on
+    // `warn` + an `inconclusive` issue, and the summary says it in words.
+    summary: `${status === "warn" && issues.every((i) => i.inconclusive) ? "inconclusivo — " : ""}${totalSteps} step(s) avaliado(s), ${comparedSteps} comparado(s) com ok nos dois lados, ${failedSteps} falha(s), ${asymmetricSkips} skip(s) assimétrico(s)`,
     issues,
-    data: { totalSteps, failedSteps, asymmetricSkips },
+    data: { totalSteps, failedSteps, asymmetricSkips, comparedSteps },
   };
 }
 
