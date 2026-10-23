@@ -80,6 +80,79 @@ describe("fontParity", () => {
     );
     expect(r.status).toBe("pass");
   });
+
+  // oficina.com's prod domain points at the same deco site as cand, plus a
+  // third-party widget that only runs on the production domain and pulls its
+  // own Next.js font file.
+  const OFICINA_PROD = "https://www.oficina.com/";
+  const OFICINA_CAND = "https://oficina-reserva.deco.site/";
+  const ownFonts = (origin: string, files: string[]) => [
+    ...files.map((f) => fontReq(`${origin}fonts/${f}`)),
+    fontReq("https://fonts.gstatic.com/s/publicsans/v14/ijwRs572Xtc6ZYQws9YVwnNGfJ4.woff2"),
+  ];
+  const OFICINA_FILES = [
+    "NoeText-Book.woff2",
+    "NoeText-Italic.woff2",
+    "StelvioGrotesk-Regular.woff2",
+  ];
+
+  it("oficina: a prod-only third-party widget font is informational, not a missing weight", () => {
+    const widget = fontReq(
+      "https://widget.reviews-vendor.io/_next/static/media/0ecabae3741772cf-s.woff2",
+    );
+    const prodNet = [
+      ...ownFonts(OFICINA_PROD, OFICINA_FILES),
+      fontReq(`${OFICINA_PROD}fonts/NoeText-Book.woff2`), // preload + fetch of the same file
+      widget,
+    ];
+    const r = fontParity(
+      makeContext({
+        prodPages: [
+          makePageCapture({
+            url: OFICINA_PROD,
+            finalUrl: OFICINA_PROD,
+            side: "prod",
+            network: prodNet,
+          }),
+        ],
+        candPages: [
+          makePageCapture({
+            url: OFICINA_CAND,
+            finalUrl: OFICINA_CAND,
+            side: "cand",
+            network: ownFonts(OFICINA_CAND, OFICINA_FILES),
+          }),
+        ],
+      }),
+    );
+    expect(r.issues).toEqual([]);
+    expect(r.data?.thirdPartyFonts).toEqual({ prod: [widget.url], cand: [] });
+  });
+
+  it("still reports a first-party weight cand genuinely lacks", () => {
+    const r = fontParity(
+      makeContext({
+        prodPages: [
+          makePageCapture({
+            url: OFICINA_PROD,
+            finalUrl: OFICINA_PROD,
+            side: "prod",
+            network: ownFonts(OFICINA_PROD, OFICINA_FILES),
+          }),
+        ],
+        candPages: [
+          makePageCapture({
+            url: OFICINA_CAND,
+            finalUrl: OFICINA_CAND,
+            side: "cand",
+            network: ownFonts(OFICINA_CAND, ["NoeText-Book.woff2", "StelvioGrotesk-Regular.woff2"]),
+          }),
+        ],
+      }),
+    );
+    expect(r.issues.map((i) => i.id)).toEqual(["font:fewer-fonts"]);
+    expect(r.issues[0]?.details).toMatch(/noetext-italic/);
+  });
 });
 
 describe("navLinksHealth", () => {

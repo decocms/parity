@@ -1,5 +1,6 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
 import type {
   CheckResult,
   Issue,
@@ -37,8 +38,6 @@ const TAB_HELP: Record<string, string> = {
   visualdiff:
     "Per-page pixel + semantic diff between prod and cand screenshots. Pages that didn't change are auto-skipped via the cross-run cache. LLM Vision interprets the heatmap when ANTHROPIC_API_KEY or a local claude CLI is available.",
   seo: "Robots.txt, sitemap, and per-page meta-tag parity between prod and cand. Red rows diverge. Catches noindex / canonical / og:* / JSON-LD regressions that silently destroy organic traffic.",
-  sidebyside:
-    "Live mobile iframe of prod vs cand, with synchronized scroll. Requires `parity serve <runId>` to bypass X-Frame-Options. Mobile viewport is forced via the proxy (Issue #70).",
   issues:
     "Flat list of every issue surfaced by any check, sorted by severity. The Top issues block on the Dashboard is the LLM-aggregated, deduped version of this list.",
   vitals:
@@ -117,6 +116,7 @@ function renderDashboard(run: Run): string {
     </div>
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
+      ${renderVisualParity(run)}
       ${inconclusive ? "" : deltaChip}
       ${renderAcceptedFindings(run)}
       <div class="verdict-sub">${
@@ -133,7 +133,7 @@ function renderDashboard(run: Run): string {
     </div>
   </div>
 
-  ${renderModuleScores(run)}
+  ${renderScoreBreakdown(run)}
 
   <div class="tiles">
     ${tiles.map((t) => renderTile(t)).join("")}
@@ -165,30 +165,71 @@ function renderAcceptedFindings(run: Run): string {
   return line + stale;
 }
 
+const STATUS_COLOR = {
+  pass: "var(--state-good)",
+  warn: "var(--state-warn)",
+  fail: "var(--state-bad)",
+} as const;
+
 /**
- * Per-module score chips (M3 phase B — adaptive scoring), shown when the
- * run has module-scoped data. Intentionally minimal — a small additional
- * block, not a redesign of the dashboard: just `module: score (status)`
- * chips reusing the existing `.score-delta`-style dim text and inline
- * colors already used elsewhere on this dashboard.
+ * Visual parity on its own line, apart from the audits. The headline mixes
+ * "does cand look like prod" with SEO/console/vitals findings, so a site whose
+ * pages all match reads as broken at 68 — this says which half is which.
  */
-function renderModuleScores(run: Run): string {
-  if (!run.moduleVerdicts || run.moduleVerdicts.length === 0) return "";
-  const chips = run.moduleVerdicts
-    .map((mv) => {
-      const color =
-        mv.status === "pass"
-          ? "var(--state-good)"
-          : mv.status === "warn"
-            ? "var(--state-warn)"
-            : "var(--state-bad)";
-      return `<span class="module-chip" title="${esc(mv.checksRun)} check(s) · ${esc(mv.pagesAnalyzed)} page(s) analyzed">
-        <strong>${esc(mv.module)}</strong>
-        <span style="color:${color};font-variant-numeric:tabular-nums">${mv.score}</span>
-      </span>`;
-    })
+function renderVisualParity(run: Run): string {
+  const vd = run.visualDiff;
+  if (!vd || vd.pagesChecked === 0) return "";
+  const all = vd.pagesPassed === vd.pagesChecked;
+  return `<div class="visual-parity" style="color:${all ? STATUS_COLOR.pass : STATUS_COLOR.warn}">
+    <strong>Visual: ${vd.pagesPassed} of ${vd.pagesChecked} page${vd.pagesChecked === 1 ? "" : "s"} match prod</strong>
+    <span>${all ? "no visual difference found" : `${vd.pagesChecked - vd.pagesPassed} with differences — see Visual Diff`}</span>
+  </div>`;
+}
+
+/**
+ * Why the headline is what it is: each module's score, its weight in the
+ * composite and the points it takes off 100, biggest first — plus the FAIL
+ * cap, named, when it is what sets the number. Derived by
+ * `explainCompositeScore` from the same formula as the headline; when that
+ * can't reproduce the headline nothing is drawn rather than a table that
+ * doesn't add up.
+ */
+function renderScoreBreakdown(run: Run): string {
+  const ex = explainCompositeScore(run.moduleVerdicts ?? [], run.verdict, run.checks);
+  if (!ex) return "";
+  const totalLost = ex.modules.reduce((s, m) => s + m.pointsLost, 0);
+  const maxLost = Math.max(...ex.modules.map((m) => m.pointsLost), 0.0001);
+  const capNote = (by: string[]) =>
+    by.length > 0
+      ? `<div class="sb-cap">held at ${FAIL_SCORE_CAP} by FAIL: ${esc(by.join(", "))}</div>`
+      : "";
+  const rows = ex.modules
+    .map(
+      (m) => `<tr>
+        <td><strong>${esc(m.module)}</strong>${capNote(m.cappedBy)}</td>
+        <td><span class="sb-status" style="color:${STATUS_COLOR[m.status]}">${m.status}</span></td>
+        <td class="num" style="color:${STATUS_COLOR[m.status]}">${m.score}</td>
+        <td class="num">${Math.round(m.weightShare * 100)}%<small> · ${m.weight} page${m.weight === 1 ? "" : "s"}</small></td>
+        <td><div class="sb-lost"><span class="sb-bar"><span style="width:${((m.pointsLost / maxLost) * 100).toFixed(1)}%"></span></span><span class="num">−${m.pointsLost.toFixed(1)}</span></div></td>
+      </tr>`,
+    )
     .join("");
-  return `<div class="module-scores" style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px">${chips}</div>`;
+  const headline = ex.capped
+    ? `<div class="sb-capped">Capped at ${FAIL_SCORE_CAP}: the modules average ${ex.uncappedScore}, but any FAIL holds the score at ${FAIL_SCORE_CAP} or below. Triggered by ${esc(ex.failedBy.join(", "))}.</div>`
+    : "";
+  return `<div class="card score-breakdown">
+    <h2>Why ${ex.score}?</h2>
+    <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.${
+      ex.failedBy.length > 0 && !ex.capped
+        ? ` The verdict is FAIL, but the ${FAIL_SCORE_CAP} cap does not bind: the modules already average below it.`
+        : ""
+    }</div>
+    ${headline}
+    <table class="sb-table">
+      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th>Points lost</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>`;
 }
 
 interface Tile {
@@ -1631,139 +1672,6 @@ function renderPromptPanel(run: Run): string {
   </div>`;
 }
 
-interface SbsPair {
-  label: string;
-  prodUrl: string;
-  candUrl: string;
-  /** When true, the URL pair was inferred from a convention, not actually
-   *  captured during the run. The UI shows the button but flagged so the
-   *  user knows the iframe may 404. Issue #77. */
-  inferred?: boolean;
-  /** Tooltip shown on hover; used for the "not captured" state. */
-  tooltip?: string;
-}
-
-/**
- * Heuristic: does a captured URL path look like a PLP, PDP, cart, or
- * checkout page? PLP and PDP are sequential under purchase-journey
- * (PLP first, then a click into PDP); cart/checkout are recognized by
- * keyword.
- */
-function classifyPath(
-  path: string,
-  isFirstNonHome: boolean,
-): "plp" | "pdp" | "cart" | "checkout" | "other" {
-  const lower = path.toLowerCase();
-  if (/\/(checkout|finalizar|finalize)/.test(lower)) return "checkout";
-  if (/\/(cart|carrinho|sacola|bag)/.test(lower)) return "cart";
-  // PLP heuristics: typical category-listing URL conventions
-  if (/\/(c|category|collections|categoria|departamento)\//.test(lower) || /\/loja\//.test(lower))
-    return "plp";
-  // PDP heuristics
-  if (/\/(p|product|produto)\//.test(lower) || /\/dp\//.test(lower)) return "pdp";
-  // Fallback ordering — first non-home page is usually PLP under purchase-journey
-  return isFirstNonHome ? "plp" : "pdp";
-}
-
-function buildSideBySidePairs(run: Run): SbsPair[] {
-  // Single-site runs (`cache-gap`, `audit`) carry no prod baseline, and a
-  // side-by-side of a site against itself says nothing. Bail before the URL
-  // resolution below, which throws on an empty base.
-  if (!run.prodUrl) return [];
-  // Slot map keyed by the role (Home / PLP / PDP / Cart / Checkout) so each
-  // role gets one button — first capture wins. Issue #77.
-  const slots: Partial<
-    Record<"home" | "plp" | "pdp" | "cart" | "checkout", { prodPath?: string; candPath?: string }>
-  > = {
-    home: { prodPath: "/", candPath: "/" },
-  };
-
-  for (const side of ["prod", "cand"] as const) {
-    let seenNonHome = false;
-    for (const fc of run.flowCaptures) {
-      if (fc.side !== side || fc.viewport !== "mobile") continue;
-      for (const p of fc.pages) {
-        const path = pathOf(p.url);
-        if (path === "/" || path === "") continue;
-        const role = classifyPath(path, !seenNonHome);
-        seenNonHome = true;
-        if (role === "other") continue;
-        if (!slots[role]) slots[role] = {};
-        const slot = slots[role];
-        if (!slot) continue;
-        const key = side === "prod" ? "prodPath" : "candPath";
-        if (!slot[key]) slot[key] = path;
-      }
-    }
-  }
-
-  const order: Array<["home" | "plp" | "pdp" | "cart" | "checkout", string]> = [
-    ["home", "Home"],
-    ["plp", "PLP"],
-    ["pdp", "PDP"],
-    ["cart", "Cart"],
-    ["checkout", "Checkout"],
-  ];
-
-  const pairs: SbsPair[] = [];
-  for (const [role, label] of order) {
-    const slot = slots[role];
-    if (!slot) continue;
-    // If only one side captured, fall back to the same path on the other —
-    // common when prod and cand share routes (typical for migrations).
-    const prodPath = slot.prodPath ?? slot.candPath;
-    const candPath = slot.candPath ?? slot.prodPath;
-    if (!prodPath || !candPath) continue;
-    const bothCaptured = slot.prodPath && slot.candPath;
-    pairs.push({
-      label,
-      prodUrl: new URL(prodPath, run.prodUrl).toString(),
-      candUrl: new URL(candPath, run.candUrl).toString(),
-      inferred: !bothCaptured,
-      tooltip: !bothCaptured
-        ? "Path captured on one side only; the other iframe falls back to the same path. May 404 if the migrated site uses different routing."
-        : undefined,
-    });
-  }
-  return pairs;
-}
-
-function renderSideBySidePanel(run: Run): string {
-  const pairs = buildSideBySidePairs(run);
-  if (pairs.length === 0) {
-    return `<div class="empty">No captured URLs available for side-by-side view.</div>`;
-  }
-  return `
-  <div class="card">
-    <h2>Side-by-side mobile</h2>
-    <div class="hint">Compare prod (Fresh, left) with cand (TanStack, right) in mobile viewport. Scroll sync works when the proxy is active OR when the site implements a <code>postMessage</code> handler.</div>
-    <div id="sbs-status" class="sbs-status warn">loading…</div>
-    <div class="sbs-toolbar">
-      ${pairs
-        .map(
-          (p, i) =>
-            `<button data-sbs-btn="${i}"${p.inferred ? ` class="sbs-btn-inferred" title="${esc(p.tooltip ?? "")}"` : ""}>${esc(p.label)}${p.inferred ? ' <span class="sbs-btn-flag">?</span>' : ""}</button>`,
-        )
-        .join("")}
-      <label class="label"><input type="checkbox" id="sbs-sync" checked/> Synchronized scroll</label>
-      <div class="toolbar-right">tip: use <code>parity serve &lt;runId&gt;</code> to bypass X-Frame-Options</div>
-    </div>
-    <div class="sbs-container">
-      <div class="sbs-frame">
-        <div class="frame-title">prod (Fresh)</div>
-        <div class="frame-url" id="sbs-url-prod">${esc(pairs[0]!.prodUrl)}</div>
-        <iframe id="sbs-prod" class="sbs-iframe" src="" sandbox="allow-same-origin allow-scripts allow-forms allow-popups" loading="lazy"></iframe>
-      </div>
-      <div class="sbs-frame">
-        <div class="frame-title">cand (TanStack)</div>
-        <div class="frame-url" id="sbs-url-cand">${esc(pairs[0]!.candUrl)}</div>
-        <iframe id="sbs-cand" class="sbs-iframe" src="" sandbox="allow-same-origin allow-scripts allow-forms allow-popups" loading="lazy"></iframe>
-      </div>
-    </div>
-    <script>window.__parity_sbs = ${JSON.stringify({ pairs })};</script>
-  </div>`;
-}
-
 interface NavEntry {
   tab: string;
   label: string;
@@ -1799,7 +1707,6 @@ function buildNav(run: Run): NavEntry[] {
     { tab: "summary", label: "Dashboard", icon: "🏠" },
     { tab: "visualdiff", label: "Visual Diff", icon: "🖼", count: run.visualDiff?.pagesWithDiffs },
     { tab: "seo", label: "SEO", icon: "🔍", count: run.seo?.issues.length },
-    { tab: "sidebyside", label: "Side-by-side", icon: "⇆" },
     { tab: "issues", label: "Issues", icon: "⚠", count: run.issues.length },
     { tab: "vitals", label: "Vitals", icon: "📊" },
     { tab: "cache", label: "Cache", icon: "💾" },
@@ -1887,10 +1794,6 @@ export function renderHtmlReport(run: Run, runDir: string): string {
       <section class="panel" data-panel="seo">
         ${tabHelp(TAB_HELP.seo)}
         ${renderSeoPanel(run, runDir)}
-      </section>
-      <section class="panel" data-panel="sidebyside">
-        ${tabHelp(TAB_HELP.sidebyside)}
-        ${renderSideBySidePanel(run)}
       </section>
       <section class="panel" data-panel="issues">
         ${tabHelp(TAB_HELP.issues)}

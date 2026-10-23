@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeCompositeVerdict, computeModuleVerdicts } from "../../src/engine/verdict.ts";
 import { renderHtmlReport } from "../../src/report/render.ts";
 import type {
   CheckResult,
@@ -39,7 +40,6 @@ describe("renderHtmlReport — structure", () => {
     const tabs = [
       "summary",
       "seo",
-      "sidebyside",
       "issues",
       "vitals",
       "cache",
@@ -52,6 +52,9 @@ describe("renderHtmlReport — structure", () => {
       expect(html).toContain(`data-tab="${tab}"`);
       expect(html).toContain(`data-panel="${tab}"`);
     }
+    // Side-by-side moved to `parity cockpit`; the report no longer carries it.
+    expect(html).not.toContain('data-tab="sidebyside"');
+    expect(html).not.toContain("__parity_sbs");
     expect(html).not.toContain('data-tab="diff"');
     expect(html).not.toContain('data-panel="diff"');
     expect(html).not.toContain('data-tab="visualdiff"');
@@ -364,6 +367,50 @@ describe("renderHtmlReport — requested vs measured page pairs (#480)", () => {
     );
     expect(ok).toContain("all 1 measured as requested");
     expect(renderHtmlReport(makeRun(), "/tmp")).not.toContain("requested prod");
+  });
+});
+
+describe("renderHtmlReport — score breakdown", () => {
+  function cappedRun(over: Partial<Run> = {}): Run {
+    const checks = [
+      makeCheck({ name: "cache-coverage", status: "fail", data: { pairs: 1 } }),
+      makeCheck({ name: "web-vitals-mobile", data: { pairs: 20 } }),
+    ];
+    const moduleVerdicts = computeModuleVerdicts(checks, []);
+    return makeRun({
+      checks,
+      moduleVerdicts,
+      verdict: computeCompositeVerdict(moduleVerdicts, checks, []),
+      ...over,
+    });
+  }
+
+  it("names the FAIL cap and the check that triggered it", () => {
+    const html = renderHtmlReport(cappedRun(), "/tmp/run");
+    expect(html).toContain("Why 79?");
+    expect(html).toMatch(/Capped at 79: the modules average \d+/);
+    expect(html).toContain("Triggered by cache-coverage");
+    expect(html).toContain("held at 79 by FAIL: cache-coverage");
+  });
+
+  it("draws nothing when there are no module verdicts to explain the score with", () => {
+    const html = renderHtmlReport(cappedRun({ moduleVerdicts: undefined }), "/tmp/run");
+    expect(html).not.toContain("Why 79?");
+  });
+
+  it("puts visual parity on its own line, apart from the audits", () => {
+    const visualDiff = {
+      pagesChecked: 14,
+      pagesWithDiffs: 1,
+      pagesPassed: 13,
+      pagesFailed: 0,
+      llmCallsUsed: 1,
+      parityOk: false,
+      pagesFromCache: 0,
+      results: [],
+    } satisfies VisualDiffSummary;
+    const html = renderHtmlReport(cappedRun({ visualDiff }), "/tmp/run");
+    expect(html).toContain("Visual: 13 of 14 pages match prod");
   });
 });
 

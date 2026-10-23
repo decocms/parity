@@ -1,5 +1,10 @@
 import { type ModuleName, moduleOfCheck } from "../checks/modules.ts";
-import type { CheckResult, Issue, Verdict } from "../types/schema.ts";
+import type {
+  CheckResult,
+  Issue,
+  ModuleVerdict as StoredModuleVerdict,
+  Verdict,
+} from "../types/schema.ts";
 
 /**
  * Shared verdict/score computation — single source of truth for
@@ -170,6 +175,8 @@ export interface ModuleVerdict {
   low: number;
   checksRun: number;
   pagesAnalyzed: number;
+  /** `score` before `FAIL_SCORE_CAP`, so the report can say when the cap is what holds it down. */
+  uncappedScore: number;
 }
 
 /**
@@ -209,7 +216,8 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
     const checksWarn = modChecks.filter((c) => c.status === "warn").length;
 
     const pagesAnalyzed = derivePagesAnalyzed(modChecks, modIssues);
-    let { score } = computeScore(modIssues, { pagesAnalyzed });
+    const uncappedScore = computeScore(modIssues, { pagesAnalyzed }).score;
+    let score = uncappedScore;
 
     const status: ModuleVerdict["status"] =
       counts.critical > 0 || checksFailed > 0
@@ -229,12 +237,18 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
       low: counts.low,
       checksRun: modChecks.length,
       pagesAnalyzed,
+      uncappedScore,
     });
   }
 
   // Deterministic order for rendering/tests.
   result.sort((a, b) => a.module.localeCompare(b.module));
   return result;
+}
+
+/** Floored at 1 so a module with 0 analyzed pages still counts instead of dividing by zero. */
+function moduleWeight(mv: { pagesAnalyzed: number }): number {
+  return Math.max(1, mv.pagesAnalyzed);
 }
 
 /**
@@ -268,7 +282,7 @@ export function computeCompositeVerdict(
   let weightSum = 0;
   let totalPagesAnalyzed = 0;
   for (const mv of moduleVerdicts) {
-    const weight = Math.max(1, mv.pagesAnalyzed);
+    const weight = moduleWeight(mv);
     weightedScoreSum += mv.score * weight;
     weightSum += weight;
     totalPagesAnalyzed = Math.max(totalPagesAnalyzed, mv.pagesAnalyzed);
@@ -301,5 +315,94 @@ export function computeCompositeVerdict(
     checksFailed,
     checksSkipped,
     modulesRun: moduleVerdicts.map((mv) => mv.module).sort(),
+  };
+}
+
+interface ModuleContribution {
+  module: string;
+  score: number;
+  status: StoredModuleVerdict["status"];
+  /** Pages analyzed, floored at 1 — the module's weight in the composite. */
+  weight: number;
+  /** Share of the composite this module carries, 0..1. */
+  weightShare: number;
+  /** Points this module takes off 100: (100 − score) × weightShare. Unrounded. */
+  pointsLost: number;
+  /** What holds this module at `FAIL_SCORE_CAP`; empty when the cap did not bind. */
+  cappedBy: string[];
+}
+
+interface CompositeExplanation {
+  /** Sorted by `pointsLost`, biggest first. */
+  modules: ModuleContribution[];
+  /** The weighted average before the composite fail cap; ≈ 100 − Σ pointsLost. */
+  uncappedScore: number;
+  score: number;
+  /** True when the composite `FAIL_SCORE_CAP` is what sets the headline. */
+  capped: boolean;
+  /** Why the verdict is FAIL (failed checks, critical issues) — the cap's trigger. */
+  failedBy: string[];
+}
+
+/**
+ * Explain a composite headline as per-module deductions, with the SAME weights
+ * `computeCompositeVerdict` used — it re-derives the number rather than
+ * describing it. A 68 reads as "broken" until you see it is one heavy module
+ * (SEO on 23 pages) and a few light ones; the average alone can't say which.
+ *
+ * Returns null when the re-derivation does not reproduce `verdict.score` (an
+ * inconclusive run, a legacy flat verdict, a page-pair override): a breakdown
+ * that doesn't add up to the headline is worse than none.
+ */
+export function explainCompositeScore(
+  moduleVerdicts: StoredModuleVerdict[],
+  verdict: Verdict,
+  checks: CheckResult[],
+): CompositeExplanation | null {
+  if (moduleVerdicts.length === 0 || verdict.status === "inconclusive") return null;
+  const weightSum = moduleVerdicts.reduce((s, mv) => s + moduleWeight(mv), 0);
+  const failedChecks = (mod?: string) =>
+    checks
+      .filter((c) => c.status === "fail" && (mod === undefined || moduleOfCheck(c.name) === mod))
+      .map((c) => c.name);
+  const criticalNote = (n: number) => (n > 0 ? [`${n} critical issue${n === 1 ? "" : "s"}`] : []);
+
+  const modules = moduleVerdicts
+    .map((mv): ModuleContribution => {
+      const weightShare = moduleWeight(mv) / weightSum;
+      // Reports written before `uncappedScore` existed: a failing module sitting exactly on the
+      // cap is the best evidence left that the cap bound.
+      const capBound =
+        mv.status === "fail" &&
+        (mv.uncappedScore !== undefined
+          ? mv.uncappedScore > mv.score
+          : mv.score === FAIL_SCORE_CAP);
+      return {
+        module: mv.module,
+        score: mv.score,
+        status: mv.status,
+        weight: moduleWeight(mv),
+        weightShare,
+        pointsLost: (100 - mv.score) * weightShare,
+        cappedBy: capBound ? [...failedChecks(mv.module), ...criticalNote(mv.critical)] : [],
+      };
+    })
+    .sort((a, b) => b.pointsLost - a.pointsLost || a.module.localeCompare(b.module));
+
+  // Same arithmetic, in the same order, as `computeCompositeVerdict` — `100 − Σ pointsLost` is
+  // equal on paper but can round the other way on a .5 in floating point.
+  const uncappedScore = Math.round(
+    moduleVerdicts.reduce((s, mv) => s + mv.score * moduleWeight(mv), 0) / weightSum,
+  );
+  const failed = verdict.status === "fail";
+  if ((failed ? Math.min(uncappedScore, FAIL_SCORE_CAP) : uncappedScore) !== verdict.score) {
+    return null;
+  }
+  return {
+    modules,
+    uncappedScore,
+    score: verdict.score,
+    capped: failed && uncappedScore > FAIL_SCORE_CAP,
+    failedBy: failed ? [...failedChecks(), ...criticalNote(verdict.critical)] : [],
   };
 }

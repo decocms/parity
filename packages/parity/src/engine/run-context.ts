@@ -10,6 +10,7 @@
  * This is deliberately not a scoring change. It labels the run; it does not move the verdict.
  */
 
+import { isCandOnStagingHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 
@@ -31,6 +32,8 @@ export interface DetectRunCaveatsInput {
   llmEnabled: boolean;
   partial?: boolean;
   partialReason?: string;
+  /** `--cand-is-production` — no staging caveat, the checks judge noindex as a defect. */
+  candIsProduction?: boolean;
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
@@ -52,6 +55,16 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       summary: "Referência (prod) medida num dev server",
       detail:
         "O lado de referência também é local, então a comparação mede duas máquinas de desenvolvimento — útil para regressão relativa, não para números absolutos.",
+    });
+  }
+
+  if (isCandOnStagingHost(input.prodPages, input.candPages, input.candIsProduction)) {
+    out.push({
+      id: "cand-staging-host",
+      level: "warn",
+      summary: "Candidato num host de staging — noindex e terceiros não julgados",
+      detail:
+        "cand está noutro host e marca noindex em todas as páginas que prod indexa: é o comportamento de um host de staging (deco marca noindex fora do domínio de produção). noindex/nofollow, terceiros ausentes e requests a terceiros que falham só em cand ficaram inconclusivos. Reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.",
     });
   }
 

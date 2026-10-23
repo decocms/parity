@@ -9,7 +9,7 @@ export interface ServeOptions {
   open?: boolean;
 }
 
-export interface ServeRunOptions {
+interface ServeRunOptions {
   port?: number;
   open?: boolean;
   label?: string;
@@ -17,12 +17,9 @@ export interface ServeRunOptions {
 
 /**
  * Start a local HTTP server serving a run directory (report.html + iframe proxy)
- * and block until SIGINT/SIGTERM. Used by both `parity serve` and `parity run --open`.
+ * and block until SIGINT/SIGTERM.
  */
-export async function serveRunAndBlock(
-  runDir: string,
-  opts: ServeRunOptions = {},
-): Promise<number> {
+async function serveRunAndBlock(runDir: string, opts: ServeRunOptions = {}): Promise<number> {
   let handle: ServerHandle;
   try {
     handle = await startProxyServer(runDir, { port: opts.port });

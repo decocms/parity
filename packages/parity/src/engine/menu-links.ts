@@ -15,6 +15,10 @@ export const HAMBURGER_SELECTORS = [
   "button.hamburger",
   ".hamburger",
   'label[for*="menu" i]',
+  // Last resort: an unlabeled icon button — just an <svg>, no sr-only text
+  // (deco's oficina header). Search/cart icons carry an sr-only name, so they
+  // fail `only-child`; a wrong hit opens nothing and yields no links anyway.
+  "header button:has(> svg:only-child)",
 ];
 
 // Account / login / cart links. On mobile these are often the ONLY visible

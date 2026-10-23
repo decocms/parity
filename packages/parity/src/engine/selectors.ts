@@ -35,7 +35,10 @@ export const DEFAULT_SELECTORS = {
     "main a[href*='/p?']",
   ],
   buyButton: [
-    // Data attrs first
+    // Data attrs first. `data-deco="add-to-cart"` is the hook deco storefronts
+    // put on the real CTA (also what their analytics listen to) — text matches
+    // like `:has-text('Comprar')` also hit sticky-bar copies and size sheets.
+    "[data-deco='add-to-cart']",
     "[data-buy-button]",
     "[data-testid='add-to-cart']",
     // Lowercase variants (Deco TanStack stores like bagaggio render the
@@ -61,6 +64,9 @@ export const DEFAULT_SELECTORS = {
     "[aria-label*='carrinho' i]",
     "[aria-label*='cart' i]",
     "header button:has([data-cart-icon])",
+    // Icon buttons whose only name is sr-only text ("Ir para sacola de compras").
+    "header button.cart-link",
+    "header button:has(.sr-only:text-matches('sacola|carrinho|cart', 'i'))",
     "header a[href='/checkout']",
   ],
   cepInputPdp: [
@@ -98,6 +104,11 @@ export const DEFAULT_SELECTORS = {
     "[data-checkout-button]",
     "a:text-is('Finalizar')",
     "button:text-is('Finalizar')",
+    // "Continuar" is too generic page-wide; inside an open cart drawer it is
+    // the checkout CTA (oficina's minicart).
+    "aside button:has-text('Continuar')",
+    "aside a:has-text('Continuar')",
+    "[role='dialog'] button:has-text('Continuar')",
   ],
   sizeSwatch: [
     "[data-size]:not([disabled]):not([aria-disabled='true']):not(.unavailable):not(.sold-out)",
@@ -110,10 +121,17 @@ export const DEFAULT_SELECTORS = {
     "[aria-label*='Tamanho ']:not([disabled]):not([aria-disabled='true'])",
     "button[aria-label*='tamanho' i]:not([aria-disabled='true']):not([disabled])",
     "button[aria-label*='size' i]:not([aria-disabled='true']):not([disabled])",
+    // Radio pickers (deco Fresh: `<input type=radio name=size class="opacity-0
+    // absolute peer">` + sibling `<label for>`). Target the input itself — it
+    // sits on top of the label, so a label click is intercepted (oficina).
+    "input[type='radio'][name*='size' i]:not([disabled])",
+    "input[type='radio'][name*='tamanho' i]:not([disabled])",
+    "label:has(input[name*='size' i]:not([disabled])) ",
     "[data-testid='size-selector'] button:not([disabled]):not(.unavailable)",
     ".size-selector button:not([disabled]):not(.unavailable):not(.sold-out)",
-    "[class*='size'] button:not([disabled]):not(.unavailable)",
-    "label:has(input[name*='size' i]:not([disabled])) ",
+    // Last resort, and a loose one: Tailwind's `size-5` puts "size" in half the
+    // classes on a page — on oficina this matched the wishlist heart.
+    "[class*='size'] button:not([disabled]):not(.unavailable):not([aria-label*='favorit' i]):not([aria-label*='wishlist' i])",
   ],
   colorSwatch: [
     "[data-color]:not([disabled]):not([aria-disabled='true']):not(.unavailable):not(.sold-out)",
@@ -122,7 +140,8 @@ export const DEFAULT_SELECTORS = {
     "button[aria-label*='color' i]:not([aria-disabled='true']):not([disabled])",
     "[data-testid='color-selector'] button:not([disabled]):not(.unavailable)",
     ".color-swatch:not(.unavailable):not(.sold-out)",
-    "[class*='color'] button:not([disabled]):not(.unavailable)",
+    // Same Tailwind trap as sizeSwatch (`transition-colors`, `text-color-…`).
+    "[class*='color'] button:not([disabled]):not(.unavailable):not([aria-label*='favorit' i]):not([aria-label*='wishlist' i])",
   ],
   variantRow: [
     "[data-sku-row]",
@@ -157,6 +176,7 @@ export const DEFAULT_SELECTORS = {
     ".cart-count",
     ".minicart__count",
     "[class*='cart-count']",
+    "[class*='cart-quantity']",
     "[class*='CartCount']",
     "[aria-label*='itens' i][role='status']",
     "header [data-minicart-trigger] [class*='badge']",
@@ -254,6 +274,10 @@ export const DEFAULT_SELECTORS = {
     "[class*='minicart' i]",
     "[class*='cart-drawer' i]",
     "[class*='drawer-cart' i]",
+    // deco Fresh drawers can be a bare `<aside>` portalled to <body>, with no
+    // attribute at all (oficina) — its heading text is the only handle.
+    "aside:has-text('Sacola')",
+    "aside:has-text('Carrinho')",
   ],
   cartItemRow: [
     "[data-cart-item]",
