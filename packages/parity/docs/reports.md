@@ -70,6 +70,9 @@ The same breakdown is available to agents without HTML:
 The report no longer has a **Side-by-side** tab: the live prod × cand view is
 `parity cockpit --prod <url> --cand <url>`. `--section sidebyside` exits 1 and says so.
 
+Nor a **Prompt LLM** tab: it only pasted `parity prompt <runId>`'s Markdown into the page. Run
+the command for the same brief on stdout. `--section prompt` exits 1 and says so.
+
 ## Template kits
 
 Two copy-paste kits live in [`templates/`](../templates). Neither is imported by the CLI — they

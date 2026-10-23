@@ -31,6 +31,13 @@ export interface ReportCommandOptions {
   planDir?: string;
 }
 
+const REMOVED_SECTIONS: Record<string, string> = {
+  // The cockpit does prod × cand live now.
+  sidebyside: "use `parity cockpit --prod <url> --cand <url>` for the live prod × cand view.",
+  // The tab only rendered `buildLlmPrompt` into the page; the command emits the same Markdown.
+  prompt: "use `parity prompt <runId>` for the LLM-ready Markdown.",
+};
+
 /**
  * Open or extract from a saved run's report. Default action: open
  * `report.html` in the system browser. With `--section <name>`, prints the
@@ -76,14 +83,12 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
   }
 
   if (opts.section) {
-    // The Side-by-side tab is gone (the cockpit does prod × cand live now), but scripts written
-    // against it still pass the name. Say where it went instead of "unknown section", and exit
-    // non-zero: an empty stdout with exit 0 reads as "extracted, nothing in it".
-    if ((opts.section as string) === "sidebyside") {
+    // Removed tabs whose names scripts still pass. Say where each went instead of "unknown
+    // section", and exit non-zero: an empty stdout with exit 0 reads as "extracted, nothing in it".
+    const movedTo = REMOVED_SECTIONS[opts.section as string];
+    if (movedTo) {
       console.error(
-        chalk.yellow(
-          "⚠ section `sidebyside` was removed from the report — use `parity cockpit --prod <url> --cand <url>` for the live prod × cand view.",
-        ),
+        chalk.yellow(`⚠ section \`${opts.section}\` was removed from the report — ${movedTo}`),
       );
       return 1;
     }

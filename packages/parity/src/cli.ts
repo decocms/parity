@@ -955,7 +955,7 @@ program
   .option("--output <dir>", "Output directory", "./parity-output")
   .option(
     "--section <name>",
-    "Extract one tab to stdout instead of opening the report. Valid names: summary, visualdiff, seo, issues, vitals, cache, checks, prompt, pages, console, network, diff.",
+    "Extract one tab to stdout instead of opening the report. Valid names: summary, visualdiff, seo, issues, vitals, cache, checks, pages, console, network, diff.",
   )
   .option(
     "--json",
