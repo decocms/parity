@@ -154,6 +154,12 @@ export const PageCapture = z.object({
    * report.json files written after that strip. Issue #411.
    */
   html: z.string().optional(),
+  /**
+   * The page answered (status > 0) but its HTML could not be read — `page.content()` threw or
+   * outlived its cap, even after one retry. `html` is then "", which is NOT an empty page: HTML
+   * checks must treat this side as unread (inconclusive), never as a page with no links/meta.
+   */
+  htmlSnapshotFailed: z.boolean().optional(),
   /** Representative value per metric — the median across runs when captured with `runs > 1`, else the single sample. */
   vitals: WebVitals,
   /** Full per-metric stats (median/p75/min/max + raw samples), present only when captured with `runs > 1`. Issue #179. */

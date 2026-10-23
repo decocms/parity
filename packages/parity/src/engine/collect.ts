@@ -909,6 +909,37 @@ export interface CaptureOptions {
   newSampleContext?: () => Promise<BrowserContext>;
 }
 
+/** `page.content()` raced against `capMs`; "" when it throws (navigation, closed page) or loses. */
+async function readHtml(page: Page, capMs: number): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const html = await Promise.race([
+    page.content().catch(() => ""),
+    new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(""), capMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  return html;
+}
+
+/**
+ * The page's HTML, read once within `firstCapMs` and retried once on a fixed cap when that
+ * comes back empty. "" only when both reads fail.
+ *
+ * The snapshot is the last thing capturePage does, so on a slow page (heavy mobile PLP: scroll +
+ * skeleton wait + a 15s full-page screenshot) the budget is already spent and `remaining()`
+ * bottoms out at 500ms — too short to serialize a big DOM. The race resolved "" on a page whose
+ * screenshot showed it fully rendered, and every HTML check read that as a page with no links,
+ * no title, no canonical (oficina, /roupas/camisetas-off mobile). The retry's fixed cap is paid
+ * for by the outer deadline's SAFETY_MARGIN_MS.
+ */
+export async function snapshotHtml(page: Page, firstCapMs: number): Promise<string> {
+  const html = await readHtml(page, firstCapMs);
+  if (html) return html;
+  await page.waitForLoadState("load", { timeout: 2_000 }).catch(() => undefined);
+  return readHtml(page, 5_000);
+}
+
 export async function capturePage(page: Page, opts: CaptureOptions): Promise<PageCapture> {
   // Before `start`: warming is its own bounded cost and must not eat the
   // capture's budget, nor show up in `durationMs`. No-op unless the run
@@ -948,6 +979,10 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     side: opts.side,
     durationMs: Date.now() - start,
     html,
+    // page.content() never returns "" for a document that answered (an empty one serializes to
+    // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
+    // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
+    ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
     vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
     vitalsStats,
     vitalsFullPage: vitalsFullPage ?? undefined,
@@ -1214,10 +1249,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       opts.viewport,
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
-    html = await Promise.race([
-      page.content().catch(() => ""),
-      new Promise<string>((resolve) => setTimeout(() => resolve(""), Math.min(5_000, remaining()))),
-    ]);
+    html = await snapshotHtml(page, Math.min(5_000, remaining()));
 
     dlog(
       opts.side,
@@ -1271,17 +1303,21 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   // when a wedged CDP socket prevents the event loop from advancing.
   const SAFETY_MARGIN_MS = 10_000;
   const outerDeadlineMs = overallBudgetMs + SAFETY_MARGIN_MS;
+  // The timer is cleared once the race settles: left armed, it fired 70s later on every page
+  // that finished in time and pushed a bogus `[capture-timeout]` into the capture it had
+  // already returned (the console array is shared by reference).
+  let outerTimer: ReturnType<typeof setTimeout> | undefined;
   const result = await Promise.race([
     inner(),
-    new Promise<PageCapture>((resolve) =>
-      setTimeout(() => {
+    new Promise<PageCapture>((resolve) => {
+      outerTimer = setTimeout(() => {
         state.console.push({
           type: "error",
           text: `[capture-timeout] capturePage exceeded ${outerDeadlineMs}ms outer deadline — returning partial capture`,
         });
         resolve(buildPartial());
-      }, outerDeadlineMs),
-    ),
+      }, outerDeadlineMs);
+    }),
     disconnectPromise.then((): PageCapture => {
       state.console.push({
         type: "error",
@@ -1290,6 +1326,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       return buildPartial();
     }),
   ]);
+  clearTimeout(outerTimer);
   browser?.off("disconnected", handleBrowserDisconnect);
   page.off("crash", handlePageCrash);
   return result;
