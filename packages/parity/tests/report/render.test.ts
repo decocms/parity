@@ -366,3 +366,14 @@ describe("renderHtmlReport — requested vs measured page pairs (#480)", () => {
     expect(renderHtmlReport(makeRun(), "/tmp")).not.toContain("requested prod");
   });
 });
+
+describe("report theme", () => {
+  it("sets the theme in <head>, before the stylesheet, so a light reader sees no dark flash", () => {
+    const html = renderHtmlReport(makeRun(), "/tmp/run");
+    const head = html.slice(0, html.indexOf("</head>"));
+    const boot = head.indexOf("parity-theme");
+    expect(boot).toBeGreaterThan(-1);
+    expect(boot).toBeLessThan(head.indexOf("<style>"));
+    expect(head).toContain("prefers-color-scheme: light");
+  });
+});
