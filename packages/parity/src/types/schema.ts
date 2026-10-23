@@ -641,7 +641,7 @@ export const ModuleVerdict = z.object({
   low: z.number(),
   checksRun: z.number(),
   pagesAnalyzed: z.number(),
-  /** `score` before the FAIL cap (79). Optional: absent on reports written before it existed. */
+  /** `score` before the cap at 79 (`capTriggers`). Optional: absent on reports written before it existed. */
   uncappedScore: z.number().optional(),
 });
 export type ModuleVerdict = z.infer<typeof ModuleVerdict>;

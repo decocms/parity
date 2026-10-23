@@ -50,9 +50,11 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
 
 ```ts
 {
-  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 2, pagesAnalyzed, critical, high, medium, low },
-  // score v2 = 100·e^(-penaltyDensity/35), penaltyDensity = Σ severity weights ÷ pagesAnalyzed.
-  // Any FAIL verdict (critical issue or failed check) caps it at 79. It's a progress meter: it RISES as issues get fixed.
+  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 3, pagesAnalyzed, critical, high, medium, low },
+  // score = 100·e^(-penaltyDensity/35), penaltyDensity = Σ severity weights ÷ pagesAnalyzed.
+  // v3: capped at 79 only by a live critical finding or a check that failed with no finding (it threw).
+  // A FAIL from high findings keeps status "fail" but the score stays the formula — "91 · FAIL" is valid;
+  // read status for the gate, score for progress. It's a progress meter: it RISES as issues get fixed.
   previousRun?: { id, timestamp, score, scoreDelta },  // trend vs last comparable run (same hosts + scoreVersion)
   topIssues: Issue[],       // LLM-ranked, deduplicated; usually 5-10 items
   issues: Issue[],          // all raw issues from every check

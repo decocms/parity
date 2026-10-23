@@ -37,9 +37,14 @@ to a client: the headline alone hides how much was accepted rather than fixed.
 
 The dashboard explains its own headline. Under the score sits a **Why NN?** table: one row
 per module with its status, score, weight in the composite (share of pages analyzed) and the
-points it takes off 100, biggest first — `seo · fail · 42 · 28% · −16.1`. When a FAIL verdict
-is what holds the number at 79, the table says so and names the failed checks or critical
-issues that triggered it; a module held at 79 on its own row says the same. The rows are
+points it takes off 100, biggest first — `seo · fail · 42 · 28% · −16.1`. A FAIL verdict names
+its failing checks right under the heading — `91 · FAIL — status from console-errors-baseline,
+web-vitals-mobile` — because since score v3 a FAIL no longer pins the number: the score is held
+at 79 only by a live critical finding (not inconclusive, not accepted) or by a check that failed
+without producing any finding (one that threw). High findings are already weighed by the
+formula; capping on them froze real runs at 79 for the whole migration. When the cap is what
+sets the number, the table says so and names what triggered it; a module held at 79 on its own
+row says the same. v2 reports keep their v2 explanation (any FAIL capped). The rows are
 re-derived with the composite's own formula (`explainCompositeScore` in
 `src/engine/verdict.ts`) and must reproduce the headline — if they can't (a legacy flat verdict,
 an inconclusive run), the table is left out rather than drawn wrong.

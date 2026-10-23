@@ -16,7 +16,7 @@ import type {
  *   totalPenalty = Σ weight(severity) over non-inconclusive issues
  *   normalized   = totalPenalty / max(1, pagesAnalyzed)
  *   score        = round(100 · e^(-normalized / DECAY_K))
- *   if verdict status is "fail" → score = min(score, FAIL_SCORE_CAP)
+ *   if `capTriggers` finds anything → score = min(score, FAIL_SCORE_CAP)
  *
  * Why not the old linear `100 - Σweights`: checks emit one issue per
  * occurrence — per (page × viewport) pair, per robots.txt user-agent,
@@ -51,15 +51,46 @@ const SEVERITY_WEIGHTS: Record<Issue["severity"], number> = {
 const DECAY_K = 35;
 
 /**
- * Any FAIL verdict — a critical issue OR a failed check (checks like
- * meta-seo/html-structural set status "fail" on non-critical issues) —
- * caps the score below 80 so "status FAIL, score 91" can't happen.
- * Applied in `computeVerdict`, where the status is known.
+ * The ceiling a score sits under while something the formula can't weigh is wrong — see
+ * `capTriggers` for what that is. Applied where the checks are known (`computeVerdict`,
+ * `computeModuleVerdicts`, `computeCompositeVerdict`).
  */
 export const FAIL_SCORE_CAP = 79;
 
-/** Bumped when the formula changes — fences cross-version score deltas. */
-export const SCORE_VERSION = 2;
+/**
+ * Bumped when the formula changes — fences cross-version score deltas.
+ * v3: the cap binds on `capTriggers`, no longer on every FAIL status.
+ */
+export const SCORE_VERSION = 3;
+
+/**
+ * What holds a score at `FAIL_SCORE_CAP`. Empty → the score is the formula, whatever the status.
+ *
+ * v2 capped on ANY fail status, and most checks set `fail` on a single high finding
+ * (console-errors, web-vitals, html-structural, visual…). A real run carries a high somewhere
+ * almost always, so the headline froze at 79 for the whole migration: one run whose modules
+ * averaged 91 printed 79, and fixing everything but those highs would still have printed 79. A
+ * progress meter that doesn't move is not one. The highs already weigh 8 each in the formula and
+ * the status still says FAIL; the cap only has to cover what the formula cannot see:
+ *
+ * - a live critical finding (not inconclusive, not accepted): a page that 500s, a journey that
+ *   can't reach checkout, a noindex in prod. One critical diluted over 40 pages costs ~1 point,
+ *   and "FAIL · 98" over a broken page is the lie the cap exists to prevent.
+ * - a check that FAILED with no finding at all — one that threw (`checks/index.ts` records it as
+ *   `fail` with zero issues). Zero issues is zero penalty, so the formula reads it as perfect:
+ *   the empty read rendered as a pass.
+ *
+ * A check failing on findings it did produce is left to the formula, which already weighs them.
+ */
+export function capTriggers(checks: CheckResult[], issues: Issue[]): string[] {
+  const critical = issues.filter(
+    (i) => i.severity === "critical" && !i.inconclusive && !i.accepted,
+  ).length;
+  return [
+    ...checks.filter((c) => c.status === "fail" && c.issues.length === 0).map((c) => c.name),
+    ...(critical > 0 ? [`${critical} critical issue${critical === 1 ? "" : "s"}`] : []),
+  ];
+}
 
 export interface ScoreBreakdown {
   score: number;
@@ -139,7 +170,7 @@ export function computeVerdict(
       : counts.high > 0 || checksWarn > 0
         ? "warn"
         : "pass";
-  if (status === "fail") score = Math.min(score, FAIL_SCORE_CAP);
+  if (capTriggers(checks, issues).length > 0) score = Math.min(score, FAIL_SCORE_CAP);
   if (status === "inconclusive") score = 0;
 
   return {
@@ -225,7 +256,7 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
         : counts.high > 0 || checksWarn > 0
           ? "warn"
           : "pass";
-    if (status === "fail") score = Math.min(score, FAIL_SCORE_CAP);
+    if (capTriggers(modChecks, modIssues).length > 0) score = Math.min(score, FAIL_SCORE_CAP);
 
     result.push({
       module: mod,
@@ -299,7 +330,9 @@ export function computeCompositeVerdict(
       : counts.high > 0 || checksWarn > 0 || moduleVerdicts.some((mv) => mv.status === "warn")
         ? "warn"
         : "pass";
-  if (status === "fail") score = Math.min(score, FAIL_SCORE_CAP);
+  if (!nothingMeasured && capTriggers(checks, issues).length > 0) {
+    score = Math.min(score, FAIL_SCORE_CAP);
+  }
 
   return {
     status,
@@ -340,7 +373,9 @@ interface CompositeExplanation {
   score: number;
   /** True when the composite `FAIL_SCORE_CAP` is what sets the headline. */
   capped: boolean;
-  /** Why the verdict is FAIL (failed checks, critical issues) — the cap's trigger. */
+  /** What holds the headline at the cap (`capTriggers`, or every FAIL on a v2 report); empty unless `capped`. */
+  capBy: string[];
+  /** Why the verdict is FAIL (failed checks, critical issues). Since v3 not the same as `capBy`. */
   failedBy: string[];
 }
 
@@ -366,6 +401,17 @@ export function explainCompositeScore(
       .filter((c) => c.status === "fail" && (mod === undefined || moduleOfCheck(c.name) === mod))
       .map((c) => c.name);
   const criticalNote = (n: number) => (n > 0 ? [`${n} critical issue${n === 1 ? "" : "s"}`] : []);
+  // The cap rule is versioned with the score: a v2 report was capped by any FAIL, and the
+  // breakdown has to reproduce the headline it was written with, not today's rule.
+  const capRuleV3 = (verdict.scoreVersion ?? 0) >= 3;
+  const triggers = (mod?: string) => {
+    const inMod = (name: string) => mod === undefined || moduleOfCheck(name) === mod;
+    const modChecks = checks.filter((c) => inMod(c.name));
+    return capTriggers(
+      modChecks,
+      checks.flatMap((c) => c.issues).filter((i) => inMod(i.check)),
+    );
+  };
 
   const modules = moduleVerdicts
     .map((mv): ModuleContribution => {
@@ -377,6 +423,11 @@ export function explainCompositeScore(
         (mv.uncappedScore !== undefined
           ? mv.uncappedScore > mv.score
           : mv.score === FAIL_SCORE_CAP);
+      const cappedBy = !capBound
+        ? []
+        : capRuleV3
+          ? triggers(mv.module)
+          : [...failedChecks(mv.module), ...criticalNote(mv.critical)];
       return {
         module: mv.module,
         score: mv.score,
@@ -384,7 +435,7 @@ export function explainCompositeScore(
         weight: moduleWeight(mv),
         weightShare,
         pointsLost: (100 - mv.score) * weightShare,
-        cappedBy: capBound ? [...failedChecks(mv.module), ...criticalNote(mv.critical)] : [],
+        cappedBy,
       };
     })
     .sort((a, b) => b.pointsLost - a.pointsLost || a.module.localeCompare(b.module));
@@ -395,14 +446,20 @@ export function explainCompositeScore(
     moduleVerdicts.reduce((s, mv) => s + mv.score * moduleWeight(mv), 0) / weightSum,
   );
   const failed = verdict.status === "fail";
-  if ((failed ? Math.min(uncappedScore, FAIL_SCORE_CAP) : uncappedScore) !== verdict.score) {
+  const failedBy = failed ? [...failedChecks(), ...criticalNote(verdict.critical)] : [];
+  const capBy = capRuleV3 ? triggers() : failedBy;
+  if (
+    (capBy.length > 0 ? Math.min(uncappedScore, FAIL_SCORE_CAP) : uncappedScore) !== verdict.score
+  ) {
     return null;
   }
+  const capped = capBy.length > 0 && uncappedScore > FAIL_SCORE_CAP;
   return {
     modules,
     uncappedScore,
     score: verdict.score,
-    capped: failed && uncappedScore > FAIL_SCORE_CAP,
-    failedBy: failed ? [...failedChecks(), ...criticalNote(verdict.critical)] : [],
+    capped,
+    capBy: capped ? capBy : [],
+    failedBy,
   };
 }
