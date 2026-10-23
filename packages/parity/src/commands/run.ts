@@ -150,6 +150,8 @@ export interface RunOptions {
    * a real regression. Issue #12.
    */
   acceptProdQuirks?: boolean;
+  /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
+  candIsProduction?: boolean;
   /**
    * Hard timeout in seconds for the LLM aggregation call. The run
    * completes in offline mode if the LLM hangs past this. Default: 60.
@@ -1419,6 +1421,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       cacheDir,
       noCache: opts.cache === false,
       viewports,
+      candIsProduction: opts.candIsProduction,
     };
     // Pass partialChecks as the out-array so a SIGINT mid-runAllChecks
     // captures whatever already completed (review feedback on PR #59).
@@ -1634,6 +1637,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           candPages: checkCtx.candPages,
           verdict,
           llmEnabled: llmStillAvailable,
+          candIsProduction: opts.candIsProduction,
         }),
       ),
       pagePairs,

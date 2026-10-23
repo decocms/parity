@@ -198,6 +198,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--pages <list>` | Comma-separated paths for deterministic visual-diff coverage instead of sampled sitemap pages. Accepts `prod->cand` pairs — see below. **Scopes the visual-diff + vitals-extra-pages passes only** — see warning below |
 | `--pages-file <path>` | Same as `--pages`, read from a text file (one entry per line, `#` comments). Overrides `--pages` when both are set |
 | `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
+| `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |

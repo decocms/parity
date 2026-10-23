@@ -1,6 +1,7 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
 
 /**
  * Third-party script/tag parity. `network-summary-delta` already diffs
@@ -15,6 +16,13 @@ import { pairCaptures } from "./lib/pairing.ts";
  * origins (the page's own host, its `www.`/apex variant, and known CDN
  * suffixes of the page's own host) are excluded so this doesn't flag a
  * migration's own asset CDN as a "lost" or "new" third party.
+ *
+ * Compared by registrable domain, not hostname: session-replay and ad vendors shard per load
+ * (`a.clarity.ms` on one, `q.clarity.ms` on the next), so hostnames differ even prod-vs-prod.
+ *
+ * On a staging host (see `lib/staging.ts`) a vendor absent from cand is inconclusive: the loader is
+ * usually in the HTML on both sides, but anti-fraud, pixels and replay only fire on the domain they
+ * are licensed for. It cannot be judged until the domain points at cand.
  */
 export function thirdPartyScriptsParity(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -25,6 +33,7 @@ export function thirdPartyScriptsParity(ctx: CheckContext): CheckResult {
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
   let pairsChecked = 0;
+  const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
 
   for (const pair of pairs) {
     if (pair.prod.network.length === 0 && pair.cand.network.length === 0) continue;
@@ -39,12 +48,14 @@ export function thirdPartyScriptsParity(ctx: CheckContext): CheckResult {
     if (missing.length > 0) {
       issues.push({
         id: `3p-scripts:missing:${pair.key}`,
-        severity: "high",
+        // Severity dropped with inconclusive: the verdict counts severities of inconclusive issues too.
+        severity: staging ? "low" : "high",
+        ...(staging ? { inconclusive: true } : {}),
         category: "network",
         page: pair.key,
         check: "third-party-scripts-parity",
         summary: `${missing.length} origem(ns) de terceiro presente(s) em prod mas ausente(s) no candidato em ${pair.key}`,
-        details: missing.join("\n"),
+        details: staging ? `${missing.join("\n")}\n\n${STAGING_NOTE}` : missing.join("\n"),
         suggestedFix:
           "Confirme se o script foi migrado deliberadamente ou se a tag (GTM, pixel, chat, avaliações, etc.) foi perdida na porta.",
       });
@@ -77,16 +88,6 @@ export function thirdPartyScriptsParity(ctx: CheckContext): CheckResult {
   };
 }
 
-/** Registrable domain: last two labels, e.g. "cdn.example.co.uk" → "example.co.uk"
- *  is wrong for co.uk-style TLDs but this is a heuristic for de-duplicating
- *  first-party subdomains, not a public-suffix-list-accurate parser — a false
- *  "third party" hit on a co.uk site's own subdomain is a low-cost false
- *  positive, not a broken check. */
-function registrableDomain(hostname: string): string {
-  const parts = hostname.split(".");
-  return parts.length <= 2 ? hostname : parts.slice(-2).join(".");
-}
-
 function thirdPartyOrigins(page: PageCapture): Set<string> {
   let pageHost: string;
   try {
@@ -106,7 +107,7 @@ function thirdPartyOrigins(page: PageCapture): Set<string> {
     }
     if (!host) continue;
     if (registrableDomain(host) === pageDomain) continue; // first-party (incl. subdomains)
-    origins.add(host);
+    origins.add(registrableDomain(host));
   }
   return origins;
 }
