@@ -125,6 +125,36 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
       }
     } catch (_) {}
 
+    // 5b. Hand-rolled transform tracks — a list moved by an inline
+    //     translateX inside a clipping parent, no library, no scrollLeft, no
+    //     data-section name. Seen live on a shelf ("home-slider") whose track
+    //     rested at -62px on one load and -58 or -51.5 on the next, same host:
+    //     the offset is computed during layout, so two captures of identical
+    //     code disagree by a few px and every slide reads as moved. Slide 0
+    //     for this kind of slider is translate 0, the same pin layers 1-5 apply.
+    //
+    //     Narrow on purpose: inline style only (where JS sliders write it, and
+    //     a cheap selector instead of a computed-style scan), a pure
+    //     horizontal translation, at least two children, content wider than
+    //     a parent that clips it. A drawer parked off-screen is one panel no
+    //     wider than its container, and must keep its transform.
+    try {
+      var moved = document.querySelectorAll('[style*="translate"]');
+      for (var t = 0; t < moved.length; t++) {
+        var track = moved[t];
+        var parent = track.parentElement;
+        if (!parent || track.children.length < 2) continue;
+        var m = /^matrix\\(1, 0, 0, 1, (-?[\\d.]+), 0\\)$/.exec(getComputedStyle(track).transform);
+        if (!m || Number(m[1]) === 0) continue;
+        var ox = getComputedStyle(parent).overflowX;
+        if (ox !== 'hidden' && ox !== 'clip') continue;
+        if (track.scrollWidth <= parent.clientWidth) continue;
+        track.style.transition = 'none';
+        track.style.transform = 'none';
+        counts.generic++;
+      }
+    } catch (_) {}
+
     // 6. Web Animations API — everything above is library-specific or
     //    setInterval-driven, and neither reaches an animation started with
     //    element.animate() or a CSS animation whose currentTime the page

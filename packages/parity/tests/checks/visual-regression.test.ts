@@ -2,7 +2,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findingSeverity, visualRegressionKeyframes } from "../../src/checks/visual-regression.ts";
+import {
+  findingSeverity,
+  isImperceptible,
+  visualRegressionKeyframes,
+} from "../../src/checks/visual-regression.ts";
 import type { CaptureResult, HeatmapSide } from "../../src/commands/heatmap.ts";
 import type { BoxNode, BoxTreeResult } from "../../src/engine/box-tree.ts";
 import type { PageCapture } from "../../src/types/schema.ts";
@@ -292,6 +296,209 @@ describe("visualRegressionKeyframes (heatmap engine)", () => {
     expect(offsets[0]?.summary).not.toContain("carousel");
   });
 
+  /** Run one page pair through the check: prod's repeat equals prod (no motion). */
+  async function judge(
+    prodPatches: Patch[],
+    candPatches: Patch[],
+    over: {
+      prodTree?: BoxTreeResult;
+      candTree?: BoxTreeResult;
+      side?: { prod?: Partial<HeatmapSide>; cand?: Partial<HeatmapSide> };
+    } = {},
+  ) {
+    const p = makePng(join(dir.path, "p.png"), prodPatches);
+    const pr = makePng(join(dir.path, "p-repeat.png"), prodPatches);
+    const c = makePng(join(dir.path, "c.png"), candPatches);
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: over.prodTree, side: over.side?.prod })],
+          [c, probe(c, { boxTree: over.candTree, side: over.side?.cand })],
+        ]),
+      }),
+    );
+    const vd = r.data?.visualDiff as {
+      pagesChecked: number;
+      results: { verdict: string; reason?: string; diffPixels?: number }[];
+    };
+    expect(vd.pagesChecked).toBe(1);
+    return { r, page: vd.results[0] };
+  }
+
+  it("false positive: a footer link 0.02px apart is rasterisation, not a finding — the page passes", async () => {
+    // Live: `footer>…>a[0] sits 0.02px further left (920.02px → 920px)`, three
+    // per page on a site compared against itself. The edge column re-anti-aliases.
+    const link = { x: 100, y: 500, w: 60, h: 22 };
+    const at = (x: number) =>
+      tree([node("body>footer[0]>a[0]", { x, y: link.y, width: link.w, height: link.h })]);
+    const { r, page } = await judge(
+      [{ ...link, rgb: [0, 0, 0] }],
+      // First patch wins in `makePng`, so the re-rasterised edge goes first. A
+      // shade brighter than both neighbours: pixelmatch already ignores a pixel
+      // it can read as plain anti-aliasing, and this has to be one it does not.
+      [
+        { x: 100, y: 500, w: 2, h: 22, rgb: [255, 255, 255] },
+        { ...link, rgb: [0, 0, 0] },
+      ],
+      { prodTree: at(100.02), candTree: at(100) },
+    );
+    expect(page?.diffPixels).toBeGreaterThan(0); // something was compared and differed
+    expect(page?.verdict).toBe("pass");
+    expect(page?.reason).toMatch(/imperceptible/);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("noise in the five named regions does not pass a page whose sixth region is real", async () => {
+    // The engine names the five largest regions. Passing on those alone would
+    // be a pass resting on the regions we happened to look at.
+    const boxes = [0, 1, 2, 3, 4].map((i) => ({ x: 20 + i * 70, y: 100, w: 30, h: 30 }));
+    // 7×7: real, but smaller than each 2×30 edge — so it ranks sixth.
+    const real = { x: 20, y: 600, w: 7, h: 7 };
+    const tr = (dx: number, bg: string): BoxTreeResult =>
+      tree([
+        ...boxes.map((b, i) =>
+          node(`body>div[${i}]`, { x: b.x + dx, y: b.y, width: b.w, height: b.h }),
+        ),
+        {
+          ...node("body>span[0]", { x: real.x, y: real.y, width: real.w, height: real.h }),
+          styles: { color: bg },
+        },
+      ]);
+    const { r, page } = await judge(
+      [
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [0, 0, 255] },
+      ],
+      [
+        ...boxes.map((b) => ({ ...b, w: 2, rgb: [255, 255, 255] as [number, number, number] })),
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [255, 0, 0] },
+      ],
+      { prodTree: tr(0.02, "rgb(0, 0, 255)"), candTree: tr(0, "rgb(255, 0, 0)") },
+    );
+    expect(r.issues).toEqual([]); // the five named regions are all sub-pixel noise…
+    expect(page?.verdict).toBe("diffs"); // …and the page still does not pass
+  });
+
+  it("a 12px button shift is still a finding — the sub-pixel floor is not a tolerance", async () => {
+    const button = { x: 100, w: 200, h: 40, rgb: [20, 20, 200] as [number, number, number] };
+    const at = (x: number) =>
+      tree([node("main>button", { x, y: 300, width: 200, height: 40 }, "button")]);
+    const { r, page } = await judge([{ ...button, y: 300 }], [{ ...button, x: 112, y: 300 }], {
+      prodTree: at(100),
+      candTree: at(112),
+    });
+    expect(page?.verdict).toBe("diffs");
+    const offsets = r.issues.filter((i) => i.summary.startsWith("[offset]"));
+    expect(offsets).toHaveLength(1);
+    expect(offsets[0]?.summary).toContain("12px further right");
+  });
+
+  it("false positive: a 2×1 speck on an image from another host is not filed", async () => {
+    const hosts = { prod: { imageHosts: ["a.cdn"] }, cand: { imageHosts: ["b.cdn"] } };
+    const img = tree([node("body>ul[0]>li[0]>img", { x: 200, y: 400, width: 100, height: 100 })]);
+    const { r, page } = await judge(
+      [{ x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] }],
+      [
+        { x: 209, y: 433, w: 2, h: 1, rgb: [95, 95, 95] },
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+      ],
+      { prodTree: img, candTree: img, side: hosts },
+    );
+    expect(page?.verdict).toBe("pass");
+    expect(r.issues).toEqual([]);
+  });
+
+  it("a large image missing in cand is still reported, even beside a dropped speck", async () => {
+    const hosts = { prod: { imageHosts: ["a.cdn"] }, cand: { imageHosts: ["b.cdn"] } };
+    const img = tree([
+      node("body>ul[0]>li[0]>img", { x: 200, y: 400, width: 100, height: 100 }),
+      node("body>ul[0]>li[1]>img", { x: 50, y: 600, width: 200, height: 150 }),
+    ]);
+    const { r, page } = await judge(
+      [
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+        { x: 50, y: 600, w: 200, h: 150, rgb: [10, 120, 30] },
+      ],
+      [
+        { x: 209, y: 433, w: 2, h: 1, rgb: [95, 95, 95] },
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+      ],
+      { prodTree: img, candTree: img, side: hosts },
+    );
+    expect(page?.verdict).toBe("diffs");
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toContain("li[1]");
+  });
+
+  it("false positive: body white → transparent is not blamed for a region it cannot paint", async () => {
+    // Live: `[color] body … background-color: rgb(255, 255, 255) → rgba(0, 0, 0, 0)`,
+    // high, over a carousel whose slides were the real difference. Both sides
+    // render white; with nothing else under the region it is unattributed.
+    const body = (bg: string): BoxTreeResult =>
+      tree([
+        {
+          ...node("body", { x: 0, y: 0, width: W, height: H }),
+          styles: { "background-color": bg },
+        },
+      ]);
+    const { r } = await judge(
+      [{ x: 0, y: 400, w: 400, h: 200, rgb: [200, 200, 200] }],
+      [{ x: 0, y: 400, w: 400, h: 200, rgb: [180, 180, 180] }],
+      { prodTree: body("rgb(255, 255, 255)"), candTree: body("rgba(0, 0, 0, 0)") },
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toMatch(/^\[unattributed\]/);
+    expect(r.issues[0]?.summary).not.toContain("background-color");
+    expect(r.issues[0]?.severity).toBe("high"); // 80,000 px: the region is still real
+  });
+
+  it("a small offset is still found on a page with hundreds of heavier deltas elsewhere", async () => {
+    // Live: the box-tree diff's default cap kept the 200 heaviest deltas, a 4px
+    // carousel offset weighs 4, every value change on the page weighs 8 — so
+    // the offset was cut and the region blamed on whatever survived.
+    const elsewhere = Array.from({ length: 300 }, (_, i) => ({
+      ...node(`body>aside[0]>p[${i}]`, { x: 0, y: 900, width: 10, height: 10 }),
+      styles: { "list-style-type": "disc" },
+    }));
+    const t = (x: number, style: string): BoxTreeResult =>
+      tree([
+        node("body", { x: 0, y: 0, width: W, height: H }),
+        node("body>ul[0]>li[0]", { x, y: 300, width: 80, height: 200 }),
+        ...elsewhere.map((n) => ({ ...n, styles: { "list-style-type": style } })),
+      ]);
+    const item = { x: 20, y: 300, w: 80, h: 200, rgb: [30, 30, 30] as [number, number, number] };
+    const { r } = await judge([item], [{ ...item, x: 24 }], {
+      prodTree: t(20, "disc"),
+      candTree: t(24, "circle"),
+    });
+    expect(r.issues.length).toBeGreaterThan(0);
+    expect(r.issues.every((i) => i.summary.startsWith("[offset]"))).toBe(true);
+    expect(r.issues[0]?.summary).toContain("li[0]");
+  });
+
+  it("a real colour change on a visible element is still a colour finding", async () => {
+    const btn = (bg: string): BoxTreeResult =>
+      tree([
+        node("body", { x: 0, y: 0, width: W, height: H }),
+        {
+          ...node("body>button[0]", { x: 100, y: 300, width: 200, height: 40 }),
+          styles: { "background-color": bg },
+        },
+      ]);
+    const { r } = await judge(
+      [{ x: 100, y: 300, w: 200, h: 40, rgb: [0, 0, 255] }],
+      [{ x: 100, y: 300, w: 200, h: 40, rgb: [255, 0, 0] }],
+      { prodTree: btn("rgb(0, 0, 255)"), candTree: btn("rgb(255, 0, 0)") },
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toMatch(/^\[color\]/);
+    expect(r.issues[0]?.summary).toContain("button[0]");
+    expect(r.issues[0]?.severity).toBe("medium");
+  });
+
   it("false positive: a webfont still loading is inconclusive, not a typography defect", async () => {
     const p = makePng(join(dir.path, "p.png"));
     const pr = makePng(join(dir.path, "p-repeat.png"));
@@ -331,6 +538,27 @@ describe("visualRegressionKeyframes (heatmap engine)", () => {
     const sectionIssue = r.issues.find((i) => i.id.startsWith("visual:sections:"));
     expect(sectionIssue?.severity).toBe("high");
     expect(sectionIssue?.summary).toMatch(/Shelf/);
+  });
+});
+
+describe("isImperceptible", () => {
+  const f = (type: "offset" | "size" | "typography", prop: string, deltaPx: number, px = 40) => ({
+    type,
+    hotspot: { x: 0, y: 0, width: 10, height: 10, pixelCount: px },
+    nodes: [],
+    summary: "",
+    truncated: false,
+    because: { key: "a", label: null, prop, prod: "", cand: "", deltaPx, weight: 1 },
+  });
+  it.each([
+    ["sub-pixel offset", f("offset", "rect.offsetX", -0.02), true],
+    ["sub-pixel width (219.98 → 220px, live footer)", f("size", "rect.width", 0.02), true],
+    ["speck under 9px", f("offset", "rect.offsetX", -12, 2), true],
+    ["12px offset", f("offset", "rect.offsetX", 12), false],
+    ["1px width", f("size", "rect.width", 1), false],
+    ["0.5px font-size — re-flows text, real", f("typography", "font-size", 0.5), false],
+  ] as const)("%s → %s", (_, finding, expected) => {
+    expect(isImperceptible(finding)).toBe(expected);
   });
 });
 

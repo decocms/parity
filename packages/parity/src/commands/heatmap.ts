@@ -799,7 +799,7 @@ export function judgeHorizontalOverflow(
  * the explanation, never the finding. A red blob with no name is still a red
  * blob — it just costs the fixer more.
  */
-function explainHotspots(
+export function explainHotspots(
   hotspots: readonly BBox[],
   prod: HeatmapSide,
   cand: HeatmapSide,
@@ -820,6 +820,13 @@ function explainHotspots(
           // would routinely report "no delta explains this" about exactly the
           // differences the verdict was rejecting for.
           tolerancePx: 0,
+          // Uncapped. The default 200 is a reading-length limit for a printed
+          // table; here the list is a lookup, and a full-page `body` tree
+          // easily holds more. The cut is by weight, so a 4px carousel offset
+          // (weight 4) falls below every 8-point value change on the page and
+          // vanishes — leaving whatever delta survived on a container, on
+          // live runs `body`'s background, to be blamed for the blob instead.
+          maxDeltas: Number.POSITIVE_INFINITY,
         })
       : null;
 
