@@ -95,6 +95,52 @@ describe("applyAcceptedFindings (#481)", () => {
     ).toBe(before.score);
   });
 
+  it("a fail left resting only on inconclusive findings stops capping the headline", () => {
+    const tp = (id: string, extra: Partial<Issue> = {}) =>
+      makeIssue({
+        id,
+        check: "third-party-scripts-parity",
+        severity: "high",
+        page: "/::desktop",
+        summary: id,
+        ...extra,
+      });
+    const checks = [
+      check(
+        "third-party-scripts-parity",
+        [tp("real"), tp("info", { severity: "low", inconclusive: true })],
+        "fail",
+      ),
+    ];
+    applyAcceptedFindings(checks, [{ id: "real", note: "decided" }]);
+    const [after] = withoutAccepted(checks);
+    // Not "pass": the check still could not judge something, and that stays visible.
+    expect(after!.status).toBe("warn");
+    expect(after!.issues.map((i) => i.id)).toEqual(["info"]);
+    expect(computeVerdict([after!], after!.issues, { pagesAnalyzed: 1 }).status).not.toBe("fail");
+  });
+
+  it("false positive: a live finding next to inconclusive ones keeps the check failing", () => {
+    const tp = (id: string, extra: Partial<Issue> = {}) =>
+      makeIssue({
+        id,
+        check: "third-party-scripts-parity",
+        severity: "high",
+        page: "/::desktop",
+        summary: id,
+        ...extra,
+      });
+    const checks = [
+      check(
+        "third-party-scripts-parity",
+        [tp("decided"), tp("open"), tp("info", { severity: "low", inconclusive: true })],
+        "fail",
+      ),
+    ];
+    applyAcceptedFindings(checks, [{ id: "decided", note: "decided" }]);
+    expect(withoutAccepted(checks)[0]!.status).toBe("fail");
+  });
+
   it("false positive: a page-scoped acceptance does not hide the same check on another page", () => {
     const checks = fixture();
     const { accepted } = applyAcceptedFindings(checks, [
