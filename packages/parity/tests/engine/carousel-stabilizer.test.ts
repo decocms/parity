@@ -261,17 +261,15 @@ describe("the hook also freezes what the library pokes cannot reach", () => {
 
   it("counts the frozen animations into the total, or the caller cannot see them", () => {
     const page = {
-      evaluate: vi
-        .fn()
-        .mockResolvedValue({
-          swiper: 0,
-          splide: 0,
-          slick: 0,
-          keenSlider: 0,
-          generic: 0,
-          animations: 3,
-          media: 1,
-        }),
+      evaluate: vi.fn().mockResolvedValue({
+        swiper: 0,
+        splide: 0,
+        slick: 0,
+        keenSlider: 0,
+        generic: 0,
+        animations: 3,
+        media: 1,
+      }),
       waitForTimeout: vi.fn().mockResolvedValue(undefined),
     };
     return stabilizeCarousels(page as never).then((r) => {
@@ -279,5 +277,66 @@ describe("the hook also freezes what the library pokes cannot reach", () => {
       expect(r.media).toBe(1);
       expect(r.total).toBe(4);
     });
+  });
+});
+
+describe("hand-rolled transform tracks", () => {
+  // A shelf whose JS writes `transform: translateX(-62px)` on its <ul>, and a
+  // different value on the next load of the same code (-58, -51.5): every slide
+  // then reads as moved between prod and cand. Pinned to translate 0 — slide 0.
+  type Parent = { clientWidth: number; overflowX: string };
+  type El = {
+    children: unknown[];
+    parentElement: Parent | null;
+    scrollWidth: number;
+    transform: string;
+    style: { transform?: string; transition?: string };
+  };
+  function run(elements: El[]) {
+    const fakeWindow: Record<string, unknown> = {};
+    const fakeDocument = {
+      querySelectorAll: (sel: string) => (sel === '[style*="translate"]' ? elements : []),
+    };
+    const getComputedStyle = (el: El | Parent) =>
+      "transform" in el ? { transform: el.transform } : { overflowX: el.overflowX };
+    const fn = new Function(
+      "window",
+      "document",
+      "jQuery",
+      "getComputedStyle",
+      CAROUSEL_STABILIZER_INIT_SCRIPT,
+    );
+    fn(fakeWindow, fakeDocument, undefined, getComputedStyle);
+    return (fakeWindow.__parityStabilizeCarousels as () => Record<string, number>)();
+  }
+  const track = (over: Partial<El> = {}): El => ({
+    children: [1, 2, 3],
+    parentElement: { clientWidth: 1440, overflowX: "hidden" },
+    scrollWidth: 2321,
+    transform: "matrix(1, 0, 0, 1, -62, 0)",
+    style: { transform: "translateX(-62px)" },
+    ...over,
+  });
+
+  it("resets a translated track inside a clipping parent to translate 0", () => {
+    const t = track();
+    expect(run([t]).generic).toBe(1);
+    expect(t.style.transform).toBe("none");
+    expect(t.style.transition).toBe("none");
+  });
+
+  it("false positive: an off-screen drawer, an unclipped or a vertical move keep their transform", () => {
+    const drawer = track({
+      children: [1],
+      scrollWidth: 400,
+      transform: "matrix(1, 0, 0, 1, 1440, 0)",
+      style: { transform: "translateX(100%)" },
+    });
+    const unclipped = track({ parentElement: { clientWidth: 1440, overflowX: "visible" } });
+    const vertical = track({ transform: "matrix(1, 0, 0, 1, 0, -40)" });
+    expect(run([drawer, unclipped, vertical]).generic).toBe(0);
+    expect(drawer.style.transform).toBe("translateX(100%)");
+    expect(unclipped.style.transform).toBe("translateX(-62px)");
+    expect(vertical.style.transform).toBe("translateX(-62px)");
   });
 });
