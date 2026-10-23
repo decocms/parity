@@ -411,15 +411,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # npm is eventually consistent after publish; the install inside the build retries once.
+      # Two minutes (12×10s) was not enough: this step failed on main while the package had
+      # published fine. ~14 min of backoff covers the slow tail; --prefer-online skips npm's
+      # local metadata cache so a miss on the first attempt is not replayed on every retry.
       - name: Wait for npm to serve the new version
         shell: bash
+        timeout-minutes: 20
+        env:
+          PKG: "@decocms/parity@${{ needs.publish.outputs.version }}"
         run: |
           set -euo pipefail
-          for i in $(seq 1 12); do
-            if npm view "@decocms/parity@${{ needs.publish.outputs.version }}" version >/dev/null 2>&1; then exit 0; fi
-            sleep 10
+          waited=0
+          for i in $(seq 1 30); do
+            if npm view "$PKG" version --prefer-online >/dev/null 2>&1; then
+              echo "npm serves $PKG (attempt $i, waited ${waited}s)"
+              exit 0
+            fi
+            delay=$(( i < 6 ? i * 5 : 30 ))
+            echo "attempt $i: npm does not serve $PKG yet, retrying in ${delay}s"
+            sleep "$delay"
+            waited=$(( waited + delay ))
           done
-          echo "npm never served @decocms/parity@${{ needs.publish.outputs.version }}" >&2
+          echo "::error::npm still does not serve $PKG after 30 attempts (${waited}s). The publish job succeeded, so this is registry propagation lag, not a failed release: re-run this job once 'npm view $PKG' answers." >&2
           exit 1
       - uses: docker/build-push-action@v6
         with:
