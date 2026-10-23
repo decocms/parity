@@ -6,7 +6,7 @@ import { flowCheckout } from "./checkout.ts";
 import { flowLogin } from "./login.ts";
 import { flowPurchaseJourney } from "./purchase-journey.ts";
 import { flowSearch } from "./search.ts";
-import type { FlowContext } from "./shared.ts";
+import { type FlowContext, rememberDedicatedCaptures } from "./shared.ts";
 import { flowHomepage, flowPdp, flowPlp } from "./simple.ts";
 import { flowSpaNavigation } from "./spa-navigation.ts";
 
@@ -199,6 +199,7 @@ function finalize(
   steps: StepCapture[],
   start: number,
 ): FlowCapture {
+  rememberDedicatedCaptures(flow, ctx.ctx, pages);
   return {
     flow,
     side: ctx.side,

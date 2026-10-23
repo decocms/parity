@@ -3,9 +3,17 @@ import type { Platform } from "../../learned/platform.ts";
 import type { LearnedSelectors } from "../../learned/repo.ts";
 import { pickCategoryLink } from "../../llm/pick-plp.ts";
 import { suggestRecovery } from "../../llm/recover-step.ts";
-import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../types/schema.ts";
+import { captureKey } from "../../checks/lib/pairing.ts";
+import type {
+  FlowName,
+  PageCapture,
+  ParityRc,
+  Side,
+  StepCapture,
+  Viewport,
+} from "../../types/schema.ts";
 import { releaseAnimations, stabilizeCarousels } from "../carousel-stabilizer.ts";
-import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
+import { capturePage, mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
 import {
   buildStructuredError,
@@ -178,6 +186,110 @@ export function selFor(ctx: FlowContext, key: SelectorKey): string[] {
 export function screenshotPath(ctx: FlowContext, label: string): string {
   const safe = label.replace(/[^a-z0-9_-]+/gi, "-").toLowerCase();
   return `${ctx.outDir}/${safe}-${ctx.viewport}-${ctx.side}.png`;
+}
+
+/**
+ * Full captures taken by the dedicated `homepage` / `plp` / `pdp` flows, per
+ * browser context. A context is one side × viewport for the whole flow
+ * sequence (`run`, `e2e`), so this answers "did this run already capture this
+ * page, on this side, at this viewport?" without threading state through every
+ * command.
+ *
+ * Why it exists: purchase-journey walks home → PLP → PDP, and with
+ * `--flows homepage,plp,pdp,purchase-journey` it re-ran a full `capturePage`
+ * (scroll-to-load, full-page PNG, vitals, HTML) on pages those flows had just
+ * captured — 150–186 s of a 190–230 s journey on oficina. Being pushed last,
+ * that second copy was also the one every last-wins check (`pairCaptures`)
+ * judged. The journey now only navigates there, and checks read the dedicated
+ * flow's capture.
+ *
+ * Only a usable capture is reused: a page that answered and whose HTML was
+ * read. A failed or empty dedicated capture leaves the journey to capture the
+ * page itself, exactly as before, so the reuse never trades a real capture for
+ * nothing.
+ */
+const DEDICATED_FLOWS: ReadonlySet<FlowName> = new Set<FlowName>(["homepage", "plp", "pdp"]);
+const dedicatedCaptures = new WeakMap<BrowserContext, Map<string, PageCapture>>();
+
+export function rememberDedicatedCaptures(
+  flow: FlowName,
+  ctx: BrowserContext,
+  pages: PageCapture[],
+): void {
+  if (!DEDICATED_FLOWS.has(flow)) return;
+  let byKey = dedicatedCaptures.get(ctx);
+  if (!byKey) {
+    byKey = new Map();
+    dedicatedCaptures.set(ctx, byKey);
+  }
+  for (const p of pages) {
+    if (p.pairKey || p.status < 200 || p.status >= 400 || !p.html) continue;
+    // Last wins, like `pairCaptures`: what is stored here is what the checks read.
+    byKey.set(captureKey(p), p);
+  }
+}
+
+export interface PageVisit {
+  /** The capture the checks read for this page — the dedicated flow's when `reused`. */
+  cap: PageCapture;
+  /** `cap` belongs to a dedicated flow: the caller must not push it into its pages again. */
+  reused: boolean;
+  status: number;
+  finalUrl: string;
+  durationMs: number;
+  screenshotPath: string;
+}
+
+/**
+ * Bring `page` to `url` for a journey step. When a dedicated flow already
+ * captured this page in this context, do the light version — navigate, wait
+ * for load + networkidle, viewport screenshot as step evidence — and hand back
+ * the dedicated capture. Otherwise run the full `capturePage`, as the journey
+ * always did: a journey-only run keeps its full captures.
+ */
+export async function captureOrVisit(
+  page: Page,
+  ctx: FlowContext,
+  url: string,
+  label: string,
+): Promise<PageVisit> {
+  const shot = screenshotPath(ctx, label);
+  const prior = dedicatedCaptures
+    .get(ctx.ctx)
+    ?.get(captureKey({ url, viewport: ctx.viewport } as PageCapture));
+  if (!prior) {
+    const cap = await capturePage(page, {
+      url,
+      side: ctx.side,
+      viewport: ctx.viewport,
+      screenshotPath: shot,
+    });
+    return {
+      cap,
+      reused: false,
+      status: cap.status,
+      finalUrl: cap.finalUrl,
+      durationMs: cap.durationMs,
+      screenshotPath: cap.screenshotPath,
+    };
+  }
+  const start = Date.now();
+  // capturePage's waits up to its settle; the scroll, full-page shot, vitals
+  // and HTML read are what the dedicated capture already holds.
+  const response = await page
+    .goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+    .catch(() => null);
+  await page.waitForLoadState("load", { timeout: 12_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+  await screenshotStable(page, { path: shot });
+  return {
+    cap: prior,
+    reused: true,
+    status: response?.status() ?? 0,
+    finalUrl: page.url(),
+    durationMs: Date.now() - start,
+    screenshotPath: shot,
+  };
 }
 
 export interface FlowResult {
