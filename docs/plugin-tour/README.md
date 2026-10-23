@@ -13,16 +13,19 @@ diff triptych are ported to plain CSS, and the icons are Untitled UI (MIT), inli
 All examples come from the public template
 `https://storefront-tanstack.deco-cx.workers.dev/`, and the cockpit shots were taken
 on localhost against that template. Do not add client names, client screenshots,
-internal hosts or tokens. The same rules as the repo's `AGENTS.md` apply, plus one more:
+internal hosts or tokens. The one exception is the real case on the landing (`#caso`,
+assets in `public/case/`): portaldavinci.com.br is a deco-owned site and was shown with
+the owner's approval. The same rules as the repo's `AGENTS.md` apply, plus one more:
 the deck is served to anyone who has the link.
 
 ## Layout
 
 | path | what |
 |---|---|
-| `public/index.html` | The landing: a replayed `/parity:migrate` session, the board lanes, stacks, features, install and FAQ. One file, inline CSS and JS, no build step. |
+| `public/index.html` | The landing: a replayed `/parity:migrate` session, the real case, the board lanes, stacks, features and FAQ (install lives in the tour). One file, inline CSS and JS, no build step. |
 | `public/tour.html` | The full onboarding deck, linked from the landing. Side rail + progress bar, clickable phases (detail lives in `PHASES` in its `<script>`, sourced from `skills/migration-orchestrator/phases/*.md`), tabbed CLI section. Same constraints. |
 | `public/img/*.webp` | Screenshots, about 300 KB in total. |
+| `public/case/*` | The Portal da Vinci migration: three short MP4s (H.264, no audio, autoplay muted only while on screen), their posters, the PageSpeed strips and the menu before/after. About 1.4 MB. |
 | `wrangler.jsonc` | A Worker with static assets only and no script. |
 
 ## Deploy (manual)
