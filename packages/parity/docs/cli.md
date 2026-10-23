@@ -172,7 +172,8 @@ red one does, at every level.
 | `--fail-on <severities>` | Comma-separated severities that flip the exit code to 1 (default: `critical`). Always active — no `--ci` flag needed to enable it. |
 | `--vitals-pages <n>` | Extra sitemap-sampled pages crawled for Vitals coverage, on top of `--flows`/`--pages` (default 10) — auto-sampled and can add significant unrelated noise to findings; pass `0` to scope the run to only the pages you explicitly requested |
 | `--timeout <minutes>` | Hard wall-clock budget for the whole run; writes a partial report on expiry |
-| `--llm-timeout <seconds>` | Per-call budget for the LLM aggregation pass |
+| `--keep-runs <n>` | After a completed run, delete all but the `n` newest runs of the same prod/cand host pair under `--output` (default 10; `0` keeps everything). Never touches the current run, a run a baseline was cut from, other host pairs, or a dir without a readable `report.json`. Prints the ids it removed |
+| `--llm-timeout <seconds>` | Deprecated, no effect — `topIssues` is ranked deterministically (see `report.json`), so there is no LLM aggregation call left to time out |
 | `--llm <provider>` | Force a provider: `anthropic`, `openrouter`, `claude-code`, or `none` (offline) |
 | `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax) |
 | `--llm-tier-default <tier>` | Default model tier (`haiku`/`sonnet`/`opus`) when a feature has no explicit override |
@@ -188,7 +189,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `sonnet` | `claude-sonnet-5` |
 | `opus` | `claude-opus-5` |
 
-| `--llm-premium` | Bump the reasoning-heavy features (`explain`/`issue-aggregation`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
+| `--llm-premium` | Bump the reasoning-heavy features (`explain`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
 | `--refresh-selectors` | Bypass the selector-discovery cache and re-run LLM discovery |
 | `--no-learn` | Skip learned-selectors promotion for this run |
 | `--no-cache` / `--clear-cache` | Deprecated, no effect: the visual verdict was LLM output worth caching; the heatmap verdict is deterministic, so there is nothing to cache |
@@ -202,6 +203,12 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
+
+Debug artifacts are off by default — nothing in the report reads them — and opt in through env
+vars: `PARITY_HAR=1` records `har/<viewport>-<side>.har` per flow context, `PARITY_TRACE=1` a
+Playwright trace in `traces/`, and `PARITY_KEEP_ARTIFACTS=1` keeps the visual pass's
+`*-prod-repeat.png` noise-floor frames, which are otherwise deleted once the visual check has
+judged them.
 
 ### Comparing pages that live at different paths (`prod->cand`)
 

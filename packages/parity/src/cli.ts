@@ -204,9 +204,13 @@ program
   )
   .option(
     "--llm-timeout <seconds>",
-    "Hard timeout for the LLM aggregation call (seconds). The run completes in offline mode if the LLM hangs past this. Default: 60.",
+    "Deprecated, no effect: topIssues is ranked deterministically now, there is no LLM aggregation call to time out.",
+  )
+  .option(
+    "--keep-runs <n>",
+    "After the run, delete all but the n newest runs of this prod/cand host pair under --output (other host pairs, runs without a readable report.json and baseline-referenced runs are never touched). 0 keeps everything. Default: 10.",
     (v) => Number(v),
-    60,
+    10,
   )
   .option(
     "--timeout <minutes>",
@@ -232,7 +236,7 @@ program
   )
   .option(
     "--llm-model <overrides>",
-    "Per-feature model override, e.g. visual-diff=claude-opus-5,explain=claude-opus-5. Features: selector-discovery, step-recovery, search-terms, plp-matching, pdp-matching, section-understanding, visual-diff, issue-aggregation, explain, component-detection. Issue #66.",
+    "Per-feature model override, e.g. visual-diff=claude-opus-5,explain=claude-opus-5. Features: selector-discovery, step-recovery, search-terms, plp-matching, pdp-matching, section-understanding, visual-diff, explain, component-detection. Issue #66.",
   )
   .option(
     "--llm-tier-default <tier>",
@@ -244,7 +248,7 @@ program
   )
   .option(
     "--llm-premium",
-    "Bump the reasoning-heavy features (explain/issue-aggregation/visual-diff) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes. Issue #256.",
+    "Bump the reasoning-heavy features (explain/visual-diff) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes. Issue #256.",
   )
   .option(
     "--no-interactive",

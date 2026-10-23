@@ -56,7 +56,7 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
   // A FAIL from high findings keeps status "fail" but the score stays the formula — "91 · FAIL" is valid;
   // read status for the gate, score for progress. It's a progress meter: it RISES as issues get fixed.
   previousRun?: { id, timestamp, score, scoreDelta },  // trend vs last comparable run (same hosts + scoreVersion)
-  topIssues: Issue[],       // LLM-ranked, deduplicated; usually 5-10 items
+  topIssues: Issue[],       // one per root cause (issue group), by severity then pages hit; ≤10, real ids + evidence
   issues: Issue[],          // all raw issues from every check
   checks: CheckResult[],    // one per check; .data has structured details
   visualDiff: {
@@ -102,9 +102,9 @@ The visual module runs on the `parity heatmap` engine — deterministic, no LLM.
 The most useful flow for an AI agent is:
 
 1. Run `parity run --preset full` → wait → read `report.json`
-2. For each `topIssue` with severity ≥ high, open the file(s) referenced in `suggestedFix`
+2. For each `topIssue` with severity ≥ high, open its `evidence[]` and follow `suggestedFix` when the check set one; `parity explain <runId> <issueId>` for an LLM deep-dive on one issue
 3. For visual diffs: read `visualDiff.results[].findings` (element + property + px) and `.sectionsOnlyInProd` — the latter are Deco sections present in prod's DOM but missing in cand. Most likely cause: not registered in `src/setup.ts → registerSections()`.
-4. For console errors: read `issues[].evidence[]` for HAR paths; the failed request is usually the root cause.
+4. For console errors: read `issues[].details` and the matching `flowCaptures[].network` rows; the failed request is usually the root cause. (HARs are not recorded by default — `PARITY_HAR=1` writes `har/<viewport>-<side>.har` for a human to open.)
 5. Re-run `parity journey` (cheaper) after each fix to confirm.
 
 **Important:** prod is the source of truth. Never modify prod-side code to make tests pass — always fix cand.
@@ -113,11 +113,11 @@ The most useful flow for an AI agent is:
 
 If neither `ANTHROPIC_API_KEY` nor `OPENROUTER_API_KEY` is set:
 
-- `topIssues` will fall back to deterministic severity-sorted merge (still useful)
+- `topIssues` is unaffected — it is ranked deterministically from the issue groups, never by an LLM
 - the visual module is unaffected — it never used an LLM (heatmap engine)
 - Selector discovery is skipped; defaults from `.parityrc.json` or platform heuristics kick in
 
-The CLI never fails just because the LLM is unavailable. Issues will still be reported, just less polished.
+The CLI never fails just because the LLM is unavailable.
 
 ## Cost-conscious usage
 
@@ -125,7 +125,7 @@ The visual module costs no LLM calls. In tight loops:
 
 - Use `--preset smoke` first (no LLM, ~30s) to validate the URLs respond
 - Use `--no-visual-diff` if you only care about functional checks
-- Use `parity journey` (no aggregation step) for the tightest CI loop
+- Use `parity journey` (one flow, no visual pass) for the tightest CI loop
 - Use `parity heatmap` on the one page you just fixed instead of a whole run
 
 ## Picking which pages to verify

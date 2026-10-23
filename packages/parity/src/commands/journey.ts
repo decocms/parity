@@ -175,6 +175,7 @@ export async function journeyCommand(opts: JourneyOptions): Promise<number> {
         recoveryBudget: 3,
         onStep: onStepFor(viewport, side),
         acceptProdQuirks: opts.acceptProdQuirks,
+        beforeShots: true,
       });
       return cap;
     } finally {

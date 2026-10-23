@@ -44,6 +44,23 @@ import { scrollPageInChunks } from "./simple.ts";
 const PURCHASE_JOURNEY_TOTAL_STEPS = 9;
 
 /**
+ * "State before the action" shot. Only `parity journey`'s HTML renders it; `parity run` never
+ * reads it, and each one costs a `screenshotStable` (up to a 3s carousel wait) per step, side and
+ * viewport — so it is opt-in through `ctx.beforeShots`. Returns the path only when written, so
+ * `screenshotBeforePath` never points at a file that does not exist.
+ */
+async function beforeShot(
+  ctx: FlowContext,
+  page: Page,
+  label: string,
+): Promise<string | undefined> {
+  if (!ctx.beforeShots) return undefined;
+  const path = screenshotPath(ctx, label);
+  await screenshotStable(page, { path, fullPage: false });
+  return path;
+}
+
+/**
  * Default confirmation window for the add-to-cart step (issue #143).
  * Overridable per-project via `.parityrc.json` `addToCartConfirmMs` or the
  * `--add-to-cart-timeout <ms>` CLI flag.
@@ -252,8 +269,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     reportStart(4, "select-variant");
     const t4 = Date.now();
     const beforeUrl4 = page.url();
-    const spBefore4 = screenshotPath(ctx, "pj-4-select-variant-before");
-    await screenshotStable(page, { path: spBefore4, fullPage: false });
+    const spBefore4 = await beforeShot(ctx, page, "pj-4-select-variant-before");
     const variantResult = await selectVariant(page, ctx);
     let variantLlmAction: StepActionResult | null = null;
     // LLM fallback ONLY when the page explicitly demands a variant choice
@@ -347,8 +363,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     if (cepInputPdp) {
       const t5 = Date.now();
       const beforeUrl5 = page.url();
-      const spBefore5 = screenshotPath(ctx, "pj-5-shipping-pdp-before");
-      await screenshotStable(page, { path: spBefore5, fullPage: false });
+      const spBefore5 = await beforeShot(ctx, page, "pj-5-shipping-pdp-before");
       const ok = await fillCep(page, cepInputPdp, ctx.rc.cep);
       const sp = screenshotPath(ctx, "pj-5-shipping-pdp");
       await screenshotStable(page, { path: sp, fullPage: false });
@@ -423,8 +438,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     }
     const t6 = Date.now();
     const beforeUrl6 = page.url();
-    const spBefore6 = screenshotPath(ctx, "pj-6-add-cart-before");
-    await screenshotStable(page, { path: spBefore6, fullPage: false });
+    const spBefore6 = await beforeShot(ctx, page, "pj-6-add-cart-before");
     const cartCountBefore = await readCartCount(page, ctx);
     const drawersBefore = await visibleDrawerSelectors(page, ctx);
     const cartWatch = watchCartMutation(page);
@@ -559,8 +573,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     reportStart(7, "open-minicart");
     const t7 = Date.now();
     const beforeUrl7 = page.url();
-    const spBefore7 = screenshotPath(ctx, "pj-7-minicart-before");
-    await screenshotStable(page, { path: spBefore7, fullPage: false });
+    const spBefore7 = await beforeShot(ctx, page, "pj-7-minicart-before");
     let cartOpenMethod: NonNullable<StepCapture["cartOpenMethod"]> = "failed";
     let miniText = "";
     let cartRevealMode: NonNullable<StepCapture["cartRevealMode"]> = "unknown";
@@ -797,8 +810,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     if (cepInputCart) {
       const t8 = Date.now();
       const beforeUrl8 = page.url();
-      const spBefore8 = screenshotPath(ctx, "pj-8-shipping-cart-before");
-      await screenshotStable(page, { path: spBefore8, fullPage: false });
+      const spBefore8 = await beforeShot(ctx, page, "pj-8-shipping-cart-before");
       const ok = await fillCep(page, cepInputCart, ctx.rc.cep);
       const sp8 = screenshotPath(ctx, "pj-8-shipping-cart");
       await screenshotStable(page, { path: sp8, fullPage: false });
@@ -900,8 +912,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       reportEnd(9, "go-checkout", "skipped", 0, "no checkout button found");
       return { pages, steps };
     }
-    const spBefore9 = screenshotPath(ctx, "pj-9-checkout-before");
-    await screenshotStable(page, { path: spBefore9, fullPage: false });
+    const spBefore9 = await beforeShot(ctx, page, "pj-9-checkout-before");
     // A popup can appear between step 7 (minicart opens) and step 9 — e.g.
     // a newsletter modal triggered by exit-intent during mouse movement.
     // Dismiss it before attempting the checkout click (issue #165).

@@ -63,3 +63,22 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
     (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.count - a.count,
   );
 }
+
+/**
+ * `report.json`'s `topIssues`: one representative per root cause, so a single broken template
+ * repeated across every page and viewport takes one slot instead of all ten. Ordered by severity,
+ * then breadth (distinct pages hit, then raw count) — a defect on every page outranks a one-off of
+ * the same severity. The sample is the original issue, untouched: its id is what baselines and
+ * `parity explain` look up, and its evidence is what an agent opens next.
+ */
+export function rankTopIssues(issues: Issue[], limit = 10): Issue[] {
+  return groupIssues(issues)
+    .sort(
+      (a, b) =>
+        SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+        b.pages.length - a.pages.length ||
+        b.count - a.count,
+    )
+    .slice(0, limit)
+    .map((g) => g.sample);
+}

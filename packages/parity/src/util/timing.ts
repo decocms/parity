@@ -8,7 +8,6 @@
  *   - `vitals-pages`   — extra sitemap-discovered page captures
  *   - `visual-diff`    — visual-diff page captures
  *   - `checks`         — sequential check pipeline
- *   - `llm-aggregate`  — LLM issue aggregation (or offline fallback)
  *   - `report`         — JSON + HTML report writes (patched into the
  *                         JSON post-render; the HTML bar excludes it)
  *
