@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+* **`parity run`'s visual module runs on the `parity heatmap` engine — no LLM.**
+  The old pass sent screenshot pairs to a vision model and filed what it said.
+  On real runs it invented findings — a stat card on neither side, prod and cand
+  swapped, a "section empty" that was a lazy load mid-flight — and a different set
+  each run, so the score was not reproducible. Now every visual issue is a
+  measured region: zero-tolerance pixel diff with prod's own motion masked out,
+  named by the box-tree delta under it (`[offset] button "Grab Yours Now!" sits
+  18px further down than prod (rect.offsetY: 572px → 590px)`). Same pages in,
+  same findings out. Severity per region: `horizontal-overflow` high,
+  `image-source` low, otherwise high ≥ 50,000 differing px, medium ≥ 2,500,
+  low below; a uniform horizontal shift of several items of one list (a
+  carousel track at a different position) is low. A page that cannot be compared (different heights, fonts loading,
+  too much motion) is `failed` → an inconclusive issue, never a pass; a pass
+  that compared nothing is flagged as such, and `parityOk` needs ≥ 1 page.
+* **Visual Diff tab** shows prod · cand · diff and the element/property/px list,
+  with a `parity heatmap` command per page. Its visual prompt is the heatmap's
+  findings in `parity heatmap`'s report shape. Visual Diff and Prompt LLM tabs
+  are no longer hidden without an LLM.
+* `report.json` is additive: `visualDiff.results[]` gains `engine`, `findings`,
+  `diffPixels`, `noiseFloorPixels`, `maskedCoverage`, `reason`; old reports with
+  LLM `differences` still render.
+* The visual pass captures at `deviceScaleFactor: 1` (what `parity heatmap`
+  compares) and no longer turns itself off when no LLM provider is configured.
+* `parity heatmap` attributes the cand-side region of a moved element (where cand
+  put it) instead of reporting it `unattributed`.
+
+### Removed
+
+* The vision-model visual diff (`src/llm/visual-semantic-diff.ts`) and its
+  cross-run verdict cache. `--no-cache` / `--clear-cache` are kept as no-ops so
+  existing scripts still parse.
+
 ## [0.28.1] — 2026-08-24
 
 ### Fixed

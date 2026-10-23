@@ -88,7 +88,7 @@ describe("buildVisualPrompt", () => {
       }),
       "/tmp/run",
     );
-    expect(md).toMatch(/All compared pages passed/);
+    expect(md).toMatch(/All 1 compared pages are identical to prod/);
   });
 
   it("filters out pages below minSeverity", () => {
@@ -164,9 +164,64 @@ describe("buildVisualPrompt", () => {
     expect(idxCrit).toBeLessThan(idxMed);
   });
 
-  it("includes Fresh→TanStack instruction block at the end", () => {
+  it("includes the fix instruction block at the end", () => {
     const md = buildVisualPrompt(makeRun({ visualDiff: makeVisualDiff() }), "/tmp/run");
     expect(md).toMatch(/registerSections/);
-    expect(md).toMatch(/only suggest changes in cand/i);
+    expect(md).toMatch(/only change cand/i);
+  });
+
+  it("lists heatmap findings as element · property · px, the way `parity heatmap` reports them", () => {
+    const summary =
+      'button "Buy" (main>button) sits 18px further down than prod (rect.offsetY: 572px → 590px) at 100,572 — 200×58.';
+    const md = buildVisualPrompt(
+      makeRun({
+        visualDiff: makeVisualDiff({
+          results: [
+            makeVisualPage({
+              engine: "heatmap",
+              differences: [],
+              sectionsOnlyInProd: [],
+              diffPixels: 7200,
+              findings: [
+                {
+                  type: "offset",
+                  severity: "medium",
+                  summary,
+                  hotspot: { x: 100, y: 572, width: 200, height: 58, pixelCount: 7200 },
+                },
+              ],
+            }),
+          ],
+        }),
+      }),
+      "/tmp/run",
+    );
+    expect(md).toContain("Home · mobile — 7,200 differing pixels");
+    expect(md).toContain(`- **offset** (medium) — ${summary}`);
+    expect(md).not.toMatch(/LLM Vision/);
+  });
+
+  it("lists a not-compared page instead of dropping it — inconclusive is not clean", () => {
+    const md = buildVisualPrompt(
+      makeRun({
+        visualDiff: makeVisualDiff({
+          pagesWithDiffs: 0,
+          pagesFailed: 1,
+          results: [
+            makeVisualPage({
+              engine: "heatmap",
+              verdict: "failed",
+              differences: [],
+              findings: [],
+              sectionsOnlyInProd: [],
+              reason: "different dimensions (prod 412×9000, cand 412×9100)",
+            }),
+          ],
+        }),
+      }),
+      "/tmp/run",
+    );
+    expect(md).toContain("Home · mobile — not compared");
+    expect(md).toContain("different dimensions");
   });
 });

@@ -34,11 +34,12 @@ describe("renderHtmlReport — structure", () => {
 
   it("includes the always-visible navigation tabs", () => {
     const html = renderHtmlReport(makeRun(), "/tmp/run");
-    // Default makeRun() has no LLM output and no baseline, so:
-    //   - "diff" is conditional on baseline (Issue #68) → absent
-    //   - "visualdiff" / "prompt" are LLM-only (Issue #75) → absent
+    // Default makeRun() has no baseline, so "diff" (Issue #68) is absent.
+    // Visual Diff and Prompt are deterministic now — shown with or without an LLM.
     const tabs = [
       "summary",
+      "visualdiff",
+      "prompt",
       "seo",
       "issues",
       "vitals",
@@ -57,9 +58,7 @@ describe("renderHtmlReport — structure", () => {
     expect(html).not.toContain("__parity_sbs");
     expect(html).not.toContain('data-tab="diff"');
     expect(html).not.toContain('data-panel="diff"');
-    expect(html).not.toContain('data-tab="visualdiff"');
-    expect(html).not.toContain('data-tab="prompt"');
-    expect(html).toContain("LLM disabled");
+    expect(html).not.toContain("LLM disabled");
   });
 
   it("renders the health score from verdict", () => {
@@ -252,13 +251,82 @@ describe("renderHtmlReport — structure", () => {
     expect(html).toContain("broken");
   });
 
-  it("hides the visual-diff tab entirely when no LLM ran (Issue #75)", () => {
+  it("says a run without a visual pass compared nothing — never an empty pass", () => {
     const html = renderHtmlReport(makeRun(), "/tmp/run");
-    // No LLM output → tab + panel both omitted, banner explains why
-    expect(html).not.toContain('data-tab="visualdiff"');
-    expect(html).not.toContain('data-panel="visualdiff"');
-    expect(html).toContain("LLM disabled");
-    expect(html).toContain("tabs hidden");
+    expect(html).toContain('data-panel="visualdiff"');
+    expect(html).toContain("No visual comparison ran");
+    expect(html).toContain("That is not a pass");
+  });
+
+  it("renders a heatmap page: prod | cand | diff and the element/property/px list", () => {
+    const visualDiff: VisualDiffSummary = {
+      pagesChecked: 2,
+      pagesWithDiffs: 1,
+      pagesPassed: 0,
+      pagesFailed: 1,
+      llmCallsUsed: 0,
+      parityOk: false,
+      pagesFromCache: 0,
+      results: [
+        {
+          pageKey: "/::mobile",
+          pagePath: "/",
+          pageLabel: "Home · mobile",
+          viewport: "mobile",
+          prodUrl: "https://prod/",
+          candUrl: "https://cand/",
+          prodScreenshotPath: "/tmp/run/screenshots/prod.png",
+          candScreenshotPath: "/tmp/run/screenshots/cand.png",
+          heatmapPath: "/tmp/run/screenshots/heat.png",
+          pctDiff: 0.002,
+          verdict: "diffs",
+          prodSections: [],
+          candSections: [],
+          sectionsOnlyInProd: [],
+          sectionsOnlyInCand: [],
+          differences: [],
+          llmCalled: false,
+          engine: "heatmap",
+          diffPixels: 7200,
+          findings: [
+            {
+              type: "offset",
+              severity: "medium",
+              summary: "BUTTON-MOVED rect.offsetY: 572px → 590px",
+              hotspot: { x: 0, y: 572, width: 200, height: 58, pixelCount: 7200 },
+            },
+          ],
+        },
+        {
+          pageKey: "/p::mobile",
+          pagePath: "/p",
+          pageLabel: "/p · mobile",
+          viewport: "mobile",
+          prodUrl: "https://prod/p",
+          candUrl: "https://cand/p",
+          prodScreenshotPath: "/tmp/run/screenshots/p-prod.png",
+          candScreenshotPath: "/tmp/run/screenshots/p-cand.png",
+          pctDiff: 0,
+          verdict: "failed",
+          prodSections: [],
+          candSections: [],
+          sectionsOnlyInProd: [],
+          sectionsOnlyInCand: [],
+          differences: [],
+          llmCalled: false,
+          engine: "heatmap",
+          findings: [],
+          reason: "DIMENSIONS-DIFFER",
+        },
+      ],
+    };
+    const html = renderHtmlReport(makeRun({ visualDiff }), "/tmp/run");
+    expect(html).toContain("DIFF (heatmap)");
+    expect(html).toContain("BUTTON-MOVED rect.offsetY: 572px → 590px");
+    expect(html).toContain("7,200 px differ");
+    expect(html).toContain("Not compared: DIMENSIONS-DIFFER");
+    expect(html).toContain("parity heatmap --prod");
+    expect(html).not.toContain("LLM Vision calls");
   });
 
   it("escapes HTML in user-supplied strings to prevent injection", () => {

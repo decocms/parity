@@ -68,10 +68,10 @@ describe("detectRunCaveats (#292)", () => {
     ).toEqual([]);
   });
 
-  it("says LLM-dependent modules did not run, so no visual findings is not parity", () => {
+  it("says issue ranking fell back, and that the visual module did not depend on the LLM", () => {
     const out = detectRunCaveats({ ...clean, llmEnabled: false });
     expect(out.map((c) => c.id)).toEqual(["llm-disabled"]);
-    expect(out[0]?.detail).toContain("não significa paridade visual");
+    expect(out[0]?.detail).toContain("O módulo visual não depende de LLM");
   });
 
   it("states skipped checks, because a skipped check is not a passing one", () => {

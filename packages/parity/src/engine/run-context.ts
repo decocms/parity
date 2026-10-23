@@ -84,9 +84,9 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
     out.push({
       id: "llm-disabled",
       level: "info",
-      summary: "Sem provedor de LLM — módulos visuais não rodaram",
+      summary: "Sem provedor de LLM — ranking de issues em modo determinístico",
       detail:
-        "Visual diff e ranking de issues dependem de LLM. Sem provedor configurado eles são pulados, então a ausência de achados visuais não significa paridade visual.",
+        "O ranking/agrupamento das top issues depende de LLM e caiu no fallback determinístico. O módulo visual não depende de LLM (motor heatmap) e rodou normalmente.",
     });
   }
 

@@ -110,8 +110,7 @@ program
       "",
       "Default behavior (no preset):",
       "  flows=purchase-journey, viewports=mobile,desktop, vitals-pages=10,",
-      "  visual-pages=5 (auto-zeroed when no LLM provider available),",
-      "  auto-selectors=ON (if LLM), learn=ON, cache=ON, visual-diff=ON,",
+      "  visual-pages=5, auto-selectors=ON (if LLM), learn=ON, visual-diff=ON,",
       "  warmup=OFF, vitals warm=ON, bypass-cache=OFF, fail-on=critical (exit 1 if hit).",
     ].join("\n"),
   )
@@ -162,7 +161,7 @@ program
   )
   .option(
     "--visual-pages <n>",
-    "Pages to compare visually via LLM (home + sampled PLPs/PDPs from sitemap, default 5)",
+    "Pages to compare visually with the heatmap engine — pixel diff + box-tree diff, no LLM (home + sampled PLPs/PDPs from sitemap, default 5)",
     (v) => Number(v),
     5,
   )
@@ -175,15 +174,10 @@ program
     'Read paths to compare visually from a text file (one entry per line). Lines starting with # are ignored. Accepts the same "prod->cand" pair syntax as --pages. Overrides --pages when both are present. Same visual-diff/vitals-only scope as --pages — see that flag\'s help. Issue #178.',
   )
   .option("--no-visual-diff", "Skip the visual diff capture pass entirely")
-  .option(
-    "--no-cache",
-    "Disable the cross-run visual-diff cache (forces a fresh LLM judgment on every page).",
-  )
-  .option(
-    "--clear-cache",
-    "Wipe the visual-diff verdict cache (parity-output/cache/verdicts.json) before the run.",
-    false,
-  )
+  // No-ops since the visual module became deterministic (heatmap engine): there
+  // is no LLM verdict left to cache. Kept so existing scripts still parse.
+  .option("--no-cache", "Deprecated, no effect (the visual verdict cache is gone).")
+  .option("--clear-cache", "Deprecated, no effect (the visual verdict cache is gone).", false)
   .option(
     "--bypass-cache",
     "Bypass CDN/edge caches AND the browser's own HTTP cache (CDP cache-disable), forcing a cold-visit fetch. Use right after a deploy to avoid false failures from stale CF edge content, or to approximate Lighthouse/CrUX-comparable TTFB/FCP/LCP numbers — without this flag, parity's vitals are a warm-connection/cache-enabled ('repeat visit') measurement, not a cold first-visit one, so they aren't directly comparable 1:1 to Lighthouse.",

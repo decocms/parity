@@ -60,9 +60,9 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
   visualDiff: {
     pagesChecked, pagesWithDiffs, pagesPassed, pagesFailed,
     parityOk: boolean,         // ⭐ binary signal — see below
-    pagesFromCache: number,    // how many verdicts came from cross-run cache
-    llmCallsUsed: number,
-    results: VisualDiffPage[]  // per page: prod/cand screenshots, sections, LLM diffs, cachedAt?
+    pagesFromCache: number,    // always 0 now (legacy: LLM verdict cache)
+    llmCallsUsed: number,      // always 0 now (legacy: LLM vision calls)
+    results: VisualDiffPage[]  // per page: prod/cand/diff images, sections, findings[] (element + property + px), reason
   },
   flowCaptures: FlowCapture[]   // per-flow page captures with vitals + network
 }
@@ -91,7 +91,9 @@ if (run.verdict.critical === 0 && run.verdict.high === 0) {
 }
 ```
 
-`visualDiff.parityOk` is `true` iff every page in `results` has `verdict === "pass"`. The check itself accounts for the budget-cap edge case: pages where the LLM was skipped AND pctDiff was meaningfully high are surfaced as `"diffs"` rather than silently falling through to `"pass"`. Trust this flag for "is parity OK?" automation.
+`visualDiff.parityOk` is `true` iff at least one page was compared and every page in `results` has `verdict === "pass"` (pixel-identical after masking prod's own motion). `"failed"` means the page was **not compared** (different heights, fonts loading, too much motion) — never treat it as a pass. Trust this flag for "is parity OK?" automation.
+
+The visual module runs on the `parity heatmap` engine — deterministic, no LLM. Each `findings[]` entry names the element, the property and both values (`rect.offsetY: 572px → 590px`), so fix the property it names rather than eyeballing screenshots; re-verify one page with `parity heatmap --prod <url> --cand <url> --viewports <vp>`.
 
 ## Driving fixes from the output
 
@@ -99,7 +101,7 @@ The most useful flow for an AI agent is:
 
 1. Run `parity run --preset full` → wait → read `report.json`
 2. For each `topIssue` with severity ≥ high, open the file(s) referenced in `suggestedFix`
-3. For visual diffs: read `visualDiff.results[].sectionsOnlyInProd` — these are Deco sections present in prod's DOM but missing in cand. Most likely cause: not registered in `src/setup.ts → registerSections()`.
+3. For visual diffs: read `visualDiff.results[].findings` (element + property + px) and `.sectionsOnlyInProd` — the latter are Deco sections present in prod's DOM but missing in cand. Most likely cause: not registered in `src/setup.ts → registerSections()`.
 4. For console errors: read `issues[].evidence[]` for HAR paths; the failed request is usually the root cause.
 5. Re-run `parity journey` (cheaper) after each fix to confirm.
 
@@ -110,20 +112,19 @@ The most useful flow for an AI agent is:
 If neither `ANTHROPIC_API_KEY` nor `OPENROUTER_API_KEY` is set:
 
 - `topIssues` will fall back to deterministic severity-sorted merge (still useful)
-- `visualDiff.results[].differences` will be empty (only pixelmatch heatmap survives)
-- `sectionsOnlyInProd` is still populated (uses DOM, not vision)
+- the visual module is unaffected — it never used an LLM (heatmap engine)
 - Selector discovery is skipped; defaults from `.parityrc.json` or platform heuristics kick in
 
 The CLI never fails just because the LLM is unavailable. Issues will still be reported, just less polished.
 
 ## Cost-conscious usage
 
-A `--preset full` run with visual diff ≈ 6-24 Claude calls × ~$0.01-0.02 each. Cheap, but in tight loops:
+The visual module costs no LLM calls. In tight loops:
 
 - Use `--preset smoke` first (no LLM, ~30s) to validate the URLs respond
 - Use `--no-visual-diff` if you only care about functional checks
 - Use `parity journey` (no aggregation step) for the tightest CI loop
-- **The cross-run cache** (`parity-output/cache/verdicts.json`) automatically skips the LLM call on pages whose screenshots haven't changed since the last verdict. Re-runs after a partial fix typically only spend LLM calls on the pages that actually changed.
+- Use `parity heatmap` on the one page you just fixed instead of a whole run
 
 ## Picking which pages to verify
 
@@ -143,15 +144,10 @@ These flags override sitemap sampling entirely. Every listed path gets captured 
 
 ## Cache flags
 
-- Default: cache is **on**. Persists at `<output>/cache/verdicts.json` between runs.
-- `--no-cache` — ignore existing cache entries; force fresh LLM judgment on every page.
-- `--clear-cache` — wipe the cache file before the run starts (use after a prompt change or when verdicts feel stale).
-
-The cache key is `sha256(prod_screenshot_bytes + cand_screenshot_bytes + LLM_PROMPT_VERSION)`. Any byte change in either screenshot invalidates the entry naturally. The `LLM_PROMPT_VERSION` constant (in `src/llm/visual-semantic-diff.ts`) bumps the entire cache atomically when the prompt or tool schema changes — no need to wipe by hand.
+`--no-cache` / `--clear-cache` are accepted and do nothing: they controlled the LLM visual verdict cache, and the heatmap verdict is deterministic, so there is nothing left to cache.
 
 Hard caps already in place:
 
-- 12 max Claude Vision calls per `run` (visual diff)
 - 8 max selector recovery calls per run
 - 120s timeout per Vision call, 60s per text call
 
@@ -160,7 +156,8 @@ Hard caps already in place:
 - **First run is slower** — Playwright downloads Chromium (~150MB). After that, ~30s for smoke, ~5min for full.
 - **Live prod × cand side by side lives in `parity cockpit --prod <url> --cand <url>`**, not the HTML report; its proxy strips X-Frame-Options so any site renders.
 - **Cookies are isolated per run** — no shared session between prod and cand. If a flow needs auth, you'll need to handle that in `.parityrc.json` or extend the flow.
-- **Visual diff catches missing sections** mostly via DOM (`data-section`); if the migrated site doesn't emit that attribute, the LLM still sees the screenshots but loses the section-name context.
+- **Visual diff catches missing sections** via DOM (`data-section`); if the migrated site doesn't emit that attribute, the heatmap still shows the region but the section name is lost.
+- **A page whose height differs between prod and cand is `failed` (not compared)** — the pixel diff would only cover the intersection. Fix the height first (the first box-tree delta usually names why), or compare the section with `parity heatmap --selector`.
 - **`parity run` doesn't apply schema changes from old runs** — if you change `src/types/schema.ts`, old `report.json` files won't parse. Delete `parity-output/` or re-run.
 
 ## Files agents should and should not write
