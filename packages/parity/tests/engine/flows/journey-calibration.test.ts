@@ -11,6 +11,7 @@ import { readChoiceState } from "../../../src/engine/flows/purchase-journey.ts";
 import {
   type FlowContext,
   findCategoryUrl,
+  findProductUrl,
   firstVisibleLocator,
   isFloating,
 } from "../../../src/engine/flows/shared.ts";
@@ -219,5 +220,24 @@ describe("isFloating — what dismissOverlays may press Escape on", () => {
       <div role="dialog"><div id="inside" class="newsletter"></div></div>`;
     expect(isFloating(document.getElementById("popup")!)).toBe(true);
     expect(isFloating(document.getElementById("inside")!)).toBe(true);
+  });
+});
+
+describe("findProductUrl — a loose selector must not open a PLP as the PDP", () => {
+  const ctx = (selector: string) =>
+    ({ rc: { selectors: { productCard: selector } }, viewport: "desktop", side: "prod" }) as unknown as FlowContext;
+
+  it("`a[href*=\"/p\"]` skips the menu link /roupas/polos for a real product card", async () => {
+    document.body.innerHTML = `
+      <nav><a href="/roupas/polos">Polos</a></nav>
+      <main><a href="/polo-pima-premium-rattan-0102756905/p">Polo Pima</a></main>`;
+    const hit = await findProductUrl(domPage(), ctx(`a[href*="/p"]`));
+    expect(hit?.url).toBe("https://www.oficina.com/polo-pima-premium-rattan-0102756905/p");
+  });
+
+  it("false positive: a store whose product URLs follow no known shape still gets its first card", async () => {
+    document.body.innerHTML = `<main><a class="card" href="/camiseta-basica-123.html">Camiseta</a></main>`;
+    const hit = await findProductUrl(domPage(), ctx("main a.card"));
+    expect(hit?.url).toBe("https://www.oficina.com/camiseta-basica-123.html");
   });
 });

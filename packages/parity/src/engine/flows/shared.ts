@@ -245,28 +245,53 @@ export async function findProductUrl(
   return await firstVisibleHref(page, selFor(ctx, "productCard"));
 }
 
+/**
+ * A path that reads as a product page: VTEX/deco `…/p`, `/products/…`
+ * (Shopify), `/produto/…`. Not exhaustive on purpose — it only ranks
+ * candidates, it never rejects one.
+ */
+export function looksLikeProductPath(url: string): boolean {
+  try {
+    return /\/p\/?$|\/products?\/|\/produto\//i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** How many visible matches per selector are read when ranking product links. */
+const MAX_PRODUCT_LINKS = 30;
+
 async function firstVisibleHref(
   page: Page,
   selectors: string[],
 ): Promise<{ url: string; selector: string } | null> {
+  // A loose selector (LLM discovery proposed `a[href*="/p"]` on oficina) also
+  // matches menu links like `/roupas/polos`, and the first visible one was a
+  // PLP that step 3 then measured as a PDP. Prefer a match whose path looks
+  // like a product, from any selector; with none, keep the old answer — the
+  // first visible match of the highest-priority selector.
+  let fallback: { url: string; selector: string } | null = null;
   for (const sel of selectors) {
     try {
-      const el = page.locator(sel).filter({ visible: true }).first();
-      if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        const href = await el.getAttribute("href");
-        if (href) {
-          try {
-            return { url: new URL(href, page.url()).toString(), selector: sel };
-          } catch {
-            return null;
-          }
+      const visible = page.locator(sel).filter({ visible: true });
+      const n = Math.min(await visible.count(), MAX_PRODUCT_LINKS);
+      for (let i = 0; i < n; i++) {
+        const href = await visible.nth(i).getAttribute("href").catch(() => null);
+        if (!href) continue;
+        let url: string;
+        try {
+          url = new URL(href, page.url()).toString();
+        } catch {
+          continue;
         }
+        if (looksLikeProductPath(url)) return { url, selector: sel };
+        fallback ??= { url, selector: sel };
       }
     } catch {
       /* try next selector */
     }
   }
-  return null;
+  return fallback;
 }
 
 export async function firstVisible(page: Page, selectors: string[]): Promise<string | null> {
