@@ -192,17 +192,6 @@ h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-sp
 .cmp .tag{position:absolute;top:10px;padding:2px 9px;border-radius:99px;font:600 11px var(--mono);background:rgba(20,18,15,.8);color:#fff}
 .cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
 
-/* install steps */
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:16px;margin-top:40px;counter-reset:s}
-/* subgrid: title, code block and caption share rows across the three steps, so the blocks line up */
-.step{display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0}
-.step pre{margin:12px 0 0}
-@media(max-width:960px){.steps{grid-template-columns:1fr}.step p{margin-bottom:24px}}
-.step h4{font-size:16px;font-weight:600;display:flex;gap:10px;align-items:center}
-.step h4::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--lime);color:var(--forest);font-size:13px}
-.step pre{padding-top:40px;white-space:pre-wrap;word-break:break-all}
-.step p{color:var(--muted);font-size:14px;margin:8px 0 0}
-
 /* faq */
 .faq{max-width:780px;margin-top:32px}
 .faq details{border-bottom:1px solid var(--border);padding:16px 0}
@@ -233,7 +222,6 @@ html[lang="pt-BR"] .en{display:none!important}
     <a href="#como"><span class="pt">Como funciona</span><span class="en">How it works</span></a>
     <a href="#sozinho"><span class="pt">Quem decide</span><span class="en">Who decides</span></a>
     <a href="#testes"><span class="pt">O que testa</span><span class="en">What it tests</span></a>
-    <a href="#instalar"><span class="pt">Instalar</span><span class="en">Install</span></a>
     <a href="#faq">FAQ</a>
     <a href="tour.html"><span class="pt">Tour completo →</span><span class="en">Full tour →</span></a>
   </div>
@@ -247,7 +235,7 @@ html[lang="pt-BR"] .en{display:none!important}
       <h1 style="margin-top:14px"><span class="pt">Migre a loja.<br><span class="accent">Meça se ficou igual.</span></span><span class="en">Migrate the store.<br><span class="accent">Measure that it matches.</span></span></h1>
       <p class="lede"><span class="pt">O parity leva sua loja para uma tecnologia nova com um time de agentes de IA e compara, página por página, o site novo com o atual: visual, busca, carrinho, checkout, SEO e velocidade. Arraste a linha para ver o que ele achou.</span><span class="en">parity moves your store to a new stack with a team of AI agents and compares the new site with the current one, page by page: visuals, search, cart, checkout, SEO and speed. Drag the line to see what it found.</span></p>
       <div class="ctas">
-        <a class="btn" href="#instalar"><span class="pt">Instalar</span><span class="en">Install</span></a>
+        <a class="btn" href="#caso"><span class="pt">Ver o caso real</span><span class="en">See the real case</span></a>
         <a class="btn btn-ghost" href="tour.html"><span class="pt">Ver o tour completo</span><span class="en">Read the full tour</span></a>
       </div>
       <div class="badges">
@@ -428,28 +416,6 @@ html[lang="pt-BR"] .en{display:none!important}
       </ol>
       <div class="loop"><span class="a">fixer</span> <span class="pt">corrige as 3 propriedades → abre o PR → roda o heatmap de novo →</span><span class="en">fixes the 3 properties → opens the PR → reruns the heatmap →</span> <span class="okc">0 px</span></div>
       <p class="note"><span class="pt">Com o mesmo site dos dois lados, dá <b>✓ 0 pixels</b>. Um diff vazio só vale se algo foi comparado: uma leitura vazia vira <code>inconclusive</code>, nunca aprovação. Compara mobile e desktop por padrão; <code>--viewports all</code> varre todos.</span><span class="en">With the same site on both sides it reports <b>✓ 0 pixels</b>. An empty diff only counts if something was compared: an empty read becomes <code>inconclusive</code>, never a pass. Mobile and desktop by default; <code>--viewports all</code> sweeps them all.</span></p>
-    </div>
-  </div>
-</section>
-
-<section id="instalar">
-  <div class="wrap">
-    <div class="eyebrow"><span class="pt">Para o seu time técnico · Instalar</span><span class="en">For your tech team · Install</span></div>
-    <h2 class="sec"><span class="pt">Três passos <span class="accent">para começar.</span></span><span class="en">Three steps <span class="accent">to start.</span></span></h2>
-    <div class="steps">
-      <div class="step rv"><h4><span class="pt">O plugin</span><span class="en">The plugin</span></h4>
-<pre><code><span class="p">$</span> claude plugin marketplace add decocms/parity
-<span class="p">$</span> claude plugin install parity@parity</code></pre>
-        <p><span class="pt">Agentes, skills e slash commands. Precisa do Claude Code logado e de acesso ao repo <code>decocms/parity</code> (privado); reinicie depois.</span><span class="en">Agents, skills and slash commands. Needs Claude Code signed in and access to the private <code>decocms/parity</code> repo; restart afterwards.</span></p></div>
-      <div class="step rv"><h4><span class="pt">A CLI</span><span class="en">The CLI</span></h4>
-<pre><code><span class="p">$</span> npm i -g @decocms/parity
-<span class="p">$</span> parity --version</code></pre>
-        <p><span class="pt">Toda skill chama <code>parity</code> no <code>PATH</code>. Sem ela, o plugin carrega mas não mede nada.</span><span class="en">Every skill calls <code>parity</code> on <code>PATH</code>. Without it the plugin loads but measures nothing.</span></p></div>
-      <div class="step rv"><h4><span class="pt">Comece</span><span class="en">Start</span></h4>
-<pre><code><span class="p">&gt;</span> /parity:migrate \
-    --url https://www.sua-loja.com.br \
-    --target tanstack-deco</code></pre>
-        <p><span class="pt">Numa pasta vazia ou no repo do site novo. Ele pergunta o que precisa saber.</span><span class="en">In an empty folder or the new site's repo. It asks what it needs to know.</span></p></div>
     </div>
   </div>
 </section>

@@ -22,7 +22,7 @@ the deck is served to anyone who has the link.
 
 | path | what |
 |---|---|
-| `public/index.html` | The landing: a replayed `/parity:migrate` session, the board lanes, stacks, features, install and FAQ. One file, inline CSS and JS, no build step. |
+| `public/index.html` | The landing: a replayed `/parity:migrate` session, the real case, the board lanes, stacks, features and FAQ (install lives in the tour). One file, inline CSS and JS, no build step. |
 | `public/tour.html` | The full onboarding deck, linked from the landing. Side rail + progress bar, clickable phases (detail lives in `PHASES` in its `<script>`, sourced from `skills/migration-orchestrator/phases/*.md`), tabbed CLI section. Same constraints. |
 | `public/img/*.webp` | Screenshots, about 300 KB in total. |
 | `public/case/*` | The Portal da Vinci migration: three short MP4s (H.264, no audio, autoplay muted only while on screen), their posters, the PageSpeed strips and the menu before/after. About 1.4 MB. |
