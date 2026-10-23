@@ -153,16 +153,17 @@ describe("false-positive guard: warming does not hide a genuine cand regression"
 
   it("still flags a regression when cand is slower after both sides were warmed", async () => {
     await warmBoth();
-    // Warm numbers on both sides, cand genuinely 2x slower: still a regression.
+    // Warm numbers on both sides, cand genuinely 2x slower and out of the
+    // web.dev "good" band (an in-band 2x is within same-deployment jitter).
     const prod = makePageCapture({
       url: PROD,
       side: "prod",
-      vitals: { lcp: 1200, cls: 0, fcp: 800, ttfb: 300, inp: null },
+      vitals: { lcp: 1500, cls: 0, fcp: 1000, ttfb: 450, inp: null },
     });
     const cand = makePageCapture({
       url: CAND,
       side: "cand",
-      vitals: { lcp: 2400, cls: 0, fcp: 1600, ttfb: 600, inp: null },
+      vitals: { lcp: 3000, cls: 0, fcp: 2000, ttfb: 900, inp: null },
     });
     const result = webVitalsMobile(makeContext({ prodPages: [prod], candPages: [cand] }));
     expect(result.status).toBe("fail");
