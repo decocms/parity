@@ -9,28 +9,29 @@ import type {
   Viewport,
 } from "../types/schema.ts";
 import { analyticsBeaconParity } from "./analytics-beacon-parity.ts";
-import { bannerAspectRatio } from "./banner-aspect-ratio.ts";
+import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
 import { cacheCoverage } from "./cache-coverage.ts";
 import { cartInteractionsFlow } from "./cart-interactions-flow.ts";
 import { cartRevealModeDivergence } from "./cart-reveal-mode.ts";
 import { consoleErrorsBaseline } from "./console-errors.ts";
-import { contentStructureParity } from "./content-structure.ts";
-import { cookieCepModalCls } from "./cookie-cep-modal-cls.ts";
-import { faviconParity } from "./favicon-parity.ts";
-import { fontParity } from "./font-parity.ts";
-import { footerLinksHealth } from "./footer-links-health.ts";
-import { htmlStructuralDiff } from "./html-structural.ts";
+import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
+import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
+import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
+import { fontParity as fontParityRaw } from "./font-parity.ts";
+import { footerLinksHealth as footerLinksHealthRaw } from "./footer-links-health.ts";
+import { htmlStructuralDiff as htmlStructuralDiffRaw } from "./html-structural.ts";
 import { httpStatusParity } from "./http-status.ts";
-import { imageLoadingHealth } from "./image-health.ts";
-import { lazySectionPresence } from "./lazy-sections.ts";
+import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
+import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
+import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { loginFlow } from "./login-flow.ts";
-import { metaSeoParity } from "./meta-seo.ts";
-import { navLinksHealth } from "./nav-links-health.ts";
+import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
+import { navLinksHealth as navLinksHealthRaw } from "./nav-links-health.ts";
 import { networkSummaryDelta } from "./network-summary.ts";
-import { notFoundParity } from "./not-found-parity.ts";
-import { pdpBreadcrumbs } from "./pdp-breadcrumbs.ts";
-import { pdpGalleryRelated } from "./pdp-gallery-related.ts";
-import { pictureMissingDims } from "./picture-missing-dims.ts";
+import { notFoundParity as notFoundParityRaw } from "./not-found-parity.ts";
+import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
+import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
+import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
@@ -39,8 +40,8 @@ import { searchAutocomplete } from "./search-autocomplete.ts";
 import { searchNoResults } from "./search-no-results.ts";
 import { searchPresence } from "./search-presence.ts";
 import { searchResults } from "./search-results.ts";
-import { sectionOrderParity } from "./section-order-parity.ts";
-import { seoDeepAudit } from "./seo-deep-audit.ts";
+import { sectionOrderParity as sectionOrderParityRaw } from "./section-order-parity.ts";
+import { seoDeepAudit as seoDeepAuditRaw } from "./seo-deep-audit.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
 import { ssrNoJs } from "./ssr-no-js.ts";
@@ -48,6 +49,27 @@ import { sweepFlows } from "./sweep-flows.ts";
 import { thirdPartyScriptsParity } from "./third-party-scripts-parity.ts";
 import { visualRegressionKeyframes } from "./visual-regression.ts";
 import { webVitalsMobile } from "./web-vitals.ts";
+
+// Every check that reads `PageCapture.html` goes through the snapshot guard (see
+// lib/html-snapshot.ts): an unread snapshot is inconclusive, never a page with no links. Left out
+// on purpose: visual-regression (judges screenshots; HTML only labels sections).
+const bannerAspectRatio = withHtmlSnapshot(bannerAspectRatioRaw);
+const contentStructureParity = withHtmlSnapshot(contentStructureParityRaw);
+const cookieCepModalCls = withHtmlSnapshot(cookieCepModalClsRaw);
+const faviconParity = withHtmlSnapshot(faviconParityRaw);
+const fontParity = withHtmlSnapshot(fontParityRaw);
+const footerLinksHealth = withHtmlSnapshot(footerLinksHealthRaw);
+const htmlStructuralDiff = withHtmlSnapshot(htmlStructuralDiffRaw);
+const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
+const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
+const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
+const navLinksHealth = withHtmlSnapshot(navLinksHealthRaw);
+const notFoundParity = withHtmlSnapshot(notFoundParityRaw);
+const pdpBreadcrumbs = withHtmlSnapshot(pdpBreadcrumbsRaw);
+const pdpGalleryRelated = withHtmlSnapshot(pdpGalleryRelatedRaw);
+const pictureMissingDims = withHtmlSnapshot(pictureMissingDimsRaw);
+const sectionOrderParity = withHtmlSnapshot(sectionOrderParityRaw);
+const seoDeepAudit = withHtmlSnapshot(seoDeepAuditRaw);
 
 export interface CheckContext {
   /** Page captures from prod side, across all flows/viewports */

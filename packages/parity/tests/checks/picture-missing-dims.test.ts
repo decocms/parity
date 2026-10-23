@@ -177,3 +177,58 @@ describe("pictureMissingDims check", () => {
     expect(r.issues[0]!.details).toMatch(/e mais 5/);
   });
 });
+
+describe("pictureMissingDims — relative to prod", () => {
+  const PROD_URL = "https://www.loja.com/";
+  const CAND_URL = "https://loja.deco.site/";
+  const pics = (files: string[], host: string) =>
+    `<html><body>${files.map((f) => `<picture><img src="${host}/img/${f}?w=800" /></picture>`).join("")}</body></html>`;
+  const ctx = (prodHtml: string, candHtml: string) =>
+    makeContext({
+      prodPages: [makePageCapture({ url: PROD_URL, side: "prod", html: prodHtml })],
+      candPages: [makePageCapture({ url: CAND_URL, side: "cand", html: candHtml })],
+    });
+
+  it("same gap on both sides → one low 'pre-existing in prod', never medium", () => {
+    // oficina: 21 <img>s without dims on cand's home, the same 21 on prod's.
+    const files = Array.from({ length: 21 }, (_, i) => `b${i}.jpg`);
+    const r = pictureMissingDims(
+      ctx(pics(files, "https://cdn.vtex.com"), pics(files, "https://deco.site")),
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]!.severity).toBe("low");
+    expect(r.issues[0]!.summary).toMatch(/pré-existente em prod/);
+  });
+
+  it("cand worse by N → medium naming N and only the images prod does not share", () => {
+    const r = pictureMissingDims(
+      ctx(
+        pics(["a.jpg", "b.jpg"], "https://cdn.vtex.com"),
+        pics(["a.jpg", "b.jpg", "new1.jpg", "new2.jpg", "new3.jpg"], "https://deco.site"),
+      ),
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]!.severity).toBe("medium");
+    expect(r.issues[0]!.summary).toMatch(/^3 <Picture><img\/> a mais .*cand 5 · prod 2/);
+    expect(r.issues[0]!.details).toMatch(/new1\.jpg/);
+    expect(r.issues[0]!.details).not.toMatch(/\/a\.jpg/);
+  });
+
+  it("false-positive guard: cand fixed what prod gets wrong → no finding", () => {
+    const r = pictureMissingDims(ctx(pics(["a.jpg", "b.jpg"], "https://x"), PICTURE_WITH_DIMS));
+    expect(r.issues).toEqual([]);
+    expect(r.status).toBe("pass");
+  });
+
+  it("no prod counterpart for the page → inconclusive, not a defect", () => {
+    const r = pictureMissingDims(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://www.loja.com/other", side: "prod" })],
+        candPages: [makePageCapture({ url: CAND_URL, side: "cand", html: MULTIPLE_OFFENDERS })],
+      }),
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]!.inconclusive).toBe(true);
+    expect(r.issues[0]!.severity).toBe("low");
+  });
+});
