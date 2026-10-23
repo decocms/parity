@@ -23,7 +23,6 @@ export type ReportSection =
   | "vitals"
   | "cache"
   | "checks"
-  | "prompt"
   | "pages"
   | "console"
   | "network"
@@ -37,7 +36,6 @@ export const ALL_REPORT_SECTIONS: readonly ReportSection[] = [
   "vitals",
   "cache",
   "checks",
-  "prompt",
   "pages",
   "console",
   "network",
@@ -120,15 +118,6 @@ function extractJsonSection(run: Run, section: ReportSection): unknown | null {
       return run.checks
         .filter((c) => c.name === "console-errors-baseline")
         .flatMap((c) => c.issues);
-    case "prompt":
-      // The prompt is generated from the run; importing the builder here
-      // creates a dependency cycle. Surface the raw inputs instead — let
-      // the agent rebuild the prompt with its own preferences.
-      return {
-        runId: run.id,
-        topIssuesCount: run.topIssues.length,
-        hint: "Use `parity prompt <runId>` to materialize the LLM-ready Markdown.",
-      };
     case "diff":
       return run.baseline?.delta ?? null;
   }

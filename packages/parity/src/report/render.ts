@@ -15,7 +15,6 @@ import type {
 import { groupIssues } from "./group-issues.ts";
 import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
-import { buildLlmPrompt } from "./prompt-builder.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
@@ -48,8 +47,6 @@ const TAB_HELP: Record<string, string> = {
     "Cache hit rate and missed opportunities on cand. Opportunities = static assets with hashed URLs returning MISS — adding a cache rule for them is usually free perf.",
   checks:
     "Every check that ran in this run, with pass/fail status, duration, and one-line summary. Useful for narrowing down which check produced a confusing issue.",
-  prompt:
-    "Copy-pasteable Markdown prompt that you can drop into any LLM (Claude, ChatGPT, etc.) to get a prioritized fix list. Includes issue context + migration-specific hints.",
   pages:
     "Every URL parity actually captured during the run, with status code and viewport. Use this to confirm coverage when a check reports something unexpected.",
   console:
@@ -1802,23 +1799,6 @@ function renderSeoIssuesCard(issues: Issue[], runDir: string): string {
   </div>`;
 }
 
-function renderPromptPanel(run: Run): string {
-  const md = buildLlmPrompt(run, { limit: 20 });
-  const charCount = md.length;
-  return `
-  <div class="card">
-    <h2>LLM prompt</h2>
-    <div class="hint">Ready to paste into Claude / ChatGPT / any chat. Lists ranked issues + migration context + specific diagnose-and-fix instructions.</div>
-    <div class="prompt-toolbar">
-      <button id="prompt-copy">📋 Copy markdown</button>
-      <button class="secondary" id="prompt-download">⬇ Download .md</button>
-      <span class="feedback" id="prompt-feedback"></span>
-      <div class="right">${charCount.toLocaleString("en-US")} chars · ${(charCount / 1024).toFixed(1)} KB</div>
-    </div>
-    <div class="prompt-md" id="prompt-md">${esc(md)}</div>
-  </div>`;
-}
-
 interface NavEntry {
   tab: string;
   label: string;
@@ -1829,9 +1809,9 @@ interface NavEntry {
 }
 
 function buildNav(run: Run): NavEntry[] {
-  // Visual Diff and Prompt used to hide without an LLM (#75). Both are
-  // deterministic now — the visual tab is the heatmap engine's output — so
-  // hiding them would hide the very evidence the issues point at.
+  // Visual Diff used to hide without an LLM (#75). It is deterministic now —
+  // the heatmap engine's output — so hiding it would hide the very evidence
+  // the issues point at.
   const vd = run.visualDiff;
   const entries: NavEntry[] = [
     { tab: "summary", label: "Dashboard", icon: "🏠" },
@@ -1864,7 +1844,6 @@ function buildNav(run: Run): NavEntry[] {
     { tab: "vitals", label: "Vitals", icon: "📊" },
     { tab: "cache", label: "Cache", icon: "💾" },
     { tab: "checks", label: "Checks", icon: "✓", count: run.checks.length },
-    { tab: "prompt", label: "Prompt LLM", icon: "🤖" },
     { tab: "pages", label: "Pages", icon: "📄" },
     { tab: "console", label: "Console", icon: "🔧" },
     { tab: "network", label: "Network", icon: "🌐" },
@@ -1957,7 +1936,6 @@ export function renderHtmlReport(run: Run, runDir: string): string {
         ${tabHelp(TAB_HELP.checks)}
         ${renderChecksTable(run)}
       </section>
-      <section class="panel" data-panel="prompt">${tabHelp(TAB_HELP.prompt)}${renderPromptPanel(run)}</section>
       <section class="panel" data-panel="pages">
         ${tabHelp(TAB_HELP.pages)}
         ${renderPagesTable(run)}

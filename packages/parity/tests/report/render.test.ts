@@ -35,11 +35,10 @@ describe("renderHtmlReport — structure", () => {
   it("includes the always-visible navigation tabs", () => {
     const html = renderHtmlReport(makeRun(), "/tmp/run");
     // Default makeRun() has no baseline, so "diff" (Issue #68) is absent.
-    // Visual Diff and Prompt are deterministic now — shown with or without an LLM.
+    // Visual Diff is deterministic now — shown with or without an LLM.
     const tabs = [
       "summary",
       "visualdiff",
-      "prompt",
       "seo",
       "issues",
       "vitals",
@@ -56,6 +55,9 @@ describe("renderHtmlReport — structure", () => {
     // Side-by-side moved to `parity cockpit`; the report no longer carries it.
     expect(html).not.toContain('data-tab="sidebyside"');
     expect(html).not.toContain("__parity_sbs");
+    // Prompt LLM moved to `parity prompt <runId>`; same Markdown, no panel.
+    expect(html).not.toContain('data-tab="prompt"');
+    expect(html).not.toContain('id="prompt-md"');
     expect(html).not.toContain('data-tab="diff"');
     expect(html).not.toContain('data-panel="diff"');
     expect(html).not.toContain("LLM disabled");
@@ -195,50 +197,6 @@ describe("renderHtmlReport — structure", () => {
     expect(html).toContain("robots.txt");
     expect(html).toContain("sitemap.xml");
     expect(html).toContain("title diverges");
-  });
-
-  it("renders the LLM prompt panel with copy button when LLM ran", () => {
-    // The Prompt tab is now LLM-only (Issue #75) — it shows only when at
-    // least one visualDiff result was produced by an actual LLM call.
-    const html = renderHtmlReport(
-      makeRun({
-        visualDiff: {
-          pagesChecked: 1,
-          pagesWithDiffs: 0,
-          pagesPassed: 1,
-          pagesFailed: 0,
-          llmCallsUsed: 1,
-          parityOk: true,
-          pagesFromCache: 0,
-          results: [
-            {
-              pageKey: "/::mobile",
-              pagePath: "/",
-              pageLabel: "Home · mobile",
-              viewport: "mobile",
-              prodUrl: "https://prod/",
-              candUrl: "https://cand/",
-              prodScreenshotPath: "/tmp/run/p.png",
-              candScreenshotPath: "/tmp/run/c.png",
-              heatmapPath: undefined,
-              pctDiff: 0,
-              verdict: "pass",
-              prodSections: [],
-              candSections: [],
-              sectionsOnlyInProd: [],
-              sectionsOnlyInCand: [],
-              differences: [],
-              llmCalled: true,
-            },
-          ],
-        },
-      }),
-      "/tmp/run",
-    );
-    expect(html).toContain("LLM prompt");
-    expect(html).toMatch(/prompt-copy/);
-    expect(html).toMatch(/prompt-download/);
-    expect(html).toContain('data-tab="prompt"');
   });
 
   it("renders checks table from run.checks", () => {
