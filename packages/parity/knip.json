@@ -4,6 +4,7 @@
     "src/cli.ts",
     "scripts/postbuild.ts",
     "scripts/regen-report.ts",
+    "scripts/vitals-swap.ts",
     "tests/**/*.test.ts",
     "vitest.config.ts"
   ],
