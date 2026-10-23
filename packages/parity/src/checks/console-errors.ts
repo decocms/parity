@@ -2,6 +2,7 @@ import { diffConsole } from "../diff/console.ts";
 import type { CheckResult, EvidenceRef, Issue, Severity } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
 
 /**
  * Console-error baseline check. Compares prod's console output to cand's
@@ -28,9 +29,12 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
       // evidence pointer (good enough; agent reviewers can find others
       // via the page list).
       sampleEvidence: EvidenceRef[];
+      /** Every occurrence was a failed request to a third party while cand sits on a staging host. */
+      stagingThirdParty: boolean;
     }
   >();
   let totalNew = 0;
+  const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
 
   for (const pair of pairs) {
     const diff = diffConsole(pair.prod.console, pair.cand.console, {
@@ -39,6 +43,10 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
     });
     totalNew += diff.newInCand.length;
     for (const e of diff.newInCand) {
+      const stagingThirdParty =
+        staging &&
+        e.cls === "request-failed" &&
+        isThirdPartyRequest(e.entry.text, pair.cand.finalUrl || pair.cand.url);
       const existing = byKey.get(e.key);
       if (!existing) {
         byKey.set(e.key, {
@@ -46,9 +54,11 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
           sampleText: e.entry.text,
           pages: [pair.key],
           sampleEvidence: [{ kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" }],
+          stagingThirdParty,
         });
-      } else if (!existing.pages.includes(pair.key)) {
-        existing.pages.push(pair.key);
+      } else {
+        existing.stagingThirdParty &&= stagingThirdParty;
+        if (!existing.pages.includes(pair.key)) existing.pages.push(pair.key);
       }
     }
   }
@@ -63,22 +73,30 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
       agg.pages.length === 1
         ? `em ${agg.pages[0]}`
         : `em ${agg.pages.length} páginas (${pageList})`;
-    const severity: Severity = agg.cls === "hydration" ? "critical" : "high";
+    // A vendor host that fails only on cand's staging host (anti-fraud, pixels licensed per domain,
+    // or a host that does not resolve off-production) cannot be judged before the domain switch.
+    // Severity drops with inconclusive: the verdict counts severities of inconclusive issues too.
+    const severity: Severity = agg.stagingThirdParty
+      ? "low"
+      : agg.cls === "hydration"
+        ? "critical"
+        : "high";
     issues.push({
       id: `console:${hash(key)}`,
       severity,
+      ...(agg.stagingThirdParty ? { inconclusive: true } : {}),
       category: "console",
       page: agg.pages[0],
       check: "console-errors-baseline",
       summary: `[${agg.cls}] novo erro de console ${pageSuffix}: ${truncate(agg.sampleText, 160)}`,
-      details: `${agg.sampleText}\n\nObserved on: ${agg.pages.join(", ")}`,
+      details: `${agg.sampleText}\n\nObserved on: ${agg.pages.join(", ")}${agg.stagingThirdParty ? `\n\n${STAGING_NOTE}` : ""}`,
       evidence: agg.sampleEvidence,
     });
   }
 
   return {
     name: "console-errors-baseline",
-    status: issues.length > 0 ? "fail" : "pass",
+    status: issues.some((i) => !i.inconclusive) ? "fail" : issues.length > 0 ? "warn" : "pass",
     severity: "critical",
     durationMs: Date.now() - start,
     summary:
@@ -87,6 +105,19 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
         : `${totalNew} novo(s) erro(s) de console em cand não presentes em prod`,
     issues,
   };
+}
+
+/** `[request-failed] <url> — <error>` to a host outside cand's own registrable domain. */
+function isThirdPartyRequest(text: string, candPageUrl: string): boolean {
+  const url = text.match(/^\[request-failed\] (\S+)/)?.[1];
+  if (!url) return false;
+  try {
+    return (
+      registrableDomain(new URL(url).hostname) !== registrableDomain(new URL(candPageUrl).hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function truncate(s: string, n: number): string {

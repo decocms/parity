@@ -200,6 +200,11 @@ program
     false,
   )
   .option(
+    "--cand-is-production",
+    "Cand is the final production domain, not a staging host. Disables staging detection (cand on another host with noindex everywhere), so noindex/nofollow on cand is critical and third-party origins missing on cand are high again.",
+    false,
+  )
+  .option(
     "--llm-timeout <seconds>",
     "Hard timeout for the LLM aggregation call (seconds). The run completes in offline mode if the LLM hangs past this. Default: 60.",
     (v) => Number(v),
