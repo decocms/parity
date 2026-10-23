@@ -7,6 +7,7 @@ import {
   computeScore,
   computeVerdict,
   derivePagesAnalyzed,
+  explainCompositeScore,
 } from "../../src/engine/verdict.ts";
 import type { CheckResult, Issue } from "../../src/types/schema.ts";
 import { makeIssue } from "../helpers/make-run.ts";
@@ -390,5 +391,84 @@ describe("computeCompositeVerdict", () => {
     const composite = computeCompositeVerdict(computeModuleVerdicts(checks, []), checks, []);
     expect(composite.checksRun).toBe(2);
     expect(composite.checksFailed).toBe(1);
+  });
+});
+
+describe("explainCompositeScore", () => {
+  /** Several modules, uneven weights, a FAIL verdict whose average is already under the cap. */
+  function mixedRun() {
+    const checks = [
+      makeCheck({ name: "meta-seo-parity", status: "fail", data: { pairs: 23 } }),
+      makeCheck({ name: "console-errors-baseline", status: "warn", data: { pairs: 4 } }),
+      makeCheck({ name: "cache-coverage", data: { pairs: 1 } }),
+      makeCheck({ name: "web-vitals-mobile", data: { pairs: 7 } }),
+    ];
+    const issues = [
+      ...Array.from({ length: 30 }, (_, n) =>
+        makeIssue({ id: `s${n}`, check: "meta-seo-parity", severity: "critical", page: `/${n}` }),
+      ),
+      ...Array.from({ length: 6 }, (_, n) =>
+        makeIssue({ id: `c${n}`, check: "console-errors-baseline", severity: "high" }),
+      ),
+      makeIssue({ id: "v", check: "web-vitals-mobile", severity: "medium" }),
+    ];
+    const mv = computeModuleVerdicts(checks, issues);
+    return { checks, mv, verdict: computeCompositeVerdict(mv, checks, issues) };
+  }
+
+  it("the per-module deductions add up to the headline", () => {
+    const { checks, mv, verdict } = mixedRun();
+    const ex = explainCompositeScore(mv, verdict, checks);
+    // Floor first: an empty module list would make the sum below trivially 100 − 0.
+    expect(ex).not.toBeNull();
+    expect(ex!.modules.length).toBe(4);
+    const lost = ex!.modules.reduce((s, m) => s + m.pointsLost, 0);
+    expect(Math.abs(100 - lost - verdict.score)).toBeLessThanOrEqual(0.5);
+    expect(ex!.modules.reduce((s, m) => s + m.weightShare, 0)).toBeCloseTo(1, 10);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.score).toBeLessThan(FAIL_SCORE_CAP);
+    expect(ex!.capped).toBe(false);
+  });
+
+  it("sorts modules by points lost, biggest first", () => {
+    const { checks, mv, verdict } = mixedRun();
+    const lost = explainCompositeScore(mv, verdict, checks)!.modules.map((m) => m.pointsLost);
+    expect(lost.length).toBeGreaterThan(0);
+    expect(lost).toEqual([...lost].sort((a, b) => b - a));
+  });
+
+  it("labels the FAIL cap and its trigger when the cap sets the headline", () => {
+    // One failed check with no issues: every module scores 100 on issues alone, so only the cap
+    // can explain a 79.
+    const checks = [
+      makeCheck({ name: "cache-coverage", status: "fail", data: { pairs: 1 } }),
+      makeCheck({ name: "web-vitals-mobile", data: { pairs: 20 } }),
+    ];
+    const mv = computeModuleVerdicts(checks, []);
+    const verdict = computeCompositeVerdict(mv, checks, []);
+    const ex = explainCompositeScore(mv, verdict, checks)!;
+    expect(verdict.score).toBe(FAIL_SCORE_CAP);
+    expect(ex.capped).toBe(true);
+    expect(ex.uncappedScore).toBeGreaterThan(FAIL_SCORE_CAP);
+    expect(ex.failedBy).toEqual(["cache-coverage"]);
+    expect(ex.modules.find((m) => m.module === "cache")!.cappedBy).toEqual(["cache-coverage"]);
+    expect(ex.modules.find((m) => m.module === "vitals")!.cappedBy).toEqual([]);
+  });
+
+  it("a report from before uncappedScore existed infers the module cap from sitting on 79", () => {
+    const checks = [makeCheck({ name: "cache-coverage", status: "fail" })];
+    const fresh = computeModuleVerdicts(checks, []);
+    const legacy = fresh.map(({ uncappedScore: _, ...rest }) => rest);
+    const verdict = computeCompositeVerdict(fresh, checks, []);
+    expect(explainCompositeScore(legacy, verdict, checks)!.modules[0]!.cappedBy).toEqual([
+      "cache-coverage",
+    ]);
+  });
+
+  it("returns null rather than a breakdown that doesn't reproduce the headline", () => {
+    const { checks, mv, verdict } = mixedRun();
+    expect(explainCompositeScore(mv, { ...verdict, score: verdict.score + 3 }, checks)).toBeNull();
+    expect(explainCompositeScore(mv, { ...verdict, status: "inconclusive" }, checks)).toBeNull();
+    expect(explainCompositeScore([], verdict, checks)).toBeNull();
   });
 });

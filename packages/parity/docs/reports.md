@@ -33,6 +33,26 @@ rule, so a broad acceptance never takes a new critical out of the score. The das
 **stale** acceptance — one that matched nothing in a scope that ran — in amber. Quote both numbers
 to a client: the headline alone hides how much was accepted rather than fixed.
 
+## Why the score is what it is
+
+The dashboard explains its own headline. Under the score sits a **Why NN?** table: one row
+per module with its status, score, weight in the composite (share of pages analyzed) and the
+points it takes off 100, biggest first — `seo · fail · 42 · 28% · −16.1`. When a FAIL verdict
+is what holds the number at 79, the table says so and names the failed checks or critical
+issues that triggered it; a module held at 79 on its own row says the same. The rows are
+re-derived with the composite's own formula (`explainCompositeScore` in
+`src/engine/verdict.ts`) and must reproduce the headline — if they can't (a legacy flat verdict,
+an inconclusive run), the table is left out rather than drawn wrong.
+
+Visual parity gets its own line next to the verdict — `Visual: 13 of 14 pages match prod` —
+so a site that looks identical but carries SEO or console findings doesn't read as broken.
+
+The same breakdown is available to agents without HTML:
+`parity report <runId> --section summary --json` includes it as `scoreBreakdown`.
+
+The report no longer has a **Side-by-side** tab: the live prod × cand view is
+`parity cockpit --prod <url> --cand <url>`. `--section sidebyside` exits 1 and says so.
+
 ## Template kits
 
 Two copy-paste kits live in [`templates/`](../templates). Neither is imported by the CLI — they

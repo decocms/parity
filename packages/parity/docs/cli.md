@@ -14,7 +14,7 @@
 | `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
 | `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. `parity cache-gap` is a deprecated alias |
 | `parity loadtest` | Constant-arrival-rate HTTP load (no browser) over sitemap paths, rotating device UAs so every cache segment is warmed; latency, status mix and hit rate per segment / device / path kind ([below](#parity-loadtest--throughput-and-per-segment-warmup)) |
-| `parity serve` | Local HTTP server with iframe proxy so side-by-side tab works for any site |
+| `parity serve` | **Deprecated.** Local HTTP server for a run directory; it existed for the report's Side-by-side tab, which moved to `parity cockpit`. Use `parity report <runId>` to open a report |
 | `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
@@ -384,11 +384,14 @@ and the score is purely about the e2e checks; add `--only e2e,seo` and the
 composite blends both, weighted by how many page-pairs each module actually
 analyzed (a module that covered more ground counts for more). `report.json`
 carries the full breakdown under `moduleVerdicts` (one entry per module:
-`score`, `status`, severity counts, `checksRun`, `pagesAnalyzed`), and the
+`score`, `status`, severity counts, `checksRun`, `pagesAnalyzed`, and
+`uncappedScore` — the score before the FAIL cap), and the
 top-level `verdict.modulesRun` lists which modules contributed. The CLI
 summary prints a `modules: e2e 72 · seo 91 → composite 78` line, `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
-shows a small score chip per module. Score trend (`previousRun`) only compares
+shows a **Why NN?** table — each module's weight and the points it takes off
+100, plus the FAIL cap when it is what sets the number (see
+[`reports.md`](./reports.md#why-the-score-is-what-it-is)). Score trend (`previousRun`) only compares
 against a prior run that scored the **same module set** — a `--only e2e` run
 is never diffed against a full run's composite.
 

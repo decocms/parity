@@ -124,7 +124,7 @@ async function handle(
     return;
   }
 
-  // Same proxy the report's side-by-side tab uses — one implementation of
+  // Same proxy `parity ios` uses — one implementation of
   // "strip X-Frame-Options and CSP", not two.
   if (path === "/proxy") {
     const target = url.searchParams.get("url");

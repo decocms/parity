@@ -151,33 +151,13 @@ async function handleRequest(
     return;
   }
 
-  // Root → report.html (with proxy hint injected)
+  // Root → report.html
   if (path === "/" || path === "/index.html") {
-    return serveReportHtml(res, runDir);
+    return serveStatic(res, runDir, "/report.html");
   }
 
   // Static file under the run directory
   return serveStatic(res, runDir, path);
-}
-
-function serveReportHtml(res: ServerResponse, runDir: string): void {
-  const filePath = join(runDir, "report.html");
-  if (!existsSync(filePath)) {
-    res.statusCode = 404;
-    res.end("report.html not found");
-    return;
-  }
-  const html = readFileSync(filePath, "utf8");
-  // Inject the proxy hint so the report's JS knows it's being served (not file://).
-  // The SBS controller picks it up and routes iframe src through /proxy.
-  const inject = `<script>window.__parity_proxy = "/proxy?url=";</script>`;
-  const out = html.includes("</head>")
-    ? html.replace("</head>", `${inject}</head>`)
-    : `${inject}${html}`;
-  res.statusCode = 200;
-  res.setHeader("content-type", "text/html; charset=utf-8");
-  res.setHeader("cache-control", "no-store");
-  res.end(out);
 }
 
 function serveStatic(res: ServerResponse, runDir: string, path: string): void {

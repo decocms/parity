@@ -75,7 +75,6 @@ import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList, validatePageEntry } from "../util/pages.ts";
 import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
-import { serveRunAndBlock } from "./serve.ts";
 
 export interface RunOptions {
   prod: string;
@@ -1685,14 +1684,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       return 1;
     }
 
-    // --open: spin up a local proxy server (so the Side-by-side iframe works)
-    // and block until the user Ctrl+C's. Must run AFTER Playwright cleanup.
+    // --open used to start a blocking proxy server for the report's
+    // Side-by-side iframes. That tab moved to `parity cockpit`, and the report
+    // is a self-contained file, so opening it is enough — and the command
+    // returns instead of holding the terminal until Ctrl+C.
     if (opts.open) {
-      if (browser) {
-        await browser.close().catch(() => undefined);
-        browser = null;
-      }
-      return await serveRunAndBlock(paths.runDir, { label: `parity run · ${runId}` });
+      const { default: open } = await import("open");
+      await open(paths.reportHtml).catch(() => undefined);
     }
 
     return 0;
