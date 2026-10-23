@@ -57,7 +57,7 @@ production on real storefronts, with per-migration write-ups in
 
 **Validation** answers *"is the candidate the same as production?"* — `parity run`
 compares two URLs and reports UI, functional, SEO, visual, console, network,
-cache and Web Vitals deltas with an LLM-ranked HTML report and a 0–100 score.
+cache and Web Vitals deltas with a ranked HTML report and a 0–100 score.
 
 **Migration** answers *"what do I have to build?"* — `parity capture` captures a
 live storefront (theme, assets, pages, components, VTEX block tree with real CMS

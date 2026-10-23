@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupIssues, normalizeSummary } from "../../src/report/group-issues.ts";
+import { groupIssues, normalizeSummary, rankTopIssues } from "../../src/report/group-issues.ts";
 import { makeIssue } from "../helpers/make-run.ts";
 
 describe("normalizeSummary", () => {
@@ -61,5 +61,66 @@ describe("groupIssues", () => {
     expect(groups[1]?.severity).toBe("medium");
     expect(groups[1]?.count).toBe(2);
     expect(groups[groups.length - 1]?.severity).toBe("low");
+  });
+});
+
+describe("rankTopIssues", () => {
+  // The fallback this replaced sorted raw issues by severity and cut at 10: one structural diff
+  // repeated on every page filled all ten slots and buried everything else.
+  const shot = { kind: "screenshot" as const, path: "screenshots/home-mobile-cand.png" };
+  const repeated = Array.from({ length: 10 }, (_, i) =>
+    makeIssue({
+      id: `html-structural-diff:/p-${i}::mobile`,
+      check: "html-structural-diff",
+      severity: "high",
+      page: `/p-${i}::mobile`,
+      summary: `h2 count differs on /p-${i}::mobile`,
+      evidence: [shot],
+    }),
+  );
+  const critical = makeIssue({
+    id: "add-to-cart:/pdp::mobile",
+    check: "add-to-cart",
+    severity: "critical",
+    page: "/pdp::mobile",
+    summary: "add to cart failed",
+  });
+  const narrowHigh = makeIssue({
+    id: "meta-seo:/::mobile",
+    check: "meta-seo",
+    severity: "high",
+    page: "/::mobile",
+    summary: "canonical differs",
+  });
+  const low = makeIssue({
+    id: "image-alt:/",
+    check: "image-alt",
+    severity: "low",
+    summary: "alt missing",
+  });
+
+  it("keeps one representative per root cause, by severity then pages hit", () => {
+    const top = rankTopIssues([low, ...repeated, narrowHigh, critical]);
+    expect(top.length).toBe(4);
+    expect(top.map((i) => i.check)).toEqual([
+      "add-to-cart",
+      "html-structural-diff", // high on 10 pages outranks high on 1
+      "meta-seo",
+      "image-alt",
+    ]);
+  });
+
+  it("returns the original issues — real ids and evidence, not a rewrite", () => {
+    const top = rankTopIssues(repeated);
+    expect(top.length).toBe(1);
+    expect(top[0]?.id).toBe("html-structural-diff:/p-0::mobile");
+    expect(top[0]?.evidence).toEqual([shot]);
+  });
+
+  it("caps at the limit", () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      makeIssue({ id: `c${i}`, check: `check-${i}`, summary: "x" }),
+    );
+    expect(rankTopIssues(many).length).toBe(10);
   });
 });

@@ -115,6 +115,11 @@ export interface FlowContext {
    * the payment step with Pix selected. A config file cannot set this — see `ParityRc.checkout`.
    */
   allowOrder?: boolean;
+  /**
+   * Take a viewport screenshot before each purchase-journey action (`screenshotBeforePath`). Only
+   * `parity journey` renders them, so everything else leaves this off and skips the cost.
+   */
+  beforeShots?: boolean;
 }
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";

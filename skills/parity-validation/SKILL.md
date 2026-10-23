@@ -52,7 +52,7 @@ flags and when to use each: `skills/knowledge/parity/commands.md`.
 parity-output/runs/<latest-runId>/report.json
 → verdict.score          // 0–100, higher = closer to prod
 → verdict.status         // "pass" | "warn" | "fail"
-→ topIssues              // LLM-ranked array, first 5 are actionable
+→ topIssues              // one issue per root cause, by severity then breadth; first 5 are actionable
 → visualDiff.parityOk    // boolean — binary signal for visual equality
 → verdict.rawScore       // present when findings were accepted as-is: the score WITH them
 → acceptedFindings       // { count, stale } — stale = an acceptance that matched nothing

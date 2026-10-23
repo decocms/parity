@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
@@ -37,7 +37,6 @@ import {
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
-import { aggregateIssues } from "../llm/aggregate-issues.ts";
 import {
   disableLlm,
   isLlmAvailable,
@@ -52,10 +51,18 @@ import {
   applyModelOverrides,
   parseFeatureOverrides,
 } from "../llm/models.ts";
-import { groupIssues } from "../report/group-issues.ts";
+import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
-import { compareToBaseline, loadBaseline } from "../storage/baselines.ts";
-import { createRunDir, findComparableRuns, findPreviousRun, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
+import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
+import {
+  createRunDir,
+  findComparableRuns,
+  findPreviousRun,
+  newRunId,
+  pruneRuns,
+  writeRunReportHtml,
+  writeRunReportJson,
+} from "../storage/fs.ts";
 import { JsonlWriter, checkToJsonl } from "../storage/jsonl.ts";
 import type {
   CheckResult,
@@ -160,12 +167,8 @@ export interface RunOptions {
   acceptProdQuirks?: boolean;
   /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
   candIsProduction?: boolean;
-  /**
-   * Hard timeout in seconds for the LLM aggregation call. The run
-   * completes in offline mode if the LLM hangs past this. Default: 60.
-   * Issue #52.
-   */
-  llmTimeout?: number;
+  /** Keep this many newest runs of the same prod/cand pair; older ones are deleted. 0 = keep all. */
+  keepRuns?: number;
   /**
    * Wall-clock cap for the whole run (minutes). On expiry, parity writes
    * a partial report and exits 130. Default: 30. Issue #56.
@@ -669,23 +672,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   }
   const ignore = loadParityIgnore();
 
-  // Print LLM mode banner so the user knows what the aggregation phase will
-  // attempt before it starts (issue #52). Online mode shows the provider +
-  // timeout so a hang past the budget is auditable from the log alone.
-  // Validate --llm-timeout: reject NaN explicitly (commander hands NaN
-  // through unchanged when the user types `--llm-timeout foo`, and
-  // `setTimeout(NaN)` fires immediately, which would silently downgrade
-  // the timeout to ~5s). Review feedback on PR #58.
-  const llmTimeoutRaw = opts.llmTimeout ?? 60;
-  if (!Number.isFinite(llmTimeoutRaw)) {
-    console.error(chalk.red(`  --llm-timeout inválido: "${opts.llmTimeout}" não é um número`));
-    return 2;
-  }
-  const llmTimeoutSec = Math.max(5, Math.floor(llmTimeoutRaw));
   if (isLlmAvailable()) {
-    console.log(chalk.dim(`  llm: ${providerLabel()} (timeout=${llmTimeoutSec}s)`));
+    console.log(chalk.dim(`  llm: ${providerLabel()}`));
   } else {
-    console.log(chalk.dim("  llm: offline (LLM keys ausentes — agregação heurística)"));
+    console.log(chalk.dim("  llm: offline (LLM keys ausentes — selector discovery pulado)"));
   }
   if (isInteractiveMode()) {
     console.log(
@@ -964,7 +954,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       side: Side,
     ): Promise<{ captures: FlowCapture[]; pages: PageCapture[] }> => {
       const baseUrl = side === "prod" ? opts.prod : opts.cand;
-      const harPath = join(paths.harDir, `${viewport}-${side}.har`);
+    // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
+    // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
+    // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
+    const harEnabled = process.env.PARITY_HAR === "1";
+      const harPath = harEnabled ? join(paths.harDir, `${viewport}-${side}.har`) : undefined;
       const tracePath = traceEnabled ? join(paths.tracesDir, `${viewport}-${side}.zip`) : null;
       const ctx = await newContext(browser!, {
         viewport,
@@ -1460,6 +1454,14 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // Emit each completed check as a JSONL line for agents/scripts (#53).
     // Done in a batch here (vs streaming during runAllChecks) to keep this
     // PR minimally invasive — the writer is buffered + flushed per line so
+    // Prod's second frame is the visual check's noise floor and nothing else: no report field
+    // points at it, and it is a full-page PNG per visual page (~2.5 MB each). Gone once judged;
+    // PARITY_KEEP_ARTIFACTS=1 keeps it for whoever is debugging the noise floor itself.
+    if (process.env.PARITY_KEEP_ARTIFACTS !== "1") {
+      for (const probe of visualProbes.values()) {
+        if (probe.repeatScreenshot) rmSync(probe.repeatScreenshot, { force: true });
+      }
+    }
     // consumers still see them in order.
     if (jsonl) {
       for (const c of checks) jsonl.write(checkToJsonl(runId, c));
@@ -1472,30 +1474,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     const remainingChecks = withoutAccepted(checks);
     const remainingIssues = remainingChecks.flatMap((c) => c.issues);
 
-    currentPhase = "llm-aggregate";
-    setSpinnerLabel(
-      isLlmAvailable()
-        ? `Agregando issues via LLM (${providerLabel()}, timeout=${llmTimeoutSec}s)…`
-        : "Agregando issues (modo offline — sem LLM keys)…",
-    );
-    spinner.start();
-    const llmHb = attachSpinnerHeartbeat(spinner, {
-      baseText: isLlmAvailable()
-        ? "Agregando issues via LLM (Sonnet 4.6)…"
-        : "Agregando issues (modo offline)…",
-    });
-    const topIssues = await aggregateIssues({
-      runId,
-      prodUrl: opts.prod,
-      candUrl: opts.cand,
-      viewports,
-      flows,
-      checks: remainingChecks,
-      timeoutMs: llmTimeoutSec * 1000,
-    });
-    llmHb.stop();
-    stampPhase("llm-aggregate");
-    spinner.succeed(`${topIssues.length} issue(s) priorizada(s)`);
+    // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
+    // measured run, so what shipped was the fallback — a bare severity sort that listed one
+    // finding ten times. The grouping the report already uses ranks by root cause in
+    // milliseconds and keeps the real ids (baselines, `explain`) and evidence the LLM dropped.
+    const topIssues = rankTopIssues(remainingIssues);
     currentPhase = "report";
 
     // Normalize the score over the number of paired (path × viewport)
@@ -1697,6 +1680,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
       const missed = pagePairs.filter((p) => !p.match).length;
       if (missed > 0) {
+    pruneOldRuns(opts, runId);
         // No early return: the verdict is already `inconclusive`, so the
         // fail-on gate below exits 1 the same way it does for #350.
         console.log(
@@ -1751,6 +1735,46 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
  * used by SIGINT/SIGTERM/--timeout shutdown path so the user always gets a
  * report.html even after an interruption. Renderers should check `partial`
  * before showing pass/fail verdicts as authoritative.
+/**
+ * `--keep-runs`: runs only pile up — nothing else ever deletes one. Runs after report.json is
+ * written, so a failure here can't cost the current run. A baseline only stores issues, but its
+ * `fromRunId` is how someone finds the screenshots behind it, so those runs are kept too.
+ */
+function pruneOldRuns(opts: RunOptions, runId: string): void {
+  const keep = opts.keepRuns ?? 10;
+  if (!Number.isFinite(keep) || keep <= 0) return;
+  const protect = new Set([runId]);
+  for (const b of listBaselines()) {
+    try {
+      protect.add((JSON.parse(readFileSync(b.path, "utf8")) as { fromRunId: string }).fromRunId);
+    } catch {
+      /* unreadable baseline — it protects nothing */
+    }
+  }
+  try {
+    const pruned = pruneRuns(opts.output, {
+      prodUrl: opts.prod,
+      candUrl: opts.cand,
+      keep,
+      protect,
+    });
+    if (pruned.length > 0) {
+      console.log(
+        chalk.dim(
+          `  --keep-runs ${keep}: removed ${pruned.length} older run(s): ${pruned.join(", ")}`,
+        ),
+      );
+    }
+  } catch (err) {
+    console.log(chalk.yellow(`  --keep-runs: pruning skipped (${(err as Error).message})`));
+  }
+}
+
+/**
+ * Build a partial Run object from whatever was collected so far. Issue #56:
+ * used by SIGINT/SIGTERM/--timeout shutdown path so the user always gets a
+ * report.html even after an interruption. Renderers should check `partial`
+ * before showing pass/fail verdicts as authoritative.
  */
 function buildPartialRun(args: {
   runId: string;
@@ -1780,7 +1804,7 @@ function buildPartialRun(args: {
     cep: args.cep,
     durationMs: Date.now() - args.startedAt,
     verdict,
-    topIssues: [], // LLM aggregation didn't run
+    topIssues: rankTopIssues(allIssues),
     issues: allIssues,
     checks: args.checks,
     flowCaptures: args.flowCaptures,

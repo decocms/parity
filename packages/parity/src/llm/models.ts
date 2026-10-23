@@ -5,7 +5,7 @@
  *
  * The default map biases toward the cheapest model that still does the job:
  * selector discovery and step recovery need fast small calls; visual diff,
- * aggregation, and explain default to sonnet-class reasoning. Opt into opus on
+ * and explain default to sonnet-class reasoning. Opt into opus on
  * the reasoning-heavy calls with `--llm-premium` (issue #256).
  */
 
@@ -17,7 +17,6 @@ export type Feature =
   | "pdp-matching"
   | "section-understanding"
   | "visual-diff"
-  | "issue-aggregation"
   | "explain"
   | "component-detection";
 
@@ -29,7 +28,6 @@ const ALL_FEATURES: readonly Feature[] = [
   "pdp-matching",
   "section-understanding",
   "visual-diff",
-  "issue-aggregation",
   "explain",
   "component-detection",
 ];
@@ -64,7 +62,6 @@ export const DEFAULT_FEATURE_TIER: Record<Feature, ModelTier> = {
   "pdp-matching": "sonnet",
   "section-understanding": "sonnet",
   "visual-diff": "sonnet",
-  "issue-aggregation": "sonnet",
   explain: "sonnet",
   // M5 `parity extract` optional component-relabeling pass — same tier as
   // section-understanding (reads compacted HTML, no vision needed).
@@ -79,7 +76,6 @@ export const DEFAULT_FEATURE_TIER: Record<Feature, ModelTier> = {
  */
 const PREMIUM_FEATURE_TIER: Partial<Record<Feature, ModelTier>> = {
   explain: "opus",
-  "issue-aggregation": "opus",
   "visual-diff": "opus",
 };
 
