@@ -137,6 +137,16 @@ export const NetworkEntry = z.object({
 });
 export type NetworkEntry = z.infer<typeof NetworkEntry>;
 
+export const ServingStack = z.enum(["fresh", "tanstack", "unknown"]);
+export type ServingStack = z.infer<typeof ServingStack>;
+
+export const VariantFingerprint = z.object({
+  stack: ServingStack,
+  /** The markers behind `stack`: `x-powered-by=…`, `fresh:__FRSH_STATE`, `cookie:_deco_bucket` (names, never values). */
+  signals: z.array(z.string()),
+});
+export type VariantFingerprint = z.infer<typeof VariantFingerprint>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -193,6 +203,8 @@ export const PageCapture = z.object({
    * instead of one comparison. Set by an explicit page pair; absent otherwise.
    */
   pairKey: z.string().optional(),
+  /** Which build served this page (see `engine/variant.ts`). Absent when the page never answered. */
+  variant: VariantFingerprint.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
@@ -791,6 +803,17 @@ export const Run = z.object({
    * had none worth stating. See `detectRunCaveats`. Issue #292.
    */
   caveats: z.array(RunCaveat).optional(),
+  /**
+   * What `--prod-cookie/--prod-header` (and the cand twins, or `.parityrc.json`
+   * `pin`) pinned on each side — NAMES only. The values are often a bypass
+   * token; the report is shared, so it says what was pinned, never to what.
+   */
+  pinned: z
+    .object({
+      prod: z.object({ cookies: z.array(z.string()), headers: z.array(z.string()) }),
+      cand: z.object({ cookies: z.array(z.string()), headers: z.array(z.string()) }),
+    })
+    .optional(),
   /** Requested vs measured URL per explicit `--pages` pair; absent without `--pages`. See {@link PagePairMeasurement}. */
   pagePairs: z.array(PagePairMeasurement).optional(),
   /**
@@ -875,6 +898,21 @@ export const ParityRc = z.object({
    * CEP. Auto-detected from the platform when unset (issues #254/#255).
    */
   profile: z.enum(["commerce", "content"]).optional(),
+  /**
+   * Per-side variant pin, the file form of `--prod-cookie name=value` /
+   * `--prod-header "Name: value"` (and the cand twins). CLI flags add to these.
+   * See docs/cli.md "Pinning an A/B variant".
+   */
+  pin: z
+    .object({
+      prod: z
+        .object({ cookies: z.array(z.string()).optional(), headers: z.array(z.string()).optional() })
+        .optional(),
+      cand: z
+        .object({ cookies: z.array(z.string()).optional(), headers: z.array(z.string()).optional() })
+        .optional(),
+    })
+    .optional(),
   plpUrlHint: z.string().optional(),
   selectors: z
     .object({

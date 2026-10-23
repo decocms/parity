@@ -183,7 +183,8 @@ export function parseCookieFlags(
   const domain = new URL(pageUrl).hostname;
   return values.map((v) => {
     const eq = v.indexOf("=");
-    if (eq <= 0) throw new Error(`--prod-cookie expects name=value, got "${v}"`);
+    // Never echo `v`: a pin cookie is often a bypass token, and this lands in logs.
+    if (eq <= 0) throw new Error("cookie pin expects name=value");
     return { name: v.slice(0, eq).trim(), value: v.slice(eq + 1), domain, path: "/" };
   });
 }

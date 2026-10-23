@@ -12,6 +12,7 @@ import type {
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
@@ -993,8 +994,11 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     tracePath: opts.tracePath,
     xRobotsTag,
     pairKey: opts.pairKey,
+    ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
+  /** A/B cookie candidates the variant fingerprint reads; names only (see variant.ts). */
+  let cookieNames: string[] = [];
   let response: Response | null = null;
   let finalUrl = opts.url;
   let xRobotsTag: string | null = null;
@@ -1250,6 +1254,11 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
     html = await snapshotHtml(page, Math.min(5_000, remaining()));
+    // Fingerprinting is evidence, never a reason to lose the capture: any throw → no cookie signal.
+    cookieNames = await Promise.resolve()
+      .then(() => page.context().cookies(page.url()))
+      .then((cs) => cs.map((c) => c.name))
+      .catch(() => []);
 
     dlog(
       opts.side,

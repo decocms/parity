@@ -27,7 +27,8 @@ import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { loginFlow } from "./login-flow.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
 import { navLinksHealth as navLinksHealthRaw } from "./nav-links-health.ts";
-import { networkSummaryDelta } from "./network-summary.ts";
+import { withSameVariant } from "./lib/variant-guard.ts";
+import { networkSummaryDelta as networkSummaryDeltaRaw } from "./network-summary.ts";
 import { notFoundParity as notFoundParityRaw } from "./not-found-parity.ts";
 import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
@@ -48,7 +49,7 @@ import { ssrNoJs } from "./ssr-no-js.ts";
 import { sweepFlows } from "./sweep-flows.ts";
 import { thirdPartyScriptsParity } from "./third-party-scripts-parity.ts";
 import { visualRegressionKeyframes } from "./visual-regression.ts";
-import { webVitalsMobile } from "./web-vitals.ts";
+import { webVitalsMobile as webVitalsMobileRaw } from "./web-vitals.ts";
 
 // Every check that reads `PageCapture.html` goes through the snapshot guard (see
 // lib/html-snapshot.ts): an unread snapshot is inconclusive, never a page with no links. Left out
@@ -59,7 +60,12 @@ const cookieCepModalCls = withHtmlSnapshot(cookieCepModalClsRaw);
 const faviconParity = withHtmlSnapshot(faviconParityRaw);
 const fontParity = withHtmlSnapshot(fontParityRaw);
 const footerLinksHealth = withHtmlSnapshot(footerLinksHealthRaw);
-const htmlStructuralDiff = withHtmlSnapshot(htmlStructuralDiffRaw);
+// Stack-sensitive checks also go through the variant guard (lib/variant-guard.ts): when a side
+// was served two builds in one run (an A/B between Fresh and TanStack), a pair served by different
+// stacks is inconclusive here, not a "+3 scripts" or vitals finding.
+const htmlStructuralDiff = withSameVariant(withHtmlSnapshot(htmlStructuralDiffRaw));
+const networkSummaryDelta = withSameVariant(networkSummaryDeltaRaw);
+const webVitalsMobile = withSameVariant(webVitalsMobileRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
