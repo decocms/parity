@@ -8,7 +8,7 @@ import { escapeHtml as htmlEscape, renderIssueHtml } from "./issue-html.ts";
  * `REPORT_JS` from the comparative report so visual styling stays
  * consistent (severity badges, dashboard cards, copy-buttons), but
  * drops every tab that requires prod×cand pairing (visual diff,
- * side-by-side, sections-only-in-prod, etc).
+ * sections-only-in-prod, etc).
  *
  * Layout: dashboard at top (totals + category breakdown), then issues
  * grouped first by severity, then by page within each severity.

@@ -45,7 +45,8 @@ what anyone opened this for. One row per difference:
 
 Plus the motion findings underneath (`missing-transition`, `property-set`,
 `keyframes`, …) and, when `--prod` and `--cand` are both given, the two pages
-side by side through the same proxy the report's side-by-side tab uses.
+side by side through the same proxy `parity ios` uses (`src/server/proxy-server.ts`). This is
+the only prod × cand live view — the HTML report's Side-by-side tab was removed in its favor.
 
 It reads `bench-*.json` from `--bench-dir`, so the view fills in as
 `parity bench` runs. Nothing to wire up.

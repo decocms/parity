@@ -76,6 +76,17 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
   }
 
   if (opts.section) {
+    // The Side-by-side tab is gone (the cockpit does prod × cand live now), but scripts written
+    // against it still pass the name. Say where it went instead of "unknown section", and exit
+    // non-zero: an empty stdout with exit 0 reads as "extracted, nothing in it".
+    if ((opts.section as string) === "sidebyside") {
+      console.error(
+        chalk.yellow(
+          "⚠ section `sidebyside` was removed from the report — use `parity cockpit --prod <url> --cand <url>` for the live prod × cand view.",
+        ),
+      );
+      return 1;
+    }
     // Validate the NAME before asking the extractor. Without this an unknown name fell through to
     // `section "x" not present in this report`, which reads as "missing from this run" rather than
     // "no such section" — a typo looked like a broken report. `ALL_REPORT_SECTIONS` existed for

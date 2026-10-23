@@ -301,8 +301,21 @@ export const REPORT_CSS = `
   .tile.state-warn { --tile-state: var(--state-warn); }
   .tile.state-fail { --tile-state: var(--state-bad); }
   .tile.state-info { --tile-state: var(--state-info); }
-  .module-scores .module-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-elevated); border: 1px solid var(--border-default); font-size: 12px; color: var(--text-secondary); }
-  .module-scores .module-chip strong { font-weight: 600; color: var(--text-primary); }
+  /* Score breakdown + visual parity line (dashboard) */
+  .visual-parity { margin: 6px 0 2px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .visual-parity span { font-size: 12px; color: var(--text-muted); }
+  .score-breakdown { margin-bottom: 16px; }
+  .sb-capped { font-size: 13px; color: var(--state-bad); background: var(--surface-overlay); border-left: 3px solid var(--state-bad); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
+  .sb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .sb-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-default); }
+  .sb-table td { padding: 7px 8px; border-bottom: 1px solid var(--border-default); vertical-align: top; color: var(--text-primary); }
+  .sb-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sb-table small { color: var(--text-muted); }
+  .sb-status { font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .sb-cap { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .sb-lost { display: flex; align-items: center; gap: 8px; min-width: 180px; }
+  .sb-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-overlay); overflow: hidden; }
+  .sb-bar span { display: block; height: 100%; background: var(--state-bad); }
 
   /* Cards */
   .card {
@@ -443,34 +456,6 @@ export const REPORT_CSS = `
   .agentic-head { margin-bottom: 6px; }
   .agentic-pillar { margin-top: 14px; }
   .agentic-pillar-head { font-weight: 600; margin-bottom: 6px; }
-
-  /* Side-by-side iframes */
-  .sbs-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-  .sbs-toolbar button { background: var(--surface-overlay); color: var(--text-primary); border: 1px solid var(--border-default); padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-  .sbs-toolbar button.active { background: var(--accent-action); color: var(--on-accent); border-color: var(--accent-action); }
-  .sbs-toolbar button:hover { border-color: var(--accent-action); }
-  /* Inferred URL pair — captured on only one side. Issue #77. */
-  .sbs-toolbar button.sbs-btn-inferred { opacity: 0.7; border-style: dashed; }
-  .sbs-toolbar .sbs-btn-flag {
-    display: inline-block;
-    margin-left: 4px;
-    background: var(--state-warn);
-    color: var(--surface-base);
-    font-size: 10px;
-    font-weight: 700;
-    padding: 0 6px;
-    border-radius: 8px;
-  }
-  .sbs-toolbar .label { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
-  .sbs-toolbar .toolbar-right { margin-left: auto; font-size: 11px; color: var(--text-muted); }
-  .sbs-container { display: flex; gap: 16px; justify-content: center; align-items: flex-start; }
-  .sbs-frame { display: flex; flex-direction: column; flex-shrink: 0; }
-  .sbs-frame .frame-title { text-align: center; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
-  .sbs-frame .frame-url { text-align: center; font-size: 11px; color: var(--text-muted); margin-bottom: 8px; word-break: break-all; max-width: 375px; }
-  .sbs-iframe { width: 375px; height: 78vh; border: 1px solid var(--border-default); border-radius: 12px; background: white; }
-  .sbs-status { font-size: 12px; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; }
-  .sbs-status.ok { background: rgba(46,194,126,0.12); color: var(--state-good); border: 1px solid rgba(46,194,126,0.3); }
-  .sbs-status.warn { background: rgba(245,166,35,0.12); color: var(--state-warn); border: 1px solid rgba(245,166,35,0.3); }
 
   /* LLM Prompt panel */
   .prompt-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
@@ -1289,8 +1274,7 @@ export const REPORT_CSS = `
   /* Accessibility — keyboard focus rings. Issue #81. */
   .nav-item:focus-visible,
   .action-btn:focus-visible,
-  .copy-btn:focus-visible,
-  .sbs-toolbar button:focus-visible {
+  .copy-btn:focus-visible {
     outline: 2px solid var(--accent-action);
     outline-offset: 2px;
   }
@@ -1328,7 +1312,6 @@ export const REPORT_CSS = `
     }
     .health-score { margin: 0 auto; }
     .tiles { grid-template-columns: repeat(2, 1fr); }
-    .sbs-container { flex-direction: column; }
   }
 
   /* Print */
@@ -1633,69 +1616,6 @@ export const REPORT_JS = `
         if (ev.key === 'Escape' && lb.classList.contains('open')) close();
       });
     })();
-
-    // ---- Side-by-side iframe controller ----
-    var sbsState = window.__parity_sbs || {};
-    var proxyBase = window.__parity_proxy; // set by 'parity serve' on the served page
-    // Side-by-side is mobile-only today. When the proxy is active, force the
-    // upstream response to render at the mobile breakpoint by appending
-    // viewport=mobile — the proxy strips X-Frame-Options AND injects a 375
-    // viewport meta + mobile UA. Issue #70.
-    function proxied(u) { return proxyBase ? proxyBase + encodeURIComponent(u) + '&viewport=mobile' : u; }
-    var statusEl = document.getElementById('sbs-status');
-    if (statusEl) {
-      statusEl.textContent = proxyBase
-        ? '✓ proxy server active — iframes bypass X-Frame-Options'
-        : '⚠ no proxy (file://) — sites with X-Frame-Options will appear empty. Run "parity serve <runId>" to start the local proxy.';
-      statusEl.className = proxyBase ? 'sbs-status ok' : 'sbs-status warn';
-    }
-    if (sbsState.pairs && sbsState.pairs.length > 0) {
-      var current = 0;
-      var syncEnabled = true;
-      var btns = document.querySelectorAll('[data-sbs-btn]');
-      var iframeProd = document.getElementById('sbs-prod');
-      var iframeCand = document.getElementById('sbs-cand');
-      var urlProdEl = document.getElementById('sbs-url-prod');
-      var urlCandEl = document.getElementById('sbs-url-cand');
-      var syncToggle = document.getElementById('sbs-sync');
-
-      function load(idx) {
-        current = idx;
-        var pair = sbsState.pairs[idx];
-        if (!pair) return;
-        iframeProd.src = proxied(pair.prodUrl);
-        iframeCand.src = proxied(pair.candUrl);
-        urlProdEl.textContent = pair.prodUrl;
-        urlCandEl.textContent = pair.candUrl;
-        btns.forEach(function(b) {
-          b.classList.toggle('active', b.dataset.sbsBtn === String(idx));
-        });
-      }
-      btns.forEach(function(b) {
-        b.addEventListener('click', function() { load(Number(b.dataset.sbsBtn)); });
-      });
-      if (syncToggle) {
-        syncToggle.addEventListener('change', function() { syncEnabled = syncToggle.checked; });
-      }
-      var syncing = false;
-      function attachScroll(src, dst) {
-        try {
-          src.contentWindow.addEventListener('scroll', function() {
-            if (!syncEnabled || syncing) return;
-            syncing = true;
-            try { dst.contentWindow.scrollTo(src.contentWindow.scrollX, src.contentWindow.scrollY); } catch (e) {}
-            setTimeout(function() { syncing = false; }, 30);
-          }, { passive: true });
-        } catch (e) {}
-      }
-      function tryAttach() {
-        attachScroll(iframeProd, iframeCand);
-        attachScroll(iframeCand, iframeProd);
-      }
-      iframeProd.addEventListener('load', tryAttach);
-      iframeCand.addEventListener('load', tryAttach);
-      if (sbsState.pairs.length > 0) load(0);
-    }
   })();
 `.trim();
 

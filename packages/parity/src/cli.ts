@@ -918,12 +918,13 @@ program
   .command("serve")
   .argument("<runId>", "Run ID to serve")
   .description(
-    "Spawns a local HTTP server that serves the report and proxies external iframes (strips X-Frame-Options/CSP), making the Side-by-side tab functional for any site.",
+    "[deprecated: use `parity report <runId>` to open a report, `parity cockpit` for the live prod × cand view] Spawns a local HTTP server that serves a run directory. It existed for the report's Side-by-side tab, which moved to the cockpit.",
   )
   .option("--output <dir>", "Output directory where runs live", "./parity-output")
   .option("--port <n>", "Fixed port (default: auto-pick free port)", (v) => Number(v))
   .option("--no-open", "Don't open the browser automatically")
   .action(async (runId, opts) => {
+    deprecatedNotice("serve", "report <runId> (or `parity cockpit`)");
     process.exit(await serveCommand(runId, opts));
   });
 
@@ -951,7 +952,7 @@ program
   .option("--output <dir>", "Output directory", "./parity-output")
   .option(
     "--section <name>",
-    "Extract one tab to stdout instead of opening the report. Valid names: summary, visualdiff, seo, sidebyside, issues, vitals, cache, checks, prompt, pages, console, network, diff.",
+    "Extract one tab to stdout instead of opening the report. Valid names: summary, visualdiff, seo, issues, vitals, cache, checks, prompt, pages, console, network, diff.",
   )
   .option(
     "--json",

@@ -12,13 +12,13 @@
  *     agents don't have to navigate the full Run shape.
  */
 
+import { explainCompositeScore } from "../engine/verdict.ts";
 import type { Run } from "../types/schema.ts";
 
 export type ReportSection =
   | "summary"
   | "visualdiff"
   | "seo"
-  | "sidebyside"
   | "issues"
   | "vitals"
   | "cache"
@@ -33,7 +33,6 @@ export const ALL_REPORT_SECTIONS: readonly ReportSection[] = [
   "summary",
   "visualdiff",
   "seo",
-  "sidebyside",
   "issues",
   "vitals",
   "cache",
@@ -91,6 +90,9 @@ function extractJsonSection(run: Run, section: ReportSection): unknown | null {
         verdict: run.verdict,
         topIssues: run.topIssues,
         durationMs: run.durationMs,
+        // Derived, not stored: the same per-module deductions the dashboard draws, so an agent
+        // asked "why is the score low?" reads the answer instead of re-deriving the formula.
+        scoreBreakdown: explainCompositeScore(run.moduleVerdicts ?? [], run.verdict, run.checks),
       };
     case "visualdiff":
       return run.visualDiff ?? null;
@@ -118,8 +120,6 @@ function extractJsonSection(run: Run, section: ReportSection): unknown | null {
       return run.checks
         .filter((c) => c.name === "console-errors-baseline")
         .flatMap((c) => c.issues);
-    case "sidebyside":
-      return extractSideBySideSlice(run);
     case "prompt":
       // The prompt is generated from the run; importing the builder here
       // creates a dependency cycle. Surface the raw inputs instead — let
@@ -190,30 +190,6 @@ function extractPagesSlice(run: Run): unknown {
     }
   }
   return rows;
-}
-
-function extractSideBySideSlice(run: Run): unknown {
-  // The side-by-side panel is purely interactive — there's no data to
-  // emit. Return the URL pairs that the iframe controller would use.
-  const pairs: Array<{ label: string; prodUrl: string; candUrl: string; viewport: string }> = [];
-  for (const fc of run.flowCaptures) {
-    for (const p of fc.pages) {
-      if (p.side !== "prod") continue;
-      // Find the paired cand page (same path, same viewport)
-      const candPath = pathOf(p.url);
-      const cand = fc.pages.find(
-        (q) => q.side === "cand" && pathOf(q.url) === candPath && q.viewport === p.viewport,
-      );
-      if (!cand) continue;
-      pairs.push({
-        label: `${candPath || "/"} · ${p.viewport}`,
-        prodUrl: p.url,
-        candUrl: cand.url,
-        viewport: p.viewport,
-      });
-    }
-  }
-  return pairs;
 }
 
 function pathOf(url: string): string {
