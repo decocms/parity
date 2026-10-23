@@ -398,7 +398,12 @@ export const CheckResult = z.object({
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
-export const VisualDifferenceType = z.enum([
+/**
+ * Legacy: what the LLM vision pass wrote before the run adopted the heatmap
+ * engine. Nothing produces these any more; they stay so an old report.json
+ * still parses and renders (`differences`).
+ */
+const VisualDifferenceType = z.enum([
   "missing-component",
   "different-component",
   "extra-component",
@@ -408,9 +413,8 @@ export const VisualDifferenceType = z.enum([
   "image-diff",
   "cosmetic",
 ]);
-export type VisualDifferenceType = z.infer<typeof VisualDifferenceType>;
 
-export const VisualRegion = z.enum([
+const VisualRegion = z.enum([
   "header",
   "hero",
   "navigation",
@@ -422,15 +426,35 @@ export const VisualRegion = z.enum([
   "minicart",
   "other",
 ]);
-export type VisualRegion = z.infer<typeof VisualRegion>;
 
-export const VisualDifference = z.object({
+const VisualDifference = z.object({
   type: VisualDifferenceType,
   region: VisualRegion,
   severity: Severity,
   description: z.string(),
 });
-export type VisualDifference = z.infer<typeof VisualDifference>;
+
+/**
+ * One region of the heatmap diff, named. Deterministic: it comes from the pixel
+ * diff plus the box-tree delta under it (`diff/hotspot-findings.ts`), never from
+ * a model looking at screenshots — that is what makes two runs over the same
+ * pages report the same thing.
+ */
+export const VisualFinding = z.object({
+  /** `HotspotFinding["type"]`: offset, size, typography, color, spacing, image-source, unattributed, horizontal-overflow… */
+  type: z.string(),
+  severity: Severity,
+  /** Element + property + px, e.g. `button "Buy" sits 18px further down than prod (rect.offsetY: 572 → 590)`. */
+  summary: z.string(),
+  hotspot: z.object({
+    x: z.number(),
+    y: z.number(),
+    width: z.number(),
+    height: z.number(),
+    pixelCount: z.number(),
+  }),
+});
+export type VisualFinding = z.infer<typeof VisualFinding>;
 
 export const VisualDiffPage = z.object({
   pageKey: z.string(),
@@ -453,6 +477,22 @@ export const VisualDiffPage = z.object({
   llmError: z.string().optional(),
   /** ISO timestamp when this verdict came from the cross-run cache instead of a fresh LLM call. */
   cachedAt: z.string().optional(),
+  /**
+   * Which engine produced this page. Absent on reports written before the run
+   * adopted the heatmap engine — those carry LLM `differences` instead of
+   * `findings`, and the report still renders them.
+   */
+  engine: z.literal("heatmap").optional(),
+  /** Heatmap findings, largest region first. `differences` stays empty on heatmap pages. */
+  findings: z.array(VisualFinding).optional(),
+  /** Zero-tolerance pixel count after masking prod's own motion. Absent when not compared. */
+  diffPixels: z.number().optional(),
+  /** Pixels prod could not reproduce across two captures (masked out of the comparison). */
+  noiseFloorPixels: z.number().optional(),
+  /** Fraction of the frame that mask covers, 0–1. */
+  maskedCoverage: z.number().optional(),
+  /** Why the page differs, or — for `failed` — why it could not be compared. */
+  reason: z.string().optional(),
 });
 export type VisualDiffPage = z.infer<typeof VisualDiffPage>;
 

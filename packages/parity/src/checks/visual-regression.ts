@@ -1,267 +1,194 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
+import {
+  type CaptureResult,
+  type HeatmapSide,
+  type HeatmapViewportResult,
+  artifactPaths,
+  judgePair,
+} from "../commands/heatmap.ts";
+import { hashSelector } from "../commands/section.ts";
 import { snapshotDom } from "../diff/dom.ts";
-import { diffScreenshots } from "../diff/visual.ts";
-import { isLlmAvailable } from "../llm/client.ts";
-import { LLM_PROMPT_VERSION, visualSemanticDiff } from "../llm/visual-semantic-diff.ts";
+import { matchExpectedDivergence, partitionExpectedSections } from "../diff/expected-divergence.ts";
+import type { HotspotFinding } from "../diff/hotspot-findings.ts";
 import type {
   CheckResult,
   Issue,
+  Severity,
   VisualDiffPage,
   VisualDiffSummary,
-  VisualDifference,
+  VisualFinding,
 } from "../types/schema.ts";
-import {
-  matchExpectedDivergence,
-  partitionExpectedSections,
-} from "../diff/expected-divergence.ts";
 import type { CheckContext } from "./index.ts";
-import { type PagePair, pairCaptures } from "./lib/pairing.ts";
-import {
-  type ParityCache,
-  getCacheEntry,
-  hashScreenshotPair,
-  readCache,
-  setCacheEntry,
-  writeCache,
-} from "./lib/parity-cache.ts";
+import { pairCaptures } from "./lib/pairing.ts";
 
-/** Pixelmatch threshold — pixels that differ by this much are flagged. */
-const PIXEL_THRESHOLD = 0.1;
 /**
- * Hard cap on LLM visual-diff calls per run. Override via the
- * `PARITY_MAX_LLM_CALLS` env var when you need a deeper sweep — the cache
- * means re-runs typically stay well under the cap anyway.
- */
-const DEFAULT_MAX_LLM_CALLS_PER_RUN = 24;
-/** Pages below this pct diff get verdict "pass" (skip LLM call to save budget). */
-const PASS_PCT_THRESHOLD = 0.005;
-/**
- * When the LLM is skipped (budget exhausted) AND pctDiff is at or above this
- * threshold, mark the page as "diffs" instead of falling through to "pass".
+ * `run`'s visual module, on the `parity heatmap` engine.
  *
- * Set at 15% as a deliberate compromise: real storefronts routinely show
- * 30–60% pctDiff from anti-aliasing, font loading, image compression, and
- * carousel/banner rotation, so any threshold smaller than ~15% would flood
- * the report with false positives when the LLM is skipped. Picking 15%
- * means: if it's THIS much different and we couldn't get a semantic read,
- * surface it for human review rather than silently labeling it OK.
+ * This used to hand each screenshot pair to a vision model and file whatever it
+ * said as issues. On real runs it invented findings — a stat card that existed
+ * on neither side, prod and cand swapped (an underline "missing in cand" that
+ * only cand had), a "section empty" that was a lazy load mid-flight — and a
+ * different set each run, so the score could not be reproduced. An issue nobody
+ * can reproduce is not evidence; it is a second opinion that changes its mind.
+ *
+ * Now every issue comes from a measured region: a zero-tolerance pixel diff
+ * with prod's own motion masked out (`judgePair`, the exact code
+ * `parity heatmap` gates PRs with), named by the box-tree delta under it —
+ * element, property, px. No model creates a finding here. Same pages in, same
+ * findings out.
+ *
+ * The captures are the run's own visual pass (`run.ts` probes each page right
+ * after photographing it, see `probeFullPage`), so this costs one extra
+ * screenshot of prod per page, not a second navigation.
  */
-const SUSPICIOUS_PCT_DIFF_WHEN_LLM_SKIPPED = 0.15;
 
-function getMaxLlmCalls(): number {
-  const env = process.env.PARITY_MAX_LLM_CALLS;
-  if (env === undefined || env === "") return DEFAULT_MAX_LLM_CALLS_PER_RUN;
-  const n = Number.parseInt(env, 10);
-  if (!Number.isFinite(n) || n < 0) return DEFAULT_MAX_LLM_CALLS_PER_RUN;
-  return n; // 0 explicitly disables LLM calls (cap honored as-is)
+/**
+ * Severity from what the region is and how many differing pixels it holds.
+ * The pixel diff has no notion of importance, so this is a deliberately plain
+ * rule a reader can predict:
+ *
+ *  - `horizontal-overflow` is high: the page scrolls sideways, every position
+ *    below it is wrong, and users feel it immediately.
+ *  - `image-source` is low: the two sides serve images from different hosts and
+ *    recompression alone moves pixels — not something CSS can fix, and usually
+ *    an accepted part of the migration.
+ *  - everything else by region size: ≥ 50,000 diff pixels (a block around
+ *    250×200 — a banner, a shelf, a section pushed down) is high; ≥ 2,500
+ *    (about a 50×50 button or line of text) is medium; smaller is low.
+ */
+const HIGH_REGION_PIXELS = 50_000;
+const MEDIUM_REGION_PIXELS = 2_500;
+
+export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Severity {
+  if (f.type === "horizontal-overflow") return "high";
+  if (f.type === "image-source") return "low";
+  if (f.hotspot.pixelCount >= HIGH_REGION_PIXELS) return "high";
+  if (f.hotspot.pixelCount >= MEDIUM_REGION_PIXELS) return "medium";
+  return "low";
+}
+
+const WHERE_RE = / ?at \d+,\d+ — \d+×\d+/;
+
+function unionBox(a: HotspotFinding["hotspot"], b: HotspotFinding["hotspot"]) {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+    pixelCount: a.pixelCount + b.pixelCount,
+  };
 }
 
 /**
- * Classify pageKey like `/::mobile` into a human label.
+ * One finding per claim, not per blob. A moved element leaves two regions —
+ * where prod has it and where cand put it — and both now resolve to the same
+ * sentence ("X sits 18px further down…"). Filed twice, one defect would count
+ * twice in the score and send two cards for one fix. The location is the only
+ * part that differs, so it is what the grouping ignores; the merged region is
+ * the union of both.
  */
+function mergeSameClaim(findings: readonly HotspotFinding[]): HotspotFinding[] {
+  const byClaim = new Map<string, HotspotFinding>();
+  for (const f of findings) {
+    const claim = `${f.type}|${f.summary.replace(WHERE_RE, "")}`;
+    const seen = byClaim.get(claim);
+    if (!seen) {
+      byClaim.set(claim, f);
+      continue;
+    }
+    const hotspot = unionBox(seen.hotspot, f.hotspot);
+    byClaim.set(claim, {
+      ...seen,
+      hotspot,
+      summary: seen.summary.replace(
+        WHERE_RE,
+        ` at ${hotspot.x},${hotspot.y} — ${hotspot.width}×${hotspot.height}`,
+      ),
+    });
+  }
+  return [...byClaim.values()];
+}
+
+/**
+ * Offset findings that are one carousel track sitting at a different scroll
+ * position, not N defects.
+ *
+ * Seen on a live run comparing a site against an identical copy of itself:
+ * every slide of one home-page shelf came back `rect.offsetX` 7.5px left, four
+ * `high` findings for a slider whose track rested a few px apart on each side.
+ * The noise mask cannot catch it — prod held still between its own two frames;
+ * it is the two sides' settle that differs. The pattern is unambiguous though:
+ * two or more items of the same list (`…ul[0]>li[N]…`) shifted horizontally by
+ * the same amount. Kept and shown, downgraded to low — the same call the LLM
+ * pass made for slide-framing diffs (#22), now on a measured rule — and filed
+ * once per track, since one track position is one fact however many slides
+ * show it.
+ */
+function carouselTrackShift(findings: readonly HotspotFinding[]): HotspotFinding[][] {
+  const groups = new Map<string, HotspotFinding[]>();
+  for (const f of findings) {
+    if (f.type !== "offset") continue;
+    const node = f.nodes.find((n) => n.deltas.some((d) => d.prop === "rect.offsetX"));
+    const dx = node?.deltas.find((d) => d.prop === "rect.offsetX")?.deltaPx;
+    const list = node ? /^(.*>(?:ul|ol)\[\d+\])>li\[\d+\]/.exec(node.key)?.[1] : undefined;
+    if (dx == null || !list) continue;
+    const key = `${list}|${dx}`;
+    groups.set(key, [...(groups.get(key) ?? []), f]);
+  }
+  return [...groups.values()].filter((g) => g.length >= 2);
+}
+
+const VERDICT: Record<HeatmapViewportResult["verdict"], VisualDiffPage["verdict"]> = {
+  identical: "pass",
+  differs: "diffs",
+  // `failed` already means "not compared" in report.json (#410), and old
+  // readers render it as INCONCLUSIVE — reusing it keeps the schema additive.
+  inconclusive: "failed",
+};
+
 function labelForKey(key: string): string {
   const [path = "/", viewport = ""] = key.split("::");
   const niceName = path === "/" || path === "" ? "Home" : path;
   return viewport ? `${niceName} · ${viewport}` : niceName;
 }
 
-function pathFromKey(key: string): string {
-  return key.split("::")[0] ?? "/";
-}
-
-function severityForDiff(d: VisualDifference): Issue["severity"] {
-  return d.severity;
-}
-
-/**
- * Section names rendered into `data-section` that strongly suggest a rotating
- * carousel / slider in the hero region. When the SAME pattern appears on both
- * prod and cand, slide-state mismatches at screenshot time are timing noise,
- * not real regressions — both sides legitimately have the same component, the
- * carousel just auto-advanced to a different frame on each side.
- */
-const CAROUSEL_SECTION_RE = /(carousel|slider)/i;
-
-function hasCarouselSection(sections: string[]): boolean {
-  return sections.some((s) => CAROUSEL_SECTION_RE.test(s));
-}
-
-/**
- * SAFETY NET (issue #22). The primary defense is in
- * `src/engine/carousel-stabilizer.ts` which pins every detected carousel
- * to slide 0 BEFORE the screenshot fires. The stabilizer covers the
- * common libraries (Swiper, Splide, slick, KeenSlider) plus the
- * generic [data-section] scroll-reset fallback. Exotic carousels can
- * still slip through.
- *
- * For those, when BOTH sides expose a carousel-named section, we
- * downgrade hero-region diffs to `low` — BUT only the diff types that
- * are inherent to slide-framing/timing.
- *
- * Cubic flagged on PR #32 that the previous version also downgraded
- * `missing-component` and `extra-component`. Those are STRUCTURAL —
- * "a whole banner/section is gone" is a real regression, not framing.
- * They are now excluded from the safety net so the original severity
- * (typically `critical`/`high` from the LLM) survives.
- *
- * Types kept in the safety net (framing/timing only):
- *  - different-component:  same slot, different visible content (= different slide)
- *  - image-diff:           same slot, different image at compare time (= different slide)
- *  - text-changed:         same slot, different caption text (= different slide)
- */
-function downgradeCarouselFramingDiffs(
-  diffs: VisualDifference[],
-  bothHaveCarousel: boolean,
-): VisualDifference[] {
-  if (!bothHaveCarousel) return diffs;
-  const CAROUSEL_FRAME_TYPES = new Set<VisualDifference["type"]>([
-    "different-component",
-    "image-diff",
-    "text-changed",
-  ]);
-  return diffs.map((d) => {
-    if (d.region !== "hero") return d;
-    if (!CAROUSEL_FRAME_TYPES.has(d.type)) return d;
-    if (d.severity === "low") return d;
-    return {
-      ...d,
-      severity: "low" as const,
-      description: `${d.description} [downgraded: ambos os lados expõem um carousel/slider — provável diferença só de slide ativo no momento da captura]`,
-    };
-  });
-}
-
-/**
- * Detection that the LLM-reported description likely refers to a
- * skeleton/loading state rather than a missing component. Catches both
- * Portuguese and English wording the model tends to emit, since the prompt
- * mixes languages.
- */
-const SKELETON_DESCRIPTION_RE =
-  /skeleton|placeholder|shimmer|loading|carregando|esqueleto|esquemático|cinza|gray box|gray card|empty card|empty placeholder|loader/i;
-
-/**
- * Above this pctDiff, a skeleton imbalance is treated as a STRUCTURAL
- * failure (one side completely failed to render half the page) instead of
- * timing noise. Without this guard, a prod home page rendering only its
- * header + skeletons all the way down would still get downgraded to `low`
- * just because the LLM mentioned "skeleton" — masking what is clearly a
- * critical regression. 25% is high enough that font anti-aliasing + small
- * skeleton race conditions stay below it, but a half-empty page is well
- * above.
- */
-const SKELETON_DOWNGRADE_PCT_DIFF_CEILING = 0.25;
-
-/**
- * Safety net for skeleton-vs-loaded diffs the LLM emits as critical/high
- * despite the prompt rule. When the two sides have an imbalanced skeleton
- * count AND the description hints at a loading state, downgrade to `low`.
- *
- * Mirrors the carousel downgrade in spirit — we'd rather over-downgrade a
- * flaky-timing diff than have it pollute the parity verdict. Real
- * "missing-component" diffs (whole section truly absent) don't match this
- * pattern because the LLM describes them with concrete component names,
- * not "skeleton" / "placeholder".
- *
- * **Bailout above SKELETON_DOWNGRADE_PCT_DIFF_CEILING**: if the pixel diff
- * is large enough that the imbalance is clearly structural (a whole page
- * region didn't render), we keep the LLM's original severity. The downgrade
- * is for *a few shelves not loaded yet*, not for *half the page is empty*.
- */
-function downgradeSkeletonImbalanceDiffs(
-  diffs: VisualDifference[],
-  prodSkeletonCount: number,
-  candSkeletonCount: number,
-  pctDiff: number,
-): VisualDifference[] {
-  if (Math.abs(prodSkeletonCount - candSkeletonCount) < SKELETON_IMBALANCE_THRESHOLD) {
-    return diffs;
-  }
-  if (pctDiff > SKELETON_DOWNGRADE_PCT_DIFF_CEILING) {
-    return diffs;
-  }
-  const heavier = prodSkeletonCount > candSkeletonCount ? "prod" : "cand";
-  return diffs.map((d) => {
-    if (d.severity === "low") return d;
-    // Only downgrade missing/different-component patterns — color/style
-    // diffs aren't usually skeleton-related and shouldn't get muted.
-    const eligible: VisualDifference["type"][] = [
-      "missing-component",
-      "different-component",
-      "extra-component",
-    ];
-    if (!eligible.includes(d.type)) return d;
-    if (!SKELETON_DESCRIPTION_RE.test(d.description)) return d;
-    return {
-      ...d,
-      severity: "low" as const,
-      description: `${d.description} [downgraded: skeleton-vs-loaded — ${heavier} ainda tinha placeholders carregando quando a screenshot foi tirada; provável timing noise]`,
-    };
-  });
-}
-
-/**
- * When the difference between the two sides' skeleton counts crosses this
- * threshold, we treat the imbalance as a real timing signal (one side hadn't
- * resolved its fetch). Used both to inform the LLM prompt and to gate the
- * post-process downgrade. 5 is chosen empirically: a typical Deco home page
- * has 1-2 skeleton-flavored elements baseline (loading SVGs, brand
- * shimmers), and a single missing shelf adds 4+ skeleton cards.
- */
-const SKELETON_IMBALANCE_THRESHOLD = 5;
-
-/**
- * Per-pair intermediate state computed in pass 1 (pixelmatch + DOM extraction
- * + cache lookup) and consumed in pass 2 (priorized LLM calls).
- */
-interface PreparedPair {
-  pair: PagePair;
-  heatmapPath: string;
-  heatmapWritten: boolean;
-  pctDiff: number;
-  prodSections: string[];
-  candSections: string[];
-  sectionsOnlyInProd: string[];
-  sectionsOnlyInCand: string[];
-  bothHaveCarousel: boolean;
-  prodSkeletonCount: number;
-  candSkeletonCount: number;
-  hash?: string;
-  cacheHit?: {
-    differences: VisualDifference[];
-    cachedAt: string;
-    verdict: VisualDiffPage["verdict"];
+/** A side the visual pass never probed — `judgePair` turns its error into `inconclusive`. */
+function unprobed(name: "prod" | "cand"): CaptureResult {
+  const side: HeatmapSide = {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "unknown",
+    error: `${name} was not captured by the visual pass (single-page re-check: \`parity heatmap\`)`,
   };
-  preflightIssues: Issue[];
-}
-
-function decideVerdict(args: {
-  llmError?: string;
-  llmCalled: boolean;
-  differences: VisualDifference[];
-  sectionsOnlyInProd: string[];
-  pctDiff: number;
-}): VisualDiffPage["verdict"] {
-  const hasCritical = args.differences.some(
-    (d) => d.severity === "critical" || d.severity === "high",
-  );
-  const hasAnyDiff = args.differences.length > 0 || args.sectionsOnlyInProd.length > 0;
-  if (args.llmError) return "failed";
-  if (hasCritical) return "diffs";
-  if (hasAnyDiff) return "diffs";
-  // Fix for the silent-OK bug: when the LLM didn't run, we don't have a
-  // semantic read on the page. If pctDiff is meaningfully large we can't
-  // claim "pass" with a straight face — fall through to "diffs" so the
-  // page surfaces in the report for human inspection.
-  if (!args.llmCalled && args.pctDiff >= SUSPICIOUS_PCT_DIFF_WHEN_LLM_SKIPPED) return "diffs";
-  return "pass";
+  return { side, repeatScreenshot: null };
 }
 
 export async function visualRegressionKeyframes(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
+  const probes = ctx.visualProbes;
+  if (!probes) {
+    // No visual pass at all (`--visual-pages 0`, `--no-visual-diff`, `parity
+    // check`). `skipped`, not `pass`: nothing was looked at.
+    return {
+      name: "visual-regression-keyframes",
+      status: "skipped",
+      severity: "high",
+      durationMs: Date.now() - start,
+      summary: "visual pass did not run — no page was compared",
+      issues: [],
+    };
+  }
+
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  const results: VisualDiffPage[] = [];
   const diffDir = join(ctx.outDir, "screenshots");
   if (!existsSync(diffDir)) mkdirSync(diffDir, { recursive: true });
 
@@ -270,269 +197,131 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
   const expectedDivergences = (ctx.ignore.expectedDivergences ?? []).filter(
     (e) => !e.check && !e.id,
   );
-  const useLlm = isLlmAvailable();
-  const maxLlmCalls = getMaxLlmCalls();
-  let llmCallsUsed = 0;
-
-  // ─── Pass 1 ── pixelmatch + DOM + cache lookup, no LLM yet ────────────
-  const cache: ParityCache = ctx.cacheDir && !ctx.noCache ? readCache(ctx.cacheDir) : {};
-  const prepared: PreparedPair[] = [];
 
   for (const pair of pairs) {
-    if (!existsSync(pair.prod.screenshotPath) || !existsSync(pair.cand.screenshotPath)) {
-      continue;
-    }
-    const heatmapName = `diff-${pair.viewport}-${basename(pair.key.replace(/[/:]/g, "_"))}.png`;
-    const heatmapPath = join(diffDir, heatmapName);
-    const preflightIssues: Issue[] = [];
+    const prodProbe = probes.get(pair.prod.screenshotPath);
+    const candProbe = probes.get(pair.cand.screenshotPath);
+    // A page only the flows captured (cart, a search result…) was never part
+    // of the visual sample. Judging it would only ever say "inconclusive".
+    if (!prodProbe && !candProbe) continue;
 
-    let pctDiff = 0;
-    let heatmapWritten = false;
-    try {
-      const r = diffScreenshots(pair.prod.screenshotPath, pair.cand.screenshotPath, heatmapPath, {
-        maxPctDiff: 999, // never "fail" on pixelmatch — we use LLM for the real verdict
-        threshold: PIXEL_THRESHOLD,
-      });
-      pctDiff = r.pctDiff;
-      heatmapWritten = true;
-    } catch (err) {
-      preflightIssues.push({
-        id: `visual:error:${pair.key}`,
-        severity: "low",
-        category: "visual",
-        page: pair.key,
-        check: "visual-regression-keyframes",
-        summary: `Falha ao comparar screenshots em ${pair.key}: ${(err as Error).message}`,
-      });
-    }
+    const prod = prodProbe ?? unprobed("prod");
+    const cand = candProbe ?? unprobed("cand");
+    const prefix = `heatmap-${hashSelector(pair.key)}`;
+    const r = judgePair({
+      spec: { label: pair.viewport, viewport: pair.viewport, size: null },
+      paths: artifactPaths(diffDir, prefix, pair.viewport),
+      prod: prod.side,
+      cand: cand.side,
+      prodRepeatScreenshot: prod.repeatScreenshot,
+      prodRepeatError: prod.repeatError,
+      prodBoxTree: prod.boxTree,
+      candBoxTree: cand.boxTree,
+    });
 
-    const prodSnapshot = pair.prod.html ? snapshotDom(pair.prod.html) : null;
-    const candSnapshot = pair.cand.html ? snapshotDom(pair.cand.html) : null;
-    const prodSections = prodSnapshot?.decoSectionsRendered ?? [];
-    const candSections = candSnapshot?.decoSectionsRendered ?? [];
-    const candSet = new Set(candSections);
-    const prodSet = new Set(prodSections);
-    const sectionsOnlyInProd = prodSections.filter((s) => !candSet.has(s));
-    const sectionsOnlyInCand = candSections.filter((s) => !prodSet.has(s));
-    const prodSkeletonCount = prodSnapshot?.skeletonCount ?? 0;
-    const candSkeletonCount = candSnapshot?.skeletonCount ?? 0;
+    const prodSections = pair.prod.html ? snapshotDom(pair.prod.html).decoSectionsRendered : [];
+    const candSections = pair.cand.html ? snapshotDom(pair.cand.html).decoSectionsRendered : [];
+    const sectionsOnlyInProd = prodSections.filter((s) => !candSections.includes(s));
+    const sectionsOnlyInCand = candSections.filter((s) => !prodSections.includes(s));
 
-    const bothHaveCarousel = hasCarouselSection(prodSections) && hasCarouselSection(candSections);
+    const merged = mergeSameClaim(r.findings);
+    const tracks = carouselTrackShift(merged);
+    const inTrack = new Set(tracks.flat());
+    const findings: VisualFinding[] = [
+      ...merged
+        .filter((f) => !inTrack.has(f))
+        .map((f) => ({
+          type: f.type,
+          severity: findingSeverity(f),
+          summary: f.summary,
+          hotspot: f.hotspot,
+        })),
+      ...tracks.map((g) => ({
+        type: "offset",
+        severity: "low" as const,
+        summary: `${g[0]?.summary} [+${g.length - 1} more item(s) of the same list, same shift — a carousel/slider track resting at a different position, not a layout defect]`,
+        hotspot: g.map((f) => f.hotspot).reduce(unionBox),
+      })),
+    ];
+    const verdict = VERDICT[r.verdict];
 
-    let hash: string | undefined;
-    let cacheHit: PreparedPair["cacheHit"];
-    if (ctx.cacheDir && !ctx.noCache) {
-      try {
-        hash = hashScreenshotPair(
-          pair.prod.screenshotPath,
-          pair.cand.screenshotPath,
-          LLM_PROMPT_VERSION,
-        );
-        const entry = getCacheEntry(cache, hash, LLM_PROMPT_VERSION);
-        if (entry) {
-          cacheHit = {
-            differences: entry.differences,
-            cachedAt: entry.cachedAt,
-            verdict: entry.verdict,
-          };
-        }
-      } catch {
-        // Hashing failed (e.g. file disappeared mid-run) — proceed without cache.
-      }
-    }
-
-    prepared.push({
-      pair,
-      heatmapPath,
-      heatmapWritten,
-      pctDiff,
+    results.push({
+      pageKey: pair.key,
+      pagePath: pair.key.split("::")[0] ?? "/",
+      pageLabel: labelForKey(pair.key),
+      viewport: pair.viewport,
+      prodUrl: pair.prod.finalUrl || pair.prod.url,
+      candUrl: pair.cand.finalUrl || pair.cand.url,
+      prodScreenshotPath: pair.prod.screenshotPath,
+      candScreenshotPath: pair.cand.screenshotPath,
+      heatmapPath: r.heatmapPath ?? undefined,
+      pctDiff: r.pctDiff ?? 0,
+      verdict,
       prodSections,
       candSections,
       sectionsOnlyInProd,
       sectionsOnlyInCand,
-      bothHaveCarousel,
-      prodSkeletonCount,
-      candSkeletonCount,
-      hash,
-      cacheHit,
-      preflightIssues,
-    });
-  }
-
-  // ─── Pass 2 ── pick which prepared pairs need a (fresh) LLM call ──────
-  // Order: pages with section drift first, then by descending pctDiff. We
-  // spend the LLM budget on the pages most likely to surface real diffs,
-  // not just the first N entries of the crawl order.
-  const llmCandidates = prepared
-    .filter((p) => !p.cacheHit) // cache hit already has a verdict, no LLM needed
-    .filter((p) => {
-      const trivial = p.pctDiff < PASS_PCT_THRESHOLD && p.sectionsOnlyInProd.length === 0;
-      return !trivial;
-    })
-    .sort((a, b) => {
-      const aMissing = a.sectionsOnlyInProd.length > 0 ? 1 : 0;
-      const bMissing = b.sectionsOnlyInProd.length > 0 ? 1 : 0;
-      if (aMissing !== bMissing) return bMissing - aMissing;
-      return b.pctDiff - a.pctDiff;
+      differences: [],
+      llmCalled: false,
+      engine: "heatmap",
+      findings,
+      ...(r.diffPixels != null ? { diffPixels: r.diffPixels } : {}),
+      ...(r.noiseFloorPixels != null ? { noiseFloorPixels: r.noiseFloorPixels } : {}),
+      ...(r.maskedCoverage != null ? { maskedCoverage: r.maskedCoverage } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
     });
 
-  const llmTargets = new Set(useLlm ? llmCandidates.slice(0, maxLlmCalls) : []);
+    const evidence: Issue["evidence"] = [
+      { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
+      { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
+      ...(r.heatmapPath
+        ? [{ kind: "screenshot" as const, path: r.heatmapPath, label: "diff" }]
+        : []),
+    ];
 
-  // Fire the visual-diff LLM calls concurrently up front. Each call is a
-  // multimodal request with 2-3 large screenshots and takes several seconds;
-  // the finalize loop below used to `await` them one at a time, serializing
-  // the whole batch even though the LLM client's own semaphore
-  // (MAX_CONCURRENT_LLM_CALLS) already allows up to 3 in flight. Kicking them
-  // off here lets that budget actually be used, cutting the visual-diff phase
-  // wall-clock by up to ~3× on runs with several non-cached pages. Real
-  // parallelism (and thus peak memory from the base64 image payloads) stays
-  // bounded by that same semaphore, so this doesn't reintroduce OOM pressure.
-  const llmOutcomes = new Map<PreparedPair, { differences?: VisualDifference[]; error?: string }>();
-  await Promise.all(
-    prepared
-      .filter((p) => !p.cacheHit && llmTargets.has(p))
-      .map(async (p) => {
-        try {
-          const outcome = await visualSemanticDiff({
-            prodPath: p.pair.prod.screenshotPath,
-            candPath: p.pair.cand.screenshotPath,
-            heatmapPath: p.heatmapWritten ? p.heatmapPath : undefined,
-            pctDiff: p.pctDiff,
-            pageContext: p.pair.key,
-            viewport: p.pair.viewport,
-            prodSections: p.prodSections,
-            candSections: p.candSections,
-            sectionsOnlyInProd: p.sectionsOnlyInProd,
-            bothHaveCarousel: p.bothHaveCarousel,
-            prodSkeletonCount: p.prodSkeletonCount,
-            candSkeletonCount: p.candSkeletonCount,
-          });
-          // `visualSemanticDiff` now distinguishes "looked, found nothing" from
-          // "call failed" instead of collapsing both into `null` (issue #410) —
-          // an HTTP 413/400/timeout/etc must not be laundered into an empty
-          // differences array, which `decideVerdict` would read as a clean pass.
-          llmOutcomes.set(
-            p,
-            "error" in outcome ? { error: outcome.error } : { differences: outcome.differences },
-          );
-        } catch (err) {
-          llmOutcomes.set(p, { error: (err as Error).message });
-        }
-      }),
-  );
-
-  // ─── Pass 3 ── finalize each result (sequential: cache writes, result
-  // ordering, and issue ordering must stay deterministic) ──────────────
-  const results: VisualDiffPage[] = [];
-  let pagesFromCache = 0;
-
-  for (const p of prepared) {
-    issues.push(...p.preflightIssues);
-
-    let differences: VisualDifference[] = [];
-    let llmCalled = false;
-    let llmError: string | undefined;
-    let cachedAt: string | undefined;
-
-    if (p.cacheHit) {
-      differences = p.cacheHit.differences;
-      cachedAt = p.cacheHit.cachedAt;
-      pagesFromCache++;
-    } else if (llmTargets.has(p)) {
-      llmCallsUsed++;
-      llmCalled = true;
-      const outcome = llmOutcomes.get(p);
-      if (outcome?.error !== undefined) {
-        llmError = outcome.error;
-      } else {
-        differences = outcome?.differences ?? [];
-      }
-    }
-
-    if (differences.length > 0) {
-      differences = downgradeCarouselFramingDiffs(differences, p.bothHaveCarousel);
-      differences = downgradeSkeletonImbalanceDiffs(
-        differences,
-        p.prodSkeletonCount,
-        p.candSkeletonCount,
-        p.pctDiff,
-      );
-    }
-
-    const verdict = decideVerdict({
-      llmError,
-      llmCalled: llmCalled || Boolean(p.cacheHit),
-      differences,
-      sectionsOnlyInProd: p.sectionsOnlyInProd,
-      pctDiff: p.pctDiff,
-    });
-
-    // Store fresh verdicts in the cache. We skip "failed" (LLM error) so a
-    // transient outage doesn't pin a bad verdict, and we also skip pages we
-    // didn't actually evaluate (no cache hit and no LLM call) since their
-    // verdict is purely heuristic from pctDiff alone.
-    if (ctx.cacheDir && !ctx.noCache && !p.cacheHit && p.hash && llmCalled && !llmError) {
-      setCacheEntry(cache, p.hash, {
-        verdict,
-        differences,
-        sectionsOnlyInProd: p.sectionsOnlyInProd,
-        sectionsOnlyInCand: p.sectionsOnlyInCand,
-        pctDiff: p.pctDiff,
-        llmPromptVersion: LLM_PROMPT_VERSION,
-        cachedAt: new Date().toISOString(),
-      });
-    }
-
-    if (llmError) {
-      // Surfaced as a distinct low-severity, inconclusive issue — this page was never
-      // actually compared, which is a different fact than "compared and clean" (#410).
+    if (r.verdict === "inconclusive") {
       issues.push({
-        id: `visual:llm-error:${p.pair.key}`,
+        id: `visual:inconclusive:${pair.key}`,
         severity: "low",
         category: "visual",
-        page: p.pair.key,
+        page: pair.key,
         check: "visual-regression-keyframes",
         inconclusive: true,
-        summary: `Visual diff não comparado em ${p.pair.key}: ${llmError}`,
+        summary: `Visual not compared on ${pair.key}: ${r.reason ?? "no reason given"}`,
         details:
-          "A chamada de visão (LLM) falhou, então esta página não foi analisada semanticamente. " +
-          'O verdict "failed" significa "não comparado", não "diferença encontrada" — não entra no cache e precisa ser reavaliado num próximo run.',
+          "The heatmap engine could not hold the two captures to a comparison, so this page has no visual verdict. That is not a pass — re-run, or check it alone with `parity heatmap`.",
+        evidence,
       });
     }
 
-    results.push({
-      pageKey: p.pair.key,
-      pagePath: pathFromKey(p.pair.key),
-      pageLabel: labelForKey(p.pair.key),
-      viewport: p.pair.viewport,
-      prodUrl: p.pair.prod.finalUrl || p.pair.prod.url,
-      candUrl: p.pair.cand.finalUrl || p.pair.cand.url,
-      prodScreenshotPath: p.pair.prod.screenshotPath,
-      candScreenshotPath: p.pair.cand.screenshotPath,
-      heatmapPath: p.heatmapWritten ? p.heatmapPath : undefined,
-      pctDiff: p.pctDiff,
-      verdict,
-      prodSections: p.prodSections,
-      candSections: p.candSections,
-      sectionsOnlyInProd: p.sectionsOnlyInProd,
-      sectionsOnlyInCand: p.sectionsOnlyInCand,
-      differences,
-      llmCalled,
-      llmError,
-      cachedAt,
-    });
+    for (const [i, f] of findings.entries()) {
+      const accepted = matchExpectedDivergence([f.summary, f.type], expectedDivergences);
+      issues.push({
+        id: `visual:heatmap:${pair.key}:${i}`,
+        severity: accepted ? "low" : f.severity,
+        category: "visual",
+        page: pair.key,
+        check: "visual-regression-keyframes",
+        ...(accepted ? { inconclusive: true } : {}),
+        summary: `[${f.type}] ${f.summary}${accepted ? " (expected divergence)" : ""}`,
+        details: `Region ${i + 1} of ${findings.length} on this page (${f.hotspot.pixelCount} differing px; ${r.diffPixels ?? 0} on the page). Deterministic: pixel diff + box-tree delta, no model involved.${
+          accepted ? `\n\nRecorded decision: ${accepted.note}` : ""
+        }`,
+        evidence,
+      });
+    }
 
     // Sections the team already decided about stay visible but stop counting as defects (#296).
-    const sectionSplit = partitionExpectedSections(p.sectionsOnlyInProd, expectedDivergences);
+    const sectionSplit = partitionExpectedSections(sectionsOnlyInProd, expectedDivergences);
     if (sectionSplit.accepted.length > 0) {
       issues.push({
-        id: `visual:sections-expected:${p.pair.key}`,
+        id: `visual:sections-expected:${pair.key}`,
         severity: "low",
         category: "visual",
-        page: p.pair.key,
+        page: pair.key,
         check: "visual-regression-keyframes",
         inconclusive: true,
-        summary: `${sectionSplit.accepted.length} section(s) ausente(s) em cand por decisão: ${sectionSplit.accepted
+        summary: `${sectionSplit.accepted.length} section(s) absent in cand by decision: ${sectionSplit.accepted
           .map((a) => a.section)
           .join(", ")}`,
         details: sectionSplit.accepted.map((a) => `- ${a.section}: ${a.note}`).join("\n"),
@@ -540,53 +329,15 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     }
     if (sectionSplit.reportable.length > 0) {
       issues.push({
-        id: `visual:sections:${p.pair.key}`,
+        id: `visual:sections:${pair.key}`,
         severity: "high",
         category: "visual",
-        page: p.pair.key,
+        page: pair.key,
         check: "visual-regression-keyframes",
-        summary: `${sectionSplit.reportable.length} section(s) ausente(s) em cand: ${sectionSplit.reportable.join(", ")}`,
-        details: `Sections detectadas no DOM de prod via data-section, mas ausentes em cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}\n\nProvavelmente faltam em registerSections() em src/setup.ts, ou o CMS não está resolvendo essas keys em cand.`,
-        evidence: [
-          { kind: "screenshot", path: p.pair.prod.screenshotPath, label: "prod" },
-          { kind: "screenshot", path: p.pair.cand.screenshotPath, label: "cand" },
-          ...(p.heatmapWritten
-            ? [{ kind: "screenshot" as const, path: p.heatmapPath, label: "heatmap" }]
-            : []),
-        ],
+        summary: `${sectionSplit.reportable.length} section(s) missing in cand: ${sectionSplit.reportable.join(", ")}`,
+        details: `Sections present in prod's DOM (data-section) but absent in cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}\n\nUsually missing from registerSections() in src/setup.ts, or the CMS is not resolving those keys in cand.`,
+        evidence,
       });
-    }
-    for (const [i, d] of differences.entries()) {
-      const accepted = matchExpectedDivergence([d.description, d.region], expectedDivergences);
-      issues.push({
-        id: `visual:semantic:${p.pair.key}:${i}`,
-        severity: accepted ? "low" : severityForDiff(d),
-        category: "visual",
-        page: p.pair.key,
-        check: "visual-regression-keyframes",
-        ...(accepted ? { inconclusive: true } : {}),
-        summary: `[${d.region}] ${d.description}${accepted ? " (divergência esperada)" : ""}`,
-        details: `Tipo: ${d.type}\nRegião: ${d.region}\nSeveridade: ${d.severity}${
-          accepted ? `\n\nDecisão registrada: ${accepted.note}` : ""
-        }`,
-        evidence: [
-          { kind: "screenshot", path: p.pair.prod.screenshotPath, label: "prod" },
-          { kind: "screenshot", path: p.pair.cand.screenshotPath, label: "cand" },
-          ...(p.heatmapWritten
-            ? [{ kind: "screenshot" as const, path: p.heatmapPath, label: "heatmap" }]
-            : []),
-        ],
-      });
-    }
-  }
-
-  // Persist the (possibly updated) cache. Best-effort — a write failure
-  // shouldn't fail the run, just disable caching for next time.
-  if (ctx.cacheDir && !ctx.noCache) {
-    try {
-      writeCache(ctx.cacheDir, cache);
-    } catch (err) {
-      console.error(`[parity-cache] write failed: ${(err as Error).message}`);
     }
   }
 
@@ -594,36 +345,42 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
   const pagesFailed = results.filter((r) => r.verdict === "failed").length;
   const pagesPassed = results.filter((r) => r.verdict === "pass").length;
 
+  if (results.length === 0) {
+    // The visual pass ran and produced nothing comparable. "No differences"
+    // and "nothing compared" must not read the same.
+    issues.push({
+      id: "visual:nothing-compared",
+      severity: "low",
+      category: "visual",
+      check: "visual-regression-keyframes",
+      inconclusive: true,
+      summary: "Visual pass ran but no page pair was captured on both sides — nothing was compared",
+    });
+  }
+
   const summary: VisualDiffSummary = {
     results,
     pagesChecked: results.length,
     pagesWithDiffs,
     pagesPassed,
     pagesFailed,
-    llmCallsUsed,
-    parityOk: pagesWithDiffs === 0 && pagesFailed === 0,
-    pagesFromCache,
+    llmCallsUsed: 0,
+    // Floor: an empty comparison is not parity.
+    parityOk: results.length > 0 && pagesWithDiffs === 0 && pagesFailed === 0,
+    pagesFromCache: 0,
   };
 
-  const cacheNote = pagesFromCache > 0 ? `, ${pagesFromCache} via cache` : "";
-  const summaryText = useLlm
-    ? `${results.length} par(es) comparado(s), ${pagesWithDiffs} com diffs, ${pagesPassed} OK, ${llmCallsUsed} análise(s) via LLM${cacheNote}`
-    : `${results.length} par(es) comparado(s), ${pagesWithDiffs} com diffs · LLM desabilitado (set ANTHROPIC_API_KEY pra análise semântica)`;
-
-  // `pagesFailed` (LLM call errored — page never actually compared) must affect the check
-  // status the same way `summary.parityOk` already treats it, or a run where every page
-  // errored out still reports `status: "pass"` (#410).
-  const hasUnresolvedPages = pagesWithDiffs > 0 || pagesFailed > 0;
+  const unresolved = results.length === 0 || pagesWithDiffs > 0 || pagesFailed > 0;
   return {
     name: "visual-regression-keyframes",
-    status: hasUnresolvedPages
-      ? issues.some((i) => i.severity === "critical" || i.severity === "high")
+    status: unresolved
+      ? issues.some((i) => !i.inconclusive && (i.severity === "critical" || i.severity === "high"))
         ? "fail"
         : "warn"
       : "pass",
     severity: "high",
     durationMs: Date.now() - start,
-    summary: summaryText,
+    summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
     data: { visualDiff: summary },
   };

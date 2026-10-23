@@ -108,6 +108,14 @@ export interface AttributeArgs {
   hotspots: readonly BBox[];
   /** Prod-side subtree snapshot — the reference geometry. */
   nodes: readonly BoxNode[];
+  /**
+   * Cand-side snapshot, consulted only when no prod node under a hotspot has a
+   * delta. An element that moved leaves TWO regions in the diff: where prod has
+   * it and where cand put it. Prod's geometry only covers the first, so the
+   * second used to come back "unattributed" — a red blob with no name sitting
+   * right below a finding that already explained it.
+   */
+  candNodes?: readonly BoxNode[];
   deltas: readonly BoxDelta[];
   truncated: boolean;
   /** Hosts serving images on only one side, when they differ. */
@@ -125,8 +133,8 @@ export function attributeHotspots(args: AttributeArgs): HotspotFinding[] {
     else deltasByKey.set(d.key, [d]);
   }
 
-  return args.hotspots.map((hotspot, i) => {
-    const candidates: AttributedNode[] = args.nodes
+  const under = (nodes: readonly BoxNode[], hotspot: BBox): AttributedNode[] =>
+    nodes
       .filter((n) => intersects(n.rect, hotspot))
       .map((n) => ({
         key: n.key,
@@ -134,9 +142,14 @@ export function attributeHotspots(args: AttributeArgs): HotspotFinding[] {
         tag: n.tag,
         rect: n.rect,
         deltas: deltasByKey.get(n.key) ?? [],
-      }))
-      .sort(rankNodes)
-      .slice(0, max);
+      }));
+
+  return args.hotspots.map((hotspot) => {
+    let found = under(args.nodes, hotspot);
+    if (!found.some((n) => n.deltas.length > 0) && args.candNodes) {
+      found = [...under(args.candNodes, hotspot).filter((n) => n.deltas.length > 0), ...found];
+    }
+    const candidates = found.sort(rankNodes).slice(0, max);
 
     const { type, because } = classify(candidates, args.imageHostDelta ?? []);
     return {

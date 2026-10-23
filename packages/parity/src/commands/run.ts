@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
 import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
 import type { CheckContext } from "../checks/index.ts";
+import { type CaptureResult, probeFullPage } from "./heatmap.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import {
   applyAcceptedFindings,
@@ -107,10 +108,12 @@ export interface RunOptions {
    * with >2 viewports if Chromium memory becomes an issue.
    */
   maxViewportConcurrency?: number;
-  /** Pages to compare visually (prod vs cand screenshots + LLM). Default 5. */
+  /** Pages to compare visually (heatmap: pixel + box-tree diff). Default 5. */
   visualPages?: number;
   /** Disable the visual-diff capture pass entirely. */
   noVisualDiff?: boolean;
+  /** What commander actually sets for `--no-visual-diff` (`false`). Read via `resolveVisualPagesLimit`. */
+  visualDiff?: boolean;
   /**
    * Comma-separated paths to compare visually. When set, overrides
    * sitemap-based sampling — the caller takes responsibility for picking
@@ -120,14 +123,6 @@ export interface RunOptions {
   pages?: string;
   /** Path to a text file with one path per line. Overrides --pages when both are set. */
   pagesFile?: string;
-  /**
-   * Disable the cross-run cache that persists visual verdicts at
-   * `<output>/cache/verdicts.json`. By default the cache is enabled so
-   * re-runs skip the LLM call for pages whose screenshots haven't changed.
-   */
-  cache?: boolean;
-  /** Wipe the cache file before the run starts. */
-  clearCache?: boolean;
   /** Named bundle of defaults. Individual flags still override the preset. */
   preset?: "smoke" | "full" | "ci";
   /**
@@ -319,56 +314,19 @@ export function pagesFlowsScopeWarning(
   return `--pages/--pages-file only scope the visual-diff/vitals passes — the flows crawl (${flows.join(",")}) discovers its own pages; use --flows or .parityrc.json *UrlHint overrides to scope that.`;
 }
 
-/**
- * Apply LLM-availability heuristics to the resolved options. Issue #71:
- * Several flags are wasteful when no LLM provider is available — e.g.
- * `--visual-pages 5` captures screenshots and computes pixelmatch heatmaps
- * but the semantic analysis (the actual value) is LLM-only. We auto-zero
- * those numeric defaults when no LLM is configured, unless the user
- * explicitly set them.
- *
- * Detection is intentionally conservative: we only auto-disable if the
- * caller never touched the flag (still equals commander's default).
- *
- * Issue #178 (problem 2): when the caller explicitly passed `--pages`/
- * `--pages-file`, that's a deliberate request for deterministic coverage of
- * those exact paths — the pixelmatch heatmap capture is still useful without
- * an LLM (just no semantic verdict on top). Don't silently force
- * `noVisualDiff = true` in that case, or `--pages` becomes inert in
- * no-LLM environments on top of the flows-scoping gap this issue tracks.
- */
 function caveatsOrUndefined(caveats: RunCaveat[]): RunCaveat[] | undefined {
   return caveats.length > 0 ? caveats : undefined;
 }
 
-export function applySmartDefaults(opts: RunOptions, llmAvailable: boolean): RunOptions {
-  if (llmAvailable) return opts;
-  if (opts.pages || opts.pagesFile) return opts;
-  const merged: RunOptions = { ...opts };
-  const COMMANDER_DEFAULTS: Record<string, unknown> = {
-    visualPages: 5,
-  };
-  const mergedRec = merged as unknown as Record<string, unknown>;
-  // Without LLM the visual diff has no analysis layer — skip the capture
-  // pass entirely to save ~10-30s per page. Users can still opt in with
-  // `--visual-pages N` to get the prod/cand screenshots + pixelmatch heatmap.
-  if (mergedRec.visualPages === COMMANDER_DEFAULTS.visualPages) {
-    mergedRec.visualPages = 0;
-    mergedRec.noVisualDiff = true;
-  }
-  return merged;
-}
-
 /**
- * Sitemap/LLM-dependent crawl passes are wasted work when no selected module
- * needs them — auto-zero them the same way `applySmartDefaults` does for the
- * no-LLM case, only when the caller never touched the flag. Mutates `opts`;
+ * Sitemap-dependent crawl passes are wasted work when no selected module
+ * needs them — auto-zero them, only when the caller never touched the flag. Mutates `opts`;
  * returns the notes to print. Exported for unit testing.
  */
 export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]): string[] {
   const notes: string[] = [];
   const needsSitemapPages = modules.some((m) => MODULES[m].needsSitemapPages);
-  const needsLlmPass = modules.some((m) => MODULES[m].needsLlm);
+  const needsVisualPass = modules.some((m) => MODULES[m].needsVisualPass);
   const VITALS_PAGES_DEFAULT = 10;
   const VISUAL_PAGES_DEFAULT = 5;
   if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
@@ -379,7 +337,7 @@ export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]):
   // it here dropped them silently and the report measured the flows' home
   // instead (#480).
   if (
-    !needsLlmPass &&
+    !needsVisualPass &&
     opts.visualPages === VISUAL_PAGES_DEFAULT &&
     !opts.pages &&
     !opts.pagesFile
@@ -389,6 +347,23 @@ export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]):
     notes.push("visual-pages auto-set to 0 (no selected module needs the visual-diff pass)");
   }
   return notes;
+}
+
+/**
+ * How many pages the visual pass captures; 0 turns it (and the visual check,
+ * which then reports `skipped`) off.
+ *
+ * `--no-visual-diff` arrives from commander as `visualDiff: false`, not as
+ * `noVisualDiff` — presets and selection defaults set the latter, the flag
+ * sets the former. Reading only `noVisualDiff` made the flag a no-op that
+ * still paid the ~4 min visual pass. Both spellings are honoured here.
+ */
+export function resolveVisualPagesLimit(
+  opts: RunOptions,
+  explicitPathCount: number | null,
+): number {
+  if (opts.noVisualDiff || opts.visualDiff === false) return 0;
+  return explicitPathCount ?? opts.visualPages ?? 5;
 }
 
 function applyPreset(opts: RunOptions): RunOptions {
@@ -532,7 +507,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     );
     return 2;
   }
-  let opts = applyPreset(rawOpts);
+  const opts = applyPreset(rawOpts);
   if (rawOpts.preset) {
     console.log(chalk.dim(`  preset: ${rawOpts.preset}`));
   }
@@ -545,19 +520,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.error(chalk.red(`  ${llmCfgErr}`));
     return 2;
   }
-  // Apply smart defaults AFTER --llm flags are applied so the heuristic
-  // reads the user's final intent (--llm none disables LLM-dependent capture
-  // even when the env has a key). Issue #71.
+  // Read AFTER --llm flags are applied: --llm none disables the LLM even when
+  // the env has a key. The visual pass no longer depends on it (heatmap engine).
   const llmStillAvailable = isLlmAvailable();
-  const preSmart = opts;
-  opts = applySmartDefaults(opts, llmStillAvailable);
-  if (!llmStillAvailable && opts.visualPages !== preSmart.visualPages) {
-    console.log(
-      chalk.dim(
-        "  visual-pages auto-set to 0 (no LLM available — analysis layer would be skipped; opt in with --visual-pages N)",
-      ),
-    );
-  }
   // M3 module selection (docs/ROADMAP-1.0.md phase A): resolve --only/--skip
   // into a concrete module/check/flow set. When neither flag (nor --preset,
   // which may set --only itself) is given in a TTY, nudge the dev with an
@@ -687,18 +652,6 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     rc.addToCartConfirmMs = opts.addToCartTimeout;
   }
   const ignore = loadParityIgnore();
-
-  if (opts.clearCache) {
-    const cacheFile = join(opts.output, "cache", "verdicts.json");
-    if (existsSync(cacheFile)) {
-      try {
-        unlinkSync(cacheFile);
-        console.log(chalk.dim(`  cache wiped: ${cacheFile}`));
-      } catch (err) {
-        console.log(chalk.yellow(`  cache wipe falhou: ${(err as Error).message}`));
-      }
-    }
-  }
 
   // Print LLM mode banner so the user knows what the aggregation phase will
   // attempt before it starts (issue #52). Online mode shows the provider +
@@ -1283,11 +1236,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
 
     // Visual diff capture pass: home + sampled PLPs/PDPs from sitemap, with full-page screenshots
     const explicitPaths = resolveExplicitPages(opts.pagesFile, opts.pages);
-    const visualPagesLimit = opts.noVisualDiff
-      ? 0
-      : explicitPaths
-        ? explicitPaths.length
-        : (opts.visualPages ?? 5);
+    const visualPagesLimit = resolveVisualPagesLimit(opts, explicitPaths?.length ?? null);
+    // Heatmap probes of each visual-pass capture, for the visual check.
+    const visualProbes = new Map<string, CaptureResult>();
     if (browser && visualPagesLimit > 0) {
       currentPhase = "visual-diff";
       const visualSpinnerBaseText = explicitPaths
@@ -1355,6 +1306,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
+                // What `parity heatmap` captures with, so the two engines judge
+                // the same pixels: box-tree rects are CSS px, so a dpr of 2.625
+                // would need a scale factor to attribute a hotspot honestly, and
+                // a 7x buffer pushes a tall home page past Chromium's ~16k
+                // screenshot ceiling (see `captureSide` in heatmap.ts).
+                deviceScaleFactor: 1,
+                hideScrollbars: true,
               });
               await installVitalsCollector(ctx);
               const page = await ctx.newPage();
@@ -1379,6 +1337,18 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   pairKey: task.pairKey,
                 });
                 allPageCaptures.push(cap);
+                if (existsSync(screenshotPath)) {
+                  visualProbes.set(
+                    screenshotPath,
+                    await probeFullPage(
+                      page,
+                      screenshotPath,
+                      // Prod's second frame is the noise floor that licenses a
+                      // zero-tolerance diff; cand needs none.
+                      task.side === "prod" ? screenshotPath.replace(/\.png$/, "-repeat.png") : null,
+                    ),
+                  );
+                }
               } finally {
                 await page.close().catch(() => undefined);
                 await ctx.close().catch(() => undefined);
@@ -1406,7 +1376,6 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     setSpinnerLabel("Rodando checks…");
     spinner.start();
     const checksHb = attachSpinnerHeartbeat(spinner, { baseText: "Rodando checks…" });
-    const cacheDir = join(opts.output, "cache");
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),
       candPages: allPageCaptures.filter((p) => p.side === "cand"),
@@ -1415,8 +1384,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       rc,
       ignore,
       outDir: paths.runDir,
-      cacheDir,
-      noCache: opts.cache === false,
+      // Only when the pass ran: an absent map is how the visual check tells
+      // "not asked" (skipped) from "asked and got nothing" (inconclusive).
+      visualProbes: visualPagesLimit > 0 ? visualProbes : undefined,
       viewports,
     };
     // Pass partialChecks as the out-array so a SIGINT mid-runAllChecks

@@ -31,8 +31,8 @@ export interface ModuleDef {
   flows: FlowName[];
   /** Drives whether the sitemap crawl (vitals-pages/visual-pages) runs. */
   needsSitemapPages?: boolean;
-  /** Whether this module's checks need an LLM pass to produce full value. */
-  needsLlm?: boolean;
+  /** Whether this module's checks read the visual-diff capture pass (`--visual-pages`). */
+  needsVisualPass?: boolean;
 }
 
 export const MODULES: Record<ModuleName, ModuleDef> = {
@@ -90,10 +90,10 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   visual: {
     name: "visual",
     description:
-      "Visual regression — keyframe screenshots, banner aspect ratio, cookie/CEP modal layout shift",
+      "Visual regression — heatmap pixel + box-tree diff of sampled pages, banner aspect ratio, cookie/CEP modal layout shift",
     checks: ["visual-regression-keyframes", "banner-aspect-ratio", "cookie-cep-modal-cls"],
     flows: ["homepage", "plp", "pdp"],
-    needsLlm: true,
+    needsVisualPass: true,
   },
   vitals: {
     name: "vitals",

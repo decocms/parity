@@ -106,7 +106,7 @@ export interface HorizontalOverflow {
  * with a context window. It is needed transiently, to name the element under
  * each hotspot, and then it is done.
  */
-interface CaptureResult {
+export interface CaptureResult {
   side: HeatmapSide;
   /** Second capture of the same page, for the noise floor. */
   repeatScreenshot: string | null;
@@ -826,6 +826,7 @@ function explainHotspots(
   return attributeHotspots({
     hotspots,
     nodes: p?.found ? p.nodes : [],
+    candNodes: c?.found ? c.nodes : [],
     deltas: paired?.deltas ?? [],
     truncated: paired?.truncated ?? true,
     imageHostDelta: hostsOnOneSideOnly(prod.imageHosts, cand.imageHosts),
@@ -930,64 +931,39 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
     });
 
+    if (!args.selector) {
+      await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
+      return await probeFullPage(page, args.outPath, args.repeatPath);
+    }
+
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
     side.horizontalOverflow = await readHorizontalOverflow(page);
 
-    if (args.selector) {
-      const loc = page.locator(args.selector);
-      side.matches = await loc.count();
-      if (side.matches !== 1) return { side, repeatScreenshot };
-      side.rect = await loc.first().boundingBox({ timeout: 3_000 });
-      const err = await captureSectionScreenshot(page, args.selector, args.outPath);
-      if (err) side.error = err;
-      else side.screenshot = args.outPath;
-    } else {
-      await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
-      const clipped = await wasClipped(page, args.outPath);
-      if (clipped) {
-        side.error = clipped;
-        return { side, repeatScreenshot, repeatError: clipped, boxTree };
-      }
-      side.screenshot = args.outPath;
-    }
+    const loc = page.locator(args.selector);
+    side.matches = await loc.count();
+    if (side.matches !== 1) return { side, repeatScreenshot };
+    side.rect = await loc.first().boundingBox({ timeout: 3_000 });
+    const err = await captureSectionScreenshot(page, args.selector, args.outPath);
+    if (err) side.error = err;
+    else side.screenshot = args.outPath;
 
     // Read AFTER the screenshot, against the same root the crop used, so the
     // node rects and the hotspot coordinates share an origin. That shared
     // origin is the whole reason a hotspot can be resolved to an element.
-    // Page mode walks `<body>`, which blows the 400-node / depth-12 defaults on
-    // any storefront — leaving only the top of the page nameable and every
-    // hotspot below it "unattributed". Raised for this command specifically:
-    // the tree is transient (it never reaches the JSON, see CaptureResult) and
-    // an unattributed hotspot costs the fixer a whole investigation round,
-    // which is worth more than the nodes cost to read.
-    boxTree = await readBoxTree(
-      page,
-      args.selector ?? "body",
-      args.selector ? {} : { maxNodes: 4_000, maxDepth: 25 },
-    ).catch(() => undefined);
+    boxTree = await readBoxTree(page, args.selector).catch(() => undefined);
 
     side.imageHosts = await readImageHosts(page, args.selector);
 
     if (args.repeatPath && side.screenshot) {
-      // Same page, ~600ms later. This catches what actually moves between two
-      // reads of one URL — a carousel that advanced, a lazy image that landed,
-      // a marquee — which is the noise a zero-tolerance gate trips over. It
-      // does NOT catch server-side variance (a different banner on a fresh
-      // request); that needs a second navigation, and paying for one per
-      // viewport is not worth it until a real run shows the miss.
+      // See `probeFullPage` for why ~600ms and why one navigation.
       await page.waitForTimeout(600);
-      if (args.selector) {
-        const err = await captureSectionScreenshot(page, args.selector, args.repeatPath);
-        // Record WHY, not just that it did not happen: `judgePair` turns a
-        // missing repeat into `inconclusive`, and a verdict whose reason is
-        // "the repeat is missing" with no cause sends the reader nowhere.
-        if (err) repeatError = err;
-        else repeatScreenshot = args.repeatPath;
-      } else {
-        await page.screenshot({ path: args.repeatPath, fullPage: true, animations: "disabled" });
-        repeatScreenshot = args.repeatPath;
-      }
+      const err = await captureSectionScreenshot(page, args.selector, args.repeatPath);
+      // Record WHY, not just that it did not happen: `judgePair` turns a
+      // missing repeat into `inconclusive`, and a verdict whose reason is
+      // "the repeat is missing" with no cause sends the reader nowhere.
+      if (err) repeatError = err;
+      else repeatScreenshot = args.repeatPath;
     }
   } catch (err) {
     side.error = (err as Error).message;
@@ -995,6 +971,74 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
+  }
+  return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * Everything `judgePair` needs about a page that was ALREADY photographed full
+ * page at `screenshotPath`, read off the same still-open page.
+ *
+ * Split out so `parity run` can reuse its own capture instead of navigating a
+ * second time: the run's visual pass already loads, scrolls, settles and
+ * photographs each sampled page, and paying for another navigation per side per
+ * viewport just to feed this engine would double the visual phase. The heatmap
+ * command calls it too, so the two can never drift into judging different reads.
+ *
+ * `repeatPath` is prod's second capture — the noise floor. Pass `null` on cand.
+ */
+export async function probeFullPage(
+  page: Page,
+  screenshotPath: string,
+  repeatPath: string | null,
+): Promise<CaptureResult> {
+  const side: HeatmapSide = {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "unknown",
+  };
+  let repeatScreenshot: string | null = null;
+  let repeatError: string | undefined;
+  let boxTree: BoxTreeResult | BoxTreeNotFound | undefined;
+  try {
+    side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
+    side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
+    side.horizontalOverflow = await readHorizontalOverflow(page);
+    const clipped = await wasClipped(page, screenshotPath);
+    if (clipped) {
+      side.error = clipped;
+      return { side, repeatScreenshot, repeatError: clipped };
+    }
+    side.screenshot = screenshotPath;
+
+    // `<body>` blows the 400-node / depth-12 defaults on any storefront —
+    // leaving only the top of the page nameable and every hotspot below it
+    // "unattributed". Raised here specifically: the tree is transient (it never
+    // reaches the JSON, see CaptureResult) and an unattributed hotspot costs the
+    // fixer a whole investigation round, which is worth more than the nodes cost.
+    boxTree = await readBoxTree(page, "body", { maxNodes: 4_000, maxDepth: 25 }).catch(
+      () => undefined,
+    );
+    side.imageHosts = await readImageHosts(page, null);
+
+    if (repeatPath) {
+      // Same page, ~600ms later. This catches what actually moves between two
+      // reads of one URL — a carousel that advanced, a lazy image that landed,
+      // a marquee — which is the noise a zero-tolerance gate trips over. It
+      // does NOT catch server-side variance (a different banner on a fresh
+      // request); that needs a second navigation, and paying for one per
+      // viewport is not worth it until a real run shows the miss.
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: repeatPath, fullPage: true, animations: "disabled" });
+      repeatScreenshot = repeatPath;
+    }
+  } catch (err) {
+    side.error = (err as Error).message;
+    repeatError ??= (err as Error).message;
   }
   return { side, repeatScreenshot, repeatError, boxTree };
 }

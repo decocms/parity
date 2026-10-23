@@ -1,3 +1,4 @@
+import type { CaptureResult } from "../commands/heatmap.ts";
 import type {
   CheckResult,
   FlowCapture,
@@ -62,14 +63,11 @@ export interface CheckContext {
   /** Output dir for diff artifacts (e.g. heatmap PNGs). Per-run. */
   outDir: string;
   /**
-   * Workspace-level cache dir (cross-run). Used by visual-regression to
-   * persist verdicts between `parity run` invocations so re-runs skip the
-   * LLM call for screenshot pairs that already passed. When undefined,
-   * caching is disabled (default for tests; populated by `run` command).
+   * Heatmap probes of the run's visual pass, keyed by `PageCapture.screenshotPath`
+   * (see `probeFullPage`). Undefined when the visual pass did not run — the
+   * visual check reads that as `skipped`, never as a clean comparison.
    */
-  cacheDir?: string;
-  /** When true, ignore any existing cache entries and re-judge from scratch. */
-  noCache?: boolean;
+  visualProbes?: Map<string, CaptureResult>;
   /** Viewports under test */
   viewports: Viewport[];
 }

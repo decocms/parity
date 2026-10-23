@@ -8,6 +8,7 @@ import type {
   PageCapture,
   Run,
   SeoPageMeta,
+  Severity,
   VisualDiffPage,
 } from "../types/schema.ts";
 import { groupIssues } from "./group-issues.ts";
@@ -36,7 +37,7 @@ const TAB_HELP: Record<string, string> = {
   summary:
     "Migration health at a glance. Score, blocking issues, and a tile per check category. Click a tile to jump to the corresponding tab.",
   visualdiff:
-    "Per-page pixel + semantic diff between prod and cand screenshots. Pages that didn't change are auto-skipped via the cross-run cache. LLM Vision interprets the heatmap when ANTHROPIC_API_KEY or a local claude CLI is available.",
+    "Per-page heatmap of prod vs cand (the parity heatmap engine): a zero-tolerance pixel diff with prod's own motion masked out, each differing region named by element, property and px from the box tree. Deterministic — no model looks at the screenshots, so the same pages give the same findings.",
   seo: "Robots.txt, sitemap, and per-page meta-tag parity between prod and cand. Red rows diverge. Catches noindex / canonical / og:* / JSON-LD regressions that silently destroy organic traffic.",
   issues:
     "Flat list of every issue surfaced by any check, sorted by severity. The Top issues block on the Dashboard is the LLM-aggregated, deduped version of this list.",
@@ -180,9 +181,17 @@ function renderVisualParity(run: Run): string {
   const vd = run.visualDiff;
   if (!vd || vd.pagesChecked === 0) return "";
   const all = vd.pagesPassed === vd.pagesChecked;
+  // "Not compared" is not "different": say which, or an inconclusive page
+  // reads as a defect and a reader goes hunting for one that is not there.
+  const rest = [
+    vd.pagesWithDiffs > 0 ? `${vd.pagesWithDiffs} with differences` : "",
+    vd.pagesFailed > 0 ? `${vd.pagesFailed} not compared` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
   return `<div class="visual-parity" style="color:${all ? STATUS_COLOR.pass : STATUS_COLOR.warn}">
     <strong>Visual: ${vd.pagesPassed} of ${vd.pagesChecked} page${vd.pagesChecked === 1 ? "" : "s"} match prod</strong>
-    <span>${all ? "no visual difference found" : `${vd.pagesChecked - vd.pagesPassed} with differences — see Visual Diff`}</span>
+    <span>${all ? "no visual difference found" : `${rest} — see Visual Diff`}</span>
   </div>`;
 }
 
@@ -340,19 +349,26 @@ function buildTiles(run: Run): Tile[] {
   if (visual) {
     const vd = run.visualDiff;
     const value = vd ? `${vd.pagesWithDiffs}/${vd.pagesChecked}` : visual.issues.length.toString();
-    const meta = vd
-      ? vd.pagesWithDiffs === 0
-        ? "all pages OK"
-        : `${vd.pagesWithDiffs} page(s) with diff`
-      : visual.status === "pass"
-        ? "no visual regression"
-        : "differences detected";
+    // "all pages OK" over zero pages, or over pages that were never compared,
+    // is the empty read rendered as a pass — the one thing this tile must not say.
+    const meta =
+      visual.status === "skipped"
+        ? "not run"
+        : vd && vd.pagesChecked > 0
+          ? vd.pagesWithDiffs > 0
+            ? `${vd.pagesWithDiffs} page(s) with diff`
+            : vd.pagesFailed > 0
+              ? `${vd.pagesFailed} page(s) not compared`
+              : "all pages identical"
+          : visual.status === "pass"
+            ? "no visual regression"
+            : "nothing compared";
     tiles.push({
       icon: "🖼",
       label: "Visual",
       value,
       meta,
-      state: visual.status === "pass" ? "pass" : "warn",
+      state: visual.status === "pass" ? "pass" : visual.status === "skipped" ? "info" : "warn",
       href: "#detail/visual-regression-keyframes",
     });
   }
@@ -1250,7 +1266,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
     return `
     <div class="card">
       <h2>Visual Diff</h2>
-      <div class="empty">No visual comparison ran. Use <code>--visual-pages &lt;n&gt;</code> (default 5) and set <code>ANTHROPIC_API_KEY</code> (or have <code>claude</code> CLI logged in) for semantic LLM Vision analysis.</div>
+      <div class="empty">No visual comparison ran in this run — it was off (<code>--visual-pages 0</code> / <code>--no-visual-diff</code>) or no page was captured on both sides. That is not a pass. Use <code>--visual-pages &lt;n&gt;</code> (default 5), or <code>parity heatmap</code> for a single page.</div>
     </div>`;
   }
 
@@ -1268,17 +1284,17 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
 
   return `
   <div class="card">
-    <h2>Visual Diff <span class="hint-inline">prod (Fresh) vs cand (TanStack)</span></h2>
+    <h2>Visual Diff <span class="hint-inline">prod (source of truth) vs cand</span></h2>
     <div class="vd-summary">
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
-      <span class="vd-badge good">${vd.pagesPassed} OK</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared (LLM error)</span>` : ""}
-      <span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls</span>
+      <span class="vd-badge good">${vd.pagesPassed} identical</span>
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared</span>` : ""}
+      ${vd.llmCallsUsed > 0 ? `<span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls (legacy report)</span>` : ""}
     </div>
     <div class="vd-filters">
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="diffs" checked/> with diffs</label>
-      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> OK</label>
+      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> identical</label>
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> inconclusive</label>
       <select id="vd-viewport-filter">
         <option value="">all viewports</option>
@@ -1294,7 +1310,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
 
   <div class="card">
     <h2>LLM prompt (visual)</h2>
-    <div class="hint">Ready to paste into Claude / ChatGPT — lists pages with diffs, missing sections, referenced screenshots, and migration-specific guidance for Fresh → TanStack fixes.</div>
+    <div class="hint">Ready to paste into an agent — every differing region with the element, property and px the heatmap measured, missing sections, and the diff images to open. Same shape as <code>parity heatmap</code>'s report.</div>
     <div class="prompt-toolbar">
       <button id="vprompt-copy">📋 Copy markdown</button>
       <button class="secondary" id="vprompt-download">⬇ Download .md</button>
@@ -1322,95 +1338,110 @@ function renderFig(srcPath: string, alt: string, variantClass: string, label: st
 }
 
 /**
- * Best-effort extraction of the scheme+host from a captured URL so we can
- * build a `--prod`/`--cand` flag that points back at the same site. Returns
- * the original input when parsing fails (URL malformed mid-run, etc.).
- */
-function originOf(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url;
-  }
-}
-
-/**
- * Build the "drill into this one page" shell command. We pick
- * `parity check visual-regression-keyframes` because it re-runs the same
- * check the user is looking at, against the same prod/cand pair, on just
- * this page+viewport — fastest way to see fresh full output (~10s).
+ * Build the "drill into this one page" shell command: `parity heatmap` is the
+ * engine this tab already shows, run against just this page + viewport, so a
+ * fix can be re-verified without a whole run.
  */
 function buildVisualDeepDiveCommand(page: VisualDiffPage): string {
-  const prodOrigin = originOf(page.prodUrl);
-  const candOrigin = originOf(page.candUrl);
-  const pagePath = page.pagePath || "/";
-  return `parity check visual-regression-keyframes --prod ${prodOrigin} --cand ${candOrigin} --page '${pagePath}' --viewports ${page.viewport}`;
+  return `parity heatmap --prod '${page.prodUrl}' --cand '${page.candUrl}' --viewports ${page.viewport}`;
 }
 
 /**
  * Build the deepest-dive shell command (HTML + screenshot + computed-styles +
- * heatmap + CSS source + LLM 1-paragraph summary). Useful when the user wants
- * to actually FIX a specific divergence — we default the selector to `body`
- * so it works without the user needing to pick one upfront. They can rerun
- * with a tighter selector when they spot the bad region.
+ * heatmap + CSS source). Useful when the user wants to actually FIX a specific
+ * divergence — we default the selector to `body` so it works without the user
+ * needing to pick one upfront. They can rerun with a tighter selector when
+ * they spot the bad region.
  *
  * `parity section --all` (issue #415) — `fix` is the deprecated name for
  * the same signal bundle; this is the only place in the product that still
  * recommended it.
  */
 function buildVisualFixCommand(page: VisualDiffPage): string {
-  const prodUrl = page.prodUrl;
-  const candUrl = page.candUrl;
-  return `parity section --all --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
+  return `parity section --all --prod ${page.prodUrl} --cand ${page.candUrl} --selector body --viewport ${page.viewport}`;
+}
+
+const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+
+/**
+ * One list row per difference, whichever engine wrote the page. Heatmap pages
+ * carry `findings` (element + property + px); reports written before the run
+ * adopted it carry the LLM's `differences` — still rendered, so an old
+ * report.json opens the way it always did.
+ */
+function visualRows(page: VisualDiffPage): { severity: Severity; tags: string[]; text: string }[] {
+  if (page.findings) {
+    return page.findings.map((f) => ({ severity: f.severity, tags: [f.type], text: f.summary }));
+  }
+  return page.differences.map((d) => ({
+    severity: d.severity,
+    tags: [d.region, d.type],
+    text: d.description,
+  }));
 }
 
 function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: boolean): string {
-  // "failed" means the vision call didn't run to completion (413/400/timeout/etc) — the page was
-  // never actually compared. That's inconclusive, not a defect, so it gets the muted pill instead
-  // of the alarm red `.bad` a real regression gets (#410).
+  // "failed" means the page was never actually compared — the heatmap could not
+  // hold the two captures to a comparison, or (legacy) the vision call errored.
+  // That's inconclusive, not a defect, so it gets the muted pill instead of the
+  // alarm red `.bad` a real regression gets (#410).
   const verdictClass =
     page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
   const verdictLabel =
-    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "INCONCLUSIVE" : "DIFFS";
-  const diffsCount = page.differences.length;
+    page.verdict === "pass"
+      ? page.engine
+        ? "IDENTICAL"
+        : "OK"
+      : page.verdict === "failed"
+        ? "INCONCLUSIVE"
+        : "DIFFS";
+  const rows = visualRows(page);
   const sectionsMissing = page.sectionsOnlyInProd.length;
-  const maxSev = page.differences.reduce<string>((best, d) => {
-    const order = { critical: 0, high: 1, medium: 2, low: 3 } as const;
-    if (order[d.severity] < (order[best as keyof typeof order] ?? 99)) return d.severity;
-    return best;
-  }, "");
+  const maxSev = rows.reduce<Severity | "">(
+    (best, r) => (best === "" || SEV_ORDER[r.severity] < SEV_ORDER[best] ? r.severity : best),
+    "",
+  );
 
   const headerBadges: string[] = [];
   headerBadges.push(`<span class="vd-badge ${verdictClass}">${verdictLabel}</span>`);
-  if (diffsCount > 0) headerBadges.push(`<span class="vd-badge info">${diffsCount} diff(s)</span>`);
+  if (rows.length > 0)
+    headerBadges.push(
+      `<span class="vd-badge info">${rows.length} ${page.engine ? "region" : "diff"}(s)</span>`,
+    );
   if (sectionsMissing > 0)
     headerBadges.push(`<span class="vd-badge bad">${sectionsMissing} missing section(s)</span>`);
   if (maxSev) headerBadges.push(`<span class="vd-badge sev-${maxSev}">${maxSev}</span>`);
-  headerBadges.push(`<span class="vd-badge dim">${(page.pctDiff * 100).toFixed(2)}% pixels</span>`);
+  // A pixel count next to INCONCLUSIVE argues with the verdict — nothing was
+  // compared, so there is no number to show.
+  if (page.verdict !== "failed") {
+    headerBadges.push(
+      page.diffPixels != null
+        ? `<span class="vd-badge dim">${page.diffPixels.toLocaleString("en-US")} px differ</span>`
+        : `<span class="vd-badge dim">${(page.pctDiff * 100).toFixed(2)}% pixels</span>`,
+    );
+  }
+  if (page.maskedCoverage)
+    headerBadges.push(
+      `<span class="vd-badge dim" title="prod did not reproduce these pixels across two captures, so they were left out of the comparison">${(page.maskedCoverage * 100).toFixed(1)}% masked</span>`,
+    );
   if (page.cachedAt)
     headerBadges.push(
       `<span class="vd-badge dim" title="reused from cross-run cache">cached</span>`,
     );
 
   const heatmapHtml = page.heatmapPath
-    ? renderFig(
-        relPath(runDir, page.heatmapPath),
-        "heatmap",
-        "vd-fig-heatmap",
-        "HEATMAP (pixelmatch)",
-      )
-    : `<figure class="vd-fig vd-fig-heatmap vd-fig-empty"><figcaption>HEATMAP</figcaption><div class="vd-empty-cell"><span class="icon">🗺️</span><span>heatmap not generated</span></div></figure>`;
+    ? renderFig(relPath(runDir, page.heatmapPath), "diff", "vd-fig-heatmap", "DIFF (heatmap)")
+    : `<figure class="vd-fig vd-fig-heatmap vd-fig-empty"><figcaption>DIFF</figcaption><div class="vd-empty-cell"><span class="icon">🗺️</span><span>${page.verdict === "failed" ? "not compared" : "no diff image"}</span></div></figure>`;
 
-  const diffsList = page.differences
+  const diffsList = rows
     .map(
-      (d) => `
-    <li class="vd-diff sev-${d.severity}">
+      (r) => `
+    <li class="vd-diff sev-${r.severity}">
       <span class="vd-diff-tags">
-        <span class="tag sev-${d.severity}">${esc(d.severity)}</span>
-        <span class="tag">${esc(d.region)}</span>
-        <span class="tag tag-mono">${esc(d.type)}</span>
+        <span class="tag sev-${r.severity}">${esc(r.severity)}</span>
+        ${r.tags.map((t) => `<span class="tag tag-mono">${esc(t)}</span>`).join("")}
       </span>
-      <span class="vd-diff-desc">${esc(d.description)}</span>
+      <span class="vd-diff-desc">${esc(r.text)}</span>
     </li>`,
     )
     .join("");
@@ -1427,7 +1458,9 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
 
   const errorHtml = page.llmError
     ? `<div class="vd-error">⚠️ LLM Vision returned an error: ${esc(page.llmError)}</div>`
-    : "";
+    : page.verdict === "failed" && page.reason
+      ? `<div class="vd-error">Not compared: ${esc(page.reason)}</div>`
+      : "";
 
   // For pages with diffs, surface the exact CLI commands to drill in. This
   // shortens the "I see something off — how do I get more detail?" loop from
@@ -1435,21 +1468,20 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
   const showDeepDive = page.verdict !== "pass";
   const deepDiveId = `vd-cmd-${page.pageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
   const fixId = `vd-fix-${page.pageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
-  const pctLabel = `${(page.pctDiff * 100).toFixed(2)}%`;
   const cmdCheck = buildVisualDeepDiveCommand(page);
   const cmdFix = buildVisualFixCommand(page);
   const deepDiveHtml = showDeepDive
     ? `<div class="vd-deepdive">
-        <div class="vd-deepdive-title">This page has <strong>${pctLabel}</strong> pixel difference. For full details:</div>
+        <div class="vd-deepdive-title">${page.verdict === "failed" ? "This page was not compared." : "This page differs from prod."} For full details:</div>
         <div class="vd-deepdive-cmd">
-          <div class="vd-deepdive-label">Re-run the visual diff just on this page (fast, ~10s):</div>
+          <div class="vd-deepdive-label">Re-run the heatmap on just this page (re-verify a fix):</div>
           <div class="vd-deepdive-row">
             <code class="vd-deepdive-code" id="${deepDiveId}">${esc(cmdCheck)}</code>
             <button class="copy-btn" data-copy-target="${deepDiveId}" type="button">copy</button>
           </div>
         </div>
         <div class="vd-deepdive-cmd">
-          <div class="vd-deepdive-label">Deep investigation (HTML + screenshot + computed styles + heatmap + LLM summary):</div>
+          <div class="vd-deepdive-label">Deep investigation (HTML + screenshot + computed styles + heatmap + CSS source):</div>
           <div class="vd-deepdive-row">
             <code class="vd-deepdive-code" id="${fixId}">${esc(cmdFix)}</code>
             <button class="copy-btn" data-copy-target="${fixId}" type="button">copy</button>
@@ -1457,6 +1489,10 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
         </div>
       </div>`
     : "";
+
+  const engineNote = page.engine
+    ? "engine: heatmap"
+    : `llm: ${page.llmCalled ? "called" : page.cachedAt ? "cached" : "skipped"}`;
 
   return `
   <details class="vd-page" data-vd-verdict="${esc(page.verdict)}" data-vd-viewport="${esc(page.viewport)}" ${openFirst ? "open" : ""}>
@@ -1466,23 +1502,23 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
     </summary>
     <div class="vd-page-body">
       <div class="vd-gallery">
-        ${renderFig(relPath(runDir, page.prodScreenshotPath), "prod", "vd-fig-prod", "PROD (Fresh — source of truth)")}
-        ${renderFig(relPath(runDir, page.candScreenshotPath), "cand", "vd-fig-cand", "CAND (TanStack)")}
+        ${renderFig(relPath(runDir, page.prodScreenshotPath), "prod", "vd-fig-prod", "PROD (source of truth)")}
+        ${renderFig(relPath(runDir, page.candScreenshotPath), "cand", "vd-fig-cand", "CAND")}
         ${heatmapHtml}
       </div>
       ${sectionsHtml}
-      ${diffsList ? `<div class="vd-diffs-block"><div class="vd-diffs-title">Visual differences (LLM Vision):</div><ul class="vd-diffs-list">${diffsList}</ul></div>` : ""}
+      ${diffsList ? `<div class="vd-diffs-block"><div class="vd-diffs-title">${page.engine ? "Differing regions (element · property · px):" : "Visual differences (LLM Vision):"}</div><ul class="vd-diffs-list">${diffsList}</ul></div>` : ""}
       ${errorHtml}
       ${
-        page.differences.length === 0 && page.sectionsOnlyInProd.length === 0 && !page.llmError
-          ? `<div class="vd-empty-msg">No relevant differences detected on this page. ✅</div>`
+        page.verdict === "pass" && rows.length === 0 && page.sectionsOnlyInProd.length === 0
+          ? `<div class="vd-empty-msg">${page.engine ? "Pixel-identical to prod. ✅" : "No relevant differences detected on this page. ✅"}</div>`
           : ""
       }
       ${deepDiveHtml}
       <div class="vd-meta">
         <a href="${esc(page.prodUrl)}" target="_blank" rel="noreferrer">prod ↗</a>
         <a href="${esc(page.candUrl)}" target="_blank" rel="noreferrer">cand ↗</a>
-        <span class="dim">viewport: ${esc(page.viewport)} · llm: ${page.llmCalled ? "called" : page.cachedAt ? "cached" : "skipped"}</span>
+        <span class="dim">viewport: ${esc(page.viewport)} · ${engineNote}</span>
       </div>
     </div>
   </details>`;
@@ -1679,31 +1715,11 @@ interface NavEntry {
   count?: number;
 }
 
-/**
- * Tabs whose ENTIRE content depends on an LLM call having actually run.
- * When the run had no LLM available, these panels render as empty-state
- * placeholders that just say "LLM disabled" — useless noise. Issue #75.
- *
- * Visual Diff: only meaningful when `run.visualDiff` has at least one
- *   result with `llmCalled: true` (the pixelmatch heatmap alone isn't
- *   what users come here for).
- * Prompt: literal LLM-aggregator output. Without aggregation the panel
- *   is just a "ready to paste" wrapper around an empty list.
- *
- * `Issues` is NOT in this list — the issues list is populated by the
- * checks themselves (deterministic) even without an LLM. LLM aggregation
- * only re-ranks them.
- */
-const LLM_ONLY_TABS = new Set(["visualdiff", "prompt"]);
-
-function hasAnyLlmOutput(run: Run): boolean {
-  if (run.visualDiff?.results.some((p) => p.llmCalled)) return true;
-  return false;
-}
-
 function buildNav(run: Run): NavEntry[] {
-  const llmRan = hasAnyLlmOutput(run);
-  const all: NavEntry[] = [
+  // Visual Diff and Prompt used to hide without an LLM (#75). Both are
+  // deterministic now — the visual tab is the heatmap engine's output — so
+  // hiding them would hide the very evidence the issues point at.
+  const entries: NavEntry[] = [
     { tab: "summary", label: "Dashboard", icon: "🏠" },
     { tab: "visualdiff", label: "Visual Diff", icon: "🖼", count: run.visualDiff?.pagesWithDiffs },
     { tab: "seo", label: "SEO", icon: "🔍", count: run.seo?.issues.length },
@@ -1716,7 +1732,6 @@ function buildNav(run: Run): NavEntry[] {
     { tab: "console", label: "Console", icon: "🔧" },
     { tab: "network", label: "Network", icon: "🌐" },
   ];
-  const entries = all.filter((e) => llmRan || !LLM_ONLY_TABS.has(e.tab));
   // Diff tab only when a baseline is loaded — otherwise the panel just
   // shows an empty state that looks like a bug. Use --baseline <name> on
   // `parity run` to enable. Issue #68.
@@ -1724,11 +1739,6 @@ function buildNav(run: Run): NavEntry[] {
     entries.push({ tab: "diff", label: "Diff", icon: "📈" });
   }
   return entries;
-}
-
-/** Count of tabs hidden in the nav, for the disabled-LLM banner. Issue #75. */
-function countHiddenLlmTabs(run: Run): number {
-  return hasAnyLlmOutput(run) ? 0 : LLM_ONLY_TABS.size;
 }
 
 export function renderHtmlReport(run: Run, runDir: string): string {
@@ -1783,14 +1793,13 @@ export function renderHtmlReport(run: Run, runDir: string): string {
     ${run.partial ? `<div style="background:#7c2d12;color:#fed7aa;padding:12px 24px;border-bottom:2px solid #ea580c;font-weight:600">⚠ Partial run — interrupted${run.partialReason ? ` (${esc(run.partialReason)})` : ""}. Verdict, top-issues, and some sections may be incomplete.</div>` : ""}
     ${renderPagePairs(run)}
     ${renderCaveats(run)}
-    ${countHiddenLlmTabs(run) > 0 ? `<div class="llm-disabled-banner">LLM disabled — ${countHiddenLlmTabs(run)} tab${countHiddenLlmTabs(run) !== 1 ? "s" : ""} hidden (Visual Diff, LLM Prompt). Set <code>ANTHROPIC_API_KEY</code> or log in to the local <code>claude</code> CLI and re-run for semantic analysis.</div>` : ""}
     ${renderTimingsBar(run)}
     <main class="app-main">
       <section class="panel" data-panel="summary">
         ${tabHelp(TAB_HELP.summary)}
         ${renderDashboard(run)}
       </section>
-      ${hasAnyLlmOutput(run) ? `<section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>` : ""}
+      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>
       <section class="panel" data-panel="seo">
         ${tabHelp(TAB_HELP.seo)}
         ${renderSeoPanel(run, runDir)}
@@ -1811,7 +1820,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
         ${tabHelp(TAB_HELP.checks)}
         ${renderChecksTable(run)}
       </section>
-      ${hasAnyLlmOutput(run) ? `<section class="panel" data-panel="prompt">${tabHelp(TAB_HELP.prompt)}${renderPromptPanel(run)}</section>` : ""}
+      <section class="panel" data-panel="prompt">${tabHelp(TAB_HELP.prompt)}${renderPromptPanel(run)}</section>
       <section class="panel" data-panel="pages">
         ${tabHelp(TAB_HELP.pages)}
         ${renderPagesTable(run)}

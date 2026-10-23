@@ -103,7 +103,7 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 | --- | --- |
 | `cand-dev-server` / `prod-dev-server` | A dev server has no minification and no edge cache — vitals, cache and bundle numbers are not comparable to production |
 | `paths-differ` | Paired pages live at different paths, so the visual module is comparing different content, not two renderings of the same thing |
-| `llm-disabled` | Visual diff and issue ranking were skipped — no visual findings does **not** mean visual parity |
+| `llm-disabled` | Top-issue ranking fell back to the deterministic merge. The visual module does not use an LLM and ran normally |
 | `checks-skipped` | A skipped check is not a passing check |
 | `partial-run` | The run was interrupted; what did not run did not pass |
 
@@ -154,9 +154,9 @@ red one does, at every level.
 
 - `flows=purchase-journey, viewports=mobile,desktop`
 - `vitals-pages=10` — auto-sampled extra sitemap pages; see the noise/scoping note below
-- `visual-pages=5` (auto-zeroed when no LLM provider available, unless `--pages`/`--pages-file` was explicitly set — explicit page selection still gets the prod/cand screenshot + pixelmatch heatmap capture even without an LLM verdict)
+- `visual-pages=5` (heatmap engine — runs with or without an LLM provider)
 - `auto-selectors=ON` (if LLM available)
-- `learn=ON, cache=ON, visual-diff=ON`
+- `learn=ON, visual-diff=ON`
 - `warmup=OFF, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
   blocking-severity issue is present — no extra flag needed)
 
@@ -191,8 +191,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--llm-premium` | Bump the reasoning-heavy features (`explain`/`issue-aggregation`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
 | `--refresh-selectors` | Bypass the selector-discovery cache and re-run LLM discovery |
 | `--no-learn` | Skip learned-selectors promotion for this run |
-| `--no-cache` | Disable the visual-diff verdict cache |
-| `--clear-cache` | Wipe the visual-diff verdict cache before running |
+| `--no-cache` / `--clear-cache` | Deprecated, no effect: the visual verdict was LLM output worth caching; the heatmap verdict is deterministic, so there is nothing to cache |
 | `--no-visual-diff` | Skip the visual-diff capture/analysis pass entirely |
 | `--max-viewport-concurrency <n>` | How many viewports run in parallel (default 2) — lower this on resource-constrained machines if a full run stalls |
 | `--pages <list>` | Comma-separated paths for deterministic visual-diff coverage instead of sampled sitemap pages. Accepts `prod->cand` pairs — see below. **Scopes the visual-diff + vitals-extra-pages passes only** — see warning below |
@@ -310,7 +309,7 @@ check-name → module direction.
 | --- | --- |
 | `e2e` | Functional flows: purchase journey, search, cart interactions, login, PDP gallery/breadcrumbs, PLP sorting, SPA navigation, server-fn hover flood |
 | `seo` | Meta/SEO parity, deep audit, 404 handling, footer links, pagination, HTTP status |
-| `visual` | Visual regression (LLM Vision), banner aspect ratio, cookie/CEP modal CLS |
+| `visual` | Visual regression (heatmap engine: pixel + box-tree diff, no LLM), banner aspect ratio, cookie/CEP modal CLS |
 | `vitals` | Web Vitals (mobile) |
 | `cache` | Cache-header coverage |
 | `console` | Console error baseline |
@@ -468,14 +467,41 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
 
 ## Visual Diff tab
 
-When `--visual-pages > 0` AND an LLM provider is configured, the report's **Visual Diff** tab shows per page:
+`parity run`'s visual module runs on the **`parity heatmap` engine** — no LLM.
+For each sampled page × viewport (`--visual-pages`, `--pages`) the visual pass
+photographs both sides full-page at `deviceScaleFactor: 1`, takes a second frame
+of prod ~600ms later, and reads both box trees off the same open page. Then:
 
-- prod screenshot · cand screenshot · pixelmatch heatmap, side-by-side
-- list of Deco sections present in prod but missing in cand (auto-detected from `data-section`)
-- semantic differences identified by Claude Vision (region, type, severity, description)
-- one-click "Export visual prompt" — Markdown ready to paste into Claude / ChatGPT to generate the fix
+1. Pixels prod could not reproduce across its own two frames (a carousel that
+   advanced, a marquee) are masked out of both sides.
+2. What is left is diffed at zero tolerance.
+3. Each differing region is named from the box-tree delta under it — element,
+   property, px:
+   `[offset] button "Grab Yours Now!" sits 18px further down than prod (rect.offsetY: 572px → 590px)`.
+   A moved element leaves two regions (where prod has it, where cand put it);
+   both resolve to the same claim and are filed once.
 
-The visual prompt focuses *only* on visual diffs, references the screenshot paths, and includes migration-specific guidance (register section in `setup.ts`, loader shape drift, useDevice hydration, etc).
+Per page the verdict is `pass` (pixel-identical), `diffs`, or `failed` —
+**not compared**: different page heights, fonts still loading, prod moving over
+more than 20% of its frame, a side the pass never captured. `failed` is filed
+as an *inconclusive* low issue and never counts as a pass; a pass that ran but
+compared nothing reports `visual:nothing-compared`, and a run without the pass
+reports the check as `skipped`.
+
+Issue severity, per region: `horizontal-overflow` is high; `image-source`
+(the two sides serve images from different hosts) is low; anything else is
+high at ≥ 50,000 differing pixels, medium at ≥ 2,500, low below. Two or more
+items of one list (`…ul[0]>li[N]`) shifted horizontally by the same px are a
+carousel track resting at a different position, not N defects: kept, low.
+
+The **Visual Diff** tab shows per page: prod · cand · diff image, the
+element/property/px list, sections present in prod's DOM but missing in cand,
+and a copy-ready `parity heatmap` command to re-verify one page. Its "LLM prompt
+(visual)" card is the same findings in `parity heatmap`'s report shape, for an
+agent to fix from. `report.json` keeps the old shape — `visualDiff.results[]`
+gains `engine: "heatmap"`, `findings[]`, `diffPixels`, `noiseFloorPixels`,
+`maskedCoverage` and `reason`; `differences[]` stays empty on heatmap pages, and
+reports written before this still render their LLM `differences`.
 
 ### `--box-tree` — the numeric geometry diff
 

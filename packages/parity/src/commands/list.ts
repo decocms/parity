@@ -17,7 +17,7 @@ export function listModulesCommand(json: boolean): number {
     console.log(`    checks: ${mod.checks.join(", ")}`);
     console.log(`    flows:  ${mod.flows.join(", ")}`);
     if (mod.needsSitemapPages) console.log(chalk.dim("    needs sitemap-page crawling"));
-    if (mod.needsLlm) console.log(chalk.dim("    needs an LLM pass for full value"));
+    if (mod.needsVisualPass) console.log(chalk.dim("    needs the visual-diff capture pass"));
     console.log("");
   }
   return 0;
