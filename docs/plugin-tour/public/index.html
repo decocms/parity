@@ -93,22 +93,9 @@ h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-sp
 .case-stats>div{background:#fff;border:1px solid var(--border);border-radius:14px;padding:16px}
 .case-stats b{display:block;font-size:30px;font-weight:600;letter-spacing:-.02em;color:var(--forest)}
 .case-stats span{font-size:13px;color:var(--muted)}
-.case-h{font-size:18px;font-weight:600;margin:40px 0 14px}
-.psi{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:860px){.psi{grid-template-columns:1fr}}
-.psi>div{background:#fff;border:1px solid var(--border);border-radius:14px;padding:10px 10px 4px;overflow:hidden}
-.psi img{display:block;width:100%;height:auto}
-.tag-l{display:inline-block;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:2px 4px 6px}
-.tag-l.ok{color:var(--soft)}
-.case-vids{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:40px}
-@media(max-width:960px){.case-vids{grid-template-columns:1fr}}
-.case-vids figure{margin:0}
-.case-vids video{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#12110f;border-radius:14px;border:1px solid var(--border)}
-.case-vids figcaption,.case-menu figcaption{font-size:13px;color:var(--muted);margin-top:8px}
-.case-vids b{color:var(--ink)}
-.case-menu{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
-@media(max-width:760px){.case-menu{grid-template-columns:1fr}}
-.case-menu figure{margin:0}.case-menu img{display:block;width:100%;border-radius:12px;border:1px solid var(--border)}
+.case-film{margin:40px 0 0}
+.case-film video{display:block;width:100%;aspect-ratio:16/9;background:var(--paper);border-radius:18px;border:1px solid var(--border);box-shadow:0 30px 80px -40px rgba(29,26,23,.35)}
+.case-film figcaption{font-size:13px;color:var(--muted);margin-top:10px;text-align:center}
 /* hero demo */
 .hero-demo .cmp{border-color:var(--border);box-shadow:0 30px 80px -30px rgba(7,64,26,.45)}
 .hero-find{margin:14px 0 0;font-size:14px;color:var(--ink)}
@@ -295,29 +282,11 @@ html[lang="pt-BR"] .en{display:none!important}
       <div><b>~1h50</b><span class="pt">do repositório antigo ao site novo no ar</span><span class="en">from the old repo to the new site live</span></div>
       <div><b>20</b><span class="pt">PRs, cada um com review e prova no navegador</span><span class="en">PRs, each with review and browser proof</span></div>
       <div><b>18 → 3</b><span class="pt">críticos no QA sweep do site no ar</span><span class="en">criticals in the live-site QA sweep</span></div>
-      <div><b>27 → 95</b><span class="pt">PageSpeed mobile (Google)</span><span class="en">PageSpeed mobile (Google)</span></div>
+      <div><b>27 → 84</b><span class="pt">PageSpeed mobile (Google), com o mesmo GTM do original</span><span class="en">PageSpeed mobile (Google), with the same GTM as the original</span></div>
     </div>
 
-    <h3 class="case-h"><span class="pt">PageSpeed Insights, antes e depois</span><span class="en">PageSpeed Insights, before and after</span></h3>
-    <div class="psi">
-      <div><span class="tag-l"><span class="pt">Mobile · site antigo</span><span class="en">Mobile · old site</span></span><img src="case/psi-antigo-mobile.webp" alt="PageSpeed mobile do site antigo: 27, 90, 96, 92" loading="lazy"></div>
-      <div><span class="tag-l ok"><span class="pt">Mobile · site novo</span><span class="en">Mobile · new site</span></span><img src="case/psi-novo-mobile.webp" alt="PageSpeed mobile do site novo: 95, 100, 100, 100, navegação agêntica 4/4" loading="lazy"></div>
-      <div><span class="tag-l"><span class="pt">Desktop · site antigo</span><span class="en">Desktop · old site</span></span><img src="case/psi-antigo-desktop.webp" alt="PageSpeed desktop do site antigo: 56, 92, 96, 92" loading="lazy"></div>
-      <div><span class="tag-l ok"><span class="pt">Desktop · site novo</span><span class="en">Desktop · new site</span></span><img src="case/psi-novo-desktop.webp" alt="PageSpeed desktop do site novo: 100, 100, 100, 100" loading="lazy"></div>
-    </div>
-
-    <div class="case-vids">
-      <figure class="rv"><video src="case/home-timelapse-desktop.mp4" poster="case/poster-home.webp" muted loop playsinline preload="none" data-autoplay></video>
-        <figcaption><span class="pt"><b>A home sendo montada</b>, commit a commit, com a hora de cada um.</span><span class="en"><b>The home coming together</b>, commit by commit, with the time of each.</span></figcaption></figure>
-      <figure class="rv"><video src="case/cockpit-qa-por-clique.mp4" poster="case/poster-cockpit.webp" muted loop playsinline preload="none" data-autoplay></video>
-        <figcaption><span class="pt"><b>QA por clique:</b> aponta o menu fino, escreve o que mudar, e 8 agentes corrigem e abrem o PR em ~4 min.</span><span class="en"><b>QA by clicking:</b> point at the thin menu, say what to change, and 8 agents fix it and open the PR in ~4 min.</span></figcaption></figure>
-      <figure class="rv"><video src="case/studio-board-timelapse.mp4" poster="case/poster-board.webp" muted loop playsinline preload="none" data-autoplay></video>
-        <figcaption><span class="pt"><b>O board no deco Studio</b> andando sozinho: cada correção é um card, do "A Fazer" ao "Concluído".</span><span class="en"><b>The deco Studio board</b> moving on its own: each fix is a card, from "To do" to "Done".</span></figcaption></figure>
-    </div>
-    <div class="case-menu">
-      <figure><img src="case/menu-antes.webp" alt="Menu: site antigo em cima, novo embaixo, antes da correção" loading="lazy"><figcaption><span class="pt">Antes: menu mais fino no site novo (embaixo).</span><span class="en">Before: thinner menu on the new site (bottom).</span></figcaption></figure>
-      <figure><img src="case/menu-depois.webp" alt="Menu: site antigo em cima, novo embaixo, depois da correção" loading="lazy"><figcaption><span class="pt">Depois do QA por clique: igual, e com o sublinhado de seção como melhoria.</span><span class="en">After QA by clicking: identical, plus the section underline as an upgrade.</span></figcaption></figure>
-    </div>
+    <figure class="case-film rv"><video src="case/caso-portal-da-vinci.mp4" poster="case/poster-caso.webp" muted loop playsinline controls preload="none" data-autoplay aria-label="Vídeo de 57 segundos: a home montada commit a commit, o board do deco Studio, QA por clique no cockpit e o PageSpeed antes e depois"></video>
+      <figcaption><span class="pt">57 segundos, sem som: a home montada commit a commit, o board andando sozinho, o QA por clique no cockpit e o PageSpeed antes e depois.</span><span class="en">57 seconds, no sound: the home built commit by commit, the board moving on its own, QA by clicking in the cockpit, and PageSpeed before and after.</span></figcaption></figure>
   </div>
 </section>
 
@@ -426,9 +395,9 @@ html[lang="pt-BR"] .en{display:none!important}
     <div class="eyebrow"><span class="pt">Recursos</span><span class="en">Features</span></div>
     <h2 class="sec"><span class="pt">O que vem <span class="accent">junto.</span></span><span class="en">What comes <span class="accent">with it.</span></span></h2>
     <div class="feats">
-      <div class="feat rv"><span class="n">01</span><h3><span class="pt">45 checks de paridade</span><span class="en">45 parity checks</span></h3><p><span class="pt">DOM, visual, rede, cache, vitals, sitemap, SEO. Quando só dá para julgar um lado, o veredito é <code>inconclusive</code>, nunca um chute.</span><span class="en">DOM, visual, network, cache, vitals, sitemap, SEO. When only one side can be judged the verdict is <code>inconclusive</code>, never a guess.</span></p><img src="img/report-overview.webp" alt="parity run report" loading="lazy"></div>
-      <div class="feat rv"><span class="n">02</span><h3><span class="pt">Captura do site em produção</span><span class="en">Production capture</span></h3><p><span class="pt">Tema, componentes, assets e interações viram o plano da migração, com cada página como uma linha.</span><span class="en">Theme, components, assets and interactions become the migration plan, one row per page.</span></p><img src="img/capture-components.webp" alt="capture components" loading="lazy"></div>
-      <div class="feat rv"><span class="n">03 <span class="beta">BETA</span></span><h3><span class="pt">QA clicando</span><span class="en">QA by clicking</span></h3><p><span class="pt">No cockpit, aponte o elemento errado, escreva o que está errado e o agente abre o PR. Hoje roda localmente, a partir do repo.</span><span class="en">In the cockpit, point at the wrong element, say what's off, and an agent opens the PR. Runs locally from the repo for now.</span></p><img src="img/cockpit-annotate.webp" alt="cockpit annotate" loading="lazy"></div>
+      <div class="feat rv"><span class="n">01</span><h3><span class="pt">45 checks de paridade</span><span class="en">45 parity checks</span></h3><p><span class="pt">DOM, visual, rede, cache, vitals, sitemap, SEO. Quando só dá para julgar um lado, o veredito é <code>inconclusive</code>, nunca um chute.</span><span class="en">DOM, visual, network, cache, vitals, sitemap, SEO. When only one side can be judged the verdict is <code>inconclusive</code>, never a guess.</span></p><img src="img/case-report.webp" alt="Report do parity na migração do Portal da Vinci: checks executados com status" loading="lazy"></div>
+      <div class="feat rv"><span class="n">02</span><h3><span class="pt">Captura do site em produção</span><span class="en">Production capture</span></h3><p><span class="pt">Tema, componentes, assets e interações viram o plano da migração, com cada página como uma linha.</span><span class="en">Theme, components, assets and interactions become the migration plan, one row per page.</span></p><img src="img/case-plan.webp" alt="Plano da migração do Portal da Vinci no cockpit: páginas e 28 componentes com status" loading="lazy"></div>
+      <div class="feat rv"><span class="n">03 <span class="beta">BETA</span></span><h3><span class="pt">QA clicando</span><span class="en">QA by clicking</span></h3><p><span class="pt">No cockpit, aponte o elemento errado, escreva o que está errado e o agente abre o PR. Hoje roda localmente, a partir do repo.</span><span class="en">In the cockpit, point at the wrong element, say what's off, and an agent opens the PR. Runs locally from the repo for now.</span></p><img src="img/case-annotate.webp" alt="Cockpit: anotação no menu do site novo, lado a lado com o original" loading="lazy"></div>
       <div class="feat rv"><span class="n">04</span><h3><span class="pt">Board no deco Studio</span><span class="en">Board on deco Studio</span></h3><p><span class="pt">Cada página é um card que anda sozinho conforme a migração avança.</span><span class="en">Every page is a card that moves on its own as the migration advances.</span></p></div>
       <div class="feat rv"><span class="n">05</span><h3><span class="pt">Cache (cache-gap)</span><span class="en">Cache (cache-gap)</span></h3><p><span class="pt">Acha vazamento de chave de cache, rotas que nunca cacheiam e entradas de loader grandes demais no worker novo.</span><span class="en">Finds cache-key leaks, routes that never cache and oversized loader entries on the new worker.</span></p></div>
       <div class="feat rv"><span class="n">06</span><h3><span class="pt">Loja mudou no meio (reconcile)</span><span class="en">Store changed mid-way (reconcile)</span></h3><p><span class="pt">A loja continua mudando enquanto você porta. O reconcile traz para o site novo só o que mudou desde o corte.</span><span class="en">The store keeps shipping while you port. Reconcile brings over only what changed since the cut.</span></p></div>
@@ -608,7 +577,7 @@ const vids = [...document.querySelectorAll('video[data-autoplay]')];
 if (!reduce && 'IntersectionObserver' in window) {
   const vio = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: .35 });
   vids.forEach(v => vio.observe(v));
-} else vids.forEach(v => v.setAttribute('controls', ''));
+}
 const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
 }), { threshold: .15 });
