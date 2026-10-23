@@ -1,8 +1,59 @@
-import type { Locator, Page } from "playwright";
+import type { Locator, Page, Response } from "playwright";
 import type { StepCapture, Viewport } from "../../types/schema.ts";
 import { isLocalhost } from "../../util/localhost.ts";
 import type { FlowContext } from "./shared.ts";
-import { dismissBlockingOverlay, dismissOverlays, dlog, firstVisible, selFor, withCap } from "./shared.ts";
+import {
+  dismissBlockingOverlay,
+  dismissOverlays,
+  dlog,
+  firstVisible,
+  readViewportBox,
+  rectIntersectsViewport,
+  selFor,
+  withCap,
+} from "./shared.ts";
+
+/**
+ * A request that writes an item into the cart: deco's
+ * `/live/invoke/vtex/actions/cart/addItems.ts`, VTEX's
+ * `/api/checkout/pub/orderForm/<id>/items`, Shopify's `/cart/add.js`, and the
+ * generic `addToCart`/`add-to-cart`/`addItem` endpoint names.
+ *
+ * Only the PATH is matched: analytics beacons carry the event name in the
+ * query (`/g/collect?en=add_to_cart`) and fire on any click. And only writes:
+ * a deco PDP POSTs `loaders/cart.ts` (a read) and `actions/cart/updateAttachment.ts`
+ * on every page load, before anyone clicked anything.
+ */
+export function isCartMutationRequest(method: string, url: string): boolean {
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return false;
+  }
+  return /actions\/cart\/add|orderForm\/[^/]+\/items|\/cart\/add(\.js)?$|add-?to-?cart|additems?\b/i.test(
+    path,
+  );
+}
+
+/**
+ * Record the first successful cart-mutation response while it is attached.
+ * Start it BEFORE the buy click — the request can complete before the first
+ * poll of the validation loop.
+ */
+export function watchCartMutation(page: Page): { hit: () => string | null; stop: () => void } {
+  let hit: string | null = null;
+  const onResponse = (r: Response) => {
+    if (hit || r.status() >= 400) return;
+    const method = r.request().method();
+    if (isCartMutationRequest(method, r.url())) {
+      hit = `${method} ${new URL(r.url()).pathname} → ${r.status()}`;
+    }
+  };
+  page.on("response", onResponse);
+  return { hit: () => hit, stop: () => page.off("response", onResponse) };
+}
 
 export async function readCartCount(page: Page, ctx: FlowContext): Promise<number> {
   const selectors = selFor(ctx, "minicartCount");
@@ -30,7 +81,7 @@ export async function isCartUiVisible(page: Page, ctx?: FlowContext): Promise<st
   const configured = ctx
     ? [...selFor(ctx, "minicartPanel"), ...selFor(ctx, "cartOpenedIndicator")]
     : [];
-  return firstVisible(page, [
+  return firstOnScreen(page, [
     ...configured,
     "[role='dialog']:visible",
     "[aria-modal='true']:visible",
@@ -42,6 +93,28 @@ export async function isCartUiVisible(page: Page, ctx?: FlowContext): Promise<st
     "[class*='cart-drawer'][class*='open']",
     "[class*='drawer-cart']:visible",
   ]);
+}
+
+/**
+ * Like `firstVisible`, but a match parked outside the viewport does not count.
+ * A closed slide-in drawer is usually still laid out, just translated off
+ * screen, so Playwright calls it visible — and "the cart drawer is visible"
+ * then holds before anything was added. When the rect cannot be read the old
+ * visible-is-enough answer stands.
+ */
+async function firstOnScreen(page: Page, selectors: string[]): Promise<string | null> {
+  for (const sel of selectors) {
+    try {
+      const el = page.locator(sel).first();
+      if (!(await el.isVisible({ timeout: 1_000 }).catch(() => false))) continue;
+      const box = await el.evaluate(readViewportBox).catch(() => null);
+      if (box && !rectIntersectsViewport(box.r, box.vw, box.vh)) continue;
+      return sel;
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
 }
 
 /**
@@ -499,7 +572,7 @@ function normalizeTitle(s: string): string {
     .trim();
 }
 
-function titlesMatch(observed: string, expected: string): boolean {
+export function titlesMatch(observed: string, expected: string): boolean {
   const o = normalizeTitle(observed);
   const e = normalizeTitle(expected);
   if (!o || !e) return false;

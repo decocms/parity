@@ -168,6 +168,51 @@ describe("the hook also freezes what the library pokes cannot reach", () => {
     expect(paused).toBe(2);
   });
 
+  it("finishes a CSS transition instead of rewinding it (a drawer sliding in stays open)", () => {
+    // oficina: the minicart drawer's slide-in was pinned at frame 0 by the
+    // step-6 screenshot, so it sat off-screen and checkout was unreachable.
+    let finished = 0;
+    let paused = 0;
+    const drawer = {
+      transitionProperty: "transform",
+      currentTime: 120,
+      finish: () => finished++,
+      pause: () => paused++,
+    };
+    const loop = { currentTime: 900, pause: () => paused++ };
+    const counts = runHook({ animations: [drawer, loop] });
+    expect(counts.animations).toBe(2);
+    expect(finished).toBe(1);
+    expect(drawer.currentTime).toBe(120);
+    // False positive guard: a keyframe/scripted animation is still pinned.
+    expect(loop.currentTime).toBe(0);
+    expect(paused).toBe(1);
+  });
+
+  it("release hook lets paused animations run again: finite ones finish, loops resume", () => {
+    const calls: string[] = [];
+    const anim = (name: string, endTime: number) => ({
+      currentTime: 300,
+      effect: { getComputedTiming: () => ({ endTime }) },
+      pause: () => calls.push(`${name}:pause`),
+      finish: () => calls.push(`${name}:finish`),
+      play: () => calls.push(`${name}:play`),
+    });
+    const fakeWindow: Record<string, unknown> = {};
+    const fakeDocument = {
+      querySelectorAll: () => [] as unknown[],
+      getAnimations: () => [anim("drawer", 400), anim("marquee", Number.POSITIVE_INFINITY)],
+    };
+    const fn = new Function("window", "document", "jQuery", CAROUSEL_STABILIZER_INIT_SCRIPT);
+    fn(fakeWindow, fakeDocument, undefined);
+    (fakeWindow.__parityStabilizeCarousels as () => unknown)();
+    const released = (fakeWindow.__parityReleaseAnimations as () => number)();
+    expect(released).toBe(2);
+    expect(calls).toEqual(["drawer:pause", "marquee:pause", "drawer:finish", "marquee:play"]);
+    // Released once: a second call has nothing left to touch.
+    expect((fakeWindow.__parityReleaseAnimations as () => number)()).toBe(0);
+  });
+
   it("pauses and rewinds media — an autoplaying video is a slideshow", () => {
     const media = [
       {

@@ -4,7 +4,7 @@ import type { LearnedSelectors } from "../../learned/repo.ts";
 import { pickCategoryLink } from "../../llm/pick-plp.ts";
 import { suggestRecovery } from "../../llm/recover-step.ts";
 import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../types/schema.ts";
-import { stabilizeCarousels } from "../carousel-stabilizer.ts";
+import { releaseAnimations, stabilizeCarousels } from "../carousel-stabilizer.ts";
 import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
 import {
@@ -58,6 +58,9 @@ export async function screenshotStable(
       ...(isJpeg && opts.quality != null ? { quality: opts.quality } : {}),
     })
     .catch(() => undefined);
+  // The flow keeps driving this page — a drawer frozen mid-slide for the
+  // screenshot must still finish opening for the next step to click into it.
+  await releaseAnimations(page);
 }
 
 export type StepProgressEvent =
@@ -195,6 +198,15 @@ export function makeSkipStep(
   };
 }
 
+/**
+ * Links under the footer are institutional (/sobre, /prime, /trocas), never the
+ * category the journey needs — but they are visible, so a learned or LLM-picked
+ * `footer a[...]` selector once won `categoryLink` and sent step 2 to /sobre.
+ * Excluding by ancestry (not by selector text) also covers a learned selector
+ * that does not say "footer".
+ */
+export const NOT_A_CATEGORY_SCOPE = "footer, [role='contentinfo']";
+
 const MOBILE_DRAWER_LINKS = ["[role='dialog'] a[href]", "aside a[href]", "nav a[href]"];
 
 export async function findCategoryUrl(
@@ -209,7 +221,16 @@ export async function findCategoryUrl(
     // search to it — pickCategoryLink drops account/cart links either way.
     if (await openMenu(page)) selectors = [...selectors, ...MOBILE_DRAWER_LINKS];
   }
-  const candidates = await collectCandidateLinks(page, selectors, 12);
+  const collect = (sels: string[]) =>
+    collectCandidateLinks(page, sels, 12, { excludeWithin: NOT_A_CATEGORY_SCOPE });
+  let candidates = await collect(selectors);
+  // Desktop headers can hide categories behind a hamburger too (oficina: the
+  // header holds only logo, search, account and cart). With the footer ruled
+  // out, opening the menu is the only path left to a category — taken only
+  // when nothing else matched, so headers with a visible nav are untouched.
+  if (candidates.length === 0 && ctx.viewport !== "mobile" && (await openMenu(page))) {
+    candidates = await collect([...selectors, ...MOBILE_DRAWER_LINKS]);
+  }
   if (candidates.length === 0) return null;
   const picked = await pickCategoryLink(candidates.map((c) => ({ text: c.text, href: c.href })));
   if (!picked) return null;
@@ -271,10 +292,18 @@ export async function firstVisibleLocator(
       // The first DOM match is often a hidden twin — the desktop trigger on mobile (`hidden
       // sm:flex`) or a modal-backdrop label — and `.first().isVisible()` then rejects a selector
       // whose visible match sits right behind it.
-      const el = page.locator(sel).filter({ visible: true }).first();
-      if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        return { locator: el, selector: sel };
+      const visible = page.locator(sel).filter({ visible: true });
+      const n = Math.min(await visible.count(), MAX_VISIBLE_TWINS);
+      // "Visible" to Playwright only means a non-empty box. A deco PDP renders
+      // add-to-cart twice — a sticky-bar copy translated to y=-48 and the real
+      // one — and both are "visible"; clicking the first added nothing. Prefer
+      // the twin that is actually on screen, falling back to the first visible
+      // one so nothing that matched before stops matching. Priority ACROSS
+      // selectors is unchanged: only twins of the same selector are reordered.
+      for (let i = 0; i < n; i++) {
+        if (await isOnScreen(visible.nth(i))) return { locator: visible.nth(i), selector: sel };
       }
+      if (n > 0) return { locator: visible.first(), selector: sel };
     } catch {
       /* try next */
     }
@@ -282,11 +311,44 @@ export async function firstVisibleLocator(
   return null;
 }
 
+/** How many visible twins of one selector are probed for an on-screen one. */
+const MAX_VISIBLE_TWINS = 5;
+
+/** True when a client rect overlaps the viewport by at least one pixel. */
+export function rectIntersectsViewport(
+  r: { top: number; left: number; bottom: number; right: number; width: number; height: number },
+  vw: number,
+  vh: number,
+): boolean {
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+}
+
+async function isOnScreen(el: Locator): Promise<boolean> {
+  // Scroll first: a below-the-fold buy button is the normal case on mobile and
+  // must still win. What scrolling cannot fix is a twin parked off-screen by a
+  // transform — that one stays outside and loses to its on-screen sibling.
+  await el.scrollIntoViewIfNeeded({ timeout: 1_000 }).catch(() => undefined);
+  const box = await el.evaluate(readViewportBox).catch(() => null);
+  return box ? rectIntersectsViewport(box.r, box.vw, box.vh) : false;
+}
+
+/** Element rect + viewport size. Self-contained: runs inside the page. */
+export function readViewportBox(e: Element) {
+  const r = e.getBoundingClientRect();
+  return {
+    r: { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height },
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+  };
+}
+
 export async function collectCandidateLinks(
   page: Page,
   selectors: string[],
   limit = 12,
+  opts: { excludeWithin?: string } = {},
 ): Promise<{ text: string; href: string; selector: string }[]> {
+  const { excludeWithin } = opts;
   const out: { text: string; href: string; selector: string }[] = [];
   const seenHrefs = new Set<string>();
   for (const sel of selectors) {
@@ -297,6 +359,12 @@ export async function collectCandidateLinks(
       for (let i = 0; i < count && out.length < limit; i++) {
         const el = elements.nth(i);
         if (!(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
+        if (
+          excludeWithin &&
+          (await el.evaluate((e, s) => !!e.closest(s), excludeWithin).catch(() => false))
+        ) {
+          continue;
+        }
         const href = await el.getAttribute("href").catch(() => null);
         if (!href) continue;
         let abs = href;
@@ -421,10 +489,11 @@ export async function clickAndMaybeWait(
   page: Page,
   locator: Locator,
   _label: string,
+  act: () => Promise<unknown> = () => locator.click({ timeout: 2_000 }),
 ): Promise<void> {
   await Promise.allSettled([
     page.waitForNavigation({ timeout: 5_000, waitUntil: "domcontentloaded" }),
-    locator.click({ timeout: 2_000 }),
+    act(),
   ]);
   // Brief settle period for SPAs that update via History API without
   // firing a full navigation but still need a tick to re-render.
@@ -1122,6 +1191,23 @@ function describe(b: BlockerInfo): string {
 const OVERLAY_PROBE_CAP_MS = 80;
 
 /**
+ * True when `el` floats over the page: it or an ancestor is `position: fixed`
+ * or a modal/dialog. Popups, toasts and consent banners are; an inline form in
+ * the page flow is not. The walk stops below <body>: an open drawer's scroll
+ * lock sets `position: fixed` on <body> itself (oficina), which would make
+ * every element on the page "float". Self-contained: runs inside the page.
+ */
+export function isFloating(el: Element): boolean {
+  for (let a: Element | null = el; a && a !== document.body; a = a.parentElement) {
+    if (a.matches("dialog[open], [role='dialog'], [role='alertdialog'], [aria-modal='true']")) {
+      return true;
+    }
+    if (getComputedStyle(a).position === "fixed") return true;
+  }
+  return false;
+}
+
+/**
  * Generic pre-interaction sweep: close any currently-visible overlay matching
  * the effective selector list (#145). Structural per-click interception is
  * handled separately by {@link dismissBlockingOverlay} (#146). Returns the
@@ -1163,6 +1249,13 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
         ))
       )
         continue;
+      // Only something floating over the page is an overlay. oficina's footer
+      // newsletter form (`group/newsletter`) matched `[class*='newsletter']`,
+      // and the Escape pressed to "dismiss" it closed the open cart drawer
+      // right before the checkout click. If the probe fails, keep the old
+      // behaviour and treat the match as an overlay.
+      if (!(await withCap(overlay.evaluate(isFloating).catch(() => true), OVERLAY_PROBE_CAP_MS, true)))
+        continue;
       const closer = overlay.locator(CLOSE_BUTTON_SELECTOR).first();
       if (
         await withCap(
@@ -1187,7 +1280,10 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
     }
   }
   if (dismissals.length > 0) {
-    dlog(ctx, `  dismissed ${dismissals.length} overlay(s) before interacting`);
+    dlog(
+      ctx,
+      `  dismissed ${dismissals.length} overlay(s) before interacting: ${dismissals.map((d) => `${d.tag} (${d.method})`).join(", ")}`,
+    );
     await page.waitForTimeout(500);
   }
   return dismissals;
