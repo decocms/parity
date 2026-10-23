@@ -81,8 +81,9 @@ Without any provider, the CLI still runs and outputs raw check results.
 
 ```
 ./parity-output/runs/<runId>/
-├── report.html       # links to screenshots/ by relative path — keep the two together
 ├── report.json       # structured output for agents / CI / tooling
+├── report.html       # only with --html/--open, or rendered later by `parity report <runId>`;
+│                     # links to screenshots/ by relative path — keep the two together
 ├── screenshots/      # per-page, per-viewport, per-side; includes pixelmatch heatmaps
 ├── har/              # Playwright HARs (one per viewport/side)
 └── traces/           # Playwright traces — drag into trace.playwright.dev

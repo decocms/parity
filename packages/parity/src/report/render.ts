@@ -1108,8 +1108,16 @@ function renderNetworkPanel(run: Run): string {
     return `<div class="empty">No network requests captured.</div>`;
   }
   const report = buildCacheReport(candEntries, baseUrl);
-  return `${renderWaterfallsSection(perPage)}${renderNetworkTable(report)}`;
+  return `${renderWaterfallsSection(perPage)}${renderNetworkTable(report, run.id)}`;
 }
+
+/**
+ * Row cap for the request table. Every cand page capture lands in one table, so a full run
+ * rendered ~14k rows: 16.7 MB of a 17.4 MB report, for a list no one scrolls. The rows that remain
+ * are the ones a reader is hunting (anything not a cache hit, heaviest first); the full list stays
+ * in report.json, and the header keeps the real total so the cap can't pass for the whole set.
+ */
+export const NETWORK_TABLE_MAX_ROWS = 500;
 
 /**
  * Per-page waterfall blocks. Each `<details>` is collapsed by default so
@@ -1144,9 +1152,17 @@ function renderWaterfallsSection(
   </div>`;
 }
 
-function renderNetworkTable(report: CacheReport): string {
-  // Build a single table with all requests, sortable + filterable client-side
-  const rows = report.all.map((r, idx) => {
+function renderNetworkTable(report: CacheReport, runId: string): string {
+  // Build a single table, sortable + filterable client-side, capped at NETWORK_TABLE_MAX_ROWS.
+  const shown = [...report.all]
+    .sort(
+      (a, b) =>
+        Number(a.decision === "hit") - Number(b.decision === "hit") ||
+        (b.entry.bytes ?? 0) - (a.entry.bytes ?? 0),
+    )
+    .slice(0, NETWORK_TABLE_MAX_ROWS);
+  const hidden = report.all.length - shown.length;
+  const rows = shown.map((r, idx) => {
     const url = r.entry.url;
     const sizeKb = r.entry.bytes != null ? (r.entry.bytes / 1024).toFixed(1) : "—";
     const cacheCls =
@@ -1168,6 +1184,7 @@ function renderNetworkTable(report: CacheReport): string {
   <div class="card">
     <h2>Network · ${report.total} requests · ${(report.totalBytes / 1024).toFixed(0)} KB</h2>
     <div class="hint">Hits, misses and categories per request captured in cand. Click a column header to sort.</div>
+    ${hidden > 0 ? `<div class="hint net-capped">Showing ${shown.length} of ${report.all.length} requests (non-hits first, heaviest first) · +${hidden} more in report.json: <code>parity report ${esc(runId)} --section network --json</code></div>` : ""}
     <div class="net-toolbar">
       <input id="net-search" type="search" placeholder="filter by URL…" class="net-input"/>
       <select id="net-filter-cat" class="net-input">

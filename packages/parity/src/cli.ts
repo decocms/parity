@@ -143,7 +143,12 @@ program
     "Comma-separated severities that cause exit 1 (default: critical)",
     "critical",
   )
-  .option("--open", "Open the HTML report after the run completes", false)
+  .option(
+    "--html",
+    "Also write report.html (off by default: render it later with `parity report <runId>`)",
+    false,
+  )
+  .option("--open", "Write report.html and open it after the run completes (implies --html)", false)
   .option("--no-auto-selectors", "Disable LLM-based selector discovery (uses defaults instead)")
   .option("--refresh-selectors", "Bypass selector cache and re-run discovery", false)
   .option("--no-learn", "Don't write to learned-selectors.json (read-only mode)")
@@ -948,9 +953,9 @@ program
 
 program
   .command("report")
-  .argument("<runId>", "Run ID to open")
+  .argument("<runId>", "Run ID, or the run directory itself (runs/<runId>/)")
   .description(
-    "Open the HTML report for a run in the default browser. With --section, extract a single tab to stdout instead — useful for agents that need just the SEO/Network/Vitals slice without parsing the whole report. Issue #74.",
+    "Open the HTML report for a run in the default browser, rendering report.html from report.json first if the run has none (`parity run` only writes it with --html). With --section, extract a single tab to stdout instead — useful for agents that need just the SEO/Network/Vitals slice without parsing the whole report. Issue #74.",
   )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option(

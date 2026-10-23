@@ -54,9 +54,21 @@ function buildWaterfallRows(entries: NetworkEntry[]): WaterfallRow[] {
   return rows;
 }
 
+/**
+ * Bars per page. A PLP fires several hundred requests and every bar is ~600 bytes of SVG, so the
+ * waterfalls alone were 2.3 MB of a full run's report. The first ones by start time are the part a
+ * waterfall is read for (document, render-blocking assets, LCP image); the rest stay in report.json.
+ */
+export const WATERFALL_MAX_BARS = 120;
+
 export function renderWaterfall(entries: NetworkEntry[]): string {
-  const rows = buildWaterfallRows(entries);
-  if (rows.length === 0) return "";
+  const all = buildWaterfallRows(entries);
+  if (all.length === 0) return "";
+  const rows = all.slice(0, WATERFALL_MAX_BARS);
+  const cutNote =
+    all.length > rows.length
+      ? `<div class="hint">First ${rows.length} of ${all.length} timed requests by start time · +${all.length - rows.length} more in report.json</div>`
+      : "";
 
   // Trim outliers: a few very long tail requests would compress the bulk
   // into invisibility. Use the 95th percentile of `end` as the visual cap,
@@ -106,7 +118,7 @@ export function renderWaterfall(entries: NetworkEntry[]): string {
     })
     .join("");
 
-  return `
+  return `${cutNote}
     <div class="wf-wrap">
       <svg viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMinYMin meet" class="wf-svg">
         ${tickEls}

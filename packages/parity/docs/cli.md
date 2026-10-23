@@ -15,7 +15,7 @@
 | `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. `parity cache-gap` is a deprecated alias |
 | `parity loadtest` | Constant-arrival-rate HTTP load (no browser) over sitemap paths, rotating device UAs so every cache segment is warmed; latency, status mix and hit rate per segment / device / path kind ([below](#parity-loadtest--throughput-and-per-segment-warmup)) |
 | `parity serve` | **Deprecated.** Local HTTP server for a run directory; it existed for the report's Side-by-side tab, which moved to `parity cockpit`. Use `parity report <runId>` to open a report |
-| `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
+| `parity report` | Open a saved run's HTML report (`<runId>` or the run directory), rendering `report.html` from `report.json` first if the run has none. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
 | `parity accept` | Record findings the USER accepted as-is (`add`, `list`, `remove`) — out of the headline score, kept in `rawScore` ([below](#accepted-findings-parity-accept-481)) |
@@ -172,6 +172,8 @@ red one does, at every level.
 | `--fail-on <severities>` | Comma-separated severities that flip the exit code to 1 (default: `critical`). Always active — no `--ci` flag needed to enable it. |
 | `--vitals-pages <n>` | Extra sitemap-sampled pages crawled for Vitals coverage, on top of `--flows`/`--pages` (default 10) — auto-sampled and can add significant unrelated noise to findings; pass `0` to scope the run to only the pages you explicitly requested |
 | `--timeout <minutes>` | Hard wall-clock budget for the whole run; writes a partial report on expiry |
+| `--html` | Also write `report.html`. Off by default: the run writes `report.json` only and prints `parity report <runDir>`, which renders the HTML from `report.json` when someone wants to look. `--open` implies it |
+| `--open` | Write `report.html` and open it when the run ends |
 | `--llm-timeout <seconds>` | Per-call budget for the LLM aggregation pass |
 | `--llm <provider>` | Force a provider: `anthropic`, `openrouter`, `claude-code`, or `none` (offline) |
 | `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax) |

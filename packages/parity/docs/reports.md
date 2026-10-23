@@ -6,12 +6,25 @@ it:
 
 | Output | Written by | Shape | Self-contained? |
 | --- | --- | --- | --- |
-| `runs/<runId>/report.html` | `parity run`, `parity audit` | Dashboard, sidebar + tab per module. Light and dark themes in the deco palette: follows the OS preference until the reader picks one (`t` or the header button, saved in `localStorage` as `parity-theme`) | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
+| `runs/<runId>/report.html` | `parity report <runId>` (on demand, from `report.json`), `parity run --html`/`--open`, `parity audit` | Dashboard, sidebar + tab per module. Light and dark themes in the deco palette: follows the OS preference until the reader picks one (`t` or the header button, saved in `localStorage` as `parity-theme`) | **No** — screenshots/heatmaps are `<img src="screenshots/…">` relative paths (`src/report/render.ts`, `src/report/issue-html.ts`); share the whole `runs/<runId>/` directory, not just the file |
 | `runs/<runId>/report.html` | `parity benchmark` | Light editorial page, viewport tabs, PT/EN toggle | Yes — screenshots are base64 data URIs (`src/report/benchmark-html.ts`) |
 | `<outDir>/report.html` | `parity capture` | Light card stack: theme, assets, block mapping, per-page inventory | Yes — screenshots are base64 data URIs (`src/migrate/exporters/html.ts`) |
 | `runs/<runId>/deck.html` | `parity report <runId> --deck` | Presentation deck: one topic per full-viewport page, advanced sideways | Yes — carries no screenshots at all, just text/metrics (`src/report/deck-html.ts`) |
 
 Distinguish a `run` report from a `benchmark` report by the `<title>`.
+
+## `parity run` writes `report.json` only
+
+Agents read `report.json`; the HTML is for a person, and a full run's was 17 MB. So `parity run`
+writes it only with `--html` (or `--open`) and otherwise prints `parity report <runDir>`. That
+command (and `--section <tab>` without `--json`, and `parity serve`) renders `report.html` from
+`report.json` the first time it is needed and keeps it; an existing `report.html` is never
+re-rendered, since `benchmark`/`vitals`/`cache` write theirs with other renderers.
+
+The Network tab draws at most 120 waterfall bars per page (earliest first) and its request table
+shows at most 500 rows (non-cache-hits first, heaviest first),
+under a header that keeps the real request count. The full list stays in `report.json`:
+`parity report <runId> --section network --json`.
 
 ## `report.json` does not keep raw page HTML
 
