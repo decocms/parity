@@ -1,7 +1,6 @@
 import type { Locator, Page } from "playwright";
 import { suggestRecovery } from "../../llm/recover-step.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
-import { capturePage } from "../collect.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
 import {
   detectCartRevealMode,
@@ -23,6 +22,7 @@ import {
   attemptRecovery,
   attemptStepAction,
   captureInpSnapshot,
+  captureOrVisit,
   clickAndMaybeWait,
   detectLandingPage,
   dismissBlockingOverlay,
@@ -93,13 +93,11 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
   try {
     // Step 1: home
     reportStart(1, "visit-home");
-    const homeCap = await capturePage(page, {
-      url: ctx.baseUrl,
-      side: ctx.side,
-      viewport: ctx.viewport,
-      screenshotPath: screenshotPath(ctx, "pj-1-home"),
-    });
-    pages.push(homeCap);
+    // Steps 1-3 go through `captureOrVisit`: a page a dedicated flow already
+    // captured on this side × viewport is only navigated to, and checks read
+    // that dedicated capture (see `rememberDedicatedCaptures`).
+    const homeCap = await captureOrVisit(page, ctx, ctx.baseUrl, "pj-1-home");
+    if (!homeCap.reused) pages.push(homeCap.cap);
     const step1Status: StepCapture["status"] =
       homeCap.status >= 200 && homeCap.status < 400 ? "ok" : "failed";
     steps.push({
@@ -130,13 +128,8 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       return { pages, steps };
     }
     const t2 = Date.now();
-    const plpCap = await capturePage(page, {
-      url: plpHit.url,
-      side: ctx.side,
-      viewport: ctx.viewport,
-      screenshotPath: screenshotPath(ctx, "pj-2-plp"),
-    });
-    pages.push(plpCap);
+    const plpCap = await captureOrVisit(page, ctx, plpHit.url, "pj-2-plp");
+    if (!plpCap.reused) pages.push(plpCap.cap);
     const step2Status: StepCapture["status"] =
       plpCap.status >= 200 && plpCap.status < 400 ? "ok" : "failed";
     steps.push({
@@ -160,6 +153,12 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     // Step 3: enter PDP
     reportStart(3, "enter-pdp");
     let pdpHit = await findProductUrl(page, ctx);
+    if (!pdpHit && plpCap.reused) {
+      // A light visit never scrolled: a grid that renders on scroll has no
+      // cards yet. Do what the full capture's scroll would have done, once.
+      await scrollPageInChunks(page);
+      pdpHit = await findProductUrl(page, ctx);
+    }
     let pdpRecoveredByLlm = false;
     if (!pdpHit && budget.remaining > 0) {
       // No product card matched. Ask the LLM to find an anchor that leads
@@ -197,13 +196,8 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
       return { pages, steps };
     }
     const t3 = Date.now();
-    const pdpCap = await capturePage(page, {
-      url: pdpHit.url,
-      side: ctx.side,
-      viewport: ctx.viewport,
-      screenshotPath: screenshotPath(ctx, "pj-3-pdp"),
-    });
-    pages.push(pdpCap);
+    const pdpCap = await captureOrVisit(page, ctx, pdpHit.url, "pj-3-pdp");
+    if (!pdpCap.reused) pages.push(pdpCap.cap);
     const step3Status: StepCapture["status"] =
       pdpCap.status >= 200 && pdpCap.status < 400 ? "ok" : "failed";
     steps.push({
@@ -752,7 +746,9 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
     // real elements on `pdpCap`'s document with no navigation in between —
     // sample the INP they produced now, before step 9's checkout click can
     // navigate away and reinstall the collector on a new document.
-    await captureInpSnapshot(page, pdpCap);
+    // On a reused PDP this lands on the dedicated capture — the one the
+    // web-vitals check reads — so the journey's INP is still judged.
+    await captureInpSnapshot(page, pdpCap.cap);
 
     // #12 — when prod hit the cart-empty quirk and we accepted it,
     // steps 8 and 9 can't be exercised on prod. Skip them with a matching
