@@ -457,8 +457,23 @@ describe("renderHtmlReport — score breakdown", () => {
     const html = renderHtmlReport(cappedRun(), "/tmp/run");
     expect(html).toContain("Why 79?");
     expect(html).toMatch(/Capped at 79: the modules average \d+/);
-    expect(html).toContain("Triggered by cache-coverage");
-    expect(html).toContain("held at 79 by FAIL: cache-coverage");
+    expect(html).toContain("but cache-coverage holds the score at 79");
+    expect(html).toContain("held at 79 by cache-coverage");
+  });
+
+  it("a FAIL that doesn't cap: the score is the formula and the failing checks sit next to it", () => {
+    const issues = [makeIssue({ id: "h", check: "web-vitals-mobile", severity: "high" })];
+    const checks = [
+      makeCheck({ name: "web-vitals-mobile", status: "fail", issues, data: { pairs: 20 } }),
+    ];
+    const moduleVerdicts = computeModuleVerdicts(checks, issues);
+    const verdict = computeCompositeVerdict(moduleVerdicts, checks, issues);
+    expect(verdict.score).toBeGreaterThan(79);
+    const html = renderHtmlReport(makeRun({ checks, moduleVerdicts, verdict }), "/tmp/run");
+    expect(html).toContain(`Why ${verdict.score}?`);
+    expect(html).toContain(`${verdict.score} · FAIL</strong> — status from web-vitals-mobile.`);
+    expect(html).toContain("Not capped at 79");
+    expect(html).not.toContain("Capped at 79");
   });
 
   it("draws nothing when there are no module verdicts to explain the score with", () => {
@@ -490,5 +505,136 @@ describe("report theme", () => {
     expect(boot).toBeGreaterThan(-1);
     expect(boot).toBeLessThan(head.indexOf("<style>"));
     expect(head).toContain("prefers-color-scheme: light");
+  });
+});
+
+describe("renderHtmlReport — dashboard tiles", () => {
+  /** The tile's value + meta, asserted to exist first — a missing tile must fail, not pass vacuously. */
+  function tile(html: string, label: string): { value: string; meta: string; state: string } {
+    const m = html.match(
+      new RegExp(
+        `class="tile state-(\\w+)"[^>]*>\\s*<div class="tile-icon">[^<]*</div>\\s*<div class="tile-label">${label}</div>\\s*<div class="tile-value">([^<]*)</div>\\s*<div class="tile-meta">([^<]*)</div>`,
+      ),
+    );
+    expect(m, `${label} tile rendered`).not.toBeNull();
+    return { state: m![1]!, value: m![2]!, meta: m![3]! };
+  }
+
+  const STEPS = [
+    "visit-home",
+    "navigate-plp",
+    "enter-pdp",
+    "select-variant",
+    "shipping-calc-pdp",
+    "add-to-cart",
+    "open-minicart",
+    "shipping-calc-cart",
+    "go-checkout",
+  ];
+  const SKIPPED = new Set(["shipping-calc-pdp", "shipping-calc-cart"]);
+  function journeyCapture(
+    side: "prod" | "cand",
+    viewport: "desktop" | "mobile",
+    status: (name: string) => "ok" | "skipped" | "failed" = (n) =>
+      SKIPPED.has(n) ? "skipped" : "ok",
+  ): Run["flowCaptures"][number] {
+    return {
+      flow: "purchase-journey",
+      side,
+      viewport,
+      pages: [],
+      totalDurationMs: 1,
+      steps: STEPS.map((name, i) => ({
+        step: i + 1,
+        name,
+        side,
+        viewport,
+        status: status(name),
+        durationMs: 1,
+        screenshotPath: "",
+      })),
+    };
+  }
+  const pjCheck = makeCheck({ name: "purchase-journey-flow", data: { failedSteps: 0 } });
+  const render = (over: Partial<Run>) => renderHtmlReport(makeRun(over), "/tmp/run");
+
+  it("journey: four captures at 7/9 that all reach checkout read 7/9, not 1/9", () => {
+    const flowCaptures = (["prod", "cand"] as const).flatMap((s) =>
+      (["desktop", "mobile"] as const).map((v) => journeyCapture(s, v)),
+    );
+    const t = tile(render({ checks: [pjCheck], flowCaptures }), "Journey");
+    expect(t.value).toBe("7/9");
+    expect(t.meta).toBe(
+      "both sides reached checkout · 2 skipped on both (shipping-calc-pdp, shipping-calc-cart)",
+    );
+    expect(t.state).toBe("pass");
+  });
+
+  it("journey: a side that stops short is named per side and fails the tile", () => {
+    const stuck = (n: string) =>
+      n === "go-checkout" || n === "open-minicart" || SKIPPED.has(n) ? "skipped" : "ok";
+    const flowCaptures = [
+      journeyCapture("prod", "desktop"),
+      journeyCapture("prod", "mobile"),
+      journeyCapture("cand", "desktop", stuck),
+      journeyCapture("cand", "mobile"),
+    ];
+    const t = tile(render({ checks: [pjCheck], flowCaptures }), "Journey");
+    expect(t.value).toBe("prod 7 · cand 5/9");
+    expect(t.meta).toContain("prod reached checkout · cand did not reach checkout");
+    expect(t.meta).toContain("skipped — prod: shipping-calc-pdp, shipping-calc-cart; cand:");
+    expect(t.state).toBe("fail");
+  });
+
+  it("journey: nothing captured is not 'completed in both'", () => {
+    const t = tile(render({ checks: [pjCheck] }), "Journey");
+    expect(t.value).toBe("—");
+    expect(t.meta).toBe("no journey captured");
+    expect(t.state).toBe("warn");
+  });
+
+  function withFindings(
+    name: string,
+    live: Issue[],
+    inconclusive: number,
+    status: CheckResult["status"],
+  ) {
+    const issues = [
+      ...live,
+      ...Array.from({ length: inconclusive }, (_, n) =>
+        makeIssue({ id: `inc-${n}`, check: name, severity: "high", inconclusive: true }),
+      ),
+    ];
+    return { checks: [makeCheck({ name, status, issues })] };
+  }
+
+  it("SEO counts live findings and shows the inconclusive ones apart", () => {
+    const live = Array.from({ length: 4 }, (_, n) =>
+      makeIssue({ id: `seo-${n}`, check: "seo-deep-audit", severity: "medium" }),
+    );
+    const t = tile(render(withFindings("seo-deep-audit", live, 44, "warn")), "SEO");
+    expect(t.value).toBe("4");
+    expect(t.meta).toBe("4 issue(s) · +44 not judged (inconclusive)");
+    expect(t.state).toBe("warn");
+  });
+
+  it("SEO with only inconclusive findings is 0, not judged — neither a count of 44 nor a pass", () => {
+    const t = tile(render(withFindings("seo-deep-audit", [], 44, "warn")), "SEO");
+    expect(t.value).toBe("0");
+    expect(t.meta).toBe("0 issue(s) · +44 not judged (inconclusive)");
+    expect(t.state).toBe("info");
+  });
+
+  it("console counts live errors only; accepted ones are named, not counted", () => {
+    const check = "console-errors-baseline";
+    const live = [
+      makeIssue({ id: "e1", check, severity: "high" }),
+      makeIssue({ id: "e2", check, severity: "high" }),
+      makeIssue({ id: "e3", check, severity: "high", accepted: { note: "decided" } }),
+    ];
+    const t = tile(render(withFindings(check, live, 7, "fail")), "Console");
+    expect(t.value).toBe("2");
+    expect(t.meta).toBe("2 new error(s) in cand · +7 not judged (inconclusive) · 1 accepted");
+    expect(t.state).toBe("fail");
   });
 });

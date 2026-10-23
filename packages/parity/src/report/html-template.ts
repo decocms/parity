@@ -305,6 +305,8 @@ export const REPORT_CSS = `
   .visual-parity { margin: 6px 0 2px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
   .visual-parity span { font-size: 12px; color: var(--text-muted); }
   .score-breakdown { margin-bottom: 16px; }
+  .sb-fail { font-size: 13px; color: var(--text-muted); margin: -4px 0 8px; }
+  .sb-fail strong { color: var(--state-bad); }
   .sb-capped { font-size: 13px; color: var(--state-bad); background: var(--surface-overlay); border-left: 3px solid var(--state-bad); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
   .sb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .sb-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-default); }

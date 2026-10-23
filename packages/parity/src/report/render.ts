@@ -76,7 +76,11 @@ function renderDashboard(run: Run): string {
       ? "Excellent"
       : v.status === "warn"
         ? "Warnings"
-        : "Critical";
+        : // A FAIL from high findings no longer pins the score (v3), so "91 · Critical" would
+          // contradict itself; "Critical" is kept for runs that actually carry one.
+          v.critical > 0
+          ? "Critical"
+          : "Fail";
   const ringColor = inconclusive
     ? "var(--text-dim, #888)"
     : v.status === "pass"
@@ -210,7 +214,7 @@ function renderScoreBreakdown(run: Run): string {
   const maxLost = Math.max(...ex.modules.map((m) => m.pointsLost), 0.0001);
   const capNote = (by: string[]) =>
     by.length > 0
-      ? `<div class="sb-cap">held at ${FAIL_SCORE_CAP} by FAIL: ${esc(by.join(", "))}</div>`
+      ? `<div class="sb-cap">held at ${FAIL_SCORE_CAP} by ${esc(by.join(", "))}</div>`
       : "";
   const rows = ex.modules
     .map(
@@ -224,15 +228,23 @@ function renderScoreBreakdown(run: Run): string {
     )
     .join("");
   const headline = ex.capped
-    ? `<div class="sb-capped">Capped at ${FAIL_SCORE_CAP}: the modules average ${ex.uncappedScore}, but any FAIL holds the score at ${FAIL_SCORE_CAP} or below. Triggered by ${esc(ex.failedBy.join(", "))}.</div>`
+    ? `<div class="sb-capped">Capped at ${FAIL_SCORE_CAP}: the modules average ${ex.uncappedScore}, but ${esc(ex.capBy.join(", "))} holds the score at ${FAIL_SCORE_CAP} or below.</div>`
     : "";
+  // Since score v3 a FAIL no longer pins the number, so "91" next to a FAIL badge needs the
+  // failing checks named right here — otherwise the two read as contradicting each other.
+  const failLine =
+    ex.failedBy.length > 0
+      ? `<div class="sb-fail"><strong>${run.verdict.score} · FAIL</strong> — status from ${esc(ex.failedBy.join(", "))}.${
+          // Over the cap and not capped is the one case where "no trigger" is certain.
+          ex.capped || ex.uncappedScore <= FAIL_SCORE_CAP
+            ? ""
+            : ` Not capped at ${FAIL_SCORE_CAP}: no live critical finding and no check that failed without a finding.`
+        }</div>`
+      : "";
   return `<div class="card score-breakdown">
     <h2>Why ${ex.score}?</h2>
-    <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.${
-      ex.failedBy.length > 0 && !ex.capped
-        ? ` The verdict is FAIL, but the ${FAIL_SCORE_CAP} cap does not bind: the modules already average below it.`
-        : ""
-    }</div>
+    ${failLine}
+    <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.</div>
     ${headline}
     <table class="sb-table">
       <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th>Points lost</th></tr></thead>
@@ -250,40 +262,90 @@ interface Tile {
   href?: string;
 }
 
+/**
+ * A tile's count is the live findings only. Inconclusive ones (staging noise, one-sided reads)
+ * and accepted-as-is ones are out of the score, so counting them on the tile made "48 issues"
+ * of what were 4 — the number next to the verdict has to be the one the verdict is about. They
+ * are still named, as a suffix, so a tile with nothing live doesn't read as a clean pass when it
+ * is really "nothing judged".
+ */
+function splitFindings(issues: Issue[]) {
+  const live = issues.filter((i) => !i.inconclusive && !i.accepted);
+  const notJudged = issues.filter((i) => i.inconclusive && !i.accepted).length;
+  const accepted = issues.filter((i) => i.accepted).length;
+  const suffix =
+    (notJudged > 0 ? ` · +${notJudged} not judged (inconclusive)` : "") +
+    (accepted > 0 ? ` · ${accepted} accepted` : "");
+  // Nothing live but something unjudged is not a pass: it's "we couldn't tell".
+  const state: Tile["state"] = notJudged > 0 ? "info" : "pass";
+  return { live, suffix, state };
+}
+
+/**
+ * The purchase-journey tile, read per capture. It used to sum skipped steps across all four
+ * viewport×side captures and subtract them from ONE capture's step count, so a journey where
+ * every capture did 7/9 and reached checkout printed "1/9 · 8 skipped (recovery exhausted)".
+ * Counts are per capture, the worst viewport speaks for its side, and a skip both sides share
+ * (a CEP field neither exposes) is told apart from one only cand has.
+ */
+function journeyTile(run: Run, pj: CheckResult): Tile {
+  const failed = ((pj.data ?? {}) as { failedSteps?: number }).failedSteps ?? 0;
+  const caps = run.flowCaptures.filter((fc) => fc.flow === "purchase-journey" && fc.steps?.length);
+  const tile = { icon: "🛒", label: "Journey", href: "#detail/purchase-journey-flow" };
+  // Issue #100's lesson: the check can pass on "everything that ran, ran fine" — with nothing
+  // captured that is the empty read, not "completed in both".
+  if (caps.length === 0) return { ...tile, value: "—", meta: "no journey captured", state: "warn" };
+
+  const total = Math.max(...caps.map((fc) => fc.steps!.length));
+  const side = (name: "prod" | "cand") => {
+    const mine = caps.filter((fc) => fc.side === name);
+    const skipped = [
+      ...new Set(
+        mine.flatMap((fc) => fc.steps!.filter((s) => s.status === "skipped").map((s) => s.name)),
+      ),
+    ];
+    return {
+      captured: mine.length > 0,
+      ok: Math.min(...mine.map((fc) => fc.steps!.filter((s) => s.status === "ok").length)),
+      reached:
+        mine.length > 0 &&
+        mine.every((fc) => fc.steps!.some((s) => s.name === "go-checkout" && s.status === "ok")),
+      skipped,
+    };
+  };
+  const prod = side("prod");
+  const cand = side("cand");
+
+  const reach =
+    prod.reached && cand.reached
+      ? "both sides reached checkout"
+      : `${prod.reached ? "prod reached checkout" : "prod did not reach checkout"} · ${cand.reached ? "cand reached checkout" : "cand did not reach checkout"}`;
+  const sameSkips = prod.skipped.join() === cand.skipped.join();
+  const skips =
+    prod.skipped.length + cand.skipped.length === 0
+      ? ""
+      : sameSkips
+        ? ` · ${prod.skipped.length} skipped on both (${prod.skipped.join(", ")})`
+        : ` · skipped — prod: ${prod.skipped.join(", ") || "none"}; cand: ${cand.skipped.join(", ") || "none"}`;
+  const value =
+    !cand.captured || !prod.captured || prod.ok === cand.ok
+      ? `${Math.min(...caps.map((fc) => fc.steps!.filter((s) => s.status === "ok").length))}/${total}`
+      : `prod ${prod.ok} · cand ${cand.ok}/${total}`;
+  const meta = (failed > 0 ? `${failed} step(s) failed · ` : "") + reach + skips;
+  const state: Tile["state"] =
+    failed > 0 || (prod.reached && !cand.reached)
+      ? "fail"
+      : !cand.reached || !prod.reached || !sameSkips
+        ? "warn"
+        : "pass";
+  return { ...tile, value, meta, state };
+}
+
 function buildTiles(run: Run): Tile[] {
   const tiles: Tile[] = [];
 
-  // Purchase journey. `data.totalSteps` only counts steps that both sides
-  // recorded — when the runner bails early (e.g. PDP entry selector miss),
-  // the check still reports "everything that ran, ran fine". So we *also*
-  // pull the raw flowCaptures step count to detect early aborts and
-  // surface them on the tile rather than letting the run silently look
-  // green. Issue #100.
   const pj = run.checks.find((c) => c.name === "purchase-journey-flow");
-  if (pj) {
-    const data = (pj.data ?? {}) as { totalSteps?: number; failedSteps?: number };
-    const failed = data.failedSteps ?? 0;
-    const pjCaptures = run.flowCaptures.filter((fc) => fc.flow === "purchase-journey");
-    const maxSteps = pjCaptures.reduce((m, fc) => Math.max(m, fc.steps?.length ?? 0), 0);
-    const skippedSteps = pjCaptures.reduce(
-      (n, fc) => n + (fc.steps?.filter((s) => s.status === "skipped").length ?? 0),
-      0,
-    );
-    const okSteps = Math.max(0, maxSteps - failed - skippedSteps);
-    const aborted = skippedSteps > 0;
-    let meta: string;
-    if (failed > 0) meta = `${failed} step(s) failed`;
-    else if (aborted) meta = `${skippedSteps} step(s) skipped (recovery exhausted)`;
-    else meta = "completed in both";
-    tiles.push({
-      icon: "🛒",
-      label: "Journey",
-      value: maxSteps > 0 ? `${okSteps}/${maxSteps}` : "—",
-      meta,
-      state: failed > 0 ? "fail" : aborted ? "warn" : "pass",
-      href: "#detail/purchase-journey-flow",
-    });
-  }
+  if (pj) tiles.push(journeyTile(run, pj));
 
   // Cache
   const cache = run.checks.find((c) => c.name === "cache-coverage");
@@ -315,18 +377,14 @@ function buildTiles(run: Run): Tile[] {
   // SEO
   const seo = run.checks.find((c) => c.name === "seo-deep-audit");
   if (seo) {
-    const critical = seo.issues.filter((i) => i.severity === "critical").length;
+    const s = splitFindings(seo.issues);
+    const critical = s.live.filter((i) => i.severity === "critical").length;
     tiles.push({
       icon: "🔍",
       label: "SEO",
-      value:
-        critical > 0
-          ? `${critical} crit`
-          : seo.status === "pass"
-            ? "✓"
-            : seo.issues.length.toString(),
-      meta: critical > 0 ? "noindex / robots regression" : `${seo.issues.length} issue(s)`,
-      state: critical > 0 ? "fail" : seo.status === "pass" ? "pass" : "warn",
+      value: critical > 0 ? `${critical} crit` : seo.issues.length === 0 ? "✓" : `${s.live.length}`,
+      meta: (critical > 0 ? "noindex / robots regression" : `${s.live.length} issue(s)`) + s.suffix,
+      state: critical > 0 ? "fail" : s.live.length > 0 ? "warn" : s.state,
       href: "#detail/seo-deep-audit",
     });
   }
@@ -334,12 +392,14 @@ function buildTiles(run: Run): Tile[] {
   // Console
   const console_ = run.checks.find((c) => c.name === "console-errors-baseline");
   if (console_) {
+    const s = splitFindings(console_.issues);
     tiles.push({
       icon: "🔧",
       label: "Console",
-      value: console_.issues.length.toString(),
-      meta: console_.status === "pass" ? "no new errors" : "errors in cand",
-      state: console_.status === "pass" ? "pass" : "fail",
+      value: `${s.live.length}`,
+      meta:
+        (s.live.length > 0 ? `${s.live.length} new error(s) in cand` : "no new errors") + s.suffix,
+      state: s.live.length > 0 ? "fail" : s.state,
       href: "#detail/console-errors-baseline",
     });
   }
