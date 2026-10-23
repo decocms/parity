@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
 
 /**
  * Picture-without-dimensions CLS detector (issue #54, Tier 0).
@@ -17,50 +18,84 @@ import type { CheckContext } from "./index.ts";
  * dimensions for layout reservation. On slow networks the surrounding
  * content shifted 100–300 px when each image finished decoding.
  *
- * This check is a static HTML scan of the candidate side. It does NOT
- * compare against prod because the goal is to catch dimensions missing
- * in cand REGARDLESS of whether prod had them — those are real CLS
- * sources for the cand user. Severity `medium` because CLS already
- * has its own check; this complements with per-element attribution.
+ * The scan is static HTML, and the verdict is relative: prod is the baseline. Judged on cand
+ * alone it filed 19 medium findings on a migration (oficina) whose prod ships the very same
+ * <img>s without dimensions — a pre-existing gap, not a migration defect. Only what cand made
+ * WORSE is medium; what prod shares is low "pre-existing — worth fixing" (the way
+ * console-errors treats a shared error). No prod HTML to compare → inconclusive: a one-sided
+ * read cannot say whether cand regressed. Single-site runs (`parity e2e` / sweep: no prod pages
+ * at all) keep the absolute verdict — there is no baseline to be relative to.
  *
  * Tier 0 of the issue #54 epic. Other Tier 0 checks
  * (hydration-mutation, pre-hydration MutationObserver, CLS attribution)
  * need browser-side instrumentation and ship as separate PRs.
  */
 
+const FIX =
+  "Adicione width + height (ou aspect-ratio) ao <img> dentro do <Picture>. Use as dimensões intrínsecas da imagem ou as do design (a media query é tratada pelo <source>).";
+
 export function pictureMissingDims(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const issues: Issue[] = [];
-  const offendersByPage = new Map<string, string[]>();
+  const single = ctx.prodPages.length === 0;
+  const prodByKey = new Map(ctx.prodPages.map((p) => [captureKey(p), p]));
+  // Flows recapture the same page (plp, pdp and purchase-journey all land on the PLP): last wins,
+  // like pairCaptures, so one page is one issue.
+  const candByKey = new Map(ctx.candPages.map((c) => [captureKey(c), c]));
 
-  for (const cand of ctx.candPages) {
-    const offenders = scanForPictureMissingDims(cand);
-    if (offenders.length > 0) {
-      offendersByPage.set(`${cand.viewport}:${cand.url}`, offenders);
-    }
-  }
-
-  for (const [key, offenders] of offendersByPage) {
-    issues.push({
+  for (const [pairKey, cand] of candByKey) {
+    const offenders = scanOffenders(cand);
+    if (offenders.length === 0) continue;
+    const key = `${cand.viewport}:${cand.url}`;
+    const base = {
       id: `picture-missing-dims:${key}`,
-      severity: "medium",
-      category: "performance",
+      category: "performance" as const,
       page: key,
       check: "picture-missing-dims",
-      summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — risco de CLS`,
-      details: [
-        "Picture/img fallbacks sem width+height fazem o browser não reservar espaço",
-        "antes do decode. Em network lento, isso vira layout-shift visível.",
-        "",
-        "Elementos afetados (até 10 mostrados):",
-        ...offenders.slice(0, 10).map((s, i) => `  ${i + 1}. ${s}`),
-        offenders.length > 10 ? `  … e mais ${offenders.length - 10}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      suggestedFix:
-        "Adicione width + height (ou aspect-ratio) ao <img> dentro do <Picture>. Use as dimensões intrínsecas da imagem ou as do design (a media query é tratada pelo <source>).",
-    });
+      suggestedFix: FIX,
+    };
+    if (single) {
+      issues.push({
+        ...base,
+        severity: "medium",
+        summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — risco de CLS`,
+        details: list("Elementos afetados", offenders),
+      });
+      continue;
+    }
+    const prod = prodByKey.get(pairKey);
+    if (!prod?.html || prod.htmlSnapshotFailed) {
+      issues.push({
+        ...base,
+        severity: "low",
+        inconclusive: true,
+        summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — sem HTML de prod pra comparar`,
+        details: list("Elementos em cand", offenders),
+      });
+      continue;
+    }
+    const prodOffenders = scanOffenders(prod);
+    const delta = offenders.length - prodOffenders.length;
+    if (delta > 0) {
+      // Name the images prod does not share by file name — hosts and resize params differ
+      // between the two stacks' CDNs, the file name survives. Fall back to the whole list when
+      // every name matches (cand repeats an image prod has once).
+      const prodFiles = new Set(prodOffenders.map((o) => o.file));
+      const fresh = offenders.filter((o) => !prodFiles.has(o.file));
+      issues.push({
+        ...base,
+        severity: "medium",
+        summary: `${delta} <Picture><img/> a mais sem width/height em ${key} que em prod (cand ${offenders.length} · prod ${prodOffenders.length}) — risco de CLS`,
+        details: list("Elementos sem dimensões só em cand", fresh.length > 0 ? fresh : offenders),
+      });
+    } else {
+      issues.push({
+        ...base,
+        severity: "low",
+        summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — pré-existente em prod (prod ${prodOffenders.length}), vale corrigir`,
+        details: `${list("Elementos afetados", offenders)}\n\nProd ships the same gap: not a cand regression, but a CLS source worth fixing on both.`,
+      });
+    }
   }
 
   const status: CheckResult["status"] = issues.length > 0 ? "warn" : "pass";
@@ -71,11 +106,30 @@ export function pictureMissingDims(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary:
       issues.length === 0
-        ? `${ctx.candPages.length} página(s) sem <Picture><img/> sem dimensões`
+        ? `${candByKey.size} página(s) sem <Picture><img/> sem dimensões`
         : `${issues.length} página(s) com <Picture><img/> sem width/height`,
     issues,
-    data: { pagesScanned: ctx.candPages.length, pagesWithOffenders: issues.length },
+    data: { pagesScanned: candByKey.size, pagesWithOffenders: issues.length },
   };
+}
+
+function list(title: string, offenders: Offender[]): string {
+  return [
+    "Picture/img fallbacks sem width+height fazem o browser não reservar espaço",
+    "antes do decode. Em network lento, isso vira layout-shift visível.",
+    "",
+    `${title} (até 10 mostrados):`,
+    ...offenders.slice(0, 10).map((o, i) => `  ${i + 1}. ${o.desc}`),
+    offenders.length > 10 ? `  … e mais ${offenders.length - 10}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+interface Offender {
+  desc: string;
+  /** Last path segment of the src, query stripped — the image's identity across two CDNs. */
+  file: string;
 }
 
 /**
@@ -85,9 +139,13 @@ export function pictureMissingDims(ctx: CheckContext): CheckResult {
  * locate it in the source quickly.
  */
 export function scanForPictureMissingDims(page: PageCapture): string[] {
+  return scanOffenders(page).map((o) => o.desc);
+}
+
+function scanOffenders(page: PageCapture): Offender[] {
   if (!page.html) return [];
   const $ = cheerio.load(page.html);
-  const offenders: string[] = [];
+  const offenders: Offender[] = [];
   $("picture").each((_, pic) => {
     $(pic)
       .find("img")
@@ -99,7 +157,7 @@ export function scanForPictureMissingDims(page: PageCapture): string[] {
         const desc = cls
           ? `<img class="${cls.slice(0, 40)}"… src="${src.slice(0, 80)}">`
           : `<img src="${src.slice(0, 80)}">`;
-        offenders.push(desc);
+        offenders.push({ desc, file: src.split(/[?#]/)[0]?.split("/").pop() || src });
       });
   });
   return offenders;
