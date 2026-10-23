@@ -35,7 +35,10 @@ export function createRunDir(outputDir: string, runId: string): RunPaths {
 }
 
 export function getRunPaths(outputDir: string, runId: string): RunPaths {
-  const runDir = join(outputDir, "runs", runId);
+  return runPathsFor(join(outputDir, "runs", runId));
+}
+
+export function runPathsFor(runDir: string): RunPaths {
   return {
     runDir,
     reportJson: join(runDir, "report.json"),
@@ -84,9 +87,13 @@ export function writeRunReportHtml(runDir: string, html: string): string {
 }
 
 export function loadRun(outputDir: string, runId: string): Run {
-  const reportJson = join(outputDir, "runs", runId, "report.json");
+  return loadRunDir(join(outputDir, "runs", runId), runId);
+}
+
+export function loadRunDir(runDir: string, label = runDir): Run {
+  const reportJson = join(runDir, "report.json");
   if (!existsSync(reportJson)) {
-    throw new Error(`Run not found: ${runId}`);
+    throw new Error(`Run not found: ${label}`);
   }
   const raw = JSON.parse(readFileSync(reportJson, "utf8"));
   return Run.parse(raw);

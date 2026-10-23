@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import open from "open";
 import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
@@ -10,7 +10,14 @@ import {
   type ReportSection,
   extractReportSection,
 } from "../report/extract-section.ts";
-import { getRunPaths, loadRun } from "../storage/fs.ts";
+import { renderHtmlReport } from "../report/render.ts";
+import {
+  type RunPaths,
+  getRunPaths,
+  loadRunDir,
+  runPathsFor,
+  writeRunReportHtml,
+} from "../storage/fs.ts";
 
 export interface ReportCommandOptions {
   /** Output directory containing runs/. */
@@ -39,18 +46,42 @@ const REMOVED_SECTIONS: Record<string, string> = {
 };
 
 /**
- * Open or extract from a saved run's report. Default action: open
- * `report.html` in the system browser. With `--section <name>`, prints the
+ * `parity report` takes a run id (what `parity run` prints) or the run directory itself (what a
+ * CI artifact or a teammate hands you, often outside `--output`).
+ */
+function resolveRunPaths(output: string, runIdOrDir: string): RunPaths {
+  if (existsSync(join(runIdOrDir, "report.json"))) return runPathsFor(resolve(runIdOrDir));
+  return getRunPaths(output, runIdOrDir);
+}
+
+/**
+ * `parity run` no longer writes report.html by default: agents read report.json, and the HTML was
+ * 17 MB per run for a page nobody opened. Render it here, from report.json alone, the first time a
+ * human asks. An existing file is kept as is: `benchmark`, `vitals`, `cache` and `audit` write
+ * their own report.html into the same layout from other renderers, and re-rendering those with the
+ * run dashboard would replace a page with a different one.
+ */
+export function ensureReportHtml(paths: RunPaths): { path: string; rendered: boolean } {
+  if (existsSync(paths.reportHtml)) return { path: paths.reportHtml, rendered: false };
+  const run = loadRunDir(paths.runDir);
+  writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+  return { path: paths.reportHtml, rendered: true };
+}
+
+/**
+ * Open or extract from a saved run's report. Default action: render
+ * `report.html` if the run has none yet, then open it in the system browser.
+ * With `--section <name>`, prints the
  * HTML of that one tab to stdout. Add `--json` to print a JSON projection
  * of the same section pulled from `report.json` instead. Issue #74.
  */
 export async function reportCommand(runId: string, opts: ReportCommandOptions): Promise<number> {
-  const paths = getRunPaths(opts.output, runId);
+  const paths = resolveRunPaths(opts.output, runId);
 
   if (opts.deck) {
-    let run: ReturnType<typeof loadRun>;
+    let run: ReturnType<typeof loadRunDir>;
     try {
-      run = loadRun(opts.output, runId);
+      run = loadRunDir(paths.runDir, runId);
     } catch (err) {
       console.error(chalk.red(`failed to load run: ${(err as Error).message}`));
       return 1;
@@ -103,7 +134,7 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
     }
     if (opts.json) {
       try {
-        const run = loadRun(opts.output, runId);
+        const run = loadRunDir(paths.runDir, runId);
         const payload = extractReportSection({ kind: "json", section: opts.section, run });
         if (payload === null) {
           console.error(chalk.red(`section "${opts.section}" not present in this run`));
@@ -116,8 +147,10 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
         return 1;
       }
     }
-    if (!existsSync(paths.reportHtml)) {
-      console.error(chalk.red(`report.html not found at ${paths.reportHtml}`));
+    try {
+      ensureReportHtml(paths);
+    } catch (err) {
+      console.error(chalk.red(`failed to render report.html: ${(err as Error).message}`));
       return 1;
     }
     const html = readFileSync(paths.reportHtml, "utf8");
@@ -132,7 +165,13 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
     return 0;
   }
 
-  console.log(chalk.dim(`opening ${paths.reportHtml}`));
+  try {
+    const { rendered } = ensureReportHtml(paths);
+    console.log(`${rendered ? `${chalk.green("✓")} rendered` : "→"} ${paths.reportHtml}`);
+  } catch (err) {
+    console.error(chalk.red(`failed to render report.html: ${(err as Error).message}`));
+    return 1;
+  }
   await open(paths.reportHtml).catch((err) => {
     console.error(chalk.red(`failed to open: ${(err as Error).message}`));
   });

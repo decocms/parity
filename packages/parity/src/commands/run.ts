@@ -55,6 +55,7 @@ import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
+  type RunPaths,
   createRunDir,
   findComparableRuns,
   findPreviousRun,
@@ -118,6 +119,12 @@ export interface RunOptions {
   output: string;
   failOn: string;
   open?: boolean;
+  /**
+   * Also write report.html. Off by default: agents read report.json, and the HTML (17 MB on a full
+   * run) is for the rare human who opens it, which `parity report <runId>` renders on demand.
+   * `--open` implies it.
+   */
+  html?: boolean;
   /** When false, skip LLM-based selector discovery (default: true if API key set) */
   autoSelectors?: boolean;
   /** Force discovery to re-run even if a cached entry exists */
@@ -888,10 +895,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         partialReason: `${reason} during ${currentPhase}`,
         timings: partialTimings,
       });
-      writeRunReportJson(paths.runDir, partial);
-      const html = renderHtmlReport(partial, paths.runDir);
-      writeRunReportHtml(paths.runDir, html);
-      process.stderr.write(`  report parcial em ${paths.reportHtml}\n`);
+      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open));
+      process.stderr.write(`  report parcial:\n${where.map((l) => `  ${l}\n`).join("")}`);
       // Print the timing summary to stderr too so the shutdown path
       // surfaces it (success path prints to stdout).
       process.stderr.write(
@@ -1692,13 +1697,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     };
 
     const reportStart = performance.now();
-    writeRunReportJson(paths.runDir, run);
-    const html = renderHtmlReport(run, paths.runDir);
-    writeRunReportHtml(paths.runDir, html);
+    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open));
     const reportDurationMs = performance.now() - reportStart;
     // Patch the JSON with the actual `report` phase duration so
-    // consumers reading `report.json.timings` see all phases. The HTML
-    // was already rendered above without it (acceptable trade-off).
+    // consumers reading `report.json.timings` see all phases. The HTML (with
+    // --html) was already rendered above without it (acceptable trade-off).
     runTimings.phases.push({ phase: "report", durationMs: reportDurationMs });
     runTimings.totalMs += reportDurationMs;
     run.timings = runTimings;
@@ -1714,7 +1717,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       verdict: { status: verdict.status, score: verdict.score, scoreVersion: SCORE_VERSION },
     });
 
-    printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
+    printSummary(run, reportWhere, { promotedCount, deprecatedCount, platform });
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
     if (pagePairs) {
@@ -2248,7 +2251,7 @@ function hostOf(url: string): string {
 
 function printSummary(
   run: Run,
-  htmlPath: string,
+  reportWhere: string[],
   meta: { promotedCount: number; deprecatedCount: number; platform: Platform },
 ): void {
   const { verdict } = run;
@@ -2372,6 +2375,21 @@ function printSummary(
     );
   }
   console.log("");
-  console.log(chalk.dim(`  → ${htmlPath}`));
+  for (const line of reportWhere) console.log(chalk.dim(`  ${line}`));
   console.log("");
+}
+
+/**
+ * report.json always; report.html only with --html/--open. Agents read the JSON, and the HTML is
+ * 17 MB on a full run (96% of it the Network tab) for a page a human opens now and then, so it is
+ * rendered on demand by `parity report`. Returns the lines telling the reader where to look.
+ */
+export function writeRunReport(paths: RunPaths, run: Run, html: boolean): string[] {
+  writeRunReportJson(paths.runDir, run);
+  if (html) {
+    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+    return [`→ ${paths.reportHtml}`];
+  }
+  // The run dir, not the bare id: it resolves whatever --output this run used.
+  return [`→ ${paths.reportJson}`, `HTML report: parity report ${paths.runDir}`];
 }

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { type ServerHandle, startProxyServer } from "../server/proxy-server.ts";
 import { getRunPaths } from "../storage/fs.ts";
+import { ensureReportHtml } from "./report.ts";
 
 export interface ServeOptions {
   output: string;
@@ -68,8 +69,11 @@ export async function serveCommand(runId: string, opts: ServeOptions): Promise<n
     console.error(chalk.red(`✖ Run não encontrado: ${runId} (em ${opts.output})`));
     return 1;
   }
-  if (!existsSync(paths.reportHtml)) {
-    console.error(chalk.red(`✖ report.html não existe em ${paths.runDir}`));
+  // `parity run` writes report.json only unless --html; the root route serves report.html.
+  try {
+    ensureReportHtml(paths);
+  } catch (err) {
+    console.error(chalk.red(`✖ não foi possível gerar report.html: ${(err as Error).message}`));
     return 1;
   }
   return serveRunAndBlock(paths.runDir, {
