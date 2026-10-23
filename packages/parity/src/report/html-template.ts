@@ -315,6 +315,7 @@ export const REPORT_CSS = `
   .sb-table small { color: var(--text-muted); }
   .sb-status { font-size: 11px; font-weight: 600; text-transform: uppercase; }
   .sb-cap { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .sb-weighed { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
   .sb-lost { display: flex; align-items: center; gap: 8px; min-width: 180px; }
   .sb-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-overlay); overflow: hidden; }
   .sb-bar span { display: block; height: 100%; background: var(--state-bad); }

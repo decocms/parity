@@ -76,11 +76,17 @@ describe("renderHtmlReport — structure", () => {
           checksFailed: 3,
           checksSkipped: 1,
         },
+        // The hero reads "Critical" off live findings, not verdict.critical (which also counts
+        // inconclusive ones) — so the criticals it names have to be in the run.
+        issues: Array.from({ length: 3 }, (_, n) =>
+          makeIssue({ id: `c${n}`, severity: "critical" }),
+        ),
       }),
       "/tmp/run",
     );
     expect(html).toContain("42");
-    expect(html).toMatch(/Critical/);
+    expect(html).toMatch(/>Critical</);
+    expect(html).toContain("3 blocking issues (3 critical)");
   });
 
   it("renders top issues with severity classes", () => {
@@ -636,5 +642,135 @@ describe("renderHtmlReport — dashboard tiles", () => {
     expect(t.value).toBe("2");
     expect(t.meta).toBe("2 new error(s) in cand · +7 not judged (inconclusive) · 1 accepted");
     expect(t.state).toBe("fail");
+  });
+});
+
+describe("renderHtmlReport — dashboard counts agree", () => {
+  /**
+   * The oficina shape: the heatmap matched every page, the visual module's score comes from
+   * cookie/CEP CLS findings, and most SEO findings are inconclusive. Every number on the
+   * dashboard has to count the same thing — live findings — or the reader gets "visual 63"
+   * next to "10/10", "SEO 50" next to a tile of 6, "Critical" over zero critical findings.
+   */
+  function oficinaLike(): Run {
+    const iss = (check: string, n: number, over: Partial<Issue> = {}) =>
+      Array.from({ length: n }, (_, k) =>
+        makeIssue({ id: `${check}-${over.inconclusive ? "inc" : "live"}-${k}`, check, ...over }),
+      );
+    const byCheck: Record<string, Issue[]> = {
+      "visual-regression-keyframes": [],
+      "cookie-cep-modal-cls": iss("cookie-cep-modal-cls", 2, { severity: "high" }),
+      "seo-deep-audit": [
+        ...iss("seo-deep-audit", 6, { severity: "medium" }),
+        ...iss("seo-deep-audit", 44, { severity: "low", inconclusive: true }),
+      ],
+      "picture-missing-dims": iss("picture-missing-dims", 19, { severity: "medium" }),
+      "console-errors-baseline": [
+        ...iss("console-errors-baseline", 3, { severity: "high" }),
+        // An inconclusive critical: counted by verdict.critical, but nobody judged it.
+        ...iss("console-errors-baseline", 1, { severity: "critical", inconclusive: true }),
+        makeIssue({
+          id: "acc",
+          check: "console-errors-baseline",
+          severity: "high",
+          accepted: { note: "decided" },
+        }),
+      ],
+    };
+    const checks = Object.entries(byCheck).map(([name, issues]) =>
+      makeCheck({ name, status: issues.length > 0 ? "fail" : "pass", issues }),
+    );
+    const issues = checks.flatMap((c) => c.issues);
+    const moduleVerdicts = computeModuleVerdicts(checks, issues);
+    const visualDiff = {
+      pagesChecked: 10,
+      pagesWithDiffs: 0,
+      pagesPassed: 10,
+      pagesFailed: 0,
+      llmCallsUsed: 0,
+      parityOk: true,
+      pagesFromCache: 0,
+      results: [],
+    } satisfies VisualDiffSummary;
+    return makeRun({
+      checks,
+      issues,
+      moduleVerdicts,
+      verdict: computeCompositeVerdict(moduleVerdicts, checks, issues),
+      visualDiff,
+      seo: {
+        pages: [],
+        robotsTxt: {
+          prodPresent: true,
+          candPresent: true,
+          prodSitemaps: [],
+          candSitemaps: [],
+          uaDiffCount: 0,
+        },
+        sitemap: {
+          prodPresent: true,
+          candPresent: true,
+          prodCount: 1,
+          candCount: 1,
+          countDelta: 0,
+          countPct: 0,
+          onlyProdSample: [],
+          onlyCandSample: [],
+        },
+        issues: byCheck["seo-deep-audit"]!,
+        pagesWithIssues: 0,
+      } satisfies SeoSummary,
+    });
+  }
+
+  const badge = (html: string, tab: string) => {
+    const m = html.match(
+      new RegExp(`data-tab="${tab}">[\\s\\S]*?<span class="count"[^>]*>([^<]*)</span>`),
+    );
+    expect(m, `${tab} badge rendered`).not.toBeNull();
+    return m![1]!;
+  };
+
+  it("tile, sidebar badge and breakdown count the same live findings", () => {
+    const run = oficinaLike();
+    const html = renderHtmlReport(run, "/tmp/run");
+    const rows = [...html.matchAll(/<div class="sb-weighed">([^<]*)<\/div>/g)].map((m) => m[1]!);
+    // Floor: the breakdown has to have drawn module rows with findings, or the sum below
+    // compares nothing and "agrees" vacuously.
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    const perCheck = rows
+      .flatMap((r) => r.split(" · "))
+      .filter((p) => !p.startsWith("visual parity"))
+      .map((p) => Number(p.split(" ").at(-1)));
+    expect(perCheck.length).toBeGreaterThanOrEqual(4);
+    const live = run.issues.filter((i) => !i.inconclusive && !i.accepted).length;
+    expect(live).toBe(30);
+    expect(perCheck.reduce((a, b) => a + b, 0)).toBe(live);
+    expect(badge(html, "issues")).toBe(`${live} · +45`);
+
+    expect(badge(html, "seo")).toBe("6 · +44");
+    expect(html).toMatch(/<div class="tile-label">SEO<\/div>\s*<div class="tile-value">6<\/div>/);
+  });
+
+  it("the visual row says the heatmap matched and what else weighed; the tile reads matches", () => {
+    const html = renderHtmlReport(oficinaLike(), "/tmp/run");
+    expect(html).toContain(
+      '<div class="sb-weighed">visual parity 10/10 pages match · cookie-cep-modal-cls 2</div>',
+    );
+    expect(html).toMatch(/<div class="tile-label">Visual<\/div>\s*<div class="tile-value">10\/10</);
+    expect(html).toContain("all pages identical · not pixel diffs: cookie-cep-modal-cls 2");
+  });
+
+  it("an inconclusive critical is neither 'Critical' nor blocking", () => {
+    const run = oficinaLike();
+    expect(run.verdict.critical).toBe(1);
+    const html = renderHtmlReport(run, "/tmp/run");
+    expect(html).not.toContain(">Critical<");
+    expect(html).toContain(">Fail<");
+    // 2 CLS highs + 3 console highs; the accepted high and the inconclusive critical are out.
+    expect(html).toMatch(/<div class="verdict-sub">5 blocking issues\s*<\/div>/);
+    // The status still fails on it (verdict rule), so "Why N?" names it — as unjudged.
+    expect(html).toContain("console-errors-baseline, 1 critical, inconclusive or accepted.");
+    expect(html).not.toContain("1 critical issue");
   });
 });
