@@ -56,7 +56,8 @@ describe("secret calls", () => {
   it("sends the shapes the WebOps Admin sends", async () => {
     const { call, calls } = recorder();
     await createSecret(cfg, "p1", "NEXT_PUBLIC_STORE_ID", "acme", call);
-    await updateSecret(cfg, "p1", "A B", "2", call);
+    await updateSecret(cfg, "p1", "A B", "2", "text", call);
+    await updateSecret(cfg, "p1", "S", "3", "secret", call);
     await deleteSecret(cfg, "p1", "A", call);
     await redeploy(cfg, "p1", "d1", call);
     expect(calls).toEqual([
@@ -69,6 +70,11 @@ describe("secret calls", () => {
         path: "projects/p1/secrets/A%20B",
         method: "PUT",
         body: { newSecretKey: "A B", newSecretValue: "2", newSecretType: "text" },
+      },
+      {
+        path: "projects/p1/secrets/S",
+        method: "PUT",
+        body: { newSecretKey: "S", newSecretValue: "3", newSecretType: "secret" },
       },
       { path: "projects/p1/secrets/A", method: "DELETE" },
       { path: "projects/p1/deployments/d1/redeploy", method: "POST" },
@@ -121,11 +127,36 @@ describe("planEnvChanges", () => {
   });
 });
 
+describe("planEnvChanges with write-only secrets", () => {
+  it("never calls a hidden value unchanged", () => {
+    expect(planEnvChanges(new Map([["S", "x"]]), new Map([["S", null]]))).toEqual([
+      { key: "S", action: "update", value: "x", previous: null },
+    ]);
+  });
+});
+
 describe("maskValue", () => {
   it("masks credentials and leaves plain config readable", () => {
     expect(maskValue("NEXT_PUBLIC_STORE_ID", "electroluxpe")).toBe("electroluxpe");
     expect(maskValue("VTEX_APP_TOKEN", "abcdefghijklmnop")).toBe("abc••••••••••nop");
     expect(maskValue("VTEX_APP_KEY", "vtexappkey-acme-XYZ")).not.toContain("acme");
     expect(maskValue("SENSEDIA_CLIENT_ID", "abc")).toBe("•••");
+  });
+});
+
+describe("webops env set", () => {
+  it("refuses empty values before calling the API", async () => {
+    const { webopsEnvSetCommand } = await import("../src/commands/webops.ts");
+    const { call, calls } = recorder();
+    const errors: string[] = [];
+    const original = console.error;
+    console.error = (msg: string) => errors.push(String(msg));
+    try {
+      await expect(webopsEnvSetCommand(["A=1", "B="], {}, call)).resolves.toBe(1);
+    } finally {
+      console.error = original;
+    }
+    expect(calls).toEqual([]);
+    expect(errors.join("\n")).toMatch(/empty values: B/);
   });
 });
