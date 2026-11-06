@@ -1,0 +1,223 @@
+/** `webops env …` and `webops redeploy`: the storefront project's variables, without the Admin. */
+
+import { readFileSync } from "node:fs";
+import chalk from "chalk";
+import type { Config } from "../client.ts";
+import {
+  type EnvChange,
+  type WebopsCaller,
+  callWebops,
+  createSecret,
+  deleteSecret,
+  getSecret,
+  listProductionDeployments,
+  listSecretKeys,
+  maskValue,
+  parseAssignments,
+  planEnvChanges,
+  redeploy,
+  resolveProject,
+  updateSecret,
+} from "../webops.ts";
+import { config, fail } from "./shared.ts";
+
+interface ProjectOpts {
+  project?: string;
+  json?: boolean;
+}
+
+async function target(
+  opts: ProjectOpts,
+  call: WebopsCaller,
+): Promise<{ cfg: Config; projectId: string; label: string } | null> {
+  const cfg = await config({ storeOptional: true });
+  if (!cfg) return null;
+  const project = await resolveProject(cfg, opts.project, call);
+  return { cfg, projectId: project.id, label: `${cfg.account} · ${project.name ?? project.id}` };
+}
+
+export async function webopsEnvLsCommand(
+  opts: ProjectOpts & { values?: boolean; reveal?: boolean },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const keys = await listSecretKeys(t.cfg, t.projectId, call);
+    const rows = opts.values
+      ? await Promise.all(
+          keys.map(async (k) => {
+            const s = await getSecret(t.cfg, t.projectId, k.key, call);
+            return { key: k.key, value: opts.reveal ? s.value : maskValue(k.key, s.value) };
+          }),
+        )
+      : keys.map((k) => ({ key: k.key }));
+    rows.sort((a, b) => a.key.localeCompare(b.key));
+    if (opts.json) {
+      console.log(JSON.stringify({ project: t.projectId, env: rows }, null, 2));
+      return 0;
+    }
+    console.log(chalk.dim(`${t.label} · ${rows.length} variable(s)`));
+    for (const r of rows) {
+      console.log("value" in r ? `${r.key}=${r.value}` : r.key);
+    }
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function webopsEnvGetCommand(
+  key: string,
+  opts: ProjectOpts & { reveal?: boolean },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const s = await getSecret(t.cfg, t.projectId, key, call);
+    const value = opts.reveal ? s.value : maskValue(key, s.value);
+    console.log(opts.json ? JSON.stringify({ key, value }) : value);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+function describeChange(c: EnvChange): string {
+  const shown = maskValue(c.key, c.value);
+  if (c.action === "create") return `${chalk.green("+")} ${c.key}=${shown}`;
+  if (c.action === "update") {
+    return `${chalk.yellow("~")} ${c.key}=${shown} ${chalk.dim(`(was ${maskValue(c.key, c.previous)})`)}`;
+  }
+  return `${chalk.gray("=")} ${c.key} ${chalk.dim("(unchanged)")}`;
+}
+
+/**
+ * Upserts. Reads every target key's current value first so the plan says create / update /
+ * unchanged, and a run that changes nothing writes nothing. The build only picks the new values
+ * up on the next deploy — `NEXT_PUBLIC_*` are inlined at build time — so this says so.
+ */
+export async function webopsEnvSetCommand(
+  assignments: string[],
+  opts: ProjectOpts & { file?: string; yes?: boolean },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const lines = [
+      ...(opts.file ? readFileSync(opts.file, "utf8").split(/\r?\n/) : []),
+      ...assignments,
+    ];
+    const wanted = parseAssignments(lines);
+    if (wanted.size === 0) {
+      console.error(chalk.red("Nothing to set. Pass KEY=value pairs or --file <dotenv>."));
+      return 1;
+    }
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const existing = new Set((await listSecretKeys(t.cfg, t.projectId, call)).map((k) => k.key));
+    const current = new Map<string, string>();
+    for (const key of wanted.keys()) {
+      if (existing.has(key)) {
+        current.set(key, (await getSecret(t.cfg, t.projectId, key, call)).value);
+      }
+    }
+    const plan = planEnvChanges(wanted, current);
+    const writes = plan.filter((c) => c.action !== "unchanged");
+    if (opts.json && !opts.yes) {
+      console.log(
+        JSON.stringify(
+          {
+            project: t.projectId,
+            dryRun: true,
+            changes: plan.map((c) => ({ key: c.key, action: c.action })),
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
+    }
+    console.log(chalk.dim(t.label));
+    for (const c of plan) console.log(`  ${describeChange(c)}`);
+    if (writes.length === 0) {
+      console.log(chalk.green("✓ nothing to change"));
+      return 0;
+    }
+    if (!opts.yes) {
+      console.log(chalk.yellow(`dry run — ${writes.length} change(s) not written. Pass --yes.`));
+      return 0;
+    }
+    for (const c of writes) {
+      if (c.action === "create") await createSecret(t.cfg, t.projectId, c.key, c.value, call);
+      else await updateSecret(t.cfg, t.projectId, c.key, c.value, call);
+    }
+    console.log(
+      `${chalk.green("✓")} ${writes.length} variable(s) written. ${chalk.dim(
+        "They reach the site on the next build: `vtex-cms webops redeploy --yes`.",
+      )}`,
+    );
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function webopsEnvRmCommand(
+  keys: string[],
+  opts: ProjectOpts & { yes?: boolean },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const existing = new Set((await listSecretKeys(t.cfg, t.projectId, call)).map((k) => k.key));
+    const missing = keys.filter((k) => !existing.has(k));
+    if (missing.length > 0) {
+      console.error(chalk.red(`Not set on ${t.label}: ${missing.join(", ")}`));
+      return 1;
+    }
+    console.log(chalk.dim(t.label));
+    for (const k of keys) console.log(`  ${chalk.red("-")} ${k}`);
+    if (!opts.yes) {
+      console.log(chalk.yellow(`dry run — ${keys.length} deletion(s) not done. Pass --yes.`));
+      return 0;
+    }
+    for (const k of keys) await deleteSecret(t.cfg, t.projectId, k, call);
+    console.log(`${chalk.green("✓")} ${keys.length} variable(s) deleted.`);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Rebuilds the current production deployment with today's variables — the step that makes `env
+ * set` take effect without pushing a commit.
+ */
+export async function webopsRedeployCommand(
+  opts: ProjectOpts & { yes?: boolean },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const deployments = await listProductionDeployments(t.cfg, t.projectId, 10, call);
+    const last = deployments.find((d) => d.current) ?? deployments[0];
+    if (!last) {
+      console.error(chalk.red(`${t.label} has no production deployment to rebuild.`));
+      return 1;
+    }
+    const what = `${last.id} · ${last.meta?.branch ?? "?"}@${(last.meta?.commit ?? "").slice(0, 7)} · ${last.status ?? "?"}`;
+    if (!opts.yes) {
+      console.log(`${chalk.dim(t.label)}\n  would redeploy ${what}`);
+      console.log(chalk.yellow("dry run — pass --yes to rebuild production."));
+      return 0;
+    }
+    await redeploy(t.cfg, t.projectId, last.id, call);
+    console.log(`${chalk.green("✓")} redeploy started for ${what}`);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
