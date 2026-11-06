@@ -140,18 +140,28 @@ export async function createSecret(
   });
 }
 
+/**
+ * Keeps the variable's type. A `secret` is write-only in the API (its value reads back as ""), and
+ * sending `text` here would quietly turn it into a readable one.
+ */
 export async function updateSecret(
   cfg: Config,
   projectId: string,
   key: string,
   value: string,
+  type = "text",
   call: WebopsCaller = callWebops,
 ): Promise<void> {
   await call(cfg, {
     path: `projects/${projectId}/secrets/${encodeURIComponent(key)}`,
     method: "PUT",
-    body: { newSecretKey: key, newSecretValue: value, newSecretType: "text" },
+    body: { newSecretKey: key, newSecretValue: value, newSecretType: type },
   });
+}
+
+/** `secret`-typed variables never return their value; "" from them means hidden, not empty. */
+export function isWriteOnly(type: string | undefined): boolean {
+  return type === "secret";
 }
 
 export async function deleteSecret(
@@ -227,17 +237,21 @@ export function parseAssignments(lines: string[]): Map<string, string> {
 
 export type EnvChange =
   | { key: string; action: "create"; value: string }
-  | { key: string; action: "update"; value: string; previous: string }
+  | { key: string; action: "update"; value: string; previous: string | null }
   | { key: string; action: "unchanged"; value: string };
 
-/** What `set` would do, decided against the values the project holds now. */
+/**
+ * What `set` would do, decided against the values the project holds now. A `null` current value
+ * is a write-only `secret`: it cannot be compared, so it is always an update with `previous: null`.
+ */
 export function planEnvChanges(
   wanted: Map<string, string>,
-  current: Map<string, string>,
+  current: Map<string, string | null>,
 ): EnvChange[] {
   return [...wanted].map(([key, value]): EnvChange => {
     if (!current.has(key)) return { key, action: "create", value };
-    const previous = current.get(key) as string;
+    const previous = current.get(key) ?? null;
+    if (previous === null) return { key, action: "update", value, previous };
     return previous === value
       ? { key, action: "unchanged", value }
       : { key, action: "update", value, previous };

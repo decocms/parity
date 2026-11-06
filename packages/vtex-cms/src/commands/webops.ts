@@ -10,6 +10,7 @@ import {
   createSecret,
   deleteSecret,
   getSecret,
+  isWriteOnly,
   listProductionDeployments,
   listSecretKeys,
   maskValue,
@@ -47,6 +48,7 @@ export async function webopsEnvLsCommand(
     const rows = opts.values
       ? await Promise.all(
           keys.map(async (k) => {
+            if (isWriteOnly(k.type)) return { key: k.key, value: "<secret: not readable>" };
             const s = await getSecret(t.cfg, t.projectId, k.key, call);
             return { key: k.key, value: opts.reveal ? s.value : maskValue(k.key, s.value) };
           }),
@@ -76,6 +78,15 @@ export async function webopsEnvGetCommand(
     const t = await target(opts, call);
     if (!t) return 1;
     const s = await getSecret(t.cfg, t.projectId, key, call);
+    if (isWriteOnly(s.type)) {
+      console.error(
+        chalk.yellow(
+          `${key} is a secret: WebOps never returns its value. It is set, but unreadable.`,
+        ),
+      );
+      if (opts.json) console.log(JSON.stringify({ key, type: s.type, value: null }));
+      return 0;
+    }
     const value = opts.reveal ? s.value : maskValue(key, s.value);
     console.log(opts.json ? JSON.stringify({ key, value }) : value);
     return 0;
@@ -88,7 +99,11 @@ function describeChange(c: EnvChange): string {
   const shown = maskValue(c.key, c.value);
   if (c.action === "create") return `${chalk.green("+")} ${c.key}=${shown}`;
   if (c.action === "update") {
-    return `${chalk.yellow("~")} ${c.key}=${shown} ${chalk.dim(`(was ${maskValue(c.key, c.previous)})`)}`;
+    const was =
+      c.previous === null
+        ? "current value is a secret and cannot be read — this replaces it"
+        : `was ${maskValue(c.key, c.previous)}`;
+    return `${chalk.yellow("~")} ${c.key}=${shown} ${chalk.dim(`(${was})`)}`;
   }
   return `${chalk.gray("=")} ${c.key} ${chalk.dim("(unchanged)")}`;
 }
@@ -126,12 +141,16 @@ export async function webopsEnvSetCommand(
     }
     const t = await target(opts, call);
     if (!t) return 1;
-    const existing = new Set((await listSecretKeys(t.cfg, t.projectId, call)).map((k) => k.key));
-    const current = new Map<string, string>();
+    const types = new Map(
+      (await listSecretKeys(t.cfg, t.projectId, call)).map((k) => [k.key, k.type] as const),
+    );
+    const current = new Map<string, string | null>();
     for (const key of wanted.keys()) {
-      if (existing.has(key)) {
-        current.set(key, (await getSecret(t.cfg, t.projectId, key, call)).value);
-      }
+      if (!types.has(key)) continue;
+      current.set(
+        key,
+        isWriteOnly(types.get(key)) ? null : (await getSecret(t.cfg, t.projectId, key, call)).value,
+      );
     }
     const plan = planEnvChanges(wanted, current);
     const writes = plan.filter((c) => c.action !== "unchanged");
@@ -161,7 +180,7 @@ export async function webopsEnvSetCommand(
     }
     for (const c of writes) {
       if (c.action === "create") await createSecret(t.cfg, t.projectId, c.key, c.value, call);
-      else await updateSecret(t.cfg, t.projectId, c.key, c.value, call);
+      else await updateSecret(t.cfg, t.projectId, c.key, c.value, types.get(c.key), call);
     }
     console.log(
       `${chalk.green("✓")} ${writes.length} variable(s) written. ${chalk.dim(
