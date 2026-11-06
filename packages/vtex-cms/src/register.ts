@@ -23,6 +23,8 @@ import { loginCommand, whoamiCommand } from "./commands/login.ts";
 import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
 import { openCommand } from "./commands/open.ts";
 import {
+  webopsDeploysLsCommand,
+  webopsDeploysShowCommand,
   webopsEnvGetCommand,
   webopsEnvLsCommand,
   webopsEnvRmCommand,
@@ -472,6 +474,51 @@ export function registerCommands(cmd: Command): Command {
                     await webopsEnvRmCommand(keys, {
                       yes: Boolean(opts.yes),
                       project: opts.project,
+                    }),
+                  );
+                }),
+            ),
+        )
+        .addCommand(
+          new Command("deploys")
+            .description("Builds of the project: list them, or open one with its steps and logs.")
+            .addCommand(
+              new Command("ls")
+                .description(
+                  "Recent builds, newest first: status, production or preview, branch@commit, duration, which one is live, and why it failed.",
+                )
+                .option("--limit <n>", "How many", (v) => Number.parseInt(v, 10), 10)
+                .option("--production", "Only production builds", false)
+                .option("--branch <name>", "Only builds of this branch")
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .option("--json", "Emit structured JSON instead of human-readable text", false)
+                .action(async (opts) => {
+                  process.exit(
+                    await webopsDeploysLsCommand({
+                      limit: opts.limit,
+                      production: Boolean(opts.production),
+                      branch: opts.branch,
+                      project: opts.project,
+                      json: Boolean(opts.json),
+                    }),
+                  );
+                }),
+            )
+            .addCommand(
+              new Command("show")
+                .description(
+                  "One build with every step's status and log (the newest when no id is given). A failure with only the pre-build scan in the log failed before compiling.",
+                )
+                .argument("[id]", "Deployment id (from `deploys ls`)")
+                .option("--tail <n>", "Log lines per step", (v) => Number.parseInt(v, 10), 60)
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .option("--json", "Emit structured JSON instead of human-readable text", false)
+                .action(async (id, opts) => {
+                  process.exit(
+                    await webopsDeploysShowCommand(id, {
+                      tail: opts.tail,
+                      project: opts.project,
+                      json: Boolean(opts.json),
                     }),
                   );
                 }),

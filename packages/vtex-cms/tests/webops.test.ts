@@ -5,6 +5,9 @@ import {
   type WebopsRequest,
   createSecret,
   deleteSecret,
+  getDeployment,
+  getDeploymentStep,
+  listDeployments,
   listSecretKeys,
   maskValue,
   parseAssignments,
@@ -158,5 +161,29 @@ describe("webops env set", () => {
     }
     expect(calls).toEqual([]);
     expect(errors.join("\n")).toMatch(/empty values: B/);
+  });
+});
+
+describe("deployment calls", () => {
+  it("lists with the filters the Admin uses, newest first", async () => {
+    const { call, calls } = recorder(() => ({ deployments: [{ id: "d1" }] }));
+    await expect(
+      listDeployments(cfg, "p1", { perPage: 3, environment: "production", branch: "main" }, call),
+    ).resolves.toEqual([{ id: "d1" }]);
+    expect(calls[0]?.path).toBe(
+      "projects/p1/deployments?page=1&perPage=3&sortBy=desc&environment=production&branch=main",
+    );
+  });
+
+  it("reads a deployment and one step's log", async () => {
+    const { call, calls } = recorder(() => ({ id: "x", buildInfo: { logs: "line" } }));
+    await getDeployment(cfg, "p1", "d1", call);
+    await expect(getDeploymentStep(cfg, "p1", "d1", "s1", call)).resolves.toMatchObject({
+      buildInfo: { logs: "line" },
+    });
+    expect(calls.map((c) => c.path)).toEqual([
+      "projects/p1/deployments/d1",
+      "projects/p1/deployments/d1/steps/s1",
+    ]);
   });
 });

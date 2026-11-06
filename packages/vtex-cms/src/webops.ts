@@ -64,7 +64,33 @@ export interface Deployment {
   current?: boolean;
   status?: string;
   createdAt?: string;
-  meta?: { branch?: string; commit?: string; description?: string };
+  finishedAt?: string | null;
+  duration?: number | null;
+  branch?: string;
+  source?: string;
+  meta?: {
+    branch?: string;
+    commit?: string;
+    description?: string;
+    failureReason?: string;
+    failureDetail?: string;
+  };
+}
+
+export interface DeploymentStep {
+  id: string;
+  name?: string;
+  status?: string;
+  duration?: number | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  isOptional?: boolean;
+  /** The step's log lives here, not in `output` (which the API leaves null). */
+  buildInfo?: { logs?: string; duration?: string; stepStatus?: string } | null;
+}
+
+export interface DeploymentDetail extends Deployment {
+  steps?: DeploymentStep[];
 }
 
 async function listProjects(
@@ -176,16 +202,58 @@ export async function deleteSecret(
   });
 }
 
+export async function listDeployments(
+  cfg: Config,
+  projectId: string,
+  filter: { perPage?: number; environment?: "production" | "preview"; branch?: string } = {},
+  call: WebopsCaller = callWebops,
+): Promise<Deployment[]> {
+  const params = new URLSearchParams({
+    page: "1",
+    perPage: String(filter.perPage ?? 10),
+    sortBy: "desc",
+  });
+  if (filter.environment) params.set("environment", filter.environment);
+  if (filter.branch) params.set("branch", filter.branch);
+  const res = await call<{ deployments?: Deployment[] }>(cfg, {
+    path: `projects/${projectId}/deployments?${params.toString()}`,
+  });
+  return Array.isArray(res.deployments) ? res.deployments : [];
+}
+
 export async function listProductionDeployments(
   cfg: Config,
   projectId: string,
   perPage = 5,
   call: WebopsCaller = callWebops,
 ): Promise<Deployment[]> {
-  const res = await call<{ deployments?: Deployment[] }>(cfg, {
-    path: `projects/${projectId}/deployments?page=1&perPage=${perPage}&environment=production&sortBy=desc`,
+  return listDeployments(cfg, projectId, { perPage, environment: "production" }, call);
+}
+
+/**
+ * One deployment with its steps. Each step's log is fetched separately: the detail answer carries
+ * the step list, and `steps/{id}` carries `buildInfo.logs`. A build that fails before compiling
+ * (an infrastructure failure) shows only the pre-build scan there — that absence is the diagnosis.
+ */
+export async function getDeployment(
+  cfg: Config,
+  projectId: string,
+  deploymentId: string,
+  call: WebopsCaller = callWebops,
+): Promise<DeploymentDetail> {
+  return call<DeploymentDetail>(cfg, { path: `projects/${projectId}/deployments/${deploymentId}` });
+}
+
+export async function getDeploymentStep(
+  cfg: Config,
+  projectId: string,
+  deploymentId: string,
+  stepId: string,
+  call: WebopsCaller = callWebops,
+): Promise<DeploymentStep> {
+  return call<DeploymentStep>(cfg, {
+    path: `projects/${projectId}/deployments/${deploymentId}/steps/${stepId}`,
   });
-  return Array.isArray(res.deployments) ? res.deployments : [];
 }
 
 export async function redeploy(
