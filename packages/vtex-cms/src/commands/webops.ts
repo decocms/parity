@@ -113,6 +113,17 @@ export async function webopsEnvSetCommand(
       console.error(chalk.red("Nothing to set. Pass KEY=value pairs or --file <dotenv>."));
       return 1;
     }
+    // WebOps answers 400 for an empty value (secretValue min length 1). Refusing here, before the
+    // first write, keeps a batch from stopping halfway with some keys written and some not.
+    const empty = [...wanted].filter(([, value]) => value === "").map(([key]) => key);
+    if (empty.length > 0) {
+      console.error(
+        chalk.red(
+          `WebOps does not accept empty values: ${empty.join(", ")}. Leave them unset (an unset variable reads as empty in the build) or remove them with \`webops env rm\`.`,
+        ),
+      );
+      return 1;
+    }
     const t = await target(opts, call);
     if (!t) return 1;
     const existing = new Set((await listSecretKeys(t.cfg, t.projectId, call)).map((k) => k.key));

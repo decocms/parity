@@ -129,3 +129,20 @@ describe("maskValue", () => {
     expect(maskValue("SENSEDIA_CLIENT_ID", "abc")).toBe("•••");
   });
 });
+
+describe("webops env set", () => {
+  it("refuses empty values before calling the API", async () => {
+    const { webopsEnvSetCommand } = await import("../src/commands/webops.ts");
+    const { call, calls } = recorder();
+    const errors: string[] = [];
+    const original = console.error;
+    console.error = (msg: string) => errors.push(String(msg));
+    try {
+      await expect(webopsEnvSetCommand(["A=1", "B="], {}, call)).resolves.toBe(1);
+    } finally {
+      console.error = original;
+    }
+    expect(calls).toEqual([]);
+    expect(errors.join("\n")).toMatch(/empty values: B/);
+  });
+});
