@@ -9,8 +9,12 @@ import {
   callWebops,
   createSecret,
   deleteSecret,
+  type Deployment,
+  getDeployment,
+  getDeploymentStep,
   getSecret,
   isWriteOnly,
+  listDeployments,
   listProductionDeployments,
   listSecretKeys,
   maskValue,
@@ -246,6 +250,105 @@ export async function webopsRedeployCommand(
     }
     await redeploy(t.cfg, t.projectId, last.id, call);
     console.log(`${chalk.green("✓")} redeploy started for ${what}`);
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+function statusColor(status: string | undefined): string {
+  const st = status ?? "?";
+  if (/SUCCESS/.test(st)) return chalk.green(st);
+  if (/FAIL|ERROR|CANCEL/.test(st)) return chalk.red(st);
+  return chalk.yellow(st);
+}
+
+function deploymentLine(d: Deployment): string {
+  const when = (d.createdAt ?? "").replace("T", " ").slice(0, 16);
+  const branch = d.meta?.branch ?? d.branch ?? "?";
+  const commit = (d.meta?.commit ?? "").slice(0, 7);
+  const took = typeof d.duration === "number" ? `${Math.round(d.duration / 60)}m` : "";
+  const env = d.production ? "prod" : "preview";
+  const live = d.current ? chalk.cyan(" ● live") : "";
+  const why = d.meta?.failureReason ? chalk.red(` — ${d.meta.failureReason}`) : "";
+  return `${d.id}  ${when}  ${statusColor(d.status)}  ${env}  ${branch}@${commit}  ${took}${live}${why}`;
+}
+
+/** Recent builds, newest first: status, where, how long, and why it failed when it did. */
+export async function webopsDeploysLsCommand(
+  opts: ProjectOpts & { limit?: number; production?: boolean; branch?: string },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const rows = await listDeployments(
+      t.cfg,
+      t.projectId,
+      {
+        perPage: opts.limit ?? 10,
+        ...(opts.production ? { environment: "production" as const } : {}),
+        ...(opts.branch ? { branch: opts.branch } : {}),
+      },
+      call,
+    );
+    if (opts.json) {
+      console.log(JSON.stringify({ project: t.projectId, deployments: rows }, null, 2));
+      return 0;
+    }
+    console.log(chalk.dim(`${t.label} · ${rows.length} deployment(s)`));
+    for (const d of rows) console.log(deploymentLine(d));
+    return 0;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * One build in full: every step with its status and log. Without an id, the newest build — the one
+ * someone is asking about when they say "the deploy failed".
+ */
+export async function webopsDeploysShowCommand(
+  deploymentId: string | undefined,
+  opts: ProjectOpts & { tail?: number },
+  call: WebopsCaller = callWebops,
+): Promise<number> {
+  try {
+    const t = await target(opts, call);
+    if (!t) return 1;
+    const id =
+      deploymentId ?? (await listDeployments(t.cfg, t.projectId, { perPage: 1 }, call))[0]?.id;
+    if (!id) {
+      console.error(chalk.red(`${t.label} has no deployments.`));
+      return 1;
+    }
+    const detail = await getDeployment(t.cfg, t.projectId, id, call);
+    const steps = await Promise.all(
+      (detail.steps ?? []).map((st) => getDeploymentStep(t.cfg, t.projectId, id, st.id, call)),
+    );
+    if (opts.json) {
+      console.log(JSON.stringify({ ...detail, steps }, null, 2));
+      return 0;
+    }
+    console.log(chalk.dim(t.label));
+    console.log(deploymentLine(detail));
+    if (detail.meta?.description) console.log(chalk.dim(`  ${detail.meta.description}`));
+    if (detail.meta?.failureDetail) console.log(chalk.red(`  ${detail.meta.failureDetail}`));
+    const tail = opts.tail ?? 60;
+    for (const st of steps) {
+      const took = typeof st.duration === "number" ? ` ${st.duration}s` : "";
+      console.log(`\n${chalk.bold(st.name ?? st.id)} ${statusColor(st.status)}${took}`);
+      const logs = st.buildInfo?.logs?.trimEnd() ?? "";
+      if (!logs) {
+        console.log(chalk.dim("  (no log)"));
+        continue;
+      }
+      const lines = logs.split("\n");
+      if (lines.length > tail) {
+        console.log(chalk.dim(`  … ${lines.length - tail} earlier line(s); --tail to see more`));
+      }
+      for (const line of lines.slice(-tail)) console.log(`  ${line}`);
+    }
     return 0;
   } catch (err) {
     return fail(err);

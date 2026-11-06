@@ -104,6 +104,7 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `vtex-cms push` | Commit it back — dry run unless `--yes` |
 | `vtex-cms restore` | Re-commit a backup file against the entry's current head — the real rollback |
 | `vtex-cms webops env ls\|get\|set\|rm` | The account's FastStore WebOps environment variables — `set` takes `KEY=value` pairs or `--file .env`, shows create / update / unchanged, dry run unless `--yes` |
+| `vtex-cms webops deploys ls\|show [id]` | Recent builds (status, prod/preview, branch@commit, duration, which is live, failure reason) and one build's steps with their logs |
 | `vtex-cms webops redeploy` | Rebuild the current production deployment so new variables reach the site — dry run unless `--yes` |
 | `vtex-cms undo` | **Deprecated.** Deletes via the platform's `undo` endpoint — **not** a revert. Use `rm` or `restore` |
 
@@ -522,6 +523,8 @@ vtex-cms webops env ls --values                      # names and values, credent
 vtex-cms webops env set --file market.env            # plan: + create, ~ update (was …), = unchanged
 vtex-cms webops env set NEXT_PUBLIC_SESSION_LOCALE=es-PE --yes
 vtex-cms webops redeploy --yes                       # rebuild production with the new values
+vtex-cms webops deploys ls --limit 5                 # did it go live? which one failed, and why
+vtex-cms webops deploys show                         # newest build: every step and its log
 ```
 
 - The API is the one the WebOps Admin calls; the list endpoint returns names only, so `ls --values`
@@ -529,7 +532,11 @@ vtex-cms webops redeploy --yes                       # rebuild production with t
 - Values whose name looks like a credential (`*TOKEN*`, `*SECRET*`, `*_KEY`, `APP_KEY`, client and
   tenant ids) are masked in every output; `--reveal` prints them.
 - An account with more than one WebOps project is refused until `--project <id>` says which.
-- Variables are typed `text`, the type the Admin writes.
+- Variables are typed `text`, the type the Admin writes. `secret`-typed ones are write-only: the
+  API never returns their value, so they show as not readable and `set` says it replaces them.
+- A step's log is `buildInfo.logs` on `deployments/{id}/steps/{stepId}`. A failed build whose log
+  holds only the pre-build scan never started compiling — an infrastructure failure, usually fixed
+  by `redeploy`.
 
 ## Not here on purpose
 
