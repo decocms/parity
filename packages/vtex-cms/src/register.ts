@@ -23,6 +23,13 @@ import { loginCommand, whoamiCommand } from "./commands/login.ts";
 import { mediaRehostCommand, mediaScanCommand } from "./commands/media.ts";
 import { openCommand } from "./commands/open.ts";
 import {
+  webopsEnvGetCommand,
+  webopsEnvLsCommand,
+  webopsEnvRmCommand,
+  webopsEnvSetCommand,
+  webopsRedeployCommand,
+} from "./commands/webops.ts";
+import {
   localesCommand,
   logCommand,
   schemaLsCommand,
@@ -384,6 +391,102 @@ export function registerCommands(cmd: Command): Command {
                   yes: Boolean(opts.yes),
                   json: Boolean(opts.json),
                 }),
+              );
+            }),
+        ),
+    )
+    .addCommand(
+      new Command("webops")
+        .description(
+          "FastStore WebOps project of the account: its environment variables and production redeploy. Uses the same login as every other command.",
+        )
+        .addCommand(
+          new Command("env")
+            .description("Environment variables of the storefront build.")
+            .addCommand(
+              new Command("ls")
+                .description(
+                  "List the variable names. --values also reads each value (credentials masked unless --reveal).",
+                )
+                .option("--values", "Read and print each value", false)
+                .option("--reveal", "Do not mask credentials", false)
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .option("--json", "Emit structured JSON instead of human-readable text", false)
+                .action(async (opts) => {
+                  process.exit(
+                    await webopsEnvLsCommand({
+                      values: Boolean(opts.values),
+                      reveal: Boolean(opts.reveal),
+                      project: opts.project,
+                      json: Boolean(opts.json),
+                    }),
+                  );
+                }),
+            )
+            .addCommand(
+              new Command("get")
+                .description("Print one variable's value (credentials masked unless --reveal).")
+                .argument("<key>", "Variable name")
+                .option("--reveal", "Do not mask credentials", false)
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .option("--json", "Emit structured JSON instead of human-readable text", false)
+                .action(async (key, opts) => {
+                  process.exit(
+                    await webopsEnvGetCommand(key, {
+                      reveal: Boolean(opts.reveal),
+                      project: opts.project,
+                      json: Boolean(opts.json),
+                    }),
+                  );
+                }),
+            )
+            .addCommand(
+              new Command("set")
+                .description(
+                  "Create or update variables from KEY=value pairs and/or a dotenv file. Shows create / update / unchanged first. Dry run unless --yes. Takes effect on the next build.",
+                )
+                .argument("[assignments...]", "KEY=value pairs")
+                .option("--file <path>", "Dotenv file with KEY=value lines")
+                .option("--yes", "Actually write. Without it, this is a dry run.", false)
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .option("--json", "Emit structured JSON instead of human-readable text", false)
+                .action(async (assignments, opts) => {
+                  process.exit(
+                    await webopsEnvSetCommand(assignments ?? [], {
+                      file: opts.file,
+                      yes: Boolean(opts.yes),
+                      project: opts.project,
+                      json: Boolean(opts.json),
+                    }),
+                  );
+                }),
+            )
+            .addCommand(
+              new Command("rm")
+                .description("Delete variables. Dry run unless --yes.")
+                .argument("<keys...>", "Variable names")
+                .option("--yes", "Actually delete. Without it, this is a dry run.", false)
+                .option("--project <id>", "WebOps project id, when the account has more than one")
+                .action(async (keys, opts) => {
+                  process.exit(
+                    await webopsEnvRmCommand(keys, {
+                      yes: Boolean(opts.yes),
+                      project: opts.project,
+                    }),
+                  );
+                }),
+            ),
+        )
+        .addCommand(
+          new Command("redeploy")
+            .description(
+              "Rebuild the current production deployment, so new variables take effect. Dry run unless --yes.",
+            )
+            .option("--yes", "Actually trigger the build. Without it, this is a dry run.", false)
+            .option("--project <id>", "WebOps project id, when the account has more than one")
+            .action(async (opts) => {
+              process.exit(
+                await webopsRedeployCommand({ yes: Boolean(opts.yes), project: opts.project }),
               );
             }),
         ),

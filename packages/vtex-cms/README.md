@@ -103,6 +103,8 @@ and updates, so a brand-new route is a commit with an entry id nobody has used y
 | `vtex-cms diff` | A pulled file against the branch it came from |
 | `vtex-cms push` | Commit it back — dry run unless `--yes` |
 | `vtex-cms restore` | Re-commit a backup file against the entry's current head — the real rollback |
+| `vtex-cms webops env ls\|get\|set\|rm` | The account's FastStore WebOps environment variables — `set` takes `KEY=value` pairs or `--file .env`, shows create / update / unchanged, dry run unless `--yes` |
+| `vtex-cms webops redeploy` | Rebuild the current production deployment so new variables reach the site — dry run unless `--yes` |
 | `vtex-cms undo` | **Deprecated.** Deletes via the platform's `undo` endpoint — **not** a revert. Use `rm` or `restore` |
 
 ### `doctor` — run this first
@@ -505,6 +507,29 @@ Three things worth knowing:
   rule the interactive CLI suggests. `--version` overrides it.
 - **The local `schema.json` is never deleted.** The interactive CLI's last prompt does, defaulting
   to yes, which is a footgun the moment the upload needs to be re-run or diffed later.
+
+## WebOps environment variables
+
+A new market's storefront is one WebOps project per account, and its build reads everything that
+differs between markets — account, locale, currency, which Master Data entities the BFF may write —
+from environment variables. `NEXT_PUBLIC_*` ones are inlined at build time, so a value set in the
+Admin does nothing until the next production build. Setting a dozen of them by hand per market, then
+remembering to rebuild, was the slow step; `webops` does both from the same login the rest of this
+CLI uses.
+
+```sh
+vtex-cms webops env ls --values                      # names and values, credentials masked
+vtex-cms webops env set --file market.env            # plan: + create, ~ update (was …), = unchanged
+vtex-cms webops env set NEXT_PUBLIC_SESSION_LOCALE=es-PE --yes
+vtex-cms webops redeploy --yes                       # rebuild production with the new values
+```
+
+- The API is the one the WebOps Admin calls; the list endpoint returns names only, so `ls --values`
+  and `set` read each value with one request per key.
+- Values whose name looks like a credential (`*TOKEN*`, `*SECRET*`, `*_KEY`, `APP_KEY`, client and
+  tenant ids) are masked in every output; `--reveal` prints them.
+- An account with more than one WebOps project is refused until `--project <id>` says which.
+- Variables are typed `text`, the type the Admin writes.
 
 ## Not here on purpose
 
