@@ -623,11 +623,6 @@ together. Left open, by dependency rather than by effort:
   a `--cep` typed now overrides it for cand only, so the sides can differ. Nothing warns.
 - **Prod-side learning is skipped.** `learned-selectors.json` is not promoted from the golden's prod
   flows (they were promoted when it was recorded).
-- **Pass membership is read from screenshot filenames** (`visual-`, `extra-`), because
-  `PageCapture` records no "which pass". A `pass` field on the capture would remove the convention.
-- **`--record` marks the extra-vitals pages' screenshots as missing.** They are never taken
-  (`skipScreenshot`), yet `missingFiles` counts them, so `replay` and `--golden` warn about files
-  nobody expected. Skip pages captured without a screenshot at record time.
 - **A stale golden is whole-run, not per check.** The run exits 2 and names the requests; it does
   not mark which checks rested on them.
 

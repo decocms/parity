@@ -1360,6 +1360,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   // worker busy until the outer global timeout fired.
                   return;
                 }
+                cap.pass = "extra";
                 allPageCaptures.push(cap);
                 // Also include in a synthetic FlowCapture so the Vitals tab picks it up
                 allFlowCaptures.push({
@@ -1503,6 +1504,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   scrollToLoad: true,
                   pairKey: task.pairKey,
                 });
+                cap.pass = "visual";
                 allPageCaptures.push(cap);
                 if (existsSync(screenshotPath)) {
                   visualProbes.set(

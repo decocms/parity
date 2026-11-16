@@ -32,17 +32,8 @@ export interface GoldenPagePair {
   cand: string;
 }
 
-// The capture passes encode their origin in the screenshot filename (run.ts: `visual-…` for the
-// visual pass, `extra-…` for the extra-vitals pass; flow screenshots are named after the flow
-// step). PageCapture carries no "which pass" field, and adding one would be a report change for
-// the sake of this feature. If a pass is renamed in run.ts, `planGoldenRun`'s tests fail loudly.
-const VISUAL_PREFIX = "visual-";
-const EXTRA_PREFIX = "extra-";
-// A recording copies files as `files/NNNN-<original name>` (capture-store `rel`), so the counter
-// has to come off before the prefix means anything.
-const shotName = (p: PageCapture) => basename(p.screenshotPath).replace(/^\d{4}-/, "");
-const isVisualPage = (p: PageCapture) => shotName(p).startsWith(VISUAL_PREFIX);
-const isExtraPage = (p: PageCapture) => shotName(p).startsWith(EXTRA_PREFIX);
+const isVisualPage = (p: PageCapture) => p.pass === "visual";
+const isExtraPage = (p: PageCapture) => p.pass === "extra";
 
 function pathname(url: string): string {
   try {
@@ -164,6 +155,24 @@ export function planGoldenRun(rec: LoadedRecording, input: GoldenPlanInput): Gol
     return plan;
   }
 
+  // No fallback for a recording made before `PageCapture.pass` existed: guessing would treat its
+  // visual and extra pages as flow pages, and the run would compare the wrong pages without
+  // saying so. Detectable because a page of a pass sits in no flow (the extra pass also wraps
+  // each page in a synthetic one-page flow, so it alone cannot be told apart — but then only
+  // flow-shaped pages exist and the plan is the same as with the field).
+  const inFlow = new Set(
+    prodFlows.flatMap((f) => f.pages.map((p) => `${p.viewport} ${p.url} ${p.screenshotPath}`)),
+  );
+  const outsideFlows = prodPages.filter(
+    (p) => !inFlow.has(`${p.viewport} ${p.url} ${p.screenshotPath}`),
+  );
+  if (outsideFlows.length > 0 && !prodPages.some((p) => p.pass !== undefined)) {
+    errors.push(
+      "the golden was recorded before the capture pass was stored on each page; record it again",
+    );
+    return plan;
+  }
+
   const inRun = (p: PageCapture) => plan.viewports.has(p.viewport);
 
   if (input.visualPagesLimit > 0) {
@@ -234,8 +243,8 @@ export function makeRelocator(destDir: string): (path: string) => string {
     let out = p;
     if (existsSync(p)) {
       mkdirSync(destDir, { recursive: true });
-      // The original name stays (counter removed): `visual-`/`extra-` is how a golden recorded
-      // from THIS run's merged context finds its passes again. A clash gets a suffix, not a prefix.
+      // Keep the original name for readability; the recording's `NNNN-` counter is dropped. A
+      // clash (two source dirs, one basename) gets a numeric suffix.
       const name = basename(p).replace(/^\d{4}-/, "");
       const dot = name.lastIndexOf(".");
       const stem = dot > 0 ? name.slice(0, dot) : name;

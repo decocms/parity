@@ -90,9 +90,14 @@ function fixture(base: string, over: { prodHtml?: string; candHtml?: string } = 
     });
   const mk = (side: "prod" | "cand") => {
     const flowHome = page(side, "/", "homepage", {});
-    const v1 = page(side, "/", "visual-_root", { pairKey: "/" });
-    const v2 = page(side, side === "prod" ? "/a" : "/b", "visual-_a", { pairKey: "/a" });
-    const extra = page(side, "/x", "extra-_x", {});
+    const v1 = page(side, "/", "visual-_root", { pairKey: "/", pass: "visual" });
+    const v2 = page(side, side === "prod" ? "/a" : "/b", "visual-_a", {
+      pairKey: "/a",
+      pass: "visual",
+    });
+    // never written, as with the real extra pass (skipScreenshot)
+    const extra = page(side, "/x", "extra-_x", { pass: "extra" });
+    rmSync(extra.screenshotPath);
     const pages = [flowHome, v1, v2, extra];
     const flows: FlowCapture[] = [
       { flow: "homepage", side, viewport: "mobile", pages: [flowHome], totalDurationMs: 1 },
@@ -103,7 +108,7 @@ function fixture(base: string, over: { prodHtml?: string; candHtml?: string } = 
   const prod = mk("prod");
   const cand = mk("cand");
   const probes = new Map<string, CaptureResult>();
-  for (const p of prod.pages.filter((x) => x.screenshotPath.includes("visual-"))) {
+  for (const p of prod.pages.filter((x) => x.pass === "visual")) {
     probes.set(
       p.screenshotPath,
       probe(
@@ -112,7 +117,7 @@ function fixture(base: string, over: { prodHtml?: string; candHtml?: string } = 
       ),
     );
   }
-  for (const p of cand.pages.filter((x) => x.screenshotPath.includes("visual-"))) {
+  for (const p of cand.pages.filter((x) => x.pass === "visual")) {
     probes.set(p.screenshotPath, probe(p.screenshotPath, null));
   }
   const ctx = makeContext({
@@ -226,10 +231,26 @@ describe("planGoldenRun: what cand is captured at", () => {
     expect(only.visualPaths).toEqual([{ prod: "/a", cand: "/zzz" }]);
   });
 
+  it("refuses a golden recorded before the pass was stored, instead of guessing", async () => {
+    const f = fixture(tmp());
+    const strip = (p: PageCapture): PageCapture => ({ ...p, pass: undefined });
+    f.ctx.prodPages = f.ctx.prodPages.map(strip);
+    const rec = await recorded(f);
+    expect(planGoldenRun(rec, input()).errors.join()).toMatch(/before the capture pass was stored/);
+  });
+
+  it("a golden with no pass pages at all (every page is a flow's) is not refused", async () => {
+    const f = fixture(tmp());
+    f.ctx.prodPages = [f.ctx.prodFlows[0]?.pages[0] as PageCapture];
+    f.ctx.visualProbes = undefined;
+    const rec = await recorded(f);
+    expect(planGoldenRun(rec, input()).errors.join()).not.toMatch(/capture pass/);
+  });
+
   it("warns, rather than silently passing, when there are no visual pages", async () => {
     const base = tmp();
     const f = fixture(base);
-    f.ctx.prodPages = f.ctx.prodPages.filter((p) => !p.screenshotPath.includes("visual-"));
+    f.ctx.prodPages = f.ctx.prodPages.filter((p) => p.pass !== "visual");
     f.ctx.visualProbes = undefined;
     const rec = await recorded(f);
     expect(planGoldenRun(rec, input()).warnings.join()).toMatch(/no visual-pass pages/);
@@ -314,9 +335,12 @@ describe("mergeGoldenContext", () => {
       { pages: [], flows: [], visualProbes: new Map() },
       makeRelocator(dest),
     );
-    for (const p of m.pages) expect(p.screenshotPath.startsWith(dest)).toBe(true);
+    // the extra pass has no screenshot file to copy, so it keeps its path
+    for (const p of m.pages.filter((x) => x.pass !== "extra")) {
+      expect(p.screenshotPath.startsWith(dest)).toBe(true);
+    }
     // the pass prefix survives, so a recording of this merged context is itself a usable golden
-    expect(m.pages.filter((p) => basename(p.screenshotPath).startsWith("visual-"))).toHaveLength(2);
+    expect(m.pages.filter((p) => p.pass === "visual")).toHaveLength(2);
     const repeats = [...(m.visualProbes?.values() ?? [])].map((v) => v.repeatScreenshot);
     expect(repeats.length).toBe(2);
     for (const r of repeats) {
@@ -430,7 +454,7 @@ describe("a merged golden context through runAllChecks", () => {
     const base = tmp();
     const f = fixture(base, { prodHtml: ICON_HTML, candHtml });
     // The recording's prod half: one page pair, no visual pass.
-    f.ctx.prodFlows = [];
+    f.ctx.prodFlows = [f.ctx.prodFlows[0] as FlowCapture]; // its page is the flow's, as in a real run
     f.ctx.candFlows = [];
     f.ctx.visualProbes = undefined;
     f.ctx.prodPages = [f.ctx.prodPages[0] as PageCapture];
@@ -445,7 +469,7 @@ describe("a merged golden context through runAllChecks", () => {
     const rec = (loaded as { rec: Awaited<ReturnType<typeof recorded>> }).rec;
     const plan = planGoldenRun(
       rec,
-      input({ flows: [], checkNames: new Set(NAMES), visualPagesLimit: 0, vitalsPagesLimit: 0 }),
+      input({ checkNames: new Set(NAMES), visualPagesLimit: 0, vitalsPagesLimit: 0 }),
     );
     expect(plan.errors).toEqual([]);
     const m = mergeGoldenContext(

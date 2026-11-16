@@ -203,6 +203,14 @@ export const PageCapture = z.object({
    * instead of one comparison. Set by an explicit page pair; absent otherwise.
    */
   pairKey: z.string().optional(),
+  /**
+   * Which capture pass of `parity run` produced this page: `extra` (the extra-vitals pass, which
+   * captures with `skipScreenshot`, so `screenshotPath` names a file that was never written) or
+   * `visual` (the visual-diff pass). Absent = captured by a flow. `--golden` reads it to know
+   * which prod pages belong to which pass, and `--record` reads it to know an `extra` page's
+   * missing screenshot is expected.
+   */
+  pass: z.enum(["extra", "visual"]).optional(),
   /** Which build served this page (see `engine/variant.ts`). Absent when the page never answered. */
   variant: VariantFingerprint.optional(),
 });

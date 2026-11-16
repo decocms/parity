@@ -168,14 +168,14 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   let n = 0;
   // One destination per source path: a page screenshot is also its visualProbes key, and every
   // reference to it has to land on the same relative string.
-  const rel = (p: string): string => {
+  const rel = (p: string, expectedAbsent = false): string => {
     if (p === "") return ""; // flow-error steps carry "" — it means "no screenshot", keep it
     const hit = copied.get(p);
     if (hit !== undefined) return hit;
     // Counter prefix: two different dirs can hold the same basename.
     const dest = `files/${String(++n).padStart(4, "0")}-${basename(p)}`;
     if (existsSync(p)) copyFileSync(p, join(dir, dest));
-    else missing.push({ path: dest, original: p });
+    else if (!expectedAbsent) missing.push({ path: dest, original: p });
     copied.set(p, dest);
     return dest;
   };
@@ -185,7 +185,10 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     const { harPath, tracePath, ...rest } = c;
     if (harPath) omitted.har++;
     if (tracePath) omitted.trace++;
-    return { ...rest, screenshotPath: rel(c.screenshotPath) };
+    // The extra-vitals pass captures with `skipScreenshot`, so its path names a file that was never
+    // written: that is not a lost artifact, and listing it would make every recording read as
+    // having missing files.
+    return { ...rest, screenshotPath: rel(c.screenshotPath, c.pass === "extra") };
   };
   // `detail` (z.record(unknown)) is copied as-is. Checked every writer under src/engine/flows/
   // (simple, cart-interactions, purchase-journey, spa-navigation, checkout, sweep-probe) and

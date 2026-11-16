@@ -51,7 +51,10 @@ input instead, at the seam right before `runAllChecks`:
                  -repeat.png; every path in context.json is relative to <dir>
 ```
 
-- A referenced file that did not exist is listed in `missingFiles`, never dropped silently.
+- A referenced file that did not exist is listed in `missingFiles`, never dropped silently. The exception is a page whose `pass` is `extra` (the extra-vitals pass captures with
+  `skipScreenshot`, so its screenshot path never had a file): it is not listed.
+- `PageCapture.pass` (`extra` | `visual`, absent = captured by a flow) records which capture pass of
+  `parity run` made a page; `--golden` needs it and refuses a recording made before it existed.
 - HAR, trace and video files are not copied; `omittedArtifacts` counts them.
 - `rc.pin` is dropped whole (pin values are often bypass tokens). Request headers and
   `set-cookie` are never written to `fetch.json`; replay matches on method + URL.
