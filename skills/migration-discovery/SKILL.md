@@ -116,7 +116,9 @@ Ask `scout` with `task: "find-conventions"`. Must read:
 
 Extract from these:
 - **rules**: lines that say "never", "always", "must", "obey", "required" (first 10)
-- **gates**: scripts that block commits/PRs (`pre-commit`, `pre-push`, `quality:guard`)
+- **gates**: scripts that block commits/PRs (`pre-commit`, `pre-push`, `quality:guard`),
+  as that tool's commands in run order — see `skills/migration-orchestrator/package-manager.md`
+- **packageManager**: from the lockfile, not README prose (same file)
 
 Then append these baseline rules for storefront targets, unless the target
 already states them:

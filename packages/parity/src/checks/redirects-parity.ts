@@ -1,4 +1,4 @@
-import type { CheckResult, Issue } from "../types/schema.ts";
+import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 
@@ -13,7 +13,12 @@ import { pairCaptures } from "./lib/pairing.ts";
  * Uses `PageCapture.url` (requested) vs `.finalUrl` (after following
  * redirects) — both already captured, no new capture-side work. Compares
  * PATHS only (query/hash stripped, host ignored) so a prod→cand domain
- * change alone never counts as a destination mismatch.
+ * change alone never counts as a destination mismatch. The query gets its
+ * own comparison (`droppedQueryParams`), scoped to what the shopper sent.
+ *
+ * Not covered: 301 vs 302. `PageCapture.status` is the final page's status,
+ * not each hop's, so a permanent redirect ported as temporary is invisible
+ * here until the capture records the chain.
  */
 export function redirectsParity(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -39,10 +44,23 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
         page: pair.key,
         check: "redirects-parity",
         summary: `prod redireciona ${pair.key} para ${pathOf(pair.prod.finalUrl)}, candidato não redireciona (serve o próprio caminho)`,
-        suggestedFix:
-          "Confirme se a tabela de redirects legada foi migrada para este caminho.",
+        suggestedFix: "Confirme se a tabela de redirects legada foi migrada para este caminho.",
       });
       continue;
+    }
+
+    const dropped = droppedQueryParams(pair.prod, pair.cand);
+    if (dropped.length > 0) {
+      issues.push({
+        id: `redirect:query-dropped:${pair.key}`,
+        severity: "medium",
+        category: "seo",
+        page: pair.key,
+        check: "redirects-parity",
+        summary: `Redirect de ${pair.key} perde a query no candidato: ${dropped.join(", ")} (prod mantém no destino)`,
+        suggestedFix:
+          "Repasse a query string da URL pedida ao destino do redirect (filtros e atribuição de campanha dependem dela).",
+      });
     }
 
     const prodDest = pathOf(pair.prod.finalUrl);
@@ -60,6 +78,13 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
     }
   }
 
+  // Nothing redirected on prod means nothing was compared. That used to come back
+  // `pass`, which reads exactly like "every redirect survived the migration" — the
+  // answer a convergence loop is hoping for, earned by comparing zero redirects.
+  if (redirectsChecked === 0) {
+    return skip(start, "prod não redirecionou nenhuma das páginas capturadas — nada a validar");
+  }
+
   return {
     name: "redirects-parity",
     status: issues.some((i) => i.severity === "high")
@@ -69,12 +94,41 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
         : "pass",
     severity: "high",
     durationMs: Date.now() - start,
-    summary:
-      redirectsChecked === 0
-        ? "prod não redirecionou nenhuma das páginas capturadas — nada a validar"
-        : `${redirectsChecked} redirect(s) de prod verificado(s), ${issues.length} divergência(s)`,
+    summary: `${redirectsChecked} redirect(s) de prod verificado(s), ${issues.length} divergência(s)`,
     issues,
   };
+}
+
+/**
+ * Query params the shopper sent that prod carries to the redirect destination and
+ * the candidate loses. Paths are compared without the query (see `pathOf`), so a
+ * redirect that drops `?color=black` or `?utm_source=…` used to pass as identical:
+ * the filter and the campaign attribution vanish with no visible difference.
+ *
+ * Only params from the REQUESTED URL count, and only those prod itself kept. A
+ * param prod's own hop appended (platforms add markers on the way through) is not
+ * the shopper's, and a param prod also dropped is pre-existing behaviour, not a
+ * migration regression. Compared by key and value, order-insensitive.
+ */
+function droppedQueryParams(prod: PageCapture, cand: PageCapture): string[] {
+  const requested = paramsOf(prod.url);
+  const prodKept = paramsOf(prod.finalUrl);
+  const candKept = paramsOf(cand.finalUrl);
+  const dropped: string[] = [];
+  for (const [key, value] of requested) {
+    if (!prodKept.getAll(key).includes(value)) continue;
+    if (candKept.getAll(key).includes(value)) continue;
+    if (!dropped.includes(key)) dropped.push(key);
+  }
+  return dropped;
+}
+
+function paramsOf(url: string): URLSearchParams {
+  try {
+    return new URL(url).searchParams;
+  } catch {
+    return new URLSearchParams();
+  }
 }
 
 function didRedirect(requested: string, final: string): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, diffConsole } from "../../src/diff/console.ts";
+import { classify, diffConsole, parseSectionCrash } from "../../src/diff/console.ts";
 import type { ConsoleEntry } from "../../src/types/schema.ts";
 
 const e = (text: string, type: ConsoleEntry["type"] = "error"): ConsoleEntry => ({ type, text });
@@ -20,6 +20,41 @@ describe("classify", () => {
     expect(classify(e("Minified React error #425"))).toBe("hydration");
     // #310 (hooks) NÃO é hydration
     expect(classify(e("Minified React error #310"))).toBe("generic");
+  });
+
+  const CRASH =
+    "Error: [CMS] Section \"site/sections/Header/Header.tsx\" crashed: TypeError: Cannot read properties of undefined (reading 'width') at Header (Header.tsx:54:19) at LoadingFallback (Header.tsx:202:13) at SectionErrorBoundary";
+
+  it("a section crash caught by an error boundary is its own class, not hydration", () => {
+    expect(classify(e(CRASH))).toBe("section-crash");
+    expect(classify(e("The above error occurred in the <Footer> component:\n at Footer"))).toBe(
+      "section-crash",
+    );
+    // Hook names in a stack are a possible cause of a mismatch, not a mismatch.
+    expect(classify(e("TypeError at useDevice (hooks.ts:3:1) at Header"))).toBe("generic");
+  });
+
+  it("React's hydration message wins over the generic component line", () => {
+    expect(
+      classify(
+        e(
+          "Hydration failed because the initial UI does not match. The above error occurred in the <div> component",
+        ),
+      ),
+    ).toBe("hydration");
+    expect(classify(e("There was an error while hydrating this Suspense boundary"))).toBe(
+      "hydration",
+    );
+  });
+
+  it("parses the section and the thrown error out of the crash message", () => {
+    expect(parseSectionCrash(CRASH)).toEqual({
+      section: "site/sections/Header/Header.tsx",
+      error: "TypeError: Cannot read properties of undefined (reading 'width')",
+    });
+    expect(parseSectionCrash("The above error occurred in the <Footer> component")).toEqual({
+      section: "Footer",
+    });
   });
 
   it("detecta CSP", () => {

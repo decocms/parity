@@ -22,7 +22,10 @@ import type {
   VisualFinding,
 } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { isUncaptured } from "./lib/captured.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { unitCounts } from "./lib/counts.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * `run`'s visual module, on the `parity heatmap` engine.
@@ -59,8 +62,8 @@ import { pairCaptures } from "./lib/pairing.ts";
  *    250×200 — a banner, a shelf, a section pushed down) is high; ≥ 2,500
  *    (about a 50×50 button or line of text) is medium; smaller is low.
  */
-const HIGH_REGION_PIXELS = 50_000;
-const MEDIUM_REGION_PIXELS = 2_500;
+const HIGH_REGION_PIXELS = TOLERANCES.visual.highRegionPixels.value;
+const MEDIUM_REGION_PIXELS = TOLERANCES.visual.mediumRegionPixels.value;
 
 export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Severity {
   if (f.type === "horizontal-overflow") return "high";
@@ -77,7 +80,7 @@ export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Se
  * heatmap` keeps them — it is a zero-tolerance gate by contract — but `run`
  * files issues people triage, and a speck is not one.
  */
-export const MIN_REGION_PIXELS = 9;
+export const MIN_REGION_PIXELS = TOLERANCES.visual.minRegionPixels.value;
 
 /**
  * A region that cannot be a defect anyone would see: a speck, or an element
@@ -111,6 +114,85 @@ function everyRegionImperceptible(
     prod.boxTree,
     cand.boxTree,
   ).every(isImperceptible);
+}
+
+/**
+ * Page-height difference (widths equal, heights not) — a measured geometric difference, so it is
+ * filed as a finding, not as "could not tell". The pixel comparison still does not run for the
+ * pair: it would only cover the intersection.
+ *
+ * The scale is by what the difference most plausibly IS, on the page's own height:
+ *  - low: under 50 px AND under 2% — a margin, a line of text, a rounding difference.
+ *  - high: 10% or more of prod's height — a whole block of content missing or extra (a shelf, a
+ *    banner, several sections); on a long page that is thousands of px.
+ *  - medium: everything between — a section's worth of drift.
+ * No critical tier: a missing section is already `high` via `visual:sections`, and a critical
+ * would cap the run's score for a measurement that cannot say which content is wrong.
+ * Not in `tolerances.ts` (absent on this base); same shape so it can move there.
+ */
+export const HEIGHT_DIFF_TOLERANCE = {
+  lowMaxPx: {
+    value: 50,
+    unit: "px",
+    basis: "assumed",
+    note: "under this and under lowMaxPct: margin / rounding",
+  },
+  lowMaxPct: {
+    value: 2,
+    unit: "% of prod height",
+    basis: "assumed",
+    note: "paired with lowMaxPx so a short page is not 'low' at 49 px",
+  },
+  highMinPct: {
+    value: 10,
+    unit: "% of prod height",
+    basis: "assumed",
+    note: "at or above: a block of content is missing or extra",
+  },
+} as const;
+
+export function heightDiffSeverity(prodH: number, candH: number): Severity {
+  const delta = Math.abs(candH - prodH);
+  const pct = prodH > 0 ? (delta / prodH) * 100 : 100;
+  if (pct >= HEIGHT_DIFF_TOLERANCE.highMinPct.value) return "high";
+  if (delta < HEIGHT_DIFF_TOLERANCE.lowMaxPx.value && pct < HEIGHT_DIFF_TOLERANCE.lowMaxPct.value) {
+    return "low";
+  }
+  return "medium";
+}
+
+/**
+ * Sections (by `data-section` name) whose rendered height differs between the two box trees, in
+ * prod's page order. Read from the probes the visual pass already took — no extra capture. Only
+ * names the page's deco sections: every other labelled node (a wrapper with an id) differs by the
+ * same total and would drown them.
+ */
+function sectionHeightDeltas(
+  prod: CaptureResult["boxTree"],
+  cand: CaptureResult["boxTree"],
+  sections: ReadonlySet<string>,
+  dpr: number,
+): { name: string; prodH: number; candH: number }[] {
+  if (!prod?.found || !cand?.found) return [];
+  const first = (nodes: typeof prod.nodes) => {
+    const m = new Map<string, (typeof nodes)[number]>();
+    for (const n of nodes)
+      if (n.label && sections.has(n.label) && !m.has(n.label)) m.set(n.label, n);
+    return m;
+  };
+  const c = first(cand.nodes);
+  const out: { name: string; prodH: number; candH: number; y: number }[] = [];
+  for (const [name, p] of first(prod.nodes)) {
+    const cn = c.get(name);
+    if (!cn || Math.abs(cn.rect.height - p.rect.height) < 2) continue;
+    out.push({
+      name,
+      prodH: Math.round(p.rect.height / dpr),
+      candH: Math.round(cn.rect.height / dpr),
+      y: p.rect.y,
+    });
+  }
+  return out.sort((a, b) => a.y - b.y).map(({ y: _y, ...rest }) => rest);
 }
 
 const WHERE_RE = / ?at \d+,\d+ — \d+×\d+/;
@@ -264,6 +346,35 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       candBoxTree: cand.boxTree,
     });
 
+    // Same width, different height: a measured difference, not a failed read (see HEIGHT_DIFF_TOLERANCE).
+    const [pw, ph] = r.size.prod ?? [];
+    const [cw, ch] = r.size.cand ?? [];
+    const heightDiffers =
+      r.verdict === "inconclusive" &&
+      !isUncaptured(pair.prod) &&
+      !isUncaptured(pair.cand) &&
+      pw != null &&
+      cw != null &&
+      ph != null &&
+      ch != null &&
+      pw === cw &&
+      ph !== ch;
+    const sideMissing =
+      isUncaptured(pair.prod) ||
+      isUncaptured(pair.cand) ||
+      !prodProbe ||
+      !candProbe ||
+      !prod.side.screenshot ||
+      !cand.side.screenshot;
+    const notComparedKind: VisualDiffPage["notComparedKind"] | undefined =
+      r.verdict !== "inconclusive"
+        ? undefined
+        : heightDiffers
+          ? "height-differs"
+          : sideMissing
+            ? "not-captured"
+            : "other";
+
     const prodSections = pair.prod.html ? snapshotDom(pair.prod.html).decoSectionsRendered : [];
     const candSections = pair.cand.html ? snapshotDom(pair.cand.html).decoSectionsRendered : [];
     const sectionsOnlyInProd = prodSections.filter((s) => !candSections.includes(s));
@@ -330,6 +441,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       ...(r.noiseFloorPixels != null ? { noiseFloorPixels: r.noiseFloorPixels } : {}),
       ...(r.maskedCoverage != null ? { maskedCoverage: r.maskedCoverage } : {}),
       ...(reason ? { reason } : {}),
+      ...(notComparedKind ? { notComparedKind } : {}),
     });
 
     const evidence: Issue["evidence"] = [
@@ -340,7 +452,36 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         : []),
     ];
 
-    if (r.verdict === "inconclusive") {
+    if (heightDiffers && ph != null && ch != null) {
+      const dpr = prod.side.devicePixelRatio || 1;
+      const prodH = Math.round(ph / dpr);
+      const candH = Math.round(ch / dpr);
+      const delta = candH - prodH;
+      const pct = prodH > 0 ? (delta / prodH) * 100 : 0;
+      const signed = (n: number, d = 0) => `${n > 0 ? "+" : ""}${n.toFixed(d)}`;
+      const named = sectionHeightDeltas(
+        prod.boxTree,
+        cand.boxTree,
+        new Set([...prodSections, ...candSections]),
+        dpr,
+      ).slice(0, 3);
+      issues.push({
+        id: `visual:height:${pair.key}`,
+        severity: heightDiffSeverity(ph, ch),
+        category: "visual",
+        page: pair.key,
+        check: "visual-regression-keyframes",
+        summary: `page height differs: prod ${prodH} px, cand ${candH} px (Δ ${signed(delta)} px, ${signed(pct, 1)}%)`,
+        details: `Same width, different height — cand is ${delta < 0 ? "shorter" : "taller"} by ${Math.abs(delta)} px. The pixel diff is skipped for this page (it would only cover the intersection), so nothing below the first height difference has been compared.${
+          named.length > 0
+            ? `\n\nFirst section(s) whose height differs (prod → cand): ${named.map((n) => `${n.name} ${n.prodH} → ${n.candH} px`).join("; ")}.`
+            : "\n\nNo section with a differing height could be named from the page's box trees."
+        }`,
+        suggestedFix:
+          "Find the cause with `parity section --box-tree` on each section (start with the sections above), fix the first height delta, then re-run: the pixel comparison starts as soon as the heights match.",
+        evidence,
+      });
+    } else if (r.verdict === "inconclusive") {
       issues.push({
         id: `visual:inconclusive:${pair.key}`,
         severity: "low",
@@ -443,6 +584,20 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     durationMs: Date.now() - start,
     summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
+    // `failed` pages were not compared (#410), so they are inconclusive, not clean. The only path
+    // that sets `inconclusive` on a `visual:heatmap:` issue is an unscoped expected-divergence
+    // rule matching the finding (`matchExpectedDivergence` above): a recorded decision on a page
+    // the heatmap DID judge, so it keeps the page in `compared` and passed. "Could not judge"
+    // (noise, mask coverage, size mismatch) is `visual:inconclusive:`, which is NOT listed here
+    // and lands the page in `inconclusive` via its `failed` verdict.
+    ...unitCounts({
+      unit: "page-pair",
+      judged: results.filter((r) => r.verdict !== "failed").map((r) => r.pageKey),
+      unjudged: results.filter((r) => r.verdict === "failed").map((r) => r.pageKey),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("visual:heatmap:") || i.id.startsWith("visual:sections-expected:"),
+    }),
     data: { visualDiff: summary },
   };
 }

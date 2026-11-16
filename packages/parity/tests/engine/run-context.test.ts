@@ -103,4 +103,28 @@ describe("detectRunCaveats (#292)", () => {
   it("survives an unparseable URL instead of throwing", () => {
     expect(() => detectRunCaveats({ ...clean, candUrl: "not a url" })).not.toThrow();
   });
+
+  it("names the candidate pages that were never captured, with their paths", () => {
+    const out = detectRunCaveats({
+      ...clean,
+      prodPages: [
+        { ...page("https://prod.example/a"), status: 200, viewport: "mobile" },
+        { ...page("https://prod.example/b"), status: 200, viewport: "mobile" },
+      ] as PageCapture[],
+      candPages: [
+        { ...page("https://cand.example/a"), status: 0, viewport: "mobile" },
+        { ...page("https://cand.example/b"), status: 200, viewport: "mobile" },
+      ] as PageCapture[],
+    });
+    expect(out.map((c) => c.id)).toEqual(["cand-pages-not-captured"]);
+    expect(out[0]?.level).toBe("warn");
+    expect(out[0]?.summary).toBe("1 candidate page(s) were not captured: /a::mobile");
+  });
+
+  it("is silent when every page was captured", () => {
+    const ok = (u: string) => ({ ...page(u), status: 200, viewport: "mobile" }) as PageCapture;
+    expect(
+      ids({ ...clean, prodPages: [ok("https://p.example/")], candPages: [ok("https://c.example/")] }),
+    ).toEqual([]);
+  });
 });

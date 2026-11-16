@@ -152,6 +152,54 @@ describe("consoleErrorsBaseline", () => {
     expect(r.issues[0]?.severity).toBe("critical");
   });
 
+  it("names the section and the thrown error of a crash, labels it section-crash, warns about stale lines", () => {
+    const text =
+      "Error: [CMS] Section \"site/sections/Header/Header.tsx\" crashed: TypeError: Cannot read properties of undefined (reading 'width') at Header (Header.tsx:54:19) at SectionErrorBoundary";
+    const r = consoleErrorsBaseline(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/", side: "prod" })],
+        candPages: [
+          makePageCapture({
+            url: "https://x.com/",
+            side: "cand",
+            console: [{ type: "error", text }],
+          }),
+        ],
+      }),
+    );
+    const i = r.issues[0];
+    expect(i?.summary).toContain("[section-crash]");
+    expect(i?.summary).toContain('Section "site/sections/Header/Header.tsx" crashed');
+    expect(i?.summary).toContain(
+      "TypeError: Cannot read properties of undefined (reading 'width')",
+    );
+    expect(i?.summary).not.toContain("[hydration]");
+    expect(i?.severity).toBe("critical");
+    expect(i?.details).toMatch(/may be stale against the working tree/);
+  });
+
+  it("keeps a real hydration mismatch labelled hydration, with no stale-line note when no file:line is quoted", () => {
+    const r = consoleErrorsBaseline(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/", side: "prod" })],
+        candPages: [
+          makePageCapture({
+            url: "https://x.com/",
+            side: "cand",
+            console: [
+              {
+                type: "error",
+                text: "Hydration failed because the server rendered HTML didn't match the client.",
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(r.issues[0]?.summary).toContain("[hydration]");
+    expect(r.issues[0]?.details).not.toMatch(/stale/);
+  });
+
   it("respects ignoreConsolePatterns", () => {
     const r = consoleErrorsBaseline(
       makeContext({

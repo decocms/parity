@@ -4,8 +4,16 @@ import chalk from "chalk";
 import ora from "ora";
 import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
+import {
+  assertRecordDirFree,
+  recordFetch,
+  saveCheckContext,
+  saveFetchLog,
+} from "../storage/capture-store.ts";
+import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
+import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import {
   applyAcceptedFindings,
@@ -53,6 +61,7 @@ import {
 } from "../llm/models.ts";
 import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
+import { notComparedText } from "../report/visual-split.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
   type RunPaths,
@@ -188,6 +197,12 @@ export interface RunOptions {
   acceptProdQuirks?: boolean;
   /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
   candIsProduction?: boolean;
+  /**
+   * `--record <dir>`: save the exact input the checks ran on (captures with html, resolved rc,
+   * visual probes, referenced files, and the fetches the checks made) for later replay.
+   * Never changes the run's result — a failure to record is a warning.
+   */
+  record?: string;
   /** Keep this many newest runs of the same prod/cand pair; older ones are deleted. 0 = keep all. */
   keepRuns?: number;
   /**
@@ -548,6 +563,16 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     return 2;
   }
   const opts = applyPreset(rawOpts);
+  // Before any capture: finding out the directory is taken after a multi-minute run would
+  // either lose the run or tempt overwriting someone's recording.
+  if (opts.record) {
+    try {
+      assertRecordDirFree(opts.record);
+    } catch (err) {
+      console.error(chalk.red(`  ${(err as Error).message}`));
+      return 2;
+    }
+  }
   if (rawOpts.preset) {
     console.log(chalk.dim(`  preset: ${rawOpts.preset}`));
   }
@@ -1483,11 +1508,38 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // captures whatever already completed (review feedback on PR #59).
     // The returned `checks` is the SAME array reference, so assigning
     // back is unnecessary.
-    const checks = await runAllChecks(
-      checkCtx,
-      partialChecks,
-      hasSelection ? selection.checkNames : undefined,
-    );
+    // Saved before the checks, not after: that is the input they saw, and the `-repeat.png`
+    // deletion below would otherwise take the noise floor with it. A recording failure must not
+    // cost the run its result, so it degrades to a warning and the checks run unrecorded.
+    let recordedOk = false;
+    if (opts.record) {
+      try {
+        saveCheckContext(opts.record, checkCtx, {
+          prodUrl: opts.prod,
+          candUrl: opts.cand,
+          parityVersion: getPackageVersion(),
+          checkNames: hasSelection ? [...selection.checkNames] : undefined,
+        });
+        recordedOk = true;
+      } catch (err) {
+        console.error(chalk.yellow(`  --record: not saved (${(err as Error).message})`));
+      }
+    }
+    const runChecks = () =>
+      runAllChecks(checkCtx, partialChecks, hasSelection ? selection.checkNames : undefined);
+    let checks: Awaited<ReturnType<typeof runAllChecks>>;
+    if (recordedOk && opts.record) {
+      const { result, log } = await recordFetch(runChecks);
+      checks = result;
+      try {
+        saveFetchLog(opts.record, log);
+        console.log(chalk.dim(`  recording saved: ${opts.record} (contains full page HTML — do not commit)`));
+      } catch (err) {
+        console.error(chalk.yellow(`  --record: fetch log not saved (${(err as Error).message})`));
+      }
+    } else {
+      checks = await runChecks();
+    }
     checksHb.stop();
     stampPhase("checks");
     spinner.succeed(`Checks concluídos (${checks.length})`);
@@ -2341,14 +2393,28 @@ function printSummary(
       })
       .join(" · ");
     console.log(`     modules: ${perModule} → composite ${score}`);
+    // Audit counts: only modules that have some, then one line naming the rest so "not measured"
+    // stays visible without a line each. Judgements summed over checks, not distinct pages.
+    const counted = run.moduleVerdicts.filter((mv) => mv.counts && mv.counts.length > 0);
+    for (const mv of counted) {
+      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun);
+      console.log(`     ${chalk.dim(`${mv.module} ${line}`)}`);
+    }
+    const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
+    if (uncounted.length > 0) {
+      console.log(`     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`);
+    }
   }
   if (run.visualDiff) {
     const vd = run.visualDiff;
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");
     const parityLabel = vd.parityOk ? chalk.green("OK") : chalk.red("DIFFS");
     const cacheNote = vd.pagesFromCache > 0 ? chalk.dim(` · ${vd.pagesFromCache} cached`) : "";
+    // `pass` + `diffs` are the compared pages; the rest never reached a pixel diff, and "0 diffs"
+    // beside them read as a clean visual module (see visual-split.ts).
+    const notCompared = vd.pagesFailed > 0 ? ` · ${chalk.yellow(notComparedText(vd))}` : "";
     console.log(
-      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${cacheNote}`,
+      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${notCompared}${cacheNote}`,
     );
   }
   if (run.topIssues.length > 0) {

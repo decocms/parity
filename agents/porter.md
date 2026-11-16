@@ -65,7 +65,8 @@ showed that no source file defines) tiers 4 and 5 are all you have. Say so in
 ## What you produce
 
 A COMMITTED set of files in the target repo. After writing, run the target's
-`gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash. Only signal done
+`gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash, in the listed
+order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
