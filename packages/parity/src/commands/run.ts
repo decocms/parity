@@ -105,6 +105,13 @@ import {
   VITALS_WARM_TIMEOUT_MS,
 } from "../engine/vitals-warm.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import {
+  type PrimeResult,
+  isColdCandidate,
+  needsRetry,
+  planCandPrime,
+  primeCandUrls,
+} from "../engine/cand-prime.ts";
 import { parsePageList, validatePageEntry } from "../util/pages.ts";
 import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
 
@@ -186,6 +193,11 @@ export interface RunOptions {
    * engine/vitals-warm.ts.
    */
   warm?: boolean;
+  /**
+   * Request each candidate URL once, one at a time, before the capture passes when the candidate
+   * is a local dev server. Default true; `--no-prime-cand` turns it off. See engine/cand-prime.ts.
+   */
+  primeCand?: boolean;
   /**
    * Demote prod-side cart-empty failures to `skipped` when the VTEX
    * session quirk hits (cart genuinely empty after navigation). The
@@ -1014,6 +1026,81 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.log(chalk.dim("  vitals warm-up: off (--bypass-cache measures cold on purpose)"));
   }
 
+  // A local dev candidate compiles each route on its first request; see engine/cand-prime.ts.
+  // Independent of `--no-warm`/`--bypass-cache`: priming is cand-only and measures nothing, and a
+  // compile cache is not an HTTP cache, so `--bypass-cache` does not make a cold compile any less cold.
+  const primeEnabled = opts.primeCand !== false && isLocalhost(opts.cand);
+  const primed = new Set<string>();
+  const primeAcc: PrimeResult = { attempted: 0, failed: [], totalMs: 0 };
+  const candRetry = { retried: 0, recovered: 0 };
+  const retrying = new Set<object>();
+  // Warm-up (both sides) and priming loads together: the share that never answered.
+  const warmLoadsNow = () => ({
+    total: primeAcc.attempted + (vitalsWarm?.stats.loads ?? 0),
+    failed: primeAcc.failed.length + (vitalsWarm?.stats.failed ?? 0),
+  });
+  let coldWarned = false;
+  // The warm-up's own failure count only prints after the last pass, which is how a run of
+  // 18-of-22 timeouts scrolled past; say it as soon as the numbers so far show it.
+  const warnIfCold = (): void => {
+    const loads = warmLoadsNow();
+    if (coldWarned || !isColdCandidate(loads)) return;
+    coldWarned = true;
+    console.log(
+      chalk.yellow(
+        `  ! ${loads.failed} of ${loads.total} warm-up/priming loads never answered — the server looks cold or unhealthy. Captures that follow will likely time out. Wait for it to finish starting, or request each route once, then re-run.`,
+      ),
+    );
+  };
+  const primeCand = async (candPaths: string[]): Promise<void> => {
+    if (!primeEnabled || !browser) return;
+    const urls = planCandPrime(opts.cand, candPaths, primed);
+    if (urls.length === 0) return;
+    console.log(
+      chalk.dim(`  priming cand: ${urls.length} URL(s), one at a time (--no-prime-cand to skip)`),
+    );
+    const r = await primeCandUrls(browser, urls, primed, {
+      viewport: viewports[0]!,
+      cookies: pins.cand.cookies,
+      headers: pins.cand.headers,
+    });
+    primeAcc.attempted += r.attempted;
+    primeAcc.failed.push(...r.failed);
+    primeAcc.totalMs += r.totalMs;
+    // Reported as its own timing line, so it must not also land in the phase it ran inside.
+    phaseStart += r.totalMs;
+    warnIfCold();
+  };
+  // One more sequential attempt, after a pass's parallel batch, for local-candidate captures that
+  // never answered. Never prod, never a 404/500 (needsRetry). A recovered capture replaces the failed one.
+  const retryColdCand = async <T extends { path: string; viewport: Viewport; side: Side }>(
+    pass: "extra" | "visual",
+    passTasks: T[],
+    runTask: (t: T) => Promise<void>,
+  ): Promise<void> => {
+    const capOf = (t: T) => {
+      const url = new URL(t.path, opts.cand).toString();
+      return allPageCaptures.find(
+        (c) => c.pass === pass && c.side === "cand" && c.viewport === t.viewport && c.url === url,
+      );
+    };
+    for (const t of passTasks.filter((x) => needsRetry(x.side, opts.cand, capOf(x)))) {
+      const old = capOf(t);
+      const before = allPageCaptures.length;
+      retrying.add(t);
+      candRetry.retried++;
+      await runTask(t);
+      if (allPageCaptures.length === before) continue;
+      const fresh = allPageCaptures[allPageCaptures.length - 1]!;
+      if (fresh.status > 0) candRetry.recovered++;
+      if (old) {
+        allPageCaptures.splice(allPageCaptures.indexOf(old), 1);
+        const fi = allFlowCaptures.findIndex((f) => f.pages.length === 1 && f.pages[0] === old);
+        if (fi >= 0) allFlowCaptures.splice(fi, 1);
+      }
+    }
+  };
+
   const timeoutMinutes = Math.max(1, Math.floor(opts.timeout ?? 30));
   const globalTimeoutTimer = setTimeout(() => {
     void shutdown(`timeout ${timeoutMinutes}min`);
@@ -1192,8 +1279,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     };
 
     const maxViewportConcurrency = Math.max(1, opts.maxViewportConcurrency ?? 2);
+    // Flows discover their own pages at run time, so only the entry page is known here; the
+    // vitals and visual passes prime their own lists below, once discovery has produced them.
+    await primeCand(["/"]);
     await runWithConcurrency(viewports, maxViewportConcurrency, runOneViewport);
     stampPhase("collect");
+    warnIfCold();
     spinner.succeed("Coleta concluída");
 
     // LLM PDP cross-site matcher: confirm prod and cand opened the same product
@@ -1295,7 +1386,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
             }
           }
           let done = 0;
-          await runWithConcurrency(tasks, 4, async (task) => {
+          await primeCand(extraPaths);
+          const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
             // Issue #55: skip networkidle when targeting a dev server (the side
@@ -1361,6 +1453,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   return;
                 }
                 cap.pass = "extra";
+                if (retrying.has(task)) cap.retried = true;
                 allPageCaptures.push(cap);
                 // Also include in a synthetic FlowCapture so the Vitals tab picks it up
                 allFlowCaptures.push({
@@ -1381,7 +1474,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               vitalsHb.bump();
               extraSpinner.text = `[vitals extras] ${done}/${tasks.length} (último: ${task.path})`;
             }
-          });
+          };
+          await runWithConcurrency(tasks, 4, runTask);
+          await retryColdCand("extra", tasks, runTask);
           vitalsHb.stop();
           extraSpinner.succeed(`+${extraPaths.length} página(s) com vitals`);
         } else {
@@ -1393,6 +1488,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         extraSpinner.warn(`vitals extras pulado: ${(err as Error).message}`);
       } finally {
         stampPhase("vitals-pages");
+        warnIfCold();
       }
     }
 
@@ -1458,7 +1554,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         } else {
           visualSpinner.text = `Visual diff: capturando ${tasks.length} screenshot(s) (${visualPaths.length} páginas × ${viewports.length} viewport(s) × 2 sides)…`;
           let done = 0;
-          await runWithConcurrency(tasks, 4, async (task) => {
+          await primeCand(visualPaths.map((p) => p.cand));
+          const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
             // Name the file after the side's OWN path — a pinned pair has two
@@ -1505,6 +1602,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   pairKey: task.pairKey,
                 });
                 cap.pass = "visual";
+                if (retrying.has(task)) cap.retried = true;
                 allPageCaptures.push(cap);
                 if (existsSync(screenshotPath)) {
                   visualProbes.set(
@@ -1529,7 +1627,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               visualHb.bump();
               visualSpinner.text = `[visual] ${done}/${tasks.length} (último: ${task.path})`;
             }
-          });
+          };
+          await runWithConcurrency(tasks, 4, runTask);
+          await retryColdCand("visual", tasks, runTask);
           visualHb.stop();
           visualSpinner.succeed(`Visual diff: ${tasks.length} screenshot(s) capturado(s)`);
         }
@@ -1548,6 +1648,23 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       console.log(
         chalk.dim(
           `  vitals warm-up: ${w.pages} page(s), ${w.loads} load(s)${w.failed ? `, ${w.failed} failed` : ""}, +${(w.totalMs / 1000).toFixed(1)}s summed across captures`,
+        ),
+      );
+    }
+
+    warnIfCold();
+    if (primeAcc.attempted > 0) {
+      const f = primeAcc.failed.map((u) => new URL(u).pathname);
+      console.log(
+        chalk.dim(
+          `  cand priming: ${primeAcc.attempted} URL(s), ${(primeAcc.totalMs / 1000).toFixed(1)}s${f.length ? `, ${f.length} never answered: ${f.slice(0, 5).join(", ")}${f.length > 5 ? "…" : ""}` : ""}`,
+        ),
+      );
+    }
+    if (candRetry.retried > 0) {
+      console.log(
+        chalk.dim(
+          `  cand retry: ${candRetry.retried} capture(s) retried after not answering, ${candRetry.recovered} recovered`,
         ),
       );
     }
@@ -1763,6 +1880,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // bar chart will list every phase except `report`, which is fine
     // since the report rendering is typically <100ms and not the user's
     // bottleneck. Review feedback on PR #60.
+    if (primeAcc.totalMs > 0) timings.push("prime-cand", primeAcc.totalMs);
     const runTimings = timings.finalize();
 
     const run: Run = {
@@ -1789,6 +1907,15 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       vitalsWarmup: vitalsWarm
         ? { enabled: true, loadsPerPage: vitalsWarm.loads, ...vitalsWarm.stats }
         : { enabled: false, skippedReason: warmPlan.skippedReason },
+      candPrime:
+        primeAcc.attempted > 0 || candRetry.retried > 0
+          ? {
+              attempted: primeAcc.attempted,
+              failedUrls: primeAcc.failed,
+              totalMs: primeAcc.totalMs,
+              ...candRetry,
+            }
+          : undefined,
       selectionReason: opts.why,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       acceptedFindings:
@@ -1809,6 +1936,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           llmEnabled: llmStillAvailable,
           candIsProduction: opts.candIsProduction,
           prodPinned: !isEmptyPin(pins.prod),
+          warmLoads: warmLoadsNow(),
         }),
       ),
       pinned:
