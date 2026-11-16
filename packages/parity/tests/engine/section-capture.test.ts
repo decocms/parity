@@ -43,6 +43,8 @@ function makeHarness(opts: {
   box?: { x: number; y: number; width: number; height: number } | null;
   /** Successive values `window.scrollY` returns. */
   scrollYSeries?: number[];
+  /** What the page-offset read (`pageXOffset`/`pageYOffset`) returns. */
+  pageOffset?: { x: number; y: number };
   outPath?: string;
 }): Harness {
   const scrollYSeries = [...(opts.scrollYSeries ?? [0])];
@@ -68,6 +70,7 @@ function makeHarness(opts: {
     evaluate: vi.fn(async (fn: unknown) => {
       // `settleAtTop` alternates scrollTo (returns undefined) with a scrollY read.
       const src = String(fn);
+      if (src.includes("pageYOffset")) return opts.pageOffset ?? { x: 0, y: 0 };
       if (src.includes("scrollTo")) return undefined;
       if (src.includes("scrollY")) {
         const v = scrollYSeries.shift() ?? 0;
@@ -101,6 +104,26 @@ describe("captureSectionScreenshot — which path", () => {
     expect(err).toBeNull();
     expect(h.locatorScreenshot).not.toHaveBeenCalled();
     expect(PNG.sync.read(readFileSync(out)).data[0]).toBe(42);
+  });
+
+  it("crops at PAGE coordinates: the viewport-relative box is shifted by the scroll offset", async () => {
+    // A 4px-tall element at page y=8 (second band). After scrollIntoViewIfNeeded
+    // the viewport sits at y=8, so boundingBox() reports y=0. Cropping at 0 would
+    // return the FIRST band — a neighbouring section, the defect this guards.
+    const band = (v0: number, v1: number) => {
+      const png = new PNG({ width: 4, height: 16 });
+      for (let y = 0; y < 16; y++)
+        for (let x = 0; x < 4; x++)
+          png.data.fill(y < 8 ? v0 : v1, (y * 4 + x) * 4, (y * 4 + x) * 4 + 4);
+      return PNG.sync.write(png);
+    };
+    const h = makeHarness({
+      position: "static",
+      box: { x: 0, y: 0, width: 4, height: 4 },
+      pageOffset: { x: 0, y: 8 },
+    });
+    await captureSectionScreenshot(h.page as never, ".below", out, band(10, 200));
+    expect(PNG.sync.read(readFileSync(out)).data[0]).toBe(200);
   });
 
   it("refuses the shared buffer for a FIXED element, even when one is offered", async () => {
