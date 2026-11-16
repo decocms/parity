@@ -98,4 +98,4 @@ line rather than silently skipping.
   would be written against does not exist yet.
 
 Needs a `parity cms login <account>` (a human completes the SSO), or
-`VTEX_CMS_ACCOUNT` + `VTEX_CMS_STORE`. Reference: `packages/vtex-cms/README.md`.
+`VTEX_CMS_ACCOUNT` + `VTEX_CMS_STORE`. Reference: `parity cms --help`, or the `@decocms/vtex-cms` README on npm.

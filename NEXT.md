@@ -534,7 +534,8 @@ could not look" keeps the row open.
 
 ## 17. `vtex-cms` — what the extraction left open
 
-The Content Platform CLI moved to `packages/vtex-cms` (`@decocms/vtex-cms`, PR #446). Its read and
+The Content Platform CLI moved to its own package (`@decocms/vtex-cms`, PR #446) and then to its
+own repo, `decocms/vtex-cms`, which is where the open items below get worked on. Its read and
 branch calls are the Admin UI's own, read off its bundle, and several were verified read-only
 against a live account. What is still open:
 

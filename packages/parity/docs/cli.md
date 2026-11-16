@@ -70,7 +70,7 @@
 | `parity cms rm` | Delete an entry — with `--branch`, marked for deletion on merge (reviewable); without, everywhere now |
 | `parity cms undo` | Deprecated — deletes rather than reverts; use `rm` or `restore` |
 
-`parity cms` is the standalone [`vtex-cms`](../../vtex-cms/README.md) CLI (`@decocms/vtex-cms`)
+`parity cms` is the standalone [`vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms) CLI (`@decocms/vtex-cms`)
 mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Missing selectors (#72)
