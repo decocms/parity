@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { redirectsParity } from "../../src/checks/redirects-parity.ts";
+import type { PageCapture } from "../../src/types/schema.ts";
+import { makeContext } from "../helpers/make-context.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
+
+const PROD = "https://www.store.com";
+const CAND = "https://store-tanstack.example.dev";
+
+/** One captured request on one side: the URL asked for and where it landed. */
+function hop(side: "prod" | "cand", requested: string, landed: string): PageCapture {
+  const host = side === "prod" ? PROD : CAND;
+  return makePageCapture({ side, url: `${host}${requested}`, finalUrl: `${host}${landed}` });
+}
+
+function run(prod: PageCapture[], cand: PageCapture[]) {
+  return redirectsParity(makeContext({ prodPages: prod, candPages: cand }));
+}
+
+describe("redirectsParity", () => {
+  describe("destination (existing behaviour, now covered)", () => {
+    it("passes when both sides redirect to the same path, and says it compared one", () => {
+      const r = run([hop("prod", "/sale-old", "/sale")], [hop("cand", "/sale-old", "/sale")]);
+      expect(r.status).toBe("pass");
+      expect(r.issues).toEqual([]);
+      // The count is the floor: a pass that compared nothing must not look like this one.
+      expect(r.summary).toMatch(/^1 redirect/);
+    });
+
+    it("fails when prod redirects and the candidate serves the old path itself", () => {
+      const r = run([hop("prod", "/sale-old", "/sale")], [hop("cand", "/sale-old", "/sale-old")]);
+      expect(r.status).toBe("fail");
+      expect(r.issues).toHaveLength(1);
+      expect(r.issues[0]?.id).toContain("redirect:not-preserved");
+      expect(r.issues[0]?.severity).toBe("high");
+    });
+
+    it("warns, inconclusive, when both redirect but to different paths", () => {
+      const r = run([hop("prod", "/sale-old", "/sale")], [hop("cand", "/sale-old", "/outlet")]);
+      expect(r.status).toBe("warn");
+      expect(r.issues[0]?.id).toContain("redirect:destination-diff");
+      expect(r.issues[0]?.inconclusive).toBe(true);
+    });
+
+    it("ignores a host change alone (prod domain vs candidate domain)", () => {
+      // Same path on both sides; only the host differs, which every migration has.
+      const r = run([hop("prod", "/sale-old", "/sale")], [hop("cand", "/sale-old", "/sale")]);
+      expect(r.issues.find((i) => i.id.includes("destination-diff"))).toBeUndefined();
+    });
+  });
+
+  describe("nothing compared must not read as a pass", () => {
+    it("is skipped when prod redirected none of the captured pages", () => {
+      // Today this returns `pass` with "nada a validar" — a green result that compared nothing.
+      const r = run([hop("prod", "/", "/")], [hop("cand", "/", "/")]);
+      expect(r.status).toBe("skipped");
+      expect(r.issues).toEqual([]);
+    });
+
+    it("is skipped with no prod baseline (single-site run)", () => {
+      const r = run([], [hop("cand", "/sale-old", "/sale")]);
+      expect(r.status).toBe("skipped");
+    });
+  });
+
+  describe("query params carried through the redirect", () => {
+    it("flags a param prod carries to the destination and the candidate drops", () => {
+      const r = run(
+        [hop("prod", "/sale-old?color=black", "/sale?color=black")],
+        [hop("cand", "/sale-old?color=black", "/sale")],
+      );
+      const issue = r.issues.find((i) => i.id.includes("redirect:query-dropped"));
+      expect(issue).toBeDefined();
+      expect(issue?.summary).toContain("color");
+      expect(r.status).not.toBe("pass");
+    });
+
+    it("names every dropped param, including campaign attribution", () => {
+      const r = run(
+        [
+          hop(
+            "prod",
+            "/sale-old?utm_source=instagram&color=black",
+            "/sale?utm_source=instagram&color=black",
+          ),
+        ],
+        [hop("cand", "/sale-old?utm_source=instagram&color=black", "/sale?color=black")],
+      );
+      const issue = r.issues.find((i) => i.id.includes("redirect:query-dropped"));
+      expect(issue?.summary).toContain("utm_source");
+      expect(issue?.summary).not.toContain("color");
+    });
+
+    it("passes when both sides keep the params", () => {
+      const r = run(
+        [hop("prod", "/sale-old?color=black", "/sale?color=black")],
+        [hop("cand", "/sale-old?color=black", "/sale?color=black")],
+      );
+      expect(r.status).toBe("pass");
+      expect(r.issues).toEqual([]);
+    });
+
+    it("passes regardless of param order", () => {
+      const r = run(
+        [hop("prod", "/sale-old?a=1&b=2", "/sale?a=1&b=2")],
+        [hop("cand", "/sale-old?a=1&b=2", "/sale?b=2&a=1")],
+      );
+      expect(r.issues.find((i) => i.id.includes("query-dropped"))).toBeUndefined();
+    });
+
+    // False-positive fixtures: the bug is the candidate LOSING what prod keeps.
+    // Anything prod itself did not keep is not a migration regression.
+
+    it("does not flag when prod also dropped the query", () => {
+      const r = run(
+        [hop("prod", "/sale-old?color=black", "/sale")],
+        [hop("cand", "/sale-old?color=black", "/sale")],
+      );
+      expect(r.issues.find((i) => i.id.includes("query-dropped"))).toBeUndefined();
+      expect(r.status).toBe("pass");
+    });
+
+    it("does not flag a param prod's redirect added on its own", () => {
+      // Platforms append their own markers (VTEX adds params on the way through).
+      // Only params that came from the requested URL are the shopper's.
+      const r = run([hop("prod", "/sale-old", "/sale?sc=1")], [hop("cand", "/sale-old", "/sale")]);
+      expect(r.issues.find((i) => i.id.includes("query-dropped"))).toBeUndefined();
+    });
+
+    it("does not check the query on pages that did not redirect", () => {
+      // A non-redirecting page with a query is a listing filter, not a redirect —
+      // other checks own that.
+      const r = run(
+        [hop("prod", "/sale?color=black", "/sale?color=black")],
+        [hop("cand", "/sale?color=black", "/sale")],
+      );
+      expect(r.issues.find((i) => i.id.includes("query-dropped"))).toBeUndefined();
+    });
+  });
+});
