@@ -1,5 +1,6 @@
 import { snapshotDom } from "../../diff/dom.ts";
 import type { PageCapture } from "../../types/schema.ts";
+import { isLocalhost } from "../../util/localhost.ts";
 import { pairCaptures } from "./pairing.ts";
 
 /**
@@ -27,6 +28,10 @@ export function isCandOnStagingHost(
   candIsProduction = false,
 ): boolean {
   if (candIsProduction) return false;
+  // A local dev server never has the noindex signal below (it serves no robots policy at all), yet
+  // it is the clearest non-production host: tracking, pixels and anti-fraud are deliberately not
+  // wired there. Checked before the noindex read, which would otherwise answer "not staging".
+  if (isCandOnLoopbackHost(prodPages, candPages, candIsProduction)) return true;
   const prodSite = siteHost(prodPages);
   const candSite = siteHost(candPages);
   if (!prodSite || !candSite || prodSite === candSite) return false;
@@ -45,8 +50,36 @@ export function isCandOnStagingHost(
   return noindexed * 2 > judged.length;
 }
 
+/**
+ * Cand's site host is a loopback / local dev host and prod's is not. Narrower than staging: a
+ * check that lowers a finding only because tracking is not wired on a dev server (not because the
+ * host merely differs) asks this, so a real preview host keeps the full severity. Both sides local
+ * is a dev-vs-dev comparison, not "cand is a stand-in for prod" — not judged here.
+ */
+export function isCandOnLoopbackHost(
+  prodPages: PageCapture[],
+  candPages: PageCapture[],
+  candIsProduction = false,
+): boolean {
+  if (candIsProduction) return false;
+  const prodSite = siteHost(prodPages);
+  const candSite = siteHost(candPages);
+  // No captured host on a side → nothing to judge from, so not local.
+  if (!prodSite || !candSite) return false;
+  return isLoopbackHost(candSite) && !isLoopbackHost(prodSite);
+}
+
+/**
+ * `isLocalhost`'s set plus `*.localhost` (resolves to loopback per RFC 6761, used by dev proxies)
+ * and the whole 127/8. Private LAN addresses are deliberately not included: a staging box on
+ * 10.x is indistinguishable from a production origin behind a VPN.
+ */
+function isLoopbackHost(host: string): boolean {
+  return isLocalhost(`http://${host}/`) || host.endsWith(".localhost") || /^127\./.test(host);
+}
+
 export const STAGING_NOTE =
-  "cand está num host de staging (noindex no host inteiro, prod indexável) — esperado ali; reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.";
+  "cand está num host de staging (noindex no host inteiro com prod indexável, ou dev server local) — esperado ali; reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.";
 
 function hasHead(page: PageCapture): boolean {
   const { meta } = snapshotDom(page.html ?? "");
