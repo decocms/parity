@@ -90,10 +90,7 @@ function build(src: string) {
   });
   // Order is load-bearing (pairing: last capture wins): put b first on purpose.
   const probes = new Map<string, CaptureResult>([
-    [
-      a.prod.screenshotPath,
-      probe(a.prod.screenshotPath, png(src, "a-prod-repeat.png")),
-    ],
+    [a.prod.screenshotPath, probe(a.prod.screenshotPath, png(src, "a-prod-repeat.png"))],
     [a.cand.screenshotPath, probe(a.cand.screenshotPath, null)],
   ]);
   return makeContext({
@@ -192,7 +189,20 @@ describe("save → load", () => {
     // visualProbes serialises as {} for Maps; compare it separately above.
     got.visualProbes = undefined;
     expected.visualProbes = undefined;
-    expect(JSON.parse(JSON.stringify(got))).toEqual(JSON.parse(JSON.stringify({ ...expected, outDir: undefined })));
+    expect(JSON.parse(JSON.stringify(got))).toEqual(
+      JSON.parse(JSON.stringify({ ...expected, outDir: undefined })),
+    );
+  });
+
+  it("keeps checkNames present vs absent distinct", () => {
+    const d1 = join(tmp(), "a");
+    saveCheckContext(d1, makeContext(), { ...META, checkNames: ["meta-seo-parity"] });
+    saveFetchLog(d1, { formatVersion: 1, entries: [] });
+    expect(loadCheckContext(d1).meta.checkNames).toEqual(["meta-seo-parity"]);
+    const d2 = join(tmp(), "b");
+    saveCheckContext(d2, makeContext(), META);
+    saveFetchLog(d2, { formatVersion: 1, entries: [] });
+    expect(loadCheckContext(d2).meta.checkNames).toBeUndefined();
   });
 
   it("reports a missing referenced file instead of dropping it", () => {
@@ -245,14 +255,19 @@ describe("pins never reach disk", () => {
     const ctx = makeContext({
       rc: {
         pin: {
-          prod: { cookies: ["_bucket=SECRET-COOKIE-VALUE"], headers: ["X-Bypass: SECRET-HEADER-VALUE"] },
+          prod: {
+            cookies: ["_bucket=SECRET-COOKIE-VALUE"],
+            headers: ["X-Bypass: SECRET-HEADER-VALUE"],
+          },
           cand: { cookies: ["_bucket=SECRET-COOKIE-2"] },
         },
       },
     });
     saveCheckContext(dir, ctx, META);
     saveFetchLog(dir, { formatVersion: 1, entries: [] });
-    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) =>
+      e.isFile(),
+    );
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) {
       const text = readFileSync(join(f.parentPath, f.name), "utf8");
@@ -262,11 +277,19 @@ describe("pins never reach disk", () => {
   });
 
   it("does not record request headers or set-cookie", async () => {
-    const m = mockFetch(() => ({ status: 200, body: "ok", headers: { "set-cookie": "s=SECRET-SET", "x-a": "1" } }));
+    const m = mockFetch(() => ({
+      status: 200,
+      body: "ok",
+      headers: { "set-cookie": "s=SECRET-SET", "x-a": "1" },
+    }));
     try {
       const { log } = await recordFetch(async () => {
         await fetch("https://x.test/", {
-          headers: { Cookie: "a=SECRET-REQ", Authorization: "Bearer SECRET-AUTH", "X-Bypass": "SECRET-PIN" },
+          headers: {
+            Cookie: "a=SECRET-REQ",
+            Authorization: "Bearer SECRET-AUTH",
+            "X-Bypass": "SECRET-PIN",
+          },
         });
       });
       expect(log.entries).toHaveLength(1);
@@ -291,7 +314,9 @@ describe("recordFetch / replayFetch", () => {
     // mockFetch can't serve bytes; wrap once more for the binary route.
     const base = globalThis.fetch;
     globalThis.fetch = (async (i: RequestInfo | URL, init?: RequestInit) =>
-      String(i).endsWith("/bin") ? new Response(bin, { status: 200 }) : base(i, init)) as typeof fetch;
+      String(i).endsWith("/bin")
+        ? new Response(bin, { status: 200 })
+        : base(i, init)) as typeof fetch;
     let live: unknown[] = [];
     const { log } = await recordFetch(async () => {
       const get = await fetch("https://x.test/a");
@@ -300,7 +325,15 @@ describe("recordFetch / replayFetch", () => {
       const s1 = await (await fetch("https://x.test/seq")).text();
       const s2 = await (await fetch("https://x.test/seq")).text();
       const err = await fetch("https://x.test/boom").catch((e: Error) => e.message);
-      live = [get.status, await get.text(), head.status, [...new Uint8Array(await b.arrayBuffer())], s1, s2, err];
+      live = [
+        get.status,
+        await get.text(),
+        head.status,
+        [...new Uint8Array(await b.arrayBuffer())],
+        s1,
+        s2,
+        err,
+      ];
     });
     m.restore();
     expect(log.entries).toHaveLength(6);
@@ -313,7 +346,15 @@ describe("recordFetch / replayFetch", () => {
     const s2 = await (await f("https://x.test/seq")).text();
     const s3 = await (await f("https://x.test/seq")).text(); // beyond the log: last repeats
     const err = await f("https://x.test/boom").catch((e: Error) => e.message);
-    expect([get.status, await get.text(), head.status, [...new Uint8Array(await b.arrayBuffer())], s1, s2, err]).toEqual(live);
+    expect([
+      get.status,
+      await get.text(),
+      head.status,
+      [...new Uint8Array(await b.arrayBuffer())],
+      s1,
+      s2,
+      err,
+    ]).toEqual(live);
     expect(get.headers.get("content-type")).toBe("text/plain");
     expect(s3).toBe(s2);
     expect(live[6]).toContain("ECONNRESET");
@@ -324,7 +365,9 @@ describe("recordFetch / replayFetch", () => {
     const restore = replayFetch({ formatVersion: 1, entries: [] });
     try {
       await expect(fetch("https://nope.test/")).rejects.toBeInstanceOf(UnrecordedFetchError);
-      await expect(fetch("https://nope.test/")).rejects.toMatchObject({ name: "UnrecordedFetchError" });
+      await expect(fetch("https://nope.test/")).rejects.toMatchObject({
+        name: "UnrecordedFetchError",
+      });
     } finally {
       restore();
     }
@@ -339,12 +382,17 @@ describe("replay parity", () => {
       prodHtml:
         '<html><head><title>Shop</title><meta name="description" content="d"></head><body><h1>Shop</h1><img src="a.jpg"></body></html>',
       candHtml:
-        "<html><head><title>Other</title></head><body><h1>Shop</h1><img src=\"a.jpg\" loading=\"lazy\"></body></html>",
+        '<html><head><title>Other</title></head><body><h1>Shop</h1><img src="a.jpg" loading="lazy"></body></html>',
       prodOver: { screenshotPath: png(src, "p.png") },
       candOver: { screenshotPath: png(src, "c.png") },
     });
     const ctx = makeContext({ prodPages: [prod], candPages: [cand], outDir: tmp() });
-    const names = new Set(["meta-seo-parity", "html-structural-diff", "http-status-parity", "image-loading-health"]);
+    const names = new Set([
+      "meta-seo-parity",
+      "html-structural-diff",
+      "http-status-parity",
+      "image-loading-health",
+    ]);
     const before = await runAllChecks(ctx, undefined, names);
     const dir = join(tmp(), "rec");
     saveCheckContext(dir, ctx, META);

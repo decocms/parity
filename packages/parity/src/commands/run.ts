@@ -1516,6 +1516,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           prodUrl: opts.prod,
           candUrl: opts.cand,
           parityVersion: getPackageVersion(),
+          checkNames: hasSelection ? [...selection.checkNames] : undefined,
         });
         recordedOk = true;
       } catch (err) {

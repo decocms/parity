@@ -59,6 +59,12 @@ input instead, at the seam right before `runAllChecks`:
 - A recording with no `fetch.json` means the run stopped during the checks; the loader calls it
   incomplete rather than guessing.
 
+- `checkNames` in `context.json` lists the checks the run executed (`--only`/`--skip`); absent
+  means all. `fetch.json` only covers those, so a replay must not run more.
+- A recording of a run that included the login / account-area / checkout flows holds the HTML
+  of logged-in pages (the test account's data) and the configured `checkout.address` and coupon
+  codes. Do not use such runs for a shared corpus.
+
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.
 

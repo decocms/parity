@@ -108,6 +108,12 @@ const RecordedContext = z.object({
   viewports: z.array(Viewport),
   candIsProduction: z.boolean().optional(),
   /**
+   * The checks this run executed (`--only`/`--skip`). ABSENT means all of them ran. fetch.json
+   * only holds the fetches of these, so a replay of a wider set would hit UnrecordedFetchError and
+   * read as a regression; replay needs this to know what it may run.
+   */
+  checkNames: z.array(z.string()).optional(),
+  /**
    * Ordered `[key, probe]` entries. ABSENT is not `[]`: the visual check reads an undefined map as
    * "pass not asked" (skipped) and an empty one as "asked, got nothing" (inconclusive).
    */
@@ -123,6 +129,8 @@ export interface RecordMeta {
   prodUrl: string;
   candUrl: string;
   parityVersion?: string;
+  /** Checks the run executed; omit when all of them did. */
+  checkNames?: string[];
 }
 
 export const CONTEXT_FILE = "context.json";
@@ -171,13 +179,20 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     if (tracePath) omitted.trace++;
     return { ...rest, screenshotPath: rel(c.screenshotPath) };
   };
+  // `detail` (z.record(unknown)) is copied as-is. Checked every writer under src/engine/flows/
+  // (simple, cart-interactions, purchase-journey, spa-navigation, checkout, sweep-probe) and
+  // src/commands/sweep.ts: values are counts, modes, URLs, titles, selectors, console text and
+  // verdict strings, none a filesystem path. A new writer that stores a path there must be
+  // rewritten here, or the recording keeps a dangling absolute path.
   const step = (s: StepCapture): StepCapture => {
     const { tracePath, screenshotBeforePath, ...rest } = s;
     if (tracePath) omitted.trace++;
     return {
       ...rest,
       screenshotPath: rel(s.screenshotPath),
-      ...(screenshotBeforePath !== undefined ? { screenshotBeforePath: rel(screenshotBeforePath) } : {}),
+      ...(screenshotBeforePath !== undefined
+        ? { screenshotBeforePath: rel(screenshotBeforePath) }
+        : {}),
     };
   };
   const flow = (f: FlowCapture): FlowCapture => {
@@ -197,6 +212,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ...(meta.parityVersion ? { parityVersion: meta.parityVersion } : {}),
     prodUrl: meta.prodUrl,
     candUrl: meta.candUrl,
+    ...(meta.checkNames ? { checkNames: meta.checkNames } : {}),
     prodPages: ctx.prodPages.map(page),
     candPages: ctx.candPages.map(page),
     prodFlows: ctx.prodFlows.map(flow),
@@ -267,7 +283,9 @@ export function loadCheckContext(dir: string): LoadedRecording {
 
   const fetchFile = join(dir, FETCH_FILE);
   if (!existsSync(fetchFile)) {
-    throw new Error(`${dir} is an incomplete recording: ${FETCH_FILE} is missing (the run stopped during checks?)`);
+    throw new Error(
+      `${dir} is an incomplete recording: ${FETCH_FILE} is missing (the run stopped during checks?)`,
+    );
   }
   const fetchLog = FetchLogSchema.parse(JSON.parse(readFileSync(fetchFile, "utf8")));
 
@@ -298,6 +316,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       prodUrl: r.prodUrl,
       candUrl: r.candUrl,
       recordedAt: r.recordedAt,
+      ...(r.checkNames ? { checkNames: r.checkNames } : {}),
       ...(r.parityVersion ? { parityVersion: r.parityVersion } : {}),
     },
     fetchLog,
@@ -321,7 +340,10 @@ const FetchEntry = z.object({
   finalUrl: z.string().optional(),
   redirected: z.boolean().optional(),
   headers: z.array(z.tuple([z.string(), z.string()])).optional(),
-  body: z.union([z.object({ text: z.string() }), z.object({ base64: z.string() })]).nullable().optional(),
+  body: z
+    .union([z.object({ text: z.string() }), z.object({ base64: z.string() })])
+    .nullable()
+    .optional(),
   /** The body stream died mid-read; replay errors the same way instead of serving a truncated 200. */
   bodyError: z.string().optional(),
 });
@@ -384,7 +406,9 @@ export async function recordFetch<T>(fn: () => Promise<T>): Promise<{ result: T;
       else {
         try {
           // ignoreBOM keeps a leading BOM so text round-trips byte-for-byte.
-          entry.body = { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf) };
+          entry.body = {
+            text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf),
+          };
         } catch {
           entry.body = { base64: buf.toString("base64") };
         }
