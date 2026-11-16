@@ -663,6 +663,20 @@ banner-aspect-ratio, visual-regression-keyframes, purchase-journey-flow, and lig
 Also open: single-site runs (`parity e2e`) pair nothing, so every counting page-pair check there
 reads `nothing compared`. That is true, but the table has no way to say "not applicable".
 
+## 22. `parity run --golden` — what stays open
+
+`--golden` (prod from a recording, cand captured live) shipped for `parity run` only.
+
+- **`section`, `states`, `heatmap`, `bench` still recapture prod.** Each has its own capture
+  function, so each needs its own recorded shape; the loop that fixes one component recaptures
+  prod on every measure.
+- **The golden's `rc` and CEP win over today's flags.** A run uses the recording's resolved rc;
+  a `--cep` typed now overrides it for cand only, so the sides can differ. Nothing warns.
+- **Prod-side learning is skipped.** `learned-selectors.json` is not promoted from the golden's prod
+  flows (they were promoted when it was recorded).
+- **A stale golden is whole-run, not per check.** The run exits 2 and names the requests; it does
+  not mark which checks rested on them.
+
 ---
 
 ## Priority order for a follow-up PR

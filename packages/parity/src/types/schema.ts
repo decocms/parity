@@ -203,6 +203,14 @@ export const PageCapture = z.object({
    * instead of one comparison. Set by an explicit page pair; absent otherwise.
    */
   pairKey: z.string().optional(),
+  /**
+   * Which capture pass of `parity run` produced this page: `extra` (the extra-vitals pass, which
+   * captures with `skipScreenshot`, so `screenshotPath` names a file that was never written) or
+   * `visual` (the visual-diff pass). Absent = captured by a flow. `--golden` reads it to know
+   * which prod pages belong to which pass, and `--record` reads it to know an `extra` page's
+   * missing screenshot is expected.
+   */
+  pass: z.enum(["extra", "visual"]).optional(),
   /** Which build served this page (see `engine/variant.ts`). Absent when the page never answered. */
   variant: VariantFingerprint.optional(),
 });
@@ -863,6 +871,20 @@ export const Run = z.object({
     .optional(),
   /** Requested vs measured URL per explicit `--pages` pair; absent without `--pages`. See {@link PagePairMeasurement}. */
   pagePairs: z.array(PagePairMeasurement).optional(),
+  /**
+   * `parity run --golden`: prod was not captured by this run, it came from a recording. `staleRequests`
+   * lists the `METHOD url` of prod-origin requests a check made that the recording never saw — a
+   * check that rests on one of them judged without data, so automation should treat the run as
+   * incomplete when it is present. Absent on a normal run.
+   */
+  golden: z
+    .object({
+      dir: z.string(),
+      recordedAt: z.string(),
+      parityVersion: z.string().optional(),
+      staleRequests: z.array(z.string()).optional(),
+    })
+    .optional(),
   /**
    * Per-phase wall-clock timing for the run. Lets users see where the
    * time actually went (e.g. checks took 60% of the run vs LLM 20%) so

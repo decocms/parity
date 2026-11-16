@@ -228,6 +228,10 @@ program
     "Save the exact input the checks ran on (captures with full page HTML, resolved config, visual probes, screenshots, and the fetches the checks made) into <dir>, which must be new or empty. Contains full HTML and screenshots of both sites: do not commit it.",
   )
   .option(
+    "--golden <dir>",
+    "Use the PROD half of a `--record` recording as the reference and capture only cand (--prod becomes optional). Pages come from the recording, prod-origin fetches by the checks are served from it, and a prod request it never saw is reported as stale (exit 2). Never written to. See docs/cli.md.",
+  )
+  .option(
     "--llm-timeout <seconds>",
     "Deprecated, no effect: topIssues is ranked deterministically now, there is no LLM aggregation call to time out.",
   )
