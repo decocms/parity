@@ -74,6 +74,7 @@ import {
   sweepFileCommand,
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
+import { driftCommand } from "./commands/drift.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
@@ -1802,6 +1803,30 @@ program
         output: opts.output,
         candUrl: opts.candUrl,
         allowWrites: opts.allowWrites,
+      }),
+    );
+  });
+
+program
+  .command("drift")
+  .description(
+    "How far has the SOURCE repo moved since the migration was cut (or last reconciled)? Reads source.repo and reconciledTo.sha ?? snapshot.sha from .parity/migration.json (flags override), fetches, and reports the commits and changed files since, grouped by path, with `.deco/` excluded. Read-only: never writes the state file. Exits 0 no drift, 1 drift, 2 could not tell (no base, not a git repo, unknown base, no upstream, fetch failed) -- never 0 on a git failure.",
+  )
+  .option("--source <path>", "Local clone of the source repo (default: source.repo from the state file)")
+  .option("--base <sha>", "Commit to measure from (default: reconciledTo.sha, else snapshot.sha)")
+  .option("--state <path>", "Migration state file", ".parity/migration.json")
+  .option("--head <ref>", "Ref to measure to", "@{upstream}")
+  .option("--no-fetch", "Skip `git fetch`; measure against what is already local")
+  .option("--json", "Emit one-line JSON instead of text", false)
+  .action((opts) => {
+    process.exit(
+      driftCommand({
+        source: opts.source,
+        base: opts.base,
+        state: opts.state,
+        head: opts.head,
+        fetch: opts.fetch,
+        json: opts.json,
       }),
     );
   });
