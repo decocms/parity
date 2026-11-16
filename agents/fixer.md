@@ -27,9 +27,9 @@ The card's `Como verificar` / regression test is the check you run before the PR
    cd <target_dir> && git fetch origin <base_branch> --quiet 2>/dev/null || true
    git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> origin/<base_branch> \
      || git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> <base_branch>
-   cd .parity/worktrees/<n> && <package manager> install
+   cd .parity/worktrees/<n> && <conventions.packageManager frozen install>
    ```
-   where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
+   (frozen install per `skills/migration-orchestrator/package-manager.md`), where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
    independent fixes truly independent. `<target_dir>` itself is the
    orchestrator's workspace: never `git checkout`/`switch` there. Moving its
