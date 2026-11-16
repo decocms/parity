@@ -817,6 +817,20 @@ export const Run = z.object({
   /** Requested vs measured URL per explicit `--pages` pair; absent without `--pages`. See {@link PagePairMeasurement}. */
   pagePairs: z.array(PagePairMeasurement).optional(),
   /**
+   * `parity run --golden`: prod was not captured by this run, it came from a recording. `staleRequests`
+   * lists the `METHOD url` of prod-origin requests a check made that the recording never saw — a
+   * check that rests on one of them judged without data, so automation should treat the run as
+   * incomplete when it is present. Absent on a normal run.
+   */
+  golden: z
+    .object({
+      dir: z.string(),
+      recordedAt: z.string(),
+      parityVersion: z.string().optional(),
+      staleRequests: z.array(z.string()).optional(),
+    })
+    .optional(),
+  /**
    * Per-phase wall-clock timing for the run. Lets users see where the
    * time actually went (e.g. checks took 60% of the run vs LLM 20%) so
    * optimization is data-driven. Surfaced in the report header + CLI

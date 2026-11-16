@@ -114,6 +114,12 @@ const RecordedContext = z.object({
    */
   checkNames: z.array(z.string()).optional(),
   /**
+   * The platform detected on prod's home. Not derivable from `rc`, and `selectorsFor` reads the
+   * learned-selectors library by it, so a `--golden` run (which never loads prod) needs it for the
+   * cand flows. ABSENT on older recordings: the consumer re-detects from the recorded home html.
+   */
+  platform: z.string().optional(),
+  /**
    * Ordered `[key, probe]` entries. ABSENT is not `[]`: the visual check reads an undefined map as
    * "pass not asked" (skipped) and an empty one as "asked, got nothing" (inconclusive).
    */
@@ -131,6 +137,8 @@ export interface RecordMeta {
   parityVersion?: string;
   /** Checks the run executed; omit when all of them did. */
   checkNames?: string[];
+  /** Platform detected on prod's home; see RecordedContext. */
+  platform?: string;
 }
 
 export const CONTEXT_FILE = "context.json";
@@ -213,6 +221,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     prodUrl: meta.prodUrl,
     candUrl: meta.candUrl,
     ...(meta.checkNames ? { checkNames: meta.checkNames } : {}),
+    ...(meta.platform ? { platform: meta.platform } : {}),
     prodPages: ctx.prodPages.map(page),
     candPages: ctx.candPages.map(page),
     prodFlows: ctx.prodFlows.map(flow),
@@ -317,6 +326,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       candUrl: r.candUrl,
       recordedAt: r.recordedAt,
       ...(r.checkNames ? { checkNames: r.checkNames } : {}),
+      ...(r.platform ? { platform: r.platform } : {}),
       ...(r.parityVersion ? { parityVersion: r.parityVersion } : {}),
     },
     fetchLog,

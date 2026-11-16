@@ -1,0 +1,564 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type CheckContext, runAllChecks } from "../../src/checks/index.ts";
+import { pairCaptures } from "../../src/checks/lib/pairing.ts";
+import type { CaptureResult } from "../../src/commands/heatmap.ts";
+import {
+  GOLDEN_STALE_AFTER_DAYS,
+  type GoldenPlanInput,
+  goldenAge,
+  goldenPlatform,
+  goldenReportField,
+  installGoldenFetch,
+  loadGolden,
+  makeRelocator,
+  mergeGoldenContext,
+  planGoldenRun,
+  withGoldenFetch,
+} from "../../src/engine/golden.ts";
+import { saveCheckContext } from "../../src/storage/capture-store.ts";
+import { recordFetch, saveFetchLog } from "../../src/storage/capture-store.ts";
+import type { FlowCapture, PageCapture } from "../../src/types/schema.ts";
+import { Run } from "../../src/types/schema.ts";
+import { makeContext } from "../helpers/make-context.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
+import { makeRun } from "../helpers/make-run.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { FOUR, ICON_HTML, META, PROD_HTML, record } from "../replay/helpers.ts";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+const PROD = "https://example.com";
+const CAND = "https://candidate.example.com";
+
+const cleanups: Array<() => void> = [];
+const tmp = (): string => {
+  const t = makeTmpDir("golden-");
+  cleanups.push(t.cleanup);
+  return t.path;
+};
+afterEach(() => {
+  for (const c of cleanups.splice(0)) c();
+  vi.restoreAllMocks();
+});
+
+function shot(dir: string, name: string): string {
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, name);
+  writeFileSync(p, PNG);
+  return p;
+}
+
+const probe = (screenshot: string, repeat: string | null): CaptureResult => ({
+  side: {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "ready",
+  },
+  repeatScreenshot: repeat,
+});
+
+interface Fixture {
+  dir: string;
+  ctx: CheckContext;
+  /** What a normal run would have captured live on the cand side. */
+  candPages: PageCapture[];
+  candFlows: FlowCapture[];
+}
+
+/**
+ * The shape a normal run records: a flow page, two visual-pass pages (one pinned pair), one
+ * extra-vitals page wrapped in its synthetic flow, a prod noise-floor frame per visual page.
+ */
+function fixture(base: string, over: { prodHtml?: string; candHtml?: string } = {}): Fixture {
+  const src = join(base, "src");
+  const page = (side: "prod" | "cand", path: string, file: string, extra: Partial<PageCapture>) =>
+    makePageCapture({
+      url: `${side === "prod" ? PROD : CAND}${path}`,
+      side,
+      viewport: "mobile",
+      html: side === "prod" ? (over.prodHtml ?? PROD_HTML) : (over.candHtml ?? PROD_HTML),
+      screenshotPath: shot(src, `${file}-mobile-${side}.png`),
+      ...extra,
+    });
+  const mk = (side: "prod" | "cand") => {
+    const flowHome = page(side, "/", "homepage", {});
+    const v1 = page(side, "/", "visual-_root", { pairKey: "/" });
+    const v2 = page(side, side === "prod" ? "/a" : "/b", "visual-_a", { pairKey: "/a" });
+    const extra = page(side, "/x", "extra-_x", {});
+    const pages = [flowHome, v1, v2, extra];
+    const flows: FlowCapture[] = [
+      { flow: "homepage", side, viewport: "mobile", pages: [flowHome], totalDurationMs: 1 },
+      { flow: "homepage", side, viewport: "mobile", pages: [extra], totalDurationMs: 1 },
+    ];
+    return { pages, flows };
+  };
+  const prod = mk("prod");
+  const cand = mk("cand");
+  const probes = new Map<string, CaptureResult>();
+  for (const p of prod.pages.filter((x) => x.screenshotPath.includes("visual-"))) {
+    probes.set(
+      p.screenshotPath,
+      probe(
+        p.screenshotPath,
+        shot(src, p.screenshotPath.replace(/.*\//, "").replace(".png", "-repeat.png")),
+      ),
+    );
+  }
+  for (const p of cand.pages.filter((x) => x.screenshotPath.includes("visual-"))) {
+    probes.set(p.screenshotPath, probe(p.screenshotPath, null));
+  }
+  const ctx = makeContext({
+    prodPages: prod.pages,
+    candPages: cand.pages,
+    prodFlows: prod.flows,
+    candFlows: cand.flows,
+    viewports: ["mobile"],
+    visualProbes: probes,
+    outDir: join(base, "out"),
+  });
+  return { dir: join(base, "golden"), ctx, candPages: cand.pages, candFlows: cand.flows };
+}
+
+async function recorded(f: Fixture, checkNames?: string[]) {
+  await record(f.dir, f.ctx, checkNames, () => new Response("ICON"));
+  const loaded = loadGolden(f.dir);
+  if ("error" in loaded) throw new Error(loaded.error);
+  return loaded.rec;
+}
+
+const input = (over: Partial<GoldenPlanInput> = {}): GoldenPlanInput => ({
+  viewports: ["mobile"],
+  flows: ["homepage"],
+  explicitPages: null,
+  visualPagesLimit: 5,
+  vitalsPagesLimit: 10,
+  ...over,
+});
+
+describe("planGoldenRun: validation", () => {
+  it("accepts the golden's own prod, with or without a trailing slash and path", async () => {
+    const rec = await recorded(fixture(tmp()));
+    expect(planGoldenRun(rec, input({ prod: `${PROD}/` })).errors).toEqual([]);
+    expect(planGoldenRun(rec, input()).errors).toEqual([]);
+  });
+
+  it("a loadable-recording failure is an error naming the directory", () => {
+    const r = loadGolden(join(tmp(), "nope"));
+    expect("error" in r && r.error).toMatch(/--golden .*nope.*holds no recording/);
+  });
+
+  it("--prod on another origin is refused", async () => {
+    const rec = await recorded(fixture(tmp()));
+    const { errors } = planGoldenRun(rec, input({ prod: "https://other.example.org" }));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/not the golden's prod/);
+  });
+
+  it("a viewport the golden lacks is refused", async () => {
+    const rec = await recorded(fixture(tmp()));
+    const { errors } = planGoldenRun(rec, input({ viewports: ["mobile", "desktop"] }));
+    expect(errors.join()).toMatch(/holds viewport\(s\) mobile .* asks for desktop/);
+  });
+
+  it("a check selection that does not cover this run is refused, naming the checks", async () => {
+    const rec = await recorded(fixture(tmp()), FOUR);
+    // all checks wanted
+    const wide = planGoldenRun(rec, input()).errors.join();
+    expect(wide).toMatch(/does not cover \d+ check/);
+    expect(wide).toContain("seo-deep-audit");
+    // a subset of the recorded selection is fine
+    expect(planGoldenRun(rec, input({ checkNames: new Set(FOUR.slice(0, 2)) })).errors).toEqual([]);
+    // one check outside it is not
+    const out = planGoldenRun(rec, input({ checkNames: new Set([...FOUR, "favicon-parity"]) }));
+    expect(out.errors.join()).toContain("favicon-parity");
+  });
+
+  it("a golden with no prod pages and no prod flows is refused (never a pass)", async () => {
+    const base = tmp();
+    const ctx = makeContext({ candPages: [makePageCapture({ side: "cand" })], outDir: base });
+    await record(join(base, "g"), ctx, FOUR);
+    const rec = (loadGolden(join(base, "g")) as { rec: Awaited<ReturnType<typeof recorded>> }).rec;
+    const { errors } = planGoldenRun(rec, input({ checkNames: new Set(FOUR) }));
+    expect(errors.join()).toMatch(/no prod pages and no prod flows/);
+  });
+
+  it("--pages paths the golden does not hold are named", async () => {
+    const rec = await recorded(fixture(tmp()));
+    const { errors } = planGoldenRun(
+      rec,
+      input({
+        explicitPages: [
+          { prod: "/", cand: "/" },
+          { prod: "/nope", cand: "/nope" },
+          { prod: "/gone", cand: "/gone" },
+        ],
+      }),
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("/nope, /gone");
+  });
+});
+
+describe("planGoldenRun: what cand is captured at", () => {
+  it("asks for exactly the golden's page keys, keeping a pinned pair's cand path", async () => {
+    const rec = await recorded(fixture(tmp()));
+    const plan = planGoldenRun(rec, input());
+    expect(plan.visualPaths).toEqual([
+      { prod: "/", cand: "/" },
+      { prod: "/a", cand: "/b" },
+    ]);
+    expect(plan.extraPaths).toEqual(["/x"]);
+  });
+
+  it("honours the visual and vitals limits and the explicit list", async () => {
+    const rec = await recorded(fixture(tmp()));
+    expect(planGoldenRun(rec, input({ visualPagesLimit: 1 })).visualPaths).toHaveLength(1);
+    expect(planGoldenRun(rec, input({ vitalsPagesLimit: 0 })).extraPaths).toEqual([]);
+    const only = planGoldenRun(rec, input({ explicitPages: [{ prod: "/a", cand: "/zzz" }] }));
+    expect(only.visualPaths).toEqual([{ prod: "/a", cand: "/zzz" }]);
+  });
+
+  it("warns, rather than silently passing, when there are no visual pages", async () => {
+    const base = tmp();
+    const f = fixture(base);
+    f.ctx.prodPages = f.ctx.prodPages.filter((p) => !p.screenshotPath.includes("visual-"));
+    f.ctx.visualProbes = undefined;
+    const rec = await recorded(f);
+    expect(planGoldenRun(rec, input()).warnings.join()).toMatch(/no visual-pass pages/);
+  });
+});
+
+const byDeterministic = (rs: { name: string; status: string }[]) =>
+  Object.fromEntries(
+    [...rs].sort((a, b) => a.name.localeCompare(b.name)).map((r) => [r.name, r.status]),
+  );
+
+describe("mergeGoldenContext", () => {
+  it("gives each side the order and content a normal run's side-split gives, and pairs everything", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const plan = planGoldenRun(rec, input());
+    const dest = join(tmp(), "screenshots");
+    const merged = mergeGoldenContext(
+      rec,
+      plan,
+      {
+        pages: f.candPages,
+        flows: f.candFlows,
+        visualProbes: new Map(
+          f.candPages.map((p) => [p.screenshotPath, probe(p.screenshotPath, null)]),
+        ),
+      },
+      makeRelocator(dest),
+    );
+
+    const prodPages = merged.pages.filter((p) => p.side === "prod");
+    const candPages = merged.pages.filter((p) => p.side === "cand");
+    // prod-then-cand, and per side the recorded order
+    expect(merged.pages.map((p) => p.side)).toEqual([
+      ...prodPages.map(() => "prod"),
+      ...candPages.map(() => "cand"),
+    ]);
+    expect(prodPages.map((p) => p.url)).toEqual(f.ctx.prodPages.map((p) => p.url));
+    expect(candPages).toEqual(f.candPages);
+    expect(merged.flows.filter((x) => x.side === "prod").map((x) => x.pages[0]?.url)).toEqual(
+      f.ctx.prodFlows.map((x) => x.pages[0]?.url),
+    );
+
+    const { pairs, orphansProd, orphansCand } = pairCaptures(prodPages, candPages);
+    expect(orphansProd).toEqual([]);
+    expect(orphansCand).toEqual([]);
+    // flow home and visual home share a key (last wins), so 3 keys: "/", "/a", "/x"
+    expect(pairs.map((p) => p.key).sort()).toEqual(["/::mobile", "/a::mobile", "/x::mobile"]);
+  });
+
+  it("reports an unpaired cand page and an uncaptured golden page through the orphan lists", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const plan = planGoldenRun(rec, input());
+    const live = f.candPages.filter((p) => p.pairKey !== "/a");
+    live.push(
+      makePageCapture({ side: "cand", url: `${CAND}/extra-cand-only`, viewport: "mobile" }),
+    );
+    const m = mergeGoldenContext(
+      rec,
+      plan,
+      { pages: live, flows: [], visualProbes: undefined },
+      makeRelocator(join(tmp(), "s")),
+    );
+    const { orphansProd, orphansCand } = pairCaptures(
+      m.pages.filter((p) => p.side === "prod"),
+      m.pages.filter((p) => p.side === "cand"),
+    );
+    expect(orphansProd.map((p) => p.pairKey)).toEqual(["/a"]);
+    expect(orphansCand.map((p) => p.url)).toEqual([`${CAND}/extra-cand-only`]);
+  });
+
+  it("copies golden files into the run dir, so deleting the repeat frame cannot touch the golden", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const plan = planGoldenRun(rec, input());
+    const before = readdirSync(join(f.dir, "files")).sort();
+    const dest = join(tmp(), "screenshots");
+    const m = mergeGoldenContext(
+      rec,
+      plan,
+      { pages: [], flows: [], visualProbes: new Map() },
+      makeRelocator(dest),
+    );
+    for (const p of m.pages) expect(p.screenshotPath.startsWith(dest)).toBe(true);
+    // the pass prefix survives, so a recording of this merged context is itself a usable golden
+    expect(m.pages.filter((p) => basename(p.screenshotPath).startsWith("visual-"))).toHaveLength(2);
+    const repeats = [...(m.visualProbes?.values() ?? [])].map((v) => v.repeatScreenshot);
+    expect(repeats.length).toBe(2);
+    for (const r of repeats) {
+      expect(String(r).startsWith(dest)).toBe(true);
+      expect(existsSync(String(r))).toBe(true);
+      rmSync(r as string); // what run.ts does after the checks
+    }
+    // probe keys follow their page's screenshot
+    for (const k of m.visualProbes?.keys() ?? []) {
+      expect(m.pages.some((p) => p.screenshotPath === k)).toBe(true);
+    }
+    expect(readdirSync(join(f.dir, "files")).sort()).toEqual(before);
+  });
+
+  it("drops prod captures this run does not reproduce (other flows, narrower passes)", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const m = mergeGoldenContext(
+      rec,
+      planGoldenRun(rec, input({ flows: ["plp"], visualPagesLimit: 1, vitalsPagesLimit: 0 })),
+      { pages: [], flows: [], visualProbes: undefined },
+      makeRelocator(join(tmp(), "s")),
+    );
+    expect(m.flows).toEqual([]);
+    expect(m.pages.map((p) => p.pairKey ?? new URL(p.url).pathname)).toEqual(["/", "/"]);
+    expect(m.visualProbes).toBeUndefined();
+  });
+});
+
+describe("withGoldenFetch", () => {
+  const log = {
+    formatVersion: 1 as const,
+    entries: [
+      { method: "GET", url: `${PROD}/seen`, status: 200, body: { text: "from the golden" } },
+    ],
+  };
+
+  it("serves a recorded prod request from the log and never calls the network", async () => {
+    const real = vi.fn(async () => new Response("live"));
+    globalThis.fetch = real as unknown as typeof fetch;
+    const orig = globalThis.fetch;
+    const { result, stale } = await withGoldenFetch(log, PROD, async () => {
+      return await (await fetch(`${PROD}/seen`)).text();
+    });
+    expect(result).toBe("from the golden");
+    expect(stale).toEqual([]);
+    expect(real).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toBe(orig);
+  });
+
+  it("an unrecorded prod request is reported stale, thrown, and never fetched", async () => {
+    const real = vi.fn(async () => new Response("live"));
+    globalThis.fetch = real as unknown as typeof fetch;
+    const { result, stale } = await withGoldenFetch(log, PROD, async () => {
+      try {
+        await fetch(`${PROD}/unseen`);
+        return "answered";
+      } catch (err) {
+        return (err as Error).name;
+      }
+    });
+    expect(result).toBe("UnrecordedFetchError");
+    expect(stale).toEqual([`GET ${PROD}/unseen`]);
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it("other origins go to the network, and fetch is restored even when fn throws", async () => {
+    const real = vi.fn(async () => new Response("live"));
+    globalThis.fetch = real as unknown as typeof fetch;
+    const orig = globalThis.fetch;
+    const r = await withGoldenFetch(log, PROD, async () => (await fetch(`${CAND}/z`)).text());
+    expect(r.result).toBe("live");
+    expect(real).toHaveBeenCalledTimes(1);
+    await expect(
+      withGoldenFetch(log, PROD, async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(globalThis.fetch).toBe(orig);
+  });
+});
+
+describe("--golden with --record", () => {
+  it("a recording made on top of the golden fetch holds the prod answers it served", async () => {
+    const real = vi.fn(async () => new Response("live"));
+    globalThis.fetch = real as unknown as typeof fetch;
+    const orig = globalThis.fetch;
+    const g = installGoldenFetch(
+      {
+        formatVersion: 1,
+        entries: [{ method: "GET", url: `${PROD}/seen`, status: 200, body: { text: "g" } }],
+      },
+      PROD,
+    );
+    const { log } = await recordFetch(async () => {
+      await fetch(`${PROD}/seen`);
+      await fetch(`${CAND}/c`);
+    });
+    g.restore();
+    expect(log.entries.map((e) => e.url)).toEqual([`${PROD}/seen`, `${CAND}/c`]);
+    expect(real).toHaveBeenCalledTimes(1); // only cand
+    expect(globalThis.fetch).toBe(orig);
+  });
+});
+
+describe("a merged golden context through runAllChecks", () => {
+  const NAMES = [...FOUR, "favicon-parity"];
+  const FAVICON = `${PROD}/f.ico`;
+
+  async function liveVsGolden(candHtml: string) {
+    const base = tmp();
+    const f = fixture(base, { prodHtml: ICON_HTML, candHtml });
+    // The recording's prod half: one page pair, no visual pass.
+    f.ctx.prodFlows = [];
+    f.ctx.candFlows = [];
+    f.ctx.visualProbes = undefined;
+    f.ctx.prodPages = [f.ctx.prodPages[0] as PageCapture];
+    f.ctx.candPages = [f.ctx.candPages[0] as PageCapture];
+    // all-live: what a normal run hands the checks (fetches answered by a stub for both origins)
+    const stub = async () => new Response("ICON");
+    globalThis.fetch = stub as unknown as typeof fetch;
+    const live = await runAllChecks(f.ctx, undefined, new Set(NAMES));
+    await record(f.dir, f.ctx, NAMES, () => new Response("ICON"));
+
+    const loaded = loadGolden(f.dir);
+    const rec = (loaded as { rec: Awaited<ReturnType<typeof recorded>> }).rec;
+    const plan = planGoldenRun(
+      rec,
+      input({ flows: [], checkNames: new Set(NAMES), visualPagesLimit: 0, vitalsPagesLimit: 0 }),
+    );
+    expect(plan.errors).toEqual([]);
+    const m = mergeGoldenContext(
+      rec,
+      plan,
+      { pages: f.ctx.candPages, flows: [], visualProbes: undefined },
+      makeRelocator(join(base, "shots")),
+    );
+    const ctx: CheckContext = {
+      ...f.ctx,
+      outDir: join(base, "out2"),
+      prodPages: m.pages.filter((p) => p.side === "prod"),
+      candPages: m.pages.filter((p) => p.side === "cand"),
+    };
+    const network = vi.fn(
+      async (i: RequestInfo | URL) =>
+        new Response(String(i).startsWith(CAND) ? "ICON" : "PROD-LIVE"),
+    );
+    globalThis.fetch = network as unknown as typeof fetch;
+    const golden = await withGoldenFetch(rec.fetchLog, PROD, () =>
+      runAllChecks(ctx, undefined, new Set(NAMES)),
+    );
+    return { live, golden, network, rec };
+  }
+
+  const ids = (rs: { issues: { id: string }[] }[]) =>
+    [...new Set(rs.flatMap((c) => c.issues.map((i) => i.id)))].sort();
+
+  it("yields the statuses and issue ids of the all-live context, without asking prod", async () => {
+    const { live, golden, network } = await liveVsGolden(
+      "<html><head><title>Other</title></head><body><h1>Shop</h1></body></html>",
+    );
+    expect(ids(live)).not.toEqual([]); // equal-and-empty is not what passed
+    expect(byDeterministic(golden.result)).toEqual(byDeterministic(live));
+    expect(ids(golden.result)).toEqual(ids(live));
+    expect(golden.stale).toEqual([]);
+    // the favicon check did read prod's icon, and it came from the recording
+    expect(network.mock.calls.map((c) => String(c[0]))).not.toContain(FAVICON);
+    expect(network.mock.calls.every((c) => String(c[0]).startsWith(CAND))).toBe(true);
+  });
+
+  it("false-positive fixture: a cand that differs only in whitespace and attribute order adds no issue", async () => {
+    const reformatted = `<html>\n<head>\n  <title>x</title>\n  <link href="/f.ico" rel="icon">\n</head>\n<body>\n  x\n</body>\n</html>`;
+    const same = await liveVsGolden(ICON_HTML);
+    const fmt = await liveVsGolden(reformatted);
+    expect(ids(fmt.golden.result).filter((i) => !ids(same.golden.result).includes(i))).toEqual([]);
+    expect(byDeterministic(fmt.golden.result)).toEqual(byDeterministic(same.golden.result));
+  });
+});
+
+describe("report field and age", () => {
+  it("report.json parses with the golden field, and without it", () => {
+    const run = makeRun({
+      golden: goldenReportField(
+        "/tmp/g",
+        { ...META, recordedAt: "2026-01-01T00:00:00Z", parityVersion: "1.2.3" },
+        [`GET ${PROD}/x`],
+      ),
+    });
+    expect(Run.parse(JSON.parse(JSON.stringify(run))).golden?.staleRequests).toEqual([
+      `GET ${PROD}/x`,
+    ]);
+    const plain = makeRun();
+    expect(Run.parse(JSON.parse(JSON.stringify(plain))).golden).toBeUndefined();
+    expect(goldenReportField("/g", { ...META, recordedAt: "t" }, [])).toEqual({
+      dir: "/g",
+      recordedAt: "t",
+    });
+  });
+
+  it("prints the age always and warns only past the threshold", () => {
+    const now = Date.parse("2026-02-01T00:00:00Z");
+    const day = 86_400_000;
+    expect(goldenAge(new Date(now - 3_600_000 * 5).toISOString(), now)).toEqual({
+      text: "5h old",
+      warn: false,
+    });
+    expect(goldenAge(new Date(now - 3 * day).toISOString(), now)).toEqual({
+      text: "3 days old",
+      warn: false,
+    });
+    expect(
+      goldenAge(new Date(now - (GOLDEN_STALE_AFTER_DAYS + 1) * day).toISOString(), now).warn,
+    ).toBe(true);
+    expect(goldenAge("garbage", now).warn).toBe(true);
+  });
+
+  it("a golden is never written into by the merge or relocation", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const snap = () => readFileSync(join(f.dir, "context.json"), "utf8");
+    const before = snap();
+    mergeGoldenContext(
+      rec,
+      planGoldenRun(rec, input()),
+      { pages: [], flows: [], visualProbes: new Map() },
+      makeRelocator(join(tmp(), "s")),
+    );
+    expect(snap()).toBe(before);
+  });
+});
+
+describe("goldenPlatform", () => {
+  it("reads the recorded platform, and re-detects from the recorded home html on an old recording", async () => {
+    const base = tmp();
+    const ctx = fixture(base).ctx;
+    saveCheckContext(join(base, "new"), ctx, { ...META, platform: "vtex" });
+    saveFetchLog(join(base, "new"), { formatVersion: 1, entries: [] });
+    const rec = (loadGolden(join(base, "new")) as { rec: Parameters<typeof goldenPlatform>[0] })
+      .rec;
+    expect(goldenPlatform(rec)).toBe("vtex");
+    // no recorded platform and an undetectable page: "custom", not a guess
+    const old = await recorded(fixture(tmp()));
+    expect(goldenPlatform(old)).toBe("custom");
+  });
+});

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
 import type { Browser } from "playwright";
@@ -63,6 +63,16 @@ import {
   writeRunReportJson,
 } from "../storage/fs.ts";
 import { JsonlWriter, checkToJsonl } from "../storage/jsonl.ts";
+import {
+  goldenAge,
+  goldenPlatform,
+  goldenReportField,
+  loadGolden,
+  makeRelocator,
+  mergeGoldenContext,
+  planGoldenRun,
+  installGoldenFetch,
+} from "../engine/golden.ts";
 import type {
   CheckResult,
   FlowCapture,
@@ -192,6 +202,11 @@ export interface RunOptions {
    * Never changes the run's result — a failure to record is a warning.
    */
   record?: string;
+  /**
+   * `--golden <dir>`: use the prod half of a `--record` recording as the reference and capture
+   * only cand. `--prod` becomes optional (defaults to the recording's). See engine/golden.ts.
+   */
+  golden?: string;
   /** Keep this many newest runs of the same prod/cand pair; older ones are deleted. 0 = keep all. */
   keepRuns?: number;
   /**
@@ -540,11 +555,19 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
 }
 
 export async function runCommand(rawOpts: RunOptions): Promise<number> {
+  // Before the single-site check below: with a golden, `--prod` is optional (the recording knows it).
+  const goldenLoaded = rawOpts.golden ? loadGolden(rawOpts.golden) : undefined;
+  if (goldenLoaded && "error" in goldenLoaded) {
+    console.error(chalk.red(`  ${goldenLoaded.error}`));
+    return 2;
+  }
+  const goldenRec = goldenLoaded?.rec;
+  const userProd = rawOpts.prod;
   // Issue #141: `run` is a prod↔cand comparison and needs both URLs. When
   // only a single site is given, steer the user to `parity e2e` (which runs
   // the flows + all checks in single-site mode) instead of forcing a
   // degenerate `--prod X --cand X` self-comparison.
-  if (!rawOpts.prod) {
+  if (!rawOpts.prod && !goldenRec) {
     const target = rawOpts.cand ?? "<url>";
     console.error(
       `${chalk.yellow("Single-site run?")} \`parity run\` compares two URLs (prod↔cand).\n  For one site, use: ${chalk.cyan(`parity e2e --url ${target}`)}\n  (runs the functional flows + all checks in single-site mode — no prod baseline needed).`,
@@ -552,6 +575,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     return 2;
   }
   const opts = applyPreset(rawOpts);
+  if (goldenRec) opts.prod = goldenRec.meta.prodUrl;
   // Before any capture: finding out the directory is taken after a multi-minute run would
   // either lose the run or tempt overwriting someone's recording.
   if (opts.record) {
@@ -620,6 +644,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let profile: SiteProfile;
   if (opts.profile === "commerce" || opts.profile === "content") {
     profile = opts.profile;
+  } else if (goldenRec) {
+    // Prod is not touched: the recording's resolved rc already carries the detected profile.
+    profile = goldenRec.ctx.rc.profile ?? "commerce";
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
@@ -713,7 +740,44 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     .map((s) => s.trim())
     .filter(Boolean) as Issue["severity"][];
 
-  const rc = loadParityRc();
+  // Everything the golden can be checked against is known now; none of it needs a browser or prod.
+  let explicitForGolden: PagePathPair[] | null = null;
+  if (goldenRec) {
+    try {
+      explicitForGolden = resolveExplicitPages(opts.pagesFile, opts.pages);
+    } catch (err) {
+      console.error(chalk.red(`  ${(err as Error).message}`));
+      return 2;
+    }
+  }
+  const goldenPlan = goldenRec
+    ? planGoldenRun(goldenRec, {
+        prod: userProd,
+        viewports,
+        checkNames: hasSelection ? selection.checkNames : undefined,
+        flows,
+        explicitPages: explicitForGolden,
+        visualPagesLimit: resolveVisualPagesLimit(opts, explicitForGolden?.length ?? null),
+        vitalsPagesLimit: opts.vitalsPages ?? (isLocalhost(opts.cand) ? 3 : 10),
+      })
+    : undefined;
+  if (goldenRec && goldenPlan) {
+    if (goldenPlan.errors.length > 0) {
+      console.error(chalk.red(`  --golden ${opts.golden}: cannot use this recording:`));
+      for (const e of goldenPlan.errors) console.error(chalk.red(`    - ${e}`));
+      return 2;
+    }
+    const age = goldenAge(goldenRec.meta.recordedAt);
+    const line = `  prod: from golden ${opts.golden} (recorded ${goldenRec.meta.recordedAt}, ${age.text}) — prod is not captured by this run`;
+    console.log(age.warn ? chalk.yellow(`${line}; older than a week, prod may have moved`) : chalk.dim(line));
+    for (const w of goldenPlan.warnings) console.log(chalk.yellow(`  ! ${w}`));
+    if (goldenRec.missingFiles.length > 0) {
+      console.log(chalk.yellow(`  ! ${goldenRec.missingFiles.length} file(s) the golden references were missing when it was saved`));
+    }
+  }
+
+  // A golden carries the rc the recorded run resolved (prod-discovered selectors included).
+  const rc = goldenRec ? structuredClone(goldenRec.ctx.rc) : loadParityRc();
   rc.profile = profile;
   // Content sites have no shipping/CEP flow — skip it (#255). Commerce keeps
   // the CLI value / .parityrc default.
@@ -741,7 +805,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // doomed run. We send the UA of the first viewport so the warm-up hits the
   // same device-segmented cache bucket the measurement loop will read from.
   const primaryViewport = viewports[0] ?? "mobile";
-  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport, pins);
+  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport, pins, Boolean(goldenRec));
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
     for (const err of preflight.errors) console.error(chalk.red(`    - ${err}`));
@@ -755,8 +819,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let platform: Platform = "custom";
   // Reuse the home HTML already fetched for profile auto-detection (avoids a
   // second GET); re-fetch only if profile was set explicitly via --profile.
-  const prodHomeHtml =
-    earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod)));
+  const prodHomeHtml = goldenRec
+    ? null
+    : (earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod))));
+  if (goldenRec) platform = goldenPlatform(goldenRec);
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
     if (platform !== "custom") {
@@ -771,7 +837,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // always win). Shared with `parity e2e` via runSelectorDiscoveryPass —
   // grounds PDP/PLP-only keys in real markup, live-validates, merges into
   // rc.selectors, and seeds learned-selectors. Mutates rc + learned in place.
-  const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable();
+  // A golden's rc already holds what discovery found on prod; discovering again would load prod.
+  const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable() && !goldenRec;
   // Capture the browser handed back by discovery so we can reuse it for the
   // main collect pass instead of launching a second Chromium (issue #167).
   // Mirrors `e2e.ts`. Without this, `parity run` left the discovery/live-
@@ -863,6 +930,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let currentPhase = "launch";
   let shuttingDown = false;
   const partialChecks: CheckResult[] = [];
+  let goldenFetch: ReturnType<typeof installGoldenFetch> | undefined;
   // Close the browser but never let a wedged Chromium block process exit:
   // race the graceful close against a short cap. Previously `shutdown` fired
   // `browser.close()` fire-and-forget and immediately called
@@ -962,8 +1030,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     if (opts.warmup) {
       const warmupSpinner = ora("Warmup: bustando cache em prod + cand…").start();
       const result = await warmupTargets({
-        urls: [opts.prod, opts.cand],
-        headersFor: [pinFetchHeaders(pins.prod), pinFetchHeaders(pins.cand)],
+        urls: goldenRec ? [opts.cand] : [opts.prod, opts.cand],
+        headersFor: goldenRec
+          ? [pinFetchHeaders(pins.cand)]
+          : [pinFetchHeaders(pins.prod), pinFetchHeaders(pins.cand)],
         viewports,
         bypassCache: opts.bypassCache !== false,
       });
@@ -1001,6 +1071,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // artifact only. Gate it behind PARITY_TRACE=1 so the default run doesn't
     // pay for it.
     const traceEnabled = process.env.PARITY_TRACE === "1";
+    // A golden stands in for prod in all three capture passes; only cand is captured live.
+    const liveSides: Side[] = goldenRec ? ["cand"] : ["prod", "cand"];
     const runOneSide = async (
       viewport: Viewport,
       side: Side,
@@ -1098,7 +1170,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // memory-constrained machines and for runs with >2 viewports.
     const runOneViewport = async (viewport: Viewport): Promise<void> => {
       const [prodResult, candResult] = await Promise.all([
-        runOneSide(viewport, "prod"),
+        goldenRec ? { captures: [], pages: [] } : runOneSide(viewport, "prod"),
         runOneSide(viewport, "cand"),
       ]);
       // Merge into shared accumulators sequentially (single-threaded
@@ -1175,7 +1247,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       // advances and the next phase silently absorbs the vitals time.
       // Review feedback on PR #60.
       try {
-        const allUrls = await resolveSitemapUrls(opts.prod);
+        const allUrls = goldenRec ? [] : await resolveSitemapUrls(opts.prod);
         const visitedPaths = new Set<string>();
         for (const p of allPageCaptures) {
           try {
@@ -1198,7 +1270,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           arr.push(p);
           buckets.set(seg, arr);
         }
-        const extraPaths: string[] = [];
+        // Golden: the pages come from the recording, so each has a prod capture to pair with.
+        const extraPaths: string[] = goldenPlan ? [...goldenPlan.extraPaths] : [];
         const keys = [...buckets.keys()];
         let idx = 0;
         while (
@@ -1216,7 +1289,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           const tasks: Array<{ path: string; viewport: Viewport; side: Side }> = [];
           for (const viewport of mobileOnly) {
             for (const path of extraPaths) {
-              for (const side of ["prod", "cand"] as Side[]) {
+              for (const side of liveSides) {
                 tasks.push({ path, viewport, side });
               }
             }
@@ -1339,9 +1412,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       try {
         const visualPaths: PagePathPair[] =
           explicitPaths ??
-          (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit })).all.map(
-            (p) => ({ prod: p.path, cand: p.path }),
-          );
+          (goldenPlan
+            ? goldenPlan.visualPaths
+            : (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit })).all.map(
+                (p) => ({ prod: p.path, cand: p.path }),
+              ));
         // Always (re-)capture visual-diff pages with the visual-diff capture
         // settings (4s settleMs, 45s timeoutMs, scrollToLoad: true), even when
         // the same path was already captured by a flow (homepage, purchase-
@@ -1363,7 +1438,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         }> = [];
         for (const viewport of viewports) {
           for (const pair of visualPaths) {
-            for (const side of ["prod", "cand"] as Side[]) {
+            for (const side of liveSides) {
               tasks.push({
                 path: side === "prod" ? pair.prod : pair.cand,
                 pairKey: pair.prod,
@@ -1475,6 +1550,23 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       );
     }
 
+    if (goldenRec && goldenPlan) {
+      const merged = mergeGoldenContext(
+        goldenRec,
+        goldenPlan,
+        {
+          pages: allPageCaptures,
+          flows: allFlowCaptures,
+          visualProbes: visualPagesLimit > 0 ? visualProbes : undefined,
+        },
+        makeRelocator(paths.screenshotsDir),
+      );
+      allPageCaptures.splice(0, allPageCaptures.length, ...merged.pages);
+      allFlowCaptures.splice(0, allFlowCaptures.length, ...merged.flows);
+      visualProbes.clear();
+      for (const [k, v] of merged.visualProbes ?? []) visualProbes.set(k, v);
+    }
+
     currentPhase = "checks";
     setSpinnerLabel("Rodando checks…");
     spinner.start();
@@ -1501,6 +1593,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // deletion below would otherwise take the noise floor with it. A recording failure must not
     // cost the run its result, so it degrades to a warning and the checks run unrecorded.
     let recordedOk = false;
+    let goldenStale: string[] = [];
     if (opts.record) {
       try {
         saveCheckContext(opts.record, checkCtx, {
@@ -1508,6 +1601,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           candUrl: opts.cand,
           parityVersion: getPackageVersion(),
           checkNames: hasSelection ? [...selection.checkNames] : undefined,
+          platform,
         });
         recordedOk = true;
       } catch (err) {
@@ -1516,6 +1610,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     }
     const runChecks = () =>
       runAllChecks(checkCtx, partialChecks, hasSelection ? selection.checkNames : undefined);
+    // Installed BEFORE recordFetch wraps fetch (when --record is set too): recordFetch must sit
+    // on top of it so the new recording also holds the prod answers the golden served, and replays
+    // on its own. The other order records only cand and the recording is born incomplete.
+    goldenFetch = goldenRec
+      ? installGoldenFetch(goldenRec.fetchLog, new URL(opts.prod).origin)
+      : undefined;
     let checks: Awaited<ReturnType<typeof runAllChecks>>;
     if (recordedOk && opts.record) {
       const { result, log } = await recordFetch(runChecks);
@@ -1528,6 +1628,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       }
     } else {
       checks = await runChecks();
+    }
+    if (goldenFetch) {
+      goldenStale = goldenFetch.stale();
+      goldenFetch.restore();
     }
     checksHb.stop();
     stampPhase("checks");
@@ -1710,6 +1814,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           ? undefined
           : { prod: pinNames(pins.prod), cand: pinNames(pins.cand) },
       pagePairs,
+      golden: goldenRec
+        ? goldenReportField(resolve(opts.golden as string), goldenRec.meta, goldenStale)
+        : undefined,
     };
 
     const reportStart = performance.now();
@@ -1734,6 +1841,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     });
 
     printSummary(run, reportWhere, { promotedCount, deprecatedCount, platform });
+    if (run.golden) {
+      const age = goldenAge(run.golden.recordedAt);
+      const say = age.warn ? chalk.yellow : chalk.dim;
+      console.log(say(`     prod from golden ${run.golden.dir} (${age.text}); prod was not recaptured`));
+    }
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
 
     if (pagePairs) {
@@ -1755,6 +1867,16 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;
+    }
+    // After the fail-on gate: a real failure still exits 1, but a clean verdict that rests on
+    // requests the golden never saw is not a pass, so it exits 2 like an incomplete replay.
+    if (goldenStale.length > 0) {
+      console.log(
+        chalk.red(
+          `\n  ✖ golden is stale for: ${goldenStale.join(", ")} — a check asked prod for something the recording never saw, so its result rests on no data; record a new golden (report.json golden.staleRequests)`,
+        ),
+      );
+      return 2;
     }
 
     // --open used to start a blocking proxy server for the report's
@@ -1785,6 +1907,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     clearTimeout(globalTimeoutTimer);
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
+    goldenFetch?.restore();
     if (browser) await browser.close().catch(() => undefined);
     jsonl?.close();
   }
@@ -2081,6 +2204,8 @@ async function preflightCheck(
   candUrl: string,
   viewport: Viewport,
   pins: Record<Side, SidePin>,
+  /** `--golden`: prod is not going to be loaded by this run, so it is not probed either. */
+  skipProd = false,
 ): Promise<PreflightResult> {
   const spinner = ora("Pre-flight: verificando URLs…").start();
   const errors: string[] = [];
@@ -2157,7 +2282,7 @@ async function preflightCheck(
     }
   }
 
-  await Promise.all([probe("prod", prodUrl), probe("cand", candUrl)]);
+  await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
   await browser?.close().catch(() => {});
 
   if (errors.length > 0) {
