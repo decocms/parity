@@ -626,6 +626,16 @@ together. Left open, by dependency rather than by effort:
 - **A stale golden is whole-run, not per check.** The run exits 2 and names the requests; it does
   not mark which checks rested on them.
 
+## 21. Local dev candidate priming — what stays open
+
+- **Flow-discovered pages are not primed.** Flows pick their PLP/PDP at run time, so only `/` is
+  primed before them; two viewports can still cold-compile a discovered route at once. Flow
+  captures are not retried either.
+- **Warm-up failures are not split by side.** The `cand-cold` caveat counts warm-up loads of both
+  sides plus priming, so a flaky prod can raise it.
+- **Priming time equals the server's compile time.** A candidate with many heavy routes pays that
+  once, up front, as the `prime-cand` line; there is no cap on the number of primed URLs.
+
 ---
 
 ## Priority order for a follow-up PR

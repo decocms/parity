@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity run` primes a local dev candidate** (`--cand` on localhost) before each capture pass:
+  every distinct candidate URL is requested once, sequentially, in a real page (90s cap, nothing
+  measured), so a dev server's first-request compile no longer happens under 4 concurrent
+  captures. A capture that still never answered (status 0) is retried once, sequentially, after
+  the pass (`PageCapture.retried`). When most warm-up/priming loads fail, the run warns at once and
+  adds a `cand-cold` run caveat. The priming cost is its own `prime-cand` timing line;
+  `report.json.candPrime` is new and additive. `--no-prime-cand` turns priming off. Remote
+  candidates and prod behave as before. See `docs/cli.md`.
 * **`parity run --golden <dir>`** uses the prod half of a `--record` recording as the reference
   and captures only cand (`--prod` optional). Prod is not contacted at all: pages, flows, visual
   probes and the resolved config come from the recording, cand is captured at exactly the
