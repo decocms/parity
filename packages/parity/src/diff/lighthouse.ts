@@ -9,10 +9,11 @@
  */
 
 import type { LhOpportunity, PageCapture, Severity } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /** Savings thresholds (ms) for issue severity, per #264. */
-const HIGH_SAVINGS_MS = 500;
-const MEDIUM_SAVINGS_MS = 200;
+const HIGH_SAVINGS_MS = TOLERANCES.vitals.lighthouseHighSavingsMs.value;
+const MEDIUM_SAVINGS_MS = TOLERANCES.vitals.lighthouseMediumSavingsMs.value;
 
 /**
  * Severity from what Lighthouse says the fix is worth. Time saved is the only ranking a reader
@@ -59,7 +60,7 @@ export interface OpportunityDelta {
 }
 
 /** How much worse cand has to be, in ms, before a shared opportunity counts as a regression. */
-const REGRESSION_DELTA_MS = 200;
+const REGRESSION_DELTA_MS = TOLERANCES.vitals.lighthouseRegressionMs.value;
 
 /**
  * Pair cand opportunities against prod by audit id. Single-site runs (no prod pages) get

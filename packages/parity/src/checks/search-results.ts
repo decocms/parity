@@ -1,8 +1,9 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { buildPairEvidence, findFlow, findStep, isSingleSite } from "./lib/flow-pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const RESULTS_DELTA_THRESHOLD = 0.3; // 30% delta = high
+const RESULTS_DELTA_THRESHOLD = TOLERANCES.network.searchResultsDelta.value; // 30% delta = high
 
 /**
  * Compares product result counts when submitting the same `withResults`

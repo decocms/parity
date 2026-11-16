@@ -2,11 +2,13 @@ import * as cheerio from "cheerio";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
 import { tagManagerAbsentOnCand, tagManagerVendorOrigins } from "./lib/tag-manager.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const COUNT_TOLERANCE = 2;
+const COUNT_TOLERANCE = TOLERANCES.imagesDom.domCountTolerance.value;
 
 export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -182,6 +184,16 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} divergência(s) estrutural(is) detectada(s)`,
     issues,
+    // Both inconclusive issues below are side notes on pages this check DID judge (render-strategy
+    // img counts, staging vendors it already excluded from the count) — not "could not judge".
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.map((p) => p.key),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("html-structural:counts-informational:") ||
+        i.id === "html-structural:staging-vendors",
+    }),
   };
 }
 

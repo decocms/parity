@@ -1,4 +1,4 @@
-import { diffConsole } from "../diff/console.ts";
+import { diffConsole, parseSectionCrash } from "../diff/console.ts";
 import type {
   CheckResult,
   ConsoleEntry,
@@ -19,6 +19,9 @@ import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/stag
  * logged nothing.
  */
 const BENIGN = [/\bTransition was (?:skipped|aborted)\b/i];
+
+/** Classes that come from the page's own render, not from timing: no two-flow confirmation, critical. */
+const DETERMINISTIC: ReadonlySet<string> = new Set(["hydration", "section-crash"]);
 
 type Verdict = "confirmed" | "unconfirmed" | "shared" | "benign" | "staging";
 
@@ -125,13 +128,18 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
         ? "staging"
         : BENIGN.some((re) => re.test(agg.sampleText))
           ? "benign"
-          : agg.cls !== "hydration" && loads.length < 2
+          : !DETERMINISTIC.has(agg.cls) && loads.length < 2
             ? "unconfirmed"
             : "confirmed";
     // Severity drops with inconclusive: the verdict counts severities of inconclusive issues too.
     const severity: Severity =
-      verdict !== "confirmed" ? "low" : agg.cls === "hydration" ? "critical" : "high";
-    const text = truncate(agg.sampleText, 160);
+      verdict !== "confirmed" ? "low" : DETERMINISTIC.has(agg.cls) ? "critical" : "high";
+    // A caught crash is named by what it says: the section and the thrown error, not the first 160
+    // characters of a stack.
+    const crash = agg.cls === "section-crash" ? parseSectionCrash(agg.sampleText) : undefined;
+    const text = crash?.section
+      ? `Section "${crash.section}" crashed${crash.error ? `: ${truncate(crash.error, 160)}` : ""}`
+      : truncate(agg.sampleText, 160);
     const summary = {
       confirmed: `[${agg.cls}] novo erro de console ${pageSuffix}: ${text}`,
       staging: `[${agg.cls}] novo erro de console ${pageSuffix}: ${text}`,
@@ -148,6 +156,10 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
       unconfirmed:
         "Seen on cand in one flow only — the other flows did not show it and prod never did. Not reproduced; re-check by hand before treating it as a regression.",
     }[verdict];
+    // Stack positions are the candidate's build at capture time, not the working tree.
+    const staleLines = /\.(?:tsx?|jsx?|mjs):\d+/.test(agg.sampleText)
+      ? "Line numbers in this stack come from the candidate's build at capture time and may be stale against the working tree; find the code by the section and the thrown error, not by the line."
+      : "";
     issues.push({
       id: `console:${hash(key)}`,
       severity,
@@ -156,7 +168,7 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
       page: agg.pages[0],
       check: "console-errors-baseline",
       summary,
-      details: `${agg.sampleText}\n\nObserved on: ${agg.pages.join(", ")}${agg.failedUrls.length > 0 ? `\n\nFailed URLs: ${agg.failedUrls.join(", ")}` : ""}${note ? `\n\n${note}` : ""}`,
+      details: `${agg.sampleText}\n\nObserved on: ${agg.pages.join(", ")}${agg.failedUrls.length > 0 ? `\n\nFailed URLs: ${agg.failedUrls.join(", ")}` : ""}${note ? `\n\n${note}` : ""}${staleLines ? `\n\n${staleLines}` : ""}`,
       evidence: agg.sampleEvidence,
     });
   }

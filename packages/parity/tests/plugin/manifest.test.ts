@@ -362,3 +362,34 @@ describe("catalog is a phase with its own writer", () => {
     expect(agent).toContain("The first write of a run needs approval");
   });
 });
+
+describe("package manager comes from the lockfile, stated once", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+  const rule = "skills/migration-orchestrator/package-manager.md";
+
+  // A pristine scaffold once failed to install because an agent trusted README prose over the
+  // committed lockfile. The rule lives in one file; the readers that act on it must point there.
+  it("the rule file exists and ranks the lockfile above prose", () => {
+    const text = read(rule);
+    expect(text).toMatch(/bun\.lock[^\n]*→ bun/);
+    expect(text).toContain("loses to any lockfile");
+    expect(text).toContain("never\ndefault to npm");
+  });
+
+  it("the agents and playbooks that act on it reference it by path", () => {
+    for (const file of [
+      ["agents", "runner.md"],
+      ["agents", "scout.md"],
+      ["agents", "builder.md"],
+      ["skills", "target-tanstack-deco", "SKILL.md"],
+      ["skills", "migration-orchestrator", "phases", "repo-setup.md"],
+      ["skills", "migration-orchestrator", "phases", "porting.md"],
+    ]) {
+      expect(read(...file), file.join("/")).toContain(rule);
+    }
+  });
+
+  it("the state schema records the decision", () => {
+    expect(read("skills", "migration-orchestrator", "SKILL.md")).toContain('"packageManager"');
+  });
+});

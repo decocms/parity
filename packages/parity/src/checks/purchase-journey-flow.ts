@@ -1,5 +1,6 @@
 import type { CheckResult, FlowCapture, Issue, StepCapture, Viewport } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import {
   PJ_CRITICAL_STEPS as CRITICAL_STEPS,
   PJ_STEP_LABELS as STEP_LABELS,
@@ -16,6 +17,11 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
   // failed on both sides, which is how "18 step(s), 0 falha(s)" read as a pass
   // on a run where neither side ever got past add-to-cart.
   let comparedSteps = 0;
+  // Audit counts (see lib/counts.ts), keyed `${viewport}:${step}`. Distinct from `comparedSteps`
+  // above, which only counts ok/ok: a step that failed in cand while prod passed WAS judged — it
+  // is a failed unit, not an absent one.
+  const judgedUnits = new Set<string>();
+  const unjudgedUnits = new Set<string>();
 
   // Was the purchase-journey flow even in scope for this run? If neither
   // side has any flow capture for it, the user didn't request it — skip
@@ -66,6 +72,10 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
       if (!flow) continue;
       for (const step of flow.steps ?? []) {
         totalSteps++;
+        const unit = `${viewport}:${step.name}`;
+        // A non-critical skip (single-SKU variant, no CEP calculator) judged nothing.
+        if (step.status === "skipped" && !CRITICAL_STEPS.has(step.name)) unjudgedUnits.add(unit);
+        else judgedUnits.add(unit);
         const label = STEP_LABELS[step.name] ?? step.name;
         const isCritical = CRITICAL_STEPS.has(step.name);
         if (step.status === "failed") {
@@ -181,8 +191,11 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
       const p = prodSteps.get(name);
       const c = candSteps.get(name);
       const label = STEP_LABELS[name] ?? name;
+      const unit = `${viewport}:${name}`;
 
       if (!p && c) continue; // step só em cand, ignore
+      // prod is the baseline: a step it did not complete has nothing to compare against.
+      if (p) (p.status === "ok" || !c ? judgedUnits : unjudgedUnits).add(unit);
       if (p && !c) {
         failedSteps++;
         issues.push({
@@ -258,6 +271,20 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
     // `warn` + an `inconclusive` issue, and the summary says it in words.
     summary: `${status === "warn" && issues.every((i) => i.inconclusive) ? "inconclusivo — " : ""}${totalSteps} step(s) avaliado(s), ${comparedSteps} comparado(s) com ok nos dois lados, ${failedSteps} falha(s), ${asymmetricSkips} skip(s) assimétrico(s)`,
     issues,
+    ...unitCounts({
+      unit: "flow-step",
+      judged: judgedUnits,
+      unjudged: unjudgedUnits,
+      issues,
+      // Issue ids are `pj:<viewport>:<step>:<outcome>`; the viewport-level ones (missing flow,
+      // uncompared, zero steps) match nothing, and a LIVE one of those drops the counts entirely
+      // rather than let a viewport with no steps read as clean.
+      unitOf: (i) =>
+        /^pj:([^:]+):(.+):(?:failed|skipped|missing-cand|failed-cand|skipped-cand)$/
+          .exec(i.id)
+          ?.slice(1, 3)
+          .join(":"),
+    }),
     data: { totalSteps, failedSteps, asymmetricSkips, comparedSteps },
   };
 }

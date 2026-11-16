@@ -218,6 +218,26 @@ describe("save → load", () => {
     expect(back.prodPages).toHaveLength(1);
   });
 
+  it("an extra-pass page's never-written screenshot is not missing; any other page's still is", () => {
+    const dir = join(tmp(), "rec");
+    const ctx = makeContext({
+      prodPages: [
+        makePageCapture({ screenshotPath: "/never/extra.png", pass: "extra" }),
+        makePageCapture({ screenshotPath: "/never/visual.png", pass: "visual" }),
+        makePageCapture({ screenshotPath: "/never/flow.png" }),
+      ],
+    });
+    saveCheckContext(dir, ctx, META);
+    saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    const { missingFiles, ctx: back } = loadCheckContext(dir);
+    expect(missingFiles.map((m) => m.original).sort()).toEqual([
+      "/never/flow.png",
+      "/never/visual.png",
+    ]);
+    // the path rewrite is unchanged, and `pass` round-trips
+    expect(back.prodPages.map((p) => p.pass)).toEqual(["extra", "visual", undefined]);
+  });
+
   it("keeps an absent visualProbes absent (pass not asked) and [] distinct", () => {
     const d1 = join(tmp(), "a");
     saveCheckContext(d1, makeContext(), META);
