@@ -61,6 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The compared / passed counts agree across checks again.** Three changes that each assumed
+  the others were already in: a pair a not-captured guard (`withCapturedPairs`) withholds now
+  lands in the check's `inconclusive` count (a check that does not count stays uncounted);
+  `visual-regression-keyframes` counts a height-differs page as compared-and-not-passed and every
+  other `failed` page as inconclusive, even when a live `visual:sections` finding names it, so the
+  check agrees with the "N not compared" split line; and the page-height severity scale moved
+  into `TOLERANCES.visual` (`heightLowMaxPx`, `heightLowMaxPct`, `heightHighMinPct`). No tolerance
+  value changed.
+
 * **A candidate page that was never captured is no longer a status divergence.**
   A capture that recorded no HTTP answer (status 0: timeout, refused connection)
   made `http-status-parity` file a critical `prod=200 cand=0`. It is now one

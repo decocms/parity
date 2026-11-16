@@ -128,34 +128,15 @@ function everyRegionImperceptible(
  *  - medium: everything between — a section's worth of drift.
  * No critical tier: a missing section is already `high` via `visual:sections`, and a critical
  * would cap the run's score for a measurement that cannot say which content is wrong.
- * Not in `tolerances.ts` (absent on this base); same shape so it can move there.
  */
-export const HEIGHT_DIFF_TOLERANCE = {
-  lowMaxPx: {
-    value: 50,
-    unit: "px",
-    basis: "assumed",
-    note: "under this and under lowMaxPct: margin / rounding",
-  },
-  lowMaxPct: {
-    value: 2,
-    unit: "% of prod height",
-    basis: "assumed",
-    note: "paired with lowMaxPx so a short page is not 'low' at 49 px",
-  },
-  highMinPct: {
-    value: 10,
-    unit: "% of prod height",
-    basis: "assumed",
-    note: "at or above: a block of content is missing or extra",
-  },
-} as const;
-
 export function heightDiffSeverity(prodH: number, candH: number): Severity {
   const delta = Math.abs(candH - prodH);
   const pct = prodH > 0 ? (delta / prodH) * 100 : 100;
-  if (pct >= HEIGHT_DIFF_TOLERANCE.highMinPct.value) return "high";
-  if (delta < HEIGHT_DIFF_TOLERANCE.lowMaxPx.value && pct < HEIGHT_DIFF_TOLERANCE.lowMaxPct.value) {
+  if (pct >= TOLERANCES.visual.heightHighMinPct.value) return "high";
+  if (
+    delta < TOLERANCES.visual.heightLowMaxPx.value &&
+    pct < TOLERANCES.visual.heightLowMaxPct.value
+  ) {
     return "low";
   }
   return "medium";
@@ -346,7 +327,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       candBoxTree: cand.boxTree,
     });
 
-    // Same width, different height: a measured difference, not a failed read (see HEIGHT_DIFF_TOLERANCE).
+    // Same width, different height: a measured difference, not a failed read (see TOLERANCES.visual.height*).
     const [pw, ph] = r.size.prod ?? [];
     const [cw, ch] = r.size.cand ?? [];
     const heightDiffers =
@@ -565,6 +546,16 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     });
   }
 
+  // The module's judgement counts and the run's "N not compared (height differs: …)" line both
+  // read `results`, so they must agree: a height-differs page was MEASURED (a finding, not a pixel
+  // diff) and is compared-and-not-passed; every other `failed` page is inconclusive, and no live
+  // issue on it may promote it to compared (a `visual:sections` finding on a page whose cand side
+  // never loaded would otherwise count it compared while the split calls it "not captured").
+  const measured = (r: VisualDiffPage) =>
+    r.verdict !== "failed" || r.notComparedKind === "height-differs";
+  const notMeasured = results.filter((r) => !measured(r)).map((r) => r.pageKey);
+  const notMeasuredSet = new Set(notMeasured);
+
   const summary: VisualDiffSummary = {
     results,
     pagesChecked: results.length,
@@ -597,9 +588,11 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     // and lands the page in `inconclusive` via its `failed` verdict.
     ...unitCounts({
       unit: "page-pair",
-      judged: results.filter((r) => r.verdict !== "failed").map((r) => r.pageKey),
-      unjudged: results.filter((r) => r.verdict === "failed").map((r) => r.pageKey),
-      issues,
+      judged: results.filter(measured).map((r) => r.pageKey),
+      unjudged: notMeasured,
+      issues: issues.filter(
+        (i) => i.inconclusive || i.accepted || !i.page || !notMeasuredSet.has(i.page),
+      ),
       informational: (i) =>
         i.id.startsWith("visual:heatmap:") || i.id.startsWith("visual:sections-expected:"),
     }),

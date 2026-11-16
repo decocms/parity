@@ -99,6 +99,24 @@ export const TOLERANCES = {
       basis: "assumed",
       note: "Minimum connected-component size to count as a hotspot; drops 1-2px anti-aliasing specks. About a small icon.",
     },
+    heightLowMaxPx: {
+      value: 50,
+      unit: "px",
+      basis: "assumed",
+      note: "A page-height difference under this and under heightLowMaxPct is `low` (margin / rounding).",
+    },
+    heightLowMaxPct: {
+      value: 2,
+      unit: "% of prod height",
+      basis: "assumed",
+      note: "Paired with heightLowMaxPx so a short page is not 'low' at 49 px.",
+    },
+    heightHighMinPct: {
+      value: 10,
+      unit: "% of prod height",
+      basis: "assumed",
+      note: "A page-height difference at or above this is `high`: a block of content is missing or extra.",
+    },
   },
 
   geometry: {
