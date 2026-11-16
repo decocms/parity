@@ -222,6 +222,10 @@ program
     false,
   )
   .option(
+    "--record <dir>",
+    "Save the exact input the checks ran on (captures with full page HTML, resolved config, visual probes, screenshots, and the fetches the checks made) into <dir>, which must be new or empty. Contains full HTML and screenshots of both sites: do not commit it.",
+  )
+  .option(
     "--llm-timeout <seconds>",
     "Deprecated, no effect: topIssues is ranked deterministically now, there is no LLM aggregation call to time out.",
   )
