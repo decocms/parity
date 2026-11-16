@@ -55,6 +55,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
 import { reportCommand } from "./commands/report.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
+import { replayCommand } from "./commands/replay.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -535,6 +536,20 @@ program
     }),
   )
   .addCommand(buildCompareCommand("diff", false));
+
+program
+  .command("replay")
+  .description(
+    "Re-run the checks on a recording made with `parity run --record <dir>`, with no browser. Exit 0 = replayed (and matched expected.json with --expect), 1 = differs from expected.json, 2 = nothing could be judged (not a recording, incomplete, nothing compared, no expected.json).",
+  )
+  .argument("<dir>", "Recording directory")
+  .option("--json", "Emit structured JSON", false)
+  .option("--out <dir>", "Keep artifacts (diff PNGs) here instead of a temp dir removed afterwards")
+  .option("--expect", "Compare the outcome with <dir>/expected.json", false)
+  .option("--update-expected", "Write <dir>/expected.json from this replay (keeps its notes)", false)
+  .action(async (dir, opts) => {
+    process.exit(await replayCommand(dir, opts));
+  });
 
 program
   .command("accept")

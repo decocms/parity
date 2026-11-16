@@ -19,6 +19,7 @@
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
 | `parity accept` | Record findings the USER accepted as-is (`add`, `list`, `remove`) — out of the headline score, kept in `rawScore` ([below](#accepted-findings-parity-accept-481)) |
+| `parity replay` | Re-run the checks on a `--record` recording with no browser; `--expect` / `--update-expected` pin the outcome in `expected.json` ([below](#parity-replay--re-run-the-checks-on-a-recording)) |
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
@@ -1524,6 +1525,41 @@ parity check content-freshness --cand https://my-site.deco-cx.workers.dev \
 `served, not on main` is listed but does not make the result stale: the build
 adds synthetic blocks of its own (CSV redirects), and a Studio edit not yet
 committed lands there too. `--json` prints the full result on one line.
+
+## `parity replay` — re-run the checks on a recording
+
+```bash
+parity run --prod ... --cand ... --record ./rec      # once, with a browser
+parity replay ./rec                                   # any time after, no browser
+parity replay ./rec --update-expected                 # write ./rec/expected.json
+parity replay ./rec --expect                          # compare with ./rec/expected.json
+```
+
+Loads a recording made by `parity run --record`, serves the checks' `fetch` calls from
+`fetch.json`, runs exactly the checks the recording says were executed, and scores them with the
+same code `parity run` uses. Nothing is captured and no browser is launched, so a change to a
+check or to the scoring can be tried on real captured pages in seconds. The recording's pages are
+the pages it was captured with; `--pages` scoping is not part of a replay.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | Structured output (meta, outcome, verdict, `missingFiles`, `unrecordedFetches`, and the diff with `--expect`); human text goes to stderr |
+| `--out <dir>` | Keep artifacts (the visual check's diff PNGs) here. Default: a temp dir removed afterwards |
+| `--expect` | Compare with `<dir>/expected.json` (see [reports.md](reports.md#parity-replay-and-the-corpus-suite)) |
+| `--update-expected` | (Re)write `<dir>/expected.json` from this replay; an existing file's `notes` are kept. Exclusive with `--expect` |
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The replay ran (and, with `--expect`, matched) |
+| `1` | With `--expect`: the outcome differs. Prints checks whose status changed, issue ids added, issue ids removed, and a changed verdict status |
+| `2` | Nothing could be judged: not a recording, unsupported `formatVersion`, no `fetch.json`, no page pairs and no flows, no check ran or every check was skipped, an **incomplete** recording (a check made a request the recording lacks; `--json` has `"incomplete": true`; also refused by `--update-expected` and, under `--expect`, 2 rather than 1), `--expect` without an `expected.json`, or an unreadable `expected.json` when updating. Never reported as a pass |
+
+A request a check makes that the recording never saw is not served an empty 200: the fetch throws
+`UnrecordedFetchError`, and the replay records it even when the check catches the error and
+carries on (some checks then report `pass` on data they never got). Any such request makes the
+replay incomplete: exit 2, the requests listed, nothing written. The recording predates a request
+the checks now make and must be re-recorded. A referenced file that was missing at record time is
+reported as a count.
 
 ## `parity heatmap` — the zero-tolerance gate
 

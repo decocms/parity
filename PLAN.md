@@ -616,6 +616,10 @@ be reconstructed afterwards:
 storefront it did not build. Build the collection paths now; they cost little
 during a migration and cannot be backfilled.
 
+The collection path for (3) now exists: `parity run --record` saves a run's checked input,
+`parity replay` re-runs the checks on it with no browser, and `tests/corpus/corpus.test.ts` replays a
+reviewed corpus kept in a separate private repository. The corpus itself still has to be filled.
+
 ## 8. The landing page
 
 The ask was something in the style of [`decocms.com/studio`](https://decocms.com/studio).
