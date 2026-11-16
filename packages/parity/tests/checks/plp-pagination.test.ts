@@ -186,6 +186,27 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
       r.issues.some((i) => i.severity === "critical" && i.id.includes("page2-identical")),
     ).toBe(true);
   });
+
+  it("files the finding under the path::viewport page key, with the probed URL in details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(`<a href="/produto-a/p">x</a><a href="/produto-b/p">x</a>`, { status: 200 }),
+      ),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "http://localhost:5173/blog?page=1")],
+        candFlows: [pjFlow("cand", "http://localhost:5173/blog?page=1")],
+      }),
+    );
+    const f = r.issues.find((i) => i.id.includes("page2-identical"));
+    expect(f?.page).toBe("/blog::mobile");
+    expect(f?.details).toContain("http://localhost:5173/blog?page=2");
+    // No emitter may leak an absolute URL into Issue.page.
+    expect(r.issues.every((i) => !/^https?:/.test(i.page ?? ""))).toBe(true);
+  });
 });
 
 describe("plpPagination — fetch fallback gated off for load-more/infinite-scroll", () => {

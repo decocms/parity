@@ -23,6 +23,9 @@ repo's rules to obey).
 - Obey `conventions.rules` from the target repo (e.g. mobile-first, no `:global()`).
 - Never delete generated files (`*.gen.ts`, `*.gen.tsx`).
 - Never touch `.faststore/` (read-only in FastStore projects).
+- A peer-dependency or install error on code nobody has edited is not a
+  dependency to fix: check the package manager first
+  (`skills/migration-orchestrator/package-manager.md`), never `--legacy-peer-deps`/`--force`.
 - One fix per attempt — do not batch multiple unrelated fixes.
 
 ## Checkpoint your work — usage limits happen

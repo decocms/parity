@@ -25,7 +25,7 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
@@ -37,6 +37,7 @@
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -109,6 +110,7 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 | `checks-skipped` | A skipped check is not a passing check |
 | `partial-run` | The run was interrupted; what did not run did not pass |
 | `prod-mixed-variants` / `cand-mixed-variants` | That side was served more than one build in one run (an A/B split, e.g. Fresh vs TanStack) — see [Pinning an A/B variant](#pinning-an-ab-variant-on-parity-run---prod-cookie---prod-header) |
+| `prod-pages-not-captured` / `cand-pages-not-captured` | Those pages recorded no HTTP answer (status 0 — a timeout or refused connection, typically a cold dev server). The summary lists the paths. They were not measured: page-pair checks withheld them as inconclusive, so the score is optimistic by exactly those pages |
 | `prod-ab-unpinned` (info) | Prod set an A/B cookie (`_deco_bucket`, `*abtest*`, …) and no prod pin was given: every page came from one build, but which one was luck |
 
 The field is absent when a run has none. Findings whose validity depends on one of these are
@@ -467,7 +469,7 @@ carries the full breakdown under `moduleVerdicts` (one entry per module:
 only on a live critical finding or a check that failed without a finding, not
 on every FAIL), and the
 top-level `verdict.modulesRun` lists which modules contributed. The CLI
-summary prints a `modules: e2e 72 · seo 91 → composite 78` line, `parity pr`'s
+summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)` line per module that has counts, judgements summed over checks rather than distinct pages, and a `no counts yet: …` line for the rest; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off
 100, the failing checks next to the score, plus the cap when it is what sets the number (see
@@ -563,11 +565,28 @@ of prod ~600ms later, and reads both box trees off the same open page. Then:
    both resolve to the same claim and are filed once.
 
 Per page the verdict is `pass` (pixel-identical), `diffs`, or `failed` —
-**not compared**: different page heights, fonts still loading, prod moving over
-more than 20% of its frame, a side the pass never captured. `failed` is filed
-as an *inconclusive* low issue and never counts as a pass; a pass that ran but
-compared nothing reports `visual:nothing-compared`, and a run without the pass
-reports the check as `skipped`.
+**not compared**: different page sizes, fonts still loading, prod moving over
+more than 20% of its frame, a side the pass never captured. `failed` never counts
+as a pass; a pass that ran but compared nothing reports `visual:nothing-compared`,
+and a run without the pass reports the check as `skipped`.
+
+Not compared is not all "could not tell". **Same width, different height is a
+measured difference**, filed as a real finding, `visual:height:<page>` — `page
+height differs: prod 2171 px, cand 2169 px (Δ -2 px, -0.1%)` — with severity
+scaled to the page's own height: low under 50 px *and* 2% (a margin, rounding),
+high from 10% (a block of content missing or extra), medium between; no critical
+tier. The pixel diff is still skipped for that pair and the page stays `failed`
+(`notComparedKind: "height-differs"`, the reason unchanged), so nothing below the
+first height difference is compared until the heights match. Where both box trees
+are in hand the finding names the first sections (by `data-section`) whose height
+differs; the cause is then found with `parity section --box-tree` per section.
+Different widths, a side the pass never captured and the other reasons stay
+*inconclusive* low issues. Because height findings carry weight, a candidate
+missing half a page no longer scores like one that matches.
+
+The run summary splits the pages the same way:
+`visual: ✖ parityOk=DIFFS · 10 pages · 2 diffs · 2 pass · 6 not compared (height differs: 4, not captured: 1, other: 1)`.
+The HTML report's Visual Diff badges and the visual prompt carry the same split.
 
 Issue severity, per region: `horizontal-overflow` is high; `image-source`
 (the two sides serve images from different hosts) is low; anything else is
@@ -913,6 +932,62 @@ numbers rather than in a log line above them:
 
 `parity bench` records the same in `bench-<component>-<viewport>.json` under
 `settle`.
+
+## `parity drift` — what did the source ship since the cut?
+
+The store keeps shipping while a migration is ported. `parity drift` answers
+"how far has the source moved" deterministically, so agents read JSON instead of
+re-deriving a `git log` incantation.
+
+```bash
+parity drift --json                       # source + base from .parity/migration.json
+parity drift --source ../store --base 3f9c2ab --no-fetch
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--source <path>` | Local clone of the source repo. Default: `source.repo` in the state file |
+| `--base <sha>` | Commit to measure from. Default: `source.reconciledTo.sha`, else `source.snapshot.sha`. Must be a hex SHA |
+| `--state <path>` | State file (default `.parity/migration.json` in the cwd). Read-only: the command never writes it |
+| `--head <ref>` | Ref to measure to (default `@{upstream}`) |
+| `--no-fetch` | Skip the quiet `git fetch` that runs first |
+| `--json` | One-line JSON instead of text |
+
+Flags override the file. `.deco/` is excluded (published CMS content has its own sync).
+
+**Exit codes:** `0` no drift (git ran and the range was empty), `1` drift present,
+`2` could not tell: no state and no flags, no source repo or `source.kind` is
+`live-only`, not a git repo, base not found / not an ancestor of head, no upstream,
+fetch failed. A git failure is never reported as `0`. In `--json` an exit 2 prints
+`{ "error": { "code", "message" } }`.
+
+```json
+{
+  "source": "/work/store-source",
+  "base": "3f9c2ab0d1e4",
+  "baseFrom": "snapshot",
+  "head": { "ref": "@{upstream}", "sha": "9a1b7c4e5d2f" },
+  "commits": 2,
+  "commitList": [
+    { "sha": "9a1b7c4e5d2f", "subject": "fix: hero spacing", "author": "Ada", "date": "2026-05-02T10:00:00+00:00" },
+    { "sha": "5e8d2c1a7b90", "subject": "feat: rename hero section", "author": "Bob", "date": "2026-05-01T16:30:00+00:00" }
+  ],
+  "files": [
+    { "path": "sections/Banner.tsx", "oldPath": "sections/Hero.tsx", "status": "R", "group": "sections" },
+    { "path": "src/components/Card.tsx", "status": "M", "group": "src/components" }
+  ],
+  "groups": [{ "group": "sections", "files": 1 }, { "group": "src/components", "files": 1 }],
+  "excluded": [":!.deco"],
+  "fetched": true
+}
+```
+
+`group` is the top-level directory, or the first two segments under `src/`,
+`packages/` and `apps/`; root files are `(root)`. `files` is the net
+`base..head` tree diff (renames detected, new path in `path`); `commitList` is the
+commit log of the same range, so a change reverted inside the range appears in
+`commits` but not in `files`. Paths containing tabs, newlines or quotes come back
+C-quoted from git and are not unquoted.
 
 ## `parity variance` — is the score trustworthy?
 

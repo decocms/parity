@@ -1,5 +1,6 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
 import type {
@@ -16,6 +17,7 @@ import { groupIssues } from "./group-issues.ts";
 import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
+import { notComparedText } from "./visual-split.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
 /**
@@ -193,7 +195,7 @@ function renderVisualParity(run: Run): string {
   // reads as a defect and a reader goes hunting for one that is not there.
   const rest = [
     vd.pagesWithDiffs > 0 ? `${vd.pagesWithDiffs} with differences` : "",
-    vd.pagesFailed > 0 ? `${vd.pagesFailed} not compared` : "",
+    notComparedText(vd),
   ]
     .filter(Boolean)
     .join(", ");
@@ -224,6 +226,11 @@ function renderScoreBreakdown(run: Run): string {
     const line = moduleWeighedBy(run, mod);
     return line ? `<div class="sb-weighed">${esc(line)}</div>` : "";
   };
+  // Audit counts per module; `—` when no check in it counts (never `0/0`).
+  const countsFor = (mod: string) => {
+    const mv = run.moduleVerdicts?.find((v) => v.module === mod);
+    return (mv && describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun)) ?? "—";
+  };
   const rows = ex.modules
     .map(
       (m) => `<tr>
@@ -231,6 +238,7 @@ function renderScoreBreakdown(run: Run): string {
         <td><span class="sb-status" style="color:${STATUS_COLOR[m.status]}">${m.status}</span></td>
         <td class="num" style="color:${STATUS_COLOR[m.status]}">${m.score}</td>
         <td class="num">${Math.round(m.weightShare * 100)}%<small> · ${m.weight} page${m.weight === 1 ? "" : "s"}</small></td>
+        <td>${esc(countsFor(m.module))}</td>
         <td><div class="sb-lost"><span class="sb-bar"><span style="width:${((m.pointsLost / maxLost) * 100).toFixed(1)}%"></span></span><span class="num">−${m.pointsLost.toFixed(1)}</span></div></td>
       </tr>`,
     )
@@ -255,7 +263,7 @@ function renderScoreBreakdown(run: Run): string {
     <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.</div>
     ${headline}
     <table class="sb-table">
-      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th>Points lost</th></tr></thead>
+      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th title="Check x unit judgements summed over the module's counting checks, not distinct pages">Judgements</th><th>Points lost</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;
@@ -466,7 +474,7 @@ function buildTiles(run: Run): Tile[] {
           ? vd.pagesWithDiffs > 0
             ? `${vd.pagesWithDiffs} page(s) with diff`
             : vd.pagesFailed > 0
-              ? `${vd.pagesFailed} page(s) not compared`
+              ? notComparedText(vd)
               : "all pages identical"
           : visual.status === "pass"
             ? "no visual regression"
@@ -723,7 +731,7 @@ function renderChecksTable(run: Run): string {
   <div class="card">
     <h2>Checks executed</h2>
     <table>
-      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th class="num">Duration</th><th>Summary</th></tr></thead>
+      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th>Compared</th><th class="num">Duration</th><th>Summary</th></tr></thead>
       <tbody>
         ${run.checks
           .map(
@@ -732,6 +740,7 @@ function renderChecksTable(run: Run): string {
             <td><code>${esc(c.name)}</code></td>
             <td><span class="status-pill status-${c.status}">${c.status}</span></td>
             <td class="num">${c.issues.length}</td>
+            <td title="passed / compared units; — = this check does not count">${esc(describeCounts(c) ?? "—")}</td>
             <td class="num">${c.durationMs}ms</td>
             <td>${esc(c.summary)}</td>
           </tr>`,
@@ -1414,7 +1423,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
       <span class="vd-badge good">${vd.pagesPassed} identical</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared</span>` : ""}
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${esc(notComparedText(vd))}</span>` : ""}
       ${vd.llmCallsUsed > 0 ? `<span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls (legacy report)</span>` : ""}
     </div>
     <div class="vd-filters">

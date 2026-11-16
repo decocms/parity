@@ -530,6 +530,15 @@ diverge from. parity ships no kanban.
   as `content`, which silently dropped the whole `e2e` module — 0 criticals
   reported on a store that had 10. `catalog-only` is still unbuilt; add it only
   if a run needs it.
+- **Compared / passed counts and a tolerance table — shipped (first cut).** The report
+  could only list failures, so "142 of 147 pairs passed" was unsayable and an empty run read
+  like a clean one. Checks with an unambiguous unit now report `compared` / `passed` /
+  `inconclusive` / `unit`, summed per module one row per unit and rendered in the CLI, HTML
+  and PR comment (`—` when a check does not count, `nothing compared` when it counted zero);
+  the score and findings are untouched. Every pass/fail tolerance in `src/checks` and
+  `src/diff` moved into `src/checks/tolerances.ts` with a unit, a basis (`measured` / `spec`
+  / `assumed`) and a note. Still open: the remaining checks (`NEXT.md` #21), counts in the
+  deck.
 - Provenance on every issue: which check, which sample, which side, which
   artifact. Mostly true today. Make the report refuse a claim without a receipt.
 - ~~Replace the `runner` prose-with-a-JSON-tail contract~~ — **done.** Every

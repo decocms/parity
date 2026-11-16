@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import { isUnderstandingAvailable } from "../llm/section-understanding.ts";
+import { DEFERRED_TRIGGER_SRC } from "../migrate/deferred.ts";
 import type { DetectedComponent } from "../types/extract.ts";
 
 /**
@@ -31,24 +32,56 @@ export interface RawCandidate {
   rect: Rect;
   /** Larger = prefer keeping this candidate over an overlapping one with a lower priority. */
   priority: number;
+  /** Section-type marker the page put on this element; see {@link DetectedComponent.liveType}. */
+  liveType?: string;
+  liveTypeAttr?: string;
+  nameFrom?: "manifest" | "heuristic";
+  deferred?: "rendered" | "fetched";
+  wrapperSelector?: string;
+  children?: { role: string; selector: string }[];
+  childrenOmitted?: number;
+  /**
+   * Selector of the declared section this candidate sits inside in the DOM.
+   * Geometry cannot say it: a carousel's slides and a header's off-canvas menu
+   * lie outside their section's box while being, unambiguously, part of it.
+   */
+  within?: string;
 }
 
 export async function detectComponents(
   page: Page,
   opts?: { llm?: boolean },
 ): Promise<DetectedComponent[]> {
-  const raw = await page.evaluate(collectCandidatesInPage);
-  const deduped = dedupeByContainment(raw);
+  const raw = await page.evaluate(collectCandidatesInPage, DEFERRED_TRIGGER_SRC);
+  const deduped = disambiguateLiveRoles(dedupeByContainment(applyManifestRoles(raw)));
   const components: DetectedComponent[] = deduped.map((c) => ({
     role: c.role,
     selector: c.selector,
     boundingBox: c.rect,
+    ...(c.liveType ? { liveType: c.liveType, liveTypeAttr: c.liveTypeAttr } : {}),
+    ...(c.nameFrom ? { nameFrom: c.nameFrom } : {}),
+    ...(c.deferred ? { deferred: c.deferred } : {}),
+    ...(c.wrapperSelector ? { wrapperSelector: c.wrapperSelector } : {}),
+    ...(c.children?.length ? { children: c.children } : {}),
+    ...(c.childrenOmitted ? { childrenOmitted: c.childrenOmitted } : {}),
   }));
 
   if (opts?.llm && isComponentDetectionLlmAvailable()) {
     const { refineComponentsWithLlm } = await import("../llm/component-refine.ts");
-    const refined = await refineComponentsWithLlm(page, components);
-    if (refined) return sanitizeDetectedComponents(refined);
+    // The model only ever sees the names that ARE guesses. A role the page
+    // stated for itself is not up for relabelling: relabelling is how a
+    // text-with-image block became a `cta-banner` and a row of video embeds a
+    // `testimonials-carousel`, two names that sent porters to build the wrong thing.
+    const guesses = components.filter((c) => c.nameFrom !== "manifest");
+    const refined = guesses.length ? await refineComponentsWithLlm(page, guesses) : null;
+    if (refined) {
+      const bySelector = new Map(refined.map((c) => [c.selector, c.role]));
+      return sanitizeDetectedComponents(
+        components.map((c) =>
+          c.nameFrom === "manifest" ? c : { ...c, role: bySelector.get(c.selector) ?? c.role },
+        ),
+      );
+    }
   }
 
   return sanitizeDetectedComponents(components);
@@ -137,7 +170,9 @@ export function sanitizeDetectedComponents(components: DetectedComponent[]): Det
   const seenGlobal = new Set<string>();
   const out: DetectedComponent[] = [];
   for (const c of components) {
-    if (isStructuralJunkRole(c.role)) continue;
+    // `Container.tsx` as a section the page declares is a real component, however
+    // plumbing-like its name reads; the junk filter is for guessed roles only.
+    if (c.nameFrom !== "manifest" && isStructuralJunkRole(c.role)) continue;
     const role = canonicalRole(c.role);
     if (role === "header" || role === "footer" || role === "nav") {
       if (seenGlobal.has(role)) continue; // keep the first spelling only
@@ -181,27 +216,124 @@ export function dedupeByContainment(candidates: RawCandidate[]): RawCandidate[] 
   const valid = candidates.filter(
     (c) => (c.rect.width > 0 && c.rect.height > 0) || ZERO_AREA_ALLOWED.has(c.role),
   );
-  const sorted = [...valid].sort((a, b) => boxArea(b.rect) - boxArea(a.rect));
+  const bySize = [...valid].sort((a, b) => boxArea(b.rect) - boxArea(a.rect));
+  // Sections the page declares are placed first, whatever their size: the list
+  // inside a carousel is WIDER than its section (all the slides side by side),
+  // so by size alone it would be placed before the section it belongs to and
+  // never see it as a container.
+  const sorted = [...bySize.filter((c) => c.liveType), ...bySize.filter((c) => !c.liveType)];
   const accepted: RawCandidate[] = [];
   for (const candidate of sorted) {
+    // DOM ancestry first. It beats geometry for a declared section because the
+    // page itself says what is inside it; box overlap is only the fallback.
+    const declaredParent = candidate.within
+      ? accepted.find((a) => a.liveType && a.selector === candidate.within)
+      : undefined;
     // A zero-area box has no meaningful containment relationship in either
     // direction: `containmentRatio` divides by the candidate's area, so an
     // empty box would read as 0% contained (never dropped) while itself
     // "containing" nothing. Skip the check for it rather than letting the
     // arithmetic decide.
-    const containedInAccepted =
-      boxArea(candidate.rect) > 0 &&
-      accepted.some(
-        (a) =>
-          boxArea(a.rect) > 0 &&
-          a.priority >= candidate.priority &&
-          containmentRatio(candidate.rect, a.rect) >= 0.9,
-      );
-    if (containedInAccepted) continue;
+    const container =
+      declaredParent ??
+      (boxArea(candidate.rect) > 0
+        ? accepted.find(
+            (a) =>
+              boxArea(a.rect) > 0 &&
+              a.priority >= candidate.priority &&
+              // Two sections the page declares are two components even when one
+              // sits inside the other: the page, not the geometry, said so.
+              // (A pass-through wrapper never gets here — the collector drops it.)
+              !(a.liveType && candidate.liveType) &&
+              containmentRatio(candidate.rect, a.rect) >= 0.9,
+          )
+        : undefined);
+    if (container) {
+      // What a declared section swallows is part OF it, not a sibling: the
+      // list inside a carousel, its slides, the nav inside a header. Listed on
+      // the section so the structure is not lost with the row.
+      if (container.liveType) {
+        container.children ??= [];
+        if (container.children.length < CHILDREN_CAP)
+          container.children.push({ role: candidate.role, selector: candidate.selector });
+        else container.childrenOmitted = (container.childrenOmitted ?? 0) + 1;
+      }
+      continue;
+    }
     accepted.push(candidate);
   }
   // Restore document order (top-to-bottom) for a more readable output.
   return accepted.sort((a, b) => a.rect.y - b.rect.y);
+}
+
+const CHILDREN_CAP = 20;
+
+/** Directories where a framework keeps components; they say where, not which. */
+const LIVE_TYPE_DIR_NOISE = new Set([
+  "site",
+  "src",
+  "app",
+  "components",
+  "sections",
+  "islands",
+  "blocks",
+  "website",
+]);
+
+function kebab(s: string): string {
+  return (
+    s
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "section"
+  );
+}
+
+/**
+ * A role from the section-type the page declares:
+ * `site/sections/TextImageSection.tsx` → `text-image-section`. The file name is
+ * the identity; `index`-style names borrow their folder.
+ */
+export function roleFromManifestKey(key: string): string {
+  const parts = key.split("/").filter(Boolean);
+  let base = (parts[parts.length - 1] ?? "").replace(/\.[jt]sx?$/, "");
+  if (/^(index|mod|main)$/i.test(base) && parts.length > 1) base = parts[parts.length - 2]!;
+  return kebab(base);
+}
+
+/** Give each declared section its own name before geometry gets a say (zero-area header rules read the role). */
+export function applyManifestRoles(candidates: RawCandidate[]): RawCandidate[] {
+  return candidates.map((c) =>
+    c.liveTypeAttr === "data-manifest-key" && c.liveType
+      ? { ...c, role: roleFromManifestKey(c.liveType) }
+      : c,
+  );
+}
+
+/**
+ * Two different section types can share a file name (`Hero/Banner.tsx`,
+ * `Footer/Banner.tsx`). The plan keys rows by name, so they would silently
+ * merge into one; lengthen both with their folders instead.
+ */
+export function disambiguateLiveRoles(candidates: RawCandidate[]): RawCandidate[] {
+  const types = new Map<string, Set<string>>();
+  for (const c of candidates) {
+    if (c.liveTypeAttr !== "data-manifest-key" || !c.liveType) continue;
+    const set = types.get(c.role) ?? new Set<string>();
+    set.add(c.liveType);
+    types.set(c.role, set);
+  }
+  return candidates.map((c) => {
+    if (c.liveTypeAttr !== "data-manifest-key" || !c.liveType || (types.get(c.role)?.size ?? 0) < 2)
+      return c;
+    const segs = c.liveType
+      .replace(/\.[jt]sx?$/, "")
+      .split("/")
+      .filter((p) => !LIVE_TYPE_DIR_NOISE.has(p));
+    return { ...c, role: kebab(segs.join("-")) };
+  });
 }
 
 export function boxArea(box: Rect): number {
@@ -229,7 +361,8 @@ export function containmentRatio(inner: Rect, outer: Rect): number {
  * symbols. Kept as a single function (not split across files) since
  * Playwright serializes it as a source string.
  */
-function collectCandidatesInPage(): RawCandidate[] {
+export function collectCandidatesInPage(deferredTriggerSrc: string): RawCandidate[] {
+  const deferredRe = new RegExp(deferredTriggerSrc, "i");
   function cssPath(el: Element): string {
     if (el.id) return `#${CSS.escape(el.id)}`;
     const parts: string[] = [];
@@ -286,16 +419,26 @@ function collectCandidatesInPage(): RawCandidate[] {
 
   const seen = new Set<Element>();
   const out: RawCandidate[] = [];
+  const elOf = new Map<RawCandidate, Element>();
+  const candOf = new Map<Element, RawCandidate>();
 
-  function push(role: string, el: Element): void {
+  function push(role: string, el: Element, live?: { type: string; attr: string }): void {
     if (seen.has(el)) return;
     seen.add(el);
-    out.push({
+    const c: RawCandidate = {
       role,
       selector: cssPath(el),
       rect: rectOf(el),
       priority: priorityByRole[role] ?? 30,
-    });
+    };
+    if (live) {
+      c.liveType = live.type;
+      c.liveTypeAttr = live.attr;
+      c.nameFrom = "manifest";
+    }
+    out.push(c);
+    elOf.set(c, el);
+    candOf.set(el, c);
   }
 
   for (const el of Array.from(document.querySelectorAll("header"))) push("header", el);
@@ -315,7 +458,80 @@ function collectCandidatesInPage(): RawCandidate[] {
   for (const el of Array.from(document.querySelectorAll("[data-section], [data-deco-section]"))) {
     const name =
       el.getAttribute("data-section") ?? el.getAttribute("data-deco-section") ?? "section";
-    push(`section-${slug(name)}`, el);
+    push(`section-${slug(name)}`, el, {
+      type: name,
+      attr: el.hasAttribute("data-section") ? "data-section" : "data-deco-section",
+    });
+  }
+
+  // Section roots as the page declares them (`data-manifest-key` — deco emits it
+  // on every section it renders, with the section's source path as the value).
+  // That is the page stating what each block is, which beats a role guessed from
+  // a class name or a box, and it is the only reliable unit on a page whose
+  // sections arrive through a lazy-loading wrapper.
+  const IGNORABLE = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|LINK|META)$/;
+  function contentChildren(el: Element): Element[] {
+    return Array.from(el.children).filter((c) => !IGNORABLE.test(c.tagName));
+  }
+  // Follow `el`'s sole-child chain looking for a descendant that satisfies
+  // `pred`. "Sole" is the point: a wrapper is something that holds NOTHING but
+  // the thing inside it. A container with a sibling next to the section is
+  // content, not plumbing, and stays a component.
+  function throughTo(el: Element, pred: (e: Element) => boolean): Element | null {
+    let cur: Element = el;
+    for (let i = 0; i < 8; i++) {
+      const kids = contentChildren(cur);
+      if (kids.length !== 1) return null;
+      cur = kids[0]!;
+      if (pred(cur)) return cur;
+    }
+    return null;
+  }
+  // Same signal `migrate/deferred.ts` resolves on: an `hx-get` with a trigger
+  // that fires without a user action. A button that loads on click is not one.
+  function isPending(e: Element): boolean {
+    const hasGet = e.hasAttribute("hx-get") || e.hasAttribute("data-hx-get");
+    return (
+      hasGet &&
+      deferredRe.test(e.getAttribute("hx-trigger") ?? e.getAttribute("data-hx-trigger") ?? "")
+    );
+  }
+  const dropped = new Set<Element>(); // wrappers and unresolved shells: never components
+  const wrapperOf = new Map<Element, string>();
+  for (const el of Array.from(document.querySelectorAll("[data-manifest-key]"))) {
+    // An unresolved placeholder dressed as a section (its lazy wrapper still
+    // holding the spinner). It is reported by the deferral pass, not inventoried:
+    // naming it after the wrapper would put a `lazy` row in the plan.
+    if (isPending(el) || throughTo(el, isPending)) {
+      dropped.add(el);
+      continue;
+    }
+    const inner = throughTo(el, (e) => e.hasAttribute("data-manifest-key"));
+    if (inner) {
+      dropped.add(el);
+      // Outermost wrapper wins, so a wrapper in a wrapper still resolves to one selector.
+      wrapperOf.set(inner, wrapperOf.get(el) ?? cssPath(el));
+      continue;
+    }
+    const key = el.getAttribute("data-manifest-key") ?? "";
+    if (!key) continue;
+    const existing = candOf.get(el);
+    if (!existing) {
+      push("section", el, { type: key, attr: "data-manifest-key" });
+      candOf.get(el)!.priority = 100;
+    } else if (existing.liveTypeAttr === undefined) {
+      // Already found by a heuristic (a `<header>`, a `[class*=carousel]`): the
+      // page's own name replaces the guess. An element that already carries
+      // `data-section` keeps the name it has always had.
+      existing.liveType = key;
+      existing.liveTypeAttr = "data-manifest-key";
+      existing.nameFrom = "manifest";
+      existing.priority = 100;
+    }
+  }
+  for (const [inner, wrapper] of wrapperOf) {
+    const c = candOf.get(inner);
+    if (c) c.wrapperSelector = wrapper;
   }
 
   // Geometry heuristic: above-the-fold, full-width, non-semantic content
@@ -329,7 +545,7 @@ function collectCandidatesInPage(): RawCandidate[] {
     for (const el of Array.from(root.children)) {
       const tag = el.tagName.toLowerCase();
       if (["header", "footer", "nav", "script", "style"].includes(tag)) continue;
-      if (seen.has(el)) continue;
+      if (seen.has(el) || dropped.has(el)) continue;
       const rect = rectOf(el);
       if (rect.width === 0 || rect.height === 0) continue;
       const isFullWidth = rect.width >= viewportWidth * 0.9;
@@ -403,6 +619,25 @@ function collectCandidatesInPage(): RawCandidate[] {
         }),
       );
     if (footer) push("footer", footer);
+  }
+
+  // How each element got here. The loader labels the content it swaps in on the
+  // wrapper (the response's outermost node), so the section — one level down —
+  // finds it through `closest`.
+  for (const c of out) {
+    const el = elOf.get(c);
+    const via = el?.closest("[data-parity-deferred]")?.getAttribute("data-parity-deferred");
+    if (via === "rendered" || via === "fetched") c.deferred = via;
+    if (!c.nameFrom) c.nameFrom = "heuristic";
+    if (!c.liveType && el) {
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const owner = candOf.get(up);
+        if (owner?.liveType) {
+          c.within = owner.selector;
+          break;
+        }
+      }
+    }
   }
 
   return out;

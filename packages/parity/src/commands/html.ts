@@ -3,6 +3,11 @@ import * as cheerio from "cheerio";
 import * as diff from "diff";
 import prettier from "prettier";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  resolveDeferredContent,
+  stripParityMarkers,
+  trackDeferredFromStart,
+} from "../migrate/deferred.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface HtmlOptions {
@@ -24,6 +29,8 @@ export interface HtmlOptions {
   wait: number | string;
   /** Emit one-line JSON instead of pretty text. */
   json?: boolean;
+  /** Default true. `--no-resolve-deferred` leaves lazy sections as the placeholders the page loaded with. */
+  resolveDeferred?: boolean;
 }
 
 /**
@@ -65,7 +72,13 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
   const browser = await launchBrowser({ headless: true });
   try {
     if (mode.kind === "single") {
-      const html = await fetchSnapshot(browser, mode.url, viewport, waitMs);
+      const html = await fetchSnapshot(
+        browser,
+        mode.url,
+        viewport,
+        waitMs,
+        opts.resolveDeferred !== false,
+      );
       const piece = extractSelector(html, opts.selector);
       if (piece.error) {
         console.error(chalk.red(piece.error));
@@ -89,8 +102,8 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
     }
     // Diff mode
     const [prodHtml, candHtml] = await Promise.all([
-      fetchSnapshot(browser, mode.prod, viewport, waitMs),
-      fetchSnapshot(browser, mode.cand, viewport, waitMs),
+      fetchSnapshot(browser, mode.prod, viewport, waitMs, opts.resolveDeferred !== false),
+      fetchSnapshot(browser, mode.cand, viewport, waitMs, opts.resolveDeferred !== false),
     ]);
     const prodPiece = extractSelector(prodHtml, opts.selector);
     const candPiece = extractSelector(candHtml, opts.selector);
@@ -196,14 +209,30 @@ async function fetchSnapshot(
   url: string,
   viewport: Viewport,
   waitMs: number,
+  resolveDeferred = true,
 ): Promise<string> {
   const ctx = await newContext(browser, { viewport });
   const page = await ctx.newPage();
   try {
+    if (resolveDeferred) await trackDeferredFromStart(page);
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (waitMs > 0) await page.waitForTimeout(waitMs);
-    return await page.content();
+    // A page that defers its sections (htmx `hx-get` + `intersect`) answers a
+    // plain snapshot with placeholders, which is what this command returned
+    // for them. No scroll pass here — this is a sub-10s debug loop — only the
+    // targeted nudge and the direct request. A no-op on a page with none.
+    if (resolveDeferred) {
+      const r = await resolveDeferredContent(page, async () => undefined);
+      if (r.unresolved.length > 0)
+        console.error(
+          chalk.yellow(
+            `  ⚠ ${url}: ${r.unresolved.length} deferred section(s) left unresolved (${r.unresolved.map((u) => u.selector).join(", ")}) — this HTML contains their placeholders`,
+          ),
+        );
+    }
+    // Our bookkeeping attributes are not the site's markup.
+    return stripParityMarkers(await page.content());
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);

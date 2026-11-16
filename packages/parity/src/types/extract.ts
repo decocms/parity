@@ -11,6 +11,30 @@ export interface DetectedComponent {
   /** CSS selector that uniquely (enough) identifies this component. */
   selector: string;
   boundingBox: { x: number; y: number; width: number; height: number } | null;
+  /**
+   * What the PAGE says this element is (`data-manifest-key`, `data-section`,
+   * `data-deco-section`), when it says anything. Absent = the role is a guess.
+   */
+  liveType?: string;
+  /** Which attribute `liveType` was read from. */
+  liveTypeAttr?: string;
+  /** Where `role` came from: the page's own marker, or the detector's heuristics. */
+  nameFrom?: "manifest" | "heuristic";
+  /**
+   * The element arrived after load through a deferred (lazy) swap, and how:
+   * the page's own loader ran (`rendered`) or we requested the section URL (`fetched`).
+   */
+  deferred?: "rendered" | "fetched";
+  /**
+   * Selector of a pass-through wrapper this section sits in (a lazy-loading
+   * container holding nothing but the section). Kept so the wrapper is not
+   * mistaken for a second component, and so a porter can still find it.
+   */
+  wrapperSelector?: string;
+  /** Inner structures folded into this section (a list, its slides) instead of becoming siblings. */
+  children?: { role: string; selector: string }[];
+  /** How many more were folded than `children` lists. */
+  childrenOmitted?: number;
 }
 
 export interface ExtractedComponentAssets {
@@ -35,6 +59,14 @@ export interface ExtractedComponent {
   textContent: string[];
   /** Set when dedup collapsed this many structurally-identical siblings into this one (e.g. a carousel's `<li>`s). */
   repeated?: number;
+  /** See {@link DetectedComponent}; carried through unchanged so the plan can read them. */
+  liveType?: string;
+  liveTypeAttr?: string;
+  nameFrom?: "manifest" | "heuristic";
+  deferred?: "rendered" | "fetched";
+  wrapperSelector?: string;
+  children?: { role: string; selector: string }[];
+  childrenOmitted?: number;
 }
 
 /** One resolved page (home / category-auto / pdp-auto / literal path) with its extracted components. */

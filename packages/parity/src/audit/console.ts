@@ -75,6 +75,7 @@ function severityFor(cls: ConsoleClass, type: ConsoleEntry["type"]): Severity {
   if (type === "warning") return "low";
   switch (cls) {
     case "hydration":
+    case "section-crash":
       return "critical";
     case "csp":
       return "high";
@@ -106,6 +107,10 @@ const HINTS: Record<ConsoleClass, string> = {
     "Causas comuns no Deco: useDevice() no client (não tem userAgent do SSR), Date.now() ou " +
     "Math.random() no render, dangerouslySetInnerHTML usando dados da request. Ações: encapsular " +
     "código client-only em useEffect, usar mesma seed nos dois lados, ou suppressHydrationWarning.",
+  "section-crash":
+    "A section or component threw while rendering and an error boundary caught it. This is a render " +
+    "error in that component, not a server/client mismatch: fix the thrown error named in the message. " +
+    "Line numbers come from the build at capture time and may be stale against the working tree.",
   csp:
     "Content-Security-Policy bloqueou um recurso. Adicionar o host à diretiva relevante " +
     "(script-src, connect-src, img-src, etc) ou remover o recurso. Atenção: bloqueio do " +

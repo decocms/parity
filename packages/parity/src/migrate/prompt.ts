@@ -26,6 +26,14 @@ export function buildMigrationPrompt(
   md(`- **Captured**: ${bundle.timestamp} (${bundle.viewport})`);
   md(`- **Pages**: ${bundle.pages.map((p) => `${p.kind} (${p.path})`).join(", ") || "—"}`);
   md("");
+  const partial = bundle.pages.filter((p) => p.deferral && !p.deferral.complete);
+  if (partial.length) {
+    md("> **Partial inventory.** Deferred sections on these pages could not be resolved, so the");
+    md("> component list below is missing whatever they hold (selectors are in");
+    md("> `migration-plan.json` → `pages[].deferral.unresolved`):");
+    for (const p of partial) md(`> - \`${p.path}\`: ${p.deferral!.unresolved.length} unresolved`);
+    md("");
+  }
 
   // Source-side context: what the FROM stack is + gotchas the scan surfaced.
   // Prepended before the target playbook so the agent frames the port correctly.

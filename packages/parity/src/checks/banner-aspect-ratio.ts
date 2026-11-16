@@ -2,7 +2,9 @@ import { snapshotDom } from "../diff/dom.ts";
 import type { BannerImage } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Banner aspect ratio parity check (issue #23).
@@ -25,7 +27,7 @@ import { pairCaptures } from "./lib/pairing.ts";
  */
 
 /** Aspect-ratio delta below which we don't bother reporting. */
-const ASPECT_RATIO_TOLERANCE = 0.15; // 15%
+const ASPECT_RATIO_TOLERANCE = TOLERANCES.geometry.bannerAspectRatioDelta.value; // 15%
 
 interface BannerCmp {
   index: number;
@@ -89,6 +91,15 @@ export function bannerAspectRatio(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${pagesChecked} página(s) analisada(s), ${pagesWithIssues} com diferença de aspect ratio em banner`,
     issues,
+    // Pages without HTML on a side are skipped above, so they are not in `judged`; the HTML guard
+    // reports the withheld ones as inconclusive. Pages with no banners on either side were
+    // looked at and are clean.
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.filter((p) => p.prod.html && p.cand.html).map((p) => p.key),
+      unjudged: pairs.map((p) => p.key),
+      issues,
+    }),
     data: { pagesChecked, pagesWithIssues },
   };
 }

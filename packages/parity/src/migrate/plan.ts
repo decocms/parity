@@ -9,6 +9,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
+import type { DeferralReport } from "./deferred.ts";
+import type { PlanDiscovery } from "./routes.ts";
 import type { SourceComponent, SourceInventory } from "./sources/types.ts";
 
 /**
@@ -121,6 +123,24 @@ export interface PlanPage {
    */
   components?: string[];
   /**
+   * Why the page has this kind. A storefront kind (`plp`, `pdp`) is only assigned on evidence
+   * that does not also fit a content page; this is where that evidence is written down.
+   */
+  kindEvidence?: string;
+  /** The route template this page stands for, when pages were discovered from links. */
+  template?: string;
+  /**
+   * Component name to how many live sections of that type THIS page holds, only where more than
+   * one (a row of identical blog cards is one component, N times). Absent = once.
+   */
+  instances?: Record<string, number>;
+  /**
+   * What resolving the page's deferred (lazy) content did. When `complete` is false, the
+   * component list for this page is PARTIAL: the listed selectors are placeholders whose content
+   * was never obtained, and whatever they hold is missing from `components`.
+   */
+  deferral?: DeferralReport;
+  /**
    * Task board card for this page, when the board is mirrored to the Studio. Stored so the
    * card↔page link is an id, not a title match: the client can rename a card, and reading their
    * comments back has to keep working when they do.
@@ -158,6 +178,32 @@ export interface PlanComponent {
    * cheaper" was an assertion. Optional: absent means nobody said.
    */
   provenance?: "library" | "built" | null;
+  /**
+   * The section type the live page declares for this element (`data-manifest-key`,
+   * `data-section`): the page's own statement of what it is.
+   */
+  liveType?: string;
+  /**
+   * Where `name`/`role` came from. `manifest` = derived from `liveType`, which the page stated;
+   * `heuristic` = guessed from tags, classes and geometry (and possibly relabelled by a model),
+   * so treat it as a lead, not a fact.
+   */
+  nameFrom?: "manifest" | "heuristic";
+  /**
+   * The content was not in the HTML at load: `rendered` = the page's own loader filled it in
+   * (scroll/intersect); `fetched` = the capture requested it directly. Absent = in the first HTML.
+   */
+  deferred?: "rendered" | "fetched";
+  /** Inner structures folded into this component (a list, its slides) — parts of it, not rows of their own. */
+  children?: { role: string; selector: string }[];
+  /** How many more were folded than `children` lists. */
+  childrenOmitted?: number;
+  /**
+   * On how many captured pages a declared section type appears. The row is the TYPE and `selector`
+   * points at its first instance; it is not "N things to port". How many times it occurs on one
+   * page is `PlanPage.instances`.
+   */
+  pages?: number;
 }
 
 export interface MigrationPlan {
@@ -190,6 +236,8 @@ export interface MigrationPlan {
     };
   };
   target: { name: string | null };
+  /** How the page list was found (sitemap | links | explicit), and what the discovery capped. */
+  discovery?: PlanDiscovery;
   pages: PlanPage[];
   components: PlanComponent[];
   /**
@@ -226,10 +274,55 @@ export function buildMigrationPlan(input: {
 }): MigrationPlan {
   const { bundle, source, inventory } = input;
 
-  const liveByKey = new Map<string, { role: string; scope: "global" | "page"; selector: string }>();
+  type Live = {
+    role: string;
+    scope: "global" | "page";
+    selector: string;
+    extra: Pick<
+      PlanComponent,
+      "liveType" | "nameFrom" | "deferred" | "children" | "childrenOmitted"
+    >;
+  };
+  const liveByKey = new Map<string, Live>();
   for (const c of bundle.components) {
-    liveByKey.set(key(c.role), { role: c.role, scope: c.scope, selector: c.selector });
+    const k = key(c.role);
+    const prev = liveByKey.get(k);
+    // A role the page declared names a TYPE, and the same type shows up more
+    // than once (two card sections with different props). The plan row is the
+    // type: keep the first instance's evidence and count the rest, rather than
+    // letting the last silently replace it. A guessed role keeps the old
+    // last-wins behaviour, which nothing here is entitled to change.
+    if (prev?.extra.nameFrom === "manifest" && c.nameFrom === "manifest") {
+      if (c.deferred === "fetched") prev.extra.deferred = "fetched";
+      else if (c.deferred && !prev.extra.deferred) prev.extra.deferred = c.deferred;
+      continue;
+    }
+    liveByKey.set(k, {
+      role: c.role,
+      scope: c.scope,
+      selector: c.selector,
+      extra: {
+        ...(c.liveType ? { liveType: c.liveType } : {}),
+        ...(c.nameFrom ? { nameFrom: c.nameFrom } : {}),
+        ...(c.deferred ? { deferred: c.deferred } : {}),
+        ...(c.children?.length ? { children: c.children } : {}),
+        ...(c.childrenOmitted ? { childrenOmitted: c.childrenOmitted } : {}),
+      },
+    });
   }
+  // Declared sections per page: how many live sections of each type a page holds (a structural
+  // repeat collapses N identical sections into one capture with `repeated: N`), and on how many
+  // distinct pages each type appears. Summing across pages into one number is what made a type
+  // that appears once on each of nine pages read as 35 things.
+  const perPage = bundle.pages.map((p) => {
+    const counts = new Map<string, number>();
+    for (const c of p.components ?? []) {
+      if (c.nameFrom !== "manifest") continue;
+      counts.set(key(c.role), (counts.get(key(c.role)) ?? 0) + (c.repeated ?? 1));
+    }
+    return counts;
+  });
+  const pagesWith = (k: string) => perPage.filter((m) => m.has(k)).length;
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
 
@@ -244,6 +337,10 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: c.file,
       selector: liveByKey.get(k)?.selector ?? null,
+      ...(liveByKey.get(k)?.extra ?? {}),
+      ...(liveByKey.get(k)?.extra.nameFrom === "manifest" && pagesWith(k) > 0
+        ? { pages: pagesWith(k) }
+        : {}),
       reference: null,
       verified: null,
     });
@@ -259,6 +356,8 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: null,
       selector: c.selector,
+      ...c.extra,
+      ...(c.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
     });
@@ -276,9 +375,26 @@ export function buildMigrationPlan(input: {
       ...(input.project ? { project: input.project } : {}),
     },
     target: { name: bundle.target ?? null },
-    pages: bundle.pages.map((p) => ({
+    ...(bundle.discovery ? { discovery: bundle.discovery } : {}),
+    pages: bundle.pages.map((p, i) => ({
       path: p.path,
       kind: p.kind,
+      ...(p.kindEvidence ? { kindEvidence: p.kindEvidence } : {}),
+      ...(p.template ? { template: p.template } : {}),
+      // Only a page that HAD deferred content says anything: a page with none
+      // carries no field, so its row is exactly what it was before.
+      ...(p.deferral && p.deferral.found > 0 ? { deferral: p.deferral } : {}),
+      // Only types occurring more than once on this page; absent = once.
+      ...(() => {
+        const many = [...(perPage[i] ?? [])].filter(([, n]) => n > 1);
+        if (many.length === 0) return {};
+        const names: Record<string, number> = {};
+        for (const [k, n] of many) {
+          const row = components.find((r) => key(r.name) === k);
+          names[row?.name ?? k] = n;
+        }
+        return { instances: names };
+      })(),
       status: "pending" as const,
       // The capture already knows which components each page holds; carrying it here is what
       // makes per-page work possible. Names are resolved back to plan rows through `key()`.
@@ -382,6 +498,8 @@ export function mergePlanDecisions(
   }
 
   if (previous.telemetry) fresh.telemetry = previous.telemetry;
+  // A capture that resumed from cached phases did not re-discover: keep what the last one recorded.
+  if (!fresh.discovery && previous.discovery) fresh.discovery = previous.discovery;
 
   return { plan: fresh, carried, keptUncaptured, droppedWithDecisions: [] };
 }
