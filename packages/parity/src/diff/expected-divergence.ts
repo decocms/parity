@@ -10,6 +10,7 @@
  * improved component just as effectively as it hides the expected difference.
  */
 
+import { recountPassed } from "../checks/lib/counts.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
 
@@ -84,14 +85,18 @@ export function applyAcceptedFindings(
   const hits = new Set<ExpectedDivergence>();
   let accepted = 0;
   for (const check of checks) {
+    let acceptedHere = 0;
     for (const issue of check.issues) {
       const rule = rules.find((r) => ruleMatches(r, issue));
       if (!rule) continue;
       hits.add(rule);
       issue.accepted = { note: rule.note };
       accepted++;
+      acceptedHere++;
       bySeverity[issue.severity]++;
     }
+    // An accepted finding is a decided difference, so its unit is clean again in the audit counts.
+    if (acceptedHere > 0) recountPassed(check);
   }
   // Stale only when the scope actually ran: under `--only seo` a `network` acceptance matched
   // nothing because nothing was measured, not because the difference is gone. A `check` that names

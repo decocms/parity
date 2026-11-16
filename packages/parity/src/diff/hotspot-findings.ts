@@ -1,6 +1,7 @@
 import type { BoxNode } from "../engine/box-tree.ts";
 import type { BoxDelta } from "./box-tree.ts";
 import type { BBox } from "./heatmap-regions.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * Turn "there is a red blob at 24,18" into "the logo moved 5px left".
@@ -97,7 +98,7 @@ const POSITION_PROPS = /^rect\.(offsetX|offsetY)$/;
  * floor lives here, at classification, instead. `rect.*` only: a 0.5px
  * `font-size` or `letter-spacing` change re-flows text and is real.
  */
-export const SUBPIXEL_PX = 1;
+export const SUBPIXEL_PX = TOLERANCES.geometry.subpixelPx.value;
 
 export function isSubpixelGeometry(d: Pick<BoxDelta, "prop" | "deltaPx"> | undefined): boolean {
   return !!d?.prop.startsWith("rect.") && d.deltaPx != null && Math.abs(d.deltaPx) < SUBPIXEL_PX;

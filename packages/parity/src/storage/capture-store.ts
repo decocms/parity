@@ -1,0 +1,489 @@
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { z } from "zod";
+import type { CheckContext } from "../checks/index.ts";
+import type { CaptureResult } from "../commands/heatmap.ts";
+import {
+  FlowCapture,
+  PageCapture,
+  ParityIgnore,
+  ParityRc,
+  type StepCapture,
+  Viewport,
+} from "../types/schema.ts";
+
+/**
+ * A recorded, replayable copy of exactly what `runAllChecks` was handed: the
+ * four capture arrays WITH html, the resolved rc, the visual pass's probes, and
+ * every file they point at. `report.json` cannot stand in for it — it strips
+ * html, omits the visual-pass captures and the prod `-repeat.png` noise floor.
+ *
+ * Layout under `dir`:
+ *   context.json   RecordedContext (html inline: one `JSON.parse` loads a whole run, and a
+ *                  per-page file would only move the same bytes behind more I/O)
+ *   fetch.json     what the live-fetching checks saw (see `recordFetch`), written after the checks
+ *   files/NNNN-*   every referenced screenshot / probe image, paths in context.json relative to dir
+ *
+ * It holds full page HTML and screenshots of the captured sites. Never commit one.
+ */
+const FORMAT_VERSION = 1;
+
+// --- schemas for types that only existed as interfaces ----------------------------------------
+// Each is paired with a two-way assignability assertion below, so adding a field to the
+// interface (or to the schema) without the other fails `tsc` instead of silently dropping data
+// on the save → load trip.
+
+const Rect = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+
+const HorizontalOverflowSchema = z.object({
+  px: z.number(),
+  clientWidth: z.number(),
+  widest: z.object({ selector: z.string(), overflowPx: z.number(), rect: Rect }).nullable(),
+});
+
+const HeatmapSideSchema = z.object({
+  selector: z.string().nullable(),
+  matches: z.number().nullable(),
+  rect: Rect.nullable(),
+  screenshot: z.string().nullable(),
+  imageHosts: z.array(z.string()),
+  devicePixelRatio: z.number(),
+  fontsStatus: z.string(),
+  horizontalOverflow: HorizontalOverflowSchema.nullable().optional(),
+  error: z.string().optional(),
+});
+
+const BoxNodeSchema = z.object({
+  key: z.string(),
+  tag: z.string(),
+  depth: z.number(),
+  label: z.string().nullable(),
+  rect: Rect,
+  styles: z.record(z.string(), z.string()),
+  text: z.string().nullable(),
+});
+
+const BoxTreeSchema = z.union([
+  z.object({ found: z.literal(true), nodes: z.array(BoxNodeSchema), truncated: z.boolean() }),
+  z.object({ found: z.literal(false), error: z.string() }),
+]);
+
+const CaptureResultSchema = z.object({
+  side: HeatmapSideSchema,
+  repeatScreenshot: z.string().nullable(),
+  repeatError: z.string().optional(),
+  boxTree: BoxTreeSchema.optional(),
+});
+
+type Assert<_T extends true> = never;
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type _CaptureResultInSync = Assert<Same<z.infer<typeof CaptureResultSchema>, CaptureResult>>;
+
+const MissingFile = z.object({
+  /** Where the file would live under the recording dir — nothing is there. */
+  path: z.string(),
+  /** The path the run knew it by. */
+  original: z.string(),
+});
+
+const RecordedContext = z.object({
+  formatVersion: z.literal(FORMAT_VERSION),
+  recordedAt: z.string(),
+  parityVersion: z.string().optional(),
+  prodUrl: z.string(),
+  candUrl: z.string(),
+  prodPages: z.array(PageCapture),
+  candPages: z.array(PageCapture),
+  prodFlows: z.array(FlowCapture),
+  candFlows: z.array(FlowCapture),
+  rc: ParityRc,
+  ignore: ParityIgnore,
+  viewports: z.array(Viewport),
+  candIsProduction: z.boolean().optional(),
+  /**
+   * The checks this run executed (`--only`/`--skip`). ABSENT means all of them ran. fetch.json
+   * only holds the fetches of these, so a replay of a wider set would hit UnrecordedFetchError and
+   * read as a regression; replay needs this to know what it may run.
+   */
+  checkNames: z.array(z.string()).optional(),
+  /**
+   * Ordered `[key, probe]` entries. ABSENT is not `[]`: the visual check reads an undefined map as
+   * "pass not asked" (skipped) and an empty one as "asked, got nothing" (inconclusive).
+   */
+  visualProbes: z.array(z.tuple([z.string(), CaptureResultSchema])).optional(),
+  /** Referenced files that did not exist at save time. Replay must say so, not render a pass. */
+  missingFiles: z.array(MissingFile),
+  /** HAR / trace / video paths dropped on purpose (not copied); counts so their absence is explicit. */
+  omittedArtifacts: z.object({ har: z.number(), trace: z.number(), video: z.number() }),
+});
+type RecordedContext = z.infer<typeof RecordedContext>;
+
+export interface RecordMeta {
+  prodUrl: string;
+  candUrl: string;
+  parityVersion?: string;
+  /** Checks the run executed; omit when all of them did. */
+  checkNames?: string[];
+}
+
+export const CONTEXT_FILE = "context.json";
+const FETCH_FILE = "fetch.json";
+
+/** Throws unless `dir` is absent or empty: a recording is never merged into or overwritten. */
+export function assertRecordDirFree(dir: string): void {
+  if (!existsSync(dir)) return;
+  const entries = readdirSync(dir);
+  if (entries.length === 0) return;
+  throw new Error(
+    entries.includes(CONTEXT_FILE)
+      ? `${dir} already holds a recording (${CONTEXT_FILE}); choose a new directory or empty this one`
+      : `${dir} is not empty; --record needs an empty (or new) directory`,
+  );
+}
+
+// --- save ---------------------------------------------------------------------------------------
+
+export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMeta): void {
+  assertRecordDirFree(dir);
+  mkdirSync(join(dir, "files"), { recursive: true });
+
+  const copied = new Map<string, string>();
+  const missing: z.infer<typeof MissingFile>[] = [];
+  const omitted = { har: 0, trace: 0, video: 0 };
+  let n = 0;
+  // One destination per source path: a page screenshot is also its visualProbes key, and every
+  // reference to it has to land on the same relative string.
+  const rel = (p: string): string => {
+    if (p === "") return ""; // flow-error steps carry "" — it means "no screenshot", keep it
+    const hit = copied.get(p);
+    if (hit !== undefined) return hit;
+    // Counter prefix: two different dirs can hold the same basename.
+    const dest = `files/${String(++n).padStart(4, "0")}-${basename(p)}`;
+    if (existsSync(p)) copyFileSync(p, join(dir, dest));
+    else missing.push({ path: dest, original: p });
+    copied.set(p, dest);
+    return dest;
+  };
+  const relOpt = (p: string | null | undefined) => (p == null ? p : rel(p));
+
+  const page = (c: PageCapture): PageCapture => {
+    const { harPath, tracePath, ...rest } = c;
+    if (harPath) omitted.har++;
+    if (tracePath) omitted.trace++;
+    return { ...rest, screenshotPath: rel(c.screenshotPath) };
+  };
+  // `detail` (z.record(unknown)) is copied as-is. Checked every writer under src/engine/flows/
+  // (simple, cart-interactions, purchase-journey, spa-navigation, checkout, sweep-probe) and
+  // src/commands/sweep.ts: values are counts, modes, URLs, titles, selectors, console text and
+  // verdict strings, none a filesystem path. A new writer that stores a path there must be
+  // rewritten here, or the recording keeps a dangling absolute path.
+  const step = (s: StepCapture): StepCapture => {
+    const { tracePath, screenshotBeforePath, ...rest } = s;
+    if (tracePath) omitted.trace++;
+    return {
+      ...rest,
+      screenshotPath: rel(s.screenshotPath),
+      ...(screenshotBeforePath !== undefined
+        ? { screenshotBeforePath: rel(screenshotBeforePath) }
+        : {}),
+    };
+  };
+  const flow = (f: FlowCapture): FlowCapture => {
+    const { videoPaths, ...rest } = f;
+    omitted.video += videoPaths?.length ?? 0;
+    return { ...rest, pages: f.pages.map(page), ...(f.steps ? { steps: f.steps.map(step) } : {}) };
+  };
+
+  // `pin` is the only rc field that can hold a secret: the file form of --prod-cookie
+  // name=value / --prod-header "Name: value", and those values are often bypass tokens. No check
+  // reads it (only run.ts, to build the pin), so it is dropped whole rather than redacted.
+  const { pin: _pin, ...rc } = ctx.rc;
+
+  const recorded: RecordedContext = {
+    formatVersion: FORMAT_VERSION,
+    recordedAt: new Date().toISOString(),
+    ...(meta.parityVersion ? { parityVersion: meta.parityVersion } : {}),
+    prodUrl: meta.prodUrl,
+    candUrl: meta.candUrl,
+    ...(meta.checkNames ? { checkNames: meta.checkNames } : {}),
+    prodPages: ctx.prodPages.map(page),
+    candPages: ctx.candPages.map(page),
+    prodFlows: ctx.prodFlows.map(flow),
+    candFlows: ctx.candFlows.map(flow),
+    rc,
+    ignore: ctx.ignore,
+    viewports: ctx.viewports,
+    ...(ctx.candIsProduction !== undefined ? { candIsProduction: ctx.candIsProduction } : {}),
+    ...(ctx.visualProbes
+      ? {
+          visualProbes: [...ctx.visualProbes].map(([k, v]): [string, CaptureResult] => [
+            rel(k),
+            {
+              ...v,
+              side: { ...v.side, screenshot: relOpt(v.side.screenshot) ?? null },
+              repeatScreenshot: relOpt(v.repeatScreenshot) ?? null,
+            },
+          ]),
+        }
+      : {}),
+    missingFiles: missing,
+    omittedArtifacts: omitted,
+  };
+  // Validate what we are about to write: a schema that cannot read its own output is found here,
+  // not by whoever replays it a week later.
+  RecordedContext.parse(recorded);
+  writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify(recorded), "utf8");
+}
+
+// --- load ---------------------------------------------------------------------------------------
+
+export interface LoadedRecording {
+  ctx: Omit<CheckContext, "outDir">;
+  meta: RecordMeta & { recordedAt: string };
+  fetchLog: FetchLog;
+  missingFiles: z.infer<typeof MissingFile>[];
+  omittedArtifacts: RecordedContext["omittedArtifacts"];
+}
+
+export function loadCheckContext(dir: string): LoadedRecording {
+  const file = join(dir, CONTEXT_FILE);
+  if (!existsSync(file)) throw new Error(`${dir} holds no recording (${CONTEXT_FILE} not found)`);
+  const raw = JSON.parse(readFileSync(file, "utf8")) as { formatVersion?: unknown };
+  // Checked before the schema so a future format reports its version, not a zod diff.
+  if (raw.formatVersion !== FORMAT_VERSION) {
+    throw new Error(
+      `${file}: unsupported recording formatVersion ${JSON.stringify(raw.formatVersion)} (this parity reads ${FORMAT_VERSION})`,
+    );
+  }
+  const r = RecordedContext.parse(raw);
+
+  const root = resolve(dir);
+  const abs = (p: string) => (p === "" || isAbsolute(p) ? p : join(root, p));
+  const absOpt = <T extends string | null | undefined>(p: T): T => (p ? (abs(p) as T) : p);
+  const page = (c: PageCapture): PageCapture => ({ ...c, screenshotPath: abs(c.screenshotPath) });
+  const step = (s: StepCapture): StepCapture => ({
+    ...s,
+    screenshotPath: abs(s.screenshotPath),
+    ...(s.screenshotBeforePath !== undefined
+      ? { screenshotBeforePath: abs(s.screenshotBeforePath) }
+      : {}),
+  });
+  const flow = (f: FlowCapture): FlowCapture => ({
+    ...f,
+    pages: f.pages.map(page),
+    ...(f.steps ? { steps: f.steps.map(step) } : {}),
+  });
+
+  const fetchFile = join(dir, FETCH_FILE);
+  if (!existsSync(fetchFile)) {
+    throw new Error(
+      `${dir} is an incomplete recording: ${FETCH_FILE} is missing (the run stopped during checks?)`,
+    );
+  }
+  const fetchLog = FetchLogSchema.parse(JSON.parse(readFileSync(fetchFile, "utf8")));
+
+  return {
+    ctx: {
+      prodPages: r.prodPages.map(page),
+      candPages: r.candPages.map(page),
+      prodFlows: r.prodFlows.map(flow),
+      candFlows: r.candFlows.map(flow),
+      rc: r.rc,
+      ignore: r.ignore,
+      viewports: r.viewports,
+      ...(r.candIsProduction !== undefined ? { candIsProduction: r.candIsProduction } : {}),
+      visualProbes: r.visualProbes
+        ? new Map(
+            r.visualProbes.map(([k, v]): [string, CaptureResult] => [
+              abs(k),
+              {
+                ...v,
+                side: { ...v.side, screenshot: absOpt(v.side.screenshot) },
+                repeatScreenshot: absOpt(v.repeatScreenshot),
+              },
+            ]),
+          )
+        : undefined,
+    },
+    meta: {
+      prodUrl: r.prodUrl,
+      candUrl: r.candUrl,
+      recordedAt: r.recordedAt,
+      ...(r.checkNames ? { checkNames: r.checkNames } : {}),
+      ...(r.parityVersion ? { parityVersion: r.parityVersion } : {}),
+    },
+    fetchLog,
+    missingFiles: r.missingFiles,
+    omittedArtifacts: r.omittedArtifacts,
+  };
+}
+
+// --- fetch recording ----------------------------------------------------------------------------
+
+const FetchEntry = z.object({
+  method: z.string(),
+  url: z.string(),
+  /** A request that threw. A check that saw a failure must see the same one on replay. */
+  error: z
+    .object({ name: z.string(), message: z.string(), cause: z.string().optional() })
+    .optional(),
+  status: z.number().optional(),
+  statusText: z.string().optional(),
+  /** Response URL after redirects, and whether any happened — checks read `res.url`/`res.redirected`. */
+  finalUrl: z.string().optional(),
+  redirected: z.boolean().optional(),
+  headers: z.array(z.tuple([z.string(), z.string()])).optional(),
+  body: z
+    .union([z.object({ text: z.string() }), z.object({ base64: z.string() })])
+    .nullable()
+    .optional(),
+  /** The body stream died mid-read; replay errors the same way instead of serving a truncated 200. */
+  bodyError: z.string().optional(),
+});
+type FetchEntry = z.infer<typeof FetchEntry>;
+
+const FetchLogSchema = z.object({
+  formatVersion: z.literal(FORMAT_VERSION),
+  entries: z.array(FetchEntry),
+});
+export type FetchLog = z.infer<typeof FetchLogSchema>;
+
+/**
+ * Not recorded, ever: request headers (Cookie / Authorization / the side-pin headers carry
+ * credentials, and matching is by method + URL so nothing needs them) and `set-cookie` on
+ * responses. Consequence: two requests differing only by headers share one log key.
+ */
+const NULL_BODY = new Set([101, 204, 205, 304]);
+
+function reqParts(input: RequestInfo | URL, init?: RequestInit): { method: string; url: string } {
+  const isReq = typeof Request !== "undefined" && input instanceof Request;
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  let url = raw;
+  try {
+    url = new URL(raw).href; // same normalisation on both sides of the trip
+  } catch {
+    /* relative URL — keep as written */
+  }
+  return { method: (init?.method ?? (isReq ? input.method : "GET")).toUpperCase(), url };
+}
+
+/** Runs `fn` with `globalThis.fetch` wrapped; the log holds every call made meanwhile, in call order. */
+export async function recordFetch<T>(fn: () => Promise<T>): Promise<{ result: T; log: FetchLog }> {
+  const orig = globalThis.fetch;
+  const entries: FetchEntry[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { method, url } = reqParts(input, init);
+    // Slot reserved before the await so concurrent calls keep call order, not completion order.
+    const entry: FetchEntry = { method, url };
+    entries.push(entry);
+    let res: Response;
+    try {
+      res = await orig(input, init);
+    } catch (err) {
+      const e = err as Error & { cause?: { code?: string; message?: string } };
+      entry.error = {
+        name: e?.name ?? "Error",
+        message: e?.message ?? String(err),
+        ...(e?.cause ? { cause: e.cause.code ?? e.cause.message } : {}),
+      };
+      throw err;
+    }
+    entry.status = res.status;
+    entry.statusText = res.statusText;
+    entry.finalUrl = res.url;
+    entry.redirected = res.redirected;
+    entry.headers = [...res.headers].filter(([k]) => k.toLowerCase() !== "set-cookie");
+    try {
+      const buf = Buffer.from(await res.clone().arrayBuffer());
+      if (buf.length === 0) entry.body = null;
+      else {
+        try {
+          // ignoreBOM keeps a leading BOM so text round-trips byte-for-byte.
+          entry.body = {
+            text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf),
+          };
+        } catch {
+          entry.body = { base64: buf.toString("base64") };
+        }
+      }
+    } catch (err) {
+      entry.bodyError = (err as Error).message;
+    }
+    return res;
+  }) as typeof fetch;
+  try {
+    const result = await fn();
+    return { result, log: { formatVersion: FORMAT_VERSION, entries } };
+  } finally {
+    globalThis.fetch = orig;
+  }
+}
+
+export function saveFetchLog(dir: string, log: FetchLog): void {
+  writeFileSync(join(dir, FETCH_FILE), JSON.stringify(log), "utf8");
+}
+
+/** Thrown by a replayed fetch for a request the recording never saw. Never an empty 200. */
+export class UnrecordedFetchError extends Error {
+  override name = "UnrecordedFetchError";
+  constructor(method: string, url: string) {
+    super(`replay: ${method} ${url} was not made during the recorded run`);
+  }
+}
+
+/** A `fetch` that serves from `log`. Same key twice → served in recorded order, then the last repeats. */
+export function createReplayFetch(log: FetchLog): typeof fetch {
+  const queues = new Map<string, FetchEntry[]>();
+  for (const e of log.entries) {
+    const k = `${e.method} ${e.url}`;
+    const q = queues.get(k);
+    if (q) q.push(e);
+    else queues.set(k, [e]);
+  }
+  const cursor = new Map<string, number>();
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { method, url } = reqParts(input, init);
+    const k = `${method} ${url}`;
+    const q = queues.get(k);
+    if (!q) throw new UnrecordedFetchError(method, url);
+    const i = cursor.get(k) ?? 0;
+    cursor.set(k, Math.min(i + 1, q.length - 1));
+    const e = q[i] as FetchEntry;
+    if (e.error) {
+      const err =
+        e.error.name === "TypeError" ? new TypeError(e.error.message) : new Error(e.error.message);
+      err.name = e.error.name;
+      if (e.error.cause) (err as Error & { cause?: unknown }).cause = { code: e.error.cause };
+      throw err;
+    }
+    const status = e.status ?? 200;
+    let body: BodyInit | null = null;
+    if (e.bodyError) {
+      const msg = e.bodyError;
+      body = new ReadableStream({ start: (c) => c.error(new Error(msg)) });
+    } else if (e.body && !NULL_BODY.has(status)) {
+      body = "text" in e.body ? e.body.text : Buffer.from(e.body.base64, "base64");
+    }
+    const res = new Response(body, { status, statusText: e.statusText, headers: e.headers });
+    // `url`/`redirected` are prototype getters, unsettable through the constructor.
+    Object.defineProperty(res, "url", { value: e.finalUrl ?? url });
+    Object.defineProperty(res, "redirected", { value: e.redirected ?? false });
+    return res;
+  }) as typeof fetch;
+}
+
+/** Installs the replay fetch on `globalThis`; call the returned function to put the original back. */
+export function replayFetch(log: FetchLog): () => void {
+  const orig = globalThis.fetch;
+  globalThis.fetch = createReplayFetch(log);
+  return () => {
+    globalThis.fetch = orig;
+  };
+}

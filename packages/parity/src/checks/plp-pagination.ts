@@ -2,6 +2,7 @@ import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * PLP pagination parity.
@@ -177,7 +178,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     if (prodCounts && candCounts && "page2" in prodCounts && "page2" in candCounts) {
       const p = prodCounts.page2.products;
       const c = candCounts.page2.products;
-      if (p > 0 && Math.abs(p - c) / p > 0.3) {
+      if (p > 0 && Math.abs(p - c) / p > TOLERANCES.network.plpPage2CountDelta.value) {
         issues.push({
           id: "plp-pagination:cross-side-count-divergence",
           severity: "medium",

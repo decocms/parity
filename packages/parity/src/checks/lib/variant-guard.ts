@@ -1,6 +1,7 @@
 import { describeMix, stackCounts } from "../../engine/variant.ts";
 import type { CheckResult, Issue, PageCapture } from "../../types/schema.ts";
 import type { Check, CheckContext } from "../index.ts";
+import { addWithheld } from "./counts.ts";
 import { captureKey, pairCaptures } from "./pairing.ts";
 
 /**
@@ -55,11 +56,15 @@ export function withSameVariant(check: Check): Check {
       summary: `${key}: prod and cand served by different builds (${stacks}) — not compared by ${result.name}`,
       details: `${mismatch.mixed} — pin with --prod-cookie/--prod-header. Script counts, request volume and vitals of a pair served by two different stacks measure the A/B bucket, not the migration.`,
     }));
-    return {
-      ...result,
-      status: result.status === "pass" ? "warn" : result.status,
-      issues: [...result.issues, ...issues],
-    };
+    // `keys` are pair keys (see `variantMismatches`): each is one unit withheld from the check.
+    return addWithheld(
+      {
+        ...result,
+        status: result.status === "pass" ? "warn" : result.status,
+        issues: [...result.issues, ...issues],
+      },
+      mismatch.keys.size,
+    );
   };
   Object.defineProperty(guarded, "name", { value: check.name });
   return guarded;

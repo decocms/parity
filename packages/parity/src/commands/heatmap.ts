@@ -15,6 +15,7 @@ import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
@@ -290,7 +291,7 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
  * 100px is about a 10x10 icon: small enough that no real section trips it,
  * large enough that no degenerate match passes.
  */
-export const MIN_COMPARABLE_PIXELS = 100;
+export const MIN_COMPARABLE_PIXELS = TOLERANCES.visual.minComparablePixels.value;
 
 export const EXIT_IDENTICAL = 0;
 export const EXIT_DIFFERS = 1;

@@ -1,7 +1,9 @@
 import { snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 export function imageLoadingHealth(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -24,7 +26,10 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
       });
     }
 
-    if (candSnap.imageStats.withoutAlt - prodSnap.imageStats.withoutAlt > 1) {
+    if (
+      candSnap.imageStats.withoutAlt - prodSnap.imageStats.withoutAlt >
+      TOLERANCES.imagesDom.imageAltIncrease.value
+    ) {
       issues.push({
         id: `images:alt:${pair.key}`,
         severity: "low",
@@ -36,7 +41,7 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
     }
 
     const srcsetLoss = prodSnap.imageStats.withSrcset - candSnap.imageStats.withSrcset;
-    if (srcsetLoss > 2) {
+    if (srcsetLoss > TOLERANCES.imagesDom.imageSrcsetLoss.value) {
       issues.push({
         id: `images:srcset:${pair.key}`,
         severity: "medium",
@@ -55,6 +60,7 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} problema(s) de imagem detectado(s)`,
     issues,
+    ...unitCounts({ unit: "page-pair", judged: pairs.map((p) => p.key), issues }),
   };
 }
 

@@ -1,6 +1,7 @@
 import { type CacheReport, buildCacheReport } from "../diff/cache.ts";
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Check #12 — cache coverage in cand.
@@ -46,7 +47,11 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
   const oppBytes = report.opportunities.reduce((s, r) => s + (r.entry.bytes ?? 0), 0);
 
   if (oppCount > 0) {
-    const severity = oppCount >= 10 || oppBytes > 1_000_000 ? "high" : "medium";
+    const severity =
+      oppCount >= TOLERANCES.cache.coverageHighOpportunities.value ||
+      oppBytes > TOLERANCES.cache.coverageHighBytes.value
+        ? "high"
+        : "medium";
     const isSingleSite = ctx.prodPages.length === 0;
     const target = isSingleSite ? "no site" : "em cand";
     issues.push({
@@ -60,7 +65,10 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
   }
 
   // Hit rate regression issue (vs prod baseline)
-  if (prodReport && prodReport.hitRate - report.hitRate > 0.15) {
+  if (
+    prodReport &&
+    prodReport.hitRate - report.hitRate > TOLERANCES.cache.hitRateRegression.value
+  ) {
     issues.push({
       id: "cache:hit-rate-regression",
       severity: "medium",
