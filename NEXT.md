@@ -612,6 +612,19 @@ together. Left open, by dependency rather than by effort:
   depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
   the summary card — the next step is to read those lists across sites and add defaults.
 
+## 20. `parity drift` — the scheduled canary is still open
+
+`parity drift` (read-only; exit 0/1/2; JSON brief of commits, files and path groups) replaced the
+raw git the `source-drift` phase and `/parity:status` used to run in prose. Not built, by
+dependency rather than effort: a scheduled job that runs it and opens an issue when drift appears.
+
+- **`.parity/migration.json` is gitignored in target repos** by the recommended rule, so a
+  workflow in the target cannot read the cut (`snapshot.sha`, `reconciledTo.sha`). Either pass
+  `--base` from a value the workflow can see, or decide where the cut is published.
+- **The target's CI needs read access to the source repo.** `parity drift` needs a local clone
+  with an upstream; a CI job has neither the credentials nor the clone today.
+- Nothing here writes state: advancing `reconciledTo` stays at the end of a reconcile round.
+
 ---
 
 ## Priority order for a follow-up PR
