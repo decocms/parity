@@ -34,6 +34,40 @@ to disk. A full run's raw HTML across ~96 pages was ~88 MB, 95% of the file, and
 reader — `report`, `prompt`, `explain`, `compare`, `report.html` itself — ever read it
 back. Need a page's raw HTML? Capture it standalone with `parity html --url <url>`.
 
+## `--record`: a replayable copy of what the checks saw
+
+`report.json` cannot re-run the checks: it has no HTML, no visual-pass captures and the prod
+`-repeat.png` noise floor is deleted after judging. `parity run --record <dir>` saves the real
+input instead, at the seam right before `runAllChecks`:
+
+```
+<dir>/
+  context.json   formatVersion 1: the four capture arrays in original order WITH html, the
+                 resolved rc, ignore, viewports, candIsProduction, visualProbes as an ordered
+                 [key, probe] list, missingFiles, omittedArtifacts
+  fetch.json     the fetch() calls the live-fetching checks made (method, URL, status, response
+                 headers, body as text or base64, thrown network errors); written after the checks
+  files/NNNN-*   every referenced screenshot, step screenshot, probe image and the prod
+                 -repeat.png; every path in context.json is relative to <dir>
+```
+
+- A referenced file that did not exist is listed in `missingFiles`, never dropped silently.
+- HAR, trace and video files are not copied; `omittedArtifacts` counts them.
+- `rc.pin` is dropped whole (pin values are often bypass tokens). Request headers and
+  `set-cookie` are never written to `fetch.json`; replay matches on method + URL.
+- An existing recording (or any non-empty directory) is refused, checked before the run starts.
+- A recording with no `fetch.json` means the run stopped during the checks; the loader calls it
+  incomplete rather than guessing.
+
+- `checkNames` in `context.json` lists the checks the run executed (`--only`/`--skip`); absent
+  means all. `fetch.json` only covers those, so a replay must not run more.
+- A recording of a run that included the login / account-area / checkout flows holds the HTML
+  of logged-in pages (the test account's data) and the configured `checkout.address` and coupon
+  codes. Do not use such runs for a shared corpus.
+
+**It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
+(or any public one); keep it next to `parity-output/`, which is gitignored.
+
 ## Accepted findings: `score` vs `rawScore` (#481)
 
 When `.parityignore` holds user-accepted findings (`parity accept`, see

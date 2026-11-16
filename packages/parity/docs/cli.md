@@ -36,6 +36,7 @@
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -205,6 +206,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--no-warm` | Don't warm each side's URL before measuring vitals. By default every vitals-measured page (flow pages, `--vitals-pages`, visual-diff captures) is loaded once on **both** sides first, in a throwaway page with the measurement's device and cookies (its own context, so the measured load still has a cold browser cache), so a cold edge/loader/deferred-section cache on whichever side hit the route first isn't reported as a `web-vitals-mobile` or `cookie-cep-modal-cls` regression. Adds roughly one page load per measured page. Ignored under `--bypass-cache`, which measures cold on purpose. `report.json` records it under `vitalsWarmup` (`enabled`, `skippedReason`, `loadsPerPage`, `pages`, `loads`, `failed`, `totalMs`) |
 | `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
 | `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
+| `--record <dir>` | Save the exact input the checks ran on into `<dir>` (new or empty — refused otherwise, before any capture): captures with full page HTML, the resolved config, the visual pass's probes, every screenshot they reference, and the live `fetch` calls the checks made. Does not change the run's result or exit code; if saving fails it warns and the run continues. Layout and caveats in [reports.md](reports.md#--record-a-replayable-copy-of-what-the-checks-saw). **Contains full HTML and screenshots of both sites — never commit it** |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
@@ -911,6 +913,62 @@ numbers rather than in a log line above them:
 
 `parity bench` records the same in `bench-<component>-<viewport>.json` under
 `settle`.
+
+## `parity drift` — what did the source ship since the cut?
+
+The store keeps shipping while a migration is ported. `parity drift` answers
+"how far has the source moved" deterministically, so agents read JSON instead of
+re-deriving a `git log` incantation.
+
+```bash
+parity drift --json                       # source + base from .parity/migration.json
+parity drift --source ../store --base 3f9c2ab --no-fetch
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--source <path>` | Local clone of the source repo. Default: `source.repo` in the state file |
+| `--base <sha>` | Commit to measure from. Default: `source.reconciledTo.sha`, else `source.snapshot.sha`. Must be a hex SHA |
+| `--state <path>` | State file (default `.parity/migration.json` in the cwd). Read-only: the command never writes it |
+| `--head <ref>` | Ref to measure to (default `@{upstream}`) |
+| `--no-fetch` | Skip the quiet `git fetch` that runs first |
+| `--json` | One-line JSON instead of text |
+
+Flags override the file. `.deco/` is excluded (published CMS content has its own sync).
+
+**Exit codes:** `0` no drift (git ran and the range was empty), `1` drift present,
+`2` could not tell: no state and no flags, no source repo or `source.kind` is
+`live-only`, not a git repo, base not found / not an ancestor of head, no upstream,
+fetch failed. A git failure is never reported as `0`. In `--json` an exit 2 prints
+`{ "error": { "code", "message" } }`.
+
+```json
+{
+  "source": "/work/store-source",
+  "base": "3f9c2ab0d1e4",
+  "baseFrom": "snapshot",
+  "head": { "ref": "@{upstream}", "sha": "9a1b7c4e5d2f" },
+  "commits": 2,
+  "commitList": [
+    { "sha": "9a1b7c4e5d2f", "subject": "fix: hero spacing", "author": "Ada", "date": "2026-05-02T10:00:00+00:00" },
+    { "sha": "5e8d2c1a7b90", "subject": "feat: rename hero section", "author": "Bob", "date": "2026-05-01T16:30:00+00:00" }
+  ],
+  "files": [
+    { "path": "sections/Banner.tsx", "oldPath": "sections/Hero.tsx", "status": "R", "group": "sections" },
+    { "path": "src/components/Card.tsx", "status": "M", "group": "src/components" }
+  ],
+  "groups": [{ "group": "sections", "files": 1 }, { "group": "src/components", "files": 1 }],
+  "excluded": [":!.deco"],
+  "fetched": true
+}
+```
+
+`group` is the top-level directory, or the first two segments under `src/`,
+`packages/` and `apps/`; root files are `(root)`. `files` is the net
+`base..head` tree diff (renames detected, new path in `path`); `commitList` is the
+commit log of the same range, so a change reverted inside the range appears in
+`commits` but not in `files`. Paths containing tabs, newlines or quotes come back
+C-quoted from git and are not unquoted.
 
 ## `parity variance` — is the score trustworthy?
 

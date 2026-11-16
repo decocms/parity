@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
+  html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
+  fetches the checks made) as a versioned recording, the input a later replay needs. The run's
+  result is unchanged. Contains full page HTML and screenshots: do not commit. See
+  `docs/reports.md`.
 * **Compared / passed counts per check and per module.** `CheckResult` gains optional `unit`,
   `compared`, `passed` and `inconclusive`; `moduleVerdicts[]` gains `counts` (one row per unit) and
   `checksCounting`. Populated for http-status-parity, html-structural-diff, network-summary-delta,
