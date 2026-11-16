@@ -90,4 +90,47 @@ describe("httpStatusParity", () => {
     );
     expect(r.issues[0]?.evidence?.map((e) => e.path)).toEqual(["/p.png", "/c.png"]);
   });
+
+  describe("uncaptured pages (status 0)", () => {
+    const pair = (candStatus: number, prodStatus = 200) =>
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/a", status: prodStatus, side: "prod" })],
+        candPages: [
+          makePageCapture({
+            url: "https://x.com/a",
+            status: candStatus,
+            side: "cand",
+            durationMs: 70_000,
+          }),
+        ],
+      });
+
+    it("is one inconclusive finding, not a critical divergence, and not a pass", () => {
+      const r = httpStatusParity(pair(0));
+      expect(r.issues).toHaveLength(1);
+      const i = r.issues[0];
+      expect(i?.id).toBe("http-status:not-captured:/a::mobile");
+      expect(i?.inconclusive).toBe(true);
+      expect(i?.severity).not.toBe("critical");
+      expect(i?.summary).toMatch(/cand page was not captured.*70s/);
+      expect(r.status).toBe("warn");
+      expect(r.data).toMatchObject({ pairs: 0, uncaptured: 1 });
+    });
+
+    it("names prod when prod is the uncaptured side", () => {
+      const r = httpStatusParity(pair(200, 0));
+      expect(r.issues[0]?.summary).toMatch(/prod page was not captured/);
+      expect(r.issues[0]?.inconclusive).toBe(true);
+    });
+
+    it("keeps a real 404/500 on cand critical and compared", () => {
+      for (const status of [404, 500]) {
+        const r = httpStatusParity(pair(status));
+        expect(r.status).toBe("fail");
+        expect(r.issues[0]?.severity).toBe("critical");
+        expect(r.issues[0]?.inconclusive).toBeUndefined();
+        expect(r.data).toMatchObject({ pairs: 1, uncaptured: 0 });
+      }
+    });
+  });
 });

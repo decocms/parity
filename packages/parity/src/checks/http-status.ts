@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { uncapturedPairs, uncapturedSummary } from "./lib/captured.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 
 export function httpStatusParity(ctx: CheckContext): CheckResult {
@@ -23,7 +24,31 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
   const { pairs, orphansProd, orphansCand } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
 
+  // status 0 is "never answered", not a status: one inconclusive finding per such pair, and the
+  // pair is not counted as compared (see lib/captured.ts).
+  const uncaptured = uncapturedPairs(pairs);
+  const skip = new Set(uncaptured.map((u) => u.pair.key));
+  for (const { pair, sides } of uncaptured) {
+    const durationMs = sides.map((s) => pair[s].durationMs).find(Boolean);
+    issues.push({
+      id: `http-status:not-captured:${pair.key}`,
+      severity: "medium",
+      inconclusive: true,
+      category: "functional",
+      page: pair.key,
+      check: "http-status-parity",
+      summary: uncapturedSummary(pair.key, sides, durationMs),
+      details:
+        "The capture recorded no HTTP answer (status 0: timeout or refused connection), so there is no status to compare. This is a measurement gap, not a status divergence; re-run the page against a warm server.",
+      evidence: [
+        { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
+        { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
+      ],
+    });
+  }
+
   for (const pair of pairs) {
+    if (skip.has(pair.key)) continue;
     if (pair.prod.status !== pair.cand.status) {
       issues.push({
         id: `http-status:${pair.key}`,
@@ -72,8 +97,13 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
         : "pass",
     severity: "critical",
     durationMs: Date.now() - start,
-    summary: `${pairs.length} pares verificados, ${issues.length} divergência(s)`,
+    summary: `${pairs.length - skip.size} pares verificados, ${issues.length} divergência(s)${skip.size ? `, ${skip.size} par(es) não capturado(s)` : ""}`,
     issues,
-    data: { pairs: pairs.length, orphansProd: orphansProd.length, orphansCand: orphansCand.length },
+    data: {
+      pairs: pairs.length - skip.size,
+      uncaptured: skip.size,
+      orphansProd: orphansProd.length,
+      orphansCand: orphansCand.length,
+    },
   };
 }
