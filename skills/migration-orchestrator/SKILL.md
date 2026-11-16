@@ -361,7 +361,8 @@ default to something they did not see. `components` is for a from-zero scaffold;
   "conventions": {                // populated by scout find-conventions
     "files": [],
     "rules": [],
-    "gates": []
+    "gates": [],                  // that tool's commands, build/generate before typecheck
+    "packageManager": null        // bun | pnpm | yarn | npm — from the lockfile, written once by repo-setup (package-manager.md)
   },
   // The Content Platform branch the content phase writes to, and the snapshot
   // taken before its first write. Created once; a resume reuses both.

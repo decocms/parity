@@ -77,8 +77,13 @@ or `skills/target-tanstack-deco/SKILL.md`.
   `skills/knowledge/commerce/nuvemshop.md` and name it in every `porter`/`fixer`
   dispatch; `skills/knowledge/vtex/cart.md` and the VTEX invoke references then
   do not apply.
+- **Package manager: the lockfile decides, not the README.** The template commits
+  only `bun.lock` and its CI runs `bun install --frozen-lockfile`, while its
+  README says `npm`. Apply `skills/migration-orchestrator/package-manager.md`
+  right after the copy (via `runner`: install the frozen form, then build), and
+  write `conventions.packageManager` to state.
 - **`bun patch`es on `@decocms/*` are pinned to the exact version.** A patch
-  file is keyed to `name@version`; a bump (or a fresh `npm install` resolving a
+  file is keyed to `name@version`; a bump (or an install by the wrong tool resolving a
   newer version) silently drops it and the tests that depend on it fail far from
   the cause. Pin those packages exactly, and have every patch cite the upstream
   PR it backports so it can be deleted on the bump that ships it.

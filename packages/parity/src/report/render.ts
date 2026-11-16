@@ -1,5 +1,6 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
 import type {
@@ -225,6 +226,11 @@ function renderScoreBreakdown(run: Run): string {
     const line = moduleWeighedBy(run, mod);
     return line ? `<div class="sb-weighed">${esc(line)}</div>` : "";
   };
+  // Audit counts per module; `—` when no check in it counts (never `0/0`).
+  const countsFor = (mod: string) => {
+    const mv = run.moduleVerdicts?.find((v) => v.module === mod);
+    return (mv && describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun)) ?? "—";
+  };
   const rows = ex.modules
     .map(
       (m) => `<tr>
@@ -232,6 +238,7 @@ function renderScoreBreakdown(run: Run): string {
         <td><span class="sb-status" style="color:${STATUS_COLOR[m.status]}">${m.status}</span></td>
         <td class="num" style="color:${STATUS_COLOR[m.status]}">${m.score}</td>
         <td class="num">${Math.round(m.weightShare * 100)}%<small> · ${m.weight} page${m.weight === 1 ? "" : "s"}</small></td>
+        <td>${esc(countsFor(m.module))}</td>
         <td><div class="sb-lost"><span class="sb-bar"><span style="width:${((m.pointsLost / maxLost) * 100).toFixed(1)}%"></span></span><span class="num">−${m.pointsLost.toFixed(1)}</span></div></td>
       </tr>`,
     )
@@ -256,7 +263,7 @@ function renderScoreBreakdown(run: Run): string {
     <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.</div>
     ${headline}
     <table class="sb-table">
-      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th>Points lost</th></tr></thead>
+      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th title="Check x unit judgements summed over the module's counting checks, not distinct pages">Judgements</th><th>Points lost</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;
@@ -724,7 +731,7 @@ function renderChecksTable(run: Run): string {
   <div class="card">
     <h2>Checks executed</h2>
     <table>
-      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th class="num">Duration</th><th>Summary</th></tr></thead>
+      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th>Compared</th><th class="num">Duration</th><th>Summary</th></tr></thead>
       <tbody>
         ${run.checks
           .map(
@@ -733,6 +740,7 @@ function renderChecksTable(run: Run): string {
             <td><code>${esc(c.name)}</code></td>
             <td><span class="status-pill status-${c.status}">${c.status}</span></td>
             <td class="num">${c.issues.length}</td>
+            <td title="passed / compared units; — = this check does not count">${esc(describeCounts(c) ?? "—")}</td>
             <td class="num">${c.durationMs}ms</td>
             <td>${esc(c.summary)}</td>
           </tr>`,

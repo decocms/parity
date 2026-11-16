@@ -128,6 +128,30 @@ describe("httpStatusParity", () => {
       expect(r.data).toMatchObject({ pairs: 0, uncaptured: 1 });
     });
 
+    it("counts an uncaptured pair as inconclusive, never passed, never failed", () => {
+      const r = httpStatusParity(pair(0));
+      expect(r).toMatchObject({ unit: "page-pair", compared: 0, passed: 0, inconclusive: 1 });
+    });
+
+    it("counts a mixed run: uncaptured is inconclusive, a divergence is compared and not passed", () => {
+      const r = httpStatusParity(
+        makeContext({
+          prodPages: [
+            makePageCapture({ url: "https://x.com/a", status: 200, side: "prod" }),
+            makePageCapture({ url: "https://x.com/b", status: 200, side: "prod" }),
+            makePageCapture({ url: "https://x.com/c", status: 200, side: "prod" }),
+          ],
+          candPages: [
+            makePageCapture({ url: "https://x.com/a", status: 0, side: "cand" }),
+            makePageCapture({ url: "https://x.com/b", status: 500, side: "cand" }),
+            makePageCapture({ url: "https://x.com/c", status: 200, side: "cand" }),
+          ],
+        }),
+      );
+      expect(r.issues.filter((i) => i.inconclusive).map((i) => i.page)).toEqual(["/a::mobile"]);
+      expect(r).toMatchObject({ compared: 2, passed: 1, inconclusive: 1 });
+    });
+
     it("names prod when prod is the uncaptured side", () => {
       const r = httpStatusParity(pair(200, 0));
       expect(r.issues[0]?.summary).toMatch(/prod page was not captured/);

@@ -1,6 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { buildPairEvidence, findFlow, findStep, isSingleSite } from "./lib/flow-pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Validates the "no results" UI state. The harness types a deterministic
@@ -47,7 +48,7 @@ export function searchNoResults(ctx: CheckContext): CheckResult {
         // Escala por contagem:
         //  > 10 → critical (real "matcheia qualquer coisa")
         //  1-10 → medium (fuzzy fallback ou recommendations sem aviso visível)
-        const isMatchEverything = count > 10;
+        const isMatchEverything = count > TOLERANCES.network.searchMatchEverythingCount.value;
         issues.push({
           id: `search-no-results:${viewport}:${isMatchEverything ? "matches-everything" : "fuzzy-fallback"}`,
           severity: isMatchEverything ? "critical" : "medium",
@@ -73,7 +74,7 @@ export function searchNoResults(ctx: CheckContext): CheckResult {
     // Comparativo: só é bug GRAVE se cand mostra MUITOS produtos sem empty state
     // E prod não mostrou (= regressão verdadeira de matching).
     if (candCount > 0 && prodCount === 0 && !candEmpty) {
-      const isMatchEverything = candCount > 10;
+      const isMatchEverything = candCount > TOLERANCES.network.searchMatchEverythingCount.value;
       issues.push({
         id: `search-no-results:${viewport}:${isMatchEverything ? "cand-matches" : "cand-fuzzy"}`,
         severity: isMatchEverything ? "critical" : "medium",

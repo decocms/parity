@@ -1,6 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { uncapturedPairs, uncapturedSummary } from "./lib/captured.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { captureKey, pairCaptures } from "./lib/pairing.ts";
 
 export function httpStatusParity(ctx: CheckContext): CheckResult {
@@ -24,6 +25,9 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
   const { pairs, orphansProd, orphansCand } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
 
+  // Orphan findings below are about pages one side never captured, not units compared: only the
+  // pair findings feed the counts.
+  const pairIssues: Issue[] = [];
   // status 0 is "never answered", not a status: one inconclusive finding per such pair, and the
   // pair is not counted as compared (see lib/captured.ts).
   const uncaptured = uncapturedPairs(pairs);
@@ -50,7 +54,7 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
   for (const pair of pairs) {
     if (skip.has(pair.key)) continue;
     if (pair.prod.status !== pair.cand.status) {
-      issues.push({
+      pairIssues.push({
         id: `http-status:${pair.key}`,
         severity: "critical",
         category: "functional",
@@ -64,6 +68,7 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
       });
     }
   }
+  issues.push(...pairIssues);
 
   for (const p of orphansProd) {
     issues.push({
@@ -101,6 +106,13 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${pairs.length - skip.size} pares verificados, ${issues.length} divergência(s)${skip.size ? `, ${skip.size} par(es) não capturado(s)` : ""}`,
     issues,
+    // An uncaptured pair is not judged: it is `inconclusive`, in neither compared nor passed.
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.filter((p) => !skip.has(p.key)).map((p) => p.key),
+      unjudged: skip,
+      issues: pairIssues,
+    }),
     data: {
       pairs: pairs.length - skip.size,
       uncaptured: skip.size,
