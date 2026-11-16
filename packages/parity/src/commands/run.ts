@@ -13,11 +13,8 @@ import {
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
-import { pairCaptures } from "../checks/lib/pairing.ts";
 import {
-  applyAcceptedFindings,
   formatAcceptedSeverities,
-  withoutAccepted,
 } from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
@@ -31,10 +28,9 @@ import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-disc
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
 import {
   SCORE_VERSION,
-  computeCompositeVerdict,
-  computeModuleVerdicts,
   computeVerdict,
 } from "../engine/verdict.ts";
+import { scoreChecks } from "../engine/score-run.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
 import {
   type Platform,
@@ -1558,13 +1554,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       for (const c of checks) jsonl.write(checkToJsonl(runId, c));
     }
 
-    const allIssues = checks.flatMap((c) => c.issues);
-    // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
-    // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
-    const acceptance = applyAcceptedFindings(checks, ignore.expectedDivergences ?? []);
-    const remainingChecks = withoutAccepted(checks);
-    const remainingIssues = remainingChecks.flatMap((c) => c.issues);
-
+    const {
+      allIssues,
+      acceptance,
+      remainingIssues,
+      moduleVerdicts,
+      verdict: scored,
+    } = scoreChecks(checks, ignore, checkCtx);
     // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
     // measured run, so what shipped was the fallback — a bare severity sort that listed one
     // finding ten times. The grouping the report already uses ranks by root cause in
@@ -1572,31 +1568,6 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     const topIssues = rankTopIssues(remainingIssues);
     currentPhase = "report";
 
-    // Normalize the score over the number of paired (path × viewport)
-    // captures — the unit issues multiply over. See src/engine/verdict.ts.
-    const pagesAnalyzed = pairCaptures(checkCtx.prodPages, checkCtx.candPages).pairs.length;
-    // Adaptive scoring (M3 phase B): every check belongs to exactly one
-    // module (src/checks/modules.ts), so module verdicts are basically
-    // always computable — decision: ALWAYS compute them, and use the
-    // composite as the reported verdict whenever at least one module
-    // matched (i.e. essentially always in practice). This makes
-    // `--only e2e` score purely on e2e without a separate code path, and
-    // degrades to the legacy `computeVerdict` only for edge cases where no
-    // check name maps to a registered module (e.g. future/unregistered
-    // checks) — see docs/ROADMAP-1.0.md M3 phase B.
-    const scoreOf = (c: CheckResult[], i: Issue[]) => {
-      const mv = computeModuleVerdicts(c, i);
-      return {
-        moduleVerdicts: mv,
-        verdict:
-          mv.length > 0
-            ? computeCompositeVerdict(mv, c, i)
-            : computeVerdict(c, i, { pagesAnalyzed }),
-      };
-    };
-    const scored = scoreOf(remainingChecks, remainingIssues);
-    const { moduleVerdicts } = scored;
-    if (acceptance.accepted > 0) scored.verdict.rawScore = scoreOf(checks, allIssues).verdict.score;
     // After acceptances, so it overrides them: a run that measured other pages
     // than the ones asked for has no result to report — accepted findings or
     // not, and no raw score either (#480).
@@ -1608,7 +1579,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           allPageCaptures,
         )
       : undefined;
-    const verdict = verdictForPagePairs(scored.verdict, pagePairs);
+    const verdict = verdictForPagePairs(scored, pagePairs);
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
