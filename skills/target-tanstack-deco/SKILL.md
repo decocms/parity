@@ -26,6 +26,13 @@ its current `main`, not forking a point-in-time snapshot.
 The repo itself (does it exist? create it private?) is `repo-setup` step 0 in
 `skills/migration-orchestrator/SKILL.md` — check before copying anything.
 
+**Known trap — the template is bun-only, its README says npm.** It commits only
+`bun.lock`, CI runs `bun install --frozen-lockfile`, but `README`/`AGENTS.md` and
+`package.json` (no `packageManager`) point at npm. Install with bun, frozen;
+npm ignores the pin and fails peer resolution on a pristine copy. Also run
+build before typecheck: `src/routeTree.gen.ts` does not exist on a fresh clone.
+Rule: `skills/migration-orchestrator/package-manager.md`.
+
 ## Section contract (3 things must be in sync)
 
 1. **Component file**: `src/components/sections/<Name>.tsx`

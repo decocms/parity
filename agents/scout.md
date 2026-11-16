@@ -62,9 +62,12 @@ Reject anything whose name ends in `-tanstack`, `-faststore`, `-next` or
 `-cand`: that is the migration TARGET, and pointing `--source` at it makes the
 plan compare the candidate to itself and report everything as already done.
 
-**find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...]}`
+**find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...], "packageManager": "bun|pnpm|yarn|npm"}`
 Read AGENTS.md, CLAUDE.md, any docs/ai-playbooks.md, and .github/skills/*/SKILL.md.
 Extract the 5-10 most actionable rules an AI agent would violate first.
+`packageManager` and `gates` follow `skills/migration-orchestrator/package-manager.md`:
+the lockfile in the repo decides, not the README, and each gate uses that tool,
+in run order (generate/build before typecheck).
 
 **find-prod-url**: `{"url": "<prod url or null>", "source": "discovery.config.js|package.json|README|unknown"}`
 Check discovery.config.js, package.json (homepage), README.md, .env.example.
