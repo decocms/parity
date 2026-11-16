@@ -445,9 +445,12 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     durationMs: Date.now() - start,
     summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
-    // `failed` pages were not compared (#410), so they are inconclusive, not clean. The
-    // expected-divergence issues are decisions recorded on pages the heatmap DID judge: they keep
-    // the page in `compared` and passed, with the decision visible in the report.
+    // `failed` pages were not compared (#410), so they are inconclusive, not clean. The only path
+    // that sets `inconclusive` on a `visual:heatmap:` issue is an unscoped expected-divergence
+    // rule matching the finding (`matchExpectedDivergence` above): a recorded decision on a page
+    // the heatmap DID judge, so it keeps the page in `compared` and passed. "Could not judge"
+    // (noise, mask coverage, size mismatch) is `visual:inconclusive:`, which is NOT listed here
+    // and lands the page in `inconclusive` via its `failed` verdict.
     ...unitCounts({
       unit: "page-pair",
       judged: results.filter((r) => r.verdict !== "failed").map((r) => r.pageKey),

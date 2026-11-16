@@ -95,18 +95,25 @@ export function addWithheld(result: CheckResult, n: number): CheckResult {
 }
 
 /**
- * Recompute `passed` after `applyAcceptedFindings` tagged issues as accepted. `compared` is fixed
- * at check time and every live issue was attributed to a judged unit then (otherwise the check
- * reported no counts), so the units still failing are the distinct `page`s of what stays live.
- * A live issue without a `page` stands for itself (its id): purchase-journey attributes by step
- * and emits at most one live issue per step, so that still counts each failing step once.
+ * Adjust `passed` after `applyAcceptedFindings` tagged issues as accepted. Call it once per
+ * tagging pass: it is a delta, so a second call would add the same units again.
+ *
+ * Delta-based on purpose. The unit key of an issue is `unitOf(issue)` at check time, and that
+ * function is not stored; rebuilding the failing set from `page ?? id` after the fact is only
+ * the unit key for checks that attribute by `page`. So this takes the distinct-key count over
+ * non-inconclusive issues BEFORE acceptance (ignoring `accepted`) and AFTER, with the same key
+ * function, and moves `passed` only by the difference. Keys that collide (several units sharing
+ * a `page`) make the difference smaller than the truth, never larger, so `passed` is a lower
+ * bound there: with no accepted issue the delta is 0 and `passed` is untouched, and it is capped
+ * at `compared`.
  */
 export function recountPassed(check: CheckResult): void {
-  if (check.compared === undefined) return;
-  const failing = new Set(
-    check.issues.filter((i) => !i.inconclusive && !i.accepted).map((i) => i.page ?? i.id),
-  );
-  check.passed = Math.max(0, check.compared - failing.size);
+  if (check.compared === undefined || check.passed === undefined) return;
+  const key = (i: Issue) => i.page ?? i.id;
+  const live = check.issues.filter((i) => !i.inconclusive);
+  const before = new Set(live.map(key)).size;
+  const after = new Set(live.filter((i) => !i.accepted).map(key)).size;
+  check.passed = Math.min(check.compared, check.passed + (before - after));
 }
 
 /**
@@ -153,8 +160,12 @@ export function sumByUnit(checks: readonly CheckResult[]): { rows: UnitRow[]; co
 }
 
 /**
- * One line for a module: `142/147 page-pair · 3 inconclusive (4 of 9 checks count)`. Units are
- * listed side by side, never summed into one number. Null when no check in the module counts.
+ * One line for a module: `14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)`.
+ *
+ * The number is a sum of per-check counts, so 3 checks each judging the same 5 pages read 15, not
+ * 5. It is labelled "judgements" for that reason: it is check x unit, not distinct units, and
+ * must not be quoted as a page count. Units are listed side by side, never summed into one
+ * number. Null when no check in the module counts.
  */
 export function describeModuleCounts(
   rows: readonly UnitRow[] | undefined,
@@ -162,7 +173,13 @@ export function describeModuleCounts(
   checksRun: number,
 ): string | null {
   if (!rows || rows.length === 0) return null;
-  const parts = rows.map((r) => describeCounts(r));
-  const coverage = `${checksCounting ?? 0} of ${checksRun} checks count`;
-  return `${parts.join("; ")} (${coverage})`;
+  const parts = rows.map((r) => {
+    if (r.compared === 0)
+      return r.inconclusive
+        ? `nothing compared · ${r.inconclusive} inconclusive`
+        : "nothing compared";
+    const base = `${r.passed}/${r.compared} ${r.unit} ${r.compared === 1 ? "judgement" : "judgements"}`;
+    return r.inconclusive ? `${base} · ${r.inconclusive} inconclusive` : base;
+  });
+  return `${parts.join("; ")} (${checksCounting ?? 0} of ${checksRun} checks count)`;
 }

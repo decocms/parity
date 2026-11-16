@@ -262,7 +262,7 @@ function renderScoreBreakdown(run: Run): string {
     <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.</div>
     ${headline}
     <table class="sb-table">
-      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th>Compared</th><th>Points lost</th></tr></thead>
+      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th title="Check x unit judgements summed over the module's counting checks, not distinct pages">Judgements</th><th>Points lost</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;

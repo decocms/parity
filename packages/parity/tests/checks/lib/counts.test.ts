@@ -123,6 +123,40 @@ describe("addWithheld / recountPassed", () => {
     expect(c.compared).toBe(2);
   });
 
+  it("recountPassed leaves `passed` alone when nothing was accepted, even if keys collide", () => {
+    const c = check({
+      compared: 3,
+      passed: 1,
+      unit: "flow-step",
+      issues: [issue("same", { id: "a" }), issue("same", { id: "b" })],
+    });
+    recountPassed(c);
+    expect(c.passed).toBe(1);
+  });
+
+  it("recountPassed never over-counts: two live issues sharing a page, one accepted", () => {
+    // Custom unit (purchase-journey style): two failing steps carry the same `page`.
+    const keep = issue("same", { id: "a" });
+    const gone = issue("same", { id: "b", accepted: { note: "decided" } });
+    const c = check({ compared: 3, passed: 1, unit: "flow-step", issues: [keep, gone] });
+    recountPassed(c);
+    expect(c.passed).toBe(1);
+  });
+
+  it("recountPassed: every issue on a page-pair check accepted makes the unit pass again", () => {
+    const c = check({
+      compared: 2,
+      passed: 1,
+      unit: "page-pair",
+      issues: [
+        issue("a", { id: "a1", accepted: { note: "d" } }),
+        issue("a", { id: "a2", accepted: { note: "d" } }),
+      ],
+    });
+    recountPassed(c);
+    expect(c.passed).toBe(2);
+  });
+
   it("recountPassed ignores a check with no counts", () => {
     const c = check({ issues: [issue("a")] });
     recountPassed(c);
@@ -170,8 +204,23 @@ describe("module aggregation", () => {
     expect(mv?.checksRun).toBe(2);
     expect(mv?.checksCounting).toBe(1);
     expect(describeModuleCounts(mv?.counts, mv?.checksCounting, mv!.checksRun)).toBe(
-      "4/5 page-pairs (1 of 2 checks count)",
+      "4/5 page-pair judgements (1 of 2 checks count)",
     );
+  });
+
+  it("two checks over the same two pages sum to 4 judgements, and the text cannot read as 4 pages", () => {
+    const checks = [
+      counting("html-structural-diff", "page-pair", 2, 2),
+      counting("image-loading-health", "page-pair", 2, 1),
+    ];
+    const mv = computeModuleVerdicts(checks, []).find((m) => m.module === "html")!;
+    expect(mv.counts).toEqual([
+      { unit: "page-pair", compared: 4, passed: 3, inconclusive: 0, checks: 2 },
+    ]);
+    const text = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun)!;
+    expect(text).toBe("3/4 page-pair judgements (2 of 2 checks count)");
+    expect(text).not.toMatch(/4 page-pairs/);
+    expect(text).toMatch(/judgements/);
   });
 
   it("does not change status or score of a module (reporting only)", () => {
@@ -219,7 +268,7 @@ describe("rendering", () => {
     const html = renderHtmlReport(r, "/tmp/run");
     expect(html).toContain("142/147 page-pairs · 3 inconclusive");
     expect(html).toContain("nothing compared");
-    expect(moduleTableLines(r).join("\n")).toContain("142/147 page-pairs");
+    expect(moduleTableLines(r).join("\n")).toContain("142/147 page-pair judgements");
   });
 });
 

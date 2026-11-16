@@ -1,4 +1,3 @@
-import { TOLERANCES } from "../checks/tolerances.ts";
 /**
  * Cache-gap probing: classification and verdicts.
  *
@@ -9,6 +8,8 @@ import { TOLERANCES } from "../checks/tolerances.ts";
  *
  * Everything here is pure so it can be unit-tested without network.
  */
+
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * Outcome of one request against the worker's edge cache.

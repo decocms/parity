@@ -679,9 +679,11 @@ export const ModuleVerdict = z.object({
   /** `score` before the cap at 79 (`capTriggers`). Optional: absent on reports written before it existed. */
   uncappedScore: z.number().optional(),
   /**
-   * Summed audit counts of this module's checks that report them, ONE ROW PER UNIT: page pairs and
-   * flow steps are not the same thing and are never added together. Absent when no check in the
-   * module counts (and on old reports) — render `—`, not `0/0`.
+   * Audit counts of this module's checks that report them, ONE ROW PER UNIT: page pairs and flow
+   * steps are not the same thing and are never added together. Each row is JUDGEMENTS summed over
+   * checks, not distinct units: 3 checks over the same 5 page pairs sum to 15. Never present it as
+   * a page count. Absent when no check in the module counts (and on old reports) — render `—`,
+   * not `0/0`.
    */
   counts: z
     .array(
@@ -945,16 +947,10 @@ export const ParityRc = z.object({
   pin: z
     .object({
       prod: z
-        .object({
-          cookies: z.array(z.string()).optional(),
-          headers: z.array(z.string()).optional(),
-        })
+        .object({ cookies: z.array(z.string()).optional(), headers: z.array(z.string()).optional() })
         .optional(),
       cand: z
-        .object({
-          cookies: z.array(z.string()).optional(),
-          headers: z.array(z.string()).optional(),
-        })
+        .object({ cookies: z.array(z.string()).optional(), headers: z.array(z.string()).optional() })
         .optional(),
     })
     .optional(),

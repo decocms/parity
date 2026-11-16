@@ -59,7 +59,8 @@ export function purchaseJourneyFlow(ctx: CheckContext): CheckResult {
   // Without this guard, the loop falls into the comparative branch and
   // fires the spurious "prod não produziu captura" issue (issue #168).
   const single =
-    ctx.prodFlows.length === 0 && ctx.candFlows.some((f) => f.flow === "purchase-journey");
+    ctx.prodFlows.length === 0 &&
+    ctx.candFlows.some((f) => f.flow === "purchase-journey");
 
   // Pair flows by viewport
   for (const viewport of ctx.viewports) {

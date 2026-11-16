@@ -185,7 +185,7 @@ export function moduleTableLines(run: Run): string[] {
   if (run.moduleVerdicts && run.moduleVerdicts.length > 0) {
     lines.push("### Modules");
     lines.push("");
-    lines.push("| Module | Score | Status | Compared |");
+    lines.push("| Module | Score | Status | Judgements (checks × units) |");
     lines.push("| --- | --- | --- | --- |");
     for (const mv of run.moduleVerdicts) {
       const statusEmoji = mv.status === "pass" ? "✅" : mv.status === "warn" ? "⚠" : "❌";

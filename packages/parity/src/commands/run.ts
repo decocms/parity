@@ -329,9 +329,7 @@ export function resolveScopedFlows(args: {
 }): { flows: FlowName[]; starved: FlowName[] } {
   const needed = Array.from(args.selectionFlows);
   const flows =
-    args.explicitFlows.length > 0
-      ? Array.from(new Set(args.explicitFlows))
-      : Array.from(new Set(needed));
+    args.explicitFlows.length > 0 ? Array.from(new Set(args.explicitFlows)) : Array.from(new Set(needed));
   const starved = needed.filter((f) => !flows.includes(f));
   return { flows, starved };
 }
@@ -529,9 +527,8 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
       checks?: Array<{ name?: string; status?: string }>;
     };
     return (raw.checks ?? [])
-      .filter(
-        (c): c is { name: string; status: CheckResult["status"] } =>
-          typeof c.name === "string" && typeof c.status === "string",
+      .filter((c): c is { name: string; status: CheckResult["status"] } =>
+        typeof c.name === "string" && typeof c.status === "string",
       )
       .map((c) => ({ name: c.name, status: c.status }));
   } catch {
@@ -569,8 +566,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     return 2;
   }
   for (const side of ["prod", "cand"] as const) {
-    if (!isEmptyPin(pins[side]))
-      console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
+    if (!isEmptyPin(pins[side])) console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
   }
   const pinContext = (side: Side) => ({ cookies: pins[side].cookies, headers: pins[side].headers });
   if (opts.pt) setLlmLanguage("pt");
@@ -614,9 +610,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
-    profile = earlyProdHtml
-      ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml })
-      : "commerce";
+    profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
   }
   const isContentProfile = profile === "content";
   let moduleDropReason: string | undefined;
@@ -999,10 +993,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       side: Side,
     ): Promise<{ captures: FlowCapture[]; pages: PageCapture[] }> => {
       const baseUrl = side === "prod" ? opts.prod : opts.cand;
-      // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
-      // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
-      // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
-      const harEnabled = process.env.PARITY_HAR === "1";
+    // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
+    // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
+    // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
+    const harEnabled = process.env.PARITY_HAR === "1";
       const harPath = harEnabled ? join(paths.harDir, `${viewport}-${side}.har`) : undefined;
       const tracePath = traceEnabled ? join(paths.tracesDir, `${viewport}-${side}.zip`) : null;
       const ctx = await newContext(browser!, {
@@ -1731,7 +1725,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
       const missed = pagePairs.filter((p) => !p.match).length;
       if (missed > 0) {
-        pruneOldRuns(opts, runId);
+    pruneOldRuns(opts, runId);
         // No early return: the verdict is already `inconclusive`, so the
         // fail-on gate below exits 1 the same way it does for #350.
         console.log(
@@ -2348,11 +2342,16 @@ function printSummary(
       })
       .join(" · ");
     console.log(`     modules: ${perModule} → composite ${score}`);
-    // Audit counts, one line per module. `—` = no check in the module counts (not "0/0");
-    // "nothing compared" = it counted and found nothing. Units are listed, never summed.
-    for (const mv of run.moduleVerdicts) {
-      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun) ?? "—";
+    // Audit counts: only modules that have some, then one line naming the rest so "not measured"
+    // stays visible without a line each. Judgements summed over checks, not distinct pages.
+    const counted = run.moduleVerdicts.filter((mv) => mv.counts && mv.counts.length > 0);
+    for (const mv of counted) {
+      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun);
       console.log(`     ${chalk.dim(`${mv.module} ${line}`)}`);
+    }
+    const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
+    if (uncounted.length > 0) {
+      console.log(`     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`);
     }
   }
   if (run.visualDiff) {

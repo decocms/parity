@@ -109,12 +109,18 @@ Reading them:
 - A live finding the check cannot attribute to a unit makes it report no counts at all.
 
 `moduleVerdicts[].counts` sums them per module, **one row per unit** — page pairs and flow steps
-are never added together — and `checksCounting` says how many of `checksRun` contributed, so a
-module total is not read as covering checks that do not count. Both are absent when no check in
-the module counts. The CLI prints a line per module under `modules:`
-(`html 142/147 page-pairs · 3 inconclusive (4 of 9 checks count)`, or `—`), the HTML checks table
-and **Why NN?** table carry a Compared column, and `parity pr`'s `### Modules` table a `Compared`
-column. Reports written before this have none of the fields and still parse.
+are never added together. The sum is **judgements, not distinct pages**: three checks that each
+judge the same 5 page pairs add up to 15, so the module line reads `14/15 page-pair judgements`
+and must not be quoted as a page count. It is kept because it is the auditable number (every
+judgement is one check's verdict on one unit); the per-check figure (`4/5 page-pairs`) is the one
+that counts pages. `checksCounting` says how many of `checksRun` contributed, so a module total is
+not read as covering checks that do not count. Both are absent when no check in the module counts.
+The CLI prints one line per module that has counts under `modules:`
+(`html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)`) and a closing
+`no counts yet: seo, cache` line for the rest. The HTML checks table carries a per-check Compared
+column and the **Why NN?** table a Judgements column; `parity pr`'s `### Modules` table a
+`Judgements (checks × units)` column, `—` per row where nothing counts. Reports written before
+this have none of the fields and still parse.
 
 The tolerances that decide what counts as a finding live in one table,
 `packages/parity/src/checks/tolerances.ts`, each with a unit, a `basis` (`measured`, `spec` or

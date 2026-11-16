@@ -272,7 +272,10 @@ function textAnchor(n: BoxNode): string | null {
  * When the claimants form a single ancestor chain the innermost one is the
  * element the text actually belongs to, so the chain collapses to it.
  */
-function uniqueIndex(nodes: BoxNode[], keyOf: (n: BoxNode) => string | null): Map<string, BoxNode> {
+function uniqueIndex(
+  nodes: BoxNode[],
+  keyOf: (n: BoxNode) => string | null,
+): Map<string, BoxNode> {
   const groups = new Map<string, BoxNode[]>();
   for (const n of nodes) {
     const k = keyOf(n);
