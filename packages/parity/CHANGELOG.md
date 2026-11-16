@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity run --golden <dir>`** uses the prod half of a `--record` recording as the reference
+  and captures only cand (`--prod` optional). Prod is not contacted at all: pages, flows, visual
+  probes and the resolved config come from the recording, cand is captured at exactly the
+  recording's page keys, and prod-origin `fetch` calls made by checks are served only from its
+  fetch log. A prod request the recording never saw is reported as `golden.staleRequests` in
+  `report.json` and exits 2. Validation (other prod origin, missing viewports, uncovered check
+  selection, empty golden, `--pages` outside the golden) exits 2 before any browser work. Recordings
+  now also carry the detected `platform` (optional; older recordings still load). See
+  `docs/cli.md`.
 * **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
   html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
   fetches the checks made) as a versioned recording, the input a later replay needs. The run's

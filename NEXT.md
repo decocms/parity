@@ -612,6 +612,25 @@ together. Left open, by dependency rather than by effort:
   depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
   the summary card — the next step is to read those lists across sites and add defaults.
 
+## 20. `parity run --golden` — what stays open
+
+`--golden` (prod from a recording, cand captured live) shipped for `parity run` only.
+
+- **`section`, `states`, `heatmap`, `bench` still recapture prod.** Each has its own capture
+  function, so each needs its own recorded shape; the loop that fixes one component recaptures
+  prod on every measure.
+- **The golden's `rc` and CEP win over today's flags.** A run uses the recording's resolved rc;
+  a `--cep` typed now overrides it for cand only, so the sides can differ. Nothing warns.
+- **Prod-side learning is skipped.** `learned-selectors.json` is not promoted from the golden's prod
+  flows (they were promoted when it was recorded).
+- **Pass membership is read from screenshot filenames** (`visual-`, `extra-`), because
+  `PageCapture` records no "which pass". A `pass` field on the capture would remove the convention.
+- **`--record` marks the extra-vitals pages' screenshots as missing.** They are never taken
+  (`skipScreenshot`), yet `missingFiles` counts them, so `replay` and `--golden` warn about files
+  nobody expected. Skip pages captured without a screenshot at record time.
+- **A stale golden is whole-run, not per check.** The run exits 2 and names the requests; it does
+  not mark which checks rested on them.
+
 ---
 
 ## Priority order for a follow-up PR

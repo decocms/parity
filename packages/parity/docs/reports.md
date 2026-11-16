@@ -59,11 +59,27 @@ input instead, at the seam right before `runAllChecks`:
 - A recording with no `fetch.json` means the run stopped during the checks; the loader calls it
   incomplete rather than guessing.
 
-- `checkNames` in `context.json` lists the checks the run executed (`--only`/`--skip`); absent
+- `platform` in `context.json` is the platform detected on prod's home (absent on older
+  recordings); a `--golden` run reads it because it never loads prod.
+- `checkNames` in `context.json` lists- `checkNames` in `context.json` lists the checks the run executed (`--only`/`--skip`); absent
   means all. `fetch.json` only covers those, so a replay must not run more.
 - A recording of a run that included the login / account-area / checkout flows holds the HTML
   of logged-in pages (the test account's data) and the configured `checkout.address` and coupon
   codes. Do not use such runs for a shared corpus.
+
+### `golden` — prod came from a recording
+
+A `parity run --golden <dir>` report carries an optional
+
+```ts
+golden?: { dir: string; recordedAt: string; parityVersion?: string; staleRequests?: string[] }
+```
+
+`dir` is the absolute recording path and `recordedAt` its timestamp (the run's own prod captures
+are the recording's). `staleRequests` is present only when a check made a prod-origin request
+(`METHOD url`) the recording never saw: that check judged without the data, the CLI exits 2, and
+automation should treat the run as incomplete. Absent on a normal run; additive, older reports
+still parse.
 
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.

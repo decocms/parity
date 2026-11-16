@@ -297,6 +297,14 @@ route itself lands in each target's template, not here.
 it: port → bench → deltas → fix → bench, until deltas are under budget. A human
 enters at page acceptance. This is what turns days per page into hours per store.
 
+**The reference is captured once, not every cycle.** In that loop prod does not move, yet each
+measure recaptured it: half the capture time, plus prod's own run-to-run noise in every
+comparison. `parity run --record` followed by `parity run --cand … --golden <dir>` captures prod
+once and measures only cand afterwards; prod-origin fetches by the checks come from the same
+recording, and a request it never saw is reported as stale rather than fetched. The recording's
+age is printed, and a week-old one warns. The fix loops that use `section`, `states`, `heatmap`
+and `bench` still recapture prod (`NEXT.md` §20).
+
 ### 4.2 · Assets that compound (P2)
 
 The only mechanism that makes the tenth migration cheaper than the first.

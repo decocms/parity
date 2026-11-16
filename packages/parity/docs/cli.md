@@ -207,6 +207,7 @@ providers (`openrouter` uses its own slugs, overridable via
 | `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
 | `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
 | `--record <dir>` | Save the exact input the checks ran on into `<dir>` (new or empty — refused otherwise, before any capture): captures with full page HTML, the resolved config, the visual pass's probes, every screenshot they reference, and the live `fetch` calls the checks made. Does not change the run's result or exit code; if saving fails it warns and the run continues. Layout and caveats in [reports.md](reports.md#--record-a-replayable-copy-of-what-the-checks-saw). **Contains full HTML and screenshots of both sites — never commit it** |
+| `--golden <dir>` | Use the **prod half** of a `--record` recording as the reference and capture only cand; `--prod` becomes optional (it defaults to the recording's). Validated before any browser work, exit 2 on each failure. Details, and what is and is not read from prod, in [`parity run --golden`](#parity-run---golden--capture-only-cand) |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
@@ -1485,6 +1486,55 @@ carries on (some checks then report `pass` on data they never got). Any such req
 replay incomplete: exit 2, the requests listed, nothing written. The recording predates a request
 the checks now make and must be re-recorded. A referenced file that was missing at record time is
 reported as a count.
+
+## `parity run --golden` — capture only cand
+
+```bash
+parity run --prod ... --cand ... --record ./golden     # once: both sides, with a browser
+parity run --cand ... --golden ./golden                # every cycle after: cand only
+```
+
+In a port → measure → fix loop prod has not changed, yet every run recaptures it, which costs
+capture time and injects prod's own run-to-run noise into the comparison. `--golden` reads prod's
+half of a recording instead. Prod is never contacted: no pre-flight, no site-profile or platform
+probe, no selector discovery, no sitemap sampling, no warm-up, and the visual and extra-vitals
+passes capture cand only.
+
+**Validated before any browser work (exit 2, every problem listed):**
+
+- `<dir>` is not a loadable recording (the same errors as `parity replay`);
+- `--prod` is given and its origin is not the recording's `prodUrl`;
+- a requested `--viewports` value is not in the recording;
+- the recording was made with `--only`/`--skip` and does not cover the checks this run executes
+  (its fetch log only holds those checks' prod requests);
+- the recording holds no prod pages and no prod flows (nothing to compare against is never a pass);
+- `--pages`/`--pages-file` names a prod path the recording has no visual-pass capture of (the
+  paths are listed). Pages are **not** discovered from prod's sitemap: cand is captured at exactly
+  the recording's page keys (a pinned `prod->cand` pair keeps its cand path), so every cand capture
+  has a prod counterpart.
+
+**Where prod's inputs come from.** Pages, flows and the visual probes (including the prod
+noise-floor frame) are the recording's, copied into the run's `screenshots/` so the report links
+resolve and nothing the run deletes is the golden's. The resolved `rc` (selectors discovered on
+prod, URL hints, profile, CEP) is the recording's; `.parityignore` is read fresh, so an acceptance
+added since takes effect. The platform is the recording's `platform` (recordings made before it
+existed re-detect it from the recorded home page). Cand's flows pick their own PDP/PLP and search
+term from `rc`; nothing is passed from a prod capture to a cand capture.
+
+**Fetches during checks.** Seven checks fetch live on both sides. With `--golden`, a request to the
+recording's prod origin is answered **only** from its `fetch.json`; every other origin goes to the
+network. A prod request the recording never saw is not made live and not answered empty: it throws
+as in `parity replay`, and the run lists it as `golden is stale for: …`, writes it to
+`report.json` `golden.staleRequests`, and exits **2** (a failing verdict still exits 1 first). Re-
+record the golden to clear it.
+
+**Age.** The summary always prints how old the golden is and warns past 7 days
+(`GOLDEN_STALE_AFTER_DAYS` in `src/engine/golden.ts` — a guess, not a measured threshold; a golden
+of a rarely edited site stays useful longer). The recording is never written to. `--golden` with
+`--record <new dir>` is allowed and records the merged context (a golden of a golden).
+
+Not covered: `parity section`, `states`, `heatmap`, `bench` have their own capture functions and
+ignore `--golden`. Without `--golden` nothing changes.
 
 ## `parity heatmap` — the zero-tolerance gate
 
