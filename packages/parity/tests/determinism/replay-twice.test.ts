@@ -192,6 +192,19 @@ describe("replaying one recording twice", () => {
   }, 60_000);
 });
 
+describe("compared / passed counts across replays", () => {
+  it("are deterministic, and the normalizer compares them instead of treating them as varying", async () => {
+    const { base, recDir } = await recordFixture();
+    const r = await replayRecording(recDir, { outDir: join(base, "o") });
+    const i = r.checks.findIndex((c) => (c.compared ?? 0) > 0);
+    // Floor: with no counting check in the fixture the assertions below compare nothing.
+    expect(i).toBeGreaterThanOrEqual(0);
+    const mutated = structuredClone(r);
+    mutated.checks[i] = { ...mutated.checks[i]!, compared: (mutated.checks[i]!.compared ?? 0) + 1 };
+    expect(normalizeReplay(mutated, { rec: recDir })).not.toEqual(normalizeReplay(r, { rec: recDir }));
+  }, 60_000);
+});
+
 describe("runAllChecks result order", () => {
   it("is registration order whatever the completion order, and `out` fills as checks finish", async () => {
     const regs = ALL_CHECKS.slice(0, 4);

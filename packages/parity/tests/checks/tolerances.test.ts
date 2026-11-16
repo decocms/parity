@@ -23,4 +23,11 @@ describe("TOLERANCES", () => {
   it("uses only the three documented bases", () => {
     for (const e of entries) expect(["measured", "assumed", "spec"], e.id).toContain(e.basis);
   });
+
+  it("keeps the page-height severity scale (moved from the check, no value change)", () => {
+    const v = TOLERANCES.visual;
+    expect([v.heightLowMaxPx.value, v.heightLowMaxPct.value, v.heightHighMinPct.value]).toEqual([
+      50, 2, 10,
+    ]);
+  });
 });

@@ -50,4 +50,37 @@ describe("withCapturedPairs", () => {
     expect(r.status).toBe("pass");
     expect(r.issues).toEqual([]);
   });
+
+  it("adds the withheld pair to `inconclusive` of a counting check, and leaves a non-counting one uncounted", async () => {
+    const pages = {
+      prodPages: [
+        makePageCapture({ url: "https://x.com/a", side: "prod" }),
+        makePageCapture({ url: "https://x.com/b", side: "prod" }),
+      ],
+      candPages: [
+        makePageCapture({ url: "https://x.com/a", side: "cand", status: 0 }),
+        makePageCapture({ url: "https://x.com/b", side: "cand" }),
+      ],
+    };
+    const counting = (): CheckResult => ({
+      name: "counting",
+      status: "pass",
+      severity: "low",
+      durationMs: 0,
+      summary: "",
+      issues: [],
+      unit: "page-pair",
+      compared: 1,
+      passed: 1,
+    });
+    const wrap = (fn: () => CheckResult, name: string) => {
+      Object.defineProperty(fn, "name", { value: name });
+      return withCapturedPairs(fn as Parameters<typeof withCapturedPairs>[0]);
+    };
+    const c = await wrap(counting, "counting")(makeContext(pages));
+    expect([c.compared, c.passed, c.inconclusive]).toEqual([1, 1, 1]);
+    const n = await withCapturedPairs(spy([]))(makeContext(pages));
+    expect(n.compared).toBeUndefined();
+    expect(n.inconclusive).toBeUndefined();
+  });
 });

@@ -1,5 +1,6 @@
 import type { CheckResult, Issue, PageCapture, Side } from "../../types/schema.ts";
 import type { Check, CheckContext } from "../index.ts";
+import { addWithheld } from "./counts.ts";
 import { type PagePair, captureKey as keyOf, pairCaptures } from "./pairing.ts";
 
 /**
@@ -66,11 +67,16 @@ export function withCapturedPairs(check: Check): Check {
       details:
         "The capture recorded no HTTP answer (status 0), so this check had nothing to judge on that side. Not a finding about the page: re-run it against a warm server.",
     }));
-    return {
-      ...result,
-      status: result.status === "pass" ? "warn" : result.status,
-      issues: [...result.issues, ...issues],
-    };
+    // `missing` comes from `pairCaptures`, so every key is a real pair this check would have
+    // judged; a check that does not count stays uncounted (`addWithheld`).
+    return addWithheld(
+      {
+        ...result,
+        status: result.status === "pass" ? "warn" : result.status,
+        issues: [...result.issues, ...issues],
+      },
+      missing.length,
+    );
   };
   Object.defineProperty(guarded, "name", { value: check.name });
   return guarded;

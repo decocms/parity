@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyticsBeaconParity } from "../../src/checks/analytics-beacon-parity.ts";
 import { htmlStructuralDiff } from "../../src/checks/html-structural.ts";
-import type { CheckContext } from "../../src/checks/index.ts";
+import { ALL_CHECKS_BY_NAME, type CheckContext } from "../../src/checks/index.ts";
 import { isCandOnStagingHost } from "../../src/checks/lib/staging.ts";
 import { thirdPartyScriptsParity } from "../../src/checks/third-party-scripts-parity.ts";
 import type { NetworkEntry, PageCapture } from "../../src/types/schema.ts";
@@ -191,6 +191,33 @@ describe("html-structural-diff: tag-manager vendor scripts", () => {
     );
     expect(r.issues.filter((i) => i.id.startsWith("html-structural:counts:")).length).toBe(2);
     expect(r.issues.some((i) => i.id === "html-structural:tag-manager-scripts")).toBe(false);
+  });
+});
+
+describe("uncaptured pair is withheld before the tag-manager logic (registered checks)", () => {
+  it("a status-0 cand capture is not 'the container is absent'; the captured page still is", async () => {
+    const s = sides(PREVIEW, [GTM, GA4, PIXEL], []);
+    // "/" never answered: empty network, status 0 — exactly what looks like "does not load the container".
+    s.candPages[0] = makePageCapture({
+      side: "cand",
+      url: `${PREVIEW}/`,
+      finalUrl: `${PREVIEW}/`,
+      status: 0,
+      network: [],
+    });
+    for (const name of ["analytics-beacon-parity", "third-party-scripts-parity"]) {
+      const r = await ALL_CHECKS_BY_NAME[name]?.(ctx(s));
+      const ids = r?.issues.map((i) => i.id) ?? [];
+      expect(ids, name).toContain(`${name}:not-captured:/::mobile`);
+      expect(
+        ids.filter((id) => id.includes("tag-manager-absent") && id.endsWith(":/::mobile")),
+        name,
+      ).toEqual([]);
+    }
+    const beacon = await ALL_CHECKS_BY_NAME["analytics-beacon-parity"]?.(ctx(s));
+    expect(beacon?.issues.map((i) => i.id)).toContain(
+      "analytics-beacon:tag-manager-absent:/p/x::mobile",
+    );
   });
 });
 

@@ -10,7 +10,8 @@ import {
 } from "../../src/checks/visual-regression.ts";
 import type { CaptureResult, HeatmapSide } from "../../src/commands/heatmap.ts";
 import type { BoxNode, BoxTreeResult } from "../../src/engine/box-tree.ts";
-import type { PageCapture } from "../../src/types/schema.ts";
+import { notComparedSplit } from "../../src/report/visual-split.ts";
+import type { PageCapture, VisualDiffPage } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -618,6 +619,56 @@ describe("page height differs (same width)", () => {
     expect(String(page(r)?.reason)).toMatch(/different dimensions/);
     expect((r.data?.visualDiff as { parityOk: boolean }).parityOk).toBe(false);
     expect(r.status).toBe("fail");
+  });
+
+  it("counts: a height-differs page was measured and found different — compared, not passed, not inconclusive", async () => {
+    const r = await run(450);
+    expect([r.unit, r.compared, r.passed, r.inconclusive]).toEqual(["page-pair", 1, 0, 0]);
+    // The promotion keys on the real issue's `page` (the pair key), not on a hand-built one.
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.page).toBe(
+      (r.data?.visualDiff as { results: { pageKey: string }[] }).results[0]?.pageKey,
+    );
+  });
+
+  it("counts: a width mismatch or an uncaptured side stays inconclusive, never compared", async () => {
+    const w = await run(1000, 380);
+    expect([w.compared, w.passed, w.inconclusive]).toEqual([0, 0, 1]);
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const u = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect([u.compared, u.passed, u.inconclusive]).toEqual([0, 0, 1]);
+  });
+
+  it("counts agree with the not-compared split: a live finding on a not-captured page does not make it compared", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const html = '<div data-section="sections/Shelf.tsx"></div>';
+    // cand never probed (not captured) AND its DOM lacks prod's section: a live `visual:sections`.
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c, { prod: html, cand: "<div></div>" }),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect(r.issues.some((i) => i.id.startsWith("visual:sections:") && !i.inconclusive)).toBe(true);
+    const vd = r.data?.visualDiff as { results: VisualDiffPage[]; pagesFailed: number };
+    const split = notComparedSplit(vd);
+    expect(split).toEqual({ heightDiffers: 0, notCaptured: 1, other: 0 });
+    expect([r.compared, r.passed, r.inconclusive]).toEqual([0, 0, 1]);
+    // And for the height case: inconclusive == notCaptured + other, compared >= heightDiffers.
+    const h = await run(450);
+    const hs = notComparedSplit(h.data?.visualDiff as { results: VisualDiffPage[] });
+    expect(h.inconclusive).toBe(hs.notCaptured + hs.other);
+    expect(h.compared).toBe(hs.heightDiffers);
   });
 
   it("a 2 px difference is low", async () => {
