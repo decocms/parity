@@ -1,4 +1,5 @@
 import type { NetworkEntry } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export type CacheDecision = "hit" | "miss" | "bypass" | "cacheable" | "unknown";
 
@@ -22,7 +23,7 @@ export interface ClassifiedRequest {
 /** Minimum max-age to consider an asset "properly cacheable" (60s, so we don't
  *  flag short-TTL responses as cached). VTEX edge defaults to 5min, Cloudflare
  *  defaults to 4h for static — anything ≥60s is a deliberate cache config. */
-const CACHEABLE_MAX_AGE_MIN = 60;
+const CACHEABLE_MAX_AGE_MIN = TOLERANCES.cache.cacheableMaxAgeSec.value;
 
 function parseMaxAge(cc: string): number | null {
   const m = cc.match(/(?:^|[,\s;])s-maxage=(\d+)/i) ?? cc.match(/(?:^|[,\s;])max-age=(\d+)/i);

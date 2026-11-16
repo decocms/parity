@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Content structure parity for editorial pages.
@@ -22,7 +23,7 @@ import type { CheckContext } from "./index.ts";
 /** Editorial pages only. A PLP losing a `<br>` is noise; a policy page losing 50 is the bug. */
 const CONTENT_PATH = /(politica|policy|termos|terminos|terms|tyc|privacidad|privacy|sobre|about|garantia|warranty|institucional|institutional|contacta|contact)/i;
 
-const TOLERANCE = 0.8;
+const TOLERANCE = TOLERANCES.imagesDom.contentStructureKeep.value;
 
 interface Structure {
   chars: number;
@@ -99,7 +100,7 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
     const b = readStructure(candPage.html ?? "");
 
     // Nothing to compare against: prod is a stub too, so the candidate is not behind.
-    if (a.chars < 500) continue;
+    if (a.chars < TOLERANCES.imagesDom.contentStructureMinChars.value) continue;
 
     if (b.chars < a.chars * TOLERANCE) {
       issues.push({

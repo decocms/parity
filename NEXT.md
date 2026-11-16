@@ -393,6 +393,10 @@ animations were real but they were not what moved those pixels.
 
 Still open from the original idea: pinning `Math.random` / `Date.now`.
 
+Measured since: the checks themselves are deterministic on a frozen input (a recording replayed
+twice is identical, `tests/determinism/`), so any run-to-run score movement comes from capture.
+Two live captures of an unchanged site have not been compared.
+
 ### 16h. `position: fixed` elements are captured unreliably — DONE
 
 `captureSectionScreenshot` took a full-page screenshot and cropped it by
@@ -612,7 +616,54 @@ together. Left open, by dependency rather than by effort:
   depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
   the summary card — the next step is to read those lists across sites and add defaults.
 
-## 20. `parity run --golden` — what stays open
+## 20. `parity drift` — the scheduled canary is still open
+
+`parity drift` (read-only; exit 0/1/2; JSON brief of commits, files and path groups) replaced the
+raw git the `source-drift` phase and `/parity:status` used to run in prose. Not built, by
+dependency rather than effort: a scheduled job that runs it and opens an issue when drift appears.
+
+- **`.parity/migration.json` is gitignored in target repos** by the recommended rule, so a
+  workflow in the target cannot read the cut (`snapshot.sha`, `reconciledTo.sha`). Either pass
+  `--base` from a value the workflow can see, or decide where the cut is published.
+- **The target's CI needs read access to the source repo.** `parity drift` needs a local clone
+  with an upstream; a CI job has neither the credentials nor the clone today.
+- Nothing here writes state: advancing `reconciledTo` stays at the end of a reconcile round.
+
+## 21. Compared / passed counts — what still reports none
+
+`CheckResult.compared | passed | inconclusive | unit` (`src/checks/lib/counts.ts`) landed for the
+checks whose unit is an unambiguous page pair or flow step: http-status-parity, html-structural-diff,
+network-summary-delta, image-loading-health, lazy-section-presence, web-vitals-mobile,
+banner-aspect-ratio, visual-regression-keyframes, purchase-journey-flow, and lighthouse-scores
+(which runs only under `parity vitals`, not in `ALL_CHECKS`). These still report none:
+
+- **Page-pair checks left for a per-check read of their `continue`s** — each skips pairs for
+  reasons that are "not applicable", not "not judged", and counting them as passed would overclaim:
+  `section-order-parity` (skips when prod/cand sets differ — "a presence issue, not ours"),
+  `third-party-scripts-parity` (skips pairs with no network on either side; its staging-vendor issues
+  are inconclusive but also a finding), `picture-missing-dims` (scans cand only, no prod unit),
+  `meta-seo-parity`, `content-structure` (editorial pages only, others not a unit),
+  `analytics-beacon-parity`, `console-errors-baseline`, `redirects-parity`, `favicon-parity`,
+  `font-parity`, `ssr-no-js`, `not-found-parity`, `plp-pagination`, `pdp-gallery-related`,
+  `pdp-breadcrumbs`, `cookie-cep-modal-cls`. Each needs a decision on what "judged" means for it.
+- **Flow checks judged per viewport/term, not per step**: `search-presence`, `search-autocomplete`,
+  `search-results`, `search-no-results`, `cart-interactions-flow`, `login-flow`, `plp-sorting`,
+  `spa-navigation-flow`, `serverfn-hover-flood`, `cart-reveal-mode-divergence`, `sweep-flows`. The
+  natural unit is a (flow, viewport) or a probe, and `Issue.page` is not set for them (`plp-sorting` aside), so
+  attribution would go through issue ids as purchase-journey's does. Mixed units inside one check
+  (a viewport and a step) were not worth guessing.
+- **No natural unit** (one-shot or aggregate): `cache-coverage`, `seo-deep-audit` (site-level files
+  plus per-page audits), `footer-links-health` and `nav-links-health` (units are links, probed once
+  from the home page).
+- **Deck**: `report/deck-model.ts` does not read the counts yet.
+- **Accepted findings on flow checks**: `recountPassed` attributes a page-less live issue by its id,
+  which is right for purchase-journey (one live issue per step) and would need a `unitOf` hook for
+  a flow check with several issues per unit.
+
+Also open: single-site runs (`parity e2e`) pair nothing, so every counting page-pair check there
+reads `nothing compared`. That is true, but the table has no way to say "not applicable".
+
+## 22. `parity run --golden` — what stays open
 
 `--golden` (prod from a recording, cand captured live) shipped for `parity run` only.
 

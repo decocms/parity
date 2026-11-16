@@ -1,6 +1,7 @@
 import { DEFAULT_THRESHOLDS, diffVitals } from "../diff/vitals.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 
 export function webVitalsMobile(ctx: CheckContext): CheckResult {
@@ -42,6 +43,7 @@ export function webVitalsMobile(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${mobilePairs.length} página(s) mobile, ${issues.length} regressão(ões)`,
     issues,
+    ...unitCounts({ unit: "page-pair", judged: mobilePairs.map((p) => p.key), issues }),
   };
 }
 

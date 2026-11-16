@@ -1,7 +1,9 @@
 import { diffNetwork } from "../diff/network.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 export function networkSummaryDelta(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -11,7 +13,7 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
   for (const pair of pairs) {
     const diff = diffNetwork(pair.prod.network, pair.cand.network, {
       ignorePatterns: ctx.ignore.ignoreRequestPatterns,
-      maxTotalPct: 0.3,
+      maxTotalPct: TOLERANCES.network.maxTotalPct.value,
     });
 
     if (diff.anyFailed) {
@@ -54,5 +56,6 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} divergência(s) de network`,
     issues,
+    ...unitCounts({ unit: "page-pair", judged: pairs.map((p) => p.key), issues }),
   };
 }

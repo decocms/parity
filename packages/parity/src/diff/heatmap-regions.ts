@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * Bounding-box analysis of a pixelmatch heatmap.
@@ -45,14 +46,14 @@ export interface HeatmapAnalysis {
  * usually; more than that just adds noise for the LLM. Override via
  * `analyzeHeatmapRegions(path, { maxHotspots })`.
  */
-const DEFAULT_MAX_HOTSPOTS = 5;
+const DEFAULT_MAX_HOTSPOTS = TOLERANCES.visual.maxHotspots.value;
 
 /**
  * Minimum component pixel count to count as a "hotspot". Anti-aliasing
  * artifacts can produce 1-2 pixel "diff" specks; we drop those so the
  * LLM doesn't chase noise. 50px ≈ a small icon.
  */
-const DEFAULT_MIN_COMPONENT_PIXELS = 50;
+const DEFAULT_MIN_COMPONENT_PIXELS = TOLERANCES.visual.minHotspotComponentPixels.value;
 
 export interface AnalyzeOptions {
   maxHotspots?: number;
