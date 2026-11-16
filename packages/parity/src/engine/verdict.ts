@@ -1,3 +1,4 @@
+import { type UnitRow, sumByUnit } from "../checks/lib/counts.ts";
 import { type ModuleName, moduleOfCheck } from "../checks/modules.ts";
 import type {
   CheckResult,
@@ -208,6 +209,14 @@ export interface ModuleVerdict {
   pagesAnalyzed: number;
   /** `score` before `FAIL_SCORE_CAP`, so the report can say when the cap is what holds it down. */
   uncappedScore: number;
+  /**
+   * Audit counts summed over this module's checks that report them, one row per unit (page pairs
+   * and flow steps are different things and are not added together). Reporting only — nothing
+   * here feeds `score`. Omitted when no check in the module counts.
+   */
+  counts?: UnitRow[];
+  /** How many of `checksRun` contribute to `counts`; the rest are not covered by it. */
+  checksCounting?: number;
 }
 
 /**
@@ -246,6 +255,7 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
     const checksFailed = modChecks.filter((c) => c.status === "fail").length;
     const checksWarn = modChecks.filter((c) => c.status === "warn").length;
 
+    const counted = sumByUnit(modChecks);
     const pagesAnalyzed = derivePagesAnalyzed(modChecks, modIssues);
     const uncappedScore = computeScore(modIssues, { pagesAnalyzed }).score;
     let score = uncappedScore;
@@ -269,6 +279,7 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
       checksRun: modChecks.length,
       pagesAnalyzed,
       uncappedScore,
+      ...(counted.counting > 0 ? { counts: counted.rows, checksCounting: counted.counting } : {}),
     });
   }
 

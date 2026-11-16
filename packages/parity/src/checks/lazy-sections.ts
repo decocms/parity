@@ -1,5 +1,6 @@
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -109,6 +110,7 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} divergência(s) de lazy sections`,
     issues,
+    ...unitCounts({ unit: "page-pair", judged: pairs.map((p) => p.key), issues }),
   };
 }
 

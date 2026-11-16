@@ -465,7 +465,7 @@ carries the full breakdown under `moduleVerdicts` (one entry per module:
 only on a live critical finding or a check that failed without a finding, not
 on every FAIL), and the
 top-level `verdict.modulesRun` lists which modules contributed. The CLI
-summary prints a `modules: e2e 72 · seo 91 → composite 78` line, `parity pr`'s
+summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 142/147 page-pairs · 3 inconclusive (4 of 9 checks count)` line per module, `—` where no check counts; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off
 100, the failing checks next to the score, plus the cap when it is what sets the number (see

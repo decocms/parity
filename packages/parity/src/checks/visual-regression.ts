@@ -23,6 +23,7 @@ import type {
 } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 /**
@@ -444,6 +445,17 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     durationMs: Date.now() - start,
     summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
+    // `failed` pages were not compared (#410), so they are inconclusive, not clean. The
+    // expected-divergence issues are decisions recorded on pages the heatmap DID judge: they keep
+    // the page in `compared` and passed, with the decision visible in the report.
+    ...unitCounts({
+      unit: "page-pair",
+      judged: results.filter((r) => r.verdict !== "failed").map((r) => r.pageKey),
+      unjudged: results.filter((r) => r.verdict === "failed").map((r) => r.pageKey),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("visual:heatmap:") || i.id.startsWith("visual:sections-expected:"),
+    }),
     data: { visualDiff: summary },
   };
 }

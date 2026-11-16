@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 
 export function httpStatusParity(ctx: CheckContext): CheckResult {
@@ -23,9 +24,12 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
   const { pairs, orphansProd, orphansCand } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
 
+  // Orphan findings below are about pages one side never captured, not units compared: only the
+  // pair findings feed the counts.
+  const pairIssues: Issue[] = [];
   for (const pair of pairs) {
     if (pair.prod.status !== pair.cand.status) {
-      issues.push({
+      pairIssues.push({
         id: `http-status:${pair.key}`,
         severity: "critical",
         category: "functional",
@@ -39,6 +43,7 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
       });
     }
   }
+  issues.push(...pairIssues);
 
   for (const p of orphansProd) {
     issues.push({
@@ -74,6 +79,11 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${pairs.length} pares verificados, ${issues.length} divergência(s)`,
     issues,
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.map((p) => p.key),
+      issues: pairIssues,
+    }),
     data: { pairs: pairs.length, orphansProd: orphansProd.length, orphansCand: orphansCand.length },
   };
 }

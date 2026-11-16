@@ -1,6 +1,7 @@
 import type { CheckResult, Issue, PageCapture, Side } from "../../types/schema.ts";
 import type { Check, CheckContext } from "../index.ts";
-import { captureKey } from "./pairing.ts";
+import { addWithheld } from "./counts.ts";
+import { captureKey, pairCaptures } from "./pairing.ts";
 
 /**
  * True when this capture carries no HTML to judge. `page.content()` never serializes a live
@@ -58,11 +59,18 @@ export function withHtmlSnapshot(check: Check): Check {
         "The page answered but its HTML snapshot came back empty (capture budget spent or the read failed), so this check had nothing to judge on that side. Not a finding: re-run the page, or capture it with `parity html --url`.",
       evidence: page.screenshotPath ? [{ kind: "screenshot", path: page.screenshotPath }] : [],
     }));
-    return {
-      ...result,
-      status: result.status === "pass" ? "warn" : result.status,
-      issues: [...result.issues, ...issues],
-    };
+    // Only a withheld key that is a PAIR was a unit this check would have judged; an unread page
+    // with no counterpart was never going to be compared, so it must not inflate `inconclusive`.
+    const pairKeys = new Set(pairCaptures(ctx.prodPages, ctx.candPages).pairs.map((p) => p.key));
+    const withheld = [...unread.keys()].filter((k) => pairKeys.has(k)).length;
+    return addWithheld(
+      {
+        ...result,
+        status: result.status === "pass" ? "warn" : result.status,
+        issues: [...result.issues, ...issues],
+      },
+      withheld,
+    );
   };
   Object.defineProperty(guarded, "name", { value: check.name });
   return guarded;

@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -57,5 +58,15 @@ export function lighthouseScores(ctx: CheckContext): CheckResult {
       ? "Sem scores Lighthouse (rode sem --no-lighthouse)"
       : `${pairs.length} página(s), ${issues.length} regressão(ões) de categoria`,
     issues,
+    // Skipped (no scores at all) stays uncounted; a pair missing scores on one side among scored
+    // ones is unjudgeable, not clean.
+    ...(hasScores
+      ? unitCounts({
+          unit: "page-pair",
+          judged: pairs.filter((p) => p.prod.lhScores && p.cand.lhScores).map((p) => p.key),
+          unjudged: pairs.map((p) => p.key),
+          issues,
+        })
+      : {}),
   };
 }

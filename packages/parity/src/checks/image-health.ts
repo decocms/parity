@@ -1,6 +1,7 @@
 import { snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -59,6 +60,7 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} problema(s) de imagem detectado(s)`,
     issues,
+    ...unitCounts({ unit: "page-pair", judged: pairs.map((p) => p.key), issues }),
   };
 }
 
