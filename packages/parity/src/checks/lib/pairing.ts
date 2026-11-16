@@ -60,11 +60,20 @@ export function pairCaptures(
  */
 export function captureKey(c: PageCapture): string {
   if (c.pairKey) return `${c.pairKey}::${c.viewport}`;
+  return urlPageKey(c.url, c.viewport);
+}
+
+/**
+ * `path::viewport` for a URL that has no PageCapture — a check that fetches a URL itself. The
+ * `Issue.page` field is this key, never a full URL: baselines, accept rules and the per-page
+ * roll-ups all match on it, and an absolute URL (host and query included) matches none of them.
+ */
+export function urlPageKey(url: string, viewport: Viewport): string {
   let path = "";
   try {
-    path = new URL(c.url).pathname || "/";
+    path = new URL(url).pathname || "/";
   } catch {
-    path = c.url;
+    path = url;
   }
-  return `${path}::${c.viewport}`;
+  return `${path}::${viewport}`;
 }

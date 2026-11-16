@@ -14,6 +14,7 @@ import { isCandOnStagingHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
 import { isColdCandidate } from "./cand-prime.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import { isUncaptured } from "../checks/lib/captured.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
 import { describeMix, stackCounts } from "./variant.ts";
 
@@ -81,7 +82,19 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       level: "warn",
       summary: "Candidato num host de staging — noindex e terceiros não julgados",
       detail:
-        "cand está noutro host e marca noindex em todas as páginas que prod indexa: é o comportamento de um host de staging (deco marca noindex fora do domínio de produção). noindex/nofollow, terceiros ausentes e requests a terceiros que falham só em cand ficaram inconclusivos. Reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.",
+        "cand está noutro host e marca noindex em todas as páginas que prod indexa (é o comportamento de um host de staging: deco marca noindex fora do domínio de produção), ou é um dev server local, onde rastreamento e vendors não são ligados. noindex/nofollow, terceiros ausentes e requests a terceiros que falham só em cand ficaram inconclusivos. Reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.",
+    });
+  }
+
+  for (const side of ["prod", "cand"] as const) {
+    const keys = uncapturedKeys(side === "prod" ? input.prodPages : input.candPages);
+    if (keys.length === 0) continue;
+    const shown = `${keys.slice(0, 5).join(", ")}${keys.length > 5 ? `, … +${keys.length - 5}` : ""}`;
+    out.push({
+      id: `${side}-pages-not-captured`,
+      level: "warn",
+      summary: `${keys.length} ${side === "cand" ? "candidate" : "prod"} page(s) were not captured: ${shown}`,
+      detail: `These captures recorded no HTTP answer (status 0: timeout or refused connection), so they were measured by nothing — not compared, and not a status divergence. Page-pair checks withheld them as inconclusive; the score does not include them, so it is optimistic by exactly these pages. Re-run against a warm server (a cold dev server is the usual cause). All: ${keys.join(", ")}.`,
     });
   }
 
@@ -160,6 +173,13 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
   }
 
   return out;
+}
+
+/** Keys (`path::viewport`) whose final capture on this side is status 0. Last capture per key wins, as in pairing. */
+function uncapturedKeys(pages: PageCapture[]): string[] {
+  const last = new Map<string, PageCapture>();
+  for (const p of pages) last.set(captureKey(p), p);
+  return [...last].filter(([, p]) => isUncaptured(p)).map(([k]) => k);
 }
 
 /**

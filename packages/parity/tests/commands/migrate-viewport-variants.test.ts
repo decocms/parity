@@ -21,6 +21,11 @@ vi.mock("../../src/engine/browser.ts", async (importOriginal) => ({
       goto: () => goto(opts.viewport),
       waitForLoadState: async () => undefined,
       screenshot: async () => Buffer.from("full"),
+      // Deferred-content resolution reads the page; this page has none.
+      url: () => "https://x.test/",
+      evaluate: async () => [],
+      addInitScript: async () => undefined,
+      waitForTimeout: async () => undefined,
       close: async () => undefined,
     }),
     close: async () => undefined,

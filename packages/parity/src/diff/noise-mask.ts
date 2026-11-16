@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * Exclude the pixels prod cannot hold still on, so the rest can be held to zero.
@@ -43,7 +44,7 @@ export interface NoiseMask {
  * and border cases that produce this; more starts swallowing real defects
  * adjacent to a noisy region.
  */
-const DEFAULT_DILATE = 2;
+const DEFAULT_DILATE = TOLERANCES.visual.maskDilatePx.value;
 
 /**
  * Above this share of the frame, the remainder is not worth a verdict. Set at a
@@ -51,7 +52,7 @@ const DEFAULT_DILATE = 2;
  * reader would accept, and saying `identical` about the other four fifths would
  * be a pass produced by not looking.
  */
-export const MAX_MASK_COVERAGE = 0.2;
+export const MAX_MASK_COVERAGE = TOLERANCES.visual.maxMaskCoverage.value;
 
 /**
  * Build the mask from two captures of the same page. `null` when the two are

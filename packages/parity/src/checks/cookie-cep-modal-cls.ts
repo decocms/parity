@@ -1,8 +1,10 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const CLS_HIGH_THRESHOLD = 0.1;
-const CLS_REGRESSION_RATIO = 1.5;
+const CLS_HIGH_THRESHOLD = TOLERANCES.geometry.cookieModalClsHigh.value;
+const CLS_REGRESSION_RATIO = TOLERANCES.geometry.cookieModalClsRatio.value;
 
 /**
  * Surface CLS regressions caused by late-rendered modals (cookie banners,
@@ -37,7 +39,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
         category: "performance",
         check: "cookie-cep-modal-cls",
         summary: `[${cand.viewport}] CLS subiu de ${prodCls.toFixed(2)} (prod) para ${candCls.toFixed(2)} (cand) em página com modal — provável regressão de banner cookies/CEP`,
-        page: cand.url,
+        page: captureKey(cand),
+        details: `Page URL: ${cand.url}`,
         evidence: cand.screenshotPath ? [{ kind: "screenshot", path: cand.screenshotPath }] : [],
       });
     } else if (prodCls > 0 && candCls / prodCls > CLS_REGRESSION_RATIO) {
@@ -47,7 +50,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
         category: "performance",
         check: "cookie-cep-modal-cls",
         summary: `[${cand.viewport}] CLS piorou ${((candCls / prodCls - 1) * 100).toFixed(0)}%: ${prodCls.toFixed(2)} → ${candCls.toFixed(2)}`,
-        page: cand.url,
+        page: captureKey(cand),
+        details: `Page URL: ${cand.url}`,
       });
     }
   }
@@ -65,7 +69,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
           category: "performance",
           check: "cookie-cep-modal-cls",
           summary: `[${page.viewport}] CLS=${cls.toFixed(2)} em página com modal — banner cookies/CEP pode estar deslocando layout`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
     }

@@ -2,10 +2,13 @@ import * as cheerio from "cheerio";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
+import { tagManagerAbsentOnCand, tagManagerVendorOrigins } from "./lib/tag-manager.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const COUNT_TOLERANCE = 2;
+const COUNT_TOLERANCE = TOLERANCES.imagesDom.domCountTolerance.value;
 
 export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -14,6 +17,8 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
   /** page key → per-tag vendor-origin deltas excluded from the count on a staging host. */
   const vendorDeltas: Array<{ page: string; lines: string[] }> = [];
+  /** page key → tag-manager vendor scripts excluded from the count (container absent on cand). */
+  const tagManagerDeltas: Array<{ page: string; lines: string[] }> = [];
 
   for (const pair of pairs) {
     const prodSnap = snapshotDom(pair.prod.html ?? "");
@@ -42,6 +47,37 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         if (vendorLine) lines.push(`${tag}: ${vendorLine}`);
       }
       if (lines.length > 0) vendorDeltas.push({ page: pair.key, lines });
+    } else if (tagManagerAbsentOnCand(pair.prod, pair.cand)) {
+      // Same cause as analytics-beacon:tag-manager-absent, third time: each tag the container never
+      // injected is one fewer <script>, so `scripts: 26→4` is mostly the container's absence. Take
+      // out only the scripts of analytics/marketing vendors the container loads (per origin, no
+      // more than cand lacks); inline scripts the container writes cannot be attributed and stay
+      // counted, so a large unexplained gap still fails. Listed once, below.
+      const vendors = tagManagerVendorOrigins(pair.prod);
+      const site = new Set(
+        [pair.prod, pair.cand].map((p) => hostDomain(p.finalUrl || p.url)).filter(Boolean),
+      );
+      const prod = embeds(pair.prod.html ?? "", "scripts", site);
+      const cand = embeds(pair.cand.html ?? "", "scripts", site);
+      const lines: string[] = [];
+      let lost = 0;
+      for (const [origin, n] of prod.vendor) {
+        const gone = Math.max(0, n - (cand.vendor.get(origin) ?? 0));
+        if (!vendors.has(origin) || gone === 0) continue;
+        lost += gone;
+        lines.push(`${origin} ×${n}→${cand.vendor.get(origin) ?? 0}`);
+      }
+      const tag = "scripts" as const; // computed key: same shape the staging branch deletes with
+      const scripts = diff.countsDelta[tag];
+      if (lost > 0 && scripts) {
+        const delta = scripts.delta + lost;
+        if (Math.abs(delta) > COUNT_TOLERANCE) {
+          diff.countsDelta[tag] = { prod: scripts.prod - lost, cand: scripts.cand, delta };
+        } else {
+          delete diff.countsDelta[tag];
+        }
+        tagManagerDeltas.push({ page: pair.key, lines });
+      }
     }
 
     // Split the count deltas: structural tags (h1/forms/buttons/…) are a
@@ -127,6 +163,19 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     });
   }
 
+  if (tagManagerDeltas.length > 0) {
+    issues.push({
+      id: "html-structural:tag-manager-scripts",
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: tagManagerDeltas[0]!.page,
+      check: "html-structural-diff",
+      summary: `Scripts de vendors do tag manager ausentes em ${tagManagerDeltas.length} página(s) — descontados da contagem (tag manager ausente no candidato)`,
+      details: `${tagManagerDeltas.map((v) => `${v.page}\n  ${v.lines.join("\n  ")}`).join("\n")}\n\nMesma causa de analytics-beacon:tag-manager-absent: o container não carregou no candidato, então as tags que ele injetaria não existem. Scripts inline escritos pelo container não são atribuídos e continuam na contagem.`,
+    });
+  }
+
   const hasBlocking = issues.some((i) => i.severity === "high" && !i.inconclusive);
   return {
     name: "html-structural-diff",
@@ -135,6 +184,16 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} divergência(s) estrutural(is) detectada(s)`,
     issues,
+    // Both inconclusive issues below are side notes on pages this check DID judge (render-strategy
+    // img counts, staging vendors it already excluded from the count) — not "could not judge".
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.map((p) => p.key),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("html-structural:counts-informational:") ||
+        i.id === "html-structural:staging-vendors",
+    }),
   };
 }
 

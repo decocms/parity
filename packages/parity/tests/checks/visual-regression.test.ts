@@ -4,6 +4,7 @@ import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   findingSeverity,
+  heightDiffSeverity,
   isImperceptible,
   visualRegressionKeyframes,
 } from "../../src/checks/visual-regression.ts";
@@ -26,11 +27,11 @@ const BG: [number, number, number] = [240, 240, 240];
 
 type Patch = { x: number; y: number; w: number; h: number; rgb: [number, number, number] };
 
-function makePng(path: string, patches: Patch[] = []): string {
-  const png = new PNG({ width: W, height: H });
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const idx = (W * y + x) << 2;
+function makePng(path: string, patches: Patch[] = [], width = W, height = H): string {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (width * y + x) << 2;
       const p = patches.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
       const [r, g, b] = p?.rgb ?? BG;
       png.data[idx] = r;
@@ -572,5 +573,102 @@ describe("findingSeverity", () => {
     ["color", 100, "low"],
   ] as const)("%s with %d px → %s", (type, px, sev) => {
     expect(findingSeverity({ type, hotspot: at(px) })).toBe(sev);
+  });
+});
+
+describe("page height differs (same width)", () => {
+  let dir: { path: string; cleanup: () => void };
+  beforeEach(() => {
+    dir = makeTmpDir();
+  });
+  afterEach(() => dir.cleanup());
+
+  /** prod is 1000 px tall; cand is `candW`×`candH`. Returns the check result. */
+  async function run(candH: number, candW = W, boxTrees = false) {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"), [], candW, candH);
+    const sec = (h: number) =>
+      tree([node("main>div[0]", { x: 0, y: 100, width: 400, height: h }, "sections/Shelf.tsx")]);
+    const html = '<div data-section="sections/Shelf.tsx"></div>';
+    return visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c, { prod: html, cand: html }),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: boxTrees ? sec(600) : undefined })],
+          [c, probe(c, { boxTree: boxTrees ? sec(100) : undefined })],
+        ]),
+      }),
+    );
+  }
+  const page = (r: Awaited<ReturnType<typeof run>>) =>
+    (r.data?.visualDiff as { parityOk: boolean; results: Record<string, unknown>[] }).results[0];
+
+  it("is a real finding scaled to the size, not an inconclusive one — pixel diff still skipped", async () => {
+    const r = await run(450);
+    const f = r.issues.find((i) => i.id.startsWith("visual:height:"));
+    expect(f?.inconclusive).toBeUndefined();
+    expect(f?.severity).toBe("high");
+    expect(f?.summary).toBe("page height differs: prod 1000 px, cand 450 px (Δ -550 px, -55.0%)");
+    expect(f?.suggestedFix).toMatch(/parity section --box-tree/);
+    expect(r.issues.some((i) => i.id.startsWith("visual:inconclusive:"))).toBe(false);
+    // Unchanged contract: not compared, reason kept, parityOk false.
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "height-differs" });
+    expect(String(page(r)?.reason)).toMatch(/different dimensions/);
+    expect((r.data?.visualDiff as { parityOk: boolean }).parityOk).toBe(false);
+    expect(r.status).toBe("fail");
+  });
+
+  it("a 2 px difference is low", async () => {
+    const r = await run(998);
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.severity).toBe("low");
+  });
+
+  it("names the section whose height differs when both box trees are in hand", async () => {
+    const r = await run(450, W, true);
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.details).toContain(
+      "sections/Shelf.tsx 600 → 100 px",
+    );
+  });
+
+  it("false positive: a width mismatch stays inconclusive, never a height finding", async () => {
+    const r = await run(1000, 380);
+    expect(r.issues.some((i) => i.id.startsWith("visual:height:"))).toBe(false);
+    expect(r.issues.every((i) => i.inconclusive)).toBe(true);
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "other" });
+  });
+
+  it("false positive: equal sizes still go to the pixel comparison", async () => {
+    const r = await run(H);
+    expect(r.issues).toEqual([]);
+    expect(page(r)).toMatchObject({ verdict: "pass" });
+    expect(page(r)?.notComparedKind).toBeUndefined();
+  });
+
+  it("a side the visual pass never captured is `not-captured`, not a height finding", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "not-captured" });
+  });
+
+  it.each([
+    [2171, 2169, "low"],
+    [1000, 985, "low"],
+    [1000, 960, "medium"],
+    [1000, 940, "medium"],
+    [6105, 2793, "high"],
+    [100, 60, "high"],
+    [600, 560, "medium"],
+  ] as const)("heightDiffSeverity prod %d cand %d → %s", (a, b, sev) => {
+    expect(heightDiffSeverity(a, b)).toBe(sev);
   });
 });

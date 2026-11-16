@@ -1,6 +1,8 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 interface LinkProbeResult {
   url: string;
@@ -8,7 +10,7 @@ interface LinkProbeResult {
   durationMs: number;
 }
 
-const FOOTER_LATENCY_REGRESSION_RATIO = 1.5;
+const FOOTER_LATENCY_REGRESSION_RATIO = TOLERANCES.network.footerLatencyRatio.value;
 
 /**
  * Extract footer <a href> links from the home page and HEAD each one.
@@ -50,7 +52,8 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
           category: "functional",
           check: "footer-links-health",
           summary: `Link de footer retornou HTTP ${r.status}: ${r.url}`,
-          page: home.url,
+          page: captureKey(home),
+          details: `Page URL: ${home.url}`,
         });
       }
     }

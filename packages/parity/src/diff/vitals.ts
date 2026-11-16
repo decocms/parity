@@ -1,4 +1,5 @@
 import type { WebVitals } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface VitalsThresholds {
   /** Multiplicative tolerance over prod value, e.g. 1.20 = cand may be 20% worse */
@@ -45,16 +46,27 @@ export interface VitalsThresholds {
  *    test reads 7/43 vs 8/43; what remains are multi-second single-sample
  *    swings (TTFB 249 → 12179ms) that only repeat sampling can separate.
  */
-const MIN_DELTA_MS = { lcp: 200, fcp: 200, ttfb: 100, inp: 50 } as const;
+const MIN_DELTA_MS = {
+  lcp: TOLERANCES.vitals.minDeltaLcpMs.value,
+  fcp: TOLERANCES.vitals.minDeltaFcpMs.value,
+  ttfb: TOLERANCES.vitals.minDeltaTtfbMs.value,
+  inp: TOLERANCES.vitals.minDeltaInpMs.value,
+} as const;
 
 export const DEFAULT_THRESHOLDS: VitalsThresholds = {
-  lcp: 1.2,
-  fcp: 1.2,
-  ttfb: 1.1,
-  inp: 1.2,
-  clsAbsolute: 0.05,
+  lcp: TOLERANCES.vitals.lcpRatio.value,
+  fcp: TOLERANCES.vitals.fcpRatio.value,
+  ttfb: TOLERANCES.vitals.ttfbRatio.value,
+  inp: TOLERANCES.vitals.inpRatio.value,
+  clsAbsolute: TOLERANCES.vitals.clsAbsolute.value,
   minDeltaMs: MIN_DELTA_MS,
-  good: { lcp: 2500, fcp: 1800, ttfb: 800, inp: 200, cls: 0.1 },
+  good: {
+    lcp: TOLERANCES.vitals.goodLcpMs.value,
+    fcp: TOLERANCES.vitals.goodFcpMs.value,
+    ttfb: TOLERANCES.vitals.goodTtfbMs.value,
+    inp: TOLERANCES.vitals.goodInpMs.value,
+    cls: TOLERANCES.vitals.goodCls.value,
+  },
 };
 
 export interface VitalDelta {

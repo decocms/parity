@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface VisualDiffResult {
   width: number;
@@ -37,8 +38,8 @@ export interface VisualDiffOptions {
 }
 
 const DEFAULTS: Required<VisualDiffOptions> = {
-  maxPctDiff: 0.02,
-  threshold: 0.1,
+  maxPctDiff: TOLERANCES.visual.maxPctDiff.value,
+  threshold: TOLERANCES.visual.pixelmatchThreshold.value,
 };
 
 /**

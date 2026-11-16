@@ -77,7 +77,10 @@ ones legitimately built from the capture.
 After all `pending` are `done`: advance to `build-green`.
 
 ### build-green
-Via `runner`: run the target's build command. If it fails, spawn a `builder`.
+Via `runner`: run the target's build command, with the tool in
+`conventions.packageManager` (`skills/migration-orchestrator/package-manager.md`).
+A failing install or a peer-dependency error before any edit is that rule's
+section 3, not a job for `builder`. If it fails, spawn a `builder`.
 Repeat until `runner` reports exit 0. Cap at 3 attempts before escalating to
 the user.
 

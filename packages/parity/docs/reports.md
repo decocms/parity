@@ -133,6 +133,12 @@ The suite is `tests/corpus/corpus.test.ts`: `PARITY_CORPUS_DIR=<corpus> bunx vit
 tests/corpus/corpus.test.ts` from `packages/parity`. Unset, it is reported as skipped. Set, it
 fails when the corpus holds no case, and when a case has no `expected.json`. CI checks the corpus
 out when the `CORPUS_READ_TOKEN` secret is available and says so with a warning when it is not.
+Each case is also replayed a second time and compared in full (checks, issues, verdict) with the
+first; only durations, timestamps and absolute paths may differ.
+
+Order guarantee: `checks[]` in `report.json` and the JSONL stream follow the order the checks are
+registered in (`ALL_CHECKS`), not the order they finish in, and `issues[]` is the concatenation of
+those in that order. Issues inside one check keep the order the check emitted them.
 
 ## Accepted findings: `score` vs `rawScore` (#481)
 
@@ -185,6 +191,47 @@ The report no longer has a **Side-by-side** tab: the live prod × cand view is
 
 Nor a **Prompt LLM** tab: it only pasted `parity prompt <runId>`'s Markdown into the page. Run
 the command for the same brief on stdout. `--section prompt` exits 1 and says so.
+
+## Compared / passed counts
+
+Checks emit only failures, so the score alone cannot say "142 of 147 pairs were clean". A check
+whose unit is unambiguous also writes four optional fields on its `CheckResult`: `unit`
+(`page-pair`, `flow-step`), `compared` (units it judged), `passed` (judged units with no live
+finding) and `inconclusive` (units it could not judge). They are reporting only: nothing here
+feeds the score, a status or a finding.
+
+Reading them:
+
+- **Absent means "this check does not count"** and renders as `—`. `compared: 0` means it counted
+  and found nothing to compare, and renders as `nothing compared` — never `0/0`, never a pass.
+- A unit with several findings counts once. A unit is `passed` when it has no *live* finding (not
+  inconclusive, not accepted as-is); accepting a finding in `.parityignore` makes its unit clean
+  again, the same way it leaves the score.
+- `inconclusive` units are in neither `compared` nor `passed`: pages a guard withheld
+  (`withHtmlSnapshot`, `withSameVariant`), pairs missing data on one side, steps prod did not
+  complete, and units whose only finding says "cannot tell". So `compared + inconclusive` never
+  exceeds the units the check was given. The exception is an inconclusive note on a unit the check
+  did judge (html-structural's render-strategy `<img>` delta): the unit stays compared and passed.
+- A live finding the check cannot attribute to a unit makes it report no counts at all.
+
+`moduleVerdicts[].counts` sums them per module, **one row per unit** — page pairs and flow steps
+are never added together. The sum is **judgements, not distinct pages**: three checks that each
+judge the same 5 page pairs add up to 15, so the module line reads `14/15 page-pair judgements`
+and must not be quoted as a page count. It is kept because it is the auditable number (every
+judgement is one check's verdict on one unit); the per-check figure (`4/5 page-pairs`) is the one
+that counts pages. `checksCounting` says how many of `checksRun` contributed, so a module total is
+not read as covering checks that do not count. Both are absent when no check in the module counts.
+The CLI prints one line per module that has counts under `modules:`
+(`html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)`) and a closing
+`no counts yet: seo, cache` line for the rest. The HTML checks table carries a per-check Compared
+column and the **Why NN?** table a Judgements column; `parity pr`'s `### Modules` table a
+`Judgements (checks × units)` column, `—` per row where nothing counts. Reports written before
+this have none of the fields and still parse.
+
+The tolerances that decide what counts as a finding live in one table,
+`packages/parity/src/checks/tolerances.ts`, each with a unit, a `basis` (`measured`, `spec` or
+`assumed`) and a note. Most entries are `assumed`, on purpose: the field exists so a number nobody
+measured does not read like one.
 
 ## Template kits
 

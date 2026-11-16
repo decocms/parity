@@ -8,12 +8,12 @@ import type {
   ParityRc,
   Viewport,
 } from "../types/schema.ts";
-import { analyticsBeaconParity } from "./analytics-beacon-parity.ts";
+import { analyticsBeaconParity as analyticsBeaconParityRaw } from "./analytics-beacon-parity.ts";
 import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
 import { cacheCoverage } from "./cache-coverage.ts";
 import { cartInteractionsFlow } from "./cart-interactions-flow.ts";
 import { cartRevealModeDivergence } from "./cart-reveal-mode.ts";
-import { consoleErrorsBaseline } from "./console-errors.ts";
+import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-errors.ts";
 import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
 import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
 import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
@@ -23,6 +23,7 @@ import { htmlStructuralDiff as htmlStructuralDiffRaw } from "./html-structural.t
 import { httpStatusParity } from "./http-status.ts";
 import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
 import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
+import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { loginFlow } from "./login-flow.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
@@ -36,7 +37,7 @@ import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-d
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
-import { redirectsParity } from "./redirects-parity.ts";
+import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
 import { searchAutocomplete } from "./search-autocomplete.ts";
 import { searchNoResults } from "./search-no-results.ts";
 import { searchPresence } from "./search-presence.ts";
@@ -47,7 +48,7 @@ import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
 import { ssrNoJs } from "./ssr-no-js.ts";
 import { sweepFlows } from "./sweep-flows.ts";
-import { thirdPartyScriptsParity } from "./third-party-scripts-parity.ts";
+import { thirdPartyScriptsParity as thirdPartyScriptsParityRaw } from "./third-party-scripts-parity.ts";
 import { visualRegressionKeyframes } from "./visual-regression.ts";
 import { webVitalsMobile as webVitalsMobileRaw } from "./web-vitals.ts";
 
@@ -64,8 +65,15 @@ const footerLinksHealth = withHtmlSnapshot(footerLinksHealthRaw);
 // was served two builds in one run (an A/B between Fresh and TanStack), a pair served by different
 // stacks is inconclusive here, not a "+3 scripts" or vitals finding.
 const htmlStructuralDiff = withSameVariant(withHtmlSnapshot(htmlStructuralDiffRaw));
-const networkSummaryDelta = withSameVariant(networkSummaryDeltaRaw);
-const webVitalsMobile = withSameVariant(webVitalsMobileRaw);
+const networkSummaryDelta = withCapturedPairs(withSameVariant(networkSummaryDeltaRaw));
+const webVitalsMobile = withCapturedPairs(withSameVariant(webVitalsMobileRaw));
+// Pair-diffing checks with no HTML guard above go through the capture guard (lib/captured.ts): a
+// pair whose side never answered (status 0) is inconclusive, not a diff against an empty page. The
+// HTML checks already withhold such a pair via their empty snapshot.
+const analyticsBeaconParity = withCapturedPairs(analyticsBeaconParityRaw);
+const consoleErrorsBaseline = withCapturedPairs(consoleErrorsBaselineRaw);
+const redirectsParity = withCapturedPairs(redirectsParityRaw);
+const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
@@ -255,8 +263,10 @@ export function getCheckByName(name: string): Check | undefined {
  * each check completes — callers (e.g. `runCommand`'s shutdown path)
  * hold a reference to it so a SIGINT/timeout mid-pipeline still has
  * access to whatever checks finished before the interrupt. The push
- * happens in the per-check `.then()` so ordering reflects completion
- * order, not declaration order. Review feedback on PR #59.
+ * happens as each check completes (so a crash keeps what finished), and
+ * once the whole set is done the array is reordered IN PLACE to
+ * registration order: completion order varies with network timing, and
+ * `checks[]`, the issues derived from it and the JSONL stream must not.
  *
  * `checkFilter`, if provided (M3 module selection — `--only`/`--skip`),
  * narrows the check set to run: only checks whose registered name is in
@@ -273,29 +283,41 @@ export async function runAllChecks(
   checkFilter?: Set<string>,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = outResults ?? [];
+  // A filter arrives in the caller's order (a Set of names, CLI order); the result order must not.
   const checksToRun = checkFilter
     ? Array.from(checkFilter)
         .map((name) => getCheckByName(name))
         .filter((c): c is Check => c !== undefined)
+        .sort((a, b) => ALL_CHECKS.indexOf(a) - ALL_CHECKS.indexOf(b))
     : ALL_CHECKS;
+  const rank = new Map<CheckResult, number>();
+  const push = (r: CheckResult, i: number) => {
+    rank.set(r, i);
+    results.push(r);
+  };
   await Promise.all(
-    checksToRun.map(async (check) => {
+    checksToRun.map(async (check, i) => {
       const start = Date.now();
       try {
         const r = await check(ctx);
-        results.push({ ...r, durationMs: r.durationMs || Date.now() - start });
+        push({ ...r, durationMs: r.durationMs || Date.now() - start }, i);
       } catch (err) {
-        results.push({
-          name: check.name || "anonymous-check",
-          status: "fail",
-          severity: "medium",
-          durationMs: Date.now() - start,
-          summary: `check threw: ${(err as Error).message}`,
-          issues: [],
-        });
+        push(
+          {
+            name: check.name || "anonymous-check",
+            status: "fail",
+            severity: "medium",
+            durationMs: Date.now() - start,
+            summary: `check threw: ${(err as Error).message}`,
+            issues: [],
+          },
+          i,
+        );
       }
     }),
   );
+  // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
+  results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
   return results;
 }
 

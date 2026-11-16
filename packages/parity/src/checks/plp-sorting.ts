@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { urlPageKey } from "./lib/pairing.ts";
 import { extractOrderedProductHrefs, sortOrderChanged } from "./lib/plp-sort-order.ts";
 import { resolvePlpUrl } from "./plp-pagination.ts";
 
@@ -74,7 +75,8 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
       category: "functional",
       check: "plp-sorting",
       summary: `Ordenação de PLP diverge entre os lados: prod ${applied.prod ? "aplicou" : "NÃO aplicou"} o sort, cand ${applied.cand ? "aplicou" : "NÃO aplicou"} — parâmetro de sort pode ter sido perdido/ignorado na migração`,
-      page: candPlp ?? prodPlp ?? undefined,
+      page: urlPageKey((candPlp ?? prodPlp) as string, "mobile"),
+      details: `PLP: ${candPlp ?? prodPlp}`,
     });
   }
 

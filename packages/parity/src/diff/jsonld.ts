@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export type JsonLdObject = Record<string, unknown>;
 
@@ -104,7 +105,11 @@ export function diffProductSchema(
     if (path === "offers.price") {
       const pNum = toNumber(prodValue);
       const cNum = toNumber(candValue);
-      if (pNum != null && cNum != null && Math.abs((cNum - pNum) / pNum) > 0.01) {
+      if (
+        pNum != null &&
+        cNum != null &&
+        Math.abs((cNum - pNum) / pNum) > TOLERANCES.imagesDom.jsonldPriceDelta.value
+      ) {
         out.changedFields.push({ field: path, prod: pNum, cand: cNum });
       }
     } else if (typeof prodValue === "string" && typeof candValue === "string") {

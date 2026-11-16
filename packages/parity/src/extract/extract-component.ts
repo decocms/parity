@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { Page } from "playwright";
 import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
+import { stripParityMarkers } from "../migrate/deferred.ts";
 import type { DetectedComponent, ExtractedComponent } from "../types/extract.ts";
 
 /**
@@ -55,12 +56,21 @@ export async function extractComponent(
   const extracted: ExtractedComponent = {
     role: component.role,
     selector: component.selector,
-    html: artifacts.html ?? "",
+    // Our own bookkeeping attributes are not part of the site's markup.
+    html: stripParityMarkers(artifacts.html ?? ""),
     computedStyles,
     screenshotPath,
     assets: { images, backgroundImages, fonts },
     links: capLinks(links, LINK_CAP),
     textContent,
+    ...(component.liveType
+      ? { liveType: component.liveType, liveTypeAttr: component.liveTypeAttr }
+      : {}),
+    ...(component.nameFrom ? { nameFrom: component.nameFrom } : {}),
+    ...(component.deferred ? { deferred: component.deferred } : {}),
+    ...(component.wrapperSelector ? { wrapperSelector: component.wrapperSelector } : {}),
+    ...(component.children?.length ? { children: component.children } : {}),
+    ...(component.childrenOmitted ? { childrenOmitted: component.childrenOmitted } : {}),
   };
 
   writeFileSync(`${opts.outDir}/component.html`, extracted.html, "utf8");
