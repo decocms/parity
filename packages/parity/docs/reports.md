@@ -114,6 +114,12 @@ The suite is `tests/corpus/corpus.test.ts`: `PARITY_CORPUS_DIR=<corpus> bunx vit
 tests/corpus/corpus.test.ts` from `packages/parity`. Unset, it is reported as skipped. Set, it
 fails when the corpus holds no case, and when a case has no `expected.json`. CI checks the corpus
 out when the `CORPUS_READ_TOKEN` secret is available and says so with a warning when it is not.
+Each case is also replayed a second time and compared in full (checks, issues, verdict) with the
+first; only durations, timestamps and absolute paths may differ.
+
+Order guarantee: `checks[]` in `report.json` and the JSONL stream follow the order the checks are
+registered in (`ALL_CHECKS`), not the order they finish in, and `issues[]` is the concatenation of
+those in that order. Issues inside one check keep the order the check emitted them.
 
 ## Accepted findings: `score` vs `rawScore` (#481)
 
