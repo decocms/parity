@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+* **A candidate page that was never captured is no longer a status divergence.**
+  A capture that recorded no HTTP answer (status 0: timeout, refused connection)
+  made `http-status-parity` file a critical `prod=200 cand=0`. It is now one
+  inconclusive `http-status:not-captured:<page>` finding naming the side and the
+  capture's duration, the pair is not counted as compared and the check is `warn`.
+  Pair-diffing checks with no HTML guard (console, network summary, web vitals,
+  redirects, third-party scripts, analytics beacon) withhold such a pair through
+  `withCapturedPairs`. The run gains a `cand-pages-not-captured` /
+  `prod-pages-not-captured` caveat listing the paths. A real 404/500 is unchanged.
+* **A section crash is no longer labelled `[hydration]`.** The console classifier
+  matched `/hydrat/` and the `useDevice`/`usePlatform` hook names anywhere in the
+  message. Hydration now means React's own messages (and minified #418/#423/#425);
+  an error-boundary crash is `[section-crash]`, same severity, with the section
+  and thrown error in the summary and a note that stack line numbers come from the
+  capture-time build. Issue ids are unchanged.
+* **A page-height difference is a finding.** Same width, different height was an
+  inconclusive low issue that cost nothing, so a candidate missing half a page
+  could out-score one that matched. It is now `visual:height:<page>` (low under
+  50 px and 2%, high from 10% of prod's height), still without a pixel diff, and
+  `visual:inconclusive:<page>` is no longer emitted for those pages. The run
+  summary splits not-compared pages (`height differs` / `not captured` / `other`).
+  Scores of runs with such pages go down; that is intended.
+* **`Issue.page` is the `path::viewport` key everywhere.** plp-pagination,
+  plp-sorting, not-found-parity, pdp-breadcrumbs, pdp-gallery-related,
+  cookie-cep-modal-cls, footer-links-health and http-status orphans filed a full
+  URL; it moved to `details`.
+
 ### Changed
 
 * **`parity run`'s visual module runs on the `parity heatmap` engine — no LLM.**
