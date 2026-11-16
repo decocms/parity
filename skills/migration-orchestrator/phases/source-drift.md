@@ -89,7 +89,8 @@ manifest as each returns; that is what makes a resume pick up where it stopped.
 
 **Any other source kind** (`vtex-io`, or no `deco-migrate` history) — there is
 no codemod pair to learn translation rules from, so there is no
-`deco-reconcile` run. Hand the user the Step 2 `commitList` and its `groups`, and ask which to port. Each accepted change goes to `porter` as an
+`deco-reconcile` run. Hand the user the Step 2 `commitList` and its
+`groups`, and ask which to port. Each accepted change goes to `porter` as an
 ordinary component port. Do not guess on their behalf.
 
 ### Step 4 — close the round

@@ -949,7 +949,8 @@ fetch failed. A git failure is never reported as `0`. In `--json` an exit 2 prin
   "head": { "ref": "@{upstream}", "sha": "9a1b7c4e5d2f" },
   "commits": 2,
   "commitList": [
-    { "sha": "9a1b7c4e5d2f", "subject": "fix: hero spacing", "author": "Ada", "date": "2026-05-02T10:00:00+00:00" }
+    { "sha": "9a1b7c4e5d2f", "subject": "fix: hero spacing", "author": "Ada", "date": "2026-05-02T10:00:00+00:00" },
+    { "sha": "5e8d2c1a7b90", "subject": "feat: rename hero section", "author": "Bob", "date": "2026-05-01T16:30:00+00:00" }
   ],
   "files": [
     { "path": "sections/Banner.tsx", "oldPath": "sections/Hero.tsx", "status": "R", "group": "sections" },
