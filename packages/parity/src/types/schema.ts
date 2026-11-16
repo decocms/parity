@@ -528,6 +528,12 @@ export const VisualDiffPage = z.object({
   maskedCoverage: z.number().optional(),
   /** Why the page differs, or — for `failed` — why it could not be compared. */
   reason: z.string().optional(),
+  /**
+   * For `failed` pages: the class of reason, so the summary can split "not compared" instead of
+   * lumping a measured height difference with a page that never loaded. Absent on older reports
+   * (read those as `other`).
+   */
+  notComparedKind: z.enum(["height-differs", "not-captured", "other"]).optional(),
 });
 export type VisualDiffPage = z.infer<typeof VisualDiffPage>;
 

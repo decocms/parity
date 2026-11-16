@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import type { Run, Severity, VisualDiffPage } from "../types/schema.ts";
+import { notComparedBreakdown } from "./visual-split.ts";
 
 /**
  * The visual tab's "LLM prompt": the heatmap engine's findings, in the shape
@@ -117,7 +118,7 @@ function buildHeader(run: Run, summary: Run["visualDiff"]): string {
       `- **Pages compared:** ${summary.pagesChecked}`,
       `- **Identical:** ${summary.pagesPassed}`,
       `- **With differences:** ${summary.pagesWithDiffs}`,
-      `- **Not compared (inconclusive):** ${summary.pagesFailed}`,
+      `- **Not compared (inconclusive):** ${summary.pagesFailed}${notComparedBreakdown(summary)}`,
       "",
     );
   }

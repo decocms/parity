@@ -109,6 +109,7 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 | `checks-skipped` | A skipped check is not a passing check |
 | `partial-run` | The run was interrupted; what did not run did not pass |
 | `prod-mixed-variants` / `cand-mixed-variants` | That side was served more than one build in one run (an A/B split, e.g. Fresh vs TanStack) — see [Pinning an A/B variant](#pinning-an-ab-variant-on-parity-run---prod-cookie---prod-header) |
+| `prod-pages-not-captured` / `cand-pages-not-captured` | Those pages recorded no HTTP answer (status 0 — a timeout or refused connection, typically a cold dev server). The summary lists the paths. They were not measured: page-pair checks withheld them as inconclusive, so the score is optimistic by exactly those pages |
 | `prod-ab-unpinned` (info) | Prod set an A/B cookie (`_deco_bucket`, `*abtest*`, …) and no prod pin was given: every page came from one build, but which one was luck |
 
 The field is absent when a run has none. Findings whose validity depends on one of these are
@@ -563,11 +564,28 @@ of prod ~600ms later, and reads both box trees off the same open page. Then:
    both resolve to the same claim and are filed once.
 
 Per page the verdict is `pass` (pixel-identical), `diffs`, or `failed` —
-**not compared**: different page heights, fonts still loading, prod moving over
-more than 20% of its frame, a side the pass never captured. `failed` is filed
-as an *inconclusive* low issue and never counts as a pass; a pass that ran but
-compared nothing reports `visual:nothing-compared`, and a run without the pass
-reports the check as `skipped`.
+**not compared**: different page sizes, fonts still loading, prod moving over
+more than 20% of its frame, a side the pass never captured. `failed` never counts
+as a pass; a pass that ran but compared nothing reports `visual:nothing-compared`,
+and a run without the pass reports the check as `skipped`.
+
+Not compared is not all "could not tell". **Same width, different height is a
+measured difference**, filed as a real finding, `visual:height:<page>` — `page
+height differs: prod 2171 px, cand 2169 px (Δ -2 px, -0.1%)` — with severity
+scaled to the page's own height: low under 50 px *and* 2% (a margin, rounding),
+high from 10% (a block of content missing or extra), medium between; no critical
+tier. The pixel diff is still skipped for that pair and the page stays `failed`
+(`notComparedKind: "height-differs"`, the reason unchanged), so nothing below the
+first height difference is compared until the heights match. Where both box trees
+are in hand the finding names the first sections (by `data-section`) whose height
+differs; the cause is then found with `parity section --box-tree` per section.
+Different widths, a side the pass never captured and the other reasons stay
+*inconclusive* low issues. Because height findings carry weight, a candidate
+missing half a page no longer scores like one that matches.
+
+The run summary splits the pages the same way:
+`visual: ✖ parityOk=DIFFS · 10 pages · 2 diffs · 2 pass · 6 not compared (height differs: 4, not captured: 1, other: 1)`.
+The HTML report's Visual Diff badges and the visual prompt carry the same split.
 
 Issue severity, per region: `horizontal-overflow` is high; `image-source`
 (the two sides serve images from different hosts) is low; anything else is

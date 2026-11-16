@@ -17,6 +17,7 @@ import { groupIssues } from "./group-issues.ts";
 import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
+import { notComparedText } from "./visual-split.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
 /**
@@ -194,7 +195,7 @@ function renderVisualParity(run: Run): string {
   // reads as a defect and a reader goes hunting for one that is not there.
   const rest = [
     vd.pagesWithDiffs > 0 ? `${vd.pagesWithDiffs} with differences` : "",
-    vd.pagesFailed > 0 ? `${vd.pagesFailed} not compared` : "",
+    notComparedText(vd),
   ]
     .filter(Boolean)
     .join(", ");
@@ -473,7 +474,7 @@ function buildTiles(run: Run): Tile[] {
           ? vd.pagesWithDiffs > 0
             ? `${vd.pagesWithDiffs} page(s) with diff`
             : vd.pagesFailed > 0
-              ? `${vd.pagesFailed} page(s) not compared`
+              ? notComparedText(vd)
               : "all pages identical"
           : visual.status === "pass"
             ? "no visual regression"
@@ -1422,7 +1423,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
       <span class="vd-badge good">${vd.pagesPassed} identical</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared</span>` : ""}
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${esc(notComparedText(vd))}</span>` : ""}
       ${vd.llmCallsUsed > 0 ? `<span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls (legacy report)</span>` : ""}
     </div>
     <div class="vd-filters">

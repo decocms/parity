@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 interface LinkProbeResult {
@@ -51,7 +52,8 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
           category: "functional",
           check: "footer-links-health",
           summary: `Link de footer retornou HTTP ${r.status}: ${r.url}`,
-          page: home.url,
+          page: captureKey(home),
+          details: `Page URL: ${home.url}`,
         });
       }
     }

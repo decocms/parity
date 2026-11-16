@@ -537,7 +537,7 @@ diverge from. parity ships no kanban.
   and PR comment (`—` when a check does not count, `nothing compared` when it counted zero);
   the score and findings are untouched. Every pass/fail tolerance in `src/checks` and
   `src/diff` moved into `src/checks/tolerances.ts` with a unit, a basis (`measured` / `spec`
-  / `assumed`) and a note. Still open: the remaining checks (`NEXT.md` #20), counts in the
+  / `assumed`) and a note. Still open: the remaining checks (`NEXT.md` #21), counts in the
   deck.
 - Provenance on every issue: which check, which sample, which side, which
   artifact. Mostly true today. Make the report refuse a claim without a receipt.

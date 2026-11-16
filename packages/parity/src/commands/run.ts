@@ -61,6 +61,7 @@ import {
 } from "../llm/models.ts";
 import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
+import { notComparedText } from "../report/visual-split.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
   type RunPaths,
@@ -2409,8 +2410,11 @@ function printSummary(
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");
     const parityLabel = vd.parityOk ? chalk.green("OK") : chalk.red("DIFFS");
     const cacheNote = vd.pagesFromCache > 0 ? chalk.dim(` · ${vd.pagesFromCache} cached`) : "";
+    // `pass` + `diffs` are the compared pages; the rest never reached a pixel diff, and "0 diffs"
+    // beside them read as a clean visual module (see visual-split.ts).
+    const notCompared = vd.pagesFailed > 0 ? ` · ${chalk.yellow(notComparedText(vd))}` : "";
     console.log(
-      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${cacheNote}`,
+      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${notCompared}${cacheNote}`,
     );
   }
   if (run.topIssues.length > 0) {

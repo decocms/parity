@@ -1,6 +1,6 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { pairCaptures } from "./lib/pairing.ts";
+import { captureKey, pairCaptures } from "./lib/pairing.ts";
 import { PDP_PATH_REGEX, hasProductEvidence } from "./lib/product-evidence.ts";
 
 const GALLERY_MAIN_PATTERNS = [
@@ -51,7 +51,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem imagem principal de galeria detectável (${page.url})`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
       if (!matchAny(html, GALLERY_THUMB_PATTERNS)) {
@@ -61,7 +62,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem thumbnails de galeria — usuário não consegue ver outras fotos`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
       if (!matchAny(html, RELATED_PATTERNS)) {
@@ -71,7 +73,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem shelf "Related products" — cross-sell perdido`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
     }
@@ -110,7 +113,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${cand.viewport}] Imagem principal de PDP ausente em cand (presente em prod)`,
-          page: cand.url,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
       if (lost(GALLERY_THUMB_PATTERNS)) {
@@ -120,7 +124,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${cand.viewport}] Thumbnails de PDP ausentes em cand (presentes em prod)`,
-          page: cand.url,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
       if (lost(RELATED_PATTERNS)) {
@@ -130,7 +135,8 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${cand.viewport}] Shelf "Related products" ausente em cand — cross-sell perdido`,
-          page: cand.url,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
     }
@@ -171,7 +177,8 @@ function unjudged(page: PageCapture, why: string): Issue {
     category: "functional",
     check: "pdp-gallery-related",
     summary: `[${page.viewport}] Galeria/related da PDP não comparada — ${why} (${page.url})`,
-    page: page.url,
+    page: captureKey(page),
+    details: `Page URL: ${page.url}`,
     inconclusive: true,
   };
 }
