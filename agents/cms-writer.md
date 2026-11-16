@@ -115,4 +115,5 @@ see above. The Admin's own create form is broken on FastStore accounts.)
 - `| tail -40` anything that can run long.
 - Never paste an entry's JSON into your reply — it is thousands of lines. Report
   the section summary the commands already print.
-- Full reference is `packages/vtex-cms/README.md`. Read it only if a command surprises you.
+- Full reference is the `@decocms/vtex-cms` README (https://www.npmjs.com/package/@decocms/vtex-cms); `parity cms <command> --help` covers
+  the flags. Read it only if a command surprises you.

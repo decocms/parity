@@ -429,7 +429,7 @@ Content entry is the second-largest human cost after visual judgement.
   until the client opens the page), dispatches `cms-writer` one entry at a time,
   and verifies the page actually renders what was written. Writing to `main` is
   not available to it: promoting content is a human action in the Admin.
-- **The write path is its own package** — `@decocms/vtex-cms` (`packages/vtex-cms`,
+- **The write path is its own package** — `@decocms/vtex-cms` (the `decocms/vtex-cms` repo,
   mounted as `parity cms`), usable without parity or the VTEX toolbelt. Its
   branch, export/import and history commands are the Admin UI's own API calls,
   and because the platform validates almost nothing server-side, each repeats

@@ -88,8 +88,9 @@ jobs:
           registry-url: "https://registry.npmjs.org"
 
       # What this release actually changes, against the previous release tag. Three things ship
-      # from this repo and a merge usually touches one of them; the announcement should say which
-      # instead of telling everyone to update everything.
+      # from this repo (the parity CLI, catalog, the plugin) and a merge usually touches one of
+      # them; the announcement should say which instead of telling everyone to update everything.
+      # @decocms/vtex-cms is not one of them: it lives in decocms/vtex-cms and publishes itself.
       - name: Detect what changed
         id: changes
         shell: bash
@@ -104,7 +105,6 @@ jobs:
             git diff --quiet "$PREV" "$GITHUB_SHA" -- "$@" && echo false || echo true
           }
           echo "parity=$(changed packages/parity)" >> "$GITHUB_OUTPUT"
-          echo "vtexcms=$(changed packages/vtex-cms)" >> "$GITHUB_OUTPUT"
           echo "catalog=$(changed packages/catalog)" >> "$GITHUB_OUTPUT"
           # Not .claude-plugin/plugin.json: every release bumps it, so it would always read "changed".
           echo "plugin=$(changed skills agents commands hooks)" >> "$GITHUB_OUTPUT"
@@ -160,33 +160,11 @@ jobs:
           echo "::error::bun install failed 3 times"
           exit 1
 
-      # vtex-cms goes first: parity's published package.json depends on it by version, so that
+      # catalog goes first: parity's published package.json depends on it by version, so that
       # version has to exist on npm before parity's does. Same version rule as parity's (see the
       # header) — the helper is shared so the two can never disagree about it.
       # Only when it changed: a version per merge with no change in it is noise for everyone who
-      # installed it. Parity still pins whatever vtex-cms is current, published now or before.
-      - name: Publish @decocms/vtex-cms
-        id: vtexcms
-        shell: bash
-        working-directory: packages/vtex-cms
-        run: |
-          set -euo pipefail
-          if [ "${{ steps.changes.outputs.vtexcms }}" != "true" ]; then
-            CURRENT=$(npm view @decocms/vtex-cms version)
-            echo "next=$CURRENT" >> "$GITHUB_OUTPUT"
-            echo "published=false" >> "$GITHUB_OUTPUT"
-            echo "vtex-cms unchanged since ${{ steps.changes.outputs.prev }} — pinning $CURRENT"
-            exit 0
-          fi
-          NEXT=$(node ../../.github/scripts/next-version.cjs .)
-          node ../../.github/scripts/set-version.cjs package.json "$NEXT"
-          bun run build
-          npm publish
-          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "published=true" >> "$GITHUB_OUTPUT"
-          echo "Published @decocms/vtex-cms@$NEXT"
-
-      # Same rule as vtex-cms: parity's published package.json pins it, so it publishes first.
+      # installed it. Parity still pins whatever catalog is current, published now or before.
       - name: Publish @decocms/catalog
         id: catalog
         shell: bash
@@ -213,13 +191,14 @@ jobs:
         # member ("Cannot read properties of null (reading 'matches')"), so we
         # write the field ourselves — no git tag, formatting preserved.
         #
-        # The same pass pins `@decocms/vtex-cms` to what the previous step just
+        # The same pass pins `@decocms/catalog` to what the previous step just
         # published: `workspace:*` means nothing outside this repo, and `npm
         # publish` ships it verbatim, which makes the package uninstallable.
+        # `@decocms/vtex-cms` needs no pin: it comes from npm and its range is
+        # already committed in package.json.
         run: |
           node .github/scripts/set-version.cjs packages/parity/package.json \
             "${{ steps.version.outputs.next }}" \
-            "@decocms/vtex-cms=^${{ steps.vtexcms.outputs.next }}" \
             "@decocms/catalog=^${{ steps.catalog.outputs.next }}"
 
       - name: Build
@@ -275,7 +254,7 @@ jobs:
           # packages/parity/package.json in the tree — npm already has it and it
           # is never committed. Drop it here: a dirty tree makes the rebase below
           # abort with "cannot pull with rebase", which is what broke v0.33.9.
-          git checkout -- packages/parity/package.json packages/vtex-cms/package.json
+          git checkout -- packages/parity/package.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .claude-plugin/plugin.json
@@ -301,8 +280,6 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           VERSION: ${{ steps.version.outputs.next }}
           TAG: ${{ steps.version.outputs.tag }}
-          VTEX_CMS_VERSION: ${{ steps.vtexcms.outputs.next }}
-          VTEX_CMS_PUBLISHED: ${{ steps.vtexcms.outputs.published }}
           CATALOG_VERSION: ${{ steps.catalog.outputs.next }}
           CATALOG_PUBLISHED: ${{ steps.catalog.outputs.published }}
           PARITY_CHANGED: ${{ steps.changes.outputs.parity }}
@@ -345,8 +322,6 @@ jobs:
             --arg version "$VERSION" \
             --arg url "$RELEASE_URL" \
             --arg image "$IMAGE_URL" \
-            --arg vtexVersion "$VTEX_CMS_VERSION" \
-            --arg vtexPublished "$VTEX_CMS_PUBLISHED" \
             --arg catalogVersion "$CATALOG_VERSION" \
             --arg catalogPublished "$CATALOG_PUBLISHED" \
             --arg parityChanged "$PARITY_CHANGED" \
@@ -355,7 +330,6 @@ jobs:
             '
             def block(s): "```\n" + s + "\n```";
             ([ (if $parityChanged == "true" then "CLI parity" else empty end),
-               (if $vtexPublished == "true" then "vtex-cms" else empty end),
                (if $catalogPublished == "true" then "catalog" else empty end),
                (if $pluginChanged == "true" then "plugin" else empty end) ]) as $parts
             | {
@@ -372,9 +346,6 @@ jobs:
                    [ (if $prs != "" then { name: "Mudanças", value: $prs } else empty end),
                      (if $parityChanged == "true" then
                        { name: "CLI parity", value: block("npm i -g @decocms/parity@" + $version) }
-                      else empty end),
-                     (if $vtexPublished == "true" then
-                       { name: ("vtex-cms v" + $vtexVersion), value: block("npm i -g @decocms/vtex-cms@" + $vtexVersion) }
                       else empty end),
                      (if $catalogPublished == "true" then
                        { name: ("catalog v" + $catalogVersion), value: block("npm i -g @decocms/catalog@" + $catalogVersion) }

@@ -66,7 +66,7 @@
     "@anthropic-ai/sdk": "^0.100.1",
     "@axe-core/playwright": "^4.14.0",
     "@decocms/catalog": "workspace:*",
-    "@decocms/vtex-cms": "workspace:*",
+    "@decocms/vtex-cms": "^0.1.7",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
     "diff": "^9.0.0",

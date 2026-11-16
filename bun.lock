@@ -63,7 +63,7 @@
         "@anthropic-ai/sdk": "^0.100.1",
         "@axe-core/playwright": "^4.14.0",
         "@decocms/catalog": "workspace:*",
-        "@decocms/vtex-cms": "workspace:*",
+        "@decocms/vtex-cms": "^0.1.7",
         "chalk": "^5.3.0",
         "commander": "^12.1.0",
         "diff": "^9.0.0",
@@ -83,25 +83,6 @@
         "@vitest/coverage-v8": "^2.1.8",
         "cheerio": "^1.0.0",
         "happy-dom": "^20.14.5",
-        "knip": "^6.13.1",
-        "typescript": "^5.7.2",
-        "vitest": "^2.1.8",
-      },
-    },
-    "packages/vtex-cms": {
-      "name": "@decocms/vtex-cms",
-      "version": "0.1.0",
-      "bin": {
-        "vtex-cms": "dist/cli.js",
-      },
-      "dependencies": {
-        "chalk": "^5.3.0",
-        "commander": "^12.1.0",
-      },
-      "devDependencies": {
-        "@biomejs/biome": "^1.9.4",
-        "@types/node": "^22.10.0",
-        "@vitest/coverage-v8": "^2.1.8",
         "knip": "^6.13.1",
         "typescript": "^5.7.2",
         "vitest": "^2.1.8",
@@ -227,7 +208,7 @@
 
     "@decocms/parity-cockpit": ["@decocms/parity-cockpit@workspace:packages/cockpit"],
 
-    "@decocms/vtex-cms": ["@decocms/vtex-cms@workspace:packages/vtex-cms"],
+    "@decocms/vtex-cms": ["@decocms/vtex-cms@0.1.7", "", { "dependencies": { "chalk": "^5.3.0", "commander": "^12.1.0" }, "bin": { "vtex-cms": "dist/cli.js" } }, "sha512-X/lC2VR+MDAb5xKxa+Sv4atTga2R3W00s5Ozirk+bo/7ZdBvelBEJNCCFI37rt9zFDTPEEcSS+E32KI0hgeziQ=="],
 
     "@dotenvx/dotenvx": ["@dotenvx/dotenvx@1.75.1", "", { "dependencies": { "@dotenvx/primitives": "^0.8.0", "commander": "^11.1.0", "conf": "^10.2.0", "dotenv": "^17.2.1", "enquirer": "^2.4.1", "env-paths": "^2.2.1", "execa": "^5.1.1", "fdir": "^6.2.0", "ignore": "^5.3.0", "object-treeify": "1.1.33", "open": "^8.4.2", "picomatch": "^4.0.4", "systeminformation": "^5.22.11", "undici": "^7.11.0", "which": "^4.0.0", "yocto-spinner": "^1.1.0" }, "bin": { "dotenvx": "src/cli/dotenvx.js" } }, "sha512-/BITOC9dmS/edY2zQwZNicQ059O6RKabtQfyEafV0nGtfYRNHYy1DIPiYVcov40+tob9hfmBnbR963dS+EQ1DQ=="],
 

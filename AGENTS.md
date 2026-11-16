@@ -30,7 +30,7 @@ which one you are changing.
 | Changing… | Goes in |
 | --- | --- |
 | Capture, checks, reports, the `parity` command surface | `packages/parity/` — obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must update `packages/parity/docs/` |
-| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | `packages/vtex-cms/` — its `README.md` is the reference; parity only mounts the command tree |
+| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | **Not this repo** — the `decocms/vtex-cms` repo, published as `@decocms/vtex-cms`; its `README.md` is the reference. Parity depends on it from npm and only mounts the command tree (`packages/parity/src/cli.ts`) |
 | Moving a product catalog between commerce platforms (`parity catalog` / `catalog`) | `packages/catalog/` — sources and targets are independent modules joined by `src/model.ts`; a module never imports another (`tests/boundaries.test.ts`). Its `README.md` is the reference; parity only mounts the command tree |
 | How a migration is *orchestrated* (phases, agent roles, prompts, knowledge) | root `skills/` + `agents/` + `commands/` + `hooks/` |
 
@@ -51,8 +51,9 @@ packages/parity/src/
   learned/          learned-selectors lifecycle (origin, staleness, promotion)
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
 
-packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a target CMS);
-                        standalone bin `vtex-cms`, mounted in parity as `parity cms`
+@decocms/vtex-cms       VTEX Content Platform CLI (the only write path to a target CMS);
+                        an npm dependency from the decocms/vtex-cms repo — standalone bin
+                        `vtex-cms`, mounted in parity as `parity cms`
 
 packages/catalog/src/   catalog migration CLI (the only write path to a target commerce catalog);
   model.ts              the canonical catalog — the one contract between sources and targets
@@ -81,6 +82,9 @@ root/
   `bun install`, then `bun run build | check | test | lint | fmt` (each delegates
   with `--filter='./packages/*'`). Just the CLI:
   `bun run --filter=./packages/parity <script>`.
+- **To run parity against a local `vtex-cms` checkout**, `bun link` in that checkout,
+  then `bun link @decocms/vtex-cms` in `packages/parity`. Otherwise parity runs the
+  version pinned in `bun.lock`; `bun update @decocms/vtex-cms` moves it.
 - **The plugin layer has no build step.** Agents/skills/commands are Markdown +
   YAML front-matter, read by Claude Code directly. Validate by reading, plus
   `bun run check-refs`.
