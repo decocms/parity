@@ -42,16 +42,28 @@ The base is `state.source.reconciledTo.sha ?? state.source.snapshot.sha`.
 Via `runner`:
 
 ```
-git -C <source.repo> fetch --quiet
-git -C <source.repo> log --oneline <base>..@{upstream} -- . ':!.deco'
+parity drift --json
 ```
 
+It reads `source.repo` and the base (`reconciledTo.sha ?? snapshot.sha`) from
+`.parity/migration.json`, fetches, and prints one JSON object. It never writes
+the state file. Pass `--source`/`--base` only to override what the file says.
 `.deco/` is excluded on purpose: published CMS content has its own sync and is
-not ported by hand.
+not ported by hand — the command applies that exclusion itself.
 
-**Zero commits** → record `reconciledTo = { sha: <upstream HEAD>, at, report: null }`,
-say so, move on. **Otherwise**, show the user the count and the list before
-doing anything — it is their store, and the size decides the plan.
+Read the exit code **and** the JSON:
+
+- **exit 2 / `{ "error": { code, message } }`** — it could not tell (no base,
+  not a git repo, unknown base, no upstream, fetch failed, history rewritten).
+  **Stop and tell the user the `message`.** This is not zero drift; never
+  record `reconciledTo` or move on from an exit 2. Fix the cause (clone the
+  repo, set an upstream, restore network) and re-run.
+- **exit 0, `commits: 0`** → record
+  `reconciledTo = { sha: <head.sha>, at, report: null }`, say so, move on.
+- **exit 1** → show the user `commits`, `commitList` (sha, subject, date) and
+  `groups` (changed files per path group) before doing anything — it is their
+  store, and the size decides the plan. `files[]` has the per-file status
+  (renames carry `oldPath`). `head.sha` is the source head for Step 4.
 
 ### Step 3 — reconcile
 
@@ -77,8 +89,7 @@ manifest as each returns; that is what makes a resume pick up where it stopped.
 
 **Any other source kind** (`vtex-io`, or no `deco-migrate` history) — there is
 no codemod pair to learn translation rules from, so there is no
-`deco-reconcile` run. Hand the user the Step 2 list, grouped by the paths it
-touches, and ask which to port. Each accepted change goes to `porter` as an
+`deco-reconcile` run. Hand the user the Step 2 `commitList` and its `groups`, and ask which to port. Each accepted change goes to `porter` as an
 ordinary component port. Do not guess on their behalf.
 
 ### Step 4 — close the round
