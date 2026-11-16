@@ -23,6 +23,8 @@ import type {
 } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { unitCounts } from "./lib/counts.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * `run`'s visual module, on the `parity heatmap` engine.
@@ -59,8 +61,8 @@ import { pairCaptures } from "./lib/pairing.ts";
  *    250×200 — a banner, a shelf, a section pushed down) is high; ≥ 2,500
  *    (about a 50×50 button or line of text) is medium; smaller is low.
  */
-const HIGH_REGION_PIXELS = 50_000;
-const MEDIUM_REGION_PIXELS = 2_500;
+const HIGH_REGION_PIXELS = TOLERANCES.visual.highRegionPixels.value;
+const MEDIUM_REGION_PIXELS = TOLERANCES.visual.mediumRegionPixels.value;
 
 export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Severity {
   if (f.type === "horizontal-overflow") return "high";
@@ -77,7 +79,7 @@ export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Se
  * heatmap` keeps them — it is a zero-tolerance gate by contract — but `run`
  * files issues people triage, and a speck is not one.
  */
-export const MIN_REGION_PIXELS = 9;
+export const MIN_REGION_PIXELS = TOLERANCES.visual.minRegionPixels.value;
 
 /**
  * A region that cannot be a defect anyone would see: a speck, or an element
@@ -443,6 +445,20 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     durationMs: Date.now() - start,
     summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
+    // `failed` pages were not compared (#410), so they are inconclusive, not clean. The only path
+    // that sets `inconclusive` on a `visual:heatmap:` issue is an unscoped expected-divergence
+    // rule matching the finding (`matchExpectedDivergence` above): a recorded decision on a page
+    // the heatmap DID judge, so it keeps the page in `compared` and passed. "Could not judge"
+    // (noise, mask coverage, size mismatch) is `visual:inconclusive:`, which is NOT listed here
+    // and lands the page in `inconclusive` via its `failed` verdict.
+    ...unitCounts({
+      unit: "page-pair",
+      judged: results.filter((r) => r.verdict !== "failed").map((r) => r.pageKey),
+      unjudged: results.filter((r) => r.verdict === "failed").map((r) => r.pageKey),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("visual:heatmap:") || i.id.startsWith("visual:sections-expected:"),
+    }),
     data: { visualDiff: summary },
   };
 }

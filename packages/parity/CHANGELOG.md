@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fetches the checks made) as a versioned recording, the input a later replay needs. The run's
   result is unchanged. Contains full page HTML and screenshots: do not commit. See
   `docs/reports.md`.
+* **Compared / passed counts per check and per module.** `CheckResult` gains optional `unit`,
+  `compared`, `passed` and `inconclusive`; `moduleVerdicts[]` gains `counts` (one row per unit) and
+  `checksCounting`. Populated for http-status-parity, html-structural-diff, network-summary-delta,
+  image-loading-health, lazy-section-presence, web-vitals-mobile, banner-aspect-ratio,
+  visual-regression-keyframes, purchase-journey-flow (and lighthouse-scores in `parity vitals`).
+  Rendered in the CLI summary, the HTML checks and **Why NN?** tables and the `parity pr` modules
+  table; `—` where a check or module does not count, `nothing compared` where it counted zero.
+  Reporting only: scores, statuses and findings are unchanged. Old `report.json` files still parse.
+* **`src/checks/tolerances.ts`** — one table of the pass/fail tolerances that were file-local
+  constants and inline literals across `src/checks` and `src/diff`, each with a unit, a basis
+  (`measured` / `spec` / `assumed`) and a note. No value changed.
 
 ### Changed
 

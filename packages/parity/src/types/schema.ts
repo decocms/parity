@@ -413,6 +413,23 @@ export const CheckResult = z.object({
   summary: z.string(),
   data: z.record(z.string(), z.unknown()).optional(),
   issues: z.array(Issue),
+  /**
+   * Audit counts — what the check actually judged, so a report can say "142 of 147 page pairs
+   * passed" instead of only listing failures. All four are optional and travel together: a check
+   * with no natural unit (one-shot site checks, link health) sets none, and an old report.json
+   * has none. ABSENT means "this check does not count" and renders as `—`; `compared: 0` means it
+   * counted and found nothing to compare, which renders as "nothing compared" and is never a pass.
+   * Rules and the invariants (`passed <= compared`, `compared + inconclusive <=` units given)
+   * live in `src/checks/lib/counts.ts`.
+   */
+  /** Units the check judged. */
+  compared: z.number().int().nonnegative().optional(),
+  /** Of `compared`, units with no live (non-inconclusive, non-accepted) issue. */
+  passed: z.number().int().nonnegative().optional(),
+  /** Units withheld or unjudgeable — NOT in `compared`, NOT passed. */
+  inconclusive: z.number().int().nonnegative().optional(),
+  /** What one unit is: `page-pair` | `flow-step` | ... A free string so a newer unit still parses here. */
+  unit: z.string().optional(),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
@@ -661,6 +678,30 @@ export const ModuleVerdict = z.object({
   pagesAnalyzed: z.number(),
   /** `score` before the cap at 79 (`capTriggers`). Optional: absent on reports written before it existed. */
   uncappedScore: z.number().optional(),
+  /**
+   * Audit counts of this module's checks that report them, ONE ROW PER UNIT: page pairs and flow
+   * steps are not the same thing and are never added together. Each row is JUDGEMENTS summed over
+   * checks, not distinct units: 3 checks over the same 5 page pairs sum to 15. Never present it as
+   * a page count. Absent when no check in the module counts (and on old reports) — render `—`,
+   * not `0/0`.
+   */
+  counts: z
+    .array(
+      z.object({
+        unit: z.string(),
+        compared: z.number(),
+        passed: z.number(),
+        inconclusive: z.number(),
+        /** How many of the module's checks contributed to this row. */
+        checks: z.number(),
+      }),
+    )
+    .optional(),
+  /**
+   * How many of `checksRun` report counts at all; the rest (`checksRun - checksCounting`) are not
+   * covered by `counts`, so a module total is never read as covering them. Absent = none do.
+   */
+  checksCounting: z.number().optional(),
 });
 export type ModuleVerdict = z.infer<typeof ModuleVerdict>;
 

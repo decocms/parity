@@ -13,6 +13,7 @@ import {
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
+import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import {
   applyAcceptedFindings,
@@ -2391,6 +2392,17 @@ function printSummary(
       })
       .join(" · ");
     console.log(`     modules: ${perModule} → composite ${score}`);
+    // Audit counts: only modules that have some, then one line naming the rest so "not measured"
+    // stays visible without a line each. Judgements summed over checks, not distinct pages.
+    const counted = run.moduleVerdicts.filter((mv) => mv.counts && mv.counts.length > 0);
+    for (const mv of counted) {
+      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun);
+      console.log(`     ${chalk.dim(`${mv.module} ${line}`)}`);
+    }
+    const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
+    if (uncounted.length > 0) {
+      console.log(`     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`);
+    }
   }
   if (run.visualDiff) {
     const vd = run.visualDiff;

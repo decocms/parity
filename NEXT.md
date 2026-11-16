@@ -625,6 +625,40 @@ dependency rather than effort: a scheduled job that runs it and opens an issue w
   with an upstream; a CI job has neither the credentials nor the clone today.
 - Nothing here writes state: advancing `reconciledTo` stays at the end of a reconcile round.
 
+## 21. Compared / passed counts — what still reports none
+
+`CheckResult.compared | passed | inconclusive | unit` (`src/checks/lib/counts.ts`) landed for the
+checks whose unit is an unambiguous page pair or flow step: http-status-parity, html-structural-diff,
+network-summary-delta, image-loading-health, lazy-section-presence, web-vitals-mobile,
+banner-aspect-ratio, visual-regression-keyframes, purchase-journey-flow, and lighthouse-scores
+(which runs only under `parity vitals`, not in `ALL_CHECKS`). These still report none:
+
+- **Page-pair checks left for a per-check read of their `continue`s** — each skips pairs for
+  reasons that are "not applicable", not "not judged", and counting them as passed would overclaim:
+  `section-order-parity` (skips when prod/cand sets differ — "a presence issue, not ours"),
+  `third-party-scripts-parity` (skips pairs with no network on either side; its staging-vendor issues
+  are inconclusive but also a finding), `picture-missing-dims` (scans cand only, no prod unit),
+  `meta-seo-parity`, `content-structure` (editorial pages only, others not a unit),
+  `analytics-beacon-parity`, `console-errors-baseline`, `redirects-parity`, `favicon-parity`,
+  `font-parity`, `ssr-no-js`, `not-found-parity`, `plp-pagination`, `pdp-gallery-related`,
+  `pdp-breadcrumbs`, `cookie-cep-modal-cls`. Each needs a decision on what "judged" means for it.
+- **Flow checks judged per viewport/term, not per step**: `search-presence`, `search-autocomplete`,
+  `search-results`, `search-no-results`, `cart-interactions-flow`, `login-flow`, `plp-sorting`,
+  `spa-navigation-flow`, `serverfn-hover-flood`, `cart-reveal-mode-divergence`, `sweep-flows`. The
+  natural unit is a (flow, viewport) or a probe, and `Issue.page` is not set for them (`plp-sorting` aside), so
+  attribution would go through issue ids as purchase-journey's does. Mixed units inside one check
+  (a viewport and a step) were not worth guessing.
+- **No natural unit** (one-shot or aggregate): `cache-coverage`, `seo-deep-audit` (site-level files
+  plus per-page audits), `footer-links-health` and `nav-links-health` (units are links, probed once
+  from the home page).
+- **Deck**: `report/deck-model.ts` does not read the counts yet.
+- **Accepted findings on flow checks**: `recountPassed` attributes a page-less live issue by its id,
+  which is right for purchase-journey (one live issue per step) and would need a `unitOf` hook for
+  a flow check with several issues per unit.
+
+Also open: single-site runs (`parity e2e`) pair nothing, so every counting page-pair check there
+reads `nothing compared`. That is true, but the table has no way to say "not applicable".
+
 ---
 
 ## Priority order for a follow-up PR
