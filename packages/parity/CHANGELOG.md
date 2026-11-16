@@ -14,6 +14,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fetches the checks made) as a versioned recording, the input a later replay needs. The run's
   result is unchanged. Contains full page HTML and screenshots: do not commit. See
   `docs/reports.md`.
+* **Compared / passed counts per check and per module.** `CheckResult` gains optional `unit`,
+  `compared`, `passed` and `inconclusive`; `moduleVerdicts[]` gains `counts` (one row per unit) and
+  `checksCounting`. Populated for http-status-parity, html-structural-diff, network-summary-delta,
+  image-loading-health, lazy-section-presence, web-vitals-mobile, banner-aspect-ratio,
+  visual-regression-keyframes, purchase-journey-flow (and lighthouse-scores in `parity vitals`).
+  Rendered in the CLI summary, the HTML checks and **Why NN?** tables and the `parity pr` modules
+  table; `—` where a check or module does not count, `nothing compared` where it counted zero.
+  Reporting only: scores, statuses and findings are unchanged. Old `report.json` files still parse.
+* **`src/checks/tolerances.ts`** — one table of the pass/fail tolerances that were file-local
+  constants and inline literals across `src/checks` and `src/diff`, each with a unit, a basis
+  (`measured` / `spec` / `assumed`) and a note. No value changed.
+* **Route discovery without a sitemap.** With no usable `/sitemap.xml` and no
+  `--pages`, capture follows same-origin links (nav and footer first, then content,
+  two levels, `robots.txt`-respecting), groups them into templates and captures one
+  representative per template, capped. `migration-plan.json` gains `discovery`
+  (`sitemap` | `links` | `explicit`, profile + evidence, templates with example
+  URLs, what the cap left out). All plan additions are optional, so existing plans
+  still load and `parity plan merge` carries them.
 * **`parity replay <dir>`** re-runs the checks on a `--record` recording with no browser and scores
   them with the same code as `parity run`. `--expect` / `--update-expected` pin the outcome (check
   statuses, issue ids, verdict status) in `<dir>/expected.json`; exit 2 means nothing could be
@@ -26,6 +44,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A candidate page that was never captured is no longer a status divergence.**
+  A capture that recorded no HTTP answer (status 0: timeout, refused connection)
+  made `http-status-parity` file a critical `prod=200 cand=0`. It is now one
+  inconclusive `http-status:not-captured:<page>` finding naming the side and the
+  capture's duration, the pair is not counted as compared and the check is `warn`.
+  Pair-diffing checks with no HTML guard (console, network summary, web vitals,
+  redirects, third-party scripts, analytics beacon) withhold such a pair through
+  `withCapturedPairs`. The run gains a `cand-pages-not-captured` /
+  `prod-pages-not-captured` caveat listing the paths. A real 404/500 is unchanged.
+* **A section crash is no longer labelled `[hydration]`.** The console classifier
+  matched `/hydrat/` and the `useDevice`/`usePlatform` hook names anywhere in the
+  message. Hydration now means React's own messages (and minified #418/#423/#425);
+  an error-boundary crash is `[section-crash]`, same severity, with the section
+  and thrown error in the summary and a note that stack line numbers come from the
+  capture-time build. Issue ids are unchanged.
+* **A page-height difference is a finding.** Same width, different height was an
+  inconclusive low issue that cost nothing, so a candidate missing half a page
+  could out-score one that matched. It is now `visual:height:<page>` (low under
+  50 px and 2%, high from 10% of prod's height), still without a pixel diff, and
+  `visual:inconclusive:<page>` is no longer emitted for those pages. The run
+  summary splits not-compared pages (`height differs` / `not captured` / `other`).
+  Scores of runs with such pages go down; that is intended.
+* **`Issue.page` is the `path::viewport` key everywhere.** plp-pagination,
+  plp-sorting, not-found-parity, pdp-breadcrumbs, pdp-gallery-related,
+  cookie-cep-modal-cls, footer-links-health and http-status orphans filed a full
+  URL; it moved to `details`.
+* **`parity capture` no longer inventories placeholders as if they were the page.**
+  On a deco (Fresh + htmx) content site the plan listed 4 of the home page's 10
+  sections, 2 pages of a 13-route site, one section twice, and names that
+  contradicted the markup (an about-us block named `cta-banner`, video embeds
+  `testimonials-carousel`, a blog listing typed `plp`). Four causes, each fixed:
+  - Sections are found by what the page declares: `data-manifest-key` /
+    `data-section` give the component its name and a `liveType`, with
+    `nameFrom: "manifest"`; guessed names are `nameFrom: "heuristic"` and the LLM
+    relabel pass never touches a declared one.
+  - One component per live section: a lazy wrapper holding only the section is
+    recorded as `wrapperSelector`, and the list/slides inside a section become its
+    `children` rather than sibling rows.
+  - Deferred sections are resolved before inventory (scroll, then a direct request
+    of the `hx-get` URL, nested, depth-capped). Each component records
+    `deferred: rendered | fetched`; each page records a `deferral` with counts and
+    the unresolved selectors, and `complete: false` marks a partial inventory.
+    `parity html` resolves them too (`--no-resolve-deferred` opts out).
+  - Per-component screenshots cropped the shared full-page capture at
+    viewport-relative coordinates after scrolling the component into view, so every
+    component below the first screen showed the wrong region (a neighbouring
+    section). The crop now uses page coordinates.
+* **Page kind has evidence.** A storefront kind (`plp`, `pdp`) is only assigned on
+  a `commerce` site profile; a content site's listing or about page is `other`.
+  `pages[].kindEvidence` records the decision. `category-auto` no longer hard-codes
+  `plp`.
 * **`checks[]`, and the `issues[]` derived from it, are in registration order** instead of
   completion order, so `report.json` and the JSONL stream no longer reorder between runs of the
   same input. Results still land in the crash-safety array as each check finishes.

@@ -13,6 +13,7 @@ import {
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
+import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
@@ -51,6 +52,7 @@ import {
 } from "../llm/models.ts";
 import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
+import { notComparedText } from "../report/visual-split.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
   type RunPaths,
@@ -2357,14 +2359,28 @@ function printSummary(
       })
       .join(" · ");
     console.log(`     modules: ${perModule} → composite ${score}`);
+    // Audit counts: only modules that have some, then one line naming the rest so "not measured"
+    // stays visible without a line each. Judgements summed over checks, not distinct pages.
+    const counted = run.moduleVerdicts.filter((mv) => mv.counts && mv.counts.length > 0);
+    for (const mv of counted) {
+      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun);
+      console.log(`     ${chalk.dim(`${mv.module} ${line}`)}`);
+    }
+    const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
+    if (uncounted.length > 0) {
+      console.log(`     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`);
+    }
   }
   if (run.visualDiff) {
     const vd = run.visualDiff;
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");
     const parityLabel = vd.parityOk ? chalk.green("OK") : chalk.red("DIFFS");
     const cacheNote = vd.pagesFromCache > 0 ? chalk.dim(` · ${vd.pagesFromCache} cached`) : "";
+    // `pass` + `diffs` are the compared pages; the rest never reached a pixel diff, and "0 diffs"
+    // beside them read as a clean visual module (see visual-split.ts).
+    const notCompared = vd.pagesFailed > 0 ? ` · ${chalk.yellow(notComparedText(vd))}` : "";
     console.log(
-      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${cacheNote}`,
+      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${notCompared}${cacheNote}`,
     );
   }
   if (run.topIssues.length > 0) {

@@ -20,6 +20,7 @@ import type {
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost } from "./lib/staging.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 const SEVERITY_ORDER: Record<Severity, number> = {
   critical: 0,
@@ -497,7 +498,7 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
   if (prodUrls.length === 0) return out;
 
   const diff = diffSitemap(prodUrls, candUrls);
-  if (diff.countPct < -0.05) {
+  if (diff.countPct < TOLERANCES.network.sitemapCountDrop.value) {
     out.push({
       id: "seo:sitemap-url-count",
       severity: "medium",
