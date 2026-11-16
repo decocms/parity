@@ -584,7 +584,7 @@ written to the plan:
 | Elapsed time per store | about a month | days |
 | Components reused from the library vs built | 0 | rising, store over store |
 | Compute cost per store | unmeasured | tracked, and the dominant cost line |
-| Score delta across two runs of unchanged code | unmeasured | <1 point |
+| Score delta across two runs of unchanged code | 0 for the same input replayed twice (`tests/determinism/`, enforced); two live captures of an unchanged site still unmeasured | <1 point |
 
 If Arc 1 does not move the first metric, the ordering in §4 is wrong.
 

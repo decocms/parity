@@ -393,6 +393,10 @@ animations were real but they were not what moved those pixels.
 
 Still open from the original idea: pinning `Math.random` / `Date.now`.
 
+Measured since: the checks themselves are deterministic on a frozen input (a recording replayed
+twice is identical, `tests/determinism/`), so any run-to-run score movement comes from capture.
+Two live captures of an unchanged site have not been compared.
+
 ### 16h. `position: fixed` elements are captured unreliably — DONE
 
 `captureSectionScreenshot` took a full-page screenshot and cropped it by
