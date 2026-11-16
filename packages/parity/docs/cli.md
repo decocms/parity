@@ -569,7 +569,7 @@ and a run without the pass reports the check as `skipped`.
 
 Not compared is not all "could not tell". **Same width, different height is a
 measured difference**, filed as a real finding, `visual:height:<page>` — `page
-height differs: prod 1440×2171 → cand 2169 px (Δ -2 px, -0.1%)` — with severity
+height differs: prod 2171 px, cand 2169 px (Δ -2 px, -0.1%)` — with severity
 scaled to the page's own height: low under 50 px *and* 2% (a margin, rounding),
 high from 10% (a block of content missing or extra), medium between; no critical
 tier. The pixel diff is still skipped for that pair and the page stays `failed`
