@@ -32,6 +32,7 @@ import {
 } from "../migrate/deferred.ts";
 import {
   type PlanDiscovery,
+  autoUrlRejection,
   decidePageKind,
   discoverRoutesFromLinks,
   fetchRobotsViaPage,
@@ -405,12 +406,13 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let linkDiscovery: Awaited<ReturnType<typeof discoverRoutesFromLinks>> | null = null;
       let profile: SiteProfile = "commerce";
       let profileEvidence = "";
+      let autoPages: NonNullable<PlanDiscovery["autoPages"]> = {};
       try {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
         ({ profile, evidence: profileEvidence } = siteProfileWithEvidence(opts.url, homeHtml));
-        resolvedPages = await resolvePages(
+        ({ pages: resolvedPages, auto: autoPages } = await resolvePages(
           page,
           opts.url,
           pageTokens,
@@ -418,7 +420,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           platform,
           profile,
           profileEvidence,
-        );
+        ));
         sitemapUrls = await discoverSitemapUrls(page, opts.url);
         // No sitemap and no pinned page list: the site's own navigation is the
         // next best map. Read AFTER lazy content resolved — a deferred header
@@ -469,6 +471,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         pages: sitemapUrls.length ? "sitemap" : linkDiscovery ? "links" : "explicit",
         siteProfile: profile,
         profileEvidence,
+        ...(Object.keys(autoPages).length ? { autoPages } : {}),
         ...(linkDiscovery ? { links: linkDiscovery.discovery } : {}),
       };
       if (sampled.length) {
@@ -1006,7 +1009,7 @@ export async function captureViewportVariants(
   }
 }
 
-async function resolvePages(
+export async function resolvePages(
   page: Page,
   baseUrl: string,
   tokens: string[],
@@ -1014,34 +1017,60 @@ async function resolvePages(
   platform: Platform,
   profile: SiteProfile,
   profileEvidence: string,
-): Promise<ResolvedPage[]> {
+): Promise<{ pages: ResolvedPage[]; auto: NonNullable<PlanDiscovery["autoPages"]> }> {
   const out: ResolvedPage[] = [];
-  // PLP comes from the home HTML we already loaded via the browser — no fetch.
-  const plp = pickPlpFromHomeHtml(homeHtml, baseUrl);
+  const auto: NonNullable<PlanDiscovery["autoPages"]> = {};
+  const origin = new URL(baseUrl).origin;
+  const notFound = (token: string, tried: string[], reason: string) => {
+    auto.notFound = [...(auto.notFound ?? []), { token, tried, reason }];
+    console.warn(
+      chalk.yellow(`  ⚠ ${token}: ${reason}${tried.length ? ` (tried ${tried.join(", ")})` : ""}`),
+    );
+  };
+  // An auto-detected URL becomes a page row only if it is a real, same-origin path that answers
+  // 2xx. `browserFetchText` returns null for non-2xx.
+  const usable = async (url: string): Promise<string | null> =>
+    autoUrlRejection(url, origin) ??
+    ((await browserFetchText(page, url)) === null ? "did not answer 2xx" : null);
   const withKind = (path: string, url: string): ResolvedPage => {
     const d = decidePageKind(pathOf(url), profile, profileEvidence);
     return { path, url, kind: d.kind, kindEvidence: d.evidence };
   };
+  // On a content site there is no category or product page to detect: skip both, and say so.
+  const autoTokens = tokens.filter((t) => t === "category-auto" || t === "pdp-auto");
+  const skipAuto = profile === "content" && autoTokens.length > 0;
+  if (skipAuto) {
+    auto.skipped = {
+      tokens: [...new Set(autoTokens)],
+      reason: `site profile is content (${profileEvidence}); there is no category or product page to auto-detect`,
+    };
+    console.log(chalk.dim(`  ${auto.skipped.tokens.join(", ")}: skipped — ${auto.skipped.reason}`));
+  }
+
+  // PLP comes from the home HTML we already loaded via the browser — no fetch.
+  const plpCandidate = skipAuto ? null : pickPlpFromHomeHtml(homeHtml, baseUrl);
+  let plp: string | null = null;
+  let plpTried: string[] = [];
+  if (plpCandidate) {
+    plpTried = [plpCandidate];
+    const why = await usable(plpCandidate);
+    if (why === null) plp = plpCandidate;
+    else plpTried = [`${plpCandidate} (${why})`];
+  }
 
   for (const token of tokens) {
     if (token === "category-auto") {
+      if (skipAuto) continue;
       // Hard-coded "plp" here used to label whatever the home linked to as a
       // storefront category, on a blog as much as on a store.
       if (plp) out.push(withKind(token, plp));
-      else console.warn(chalk.yellow("  ⚠ category-auto: nenhuma PLP descoberta na home"));
+      else notFound(token, plpTried, "no valid category page found on the home page");
       continue;
     }
     if (token === "pdp-auto") {
-      if (profile === "content") {
-        console.log(
-          chalk.dim(
-            `  pdp-auto: skipped — site profile is content (${profileEvidence}); there is no product page to find`,
-          ),
-        );
-        continue;
-      }
+      if (skipAuto) continue;
       if (!plp) {
-        console.warn(chalk.yellow("  ⚠ pdp-auto: sem PLP pra derivar PDP"));
+        notFound(token, [], "no category page to derive a product page from");
         continue;
       }
       // Navigate + read the RENDERED PLP DOM (client-rendered product grids
@@ -1055,14 +1084,15 @@ async function resolvePages(
         html = await browserFetchText(page, plp);
       }
       const pdp = html ? firstProductHref(html, plp, platform) : null;
-      if (pdp)
+      const why = pdp ? await usable(pdp) : "no product link on the category page";
+      if (pdp && why === null)
         out.push({
           path: token,
           url: pdp,
           kind: "pdp",
           kindEvidence: "first product link on the PLP found by pdp-auto",
         });
-      else console.warn(chalk.yellow("  ⚠ pdp-auto: nenhum produto encontrado na PLP"));
+      else notFound(token, pdp ? [`${pdp} (${why})`] : [plp], why ?? "no product found");
       continue;
     }
     try {
@@ -1072,7 +1102,7 @@ async function resolvePages(
       /* skip unparseable literal */
     }
   }
-  return out;
+  return { pages: out, auto };
 }
 
 function pathOf(url: string): string {

@@ -108,7 +108,10 @@ structure the section swallows (a carousel's list and slides, the nav in a
 header) is listed under `children` instead of becoming sibling rows, and the
 evidence (`screenshot.png`, `component.html`, `styles.json`) is taken from the
 section root. When the same type appears more than once, the plan row is the
-type: first instance's selector, `instances` counts them.
+type: first instance's selector, `pages` says on how many captured pages it
+appears, and `pages[].instances` gives the per-page count where a page holds more
+than one (a type that appears once on each of nine pages is `pages: 9`, not nine
+things to port).
 
 ### Page kinds and the site profile
 
@@ -118,7 +121,12 @@ department as well as an "about" or "blog" page. A storefront kind (`plp`,
 `commerce` / `content`, from the commerce backend and platform signals in the
 home HTML) is `commerce`. On a `content` site those pages are `other`, and the
 decision is written to `pages[].kindEvidence` so a reader can see what was
-considered. `pdp-auto` is skipped on a content site.
+considered. On a content site `category-auto` and `pdp-auto` are skipped (there is
+no category or product page to detect) and `discovery.autoPages.skipped` says so.
+An auto-detected URL only becomes a page row if it is a real same-origin path that
+answers 2xx; template syntax (`${`, `{{`, `%7B`, `<%`, as in a script's string
+literal) is rejected. When nothing valid is found, `discovery.autoPages.notFound`
+records the token, what was tried and why it failed, instead of a row.
 
 ### Route discovery without a sitemap
 
@@ -463,7 +471,7 @@ capture:
 - `selector` — the captured CSS selector, so a per-component validation command
   can be built without re-reading the capture.
 - `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
-  `fetched`), `children`, `instances` — what the page declared the component to be
+  `fetched`), `children`, `pages` — what the page declared the component to be
   and how it was obtained; see "What the page says about itself". All optional.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.

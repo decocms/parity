@@ -115,14 +115,52 @@ describe("buildMigrationPlan — what the capture learned about itself", () => {
     expect(row("hero-banner").liveType).toBeUndefined();
   });
 
-  it("the same declared type seen twice is ONE row: first instance's evidence, instances counted, fetched wins", () => {
+  it("the same declared type seen twice is ONE row: first instance's evidence, fetched wins", () => {
     expect(plan.components.filter((c) => c.name === "cards")).toHaveLength(1);
     expect(row("cards")).toMatchObject({
       selector: "#cards",
-      instances: 2,
       deferred: "fetched",
       children: [{ role: "carousel", selector: "#cards ul" }],
     });
+  });
+
+  it("a type on several pages is one row with a page count; per-page counts live on the page", () => {
+    // `blog` appears 4x on each of three pages (a structural repeat per page): 3 pages, never "12 things".
+    const blog = (n: number) => manifest("blog", { repeated: n });
+    const p = build(
+      bundle({
+        components: [blog(4)],
+        pages: [
+          { path: "/a", kind: "other", components: [blog(4)] },
+          { path: "/b", kind: "other", components: [blog(4)] },
+          { path: "/c", kind: "other", components: [blog(4), manifest("cards")] },
+          { path: "/d", kind: "other", components: [] },
+        ] as never,
+      }),
+    );
+    expect(p.components.find((c) => c.name === "blog")).toMatchObject({ pages: 3 });
+    expect(p.components.find((c) => c.name === "blog")).not.toHaveProperty("instances");
+    expect(p.pages.map((x) => x.instances)).toEqual([
+      { blog: 4 },
+      { blog: 4 },
+      { blog: 4 },
+      undefined,
+    ]);
+    // two different-signature captures of one type on a page add up on that page
+    const two = build(
+      bundle({
+        components: [manifest("cards")],
+        pages: [
+          {
+            path: "/",
+            kind: "home",
+            components: [manifest("cards"), manifest("cards", { repeated: 2 })],
+          },
+        ] as never,
+      }),
+    );
+    expect(two.pages[0]!.instances).toEqual({ cards: 3 });
+    expect(two.components[0]!.pages).toBe(1);
   });
 
   it("every row is written pending", () => {
@@ -160,7 +198,7 @@ describe("buildMigrationPlan — what the capture learned about itself", () => {
     for (const c of old.components) {
       expect(c.liveType).toBeUndefined();
       expect(c.deferred).toBeUndefined();
-      expect(c.instances).toBeUndefined();
+      expect(c.pages).toBeUndefined();
     }
   });
 });

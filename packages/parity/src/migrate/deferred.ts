@@ -97,7 +97,7 @@ export function sectionMarkupFromRender(response: string): string | null {
 
 /** Strip the markers this module puts on the live DOM, so they never reach a component's evidence. */
 export function stripParityMarkers(html: string): string {
-  return html.replace(/ data-parity-(?:dfr-id|dfr-depth|deferred)="[^"]*"/g, "");
+  return html.replace(/ data-parity-(?:dfr-id|dfr-depth|dfr-next|deferred)="[^"]*"/g, "");
 }
 
 export interface ResolveOptions {

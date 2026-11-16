@@ -130,6 +130,14 @@ export interface PlanDiscovery {
   pages: "sitemap" | "links" | "explicit";
   siteProfile?: SiteProfile;
   profileEvidence?: string;
+  /**
+   * What the `category-auto` / `pdp-auto` tokens did. Auto-detection either yields a page row or
+   * says why not here, so a missing PLP/PDP is a recorded finding rather than silence.
+   */
+  autoPages?: {
+    skipped?: { tokens: string[]; reason: string };
+    notFound?: { token: string; tried: string[]; reason: string }[];
+  };
   links?: {
     /** Distinct same-origin paths seen across the levels read. */
     discovered: number;
@@ -265,4 +273,23 @@ export function siteProfileWithEvidence(
         : `commerce platform: ${platform}`
       : "no commerce backend or storefront platform signal in the home HTML";
   return { profile, evidence };
+}
+
+/** Template or placeholder syntax: what a script's string literal looks like when scraped as an href. */
+export const TEMPLATED_URL = /\$\{|\{\{|%7B|<%/i;
+
+/**
+ * Why an auto-detected URL may not become a page row, or null when it may. The `href="..."` scan
+ * behind `category-auto` reads the whole HTML, scripts included, so `${e}` inside a script became
+ * `/$%7Be%7D` and then a page with no components. Same-origin and "answers 2xx" are checked by the
+ * caller (the latter needs the browser); this is the part that needs no network.
+ */
+export function autoUrlRejection(url: string, origin: string): string | null {
+  if (TEMPLATED_URL.test(url)) return "contains template/placeholder syntax";
+  try {
+    if (new URL(url).origin !== origin) return "not same-origin";
+  } catch {
+    return "not a valid URL";
+  }
+  return null;
 }

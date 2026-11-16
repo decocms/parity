@@ -130,6 +130,11 @@ export interface PlanPage {
   /** The route template this page stands for, when pages were discovered from links. */
   template?: string;
   /**
+   * Component name to how many live sections of that type THIS page holds, only where more than
+   * one (a row of identical blog cards is one component, N times). Absent = once.
+   */
+  instances?: Record<string, number>;
+  /**
    * What resolving the page's deferred (lazy) content did. When `complete` is false, the
    * component list for this page is PARTIAL: the listed selectors are placeholders whose content
    * was never obtained, and whatever they hold is missing from `components`.
@@ -193,8 +198,12 @@ export interface PlanComponent {
   children?: { role: string; selector: string }[];
   /** How many more were folded than `children` lists. */
   childrenOmitted?: number;
-  /** How many live sections of this type the captured pages hold (the row stands for all of them). */
-  instances?: number;
+  /**
+   * On how many captured pages a declared section type appears. The row is the TYPE and `selector`
+   * points at its first instance; it is not "N things to port". How many times it occurs on one
+   * page is `PlanPage.instances`.
+   */
+  pages?: number;
 }
 
 export interface MigrationPlan {
@@ -271,7 +280,7 @@ export function buildMigrationPlan(input: {
     selector: string;
     extra: Pick<
       PlanComponent,
-      "liveType" | "nameFrom" | "deferred" | "children" | "childrenOmitted" | "instances"
+      "liveType" | "nameFrom" | "deferred" | "children" | "childrenOmitted"
     >;
   };
   const liveByKey = new Map<string, Live>();
@@ -284,7 +293,6 @@ export function buildMigrationPlan(input: {
     // letting the last silently replace it. A guessed role keeps the old
     // last-wins behaviour, which nothing here is entitled to change.
     if (prev?.extra.nameFrom === "manifest" && c.nameFrom === "manifest") {
-      prev.extra.instances = (prev.extra.instances ?? 1) + (c.repeated ?? 1);
       if (c.deferred === "fetched") prev.extra.deferred = "fetched";
       else if (c.deferred && !prev.extra.deferred) prev.extra.deferred = c.deferred;
       continue;
@@ -299,10 +307,22 @@ export function buildMigrationPlan(input: {
         ...(c.deferred ? { deferred: c.deferred } : {}),
         ...(c.children?.length ? { children: c.children } : {}),
         ...(c.childrenOmitted ? { childrenOmitted: c.childrenOmitted } : {}),
-        ...(c.nameFrom === "manifest" ? { instances: c.repeated ?? 1 } : {}),
       },
     });
   }
+  // Declared sections per page: how many live sections of each type a page holds (a structural
+  // repeat collapses N identical sections into one capture with `repeated: N`), and on how many
+  // distinct pages each type appears. Summing across pages into one number is what made a type
+  // that appears once on each of nine pages read as 35 things.
+  const perPage = bundle.pages.map((p) => {
+    const counts = new Map<string, number>();
+    for (const c of p.components ?? []) {
+      if (c.nameFrom !== "manifest") continue;
+      counts.set(key(c.role), (counts.get(key(c.role)) ?? 0) + (c.repeated ?? 1));
+    }
+    return counts;
+  });
+  const pagesWith = (k: string) => perPage.filter((m) => m.has(k)).length;
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
 
@@ -318,6 +338,9 @@ export function buildMigrationPlan(input: {
       file: c.file,
       selector: liveByKey.get(k)?.selector ?? null,
       ...(liveByKey.get(k)?.extra ?? {}),
+      ...(liveByKey.get(k)?.extra.nameFrom === "manifest" && pagesWith(k) > 0
+        ? { pages: pagesWith(k) }
+        : {}),
       reference: null,
       verified: null,
     });
@@ -334,6 +357,7 @@ export function buildMigrationPlan(input: {
       file: null,
       selector: c.selector,
       ...c.extra,
+      ...(c.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
     });
@@ -352,7 +376,7 @@ export function buildMigrationPlan(input: {
     },
     target: { name: bundle.target ?? null },
     ...(bundle.discovery ? { discovery: bundle.discovery } : {}),
-    pages: bundle.pages.map((p) => ({
+    pages: bundle.pages.map((p, i) => ({
       path: p.path,
       kind: p.kind,
       ...(p.kindEvidence ? { kindEvidence: p.kindEvidence } : {}),
@@ -360,6 +384,17 @@ export function buildMigrationPlan(input: {
       // Only a page that HAD deferred content says anything: a page with none
       // carries no field, so its row is exactly what it was before.
       ...(p.deferral && p.deferral.found > 0 ? { deferral: p.deferral } : {}),
+      // Only types occurring more than once on this page; absent = once.
+      ...(() => {
+        const many = [...(perPage[i] ?? [])].filter(([, n]) => n > 1);
+        if (many.length === 0) return {};
+        const names: Record<string, number> = {};
+        for (const [k, n] of many) {
+          const row = components.find((r) => key(r.name) === k);
+          names[row?.name ?? k] = n;
+        }
+        return { instances: names };
+      })(),
       status: "pending" as const,
       // The capture already knows which components each page holds; carrying it here is what
       // makes per-page work possible. Names are resolved back to plan rows through `key()`.

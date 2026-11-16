@@ -3,7 +3,11 @@ import * as cheerio from "cheerio";
 import * as diff from "diff";
 import prettier from "prettier";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { resolveDeferredContent, trackDeferredFromStart } from "../migrate/deferred.ts";
+import {
+  resolveDeferredContent,
+  stripParityMarkers,
+  trackDeferredFromStart,
+} from "../migrate/deferred.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface HtmlOptions {
@@ -227,7 +231,8 @@ async function fetchSnapshot(
           ),
         );
     }
-    return await page.content();
+    // Our bookkeeping attributes are not the site's markup.
+    return stripParityMarkers(await page.content());
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);

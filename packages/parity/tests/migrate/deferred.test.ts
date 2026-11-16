@@ -104,9 +104,9 @@ describe("sectionMarkupFromRender / stripParityMarkers", () => {
   it("removes only our own marker attributes", () => {
     expect(
       stripParityMarkers(
-        '<section data-parity-deferred="fetched" data-parity-dfr-depth="1" id="a" data-x="1">',
+        '<html data-parity-dfr-next="3"><section data-parity-deferred="fetched" data-parity-dfr-depth="1" id="a" data-x="1">',
       ),
-    ).toBe('<section id="a" data-x="1">');
+    ).toBe('<html><section id="a" data-x="1">');
   });
 });
 

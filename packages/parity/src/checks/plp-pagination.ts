@@ -290,6 +290,8 @@ export function pickPlpFromHomeHtml(html: string, homeUrl: string): string | nul
     if (!m) break;
     const href = m[1];
     if (!href) continue;
+    // An href lifted from a script's template string (`${x}`, `{{x}}`) is not a link.
+    if (/\$\{|\{\{|%7B|<%/i.test(href)) continue;
     // Skip non-PLP hrefs
     if (
       /^https?:\/\//.test(href) ||
