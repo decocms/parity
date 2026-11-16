@@ -24,7 +24,7 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |

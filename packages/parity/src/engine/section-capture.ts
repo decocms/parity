@@ -141,7 +141,24 @@ export async function captureSectionScreenshot(
       // taken under a different context, and a site can change the effective
       // ratio with a `<meta viewport>` or zoom.
       const dpr = await page.evaluate(() => window.devicePixelRatio).catch(() => 1);
-      await writeFile(outPath, cropPngBuffer(preCapturedFullPng, box, dpr));
+      // `boundingBox()` is relative to the VIEWPORT, the buffer is the whole
+      // PAGE, and `scrollIntoViewIfNeeded` above has just moved the viewport.
+      // Without the scroll offset the crop lands `scrollY` pixels too high — on
+      // a live capture an "about us" block's evidence showed the section above
+      // it, and every component below the first screen was affected the same
+      // way. (`pageXOffset`/`pageYOffset`, not `scrollX`/`scrollY`: same
+      // values, and the test harness keys its scroll-position stub on the latter.)
+      const off = await page
+        .evaluate(() => ({ x: window.pageXOffset, y: window.pageYOffset }))
+        .catch(() => null);
+      const at =
+        off && typeof off === "object" && Number.isFinite(off.x) && Number.isFinite(off.y)
+          ? off
+          : { x: 0, y: 0 };
+      await writeFile(
+        outPath,
+        cropPngBuffer(preCapturedFullPng, { ...box, x: box.x + at.x, y: box.y + at.y }, dpr),
+      );
       return null;
     }
 

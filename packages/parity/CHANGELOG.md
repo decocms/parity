@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`src/checks/tolerances.ts`** — one table of the pass/fail tolerances that were file-local
   constants and inline literals across `src/checks` and `src/diff`, each with a unit, a basis
   (`measured` / `spec` / `assumed`) and a note. No value changed.
+* **Route discovery without a sitemap.** With no usable `/sitemap.xml` and no
+  `--pages`, capture follows same-origin links (nav and footer first, then content,
+  two levels, `robots.txt`-respecting), groups them into templates and captures one
+  representative per template, capped. `migration-plan.json` gains `discovery`
+  (`sitemap` | `links` | `explicit`, profile + evidence, templates with example
+  URLs, what the cap left out). All plan additions are optional, so existing plans
+  still load and `parity plan merge` carries them.
 
 ### Fixed
 
@@ -54,6 +61,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   plp-sorting, not-found-parity, pdp-breadcrumbs, pdp-gallery-related,
   cookie-cep-modal-cls, footer-links-health and http-status orphans filed a full
   URL; it moved to `details`.
+* **`parity capture` no longer inventories placeholders as if they were the page.**
+  On a deco (Fresh + htmx) content site the plan listed 4 of the home page's 10
+  sections, 2 pages of a 13-route site, one section twice, and names that
+  contradicted the markup (an about-us block named `cta-banner`, video embeds
+  `testimonials-carousel`, a blog listing typed `plp`). Four causes, each fixed:
+  - Sections are found by what the page declares: `data-manifest-key` /
+    `data-section` give the component its name and a `liveType`, with
+    `nameFrom: "manifest"`; guessed names are `nameFrom: "heuristic"` and the LLM
+    relabel pass never touches a declared one.
+  - One component per live section: a lazy wrapper holding only the section is
+    recorded as `wrapperSelector`, and the list/slides inside a section become its
+    `children` rather than sibling rows.
+  - Deferred sections are resolved before inventory (scroll, then a direct request
+    of the `hx-get` URL, nested, depth-capped). Each component records
+    `deferred: rendered | fetched`; each page records a `deferral` with counts and
+    the unresolved selectors, and `complete: false` marks a partial inventory.
+    `parity html` resolves them too (`--no-resolve-deferred` opts out).
+  - Per-component screenshots cropped the shared full-page capture at
+    viewport-relative coordinates after scrolling the component into view, so every
+    component below the first screen showed the wrong region (a neighbouring
+    section). The crop now uses page coordinates.
+* **Page kind has evidence.** A storefront kind (`plp`, `pdp`) is only assigned on
+  a `commerce` site profile; a content site's listing or about page is `other`.
+  `pages[].kindEvidence` records the decision. `category-auto` no longer hard-codes
+  `plp`.
+
 
 ### Changed
 
