@@ -110,6 +110,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A missing tag manager is one finding per page, not four checks' worth.** `analytics-beacon-parity`
+  reports `analytics-beacon:tag-manager-absent:<page>` when prod loaded the GTM container and cand did
+  not, naming the container and the tags that go with it (replaces the per-tag
+  `analytics-beacon:missing:*` ids on that page; with the container present on cand they are
+  unchanged). `third-party-scripts-parity` lowers analytics/marketing vendor origins explained by it
+  to `low` + `inconclusive` (other missing origins keep `high`), and `html-structural-diff`
+  discounts those vendors' `<script>` tags from the script count and lists them once in
+  `html-structural:tag-manager-scripts`. Shared helper: `checks/lib/tag-manager.ts`.
+* **A local dev server counts as a staging host** (`localhost`, `127.0.0.0/8`, `[::1]`,
+  `*.localhost`, prod not local), so the existing staging leniency applies there without a noindex
+  signal; `--cand-is-production` turns it off. On a dev server the consolidated tag-manager finding
+  is `low` + `inconclusive`.
+
 * **`parity run`'s visual module runs on the `parity heatmap` engine — no LLM.**
   The old pass sent screenshot pairs to a vision model and filed what it said.
   On real runs it invented findings — a stat card on neither side, prod and cand
