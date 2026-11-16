@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fetches the checks made) as a versioned recording, the input a later replay needs. The run's
   result is unchanged. Contains full page HTML and screenshots: do not commit. See
   `docs/reports.md`.
+* **`parity replay <dir>`** re-runs the checks on a `--record` recording with no browser and scores
+  them with the same code as `parity run`. `--expect` / `--update-expected` pin the outcome (check
+  statuses, issue ids, verdict status) in `<dir>/expected.json`; exit 2 means nothing could be
+  judged (never a pass). A request the recording never saw fails the check and is named. A corpus
+  suite (`tests/corpus/corpus.test.ts`, `PARITY_CORPUS_DIR`) replays a directory of reviewed
+  recordings kept in a separate private repository. See `docs/reports.md`.
 
 ### Changed
 

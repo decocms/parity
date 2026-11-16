@@ -66,3 +66,35 @@ jobs:
       - name: Dead code (informational)
         run: bun run deadcode
         continue-on-error: true
+
+      # The corpus is real recordings (full page HTML of real sites), so it lives in a private
+      # repo and only exists here when the secret does. Secrets cannot be read in a step `if:`, so
+      # the secret goes through `env` and the shell decides. Absent (forks, or not configured yet)
+      # is a warning, not a pass: a green job must not read as "the corpus ran".
+      - name: Corpus availability
+        env:
+          CORPUS_READ_TOKEN: ${{ secrets.CORPUS_READ_TOKEN }}
+        run: |
+          if [ -z "$CORPUS_READ_TOKEN" ]; then
+            echo "::warning::CORPUS_READ_TOKEN is not available - the corpus suite did NOT run"
+            exit 0
+          fi
+          echo "CORPUS_AVAILABLE=1" >> "$GITHUB_ENV"
+
+      # actions/checkout refuses a path outside the workspace, so this is an untracked directory
+      # inside it, run after lint/typecheck so no tool above scans it. Never uploaded as an artifact.
+      - name: Check out corpus
+        if: env.CORPUS_AVAILABLE == '1'
+        uses: actions/checkout@v4
+        with:
+          repository: decocms/parity-corpus
+          token: ${{ secrets.CORPUS_READ_TOKEN }}
+          path: .parity-corpus
+
+      - name: Corpus suite (replay)
+        if: env.CORPUS_AVAILABLE == '1'
+        working-directory: packages/parity
+        env:
+          PARITY_CORPUS_DIR: ${{ github.workspace }}/.parity-corpus
+        timeout-minutes: 10
+        run: bunx vitest run tests/corpus/corpus.test.ts

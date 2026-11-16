@@ -68,6 +68,53 @@ input instead, at the seam right before `runAllChecks`:
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.
 
+## `parity replay` and the corpus suite
+
+`parity replay <dir>` re-runs the checks on a recording (flags and exit codes:
+[cli.md](cli.md#parity-replay--re-run-the-checks-on-a-recording)). A directory of reviewed
+recordings is parity's regression suite against false positives on real pages, which the synthetic
+fixtures in `tests/` cannot be.
+
+**The corpus lives outside this repo**, in a separate private repository, because a recording is
+full page HTML of a real site. Never commit a recording here. Layout:
+
+```
+<corpus>/cases/<case-name>/
+  context.json  fetch.json  files/     the recording, as written by `parity run --record`
+  expected.json                        what a correct replay of it yields
+```
+
+`expected.json`:
+
+```json
+{ "formatVersion": 1, "parityVersion": "...", "generatedAt": "...",
+  "checks": { "<check name>": "pass|warn|fail|skipped" },
+  "issues": ["<issue id>"],
+  "verdict": { "status": "...", "score": 0 },
+  "notes": "free text from the reviewer" }
+```
+
+What is compared: every check's status (and the set of check names), the set of issue ids, and the
+verdict status. Not compared: `score` (a function of the above and the page-pair count, and it
+moves whenever the formula is retuned, so it is printed but never fails a replay), `generatedAt`,
+`parityVersion`, durations, summaries and evidence text. `notes` is for the human who reviewed the
+case and survives `--update-expected`.
+
+Adding a case:
+
+1. `parity run --prod ... --cand ... --record <corpus>/cases/<name>` (not for runs that include
+   the login or checkout flows; see the caveat above).
+2. `parity replay <corpus>/cases/<name> --update-expected`.
+3. A human reads the result: every issue in `expected.json` should be a real difference, and a
+   finding that is a render-strategy difference is a bug to fix in the check, not a thing to pin.
+   Write why in `notes`.
+4. Commit the case to the corpus repository.
+
+The suite is `tests/corpus/corpus.test.ts`: `PARITY_CORPUS_DIR=<corpus> bunx vitest run
+tests/corpus/corpus.test.ts` from `packages/parity`. Unset, it is reported as skipped. Set, it
+fails when the corpus holds no case, and when a case has no `expected.json`. CI checks the corpus
+out when the `CORPUS_READ_TOKEN` secret is available and says so with a warning when it is not.
+
 ## Accepted findings: `score` vs `rawScore` (#481)
 
 When `.parityignore` holds user-accepted findings (`parity accept`, see
