@@ -355,6 +355,11 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       });
     }
 
+    // The `:${i}` in the id is positional, so it is only a stable key if the order is. It is: hotspots
+    // come from a row-major scan sorted by area with a stable sort (diff/heatmap-regions.ts), nodes
+    // under each rank by (has deltas, area) and tie on DOM order (diff/hotspot-findings.ts), and
+    // this loop is sequential. Identical input therefore yields identical ids; changing the id
+    // format would break `.parityignore` accept rules and baselines keyed by it.
     for (const [i, f] of findings.entries()) {
       const accepted = matchExpectedDivergence([f.summary, f.type], expectedDivergences);
       issues.push({

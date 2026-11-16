@@ -255,8 +255,10 @@ export function getCheckByName(name: string): Check | undefined {
  * each check completes — callers (e.g. `runCommand`'s shutdown path)
  * hold a reference to it so a SIGINT/timeout mid-pipeline still has
  * access to whatever checks finished before the interrupt. The push
- * happens in the per-check `.then()` so ordering reflects completion
- * order, not declaration order. Review feedback on PR #59.
+ * happens as each check completes (so a crash keeps what finished), and
+ * once the whole set is done the array is reordered IN PLACE to
+ * registration order: completion order varies with network timing, and
+ * `checks[]`, the issues derived from it and the JSONL stream must not.
  *
  * `checkFilter`, if provided (M3 module selection — `--only`/`--skip`),
  * narrows the check set to run: only checks whose registered name is in
@@ -273,29 +275,41 @@ export async function runAllChecks(
   checkFilter?: Set<string>,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = outResults ?? [];
+  // A filter arrives in the caller's order (a Set of names, CLI order); the result order must not.
   const checksToRun = checkFilter
     ? Array.from(checkFilter)
         .map((name) => getCheckByName(name))
         .filter((c): c is Check => c !== undefined)
+        .sort((a, b) => ALL_CHECKS.indexOf(a) - ALL_CHECKS.indexOf(b))
     : ALL_CHECKS;
+  const rank = new Map<CheckResult, number>();
+  const push = (r: CheckResult, i: number) => {
+    rank.set(r, i);
+    results.push(r);
+  };
   await Promise.all(
-    checksToRun.map(async (check) => {
+    checksToRun.map(async (check, i) => {
       const start = Date.now();
       try {
         const r = await check(ctx);
-        results.push({ ...r, durationMs: r.durationMs || Date.now() - start });
+        push({ ...r, durationMs: r.durationMs || Date.now() - start }, i);
       } catch (err) {
-        results.push({
-          name: check.name || "anonymous-check",
-          status: "fail",
-          severity: "medium",
-          durationMs: Date.now() - start,
-          summary: `check threw: ${(err as Error).message}`,
-          issues: [],
-        });
+        push(
+          {
+            name: check.name || "anonymous-check",
+            status: "fail",
+            severity: "medium",
+            durationMs: Date.now() - start,
+            summary: `check threw: ${(err as Error).message}`,
+            issues: [],
+          },
+          i,
+        );
       }
     }),
   );
+  // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
+  results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
   return results;
 }
 

@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   judged (never a pass). A request the recording never saw fails the check and is named. A corpus
   suite (`tests/corpus/corpus.test.ts`, `PARITY_CORPUS_DIR`) replays a directory of reviewed
   recordings kept in a separate private repository. See `docs/reports.md`.
+* **Determinism test**: the same recording replayed twice must give identical checks, issues
+  (ids, severity, details, evidence), verdict and score, order included; the corpus suite repeats
+  that for every case.
+
+### Fixed
+
+* **`checks[]`, and the `issues[]` derived from it, are in registration order** instead of
+  completion order, so `report.json` and the JSONL stream no longer reorder between runs of the
+  same input. Results still land in the crash-safety array as each check finishes.
 
 ### Changed
 
