@@ -4,8 +4,9 @@ import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const COUNT_TOLERANCE = 2;
+const COUNT_TOLERANCE = TOLERANCES.imagesDom.domCountTolerance.value;
 
 export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();

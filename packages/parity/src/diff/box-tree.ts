@@ -18,6 +18,7 @@
 
 import type { BoxNode } from "../engine/box-tree.ts";
 import { canonicalLabel, type LabelAliases } from "../migrate/aliases.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface BoxDelta {
   /** Structural path of the node, e.g. `header>div[0]>a[2]`. */
@@ -271,10 +272,7 @@ function textAnchor(n: BoxNode): string | null {
  * When the claimants form a single ancestor chain the innermost one is the
  * element the text actually belongs to, so the chain collapses to it.
  */
-function uniqueIndex(
-  nodes: BoxNode[],
-  keyOf: (n: BoxNode) => string | null,
-): Map<string, BoxNode> {
+function uniqueIndex(nodes: BoxNode[], keyOf: (n: BoxNode) => string | null): Map<string, BoxNode> {
   const groups = new Map<string, BoxNode[]>();
   for (const n of nodes) {
     const k = keyOf(n);
@@ -544,7 +542,7 @@ export function diffBoxTrees(
   cand: BoxNode[],
   opts: DiffBoxTreesOptions = {},
 ): BoxTreeDiff {
-  const tolerancePx = opts.tolerancePx ?? 1;
+  const tolerancePx = opts.tolerancePx ?? TOLERANCES.geometry.boxTreeTolerancePx.value;
   const maxDeltas = opts.maxDeltas ?? 200;
   const { pairs, onlyInProd, onlyInCand } = alignBoxTrees(prod, cand, opts.aliases);
 

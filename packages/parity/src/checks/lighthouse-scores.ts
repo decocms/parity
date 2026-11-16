@@ -1,6 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 const CATEGORIES = [
   { key: "performance", label: "Performance" },
@@ -10,7 +11,7 @@ const CATEGORIES = [
 ] as const;
 
 /** A drop this small is jitter, not a regression. Lighthouse scores are integers 0..100. */
-const REGRESSION_DELTA = 3;
+const REGRESSION_DELTA = TOLERANCES.vitals.lighthouseScoreDrop.value;
 
 /**
  * Enforce "equal or better" on Lighthouse category scores, not just performance.
@@ -36,7 +37,7 @@ export function lighthouseScores(ctx: CheckContext): CheckResult {
       if (delta >= -REGRESSION_DELTA) continue; // equal or better (within jitter)
       issues.push({
         id: `lh-score:${key}:${pair.key}`,
-        severity: -delta >= 10 ? "high" : "medium",
+        severity: -delta >= TOLERANCES.vitals.lighthouseScoreHighDrop.value ? "high" : "medium",
         category: key === "seo" ? "seo" : key === "accessibility" ? "a11y" : "performance",
         page: pair.key,
         check: "lighthouse-scores",

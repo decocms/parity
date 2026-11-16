@@ -1,3 +1,4 @@
+import { TOLERANCES } from "../checks/tolerances.ts";
 /**
  * Cache-gap probing: classification and verdicts.
  *
@@ -125,13 +126,13 @@ export interface DecorationResult {
 }
 
 /** Baseline must be this reliable before a collapse means anything. */
-const BASELINE_FLOOR = 0.8;
+const BASELINE_FLOOR = TOLERANCES.cache.probeBaselineFloor.value;
 /** Below this, the decorated variant is considered collapsed. */
-const COLLAPSE_CEILING = 0.34;
+const COLLAPSE_CEILING = TOLERANCES.cache.probeCollapseCeiling.value;
 /** At or above this, the decoration demonstrably shares the baseline entry. */
-const OK_FLOOR = 0.66;
-const MIN_SAMPLES = 3;
-const MIN_ROUTES = 2;
+const OK_FLOOR = TOLERANCES.cache.probeOkFloor.value;
+const MIN_SAMPLES = TOLERANCES.cache.probeMinSamples.value;
+const MIN_ROUTES = TOLERANCES.cache.probeMinRoutes.value;
 
 /**
  * Decide whether a decoration (a query param, a header) breaks the cache key.
@@ -203,7 +204,8 @@ export function estimateWarmFraction(durationsMs: readonly number[]): number | n
   const valid = durationsMs.filter((d) => Number.isFinite(d) && d >= 0);
   if (valid.length === 0) return null;
   const min = Math.min(...valid);
-  const threshold = min * 2 + 50;
+  const threshold =
+    min * TOLERANCES.cache.warmBandFactor.value + TOLERANCES.cache.warmBandOffsetMs.value;
   return valid.filter((d) => d <= threshold).length / valid.length;
 }
 

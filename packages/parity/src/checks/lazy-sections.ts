@@ -1,6 +1,7 @@
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
 /**
@@ -84,7 +85,11 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
       }
     }
 
-    if (jaccard < 0.9 && union > 4 && !candIsIntentionallyEager) {
+    if (
+      jaccard < TOLERANCES.imagesDom.lazyOverlapMin.value &&
+      union > TOLERANCES.imagesDom.lazyOverlapMinUnion.value &&
+      !candIsIntentionallyEager
+    ) {
       issues.push({
         id: `lazy:overlap:${pair.key}`,
         severity: "medium",
@@ -146,11 +151,11 @@ function detectIntentionalEager(args: EagerDetectArgs): boolean {
   // inline count. If prod's inline markers are too few to be useful as a
   // baseline (e.g. prod is mostly lazy), demand at least 4 cand markers
   // — that's enough to rule out a generic fallback layout.
-  const meaningfulProdBaseline = prodDecoCount >= 3;
+  const meaningfulProdBaseline = prodDecoCount >= TOLERANCES.imagesDom.eagerProdBaseline.value;
   if (meaningfulProdBaseline) {
     return candDecoCount >= prodDecoCount;
   }
-  return candDecoCount >= 4;
+  return candDecoCount >= TOLERANCES.imagesDom.eagerCandMinMarkers.value;
 }
 
 /**

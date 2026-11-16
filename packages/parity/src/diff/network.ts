@@ -1,5 +1,6 @@
 import { normalizeUrl } from "../engine/normalize.ts";
 import type { NetworkEntry } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface NetworkSummary {
   total: number;
@@ -110,7 +111,7 @@ export function diffNetwork(
   cand: NetworkEntry[],
   opts: NetworkDiffOptions = {},
 ): NetworkDiff {
-  const maxPct = opts.maxTotalPct ?? 0.3;
+  const maxPct = opts.maxTotalPct ?? TOLERANCES.network.maxTotalPct.value;
   const pSum = summarizeNetwork(prod);
   const cSum = summarizeNetwork(cand);
   const totalPct = pSum.total > 0 ? (cSum.total - pSum.total) / pSum.total : 0;

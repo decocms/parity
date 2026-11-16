@@ -1,8 +1,9 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const CLS_HIGH_THRESHOLD = 0.1;
-const CLS_REGRESSION_RATIO = 1.5;
+const CLS_HIGH_THRESHOLD = TOLERANCES.geometry.cookieModalClsHigh.value;
+const CLS_REGRESSION_RATIO = TOLERANCES.geometry.cookieModalClsRatio.value;
 
 /**
  * Surface CLS regressions caused by late-rendered modals (cookie banners,

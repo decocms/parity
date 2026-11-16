@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Content structure parity for editorial pages.
@@ -20,9 +21,10 @@ import type { CheckContext } from "./index.ts";
  */
 
 /** Editorial pages only. A PLP losing a `<br>` is noise; a policy page losing 50 is the bug. */
-const CONTENT_PATH = /(politica|policy|termos|terminos|terms|tyc|privacidad|privacy|sobre|about|garantia|warranty|institucional|institutional|contacta|contact)/i;
+const CONTENT_PATH =
+  /(politica|policy|termos|terminos|terms|tyc|privacidad|privacy|sobre|about|garantia|warranty|institucional|institutional|contacta|contact)/i;
 
-const TOLERANCE = 0.8;
+const TOLERANCE = TOLERANCES.imagesDom.contentStructureKeep.value;
 
 interface Structure {
   chars: number;
@@ -40,15 +42,12 @@ function readStructure(html: string): Structure {
   const $ = cheerio.load(html);
   $("script, style, nav, header, footer").remove();
   const root = $("main").length > 0 ? $("main") : $("body");
-  const boldish = root
-    .find("strong, b, span, em")
-    .filter((_, el) => {
-      const tag = (el as { tagName?: string }).tagName?.toLowerCase();
-      if (tag === "strong" || tag === "b") return true;
-      const cls = String($(el).attr("class") ?? "");
-      return /(^|\s)b(\s|$)/.test(cls) || /strong|bold/i.test(cls);
-    })
-    .length;
+  const boldish = root.find("strong, b, span, em").filter((_, el) => {
+    const tag = (el as { tagName?: string }).tagName?.toLowerCase();
+    if (tag === "strong" || tag === "b") return true;
+    const cls = String($(el).attr("class") ?? "");
+    return /(^|\s)b(\s|$)/.test(cls) || /strong|bold/i.test(cls);
+  }).length;
   return {
     chars: root.text().replace(/\s+/g, " ").trim().length,
     paragraphs: root.find("p").length,
@@ -88,7 +87,8 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
       status: "skipped",
       severity: "medium",
       durationMs: Date.now() - start,
-      summary: "Nenhuma página editorial capturada nos dois lados — comparação de estrutura desabilitada",
+      summary:
+        "Nenhuma página editorial capturada nos dois lados — comparação de estrutura desabilitada",
       issues: [],
     };
   }
@@ -99,7 +99,7 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
     const b = readStructure(candPage.html ?? "");
 
     // Nothing to compare against: prod is a stub too, so the candidate is not behind.
-    if (a.chars < 500) continue;
+    if (a.chars < TOLERANCES.imagesDom.contentStructureMinChars.value) continue;
 
     if (b.chars < a.chars * TOLERANCE) {
       issues.push({
@@ -116,7 +116,8 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
     // Same words, wrong markup — the failure a character diff cannot see.
     const lost: string[] = [];
     if (a.bold > 0 && b.bold < a.bold * TOLERANCE) lost.push(`negrito ${b.bold}/${a.bold}`);
-    if (a.breaks > 0 && b.breaks < a.breaks * TOLERANCE) lost.push(`quebras de linha ${b.breaks}/${a.breaks}`);
+    if (a.breaks > 0 && b.breaks < a.breaks * TOLERANCE)
+      lost.push(`quebras de linha ${b.breaks}/${a.breaks}`);
     if (a.links > 0 && b.links < a.links * TOLERANCE) lost.push(`links ${b.links}/${a.links}`);
     if (a.paragraphs > 0 && b.paragraphs < a.paragraphs * TOLERANCE) {
       lost.push(`parágrafos ${b.paragraphs}/${a.paragraphs}`);
@@ -132,7 +133,7 @@ export function contentStructureParity(ctx: CheckContext): CheckResult {
         details:
           "O número de caracteres bate, então um diff de texto não acusa. Costuma ser extração por " +
           "`innerText`, que achata `<br>` e perde marcação de negrito quando ela vem por classe " +
-          "(`<span class=\"b\">`) em vez de `<strong>`.",
+          '(`<span class="b">`) em vez de `<strong>`.',
       });
     }
   }

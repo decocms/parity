@@ -3,6 +3,7 @@ import type { BannerImage } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Banner aspect ratio parity check (issue #23).
@@ -25,7 +26,7 @@ import { pairCaptures } from "./lib/pairing.ts";
  */
 
 /** Aspect-ratio delta below which we don't bother reporting. */
-const ASPECT_RATIO_TOLERANCE = 0.15; // 15%
+const ASPECT_RATIO_TOLERANCE = TOLERANCES.geometry.bannerAspectRatioDelta.value; // 15%
 
 interface BannerCmp {
   index: number;
