@@ -8,7 +8,14 @@ tools: [Bash, Read, Write, Edit, Grep, Glob]
 
 You receive:
 - `component`: `{name, file, role, scope, origin}` from migration-plan.json —
-  `file` is a repo-relative path INSIDE `source_dir` when the source defines it
+  `file` is a repo-relative path INSIDE `source_dir` when the source defines it.
+  Read the optional capture fields too: `nameFrom: "manifest"` means `liveType`
+  (a section's source path as the live page declared it) is the truth about what
+  the section is, `"heuristic"` means the name is a guess to check against the
+  capture; `deferred: "fetched"` means the markup came from a direct request of
+  the lazy section, and `children` are parts of this component (a list, its
+  slides), not separate work. A page whose `deferral.complete` is false is missing
+  sections: say so instead of treating its component list as complete.
 - `source_dir`: the ORIGINAL repo, when one exists. Null means live-only, a mode the
   user explicitly opted into; anything else means the original code is on disk.
 - `source_project`: path to `source-project.json` from the capture, when one was

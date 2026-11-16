@@ -1425,6 +1425,10 @@ program
     (v) => Number(v),
     2000,
   )
+  .option(
+    "--no-resolve-deferred",
+    "Do not resolve deferred (htmx hx-get + intersect/revealed/load) sections; the HTML keeps their placeholders",
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(await htmlCommand(opts));

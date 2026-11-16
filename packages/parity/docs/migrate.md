@@ -45,14 +45,99 @@ parity capture --url https://loja.com \
    (`assets.json`).
 2. **Sitemap** — resolves the pages to capture (default: home + a PLP + a PDP
    via `category-auto`/`pdp-auto`) and saves the site's classified sitemap URLs
-   for reference. Written to `sitemap.json`.
-3. **Components** — per page, detects components (reusing `extract`'s detector),
-   collapses structurally-identical repeats (a row of shelves → one + `×N`)
-   **before** the expensive capture, then for each: rendered HTML, computed
-   styles, screenshot, **deterministic Tailwind classes**, light interaction
-   hints (declared `:hover`/`:focus` + transitions) and **suggested e2e
-   selectors**. Global roles (header/footer/nav/minicart) are captured once.
+   for reference. Written to `sitemap.json`. Each page records its kind **and the
+   evidence for it** (see [Page kinds](#page-kinds-and-the-site-profile)); when
+   there is no usable sitemap and `--pages` was not given, the site's own links
+   are the map (see [Route discovery without a sitemap](#route-discovery-without-a-sitemap)).
+3. **Components** — per page, first **resolves deferred content** (see
+   [Deferred sections](#deferred-sections)), then detects components (reusing
+   `extract`'s detector), collapses structurally-identical repeats (a row of
+   shelves → one + `×N`) **before** the expensive capture, then for each: rendered
+   HTML, computed styles, screenshot, **deterministic Tailwind classes**, light
+   interaction hints (declared `:hover`/`:focus` + transitions) and **suggested
+   e2e selectors**. Global roles (header/footer/nav/minicart) are captured once.
    Written to `capture.json`.
+
+### Deferred sections
+
+Some stacks ship a placeholder per below-the-fold section and fill it in after
+load; htmx `hx-get` with `hx-trigger="intersect"` / `revealed` / `load` (deco's
+`Lazy` wrapper) is the common one. An inventory of the first paint lists the
+placeholders and calls it a page, so Phase 3 resolves them first:
+
+1. **Let the page do it** — the settle pass scrolls the whole page, then each
+   still-pending placeholder is brought into view directly, within a budget.
+2. **Ask for it** — whatever is still pending has its own `hx-get` URL requested
+   (same origin only) and the response swapped in where `hx-target`/`hx-swap`
+   say (`innerHTML` and `outerHTML`), nested deferrals followed to a depth of 3
+   and at most 60 requests per page.
+
+"Deferred" is decided by the trigger: only events that fire without a user
+action count. A button with `hx-get` and `hx-trigger="click"` (or no trigger,
+which htmx reads as click) is **not** a deferred section and is never requested.
+
+Every component records how it arrived: `deferred: "rendered"` (the page's own
+loader did it) or `"fetched"` (the capture requested it); absent means it was in
+the first HTML (labelling starts before the page's own scripts run, so a section
+the loader fills in at load is labelled too). Each page with deferred content gets a `deferral` record in the
+plan: `found`, `resolvedByScroll`, `resolvedByFetch`, `unresolved[]` (selector,
+URL, reason) and `complete`. **`complete: false` means the page's component list
+is partial**: the unresolved selectors are placeholders whose content was never
+obtained. The run prints a warning and `MIGRATION_PROMPT.md` repeats it.
+`parity html` resolves the same way (`--no-resolve-deferred` to keep the
+placeholders); a page without deferred content is unaffected.
+
+Limit: a placeholder whose loader needs more than a GET to its `hx-get` URL
+(other swap modes, `hx-select`, a POST) is reported unresolved, not guessed.
+
+### What the page says about itself
+
+A section root that carries `data-manifest-key` (deco puts the section's source
+path there) or `data-section`/`data-deco-section` names itself. The component's
+`liveType` is that value and its name comes from it
+(`site/sections/TextImageSection.tsx` → `text-image-section`), with
+`nameFrom: "manifest"`. A name guessed from tags, classes or geometry (and
+optionally relabelled by the LLM pass) is `nameFrom: "heuristic"`: a lead, not a
+fact. The LLM pass never sees a name the page declared. `data-section` names keep
+the `section-<slug>` form they have always had. Two different types that share a
+file name are lengthened with their folders so the plan does not merge them.
+
+One component per live section: a wrapper that holds nothing but the section (a
+lazy container) is not a component; it is recorded as `wrapperSelector`. Inner
+structure the section swallows (a carousel's list and slides, the nav in a
+header) is listed under `children` instead of becoming sibling rows, and the
+evidence (`screenshot.png`, `component.html`, `styles.json`) is taken from the
+section root. When the same type appears more than once, the plan row is the
+type: first instance's selector, `instances` counts them.
+
+### Page kinds and the site profile
+
+`classifyPath` reads URL shape, and a single-segment slug fits a store
+department as well as an "about" or "blog" page. A storefront kind (`plp`,
+`pdp`) is only assigned when the site profile (the one `parity run` uses:
+`commerce` / `content`, from the commerce backend and platform signals in the
+home HTML) is `commerce`. On a `content` site those pages are `other`, and the
+decision is written to `pages[].kindEvidence` so a reader can see what was
+considered. `pdp-auto` is skipped on a content site.
+
+### Route discovery without a sitemap
+
+When `/sitemap.xml` is missing or empty and `--pages` was not given, capture
+reads the rendered home page (after deferred content resolved, since a lazy
+header/footer is where the links are) and collects same-origin links: header/nav
+and footer first, then in-content. It reads a second level through a few of those
+pages (at most 8 fetches, only while the cap has room), groups paths into
+templates (`/blog/*` for a section; a single-segment page stands alone) and
+captures **one representative per template**, in discovery order, up to 12
+pages (and the overall cap of 15). Paths `robots.txt` disallows for `*` are
+skipped. `migration-plan.json` → `discovery` records `pages`
+(`sitemap` \| `links` \| `explicit`), the site profile and its evidence, and for
+links: how many paths, the templates with example URLs, the depth read, the
+robots exclusions, and the cap with how many templates it left out.
+
+Limit: the second level is a plain fetch of each page, so links that exist only
+in that page's lazy sections are not seen; the cap cuts the tail of the
+navigation order.
 
 ### Per-viewport components (`--component-viewports`)
 
@@ -377,6 +462,9 @@ capture:
 - `file` — repo-relative source path when the code defines the component.
 - `selector` — the captured CSS selector, so a per-component validation command
   can be built without re-reading the capture.
+- `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
+  `fetched`), `children`, `instances` — what the page declared the component to be
+  and how it was obtained; see "What the page says about itself". All optional.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.
 - `verified` — `{ at, verdict, against, note? }`, the last recorded comparison. A

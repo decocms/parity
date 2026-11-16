@@ -12,7 +12,7 @@ import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type Platform, type SiteProfile, detectPlatform } from "../learned/platform.ts";
 import {
   type FetchBytesOrReason,
   browserFetchBytes,
@@ -25,6 +25,18 @@ import {
   pickLargestImage,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
+import {
+  type DeferralReport,
+  resolveDeferredContent,
+  trackDeferredFromStart,
+} from "../migrate/deferred.ts";
+import {
+  type PlanDiscovery,
+  decidePageKind,
+  discoverRoutesFromLinks,
+  fetchRobotsViaPage,
+  siteProfileWithEvidence,
+} from "../migrate/routes.ts";
 import {
   isGlobalRole,
   planComponentDedup,
@@ -142,6 +154,10 @@ interface ResolvedPage {
   path: string;
   url: string;
   kind: PageKind;
+  /** Why this kind; see `decidePageKind`. */
+  kindEvidence?: string;
+  /** Link-discovery template this page represents. */
+  template?: string;
 }
 
 export async function migrateCommand(opts: MigrateOptions): Promise<number> {
@@ -373,8 +389,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     // ── Phase 2: SITEMAP ────────────────────────────────────────────
     const sitemapPath = resolve(runDir, "sitemap.json");
     let resolvedPages: ResolvedPage[];
+    let discovery: PlanDiscovery | undefined;
     if (!opts.refresh && existsSync(sitemapPath)) {
-      resolvedPages = readJson<{ pages: ResolvedPage[] }>(sitemapPath)!.pages;
+      const cached = readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!;
+      resolvedPages = cached.pages;
+      discovery = cached.discovery;
       console.log(chalk.dim(`  phase 2 sitemap: cached (${resolvedPages.length} page(s))`));
     } else {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
@@ -383,20 +402,75 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
       const page = await ctx.newPage();
       let sitemapUrls: string[] = [];
+      let linkDiscovery: Awaited<ReturnType<typeof discoverRoutesFromLinks>> | null = null;
+      let profile: SiteProfile = "commerce";
+      let profileEvidence = "";
       try {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
-        resolvedPages = await resolvePages(page, opts.url, pageTokens, homeHtml, platform);
+        ({ profile, evidence: profileEvidence } = siteProfileWithEvidence(opts.url, homeHtml));
+        resolvedPages = await resolvePages(
+          page,
+          opts.url,
+          pageTokens,
+          homeHtml,
+          platform,
+          profile,
+          profileEvidence,
+        );
         sitemapUrls = await discoverSitemapUrls(page, opts.url);
+        // No sitemap and no pinned page list: the site's own navigation is the
+        // next best map. Read AFTER lazy content resolved — a deferred header
+        // or footer is exactly where the links are.
+        if (sitemapUrls.length === 0 && !opts.pages) {
+          await resolveDeferredContent(page, () =>
+            settlePage(page, { fonts: false, layoutStable: false }),
+          );
+          const renderedHtml = await page.content().catch(() => homeHtml);
+          const robots = await fetchRobotsViaPage(page, new URL(opts.url).origin);
+          linkDiscovery = await discoverRoutesFromLinks(page, opts.url, renderedHtml, robots);
+        }
       } finally {
         await page.close().catch(() => undefined);
         await ctx.close().catch(() => undefined);
       }
       const classified = sitemapUrls.slice(0, 500).map((u) => ({ url: u, kind: kindOf(u) }));
-      // Sample extra pages per kind (incl. institutional) from the sitemap.
-      const sampled = sampleFromSitemap(classified, parseSample(opts.sample), resolvedPages);
-      resolvedPages = [...resolvedPages, ...sampled].slice(0, MAX_PAGES);
+      // Sample extra pages per kind (incl. institutional) from the sitemap. The
+      // sampling BUCKETS stay URL-shape based (that is what picks a variety of
+      // pages); the kind the plan records is decided afterwards, with evidence.
+      const sampled = sampleFromSitemap(classified, parseSample(opts.sample), resolvedPages).map(
+        (p) => ({ ...p, ...decidePageKind(pathOf(p.url), profile, profileEvidence) }),
+      );
+      resolvedPages = [...resolvedPages, ...sampled];
+      if (linkDiscovery) {
+        const have = new Set(resolvedPages.map((p) => pathOf(p.url)));
+        for (const r of linkDiscovery.representatives) {
+          if (have.has(r.path)) continue;
+          have.add(r.path);
+          resolvedPages.push({
+            path: r.path,
+            url: r.url,
+            template: r.template,
+            ...(() => {
+              const d = decidePageKind(r.path, profile, profileEvidence);
+              return { kind: d.kind, kindEvidence: d.evidence };
+            })(),
+          });
+        }
+        console.log(
+          chalk.dim(
+            `  phase 2 links: no sitemap — ${linkDiscovery.discovery.discovered} same-origin path(s) in ${linkDiscovery.discovery.templates.length} template(s), ${linkDiscovery.representatives.length} sampled${linkDiscovery.discovery.cap.templatesDropped ? ` (${linkDiscovery.discovery.cap.templatesDropped} template(s) over the cap of ${linkDiscovery.discovery.cap.limit} NOT captured)` : ""}`,
+          ),
+        );
+      }
+      resolvedPages = resolvedPages.slice(0, MAX_PAGES);
+      discovery = {
+        pages: sitemapUrls.length ? "sitemap" : linkDiscovery ? "links" : "explicit",
+        siteProfile: profile,
+        profileEvidence,
+        ...(linkDiscovery ? { links: linkDiscovery.discovery } : {}),
+      };
       if (sampled.length) {
         const byKind = sampled.reduce<Record<string, number>>((a, p) => {
           a[p.kind] = (a[p.kind] ?? 0) + 1;
@@ -408,7 +482,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       }
       writeFileSync(
         sitemapPath,
-        `${JSON.stringify({ pages: resolvedPages, sitemapUrls: classified }, null, 2)}\n`,
+        `${JSON.stringify({ pages: resolvedPages, sitemapUrls: classified, discovery }, null, 2)}\n`,
         "utf8",
       );
     }
@@ -484,6 +558,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       theme,
       assets,
       vtex: vtexBlocks ? { blocks: vtexBlocks, map: mapVtexBlocksToFastStore(vtexBlocks) } : undefined,
+      ...(discovery ? { discovery } : {}),
       pages,
       components,
     };
@@ -661,10 +736,31 @@ async function capturePages(
     // Everything captured on THIS page, globals included (they are captured on
     // the first page they appear on, so that is where their variants come from).
     const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    let deferral: DeferralReport | undefined;
     try {
+      // Before the first byte, so sections the page's own loader swaps in early are labelled too.
+      await trackDeferredFromStart(page);
       await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-      await settlePage(page, { fonts: false, layoutStable: false });
+      // Deferred sections are resolved BEFORE anything is inventoried: an
+      // inventory of the first paint lists placeholders and calls it a page.
+      deferral = await resolveDeferredContent(page, () =>
+        settlePage(page, { fonts: false, layoutStable: false }),
+      );
+      if (deferral.found > 0) {
+        console.log(
+          chalk.dim(
+            `  ${target.path}: ${deferral.found} deferred placeholder(s) — ${deferral.resolvedByScroll} by scroll, ${deferral.resolvedByFetch} fetched, ${deferral.unresolved.length} unresolved`,
+          ),
+        );
+      }
+      if (deferral.unresolved.length > 0) {
+        console.warn(
+          chalk.yellow(
+            `  ⚠ ${target.path}: ${deferral.unresolved.length} deferred section(s) could NOT be resolved — this page's inventory is PARTIAL (${deferral.unresolved.map((u) => `${u.selector}: ${u.reason}`).join("; ")})`,
+          ),
+        );
+      }
 
       let detected = await detectComponents(page, { llm: cfg.llm });
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
@@ -734,7 +830,15 @@ async function capturePages(
         capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
       }
-      pages.push({ url: target.url, path: target.path, kind: target.kind, components: pageComponents });
+      pages.push({
+        url: target.url,
+        path: target.path,
+        kind: target.kind,
+        components: pageComponents,
+        ...(target.kindEvidence ? { kindEvidence: target.kindEvidence } : {}),
+        ...(target.template ? { template: target.template } : {}),
+        ...(deferral ? { deferral } : {}),
+      });
 
       // VTEX IO block tree + content for THIS page (merged across pages).
       const pageBlocks = cfg.vtexScrape ? await readVtexBlockTree(page) : null;
@@ -818,9 +922,15 @@ export async function captureViewportVariants(
     try {
       ctx = await newContext(browser, { viewport: vp, ...auth });
       page = await ctx.newPage();
+      await trackDeferredFromStart(page);
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-      await settlePage(page, { fonts: false, layoutStable: false });
+      // Same resolution as the primary pass: the selectors being re-read point
+      // into deferred content, which does not exist here until it is resolved.
+      const vpPage = page;
+      await resolveDeferredContent(vpPage, () =>
+        settlePage(vpPage, { fonts: false, layoutStable: false }),
+      );
       const pageScreenshot = await page
         .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
         .catch(() => undefined);
@@ -902,18 +1012,34 @@ async function resolvePages(
   tokens: string[],
   homeHtml: string,
   platform: Platform,
+  profile: SiteProfile,
+  profileEvidence: string,
 ): Promise<ResolvedPage[]> {
   const out: ResolvedPage[] = [];
   // PLP comes from the home HTML we already loaded via the browser — no fetch.
   const plp = pickPlpFromHomeHtml(homeHtml, baseUrl);
+  const withKind = (path: string, url: string): ResolvedPage => {
+    const d = decidePageKind(pathOf(url), profile, profileEvidence);
+    return { path, url, kind: d.kind, kindEvidence: d.evidence };
+  };
 
   for (const token of tokens) {
     if (token === "category-auto") {
-      if (plp) out.push({ path: token, url: plp, kind: "plp" });
+      // Hard-coded "plp" here used to label whatever the home linked to as a
+      // storefront category, on a blog as much as on a store.
+      if (plp) out.push(withKind(token, plp));
       else console.warn(chalk.yellow("  ⚠ category-auto: nenhuma PLP descoberta na home"));
       continue;
     }
     if (token === "pdp-auto") {
+      if (profile === "content") {
+        console.log(
+          chalk.dim(
+            `  pdp-auto: skipped — site profile is content (${profileEvidence}); there is no product page to find`,
+          ),
+        );
+        continue;
+      }
       if (!plp) {
         console.warn(chalk.yellow("  ⚠ pdp-auto: sem PLP pra derivar PDP"));
         continue;
@@ -929,18 +1055,32 @@ async function resolvePages(
         html = await browserFetchText(page, plp);
       }
       const pdp = html ? firstProductHref(html, plp, platform) : null;
-      if (pdp) out.push({ path: token, url: pdp, kind: "pdp" });
+      if (pdp)
+        out.push({
+          path: token,
+          url: pdp,
+          kind: "pdp",
+          kindEvidence: "first product link on the PLP found by pdp-auto",
+        });
       else console.warn(chalk.yellow("  ⚠ pdp-auto: nenhum produto encontrado na PLP"));
       continue;
     }
     try {
       const url = new URL(token, baseUrl).toString();
-      out.push({ path: token, url, kind: kindOf(url) });
+      out.push(withKind(token, url));
     } catch {
       /* skip unparseable literal */
     }
   }
   return out;
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    return url;
+  }
 }
 
 /** Fetch + parse sitemap.xml through the browser (follows one index level). */
@@ -1063,6 +1203,19 @@ function printResults(runDir: string, bundle: MigrationBundle): void {
     );
   }
   console.log(chalk.dim(`  pages:    ${bundle.pages.map((p) => p.kind).join(", ") || "—"}`));
+  if (bundle.discovery)
+    console.log(
+      chalk.dim(
+        `  found by: ${bundle.discovery.pages}${bundle.discovery.siteProfile ? ` · profile ${bundle.discovery.siteProfile}` : ""}`,
+      ),
+    );
+  const partial = bundle.pages.filter((p) => p.deferral && !p.deferral.complete);
+  if (partial.length)
+    console.log(
+      chalk.yellow(
+        `  ⚠ PARTIAL inventory on ${partial.length} page(s): ${partial.map((p) => `${p.path} (${p.deferral!.unresolved.length} unresolved)`).join(", ")} — see migration-plan.json pages[].deferral`,
+      ),
+    );
   console.log(chalk.dim(`  out:      ${runDir}`));
   console.log("");
   console.log(chalk.bold(`  ${bundle.components.length} component(s):`));
