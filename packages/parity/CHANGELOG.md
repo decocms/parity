@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
+  html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
+  fetches the checks made) as a versioned recording, the input a later replay needs. The run's
+  result is unchanged. Contains full page HTML and screenshots: do not commit. See
+  `docs/reports.md`.
+
 ### Changed
 
 * **`parity run`'s visual module runs on the `parity heatmap` engine — no LLM.**
