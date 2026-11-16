@@ -1,7 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { uncapturedPairs, uncapturedSummary } from "./lib/captured.ts";
-import { pairCaptures } from "./lib/pairing.ts";
+import { captureKey, pairCaptures } from "./lib/pairing.ts";
 
 export function httpStatusParity(ctx: CheckContext): CheckResult {
   const start = Date.now();
@@ -70,7 +70,8 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
       id: `http-status:missing-cand:${p.url}`,
       severity: "high",
       category: "functional",
-      page: p.url,
+      page: captureKey(p),
+      details: `Page URL: ${p.url}`,
       check: "http-status-parity",
       summary: `Página presente em prod mas não capturada em cand: ${p.url}`,
       evidence: [{ kind: "screenshot", path: p.screenshotPath, label: "prod" }],
@@ -81,7 +82,8 @@ export function httpStatusParity(ctx: CheckContext): CheckResult {
       id: `http-status:missing-prod:${p.url}`,
       severity: "low",
       category: "functional",
-      page: p.url,
+      page: captureKey(p),
+      details: `Page URL: ${p.url}`,
       check: "http-status-parity",
       summary: `Página presente em cand mas não em prod: ${p.url}`,
       evidence: [{ kind: "screenshot", path: p.screenshotPath, label: "cand" }],

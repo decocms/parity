@@ -91,6 +91,17 @@ describe("httpStatusParity", () => {
     expect(r.issues[0]?.evidence?.map((e) => e.path)).toEqual(["/p.png", "/c.png"]);
   });
 
+  it("keys an orphan by path::viewport, never the absolute URL", () => {
+    const r = httpStatusParity(
+      makeContext({
+        prodPages: [makePageCapture({ url: "http://localhost:5173/blog?page=2", side: "prod" })],
+        candPages: [],
+      }),
+    );
+    expect(r.issues[0]?.page).toBe("/blog::mobile");
+    expect(r.issues[0]?.details).toContain("http://localhost:5173/blog?page=2");
+  });
+
   describe("uncaptured pages (status 0)", () => {
     const pair = (candStatus: number, prodStatus = 200) =>
       makeContext({

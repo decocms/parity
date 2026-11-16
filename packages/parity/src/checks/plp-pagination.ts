@@ -2,6 +2,7 @@ import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
+import { urlPageKey } from "./lib/pairing.ts";
 
 /**
  * PLP pagination parity.
@@ -132,7 +133,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=${n} returned HTTP ${result.status} (expected 200) — pagination breaks under ?page=${n}`,
-          page: withPage(plp, n),
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, n)}`,
         });
       }
     }
@@ -147,8 +149,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=2 shows the same ${page1.productPaths.length} products as page=1 (${(overlap * 100).toFixed(0)}% overlap) — ?page=N is being ignored`,
-          page: withPage(plp, 2),
-          details: `Page 1 first product: ${page1.productPaths[0] ?? "(none)"}\nPage 2 first product: ${page2.productPaths[0] ?? "(none)"}`,
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, 2)}\nPage 1 first product: ${page1.productPaths[0] ?? "(none)"}\nPage 2 first product: ${page2.productPaths[0] ?? "(none)"}`,
         });
       }
     }
@@ -162,7 +164,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=3 shows the same products as page=2 (${(overlap * 100).toFixed(0)}% overlap) — pagination capped or broken`,
-          page: withPage(plp, 3),
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, 3)}`,
         });
       }
     }
@@ -213,6 +216,9 @@ interface PlpFetchResult {
   status: number;
   productPaths: string[];
 }
+
+/** The probe fetches with a mobile user agent, so its page key is the mobile viewport's. */
+const PROBE_VIEWPORT = "mobile";
 
 async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
   try {
