@@ -260,6 +260,7 @@ nothing to say, because an empty page in a deck is a dead beat:
 
 1. **Cover** — hosts, score, verdict, date
 2. **How to read this run** — `report.json.caveats` (#292), only when the run has any
+   (`cand-cold` when most warm-up/priming loads never answered)
 3. **Executive summary** — headline tiles plus per-module scores
 4. **Component heat map** and **Block by block** — only with `--plan-dir` (#291), see below
 5. **Findings** — ranked from `topIssues`, capped at 12 with the overflow **stated**, and an
@@ -344,3 +345,12 @@ useful:
   omitting it is not.
 - **Order next steps by cost and dependency, not severity.** The reader wants to know what can
   start tomorrow.
+
+## Local dev candidate: `candPrime` and `PageCapture.retried`
+
+Both are additive and optional. `report.json.candPrime` exists only when `parity run` primed a
+local candidate or retried one of its captures: `{ attempted, failedUrls, totalMs, retried,
+recovered }` (`failedUrls` never answered while priming; `recovered` counts retried captures that
+then got an HTTP answer). A `flowCaptures[].pages[]` / visual capture with `retried: true` is the
+second attempt at that page, so `status: 0` next to `retried: true` means it failed twice. The
+priming cost is also a `prime-cand` entry in `timings.phases`, not folded into the phase it ran in.

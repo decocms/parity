@@ -213,6 +213,12 @@ export const PageCapture = z.object({
   pass: z.enum(["extra", "visual"]).optional(),
   /** Which build served this page (see `engine/variant.ts`). Absent when the page never answered. */
   variant: VariantFingerprint.optional(),
+  /**
+   * True when a local dev candidate's first attempt at this page never answered (status 0) and this
+   * capture is the one retry (engine/cand-prime.ts). A `status: 0` with `retried` is a page that
+   * failed twice, not one that was never tried.
+   */
+  retried: z.boolean().optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
@@ -915,6 +921,21 @@ export const Run = z.object({
       failed: z.number().optional(),
       /** Summed across captures, which overlap — not wall-clock. */
       totalMs: z.number().optional(),
+    })
+    .optional(),
+  /**
+   * Priming of a local dev candidate before the capture passes (engine/cand-prime.ts). Absent when
+   * the candidate is not local or `--no-prime-cand` was given. `failedUrls` are the URLs that never
+   * answered while priming; `retried`/`recovered` count candidate captures re-attempted after a
+   * navigation timeout and how many of those then answered.
+   */
+  candPrime: z
+    .object({
+      attempted: z.number(),
+      failedUrls: z.array(z.string()),
+      totalMs: z.number(),
+      retried: z.number(),
+      recovered: z.number(),
     })
     .optional(),
   /**

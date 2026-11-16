@@ -12,6 +12,7 @@
 
 import { isCandOnStagingHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
+import { isColdCandidate } from "./cand-prime.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { isUncaptured } from "../checks/lib/captured.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
@@ -39,6 +40,8 @@ export interface DetectRunCaveatsInput {
   candIsProduction?: boolean;
   /** `--prod-cookie`/`--prod-header` (or rc `pin.prod`) was given — the A/B split is already handled. */
   prodPinned?: boolean;
+  /** Warm-up + priming loads of the run, both sides: how many, and how many never answered. */
+  warmLoads?: { total: number; failed: number };
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
@@ -51,6 +54,16 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       summary: "Candidato medido num dev server",
       detail:
         "Vitals, cache e bundle de um dev server não são representativos: sem minificação, sem cache de edge, HMR aberto. Reconfirme num build de produção antes de tratar qualquer número de performance como resultado.",
+    });
+  }
+  if (input.warmLoads && isColdCandidate(input.warmLoads)) {
+    const { failed, total } = input.warmLoads;
+    out.push({
+      id: "cand-cold",
+      level: "warn",
+      summary: `${failed} of ${total} warm-up/priming loads never answered — the server looked cold or unhealthy`,
+      detail:
+        "Pages that did not answer are missing from this run or were measured cold, so counts, vitals and status findings of the affected routes are not a fair comparison. Wait for the candidate to finish starting, or request each route once, then re-run.",
     });
   }
   if (isLocalhost(input.prodUrl)) {

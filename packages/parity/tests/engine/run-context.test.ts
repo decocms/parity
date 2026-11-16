@@ -31,6 +31,14 @@ describe("detectRunCaveats (#292)", () => {
     expect(out[0]?.detail).toContain("build de produção");
   });
 
+  it("adds a cold-candidate caveat only when warm-up/priming loads mostly failed", () => {
+    expect(ids({ ...clean, warmLoads: { total: 22, failed: 18 } })).toEqual(["cand-cold"]);
+    // Healthy local candidate: the dev-server caveat only, no cold one.
+    expect(
+      ids({ ...clean, candUrl: "http://localhost:3000", warmLoads: { total: 22, failed: 0 } }),
+    ).toEqual(["cand-dev-server"]);
+  });
+
   it("flags a localhost reference separately from a localhost candidate", () => {
     expect(
       ids({ ...clean, prodUrl: "http://127.0.0.1:8080", candUrl: "http://localhost:3000" }),
