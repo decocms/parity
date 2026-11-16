@@ -27,6 +27,8 @@ export interface ReplayResult {
   missingFiles: LoadedRecording["missingFiles"];
   /** `METHOD url` of every request a check made that the recording never saw (deduped). */
   unrecordedFetches: string[];
+  /** A check made a request the recording lacks: its result rests on data it never got. */
+  incomplete: boolean;
   pagePairs: number;
   outcome: ReplayOutcome;
 }
@@ -48,9 +50,7 @@ export async function replayRecording(
   // An empty capture makes most checks vacuously pass; "no differences" must not be what a
   // recording with nothing in it reports.
   if (pagePairs === 0 && flows === 0) {
-    throw new NothingToJudgeError(
-      `nothing was compared: ${dir} holds no page pairs and no flows`,
-    );
+    throw new NothingToJudgeError(`nothing was compared: ${dir} holds no page pairs and no flows`);
   }
 
   const ownsOutDir = opts.outDir === undefined;
@@ -74,7 +74,11 @@ export async function replayRecording(
 
   let checks: CheckResult[];
   try {
-    checks = await runAllChecks(ctx, undefined, rec.meta.checkNames ? new Set(rec.meta.checkNames) : undefined);
+    checks = await runAllChecks(
+      ctx,
+      undefined,
+      rec.meta.checkNames ? new Set(rec.meta.checkNames) : undefined,
+    );
   } finally {
     // `restore` puts back the fetch that was installed before replayFetch, wrapper included.
     restore();
@@ -83,6 +87,15 @@ export async function replayRecording(
   if (checks.length === 0) {
     throw new NothingToJudgeError(
       `nothing was compared: no check ran (recorded selection: ${rec.meta.checkNames?.join(", ") ?? "all"})`,
+    );
+  }
+
+  // All-skipped is the zero-pairs case in another form: every check declined, none judged. Not
+  // when a request was unrecorded: a check skipping because its fetch failed is the incomplete
+  // recording, and the caller reports that, which is the actionable cause.
+  if (unrecorded.size === 0 && checks.every((c) => c.status === "skipped")) {
+    throw new NothingToJudgeError(
+      `nothing was compared: every check was skipped (${checks.length} checks)`,
     );
   }
 
@@ -95,6 +108,7 @@ export async function replayRecording(
     meta: rec.meta,
     missingFiles: rec.missingFiles,
     unrecordedFetches: [...unrecorded].sort(),
+    incomplete: unrecorded.size > 0,
     pagePairs,
     outcome: buildOutcome(checks, scored.allIssues, scored.verdict, getPackageVersion()),
   };

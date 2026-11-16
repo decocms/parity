@@ -6,8 +6,17 @@ import { replayCommand } from "../../src/commands/replay.ts";
 import { replayRecording } from "../../src/replay/replay.ts";
 import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { makePairedPages } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
-import { CAND_HTML_DIFFERENT, FOUR, META, PROD_HTML, pairCtx, record } from "./helpers.ts";
+import {
+  CAND_HTML_DIFFERENT,
+  FOUR,
+  ICON_HTML,
+  META,
+  PROD_HTML,
+  pairCtx,
+  record,
+} from "./helpers.ts";
 
 const cleanups: Array<() => void> = [];
 function tmp(): string {
@@ -21,7 +30,9 @@ afterEach(() => {
 });
 
 const statuses = (rs: { name: string; status: string }[]) =>
-  Object.fromEntries([...rs].sort((a, b) => a.name.localeCompare(b.name)).map((r) => [r.name, r.status]));
+  Object.fromEntries(
+    [...rs].sort((a, b) => a.name.localeCompare(b.name)).map((r) => [r.name, r.status]),
+  );
 
 /** Runs the command with console captured; returns the exit code and what it printed. */
 async function cli(dir: string, opts: Parameters<typeof replayCommand>[1] = {}) {
@@ -50,7 +61,9 @@ describe("replayRecording", () => {
 
     const r = await replayRecording(dir);
     expect(r.outcome.checks).toEqual(statuses(direct));
-    expect(r.outcome.issues).toEqual([...new Set(direct.flatMap((c) => c.issues.map((i) => i.id)))].sort());
+    expect(r.outcome.issues).toEqual(
+      [...new Set(direct.flatMap((c) => c.issues.map((i) => i.id)))].sort(),
+    );
     // equal-and-empty is not what passed
     expect(direct.some((c) => c.issues.length > 0)).toBe(true);
     expect(r.pagePairs).toBe(1);
@@ -78,30 +91,81 @@ describe("replayRecording", () => {
     expect(fmt.outcome.checks).toEqual(same.outcome.checks);
   });
 
-  it("names an unrecorded request, fails nothing silently, and restores fetch", async () => {
+  // favicon-parity catches its own failed fetch and still passes, so only the replay's log can see it.
+  async function recordIncomplete(): Promise<string> {
     const base = tmp();
-    const home = pairCtx(join(base, "src"), PROD_HTML, PROD_HTML);
-    // Recorded with the check's request answered, replayed after the log is emptied: the check
-    // swallows the failed fetch itself, so only the replay's own log can name it.
     const dir = join(base, "rec");
-    await record(dir, home, ["ssr-no-js"], () => new Response(PROD_HTML));
+    await record(
+      dir,
+      pairCtx(join(base, "src"), ICON_HTML, ICON_HTML),
+      ["favicon-parity"],
+      () => new Response("ICON"),
+    );
+    // Pinned while complete, so the --expect case below has an expected.json to compare with.
+    expect((await cli(dir, { updateExpected: true })).code).toBe(0);
     saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    return dir;
+  }
 
+  it("names an unrecorded request the check swallowed, and restores fetch", async () => {
+    const dir = await recordIncomplete();
     const orig = globalThis.fetch;
     const r = await replayRecording(dir);
     expect(globalThis.fetch).toBe(orig);
-    expect(r.unrecordedFetches.length).toBeGreaterThan(0);
-    expect(r.unrecordedFetches[0]).toMatch(/^GET https:\/\/\S+\/ was not made/);
+    expect(r.incomplete).toBe(true);
+    expect(r.unrecordedFetches[0]).toMatch(/^GET https:\/\/\S+\/f\.ico was not made/);
+    // the check swallowed the error and passed: nothing but the replay's log flagged this
+    expect(r.checks[0]?.name).toBe("favicon-parity");
+    expect(r.checks[0]?.status).toBe("pass");
+  });
 
-    const { text } = await cli(dir);
-    expect(text).toContain("never saw");
-    expect(text).toContain(r.unrecordedFetches[0] as string);
+  it("incomplete replay exits 2 and lists the requests; --json says incomplete", async () => {
+    const dir = await recordIncomplete();
+    const { code, text } = await cli(dir);
+    expect(code).toBe(2);
+    expect(text).toContain("INCOMPLETE");
+    expect(text).toContain("re-record");
+    expect(text).toContain("https://");
+    const j = await cli(dir, { json: true });
+    expect(j.code).toBe(2);
+    expect(JSON.parse(j.text.slice(0, j.text.indexOf("\nreplay:")))).toMatchObject({
+      incomplete: true,
+    });
+  });
+
+  it("incomplete replay refuses --update-expected and writes nothing", async () => {
+    const dir = await recordIncomplete();
+    const file = join(dir, "expected.json");
+    const before = readFileSync(file, "utf8");
+    expect((await cli(dir, { updateExpected: true })).code).toBe(2);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("incomplete replay under --expect is 2, not 1", async () => {
+    const dir = await recordIncomplete();
+    expect((await cli(dir, { expect: true })).code).toBe(2);
+  });
+
+  it("2 when every check was skipped", async () => {
+    const base = tmp();
+    const dir = join(base, "rec");
+    const { prod, cand } = makePairedPages({
+      url: "https://example.com/p/x",
+      prodHtml: PROD_HTML,
+      candHtml: PROD_HTML,
+    });
+    await record(dir, makeContext({ prodPages: [prod], candPages: [cand] }), ["ssr-no-js"]);
+    const { code, text } = await cli(dir);
+    expect(code).toBe(2);
+    expect(text).toContain("every check was skipped");
   });
 
   it("replays only the recorded check selection", async () => {
     const base = tmp();
     const dir = join(base, "rec");
-    await record(dir, pairCtx(join(base, "src"), PROD_HTML, CAND_HTML_DIFFERENT), ["meta-seo-parity"]);
+    await record(dir, pairCtx(join(base, "src"), PROD_HTML, CAND_HTML_DIFFERENT), [
+      "meta-seo-parity",
+    ]);
     const r = await replayRecording(dir);
     expect(r.checks.map((c) => c.name)).toEqual(["meta-seo-parity"]);
   });
@@ -140,7 +204,10 @@ describe("parity replay exit codes", () => {
     const dir = await recordDifferent();
     await cli(dir, { updateExpected: true });
     const file = join(dir, "expected.json");
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), notes: "reviewed by hand" }));
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), notes: "reviewed by hand" }),
+    );
     await cli(dir, { updateExpected: true });
     expect(JSON.parse(readFileSync(file, "utf8")).notes).toBe("reviewed by hand");
   });

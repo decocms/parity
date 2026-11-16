@@ -1477,12 +1477,14 @@ the pages it was captured with; `--pages` scoping is not part of a replay.
 | --- | --- |
 | `0` | The replay ran (and, with `--expect`, matched) |
 | `1` | With `--expect`: the outcome differs. Prints checks whose status changed, issue ids added, issue ids removed, and a changed verdict status |
-| `2` | Nothing could be judged: not a recording, unsupported `formatVersion`, no `fetch.json`, no page pairs and no flows, no check ran, `--expect` without an `expected.json`, or an unreadable `expected.json` when updating. Never reported as a pass |
+| `2` | Nothing could be judged: not a recording, unsupported `formatVersion`, no `fetch.json`, no page pairs and no flows, no check ran or every check was skipped, an **incomplete** recording (a check made a request the recording lacks; `--json` has `"incomplete": true`; also refused by `--update-expected` and, under `--expect`, 2 rather than 1), `--expect` without an `expected.json`, or an unreadable `expected.json` when updating. Never reported as a pass |
 
 A request a check makes that the recording never saw is not served an empty 200: the fetch throws
-`UnrecordedFetchError`, the check fails (`check threw: replay: GET <url> was not made ...`), and
-the human output lists every such URL, including ones a check caught and swallowed itself. A
-referenced file that was missing at record time is reported as a count.
+`UnrecordedFetchError`, and the replay records it even when the check catches the error and
+carries on (some checks then report `pass` on data they never got). Any such request makes the
+replay incomplete: exit 2, the requests listed, nothing written. The recording predates a request
+the checks now make and must be re-recorded. A referenced file that was missing at record time is
+reported as a count.
 
 ## `parity heatmap` — the zero-tolerance gate
 

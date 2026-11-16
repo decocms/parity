@@ -1,11 +1,7 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
 import type { CheckResult, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
-import {
-  computeCompositeVerdict,
-  computeModuleVerdicts,
-  computeVerdict,
-} from "./verdict.ts";
+import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "./verdict.ts";
 
 /**
  * The headline verdict of a finished set of checks, shared by `parity run` and `parity replay`.
@@ -39,9 +35,7 @@ export function scoreChecks(
     return {
       moduleVerdicts: mv,
       verdict:
-        mv.length > 0
-          ? computeCompositeVerdict(mv, c, i)
-          : computeVerdict(c, i, { pagesAnalyzed }),
+        mv.length > 0 ? computeCompositeVerdict(mv, c, i) : computeVerdict(c, i, { pagesAnalyzed }),
     };
   };
   const scored = scoreOf(remainingChecks, remainingIssues);

@@ -59,3 +59,11 @@ export async function record(
     saveFetchLog(recDir, (await recordFetch(run)).log);
   }
 }
+
+/**
+ * `favicon-parity` catches its own failed fetch and reports `pass` (verified: same status with the
+ * fetch answered and with it throwing), so it is the check that proves a swallowed unrecorded
+ * request is still caught by the replay.
+ */
+export const ICON_HTML =
+  '<html><head><title>x</title><link rel="icon" href="/f.ico"></head><body>x</body></html>';

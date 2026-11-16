@@ -36,6 +36,27 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
     return 2;
   }
 
+  // Before --update-expected / --expect, and exit 2 rather than 1: a check can swallow the failed
+  // fetch and report `pass` on data it never got, so nothing here may be pinned or compared.
+  if (r.incomplete) {
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          { incomplete: true, unrecordedFetches: r.unrecordedFetches, meta: r.meta },
+          null,
+          2,
+        ),
+      );
+    }
+    console.error(
+      chalk.red(
+        "replay: INCOMPLETE - the recording predates a request the checks now make; re-record it. Requests not in the recording:",
+      ),
+    );
+    for (const u of r.unrecordedFetches) console.error(chalk.red(`  ${u}`));
+    return 2;
+  }
+
   let diffLines: string[] | undefined;
   let code = 0;
   if (opts.updateExpected) {
@@ -60,7 +81,6 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
           verdict: r.verdict,
           pagePairs: r.pagePairs,
           missingFiles: r.missingFiles,
-          unrecordedFetches: r.unrecordedFetches,
           ...(diffLines ? { matches: code === 0, diff: diffLines } : {}),
         },
         null,
@@ -80,13 +100,11 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
           ? chalk.yellow("⚠")
           : chalk.red("✖");
   const score = v.status === "inconclusive" ? "—" : v.score;
-  say(`  ${mark}  parity ${v.status.toUpperCase()} · score ${score}/100 · ${r.pagePairs} page pairs`);
   say(
-    `     checks: ${v.checksPassed} pass · ${v.checksFailed} fail · ${v.checksSkipped} skipped`,
+    `  ${mark}  parity ${v.status.toUpperCase()} · score ${score}/100 · ${r.pagePairs} page pairs`,
   );
-  say(
-    `     issues: ${v.critical} critical · ${v.high} high · ${v.medium} medium · ${v.low} low`,
-  );
+  say(`     checks: ${v.checksPassed} pass · ${v.checksFailed} fail · ${v.checksSkipped} skipped`);
+  say(`     issues: ${v.critical} critical · ${v.high} high · ${v.medium} medium · ${v.low} low`);
   say(
     chalk.dim(
       `     recorded ${r.meta.recordedAt} with parity ${r.meta.parityVersion ?? "(unknown version)"}`,
@@ -98,10 +116,6 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
         `     ${r.missingFiles.length} referenced file(s) were missing when this was recorded; checks that read them judged less than a full run`,
       ),
     );
-  }
-  if (r.unrecordedFetches.length > 0) {
-    say(chalk.red("     requests a check made that the recording never saw (replay is incomplete):"));
-    for (const u of r.unrecordedFetches) say(chalk.red(`       ${u}`));
   }
   if (opts.updateExpected) say(chalk.dim("     expected.json written"));
   if (diffLines) {

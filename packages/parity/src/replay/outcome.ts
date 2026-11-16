@@ -49,7 +49,8 @@ export function buildOutcome(
 /** Throws on a missing or unreadable file: the caller turns that into "nothing could be judged". */
 export function readExpected(dir: string): ReplayOutcome {
   const file = join(dir, EXPECTED_FILE);
-  if (!existsSync(file)) throw new Error(`${file} not found (record the expectation with --update-expected)`);
+  if (!existsSync(file))
+    throw new Error(`${file} not found (record the expectation with --update-expected)`);
   return ReplayOutcome.parse(JSON.parse(readFileSync(file, "utf8")));
 }
 
@@ -77,7 +78,9 @@ export interface OutcomeDiff {
 }
 
 export function diffOutcome(expected: ReplayOutcome, actual: ReplayOutcome): OutcomeDiff {
-  const names = [...new Set([...Object.keys(expected.checks), ...Object.keys(actual.checks)])].sort();
+  const names = [
+    ...new Set([...Object.keys(expected.checks), ...Object.keys(actual.checks)]),
+  ].sort();
   const statusChanged = names
     .filter((n) => expected.checks[n] !== actual.checks[n])
     .map((check) => ({
@@ -114,7 +117,11 @@ export function formatDiff(d: OutcomeDiff): string[] {
     ...d.statusChanged.map((s) => `check ${s.check}: ${s.expected} -> ${s.actual}`),
     ...d.issuesAdded.map((i) => `issue added: ${i}`),
     ...d.issuesRemoved.map((i) => `issue removed: ${i}`),
-    ...(d.verdictChanged ? [`verdict: ${d.verdictChanged.expected} -> ${d.verdictChanged.actual}`] : []),
-    ...(d.scoreChanged ? [`score (informational): ${d.scoreChanged.expected} -> ${d.scoreChanged.actual}`] : []),
+    ...(d.verdictChanged
+      ? [`verdict: ${d.verdictChanged.expected} -> ${d.verdictChanged.actual}`]
+      : []),
+    ...(d.scoreChanged
+      ? [`score (informational): ${d.scoreChanged.expected} -> ${d.scoreChanged.actual}`]
+      : []),
   ];
 }

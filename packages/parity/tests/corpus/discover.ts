@@ -29,7 +29,10 @@ export function discoverCases(root: string): { cases: CorpusCase[]; errors: stri
   const errors: string[] = [];
   if (cases.length === 0) errors.push(`${casesDir} holds no cases`);
   for (const c of cases) {
-    if (!c.hasExpected) errors.push(`case ${c.name} has no ${EXPECTED_FILE}: an unreviewed case is not a passing case`);
+    if (!c.hasExpected)
+      errors.push(
+        `case ${c.name} has no ${EXPECTED_FILE}: an unreviewed case is not a passing case`,
+      );
   }
   return { cases, errors };
 }

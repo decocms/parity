@@ -90,6 +90,8 @@ jobs:
           repository: decocms/parity-corpus
           token: ${{ secrets.CORPUS_READ_TOKEN }}
           path: .parity-corpus
+          # Default would leave the token in .parity-corpus/.git/config for every later step, and later steps run repo code.
+          persist-credentials: false
 
       - name: Corpus suite (replay)
         if: env.CORPUS_AVAILABLE == '1'

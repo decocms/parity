@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { diffOutcome, formatDiff, outcomeMatches, readExpected } from "../../src/replay/outcome.ts";
-import { replayRecording } from "../../src/replay/replay.ts";
+import { checkCase } from "./check-case.ts";
 import { discoverCases } from "./discover.ts";
 
 /**
@@ -23,11 +22,10 @@ if (!root) {
       expect(errors).toEqual([]);
       expect(cases.length).toBeGreaterThan(0);
     });
-    it.each(cases.map((c) => [c.name, c] as const))("%s replays to its expected.json", async (_n, c) => {
-      expect(c.hasExpected, `${c.name} has no expected.json`).toBe(true);
-      const { outcome } = await replayRecording(c.dir);
-      const d = diffOutcome(readExpected(c.dir), outcome);
-      expect(outcomeMatches(d), formatDiff(d).join("\n")).toBe(true);
-    }, 120_000);
+    it.each(cases.map((c) => [c.name, c] as const))(
+      "%s replays to its expected.json",
+      async (_n, c) => checkCase(c),
+      120_000,
+    );
   });
 }

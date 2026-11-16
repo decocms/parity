@@ -13,9 +13,7 @@ import {
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
-import {
-  formatAcceptedSeverities,
-} from "../diff/expected-divergence.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -26,10 +24,7 @@ import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
-import {
-  SCORE_VERSION,
-  computeVerdict,
-} from "../engine/verdict.ts";
+import { SCORE_VERSION, computeVerdict } from "../engine/verdict.ts";
 import { scoreChecks } from "../engine/score-run.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
 import {
