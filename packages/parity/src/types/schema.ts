@@ -301,6 +301,13 @@ export const PageCapture = z.object({
    */
   retried: z.boolean().optional(),
   /**
+   * The local candidate was found DEGRADED during the run and this capture carries its own evidence
+   * of it (document collapsed against the priming baseline, no answer after a good prime…): the
+   * text says what was seen. Every check that judges content withholds the pair as inconclusive
+   * (`withHealthyCand`). Absent = no evidence; older recordings simply lack it. See engine/cand-health.ts.
+   */
+  candDegraded: z.string().optional(),
+  /**
    * Click probe taken at first-visit state (after load + settle, before the autoscroll and before
    * any consent dismissal). Absent on recordings made before it existed, when the probe threw, or
    * when the page never answered: `click-blocker-parity` reads absence as "cannot judge", never as
@@ -959,6 +966,26 @@ export const Run = z.object({
    * had none worth stating. See `detectRunCaveats`. Issue #292.
    */
   caveats: z.array(RunCaveat).optional(),
+  /**
+   * What the run's watch on a LOCAL candidate saw: the priming baselines, the re-request after the
+   * passes, and how many captures were withheld because of it. Absent for a remote candidate or
+   * `--no-prime-cand` (nothing was watched), which is not the same as "healthy". See engine/cand-health.ts.
+   */
+  candHealth: z
+    .object({
+      degraded: z.boolean(),
+      baselined: z.number(),
+      captures: z.number(),
+      evidence: z.array(
+        z.object({
+          url: z.string(),
+          kind: z.enum(["no-answer", "server-error", "bytes-collapsed", "slow"]),
+          before: z.object({ status: z.number(), bytes: z.number().nullable(), ms: z.number() }),
+          after: z.object({ status: z.number(), bytes: z.number().nullable(), ms: z.number() }),
+        }),
+      ),
+    })
+    .optional(),
   /**
    * What `--prod-cookie/--prod-header` (and the cand twins, or `.parityrc.json`
    * `pin`) pinned on each side — NAMES only. The values are often a bypass

@@ -260,7 +260,7 @@ nothing to say, because an empty page in a deck is a dead beat:
 
 1. **Cover** — hosts, score, verdict, date
 2. **How to read this run** — `report.json.caveats` (#292), only when the run has any
-   (`cand-cold` when most warm-up/priming loads never answered)
+   (`cand-cold` when most warm-up/priming loads never answered; `cand-degraded` when a local candidate got worse mid-run and its affected captures were withheld as inconclusive)
 3. **Executive summary** — headline tiles plus per-module scores
 4. **Component heat map** and **Block by block** — only with `--plan-dir` (#291), see below
 5. **Findings** — ranked from `topIssues`, capped at 12 with the overflow **stated**, and an

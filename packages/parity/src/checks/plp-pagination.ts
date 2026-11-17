@@ -1,6 +1,7 @@
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
 import { urlPageKey } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
@@ -230,7 +231,7 @@ async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
       },
       // Some PLPs are 5-10MB on a fresh response; cap the read so a
       // misbehaving site can't hang the check.
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
     });
     if (res.status !== 200) {
       return { status: res.status, productPaths: [] };
@@ -340,7 +341,7 @@ export async function discoverPlpFromHome(homeUrl: string): Promise<string | nul
         "User-Agent":
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(homeUrl, 15_000)),
     });
     if (!res.ok) return null;
     return pickPlpFromHomeHtml(await res.text(), homeUrl);

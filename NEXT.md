@@ -679,6 +679,15 @@ reads `nothing compared`. That is true, but the table has no way to say "not app
 
 ## 23. Local dev candidate priming — what stays open
 
+- **`cand-degraded` has known blind spots.** (1) Only URLs priming loaded have a baseline, so a
+  flow-discovered PLP/PDP or a flow step cannot be marked degraded; flow-step checks still judge
+  what a wedged server returned. (2) The re-request runs once, after the passes; there is no
+  between-pass check and no wait-and-re-prime recovery (a server that wedges in pass 1 is only
+  noticed at the end, and the later passes still run against it). (3) Capture-level evidence
+  compares the document with the priming baseline of the first viewport; an unusually different
+  mobile SSR would need a per-viewport baseline. (4) The link probes of `nav-links-health` and
+  `footer-links-health` still fire up to 25 HEADs at once at a local candidate (only their abort
+  was removed); a bounded pool would need the check to know the candidate is local.
 - **Flow-discovered pages are not primed.** Flows pick their PLP/PDP at run time, so only `/` is
   primed before them; two viewports can still cold-compile a discovered route at once. Flow
   captures are not retried either.

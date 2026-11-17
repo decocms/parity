@@ -108,6 +108,13 @@ import {
 } from "../engine/vitals-warm.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import {
+  type CandProbe,
+  buildCandHealthReport,
+  judgeRecheck,
+  markDegradedCaptures,
+  recheckCand,
+} from "../engine/cand-health.ts";
+import {
   type PrimeResult,
   isColdCandidate,
   needsRetry,
@@ -1033,6 +1040,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // compile cache is not an HTTP cache, so `--bypass-cache` does not make a cold compile any less cold.
   const primeEnabled = opts.primeCand !== false && isLocalhost(opts.cand);
   const primed = new Set<string>();
+  // What each primed candidate URL answered while the server was fresh; see engine/cand-health.ts.
+  const candBaselines = new Map<string, CandProbe>();
   const primeAcc: PrimeResult = { attempted: 0, failed: [], totalMs: 0 };
   const candRetry = { retried: 0, recovered: 0 };
   const retrying = new Set<object>();
@@ -1065,7 +1074,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       viewport: viewports[0]!,
       cookies: pins.cand.cookies,
       headers: pins.cand.headers,
-    });
+    }, candBaselines);
     primeAcc.attempted += r.attempted;
     primeAcc.failed.push(...r.failed);
     primeAcc.totalMs += r.totalMs;
@@ -1477,7 +1486,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               extraSpinner.text = `[vitals extras] ${done}/${tasks.length} (último: ${task.path})`;
             }
           };
-          await runWithConcurrency(tasks, 4, runTask);
+          await runCapturePool(tasks, opts.cand, runTask);
           await retryColdCand("extra", tasks, runTask);
           vitalsHb.stop();
           extraSpinner.succeed(`+${extraPaths.length} página(s) com vitals`);
@@ -1630,7 +1639,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               visualSpinner.text = `[visual] ${done}/${tasks.length} (último: ${task.path})`;
             }
           };
-          await runWithConcurrency(tasks, 4, runTask);
+          await runCapturePool(tasks, opts.cand, runTask);
           await retryColdCand("visual", tasks, runTask);
           visualHb.stop();
           visualSpinner.succeed(`Visual diff: ${tasks.length} screenshot(s) capturado(s)`);
@@ -1706,6 +1715,25 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       viewports,
       candIsProduction: opts.candIsProduction,
     };
+    // Did the local candidate degrade during the passes? One sequential re-request of every primed
+    // URL, then mark the captures that carry their own evidence. Before the recording is saved, so
+    // `parity replay` reaches the same verdict. Nothing is watched without priming baselines.
+    let candHealth: ReturnType<typeof buildCandHealthReport> | undefined;
+    if (primeEnabled && candBaselines.size > 0) {
+      const recheck = judgeRecheck(
+        candBaselines,
+        await recheckCand([...candBaselines.keys()], { headers: pinFetchHeaders(pins.cand) }),
+      );
+      const marking = markDegradedCaptures(checkCtx.candPages, candBaselines, recheck);
+      candHealth = buildCandHealthReport(candBaselines, recheck, marking);
+      if (marking.degraded) {
+        console.log(
+          chalk.yellow(
+            `  ! the candidate server degraded during the run — ${marking.marked} capture(s) withheld as inconclusive (restart it and re-run)`,
+          ),
+        );
+      }
+    }
     // Pass partialChecks as the out-array so a SIGINT mid-runAllChecks
     // captures whatever already completed (review feedback on PR #59).
     // The returned `checks` is the SAME array reference, so assigning
@@ -1939,8 +1967,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           candIsProduction: opts.candIsProduction,
           prodPinned: !isEmptyPin(pins.prod),
           warmLoads: warmLoadsNow(),
+          candHealth,
         }),
       ),
+      candHealth,
       pinned:
         isEmptyPin(pins.prod) && isEmptyPin(pins.cand)
           ? undefined
@@ -2303,6 +2333,37 @@ export function formatPagePairTable(rows: PagePairMeasurement[]): string {
       return `  ${r.match ? "✔" : "✖"} [${r.viewport}] ${req}  →  prod ${shown(r.measured.prod)} · cand ${shown(r.measured.cand)}`;
     })
     .join("\n");
+}
+
+/** Capture contexts a local candidate serves at once; see `runCapturePool`. */
+const LOCAL_CAND_CAPTURES = 2;
+
+/**
+ * The capture passes' worker pool. Four contexts at once is fine for a deployed build; a local dev
+ * server answers them by queueing, and a navigation that outlives its cap is ABORTED, which is what
+ * wedges that kind of server's loader de-duplication (engine/cand-health.ts). So for a local
+ * candidate the cand tasks get their own smaller pool, running next to prod's unchanged four: prod
+ * is a remote site and loses nothing, cand gets fewer simultaneous loads and so fewer timeouts.
+ * A remote candidate keeps the single pool of four.
+ */
+async function runCapturePool<T extends { side: Side }>(
+  tasks: T[],
+  candBase: string,
+  fn: (t: T) => Promise<void>,
+): Promise<void> {
+  if (!isLocalhost(candBase)) return runWithConcurrency(tasks, 4, fn);
+  await Promise.all([
+    runWithConcurrency(
+      tasks.filter((t) => t.side !== "cand"),
+      4,
+      fn,
+    ),
+    runWithConcurrency(
+      tasks.filter((t) => t.side === "cand"),
+      LOCAL_CAND_CAPTURES,
+      fn,
+    ),
+  ]);
 }
 
 async function runWithConcurrency<T>(

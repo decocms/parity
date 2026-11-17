@@ -13,6 +13,7 @@
 import { isCandDevServer } from "../checks/lib/dev-server.ts";
 import { isCandOnStagingHost, isLoopbackHost, siteHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
+import type { CandHealthReport } from "./cand-health.ts";
 import { isColdCandidate } from "./cand-prime.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { isUncaptured } from "../checks/lib/captured.ts";
@@ -43,6 +44,8 @@ export interface DetectRunCaveatsInput {
   prodPinned?: boolean;
   /** Warm-up + priming loads of the run, both sides: how many, and how many never answered. */
   warmLoads?: { total: number; failed: number };
+  /** The run's watch on a local candidate (engine/cand-health.ts); absent when nothing was watched. */
+  candHealth?: CandHealthReport;
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
@@ -85,6 +88,18 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       summary: `${failed} of ${total} warm-up/priming loads never answered — the server looked cold or unhealthy`,
       detail:
         "Pages that did not answer are missing from this run or were measured cold, so counts, vitals and status findings of the affected routes are not a fair comparison. Wait for the candidate to finish starting, or request each route once, then re-run.",
+    });
+  }
+  if (input.candHealth?.degraded) {
+    const h = input.candHealth;
+    const kb = (n: number | null) => (n === null ? "?" : `${Math.round(n / 1024)} KB`);
+    const what = (e: CandHealthReport["evidence"][number]) =>
+      `${e.url} (${kb(e.before.bytes)} / ${e.before.status} / ${Math.round(e.before.ms)} ms at priming, ${kb(e.after.bytes)} / ${e.after.status} / ${Math.round(e.after.ms)} ms after the passes)`;
+    out.push({
+      id: "cand-degraded",
+      level: "warn",
+      summary: `The candidate server degraded during the run — ${h.captures} capture(s) were withheld as inconclusive`,
+      detail: `A local dev server can wedge mid-run (aborted requests leave loaders that never settle), after which pages come back truncated. ${h.captures} candidate capture(s) carrying their own evidence of it (document collapsed against the priming baseline, no answer after a good prime, a 5xx priming did not see) were not judged by any check; the score does not include them, so it is optimistic by exactly those pages. Captures without that evidence were judged normally. Restart the server and re-run (or use a production build). Re-request after the passes: ${h.evidence.length > 0 ? h.evidence.map(what).join("; ") : "answered like at priming (the degradation was seen in the captures)"}.`,
     });
   }
   if (isLocalhost(input.prodUrl)) {

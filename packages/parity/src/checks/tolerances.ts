@@ -119,6 +119,38 @@ export const TOLERANCES = {
     },
   },
 
+  candHealth: {
+    bytesCollapseRatio: {
+      value: 0.25,
+      unit: "ratio (0-1) of the primed document bytes",
+      basis: "assumed",
+      note: "A local candidate's document smaller than this share of what the same URL weighed at priming is a degraded answer (a wedged dev server returned 245 KB for a ~1.9 MB page, 13%). Deliberately far below 1: mobile and desktop SSR, A/B copy and a different cart state move a document by tens of percent, not by 4x.",
+    },
+    slowRatio: {
+      value: 5,
+      unit: "x primed response time",
+      basis: "assumed",
+      note: "A re-request this many times slower than the priming load counts as slow, subject to slowFloorMs. The priming load is the cold compile, so a warm server is expected to be FASTER than it; slower by this much is not jitter.",
+    },
+    slowFloorMs: {
+      value: 5_000,
+      unit: "ms",
+      basis: "assumed",
+      note: "A response under this is never slow, whatever the ratio: 20 ms to 150 ms is 7x and means nothing.",
+    },
+    slowMinUrls: {
+      value: 2,
+      unit: "count",
+      basis: "assumed",
+      note: "Slowness alone needs this many URLs to agree before the candidate is called degraded; one slow request is a GC pause, a compile or a busy machine. Hard evidence (no answer, a 5xx the prime did not see, collapsed bytes) is enough on one URL.",
+    },
+    collapsedCapturesMin: {
+      value: 2,
+      unit: "count",
+      basis: "assumed",
+      note: "Without a failing re-request, this many captures with a collapsed document is what it takes to call the run degraded from the captures alone (the server may have recovered by the end of the run).",
+    },
+  },
   clickProbe: {
     gridCols: {
       value: 5,

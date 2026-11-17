@@ -2,6 +2,7 @@ import type { Browser } from "playwright";
 import type { PageCapture, Side, Viewport } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { newContext } from "./browser.ts";
+import type { CandProbe } from "./cand-health.ts";
 
 /**
  * Priming a local dev candidate (a Vite-style server compiles each route and
@@ -92,6 +93,8 @@ export async function primeCandUrls(
     cookies?: Parameters<typeof newContext>[1]["cookies"];
     headers?: Record<string, string>;
   },
+  /** Filled with what each primed document answered: the baseline `engine/cand-health.ts` compares against. */
+  baselines?: Map<string, CandProbe>,
 ): Promise<PrimeResult> {
   if (urls.length === 0) return { attempted: 0, failed: [], totalMs: 0 };
   const ctx = await newContext(browser, { cohortCookieValue: "control", ...ctxOpts });
@@ -101,7 +104,12 @@ export async function primeCandUrls(
       try {
         // Any HTTP answer is a compiled route (a 404 page is compiled too);
         // only "never answered" counts as a failed prime.
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: PRIME_TIMEOUT_MS });
+        const t = Date.now();
+        const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: PRIME_TIMEOUT_MS });
+        if (baselines && res) {
+          const bytes = await res.body().then((b) => b.byteLength, () => null);
+          baselines.set(url, { url, status: res.status(), bytes, ms: Date.now() - t });
+        }
         // Not networkidle: HMR keeps a dev server's network busy forever (issue #55).
         await page.waitForLoadState("load", { timeout: PRIME_LOAD_MS }).catch(() => undefined);
         return true;

@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { captureKey } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -175,7 +176,7 @@ async function probeLinks(urls: string[]): Promise<LinkProbeResult[]> {
         const res = await fetch(url, {
           method: "HEAD",
           redirect: "follow",
-          signal: AbortSignal.timeout(8_000),
+          signal: AbortSignal.timeout(probeTimeoutMs(url, 8_000)),
         });
         return { url, status: res.status, durationMs: Date.now() - t };
       } catch {

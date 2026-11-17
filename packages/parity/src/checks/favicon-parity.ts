@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 
 /**
  * Favicon / webmanifest parity. A migration routinely ships only
@@ -107,7 +108,7 @@ async function hashUrl(href: string, base: string): Promise<string | null> {
     return null;
   }
   try {
-    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(probeTimeoutMs(url, 8_000)) });
     if (!res.ok) return null;
     const buf = await res.arrayBuffer();
     const digest = await crypto.subtle.digest("SHA-256", buf);
