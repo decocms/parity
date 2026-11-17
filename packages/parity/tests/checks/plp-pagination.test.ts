@@ -380,3 +380,47 @@ describe("looksLikePlpUrl", () => {
     "not a url",
   ])("rejects non-PLP %s", (u) => expect(looksLikePlpUrl(u)).toBe(false));
 });
+
+describe("plpPagination: a requested PLP that already carries ?page=N", () => {
+  // False-positive fixture: the listing paginates correctly (each page is a different set).
+  // `--pages /category?page=2` hands the check a URL that is page 2 already; treating it as
+  // "page 1" made page 1 identical to page 2 and filed a critical on a healthy site.
+  const URL2 = "https://example.com/categoria?page=2";
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const page = new URL(url).searchParams.get("page") ?? "1";
+        const sets: Record<string, string[]> = {
+          "1": ["/a/p", "/b/p"],
+          "2": ["/c/p", "/d/p"],
+          "3": ["/e/p", "/f/p"],
+        };
+        return new Response((sets[page] ?? []).map((p) => `<a href="${p}">x</a>`).join(""));
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const plpPage = (side: "prod" | "cand") =>
+    makePageCapture({ url: URL2, finalUrl: URL2, pairKey: "/categoria?page=2", side });
+
+  it("does not report page 2 identical to page 1", async () => {
+    const r = await plpPagination(
+      makeContext({ prodPages: [plpPage("prod")], candPages: [plpPage("cand")] }),
+    );
+    expect(r.issues.filter((i) => i.id.includes("identical"))).toEqual([]);
+    expect(r.status).toBe("pass");
+  });
+
+  it("still reports it when the site really ignores ?page=N", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response('<a href="/a/p">x</a><a href="/b/p">x</a>')),
+    );
+    const r = await plpPagination(
+      makeContext({ prodPages: [plpPage("prod")], candPages: [plpPage("cand")] }),
+    );
+    expect(r.issues.some((i) => i.id === "plp-pagination:cand:page2-identical")).toBe(true);
+  });
+});
