@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runCheckTimed } from "../../src/checks/index.ts";
 import {
   FAIL_SCORE_CAP,
   SCORE_VERSION,
@@ -11,6 +12,7 @@ import {
   explainCompositeScore,
 } from "../../src/engine/verdict.ts";
 import type { CheckResult, Issue } from "../../src/types/schema.ts";
+import { makeContext } from "../helpers/make-context.ts";
 import { makeIssue } from "../helpers/make-run.ts";
 
 function makeCheck(over: Partial<CheckResult> = {}): CheckResult {
@@ -564,5 +566,111 @@ describe("explainCompositeScore", () => {
     expect(explainCompositeScore(mv, { ...verdict, score: verdict.score + 3 }, checks)).toBeNull();
     expect(explainCompositeScore(mv, { ...verdict, status: "inconclusive" }, checks)).toBeNull();
     expect(explainCompositeScore([], verdict, checks)).toBeNull();
+  });
+});
+
+// Real module members, so the composite path (which drops unregistered names) is exercised.
+const REAL_NAMES = ["meta-seo-parity", "seo-deep-audit", "web-vitals-mobile", "cache-coverage"];
+
+describe("verdict coverage — a run that judged too little is not a pass", () => {
+  const outOfScope = (name: string) =>
+    makeCheck({ name, status: "skipped", summary: "plp flow não estava no escopo do run" });
+  const judgedChecks = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      makeCheck({
+        name: REAL_NAMES[i % REAL_NAMES.length] + (i >= REAL_NAMES.length ? `-${i}` : ""),
+        status: "pass",
+        compared: 4,
+        passed: 4,
+        unit: "page-pair",
+      }),
+    );
+  const both = (c: CheckResult[], i: Issue[] = []) => [
+    computeVerdict(c, i),
+    computeCompositeVerdict(computeModuleVerdicts(c, i), c, i),
+  ];
+
+  it("the reported shape (2 judged, plp-sorting in scope but nothing compared) is inconclusive", () => {
+    const checks = [
+      ...judgedChecks(2),
+      makeCheck({
+        name: "plp-sorting",
+        status: "skipped",
+        summary: "nothing compared: prod not judged (listing is client-rendered)",
+        compared: 0,
+        inconclusive: 1,
+        unit: "listing",
+      }),
+      ...Array.from({ length: 12 }, (_, i) => outOfScope(`flow-${i}`)),
+    ];
+    for (const v of both(checks)) {
+      expect(v.status).toBe("inconclusive");
+      expect(v.score).toBe(0);
+      expect(v.checksJudged).toBe(2);
+      expect(v.notJudgedInScope).toEqual(["plp-sorting"]);
+    }
+  });
+
+  it("--flows none: many judged checks + out-of-scope flow skips is still a pass (false-positive fixture)", () => {
+    const checks = [
+      ...judgedChecks(25),
+      ...Array.from({ length: 14 }, (_, i) => outOfScope(`flow-${i}`)),
+    ];
+    for (const v of both(checks)) {
+      expect(v.status).toBe("pass");
+      expect(v.score).toBe(100);
+      expect(v.checksJudged).toBe(25);
+      expect(v.notJudgedInScope).toEqual([]);
+    }
+  });
+
+  it("many checks, almost all skipped out of scope, is inconclusive on the floor alone", () => {
+    const checks = [
+      ...judgedChecks(2),
+      ...Array.from({ length: 13 }, (_, i) => outOfScope(`f-${i}`)),
+    ];
+    expect(computeVerdict(checks, []).status).toBe("inconclusive");
+  });
+
+  it("a deliberately narrow run is held to what it ran, but an all-skipped one is not a pass", () => {
+    expect(computeVerdict(judgedChecks(1), []).status).toBe("pass");
+    expect(computeVerdict([outOfScope("a"), outOfScope("b")], []).status).toBe("inconclusive");
+  });
+
+  it("a real fail stays fail even with a nothing-compared check beside it", () => {
+    const checks = [
+      ...judgedChecks(2),
+      makeCheck({ name: "x", status: "fail", compared: 0 }),
+      makeCheck({ name: "plp-sorting", status: "skipped", compared: 0 }),
+    ];
+    expect(computeVerdict(checks, []).status).toBe("fail");
+  });
+
+  it("a counting check handed no units (compared 0, nothing withheld) is neutral, not a hole", () => {
+    const checks = [
+      ...judgedChecks(5),
+      makeCheck({ name: "web-vitals", status: "skipped", compared: 0, inconclusive: 0 }),
+    ];
+    const v = computeVerdict(checks, []);
+    expect(v.status).toBe("pass");
+    expect(v.notJudgedInScope).toEqual([]);
+  });
+});
+
+describe("runCheckTimed — pass over zero units is skipped", () => {
+  const ctx = makeContext();
+  it("files compared: 0 with nothing withheld as skipped", async () => {
+    const r = await runCheckTimed(
+      async () => makeCheck({ status: "pass", compared: 0, unit: "page-pair" }),
+      ctx,
+    );
+    expect(r.status).toBe("skipped");
+  });
+  it("leaves a real pass alone", async () => {
+    const r = await runCheckTimed(
+      async () => makeCheck({ status: "pass", compared: 2, passed: 2 }),
+      ctx,
+    );
+    expect(r.status).toBe("pass");
   });
 });

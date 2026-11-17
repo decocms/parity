@@ -68,7 +68,7 @@ time went when one is slower than this. Flags, costs and what each one gives up:
 ```
 parity-output/runs/<latest-runId>/report.json
 → verdict.score          // 0–100, higher = closer to prod
-→ verdict.status         // "pass" | "warn" | "fail"
+→ verdict.status         // "pass" | "warn" | "fail" | "inconclusive" (judged too little: read verdict.notJudgedInScope, never treat as pass)
 → topIssues              // one issue per root cause, by severity then breadth; first 5 are actionable
 → visualDiff.parityOk    // boolean — binary signal for visual equality
 → verdict.rawScore       // present when findings were accepted as-is: the score WITH them

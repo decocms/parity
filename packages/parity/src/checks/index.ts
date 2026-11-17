@@ -310,7 +310,19 @@ export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<Ch
   const pending = withHealthyCand(check)(ctx);
   const syncMs = Math.round(performance.now() - t0);
   const r = await pending;
-  return { ...r, durationMs: r.durationMs || syncMs, syncMs };
+  // A counting check that was handed no units (no mobile pair under --vitals-pages 0, no listing
+  // in --pages) has nothing to judge, and "pass" over zero units is the empty read rendered as a
+  // pass. One normalisation here instead of one per check: it is `skipped`, with the counts kept.
+  // Units that WERE offered and withheld carry `inconclusive > 0` and stay as the check said.
+  const nothingGiven = r.status === "pass" && r.compared === 0 && !r.inconclusive;
+  return {
+    ...r,
+    ...(nothingGiven
+      ? { status: "skipped" as const, summary: `nothing compared: no ${r.unit ?? "unit"} to judge` }
+      : {}),
+    durationMs: r.durationMs || syncMs,
+    syncMs,
+  };
 }
 
 export async function runAllChecks(

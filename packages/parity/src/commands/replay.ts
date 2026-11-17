@@ -104,6 +104,9 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
     `  ${mark}  parity ${v.status.toUpperCase()} · score ${score}/100 · ${r.pagePairs} page pairs`,
   );
   say(`     checks: ${v.checksPassed} pass · ${v.checksFailed} fail · ${v.checksSkipped} skipped`);
+  if (v.notJudgedInScope?.length) {
+    say(`     in scope but nothing compared: ${v.notJudgedInScope.join(", ")}`);
+  }
   say(`     issues: ${v.critical} critical · ${v.high} high · ${v.medium} medium · ${v.low} low`);
   say(
     chalk.dim(

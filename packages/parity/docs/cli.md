@@ -150,6 +150,15 @@ For an inconclusive run:
   issues, so it would otherwise sail through a CI gate as clean. "No evidence" must not be
   indistinguishable from "evidence, all good".
 
+A second cause (additive `verdict.checksJudged`, `verdict.notJudgedInScope`): a run that executed
+checks but **judged too little to say pass**. It is `inconclusive` (score 0, exit 1 under the
+fail-on gate) when no check failed or warned and either (a) an in-scope check came back "nothing
+compared" (`compared: 0` — e.g. `plp-sorting` on a client-rendered listing; named in
+`notJudgedInScope` and printed beside the verdict) or (b) fewer than `MIN_JUDGED` (3, or the number
+of checks that ran if smaller) checks judged anything. A flow or module nobody asked for
+(`--flows none`: "não estava no escopo do run") carries no counts and stays neutral, so the
+per-fix loop is unaffected. A real fail or warn still wins over this.
+
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
 a run whose `--pages` pairs were not measured as requested (#480, [below](#requested-pairs-are-verified-against-what-was-measured-issue-480)).
