@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cacheCoverage } from "../../src/checks/cache-coverage.ts";
+import { runAllChecks } from "../../src/checks/index.ts";
 import { cookieCepModalCls } from "../../src/checks/cookie-cep-modal-cls.ts";
 import { httpStatusParity } from "../../src/checks/http-status.ts";
 import { isCandDevServer } from "../../src/checks/lib/dev-server.ts";
@@ -281,5 +282,33 @@ describe("replay determinism", () => {
     const r = webVitalsMobile({ ...back, outDir: ctx.outDir });
     expect(r.status).toBe("warn");
     expect(r.issues[0]?.inconclusive).toBe(true);
+  });
+});
+
+describe("dev-server candidate that also degraded", () => {
+  it("withholds the degraded pair (one inconclusive finding), keeps #581's dev-server treatment on the rest, and never passes by emptiness", async () => {
+    const mk = (path: string, over: Partial<PageCapture> = {}) =>
+      cand("dev", {
+        url: `http://localhost:5173${path}`,
+        finalUrl: `http://localhost:5173${path}`,
+        ...over,
+      });
+    const mkProd = (path: string) =>
+      prod({ url: `https://shop.com${path}`, finalUrl: `https://shop.com${path}` });
+    const [r] = await runAllChecks(
+      makeContext({
+        prodPages: [mkProd("/"), mkProd("/b")],
+        candPages: [mk("/", { candDegraded: "document 245 KB against 1946 KB at priming" }), mk("/b")],
+      }),
+      undefined,
+      new Set(["network-summary-delta"]),
+    );
+    expect(r!.issues.filter((i) => i.id.includes(":cand-degraded:"))).toHaveLength(1);
+    // The non-degraded pair still produced its (dev-distorted) finding, as inconclusive.
+    const rest = r!.issues.filter((i) => !i.id.includes(":cand-degraded:"));
+    expect(rest.length).toBeGreaterThan(0);
+    expect(rest.every((i) => i.inconclusive)).toBe(true);
+    expect(live(r!)).toEqual([]);
+    expect(r!.status).not.toBe("pass");
   });
 });
