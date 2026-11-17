@@ -14,6 +14,7 @@ import {
   saveCheckContext,
   saveFetchLog,
 } from "../../src/storage/capture-store.ts";
+import { makeClickProbe, overlayPoint } from "../helpers/make-click-probe.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture, makePairedPages } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
@@ -77,7 +78,11 @@ function build(src: string) {
     url: "https://example.com/a",
     prodHtml: "<html><head><title>A</title></head><body>é\u{1F600} A</body></html>",
     candHtml: "<html><head><title>B</title></head><body>B</body></html>",
-    prodOver: { screenshotPath: png(src, "a-prod.png"), harPath: "/nowhere/x.har" },
+    prodOver: {
+      screenshotPath: png(src, "a-prod.png"),
+      harPath: "/nowhere/x.har",
+      clickProbe: makeClickProbe(3, () => overlayPoint({ selector: "div#layer" })),
+    },
     candOver: { screenshotPath: png(src, "a-cand.png") },
   });
   const b = makePairedPages({
@@ -147,6 +152,12 @@ describe("save → load", () => {
     expect(back.prodPages.map((p) => p.url)).toEqual(ctx.prodPages.map((p) => p.url));
     expect(back.prodPages.map((p) => p.html)).toEqual(ctx.prodPages.map((p) => p.html));
     expect(back.prodPages[1]?.html).toContain("é\u{1F600}");
+    // The click probe survives the recording's zod round-trip (an unknown key would be stripped
+    // silently, and the check would then judge every replayed pair inconclusive).
+    expect(back.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe).toEqual(
+      ctx.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe,
+    );
+    expect(back.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe?.points).toHaveLength(25);
     expect(back.visualProbes).toBeInstanceOf(Map);
     // Same-basename files from two dirs must not collide.
     expect(back.prodPages[0]?.screenshotPath).not.toBe(back.prodPages[1]?.screenshotPath);

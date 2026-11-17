@@ -1,5 +1,6 @@
 import type { Browser, BrowserContext, Page, Response } from "playwright";
 import type {
+  ClickProbe,
   ConsoleEntry,
   NetworkEntry,
   PageCapture,
@@ -11,6 +12,7 @@ import type {
 } from "../types/schema.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
+import { readClickProbe } from "./click-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
@@ -994,6 +996,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     tracePath: opts.tracePath,
     xRobotsTag,
     pairKey: opts.pairKey,
+    ...(clickProbe ? { clickProbe } : {}),
     ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
@@ -1005,6 +1008,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitals: WebVitals | null = null;
   let vitalsStats: WebVitalsStats | undefined;
   let vitalsFullPage: WebVitals | null = null;
+  let clickProbe: ClickProbe | undefined;
   let html = "";
 
   /**
@@ -1029,6 +1033,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       ])) ?? null
     );
   };
+
+  /** One evaluate, raced like `readVitals` so a wedged page cannot eat the budget. */
+  const readClickProbeCapped = async (): Promise<ClickProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readClickProbe(page),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+          ),
+        ])
+      : undefined;
 
   // Resolve immediately when the browser process dies or the page crashes so
   // the outer race returns a partial capture instead of hanging until the
@@ -1079,6 +1094,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // Fast path never scrolls, so this is the only read — same scope
         // as the non-fast path's pre-scroll read.
         vitals = await readVitals();
+        clickProbe = await readClickProbeCapped();
       } else {
         dlog(
           opts.side,
@@ -1112,6 +1128,9 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // toward CLS — neither of which a real first-paint or Lighthouse's
         // fixed-viewport, non-scrolling trace would ever see. Issue #185.
         vitals = await readVitals();
+        // Same point of the capture on both sides: settled, scrolled to the top, and before the
+        // autoscroll below, which would move the viewport and any scroll-triggered overlay.
+        clickProbe = await readClickProbeCapped();
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {

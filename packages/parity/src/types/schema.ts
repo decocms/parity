@@ -147,6 +147,49 @@ export const VariantFingerprint = z.object({
 });
 export type VariantFingerprint = z.infer<typeof VariantFingerprint>;
 
+/**
+ * One sampled viewport point of the click probe (see `engine/click-probe.ts`). Everything a check
+ * needs to judge "would a click here reach the page?" without a browser, so `replay` and
+ * `--golden` can re-judge it.
+ */
+export const ClickProbePoint = z.object({
+  /** Viewport px the point was sampled at. Both sides sample the same fractions of their viewport. */
+  x: z.number(),
+  y: z.number(),
+  /** Description of `document.elementFromPoint` (tag#id.class), null when nothing was hit. */
+  hit: z.string().nullable(),
+  /** Computed `pointer-events` of the hit element. */
+  pointerEvents: z.string(),
+  /**
+   * The hit element's overlay chain (hit up to the overlay root) paints something at this point:
+   * a non-transparent background, border, text, image/media, or a modal dialog's `::backdrop`.
+   * False is "the click lands on something the user cannot see".
+   */
+  paints: z.boolean(),
+  /** Nearest overlay ancestor of the hit, or null when the hit is ordinary page content. */
+  overlay: z
+    .object({
+      /** Stable selector-ish description (tag#id.class1.class2[role]), never a full path. */
+      selector: z.string(),
+      kind: z.enum(["fixed", "dialog", "top-layer", "absolute-cover"]),
+      /** Share (0-1) of the viewport the overlay's box covers; 1 for a modal dialog (page inert). */
+      coverage: z.number(),
+    })
+    .nullable(),
+  /** First page element stacked beneath the overlay at this point, null when only html/body is. */
+  under: z.string().nullable(),
+  /** First interactive element (link, button, input...) stacked beneath the overlay, if any. */
+  underInteractive: z.string().nullable(),
+});
+export type ClickProbePoint = z.infer<typeof ClickProbePoint>;
+
+export const ClickProbe = z.object({
+  viewportWidth: z.number(),
+  viewportHeight: z.number(),
+  points: z.array(ClickProbePoint),
+});
+export type ClickProbe = z.infer<typeof ClickProbe>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -219,6 +262,13 @@ export const PageCapture = z.object({
    * failed twice, not one that was never tried.
    */
   retried: z.boolean().optional(),
+  /**
+   * Click probe taken at first-visit state (after load + settle, before the autoscroll and before
+   * any consent dismissal). Absent on recordings made before it existed, when the probe threw, or
+   * when the page never answered: `click-blocker-parity` reads absence as "cannot judge", never as
+   * "nothing blocks".
+   */
+  clickProbe: ClickProbe.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 

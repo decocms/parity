@@ -346,6 +346,21 @@ useful:
 - **Order next steps by cost and dependency, not severity.** The reader wants to know what can
   start tomorrow.
 
+## Click probe: `PageCapture.clickProbe`
+
+Additive and optional. Present on a captured page (flows, visual and extra passes, every
+`capturePage` caller) when the in-page probe ran; absent on reports and recordings from before it
+existed, on a page that never answered, and when the probe threw. `click-blocker-parity` reads
+absence as "cannot judge" (inconclusive), never as "nothing blocks".
+
+`{ viewportWidth, viewportHeight, points[] }`, one point per cell of a 5x5 grid (row-major, cell
+centres, so prod and cand pair by index). Each point records the `elementFromPoint` hit
+(`hit`), its `pointerEvents`, whether the hit's overlay chain `paints` anything, the nearest
+`overlay` ancestor (`selector`, `kind`, viewport `coverage`) and what is stacked `under` it
+(`underInteractive` for the first link/button/field). It is sampled before any consent dismissal:
+`capturePage` never dismisses consent, and each flow navigates fresh through it. Recordings
+(`--record`) carry it unchanged, so `parity replay` and `--golden` re-judge it without a browser.
+
 ## Local dev candidate: `candPrime` and `PageCapture.retried`
 
 Both are additive and optional. `report.json.candPrime` exists only when `parity run` primed a

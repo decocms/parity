@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`click-blocker-parity` check (visual module)** answers "can the user click the page on the
+  candidate where they can on prod?". `capturePage` now samples a 5x5 grid of viewport points
+  with `elementFromPoint` (one `page.evaluate`, at first-visit state, before the autoscroll and
+  before any consent dismissal) and records the overlay each hit belongs to, whether it paints,
+  and what sits beneath it. An overlay that swallows clicks on cand only is `high` when it paints
+  nothing (a transparent layer is invisible to every pixel check) and `medium` when it is a visible
+  modal or scrim. New optional `PageCapture.clickProbe`; older recordings and `--golden` files
+  parse unchanged and judge inconclusive for this check. Tolerances in `TOLERANCES.clickProbe`.
 * **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
   html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
   fetches the checks made) as a versioned recording, the input a later replay needs. The run's

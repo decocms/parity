@@ -689,6 +689,24 @@ reads `nothing compared`. That is true, but the table has no way to say "not app
 
 ---
 
+## 24. `click-blocker-parity` — what stays open
+
+The check judges one state: first visit, top of the page, after settle. Not covered, on purpose:
+
+- **Blockers that appear later** — after scroll, after a timed popup, on hover or after a click.
+  The probe runs once, before the autoscroll; a newsletter modal that opens at 8s is invisible to it.
+- **Low-contrast or tiny controls** — a confirm button that paints at alpha 0.1 counts as visible
+  (`TOLERANCES.clickProbe.paintAlpha`). The check says "the layer paints something", not "a person
+  can read it".
+- **Non-modal `dialog[open]`** is judged by its box coverage like any other layer, so a small
+  empty one is not a blocker. Only `showModal()` dialogs count as page-wide.
+- **Single-site mode** (`parity e2e`/`audit`) skips: there is no prod to say what "usable" means.
+  An absolute version (any invisible full-viewport layer is a defect) is a small follow-up.
+- **Grid** is 5x5 and unmeasured; a thin blocker strip (under 20% of the grid) is dropped as noise.
+- **Stack-variant guard** (`withSameVariant`) is not applied: a Fresh-vs-TanStack A/B pair is judged.
+
+---
+
 ## Priority order for a follow-up PR
 
 **Audited 2026-09-29** — every item was checked against the code, not against its own label.

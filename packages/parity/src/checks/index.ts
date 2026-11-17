@@ -13,6 +13,7 @@ import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio
 import { cacheCoverage } from "./cache-coverage.ts";
 import { cartInteractionsFlow } from "./cart-interactions-flow.ts";
 import { cartRevealModeDivergence } from "./cart-reveal-mode.ts";
+import { clickBlockerParity as clickBlockerParityRaw } from "./click-blocker-parity.ts";
 import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-errors.ts";
 import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
 import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
@@ -74,6 +75,9 @@ const analyticsBeaconParity = withCapturedPairs(analyticsBeaconParityRaw);
 const consoleErrorsBaseline = withCapturedPairs(consoleErrorsBaselineRaw);
 const redirectsParity = withCapturedPairs(redirectsParityRaw);
 const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
+// A never-answered side has no probe, and "no probe" is already inconclusive in the check; the
+// guard adds the shared not-captured wording and caveat instead of a second phrasing.
+const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
@@ -138,6 +142,7 @@ export const ALL_CHECKS: Check[] = [
   cartInteractionsFlow,
   notFoundParity,
   cookieCepModalCls,
+  clickBlockerParity,
   pdpGalleryRelated,
   footerLinksHealth,
   loginFlow,
@@ -193,6 +198,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "cart-interactions-flow": cartInteractionsFlow,
   "not-found-parity": notFoundParity,
   "cookie-cep-modal-cls": cookieCepModalCls,
+  "click-blocker-parity": clickBlockerParity,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
