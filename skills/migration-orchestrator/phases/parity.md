@@ -18,12 +18,16 @@ or more without it. Two consequences: the `e2e` checks come back `skipped` (the 
 parity.target`. Never record the loop's score as the sign-off score.
 **The per-fix loop may stay `--flows none`; the round's closing measurement may not.** The command
 `parity-specialist` hands to `runner` once the round's fixes are merged is the same loop form with
-`--flows plp,pdp` instead of `--flows none` (a listing page and a product page, each pressed in a
-real browser), and the page set of every round includes at least one listing page when the site has
-any. Why: with `--flows none` nothing is clicked, so a filter trigger that does nothing and a sort
-that changes the URL but not the order pass every round (one migration shipped both, and its
-listing page was not among the loop's pages). `--flows plp,pdp` needs the production recording to
-hold those flows: make it with `--record <dir> --flows purchase-journey,plp,pdp`.
+`--flows plp,pdp,search` instead of `--flows none` (a listing page, a product page and the header
+search, each pressed in a real browser), and the page set of every round includes at least one
+listing page when the site has any. Why: with `--flows none` nothing is clicked, so a filter trigger
+that does nothing and a sort that changes the URL but not the order pass every round (one migration
+shipped both, and its listing page was not among the loop's pages); the same pilot shipped a dead
+search autocomplete through five rounds because no closing run typed into the search. The flows
+need the production recording to hold them: make it with
+`--record <dir> --flows purchase-journey,plp,pdp,search`. A recording made before `search` joined
+the list does not hold it, and the closing run then reads `inconclusive` (a requested flow judged
+nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.

@@ -1945,13 +1945,15 @@ parity run --cand <candUrl> --golden <dir> --pages <the pages this round touches
            --flows none --vitals-pages 0
 ```
 
-A round's closing measurement is the same command with `--flows plp,pdp` in place of `--flows none`,
+A round's closing measurement is the same command with `--flows plp,pdp,search` in place of `--flows none`,
 and the round's `--pages` holds at least one listing page when the site has any. The per-fix loop
 clicks nothing, so a filter trigger that does nothing and a sort that changes the URL but not the
 order are invisible to it; the `plp` flow presses both (`open-filters`, `apply-sort`, read by the
-`plp-controls` check). The recording the round compares against must hold those flows
-(`--record <dir> --flows purchase-journey,plp,pdp`); against one without a prod `plp` capture the
-check judges cand alone, by absolute criteria.
+`plp-controls` check), and the `search` flow types into the header search (`search-autocomplete`,
+`serverfn-error-body`). The recording the round compares against must hold those flows
+(`--record <dir> --flows purchase-journey,plp,pdp,search`); against one without a prod `plp` capture the
+check judges cand alone, by absolute criteria. A recording made without `search` leaves the requested
+flow unjudged, which makes the closing verdict `inconclusive`: re-record it once at a round boundary.
 
 Run the full command (no `--flows none`, no `--pages`) once before sign-off.
 
