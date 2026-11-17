@@ -29,7 +29,7 @@ so the dir is a candidate, NOT the source. With `candidate_dirs`, return one suc
 object per dir, keyed by dir.
 
 **fingerprint-live**: `{"frontend": "deco-fresh|vtex-io|faststore|salesforce-commerce|unknown", "htmx": bool, "evidence": ["<marker>", ...], "implies_source_repo": bool}`
-Fetch `prod_url` and match the markers listed in `skills/migration-discovery/SKILL.md`
+Fetch `prod_url` and match the markers listed in `${CLAUDE_PLUGIN_ROOT}/skills/migration-discovery/SKILL.md`
 ("Live stack fingerprint"). `implies_source_repo` is `frontend !== "unknown"` — a
 framework fingerprint means the code exists somewhere, whether or not anyone has
 found it on this machine.
@@ -65,7 +65,7 @@ plan compare the candidate to itself and report everything as already done.
 **find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...], "packageManager": "bun|pnpm|yarn|npm"}`
 Read AGENTS.md, CLAUDE.md, any docs/ai-playbooks.md, and .github/skills/*/SKILL.md.
 Extract the 5-10 most actionable rules an AI agent would violate first.
-`packageManager` and `gates` follow `skills/migration-orchestrator/package-manager.md`:
+`packageManager` and `gates` follow `${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/package-manager.md`:
 the lockfile in the repo decides, not the README, and each gate uses that tool,
 in run order (generate/build before typecheck).
 

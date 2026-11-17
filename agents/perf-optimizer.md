@@ -35,7 +35,7 @@ reports — don't pre-emptively "fix" what isn't flagged.
 | Lighthouse audit id | Transform |
 |---|---|
 | `render-blocking-resources` (webfont) | Load the font non-render-blocking: inject `<link rel=stylesheet media=print onload="this.media='all'">` at runtime (a plain inline `<script>` in `__root.tsx` head, NOT `<link rel=stylesheet>` directly). Keep `&display=swap`. Never defer the site's OWN app.css — deferring the main stylesheet causes FOUC; that render-block is correct. |
-| `lcp-lazy-loaded` / `prioritize-lcp-image` | The above-the-fold hero/first-banner image must be `loading="eager"` + `fetchpriority="high"`. In a carousel, force `index === 0` eager unconditionally (don't gate on a CMS `preload` flag). **Necessary, not sufficient:** if Load Delay stays high afterwards, the image is losing a bandwidth race to High-priority `modulepreload`, and no amount of markup priority fixes it — browsers schedule by priority, not document order. Load `skills/knowledge/perf/head-priority-and-hydration.md`. |
+| `lcp-lazy-loaded` / `prioritize-lcp-image` | The above-the-fold hero/first-banner image must be `loading="eager"` + `fetchpriority="high"`. In a carousel, force `index === 0` eager unconditionally (don't gate on a CMS `preload` flag). **Necessary, not sufficient:** if Load Delay stays high afterwards, the image is losing a bandwidth race to High-priority `modulepreload`, and no amount of markup priority fixes it — browsers schedule by priority, not document order. Load `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/head-priority-and-hydration.md`. |
 | `unused-javascript` (YouTube/Vimeo/heavy embed) | Facade: render a thumbnail (`https://i.ytimg.com/vi/<id>/mqdefault.jpg`) + play button; mount the `<iframe>` (autoplay) only after a click via `useState`. Never render embed iframes eagerly. In a list/carousel, one `<Facade>` component per item with its own state. |
 | `unused-javascript` (below-fold heavy embed: Maps, chat) | Wrap the embed's script/init in a `DeferUntilVisible` (IntersectionObserver, ~300px rootMargin) so it loads only when scrolled near. |
 | `uses-responsive-images` / `uses-optimized-images` (oversized) | Right-size: request a source matching the display box. For YouTube thumbs use `mqdefault` (320×180, native 16:9, no letterbox) over `hqdefault` (480×360). Reserve the box with **`aspectRatio`, not `width`/`height`** — in CMS-driven components `width` is often ALSO the resize target passed to the image CDN, so writing the intrinsic width makes every image download at full resolution. If you must cut image bytes, prefer **less resolution at high quality over the same resolution at low quality**: measured by SSIM, 620w@high was both smaller (57 219 B vs 60 708 B) and more faithful (0.9412 vs 0.9340) than 824w@low. |
@@ -66,9 +66,9 @@ you verify, because `parity vitals` will not move for any of these.
 | JSON-LD `@type` outside schema.org (19) | a listing is `ItemList` of `ListItem` (`url`, `position`); the full `Product` belongs on the PDP. Rebase `url`/`item` onto the store host | byte size of the `ld+json` block for a Googlebot UA, and the Rich Results Test |
 | cached entry too large (`edge-caching.md`) | trim at the ORIGIN, inside the loader, before the cache wrapper — trimming in consumers shrinks HTML and not the entry | entry size via `POST /deco/invoke/<loader-key>`; count `R$` in the rendered HTML to prove nothing visible changed |
 
-Load `skills/knowledge/perf/render-location.md` for the first two rows and
-`skills/knowledge/perf/edge-caching.md` for the last two.
-`skills/knowledge/perf/head-priority-and-hydration.md` covers the `<head>`/eager-bundle
+Load `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/render-location.md` for the first two rows and
+`${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/edge-caching.md` for the last two.
+`${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/head-priority-and-hydration.md` covers the `<head>`/eager-bundle
 rows above: why priority beats document order, how to change a render source safely in
 both environments, and the checks that catch a silently unhydrated page. Do not restate their
 content in a commit message — point at them.

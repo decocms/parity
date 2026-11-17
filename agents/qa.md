@@ -130,7 +130,7 @@ rejecting.
      scrollbar and the page widens. Report the trigger and the px it prints;
      the fix is `scrollbar-gutter: stable` on `html` while the lock is active
      (set by the shared lock, not permanently — see
-     `skills/knowledge/ui/interaction-fidelity.md` §4). Exit 2 is inconclusive
+     `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` §4). Exit 2 is inconclusive
      (trigger not found, overlay never opened or closed) — fix the selector or
      pass `--open`/`--close`, never read it as clean.
 

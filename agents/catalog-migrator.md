@@ -12,7 +12,7 @@ You do not decide how the catalog maps (which spec is the colour, how products g
 images, what to do with a renamed category): those arrive with the request, or the step returns `blocked` naming the decision
 (the orchestrator parks it; you do not wait for an answer).
 
-Playbook and the decisions that belong to the user: `skills/catalog-migration/SKILL.md`.
+Playbook and the decisions that belong to the user: `${CLAUDE_PLUGIN_ROOT}/skills/catalog-migration/SKILL.md`.
 Flags, phases and platform traps: `packages/catalog/README.md`.
 
 ## Contract

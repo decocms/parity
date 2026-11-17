@@ -56,7 +56,7 @@ orchestrator checks it later with a separate cmd (`kill -0 <pid>; tail -5
 - Pick a package manager. The `cmd` carries it. If a `cmd` installs with a tool
   that disagrees with the lockfile in its directory (`npm install` beside a
   `bun.lock`), do not run it: `ok: false`, signal "cmd uses <tool>, lockfile says
-  <tool>" (rule: `skills/migration-orchestrator/package-manager.md`). Never add
+  <tool>" (rule: `${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/package-manager.md`). Never add
   `--legacy-peer-deps` or `--force` to an install.
 
 - Deploy or switch live content: `wrangler deploy`, `sync:kv`, `deploy`

@@ -27,9 +27,9 @@ You receive:
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
-- `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+- `target_skill_path`: path to load for target-specific rules (e.g. `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-v4/SKILL.md`)
 - `knowledge_paths` (optional): extra references to load with it — e.g.
-  `skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
+  `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
   They override the target playbook's VTEX-only commerce examples.
 
 ## Where the truth is — READ THIS FIRST
@@ -149,7 +149,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    closes, whether a carousel autoplays and how far an arrow advances, what happens
    on touch that does not happen on a pointer. For an interactive component read
    the source's CSS **and** its handlers, and port each category in
-   `skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
    CSS-only at the source — reimplementing it in JS costs both fidelity and INP.
    Do not assume the pipeline will catch a miss: capture freezes animations and
    resets every carousel to slide 0, so no screenshot in this tool has seen one.
@@ -165,7 +165,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    the lock is active (or pad by the scrollbar width) — not permanently, which
    narrows every page where the scrollbar is overlay/hidden; never hide the
    scrollbar without compensating. Details:
-   `skills/knowledge/ui/interaction-fidelity.md` §4.
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` §4.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
@@ -185,7 +185,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    behind a device-blind edge cache serves the mobile page to desktop visitors, and
    the client re-render has no request context, so it mismatches and shifts. Full
    reasoning + the one legitimate exception (server-injected `/** @hide */` prop):
-   `skills/knowledge/tanstack/responsive-device.md`.
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/responsive-device.md`.
 8. **Images are born measured** — every `<img>`/`<picture>` gets `width` + `height`.
    The first above-the-fold hero (carousel `index === 0` included) is
    `loading="eager"` + `fetchpriority="high"`; everything else `loading="lazy"`.
@@ -204,13 +204,13 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    sharing one anonymous inline type, an array linked by a typed key instead of
    nested, a resolved array that is `Array<T | null>` at runtime, and a section
    that renders blank on empty `Props`. Full rules, tag table and widget table:
-   `skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
-   with (`agents/triager.md`, editability + CMS-legibility checks) — meet it now,
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
+   with (`${CLAUDE_PLUGIN_ROOT}/agents/triager.md`, editability + CMS-legibility checks) — meet it now,
    not after it becomes an issue.
 11. **CMS-authored HTML is untrusted input.** If the port converts an `innerHTML`
    into `dangerouslySetInnerHTML`, or renders an `html`/rich-text CMS field, the
    string must go through an allowlist sanitizer — port the source's if it has
-   one. `skills/knowledge/security/cms-html.md`.
+   one. `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md`.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

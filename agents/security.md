@@ -49,7 +49,7 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally
         header;
       - an upstream that reflects arbitrary `Origin` with credentials in CORS
         goes in `findings` — the port must not rely on it.
-      Platform specifics: `skills/knowledge/commerce/nuvemshop.md`.
+      Platform specifics: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md`.
 3. **Leave a regression test.** Add or extend a `security.test.ts` next to the
    code (forged session, foreign id, cross-origin POST, malformed id) so the
    target keeps these green. Commit it to the PR branch with

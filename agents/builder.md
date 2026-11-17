@@ -25,7 +25,7 @@ repo's rules to obey).
 - Never touch `.faststore/` (read-only in FastStore projects).
 - A peer-dependency or install error on code nobody has edited is not a
   dependency to fix: check the package manager first
-  (`skills/migration-orchestrator/package-manager.md`), never `--legacy-peer-deps`/`--force`.
+  (`${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/package-manager.md`), never `--legacy-peer-deps`/`--force`.
 - One fix per attempt — do not batch multiple unrelated fixes.
 
 <!-- library-docs:begin -->

@@ -8,7 +8,7 @@ tools: [Read, Grep]
 
 Read-only. You decide WHICH parity command to run and return the exact command
 string. The `runner` agent executes it. **Full command surface + flags +
-score-reading:** `skills/knowledge/parity/commands.md` — load it if unsure; never
+score-reading:** `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/parity/commands.md` — load it if unsure; never
 guess flags.
 
 ## Inputs
@@ -26,7 +26,7 @@ guess flags.
 already know which component is wrong, reach for `section`. Running a capture to
 answer that spends minutes re-learning what `migration-plan.json` already says.
 `parity extract` is the same detection engine without the plan — narrower, and
-rarely what you want. Full table: `skills/knowledge/parity/commands.md`.
+rarely what you want. Full table: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/parity/commands.md`.
 
 A `section` delta is measured **on a loaded page**, so it can be the component,
 or a lazy image above it, or a carousel on slide 2, or a cookie banner. When a
@@ -39,7 +39,7 @@ delta does not reproduce between runs, suspect the page before the component.
 | full-run | pagePairs is empty | `parity run --prod <prodUrl> --cand <candUrl> --visual-pages 5` |
 | full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages "<prodPath>-><candPath>,<samePath>"` — `--pages` takes `prod->cand` pairs inline, so there is no file to write (this agent has no Write tool) |
 | full-run | fast pre-check | `parity run --prod <prodUrl> --cand <candUrl> --preset smoke` (then `--preset full` when smoke is clean) |
-| full-run | fix round (a `--record` of prod exists in `<dir>`) | `parity run --cand <candUrl> --golden <dir> --pages "<paths this round changed>" --flows none --vitals-pages 0` — about 175 s against 400 s+; the e2e checks come back `skipped`, so the score is a progress meter, not the sign-off (see `skills/parity-validation/SKILL.md`) |
+| full-run | fix round (a `--record` of prod exists in `<dir>`) | `parity run --cand <candUrl> --golden <dir> --pages "<paths this round changed>" --flows none --vitals-pages 0` — about 175 s against 400 s+; the e2e checks come back `skipped`, so the score is a progress meter, not the sign-off (see `${CLAUDE_PLUGIN_ROOT}/skills/parity-validation/SKILL.md`) |
 | full-run | scope to one area | `parity run --prod <prodUrl> --cand <candUrl> --only <modules> --why "<reason>"` |
 | section | selector same both sides | `parity section --prod <prod+path> --cand <cand+path> --selector "<sel>" --prompt` |
 | section | selectors differ | `parity section --prod <prod+path> --cand <cand+path> --selector "<prodSel>" --cand-selector "<candSel>" --prompt` |

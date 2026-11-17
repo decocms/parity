@@ -30,7 +30,7 @@ The card's `Como verificar` / regression test is the check you run before the PR
      || git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> <base_branch>
    cd .parity/worktrees/<n> && <conventions.packageManager frozen install>
    ```
-   (frozen install per `skills/migration-orchestrator/package-manager.md`), where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
+   (frozen install per `${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/package-manager.md`), where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
    independent fixes truly independent. `<target_dir>` itself is the
    orchestrator's workspace: never `git checkout`/`switch` there. Moving its
@@ -123,7 +123,7 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
   scrollbar-width padding), in the shared lock, not by touching each overlay. A
   permanent gutter narrows every page where the scrollbar is overlay/hidden.
 - **Load the knowledge file that matches the symptom** before editing. Match the
-  issue's symptom against a row in `skills/knowledge/INDEX.md` and read THAT file
+  issue's symptom against a row in `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
   loader and variant double-fetch all have a written fix already. Rediscovering it
   from the code costs more than reading it.
