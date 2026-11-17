@@ -18,12 +18,25 @@ const side = (from: "live" | "golden", body: string, over = {}): SideRead => ({
   ms: 1,
   cap: makePageCapture({ url: "https://shop.test/", html: html(body), ...over }),
 });
-const modes = { sections: false, links: true, images: false, text: false, console: false, requests: false, element: false, click: false };
-const build = (prod?: SideRead, cand?: SideRead, m = modes) => buildViewportReport({ modes: m, prod, cand, target: "", textMax: 120, opts });
+const modes = {
+  sections: false,
+  links: true,
+  images: false,
+  text: false,
+  console: false,
+  requests: false,
+  element: false,
+  click: false,
+};
+const build = (prod?: SideRead, cand?: SideRead, m = modes) =>
+  buildViewportReport({ modes: m, prod, cand, target: "", textMax: 120, opts });
 
 describe("buildViewportReport", () => {
   it("a recording on the prod side is judged like a live capture, and said to be", () => {
-    const r = build(side("golden", "<a href='/a'>a</a><a href='/b'>b</a>"), side("live", "<a href='/b'>b</a>"));
+    const r = build(
+      side("golden", "<a href='/a'>a</a><a href='/b'>b</a>"),
+      side("live", "<a href='/b'>b</a>"),
+    );
     expect(r.links?.verdict).toBe("differs");
     expect(r.links?.missingOnCand?.map((x) => x.item)).toEqual(["/a"]);
     expect(r.sides.prod?.from).toBe("golden");
@@ -56,7 +69,11 @@ describe("exit codes", () => {
 describe("goldenSide", () => {
   const pages = [
     makePageCapture({ url: "https://shop.test/", viewport: "mobile" }),
-    makePageCapture({ url: "https://shop.test/l?page=2", viewport: "desktop", pairKey: "/l?page=2" }),
+    makePageCapture({
+      url: "https://shop.test/l?page=2",
+      viewport: "desktop",
+      pairKey: "/l?page=2",
+    }),
   ];
   const meta = { recordedAt: "2026-01-01T00:00:00Z", prodUrl: "https://shop.test" };
   it("finds the page by path+query and viewport, and carries when it was recorded", () => {
@@ -76,7 +93,10 @@ describe("parseScroll", () => {
 
 describe("probeCommand", () => {
   afterEach(() => vi.restoreAllMocks());
-  const run = async (flags: Parameters<typeof probeCommand>[0], deps?: Parameters<typeof probeCommand>[1]) => {
+  const run = async (
+    flags: Parameters<typeof probeCommand>[0],
+    deps?: Parameters<typeof probeCommand>[1],
+  ) => {
     const out: string[] = [];
     vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
     const exit = await probeCommand(flags, deps);
@@ -96,8 +116,16 @@ describe("probeCommand", () => {
     expect(r.exit).toBe(2);
   });
   it("drives both sides live through the injected reader: JSON shape and exit code", async () => {
-    const live = vi.fn(async (a: { side: "prod" | "cand" }) => side("live", a.side === "prod" ? "<a href='/a'>a</a><a href='/b'>b</a>" : "<a href='/a'>a</a>"));
-    const r = await run({ cand: "http://c.test", prod: "http://p.test", links: true, viewports: "mobile" }, { live: live as never });
+    const live = vi.fn(async (a: { side: "prod" | "cand" }) =>
+      side(
+        "live",
+        a.side === "prod" ? "<a href='/a'>a</a><a href='/b'>b</a>" : "<a href='/a'>a</a>",
+      ),
+    );
+    const r = await run(
+      { cand: "http://c.test", prod: "http://p.test", links: true, viewports: "mobile" },
+      { live: live as never, launch: async () => ({ close: async () => undefined }) as never },
+    );
     expect(live).toHaveBeenCalledTimes(2);
     expect(r.exit).toBe(1);
     expect(r.json).toMatchObject({ ok: false, compared: true, page: "/", summary: "1 differs" });
@@ -105,7 +133,10 @@ describe("probeCommand", () => {
   });
   it("one side only reads and says it compared nothing", async () => {
     const live = vi.fn(async () => side("live", "<a href='/a'>a</a>"));
-    const r = await run({ cand: "http://c.test", links: true, viewports: "mobile" }, { live: live as never });
+    const r = await run(
+      { cand: "http://c.test", links: true, viewports: "mobile" },
+      { live: live as never, launch: async () => ({ close: async () => undefined }) as never },
+    );
     expect(r.exit).toBe(0);
     expect(r.json.compared).toBe(false);
   });

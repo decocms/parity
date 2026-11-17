@@ -118,7 +118,19 @@ export const needsLive = (m: Modes): string[] =>
   (["sections", "element", "click"] as const).filter((k) => m[k]);
 
 export interface ViewportReport {
-  sides: Partial<Record<Side, { status: number; finalUrl: string; from: string; pageHeight: number | null; ms: number; unreadable?: string }>>;
+  sides: Partial<
+    Record<
+      Side,
+      {
+        status: number;
+        finalUrl: string;
+        from: string;
+        pageHeight: number | null;
+        ms: number;
+        unreadable?: string;
+      }
+    >
+  >;
   sections?: SectionsReport;
   links?: SetReport;
   images?: SetReport;
@@ -174,8 +186,12 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
     hasBoth && (bad.prod || bad.cand)
       ? `${bad.prod ? `prod: ${bad.prod}` : ""}${bad.prod && bad.cand ? "; " : ""}${bad.cand ? `cand: ${bad.cand}` : ""}`
       : null;
-  const inconclusive = <T extends { verdict: ProbeVerdict | "finding"; compared: boolean; reason?: string }>(why: string, shape: Omit<T, "verdict" | "compared" | "reason">): T =>
-    ({ ...shape, verdict: "inconclusive", compared: false, reason: why }) as unknown as T;
+  const inconclusive = <
+    T extends { verdict: ProbeVerdict | "finding"; compared: boolean; reason?: string },
+  >(
+    why: string,
+    shape: Omit<T, "verdict" | "compared" | "reason">,
+  ): T => ({ ...shape, verdict: "inconclusive", compared: false, reason: why }) as unknown as T;
 
   const report: ViewportReport = {
     sides: Object.fromEntries(
@@ -200,7 +216,12 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
   if (modes.sections) {
     const b = blocked();
     report.sections = b
-      ? inconclusive<SectionsReport>(b, { read: { prod: null, cand: null }, pageHeight: { prod: null, cand: null, delta: null, comparable: false }, sections: [], differing: 0 })
+      ? inconclusive<SectionsReport>(b, {
+          read: { prod: null, cand: null },
+          pageHeight: { prod: null, cand: null, delta: null, comparable: false },
+          sections: [],
+          differing: 0,
+        })
       : judgeSections(prod?.sections, cand?.sections, opts, { unbounded: hasBoth && unbounded });
   }
   if (modes.links) report.links = set(linkInventory);
@@ -209,7 +230,13 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
   if (modes.console) {
     const b = blocked();
     report.console = b
-      ? inconclusive<ConsoleReport>(b, { match: i.match ?? null, prod: null, cand: null, newOnCand: [], resolvedOnCand: 0 })
+      ? inconclusive<ConsoleReport>(b, {
+          match: i.match ?? null,
+          prod: null,
+          cand: null,
+          newOnCand: [],
+          resolvedOnCand: 0,
+        })
       : judgeConsole(prod?.cap.console, cand?.cap.console, opts, i.match);
   }
   if (modes.requests) {
@@ -230,7 +257,9 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
       ? inconclusive<ClickReport>(b, {})
       : judgeClick(prod?.click, cand?.click, hasBoth);
   }
-  const shots = (["prod", "cand"] as const).map((s) => i[s]?.screenshot).filter((x): x is string => !!x);
+  const shots = (["prod", "cand"] as const)
+    .map((s) => i[s]?.screenshot)
+    .filter((x): x is string => !!x);
   if (shots.length) report.screenshots = shots;
   return report;
 }
@@ -271,7 +300,9 @@ export function goldenSide(
   viewport: Viewport,
   meta: { recordedAt: string; prodUrl: string },
 ): SideRead | undefined {
-  const hits = pages.filter((p) => p.viewport === viewport && (p.pairKey ?? pathAndQuery(p.url)) === page);
+  const hits = pages.filter(
+    (p) => p.viewport === viewport && (p.pairKey ?? pathAndQuery(p.url)) === page,
+  );
   const hit = hits.find((p) => p.pass === "visual") ?? hits[0];
   if (!hit) return undefined;
   return { from: "golden", recordedAt: meta.recordedAt, url: hit.url, cap: hit, ms: 0 };
@@ -344,12 +375,16 @@ async function liveSide(a: LiveArgs): Promise<SideRead> {
       out.element = await readElement(page, target, a.ancestors);
       if (a.flags.screenshot && out.element?.first) {
         const path = shotPath(a.flags.screenshot, a.side, a.viewport);
-        await page.locator("[data-parity-probe]").first().screenshot({ path, animations: "disabled", timeout: 5_000 }).then(
-          () => {
-            out.screenshot = path;
-          },
-          () => undefined,
-        );
+        await page
+          .locator("[data-parity-probe]")
+          .first()
+          .screenshot({ path, animations: "disabled", timeout: 5_000 })
+          .then(
+            () => {
+              out.screenshot = path;
+            },
+            () => undefined,
+          );
       }
       if (a.modes.click) {
         out.click = out.element?.first ? ((await readClick(page)) ?? null) : null;
@@ -364,15 +399,22 @@ async function liveSide(a: LiveArgs): Promise<SideRead> {
 // ---- command ---------------------------------------------------------------------------------------
 
 const fail = (code: string, message: string, pretty?: boolean): number => {
-  console.log(JSON.stringify({ ok: false, exit: 2, error: { code, message } }, null, pretty ? 2 : 0));
+  console.log(
+    JSON.stringify({ ok: false, exit: 2, error: { code, message } }, null, pretty ? 2 : 0),
+  );
   return 2;
 };
 
 export interface ProbeDeps {
   live: typeof liveSide;
+  /** Injectable so tests drive the command without a browser. */
+  launch: () => Promise<LiveArgs["browser"]>;
 }
 
-export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: liveSide }): Promise<number> {
+export async function probeCommand(
+  flags: ProbeFlags,
+  deps: ProbeDeps = { live: liveSide, launch: () => launchBrowser({ headless: true }) },
+): Promise<number> {
   const started = Date.now();
   const pretty = flags.pretty;
   const modes: Modes = {
@@ -386,12 +428,26 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
     click: !!flags.click,
   };
   if (!Object.values(modes).some(Boolean)) {
-    return fail("nothing_asked", "ask for something: --sections, --links, --images, --text, --console, --requests, --select, --text-anchor or --click", pretty);
+    return fail(
+      "nothing_asked",
+      "ask for something: --sections, --links, --images, --text, --console, --requests, --select, --text-anchor or --click",
+      pretty,
+    );
   }
-  if (flags.select && flags.textAnchor) return fail("bad_flags", "--select and --text-anchor are two ways to find ONE element: pass one", pretty);
-  if (modes.requests && !flags.match) return fail("no_match", "--requests needs --match <substring|regex>", pretty);
-  if (!flags.cand && !flags.prod && !flags.golden) return fail("no_side", "pass --cand and/or --prod (or --golden for prod's side)", pretty);
-  for (const [name, u] of [["--cand", flags.cand], ["--prod", flags.prod]] as const) {
+  if (flags.select && flags.textAnchor)
+    return fail(
+      "bad_flags",
+      "--select and --text-anchor are two ways to find ONE element: pass one",
+      pretty,
+    );
+  if (modes.requests && !flags.match)
+    return fail("no_match", "--requests needs --match <substring|regex>", pretty);
+  if (!flags.cand && !flags.prod && !flags.golden)
+    return fail("no_side", "pass --cand and/or --prod (or --golden for prod's side)", pretty);
+  for (const [name, u] of [
+    ["--cand", flags.cand],
+    ["--prod", flags.prod],
+  ] as const) {
     if (!u) continue;
     try {
       new URL(u);
@@ -400,9 +456,13 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
     }
   }
   const viewports: Viewport[] = [];
-  for (const v of (flags.viewports ?? "mobile,desktop").split(",").map((s) => s.trim()).filter(Boolean)) {
+  for (const v of (flags.viewports ?? "mobile,desktop")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     const r = ViewportSchema.safeParse(v);
-    if (!r.success) return fail("bad_viewport", `--viewports: "${v}" is not mobile, tablet or desktop`, pretty);
+    if (!r.success)
+      return fail("bad_viewport", `--viewports: "${v}" is not mobile, tablet or desktop`, pretty);
     if (!viewports.includes(r.data)) viewports.push(r.data);
   }
   if (viewports.length === 0) return fail("bad_viewport", "--viewports is empty", pretty);
@@ -417,7 +477,8 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
   };
   const textMax = flags.textMax && Number(flags.textMax) > 0 ? Number(flags.textMax) : 120;
   const ancestors = flags.ancestors ? Math.max(0, Number(flags.ancestors) || 0) : 0;
-  const target = flags.select ?? (flags.textAnchor ? `text-anchor "${flags.textAnchor}"` : (flags.click ?? ""));
+  const target =
+    flags.select ?? (flags.textAnchor ? `text-anchor "${flags.textAnchor}"` : (flags.click ?? ""));
 
   // Prod's side: the recording when it can answer every asked mode, else live, else not at all.
   let rec: ReturnType<typeof loadGolden> | undefined;
@@ -449,30 +510,45 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
   // A recording was walked to the end of the page; reading cand to a shallower depth would list
   // everything below it as "missing on cand". Say so rather than let the default pick silently.
   const scroll: ScrollMode = flags.scroll ? scrollParsed : defaultScroll;
-  const scrollNote = !flags.scroll && prodFromGolden ? "full (default with --golden: the recording was scrolled to the end)" : undefined;
+  const scrollNote =
+    !flags.scroll && prodFromGolden
+      ? "full (default with --golden: the recording was scrolled to the end)"
+      : undefined;
 
   const reads = new Map<string, SideRead>();
   const liveJobs: Array<{ side: Side; viewport: Viewport; url: string }> = [];
   for (const v of viewports) {
-    if (flags.cand) liveJobs.push({ side: "cand", viewport: v, url: new URL(page, flags.cand).toString() });
+    if (flags.cand)
+      liveJobs.push({ side: "cand", viewport: v, url: new URL(page, flags.cand).toString() });
     if (prodUrl && !recorded.has(v) && (flags.prod || !loaded)) {
       liveJobs.push({ side: "prod", viewport: v, url: new URL(page, prodUrl).toString() });
     }
   }
   if (liveJobs.length > 0) {
-    const browser = await launchBrowser({ headless: true });
+    const browser = await deps.launch();
     try {
       const done = await Promise.all(
         liveJobs.map(async (j) => ({
           key: `${j.side}:${j.viewport}`,
-          read: await deps
-            .live({ browser, ...j, scroll, modes, flags, ancestors })
-            .catch((err: Error): SideRead => ({
+          read: await deps.live({ browser, ...j, scroll, modes, flags, ancestors }).catch(
+            (err: Error): SideRead => ({
               from: "live",
               url: j.url,
               ms: 0,
-              cap: { url: j.url, finalUrl: j.url, status: 0, viewport: j.viewport, side: j.side, durationMs: 0, html: "", console: [{ type: "error", text: `[probe] ${err.message}` }], network: [], screenshotPath: "" } as unknown as PageCapture,
-            })),
+              cap: {
+                url: j.url,
+                finalUrl: j.url,
+                status: 0,
+                viewport: j.viewport,
+                side: j.side,
+                durationMs: 0,
+                html: "",
+                console: [{ type: "error", text: `[probe] ${err.message}` }],
+                network: [],
+                screenshotPath: "",
+              } as unknown as PageCapture,
+            }),
+          ),
         })),
       );
       for (const d of done) reads.set(d.key, d.read);
@@ -510,14 +586,29 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
         ok: exit === 0,
         exit,
         page,
-        scroll: { mode: scroll.kind === "depth" ? (scroll.n < 0 ? "depth:gate-default" : `depth:${scroll.n}`) : scroll.kind, ...(scrollNote ? { note: scrollNote } : {}) },
-        animations: "disabled (CSS animations and transitions frozen in the browser context, as heatmap does)",
+        scroll: {
+          mode:
+            scroll.kind === "depth"
+              ? scroll.n < 0
+                ? "depth:gate-default"
+                : `depth:${scroll.n}`
+              : scroll.kind,
+          ...(scrollNote ? { note: scrollNote } : {}),
+        },
+        animations:
+          "disabled (CSS animations and transitions frozen in the browser context, as heatmap does)",
         sources: {
           ...(flags.cand ? { cand: { from: "live", url: flags.cand } } : {}),
           ...(prodUrl
             ? {
                 prod: prodFromGolden
-                  ? { from: "golden", recordedAt: loaded?.meta.recordedAt, age: g?.text, ...(g?.warn ? { stale: true } : {}), url: prodUrl }
+                  ? {
+                      from: "golden",
+                      recordedAt: loaded?.meta.recordedAt,
+                      age: g?.text,
+                      ...(g?.warn ? { stale: true } : {}),
+                      url: prodUrl,
+                    }
                   : { from: "live", url: prodUrl },
               }
             : {}),
@@ -533,4 +624,3 @@ export async function probeCommand(flags: ProbeFlags, deps: ProbeDeps = { live: 
   );
   return exit;
 }
-
