@@ -55,6 +55,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "plp-controls",
       "spa-navigation-flow",
       "serverfn-hover-flood",
+      "serverfn-error-body",
       // Reads the `parity sweep` flows (account-area/adversarial/checkout) and skips when none
       // ran. Those flows are NOT in `flows` below on purpose: `parity run --only e2e` must never
       // fire break-it probes or a checkout at a production store it is merely comparing.

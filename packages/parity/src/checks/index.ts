@@ -49,6 +49,7 @@ import { searchPresence } from "./search-presence.ts";
 import { searchResults } from "./search-results.ts";
 import { sectionOrderParity as sectionOrderParityRaw } from "./section-order-parity.ts";
 import { seoDeepAudit as seoDeepAuditRaw } from "./seo-deep-audit.ts";
+import { serverfnErrorBody } from "./serverfn-error-body.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
 import { ssrNoJs } from "./ssr-no-js.ts";
@@ -163,6 +164,7 @@ export const ALL_CHECKS: Check[] = [
   plpControls,
   spaNavigationFlow,
   serverFnHoverFlood,
+  serverfnErrorBody,
   // Portal-davinci run gaps
   faviconParity,
   fontParity,
@@ -223,6 +225,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "plp-controls": plpControls,
   "spa-navigation-flow": spaNavigationFlow,
   "serverfn-hover-flood": serverFnHoverFlood,
+  "serverfn-error-body": serverfnErrorBody,
   "favicon-parity": faviconParity,
   "font-parity": fontParity,
   "content-structure": contentStructureParity,
