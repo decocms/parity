@@ -118,4 +118,40 @@ describe("htmlStructuralDiff", () => {
     );
     expect(r.issues.length).toBeGreaterThanOrEqual(2);
   });
+
+  describe("script count (bundling, not structure)", () => {
+    const run = (prodHtml: string, candHtml: string) =>
+      htmlStructuralDiff(
+        makeContext({
+          prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", html: prodHtml })],
+          candPages: [makePageCapture({ url: "https://x.com/", side: "cand", html: candHtml })],
+        }),
+      );
+    const scripts = (n: number) => "<script src='/a.js'></script>".repeat(n);
+
+    it("a script drop alone is informational, not a high (57 -> 7 shape)", () => {
+      const r = run(baseHtml(`<h1>x</h1>${scripts(57)}`), baseHtml(`<h1>x</h1>${scripts(7)}`));
+      expect(r.issues.some((i) => i.severity === "high")).toBe(false);
+      const info = r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"));
+      expect(info?.inconclusive).toBe(true);
+      expect(r.status).not.toBe("fail");
+    });
+
+    it("a script drop does not hide a real button loss on the same page", () => {
+      const btn = (n: number) => "<button>b</button>".repeat(n);
+      const r = run(
+        baseHtml(`${btn(20)}${scripts(57)}`),
+        baseHtml(`${btn(10)}${scripts(7)}`),
+      );
+      const high = r.issues.find((i) => i.severity === "high");
+      expect(high?.summary).toMatch(/buttons: 20→10/);
+      expect(high?.summary).not.toMatch(/scripts/);
+    });
+
+    it("cand shipping many MORE scripts is still judged", () => {
+      const r = run(baseHtml(scripts(3)), baseHtml(scripts(30)));
+      expect(r.status).toBe("fail");
+      expect(r.issues[0]?.summary).toMatch(/scripts: 3→30/);
+    });
+  });
 });

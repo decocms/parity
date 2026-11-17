@@ -143,4 +143,46 @@ describe("metaSeoParity", () => {
     );
     expect(r.status).toBe("pass");
   });
+
+  describe("prod empty, cand set (cand adds)", () => {
+    const run = (prodHtml: string, candHtml: string) =>
+      metaSeoParity(
+        makeContext({
+          prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", html: prodHtml })],
+          candPages: [makePageCapture({ url: "https://x.com/", side: "cand", html: candHtml })],
+        }),
+      );
+    const bare = "<!doctype html><html><head></head><body></body></html>";
+
+    it("a title/description/og:* only cand declares is info, never a fail", () => {
+      const r = run(
+        bare,
+        buildHtml("Loja X", "best store", "", { "og:title": "Loja X", "og:type": "website" }).replace(
+          '<link rel="canonical" href=""/>',
+          "",
+        ),
+      );
+      expect(r.status).toBe("pass");
+      expect(r.issues.every((i) => i.inconclusive && i.severity === "low")).toBe(true);
+      expect(r.issues[0]?.summary).toMatch(/Cand adiciona.*title/);
+    });
+
+    it("prod set and cand missing is still high", () => {
+      const r = run(buildHtml("Loja X", "d", "https://x.com/"), bare);
+      expect(r.status).toBe("fail");
+      expect(r.issues.find((i) => !i.inconclusive)?.severity).toBe("high");
+    });
+
+    it("cand adds og:image while the title genuinely differs: only the title is live", () => {
+      const r = run(
+        buildHtml("Loja X", "d", "https://x.com/"),
+        buildHtml("WRONG", "d", "https://x.com/", { "og:image": "https://x.com/i.jpg" }),
+      );
+      const live = r.issues.find((i) => !i.inconclusive);
+      expect(live?.severity).toBe("high");
+      expect(live?.summary).toMatch(/title/);
+      expect(live?.summary).not.toMatch(/og:image/);
+      expect(r.issues.find((i) => i.inconclusive)?.summary).toMatch(/og:image/);
+    });
+  });
 });

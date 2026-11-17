@@ -30,21 +30,39 @@ export function metaSeoParity(ctx: CheckContext): CheckResult {
         // it as inconclusive with the re-check note, so it is not repeated here as a defect.
         !(staging && m.key === "robots"),
     );
-    if (divergent.length > 0) {
-      const summary = divergent
+    // Prod has no value and cand declares one is cand ADDING a tag (a title/description/og:* the
+    // old storefront never rendered), not a regression: nothing was lost for crawlers. Reported
+    // once, low + inconclusive ("cand adds"), so it is visible but never scores. Prod set and cand
+    // missing or different stays a live divergence below.
+    const adds = divergent.filter((m) => !m.prod?.trim() && !!m.cand?.trim());
+    const real = divergent.filter((m) => !adds.includes(m));
+    if (adds.length > 0) {
+      issues.push({
+        id: `meta-seo-cand-adds:${pair.key}`,
+        severity: "low",
+        inconclusive: true,
+        category: "seo",
+        page: pair.key,
+        check: "meta-seo-parity",
+        summary: `Cand adiciona meta/SEO que prod não tem em ${pair.key} (informativo): ${adds.map((m) => m.key).join(", ")}`,
+        details: adds.map((d) => `• ${d.key}\n  prod: —\n  cand: ${d.cand}`).join("\n\n"),
+      });
+    }
+    if (real.length > 0) {
+      const summary = real
         .slice(0, 5)
         .map((m) => `${m.key}`)
         .join(", ");
       issues.push({
         id: `meta-seo:${pair.key}`,
-        severity: divergent.some((d) => d.key === "title" || d.key === "canonical")
+        severity: real.some((d) => d.key === "title" || d.key === "canonical")
           ? "high"
           : "medium",
         category: "seo",
         page: pair.key,
         check: "meta-seo-parity",
-        summary: `Meta/SEO divergente em ${pair.key} (${divergent.length} key(s) com diferença): ${summary}${divergent.length > 5 ? "…" : ""}`,
-        details: divergent
+        summary: `Meta/SEO divergente em ${pair.key} (${real.length} key(s) com diferença): ${summary}${real.length > 5 ? "…" : ""}`,
+        details: real
           .map((d) => `• ${d.key}\n  prod: ${d.prod ?? "—"}\n  cand: ${d.cand ?? "—"}`)
           .join("\n\n"),
       });
@@ -54,7 +72,7 @@ export function metaSeoParity(ctx: CheckContext): CheckResult {
   return {
     name: "meta-seo-parity",
     ...(staging ? { data: { stagingHost: true, note: STAGING_NOTE } } : {}),
-    status: issues.length > 0 ? "fail" : "pass",
+    status: issues.some((i) => !i.inconclusive) ? "fail" : "pass",
     severity: "high",
     durationMs: Date.now() - start,
     summary: `${issues.length} página(s) com divergência de meta/SEO`,
