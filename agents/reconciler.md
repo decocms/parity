@@ -9,7 +9,7 @@ tools: [Bash, Read, Write, Edit, Grep, Glob]
 You receive: `source_dir`, `target_dir`, `base` (the source commit the last
 reconciliation — or the original cut — was taken from), **one** entry from
 `<target_dir>/.reconcile/<head>/manifest.json`, the skill path
-`skills/tools-reconcile-snapshot/SKILL.md`, and the target's
+`${CLAUDE_PLUGIN_ROOT}/skills/tools-reconcile-snapshot/SKILL.md`, and the target's
 `conventions.rules` + `conventions.gates`.
 
 Load the skill first. It is the procedure; this file is only your contract.

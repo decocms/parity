@@ -18,7 +18,7 @@ is the migration's or the store's: check prod; pre-existing → `low` marked "pr
 produção", or hold — never a migration regression), `plan_path` (hold any card about a row marked
 `as-is`, `upgrade`, `skipped` or `vanished`: those are user decisions) and `target_repo` (its
 `tests/qa/` is where a card's regression spec lands with the fix). Rubric: "Migration findings" in
-`skills/board-task-writing/SKILL.md`.
+`${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md`.
 
 You did not write these cards, and that is the point: whoever wrote a card reads it with the
 context it left out. You read it the way the board's Super Agent will — alone, with only the card
@@ -34,7 +34,7 @@ fixed right the first time.
 ## What you do
 
 1. Run the dry-run command; it prints every planned card with `id`, `title` and `body`.
-2. Read `skills/board-task-writing/SKILL.md` — it is the rubric. For each card check:
+2. Read `${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md` — it is the rubric. For each card check:
    - **Real defect, from a shopper's or the store's point of view?** Not parity measuring itself
      (timeouts, selectors not found), not taste, not slowness alone.
    - **Exact evidence:** the failing URL / request / value / selector is in the body, not just a

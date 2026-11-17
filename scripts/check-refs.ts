@@ -59,7 +59,13 @@ if (files.length < MIN_FILES) {
 const PATTERNS: Array<{ re: RegExp; label: string; resolve?: (m: string, from: string) => string }> = [
   // The lookbehind keeps upstream paths out: the vendorized headers cite
   // `.agents/skills/...` in decocms/blocks, which is not a path in this repo.
-  { re: /(?<![\w./-])(?:skills|agents)\/[A-Za-z0-9._/-]+\.md/g, label: "plugin path" },
+  // The second branch lets `${CLAUDE_PLUGIN_ROOT}/skills/...` back in: agents must
+  // write their paths that way (a subagent's cwd is the target repo), and without
+  // it the `/` before `skills` would hide every agent reference from this check.
+  {
+    re: /(?:(?<![\w./{}$-])|(?<=\$\{CLAUDE_PLUGIN_ROOT\}\/))(?:skills|agents)\/[A-Za-z0-9._/-]+\.md/g,
+    label: "plugin path",
+  },
   { re: /(?<![\w./-])packages\/parity\/src\/[A-Za-z0-9._/-]+\.ts/g, label: "CLI source path" },
   {
     re: /\]\((\.\/[A-Za-z0-9._-]+\.md)\)/g,
