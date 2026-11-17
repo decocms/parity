@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Autonomous migrations: confirm once, then run in a loop (plugin).** `discovery` now ends with a
+  single run contract (source, target, scope, definition of done, budgets, where the candidate is
+  measured, out of bounds, and who settles `as-is` / `upgrade`), persisted as `autonomy` in
+  `.parity/migration.json`. Once confirmed, the orchestrator never ends a turn with a question: every
+  former "ask the user" in the phase files is tagged `[ask:contract]`, `[ask:judgement]` (decided by
+  the policy and logged as `delegated`, or parked) or `[ask:hard-stop]` (parked). Parked questions
+  live in `.parity/questions.jsonl`; `/parity:decide` answers them; `/parity:status` lists them with
+  the delegated decisions taken. A new `Stop` hook (`hooks/autonomy-loop.mjs`) keeps the session
+  working while the contract is confirmed and work is left, with anti-spin rules: `stop_hook_active`,
+  three continuations with no progress event (then `stalled`), background agents, parked-only,
+  fix-round budget, usage-limit pause, and fail-open. Supervised mode and runs with no contract behave
+  as before. Agents report choices in `PARITY_RESULT.decisions` and return `blocked` instead of
+  asking. Round summaries are short and go to `.parity/rounds/<n>.md`; long waits are one blocking
+  `runner` command.
+
 ### Added
 
 * **`parity timeline`: where a migration's time and tokens went.** Reads `<dir>/events.jsonl` and

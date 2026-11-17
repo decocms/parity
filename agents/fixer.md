@@ -112,7 +112,8 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
 - One issue = one PR. Never bundle unrelated fixes.
 - If the fix requires a Design decision (color-contrast, token choice), add a
   `// TODO` comment and add `"needs_decision": "<what, one line>"` to your
-  PARITY_RESULT instead of guessing — the orchestrator asks the user and files it.
+  PARITY_RESULT instead of guessing — the orchestrator decides it by the run contract or
+  parks it, and files it.
 - Never force-push. Never skip pre-commit hooks.
 
 ## Leave nothing running
@@ -145,3 +146,14 @@ go, on your own branch:
 - Dispatched onto a branch that already carries `wip(fixer): …` commits or
   uncommitted edits? That is your interrupted previous run. Read `git log` and
   `git diff` first and continue from there; do not start over.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

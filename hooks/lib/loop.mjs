@@ -1,0 +1,152 @@
+// Decision logic of the autonomy Stop hook, kept pure so a test can feed it
+// fixture states and event logs. All I/O lives in autonomy-loop.mjs.
+//
+// Claude Code facts this relies on (https://code.claude.com/docs/en/hooks#stop):
+//   - a Stop hook that returns decision:"block" + reason makes the session keep
+//     working, and the reason is delivered as the next instruction;
+//   - `stop_hook_active` is true when the session is already continuing because
+//     of a stop hook, "to avoid blocking on a condition that will never resolve";
+//   - Claude Code itself ends the turn after 8 consecutive continuations, but the
+//     count resets on every tool call, so a loop that does real work never meets
+//     it: the no-progress counter below is the cap that matters;
+//   - `background_tasks` / `session_crons` say "paused waiting for background
+//     work to wake it back up" apart from "done".
+
+export const MAX_NO_PROGRESS = 3;
+
+// Events that mean the migration moved. `work`/`build`/`check` pulses and our own
+// `stalled` are not on the list: a loop that only re-runs builds is not advancing.
+export const PROGRESS_EVENTS = new Set([
+  "commit",
+  "phase-change",
+  "score",
+  "decision",
+  "agent-stop",
+  "plan-mutation",
+  "question-answered",
+  "resumed",
+]);
+
+const stop = (reason, loop) => ({ action: "stop", reason, loop });
+
+export function contractConfirmed(state) {
+  const a = state?.autonomy;
+  return Boolean(a && a.mode === "autonomous" && typeof a.confirmedAt === "string" && a.confirmedAt);
+}
+
+// Background agents still running, from the lifecycle events: launched with
+// `agent-backgrounded` and never followed by an `agent-stop` carrying their id.
+// Used only when Claude Code did not hand us `background_tasks`.
+export function backgroundRunning(events) {
+  const open = new Set();
+  for (const e of events) {
+    if (e.type === "agent-backgrounded" && e.agentId) open.add(e.agentId);
+    else if (e.type === "agent-stop" && e.agentId) open.delete(e.agentId);
+  }
+  return open.size > 0;
+}
+
+/**
+ * @param {object} p
+ * @param {object} p.state      parsed .parity/migration.json
+ * @param {object[]} p.events   parsed events.jsonl (oldest first)
+ * @param {object} p.input      Stop hook input
+ * @param {object|null} p.loop  previous loop.json: {seen, phase, round, page, noProgress, continued, stalled}
+ * @param {number} p.openQuestions  parked questions still unanswered
+ * @param {boolean} p.resumerWaiting a live resume-when-ready process is waiting on a usage limit
+ * @returns {{action:"continue"|"stop", reason:string, loop:object, message?:string, stalled?:object}}
+ */
+export function decide({ state, events, input, loop, openQuestions = 0, resumerWaiting = false }) {
+  const prev = loop ?? { seen: 0, noProgress: 0, continued: false, stalled: false };
+  const now = {
+    seen: events.length,
+    phase: state.phase,
+    round: state.round ?? 0,
+    page: state.currentPage ?? null,
+  };
+  const next = { ...prev, ...now };
+
+  // Supervised, or no confirmed contract: exactly today's behaviour.
+  if (!contractConfirmed(state)) return stop("not-autonomous", prev);
+
+  if (resumerWaiting) return stop("usage-limit-pause", next);
+
+  // Progress since the previous stop: a progress event, or the state moved.
+  const fresh = events.slice(prev.seen ?? 0);
+  const moved =
+    prev.phase !== undefined &&
+    (prev.phase !== now.phase || prev.round !== now.round || prev.page !== now.page);
+  const progressed = fresh.some((e) => PROGRESS_EVENTS.has(e.type)) || moved;
+
+  // `stop_hook_active` without a continuation we issued: some other stop hook is
+  // driving, and we cannot vouch that it will ever resolve.
+  if (input.stop_hook_active && !prev.continued) return stop("foreign-reentry", next);
+
+  // The agents still running will wake the session when they finish; spinning
+  // here would only burn the context the wait is meant to save.
+  const bg = Array.isArray(input.background_tasks)
+    ? input.background_tasks.some((t) => !t.status || t.status === "running")
+    : backgroundRunning(events);
+  if (bg || (Array.isArray(input.session_crons) && input.session_crons.length > 0)) {
+    return stop("background-work", { ...next, noProgress: 0, continued: false });
+  }
+
+  // The orchestrator said nothing else can advance (everything parked, blocked
+  // or at a hard stop) and nothing has moved since: that is the finish line of an
+  // autonomous run that still has questions open.
+  let lastParked = -1;
+  events.forEach((e, i) => {
+    if (e.type === "run-parked") lastParked = i;
+  });
+  if (lastParked >= 0 && !events.slice(lastParked + 1).some((e) => PROGRESS_EVENTS.has(e.type))) {
+    return stop("parked-only", { ...next, noProgress: 0, continued: false });
+  }
+
+  // A resumer that gave up means the limit never cleared; nobody is coming back.
+  const lastGaveUp = events.map((e) => e.type).lastIndexOf("resume-gave-up");
+  if (lastGaveUp >= 0 && !events.slice(lastGaveUp + 1).some((e) => PROGRESS_EVENTS.has(e.type))) {
+    return stop("resume-gave-up", next);
+  }
+
+  // The fix-round budget is a ceiling, and the phases move on from it by
+  // themselves; a session still in triage/fix past it is not going to.
+  const budget = state.budget?.fixRounds;
+  if (["triage", "fix"].includes(state.phase) && Number.isFinite(budget) && now.round >= budget) {
+    return stop("fix-round-budget", next);
+  }
+
+  const noProgress = prev.continued && !progressed ? (prev.noProgress ?? 0) + 1 : 0;
+  if (noProgress >= MAX_NO_PROGRESS) {
+    const text = String(input.last_assistant_message ?? "").replace(/\s+/g, " ").trim();
+    return {
+      action: "stop",
+      reason: "no-progress",
+      // `stalled` is recorded once; later stops stay quiet until something moves.
+      stalled: prev.stalled
+        ? undefined
+        : { phase: now.phase, page: now.page, round: now.round, openQuestions, lastMessage: text.slice(-200) },
+      loop: { ...next, noProgress, continued: false, stalled: true },
+    };
+  }
+  if (prev.stalled && !progressed) return stop("stalled", next);
+
+  const asked = /\?\s*$/.test(String(input.last_assistant_message ?? "").trim());
+  const message = [
+    `parity autonomous loop (contract confirmed ${state.autonomy.confirmedAt}, mode autonomous): the migration is not done (phase \`${now.phase}\`${now.page ? `, page \`${now.page}\`` : ""}, round ${now.round}).`,
+    asked
+      ? "Your last message ended with a question. Do not ask: decide by the contract's decision policy, record it, and go on."
+      : "Do not summarise or ask whether to continue.",
+    "Continue with the next step of the current phase (/parity:resume semantics: re-read .parity/migration.json and the plan, then dispatch).",
+    openQuestions ? `${openQuestions} question(s) are parked in .parity/questions.jsonl; keep working on what they do not block.` : "",
+    "If nothing can advance, run `parity event run-parked --data '{\"reason\":\"parked|hard-stop|blocked\"}'` through runner and end your turn.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return {
+    action: "continue",
+    reason: progressed ? "progress" : "continuing",
+    message,
+    loop: { ...next, noProgress, continued: true, stalled: false },
+  };
+}

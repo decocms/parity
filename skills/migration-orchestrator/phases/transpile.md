@@ -68,7 +68,7 @@ What is available:
 3. **Everything else is `porting`**, with the porter reading the source file
    under its precedence rules — which is a translation, not a redraw.
 
-Report this honestly to the user: the pair is partially mechanical, and the
+Report this honestly in the round file: the pair is partially mechanical, and the
 missing transpiler is tracked in `docs/deco-migrate-boundary.md`.
 
 ## Why the transpiler lives in another repo

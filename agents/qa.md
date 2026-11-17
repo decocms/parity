@@ -162,7 +162,9 @@ rejecting.
   layer, not CSS; report it as a finding proposing `as-is` with that evidence,
   so the next round does not reopen it. Without the proof it stays a rejection.
 - **Never mark `as-is` or `upgrade`.** Both mean "stop opening work for this",
-  and only the user gets to say that. Propose it and wait.
+  and only the user gets to say that, or the run contract that delegates it. Propose it
+  in `findings` (with the evidence) and return `approved: false` or `inconclusive` for
+  the row; the orchestrator decides or parks it. Never wait for an answer.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.
 - Everything you write to a PR, an issue or a commit is **English**.
 
@@ -204,3 +206,14 @@ must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

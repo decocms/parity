@@ -82,7 +82,8 @@ Read each row's `status` in `plan_path` before reporting on it:
   Never file a "missing on prod" or "does not match prod" finding for it.
 
 You may **propose** that something looks like an `as-is` or an `upgrade` — put it
-in `deferred` with that wording, one line, so the orchestrator can ask the user.
+in `deferred` with that wording, one line, so the orchestrator can decide it by the run
+contract or park it.
 Never assume it. Marking a divergence as accepted, or as an improvement, is the
 one call that makes a real gap invisible, and it is not yours to make.
 
@@ -377,3 +378,14 @@ Order by severity. `deferred` must list what you saw but did not file (so nothin
 dropped) — one short line each, no bodies.
 Do NOT report issues that need editing `.faststore/` to fix — those go to infra.
 Do NOT report `*.gen.ts` files as broken — they regenerate on build.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

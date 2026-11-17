@@ -19,4 +19,13 @@ Also show **the capacity line**: `parity capacity --json --dir <target.dir> --ma
 `advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",
 not an error).
 
+Also show **the autonomy block**, from `.parity/migration.json` and the files beside it:
+`autonomy.mode`, `confirmedAt`, `decisions`/`onDoubt`; the **open parked questions**
+(`.parity/questions.jsonl`, last line per id; each with id, question, `applied` default
+and what it `blocks`, and a count of any malformed lines — a line that does not parse is
+a question nobody will see); the **delegated decisions taken** (`state.decisions` entries
+with `delegated: true`, each with its reason and whether it is reversible); and the last
+`stalled` / `run-parked` event if it is newer than the last progress event. Answer a
+question with `/parity:decide <id> <answer>`.
+
 For where the time and tokens went, point at `parity timeline --dir <target.dir>/.parity` (through `runner`); do not summarise the event log yourself.

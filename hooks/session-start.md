@@ -11,6 +11,7 @@ The **parity** plugin is active. It orchestrates site migrations end-to-end.
 | `/parity:validate` | Run parity (prod × cand) on demand and report the score |
 | `/parity:reconcile` | Bring source-repo changes since the migration cut into the target |
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
+| `/parity:decide` | Answer a question the run parked (`.parity/questions.jsonl`), or list them |
 | `/parity:report` | Build a stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Find cache gaps on the candidate worker — key leaks, routes that never cache, loader entry size |
 | `/parity:sweep` | Monthly QA sweep of a live store — crawl, flows, logged-in area, break-it probes, checkout to Pix → cards on the Studio board; `schedule` creates the control-plane cron job |
@@ -33,6 +34,14 @@ If a turn dies on a usage limit, a `StopFailure` hook pauses the migration and
 resumes it with `/parity:resume` once the limit clears (in the same chat only in a
 Conductor cloud workspace; otherwise as a background session). No retry click is
 needed (see "Unattended runs" in the orchestrator skill).
+
+## Autonomous runs
+
+A migration is confirmed ONCE (the run contract at the end of `discovery`), then runs
+in a loop until done: while `autonomy.mode` is `autonomous` a `Stop` hook keeps the
+session working, no turn ends with a question, judgement calls are decided by the
+contract's policy and logged, and hard stops are parked for `/parity:decide`. See "Run
+contract" in the orchestrator skill.
 
 ## State file
 
