@@ -500,6 +500,14 @@ export const StepCapture = z.object({
       mode: z.enum(["empty", "autocomplete", "results", "no-results"]),
       resultCount: z.number().optional(),
       suggestionCount: z.number().optional(),
+      /** Panel item texts on focus, before typing (capped). Absent on old recordings. */
+      panelBefore: z.array(z.string()).optional(),
+      /** Panel item texts after typing the term (capped). */
+      panelAfter: z.array(z.string()).optional(),
+      /** Whether the after-set differs from the before-set — i.e. the panel reacted to the query. */
+      panelReacted: z.boolean().optional(),
+      /** Whether any after-item contains the typed term. */
+      panelMatchesTerm: z.boolean().optional(),
       hasEmptyState: z.boolean().optional(),
     })
     .optional(),

@@ -50,6 +50,11 @@ export function searchAutocomplete(ctx: CheckContext): CheckResult {
       continue;
     }
 
+    // Recordings from before the panel fields exist leave these undefined: only an
+    // explicit `false` on cand against an explicit `true` on prod is a finding.
+    const prodReacts = prodStep?.searchValidation?.panelReacted;
+    const candReacts = candStep?.searchValidation?.panelReacted;
+
     if (prodCount > 0 && candCount === 0) {
       issues.push({
         id: `search-autocomplete:${viewport}:missing-cand`,
@@ -59,7 +64,18 @@ export function searchAutocomplete(ctx: CheckContext): CheckResult {
         summary: `[${viewport}] Autocomplete devolve ${prodCount} sugestão(ões) em prod mas 0 em cand`,
         evidence: buildPairEvidence(prodStep, candStep),
       });
-    } else if (prodCount > 0 && candCount > 0) {
+    } else if (prodReacts === true && candReacts === false) {
+      // The panel is there (a static "most searched" list counts as items) but the
+      // query never reaches the backend: count parity would have called this a pass.
+      issues.push({
+        id: `search-autocomplete:${viewport}:no-reaction`,
+        severity: "high",
+        category: "functional",
+        check: "search-autocomplete",
+        summary: `[${viewport}] Autocomplete não reage à query: prod troca a lista ao digitar, cand continua mostrando os mesmos ${candStep?.searchValidation?.panelAfter?.length ?? candCount} itens`,
+        evidence: buildPairEvidence(prodStep, candStep),
+      });
+    } else if (prodCount > 0 && candCount > 0 && prodReacts !== false && candReacts !== false) {
       const max = Math.max(prodCount, candCount);
       const delta = Math.abs(prodCount - candCount) / max;
       if (delta > 0.5) {

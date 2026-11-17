@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { resolveSearchTerms } from "../../llm/resolve-search-terms.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
@@ -91,6 +91,127 @@ function searchUrlFor(baseUrl: string, term: string, path = "/search"): string {
   return u.toString();
 }
 
+async function inViewport(
+  page: Page,
+  loc: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> },
+): Promise<boolean> {
+  const box = await loc.boundingBox().catch(() => null);
+  const vp = page.viewportSize();
+  if (!box || !vp) return true; // unmeasurable: do not second-guess a hit
+  return box.y + box.height > 0 && box.y < vp.height && box.x + box.width > 0 && box.x < vp.width;
+}
+
+// Controls that open something else (or leave the page): never worth a speculative click.
+const NOT_A_SEARCH_TRIGGER =
+  /cart|carrinho|bag|sacola|login|entrar|conta|account|wishlist|favorit|close|fechar/i;
+
+/**
+ * Click the header's icon-only `<button>`s one by one until `input` is on screen. Bounded (6
+ * tries), and a speculative click must never leave a side effect: links, form submits and
+ * cart/account/wishlist/close controls are skipped, each miss is closed with Escape, and a click
+ * that changes the URL is undone (go back) and ends the scan with `navigated` set — the caller then
+ * reports the step as not judged rather than typing somewhere unknown.
+ */
+export async function revealByIconScan(
+  page: Page,
+  input: Parameters<typeof inViewport>[1],
+): Promise<{ clicked: string | null; navigated: boolean }> {
+  const buttons = page.locator("header button:visible").filter({ has: page.locator("svg, img") });
+  const n = Math.min(await buttons.count().catch(() => 0), 6);
+  for (let i = 0; i < n; i++) {
+    const b = buttons.nth(i);
+    const d = await b
+      .evaluate((el) => ({
+        text: (el as HTMLElement).innerText ?? "",
+        name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${el.className?.toString() ?? ""} ${el.id}`,
+        submit: (el as HTMLButtonElement).type === "submit" && !!el.closest("form"),
+        inLink: !!el.closest("a[href]"),
+      }))
+      .catch(() => null);
+    if (
+      !d ||
+      d.text.trim().length > 1 ||
+      d.submit ||
+      d.inLink ||
+      NOT_A_SEARCH_TRIGGER.test(d.name)
+    ) {
+      continue;
+    }
+    const before = page.url();
+    await b.click({ timeout: 1_500 }).catch(() => undefined);
+    await page.waitForTimeout(900);
+    if (page.url() !== before) {
+      await page.goBack({ timeout: 5_000 }).catch(() => undefined);
+      return { clicked: `header button #${i}`, navigated: true };
+    }
+    if (await inViewport(page, input))
+      return { clicked: `header icon button #${i}`, navigated: false };
+    await page.keyboard.press("Escape").catch(() => undefined);
+  }
+  return { clicked: null, navigated: false };
+}
+
+/** Item texts of the first visible suggestions container (capped: this is evidence, not a dump). */
+// Above a static "most searched" list's length, or the first reaction hides behind the cap.
+const MAX_PANEL_ITEMS = 60;
+
+async function readPanelItems(page: Page, selectors: string[], input?: Locator): Promise<string[]> {
+  for (const sel of selectors) {
+    const visible = await withCap(
+      page
+        .locator(sel)
+        .first()
+        .isVisible()
+        .catch(() => false),
+      1_500,
+      false,
+    );
+    if (!visible) continue;
+    const texts = await withCap(
+      page
+        .locator(`${sel} a, ${sel} li, ${sel} [role='option']`)
+        .allInnerTexts()
+        .catch(() => [] as string[]),
+      1_500,
+      [] as string[],
+    );
+    return clean(texts);
+  }
+  // No known container matched (a custom drawer): read the nearest fixed-position ancestor of the
+  // input instead — that overlay is the panel, and it is the same element before and after typing.
+  if (!input) return [];
+  const texts = await withCap(
+    input
+      .evaluate((el) => {
+        for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+          if (getComputedStyle(n).position !== "fixed") continue;
+          return [...n.querySelectorAll("a, li, [role='option']")].map(
+            (e) => (e as HTMLElement).innerText ?? "",
+          );
+        }
+        return [] as string[];
+      })
+      .catch(() => [] as string[]),
+    1_500,
+    [] as string[],
+  );
+  return clean(texts);
+}
+
+function clean(texts: string[]): string[] {
+  return texts
+    .map((t) => t.replace(/\s+/g, " ").trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, MAX_PANEL_ITEMS);
+}
+
+/** The panel reacted to the query when it ends up with items it did not show before typing. */
+export function panelReacted(before: string[], after: string[]): boolean {
+  if (after.length === 0) return false;
+  const seen = new Set(before);
+  return after.some((t) => !seen.has(t));
+}
+
 export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
   const pages: PageCapture[] = [];
   const steps: StepCapture[] = [];
@@ -156,7 +277,13 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     let triggerRecoveredByLlm = false;
     let inputRecoveredByLlm = inputHit?.recoveredByLlm ?? false;
 
-    if (!inputHit) {
+    // A drawer-style search keeps its input in the DOM, "visible" to Playwright, but translated
+    // off-screen until the header icon opens it. Typing into it fires nothing, so both the
+    // autocomplete and its backend call go unseen: such an input still needs its trigger.
+    const firstHit = inputHit;
+    let iconScanNavigated: string | null = null;
+    let iconTrigger: string | null = null;
+    if (!inputHit || !(await inViewport(page, inputHit.locator))) {
       const triggerHit = await findElement(page, ctx, {
         key: "searchTrigger",
         intent:
@@ -172,7 +299,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
           4_000,
           undefined,
         );
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(1_000);
         // Try cascade again now that the input might be visible.
         inputHit = await findElement(page, ctx, {
           key: "searchInput",
@@ -182,6 +309,21 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
           stepName: "find-search-input-after-trigger",
         });
         if (inputHit?.recoveredByLlm) inputRecoveredByLlm = true;
+        // The trigger did not reveal anything better: keep what was found before it.
+        inputHit ??= firstHit;
+      }
+      // Unlabelled icon triggers match no selector (and an `aria-label*=search` hit may be the
+      // drawer's own submit button): try the header's icon-only buttons until the input shows.
+      if (inputHit && !(await inViewport(page, inputHit.locator))) {
+        const scan = await revealByIconScan(page, inputHit.locator);
+        usedTrigger = scan.clicked ?? usedTrigger;
+        iconTrigger = scan.clicked;
+        // A click that navigated was undone: the search was never opened, so nothing below may be
+        // judged (typing into the unknown page would read as a missing autocomplete).
+        if (scan.navigated) {
+          inputHit = null;
+          iconScanNavigated = scan.clicked;
+        }
       }
     }
     if (!inputHit) {
@@ -192,7 +334,12 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
           ctx,
           "search input not detected (incluindo recovery LLM)",
         ),
-        actionDescription: "Não encontramos input de busca — flow skipado.",
+        ...(iconScanNavigated
+          ? { detail: { iconTrigger: iconScanNavigated, navigated: true } }
+          : {}),
+        actionDescription: iconScanNavigated
+          ? `Clique em \`${iconScanNavigated}\` navegou; desfeito. Busca não aberta — não julgada.`
+          : "Não encontramos input de busca — flow skipado.",
       });
       reportEnd(2, "open-search", "skipped", Date.now() - t2, "search input not detected");
       // Try one more thing: navigate directly to /search?q=<term> for step 4.
@@ -215,6 +362,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         screenshotPath: screenshotPath(ctx, "search-2-open"),
         selectorKey: "searchInput",
         usedSelector: inputHit.selector,
+        ...(iconTrigger ? { detail: { iconTrigger } } : {}),
         recoveredByLlm: triggerRecoveredByLlm || inputRecoveredByLlm || undefined,
         actionDescription: usedTrigger
           ? `Clicou trigger \`${usedTrigger}\` e revelou input \`${inputHit.selector}\`${recoverNote ? ` (${recoverNote})` : ""}`
@@ -229,6 +377,19 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     const t3 = Date.now();
     let suggestionCount = 0;
     let autocompleteSelectorUsed: string | undefined;
+    // Read the panel on focus, before typing: a static "most searched" list is
+    // already there, and counting it afterwards made a dead autocomplete look alive.
+    const suggestionSelectors = selFor(ctx, "searchSuggestions");
+    let panelBefore: string[] = [];
+    if (inputHit) {
+      await withCap(
+        inputHit.locator.focus({ timeout: 2_000 }).catch(() => undefined),
+        2_500,
+        undefined,
+      );
+      await page.waitForTimeout(400);
+      panelBefore = await readPanelItems(page, suggestionSelectors, inputHit.locator);
+    }
     if (inputHit) {
       await withCap(
         inputHit.locator
@@ -238,7 +399,6 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         undefined,
       );
       // Wait for any suggestions container to appear; first to win.
-      const suggestionSelectors = selFor(ctx, "searchSuggestions");
       for (const sel of suggestionSelectors) {
         try {
           const loc = page.locator(sel).first();
@@ -268,6 +428,9 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         }
       }
     }
+    const panelAfter = inputHit
+      ? await readPanelItems(page, suggestionSelectors, inputHit.locator)
+      : [];
     const step3Status: StepCapture["status"] = inputHit
       ? "ok" // ok even without autocomplete — the check decides if absence is a regression
       : "skipped";
@@ -290,6 +453,16 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         term: terms.withResults,
         mode: "autocomplete",
         suggestionCount,
+        ...(inputHit
+          ? {
+              panelBefore,
+              panelAfter,
+              panelReacted: panelReacted(panelBefore, panelAfter),
+              panelMatchesTerm: panelAfter.some((t) =>
+                t.toLowerCase().includes(terms.withResults.toLowerCase()),
+              ),
+            }
+          : {}),
       },
     });
     if (inputHit)
