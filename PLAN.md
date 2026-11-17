@@ -688,7 +688,7 @@ unflattering number; a figure nobody can back does more damage than a modest one
 | 1 | Every component, inventoried | Your live store, read page by page: components, content, tokens, selectors. You get the list before anyone writes code. |
 | 2 | Built on a library, not from scratch | Sections your brand already has come from a library that grows with every migration. The second store starts further along than the first. |
 | 3 | Your content comes with it | Every published block moves with its schema, editable by a non-developer on day one. |
-| 4 · wide | Proven, not asserted | 45 checks — UI, functional, SEO, visual, console, network, cache, Web Vitals — on every commit, production against candidate, with a 0–100 score that only rises when something is actually fixed. |
+| 4 · wide | Proven, not asserted | 44 checks — UI, functional, SEO, visual, console, network, cache, Web Vitals — on every commit, production against candidate, with a 0–100 score that only rises when something is actually fixed. |
 | 5 | Down to the pixel | A box-tree diff, not an impression. `margin-top: 32 → 24`. Hover, focus and animation compared as behaviour. |
 | 6 | Tests included | Every ported component ships with an e2e spec generated from your live site's own behaviour. |
 | 7 | Faster than what you had | The performance pass is part of the migration, not a follow-up project. |

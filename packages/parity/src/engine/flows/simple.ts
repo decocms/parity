@@ -6,6 +6,7 @@ import {
 } from "../../checks/lib/serverfn-flood.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { applySortStep, openFiltersStep } from "./plp-controls.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import {
   collectCandidateLinks,
@@ -159,6 +160,25 @@ async function hoverPreloadBudgetStep(
   };
 }
 
+/**
+ * Steps 5 and 6, appended after the pagination steps (checks pair steps by `name`, so nothing
+ * above moves). They start from a re-loaded listing: the pagination steps leave a page-link
+ * listing on `?page=2` and an infinite-scroll one scrolled, and a sort applied there would be read
+ * against the wrong first products. A step never throws the flow away: it records why it did not run.
+ */
+async function appendControlSteps(
+  plp: Page,
+  ctx: FlowContext,
+  listingUrl: string,
+  steps: StepCapture[],
+): Promise<void> {
+  const filters = await openFiltersStep(plp, ctx, 5, listingUrl);
+  steps.push(filters.step);
+  // The filters step already restored the listing; reload again only when it left the page
+  // dirty (a panel that would not close, a navigation).
+  steps.push(await applySortStep(plp, ctx, 6, listingUrl, filters.dirty));
+}
+
 export async function flowPlp(ctx: FlowContext): Promise<FlowResult> {
   const steps: StepCapture[] = [];
   const home = await ctx.ctx.newPage();
@@ -223,6 +243,7 @@ export async function flowPlp(ctx: FlowContext): Promise<FlowResult> {
         detail: { mode },
       });
       steps.push(await hoverPreloadBudgetStep(plp, ctx, 4));
+      await appendControlSteps(plp, ctx, plpHit.url, steps);
       return { pages, steps };
     }
 
@@ -310,6 +331,7 @@ export async function flowPlp(ctx: FlowContext): Promise<FlowResult> {
 
     // Step 4: hover-preload-budget
     steps.push(await hoverPreloadBudgetStep(plp, ctx, 4));
+    await appendControlSteps(plp, ctx, plpHit.url, steps);
 
     return { pages, steps };
   } finally {

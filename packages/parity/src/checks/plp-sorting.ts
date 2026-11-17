@@ -8,6 +8,7 @@ import {
   extractOrderedProductHrefs,
   sortOrderChanged,
 } from "./lib/plp-sort-order.ts";
+import { sortRootCauseOf } from "./lib/plp-controls.ts";
 import { resolvePlpUrl } from "./plp-pagination.ts";
 
 /**
@@ -113,6 +114,7 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
     issues.push({
       ...common,
       id: "plp-sorting:cand-no-reorder",
+      rootCause: sortRootCause(candPlp),
       severity: own ? "medium" : "low",
       summary: `cand returns the same order for every sort option tried (${c.tried.join(", ")}); prod could not be judged from server HTML (${p.why})`,
       details: `PLP: ${candPlp}. ${own ? "The options come from the candidate's own sort control." : "The options are guessed conventions; the site's own sort control exposed none."} Prod's listing renders client-side, so its sort cannot be read here: confirm by hand that the sort works on the candidate in a browser.`,
@@ -240,4 +242,12 @@ function withQuery(url: string, queryStr: string): string {
     const sep = url.includes("?") ? "&" : "?";
     return `${url}${sep}${queryStr}`;
   }
+}
+
+/**
+ * Same key as `plp-controls`' `sort:no-reorder` (see `checks/lib/plp-controls.ts`): one listing whose
+ * sort does nothing is one root cause, however many checks see it.
+ */
+function sortRootCause(plpUrl: string | null): string {
+  return sortRootCauseOf(plpUrl ?? "");
 }

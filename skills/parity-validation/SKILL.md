@@ -54,9 +54,10 @@ the full form once before sign-off:
 | When | Command | Why |
 |---|---|---|
 | each fix round | `parity run --cand <candUrl> --golden <dir> --pages <paths this round touched> --flows none --vitals-pages 0` | prod comes from the recording (no second side, no prod noise), only the touched pages are captured, no flow runs: about 175 s on a 4-page storefront against 290 s with `--golden` alone and 400 s+ without it |
+| closing each round | the same command with `--flows plp,pdp` instead of `--flows none`, and `--pages` holding at least one listing page when the site has any | the loop clicks nothing, so a dead filter trigger or a sort that does not reorder survives every round; this one presses both on a real listing page and opens a product page. The recording needs `--flows purchase-journey,plp,pdp` (without a prod `plp` capture the check judges cand alone, by absolute criteria) |
 | before sign-off | `parity run --prod <prodUrl> --cand <candUrl>` (or `--golden <dir>` if the recording is fresh) with the plan's pages, **with** flows | the loop's `e2e` checks are `skipped` (`flows-skipped` caveat): a loop never exercised the checkout, so its score cannot be the sign-off score |
 
-`<dir>` is `parity run --prod <prodUrl> --cand <candUrl> --record <dir>`, made once at the start of
+`<dir>` is `parity run --prod <prodUrl> --cand <candUrl> --flows purchase-journey,plp,pdp --record <dir>`, made once at the start of
 the migration (it holds full page HTML and screenshots of both sides: never commit it) and made
 again when its age warning prints or prod has shipped. `parity run --timings` prints where a run's
 time went when one is slower than this. Flags, costs and what each one gives up:

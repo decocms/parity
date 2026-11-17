@@ -151,6 +151,11 @@ pagination check trusts whichever mode gets detected and only falls back to
 fetching `?page=N` when the detected mode is a classic paginated link (or
 undetected).
 
+`plpFilterTrigger` overrides the selector the `open-filters` step presses on the
+same flow. Without it (and without a learned one) the trigger is found by
+accessible name — filtrar, filtros, filter(s), refinar — so it is rarely needed;
+set it when the trigger carries no such text (an icon button).
+
 > **Credentials are NEVER read from `.parityrc.json`.** Set `PARITY_LOGIN_EMAIL` and `PARITY_LOGIN_PASSWORD` as environment variables (`.parityrc.json` is for non-secret config only).
 
 ## `.parityignore`

@@ -16,6 +16,14 @@ or more without it. Two consequences: the `e2e` checks come back `skipped` (the 
 `flows-skipped`), so a loop score says nothing about the checkout; and the last measurement before
 `benchmark` is the full run, with flows, which is the one that decides whether `score >=
 parity.target`. Never record the loop's score as the sign-off score.
+**The per-fix loop may stay `--flows none`; the round's closing measurement may not.** The command
+`parity-specialist` hands to `runner` once the round's fixes are merged is the same loop form with
+`--flows plp,pdp` instead of `--flows none` (a listing page and a product page, each pressed in a
+real browser), and the page set of every round includes at least one listing page when the site has
+any. Why: with `--flows none` nothing is clicked, so a filter trigger that does nothing and a sort
+that changes the URL but not the order pass every round (one migration shipped both, and its
+listing page was not among the loop's pages). `--flows plp,pdp` needs the production recording to
+hold those flows: make it with `--record <dir> --flows purchase-journey,plp,pdp`.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.

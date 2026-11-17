@@ -46,6 +46,8 @@ export const SelectorKey = z.enum([
   // PLP pagination flow
   "paginationNext",
   "loadMoreButton",
+  // PLP listing controls
+  "plpFilterTrigger",
 ]);
 export type SelectorKey = z.infer<typeof SelectorKey>;
 

@@ -39,7 +39,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   e2e: {
     name: "e2e",
     description:
-      "Functional flows — purchase journey, search, cart interactions, login, PDP gallery/breadcrumbs, PLP sorting, SPA navigation, server-fn hover flood",
+      "Functional flows — purchase journey, search, cart interactions, login, PDP gallery/breadcrumbs, PLP sorting, PLP filter and sort controls, SPA navigation, server-fn hover flood",
     checks: [
       "purchase-journey-flow",
       "cart-reveal-mode-divergence",
@@ -52,6 +52,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "pdp-gallery-related",
       "pdp-breadcrumbs",
       "plp-sorting",
+      "plp-controls",
       "spa-navigation-flow",
       "serverfn-hover-flood",
       // Reads the `parity sweep` flows (account-area/adversarial/checkout) and skips when none

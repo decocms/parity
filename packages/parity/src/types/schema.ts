@@ -612,6 +612,13 @@ export const Issue = z.object({
    */
   inconclusive: z.boolean().optional(),
   /**
+   * Cross-check root cause: issues from DIFFERENT checks that name the same defect carry the same
+   * value and fold into one group in `topIssues` / the report (display only: ids, scoring and
+   * baselines are untouched, and neither issue is suppressed). Example: a sort that does nothing is
+   * seen by `plp-controls` (browser) and by `plp-sorting` (server HTML).
+   */
+  rootCause: z.string().optional(),
+  /**
    * Set when a scoped `.parityignore` `expectedDivergences` entry matched: the user accepted this
    * difference as-is (#481). Still reported; left out of the headline score, kept in `rawScore`.
    */
@@ -1309,6 +1316,8 @@ export const ParityRc = z.object({
       // PLP pagination flow
       paginationNext: z.string().optional(),
       loadMoreButton: z.string().optional(),
+      // PLP listing controls (open-filters step)
+      plpFilterTrigger: z.string().optional(),
     })
     .default({}),
   skipSteps: z.array(z.string()).default([]),
