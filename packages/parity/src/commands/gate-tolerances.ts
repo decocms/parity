@@ -39,6 +39,18 @@ export const GATE_TOLERANCES = {
     basis: "assumed",
     note: "A drop smaller than this is never reported: on a small page one removed link is 10%. A section that disappears takes more than three links or buttons with it.",
   },
+  viewportDropRel: {
+    value: 0.3,
+    unit: "ratio (0-1) of the baseline first-viewport element count",
+    basis: "assumed",
+    note: "Rendered links and buttons inside the first viewport falling by at least this share is a regression: a header, hero or menu that is still in the DOM but no longer shown (hidden wrapper, collapsed layout) leaves the page-wide count and the height almost where they were. Looser than interactiveDropRel because the first screen holds few elements and a carousel slide or a banner that came or went moves it by a few.",
+  },
+  viewportDropMin: {
+    value: 5,
+    unit: "elements",
+    basis: "assumed",
+    note: "A first-viewport drop smaller than this is never reported, whatever the ratio: one carousel slide holds a couple of links, a cookie banner a few buttons.",
+  },
   htmlCollapseRatio: {
     value: 0.5,
     unit: "ratio (0-1) of the baseline server HTML bytes",

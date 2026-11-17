@@ -111,6 +111,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity gate` was slow and reported regressions on an unchanged storefront.** Measured on a real
+  production build served locally (8 cells, no code change between runs): ~200 s per run, and three
+  cells `regressed` on page height (a listing and a search that append products on scroll read
+  15 102, 28 498 or 41 564 px depending on how many batches landed). Two causes. (1) The scroll
+  waited up to 1.5 s per step for "skeleton" placeholders, matched document-wide; a placeholder that
+  never clears (an image overlay) made every step cost the cap: ~30 s on a home page that does not
+  grow. (2) Height and element count were read after a walk that stopped on "the height stopped
+  rising", plus a visit to the bottom that requested one more batch which landed after the reads.
+  The gate now scrolls to a FIXED depth (`TOLERANCES.scrollGrowth.gateDepthViewports`, 4 viewport
+  heights), skips the skeleton wait and the bottom visit, and reads height and counts there, so the
+  reading does not depend on what the page would append or how fast it answers. Same build: 5 of 5
+  readings identical on 7 of 8 cells (the eighth within 0.5%), 8 cells in ~27 s. A baseline recorded
+  before this (no `scroll.depth`) is not comparable: height and element count come out
+  `inconclusive` ("re-record the baseline"), never `regressed`. New rule: rendered controls in the
+  first viewport (`viewportDropRel` / `viewportDropMin`), which catches a header that is still in the
+  DOM but hidden. Additive: `ScrollGrowth.stoppedBy` gains `depth`, `ScrollGrowth.depthViewports`,
+  `gateProbe.viewportInteractive`, baseline `scroll.depth` and `viewportInteractive` (all default
+  null). The full `run` capture is unchanged.
+
 * **Pages that append content on scroll no longer make two captures of the same page disagree.**
   Infinite-scroll listings gave different heights, element counts, srcset tallies and request volumes
   on every run (batches landing depends on timing), so `visual:height` (up to `high`),

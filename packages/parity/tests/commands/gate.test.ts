@@ -27,6 +27,7 @@ const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
   errors: [],
   pageHeight: 5000,
   interactive: 120,
+  viewportInteractive: null,
   ssrSections: ["Header", "Hero"],
   deferredSections: [],
   blockedShare: 0,
@@ -228,6 +229,7 @@ describe("--update-baseline refusal and the baseline file", () => {
         errors: [],
         pageHeight: 5000,
         interactive: null,
+        viewportInteractive: null,
         ssrSections: null,
         deferredSections: null,
         blockedShare: null,
@@ -539,11 +541,12 @@ describe("the baseline file is JSON a human can read", () => {
 
 describe("judgeGate: pages that append content on scroll", () => {
   const sc = (
-    stoppedBy: "end" | "cap" | "budget",
+    stoppedBy: "end" | "cap" | "depth" | "budget",
     stopHeight = 9100,
     stopInteractive: number | null = 400,
     grew = true,
-  ) => ({ grew, stoppedBy, stopHeight, stopInteractive });
+    depth: number | null = null,
+  ) => ({ grew, stoppedBy, stopHeight, stopInteractive, depth });
   const cell = (cur: Partial<GateEntry>, base: Partial<GateEntry>) =>
     judgeGate({
       observations: [obs(entry(cur))],
@@ -585,7 +588,9 @@ describe("judgeGate: pages that append content on scroll", () => {
     );
     expect(r.cells[0]?.verdict).toBe("inconclusive");
     expect(r.cells[0]?.reason).toMatch(/interactive and height not judged/);
-    expect(r.cells[0]?.reason).toMatch(/baseline grew, stopped by cap, now grew, stopped by end/);
+    expect(r.cells[0]?.reason).toMatch(
+      /baseline read at the end of the page, grew, stopped by cap, now read at the end of the page, grew, stopped by end/,
+    );
     // A cell that compared only status/errors is not a compared cell, and the summary does not pass.
     expect(r.counts).toMatchObject({ compared: 0, regressed: 0, inconclusive: 1 });
     expect(r.exit).toBe(2);
@@ -696,5 +701,233 @@ describe("judgeGate: pages that append content on scroll", () => {
       { candUrl: "http://localhost:3000" },
     );
     expect(o.entry?.scroll).toEqual(sc("cap"));
+  });
+});
+
+// The numbers below are readings of one unchanged production build of a real storefront, five
+// captures each, taken with the gate's fixed-depth scroll (4 viewport heights) and with the old
+// walk-until-it-stops scroll. No page content: only the numbers.
+describe("judgeGate: readings of an unchanged candidate over a fixed scroll depth", () => {
+  const at = (height: number, interactive: number) =>
+    entry({
+      pageHeight: height,
+      interactive,
+      scroll: {
+        grew: false,
+        stoppedBy: "depth",
+        stopHeight: height,
+        stopInteractive: interactive,
+        depth: 4,
+      },
+    });
+  const fixed: Array<[string, Array<[number, number]>]> = [
+    [
+      "home mobile",
+      [
+        [8700, 412],
+        [8700, 412],
+        [8700, 412],
+        [8700, 412],
+        [8700, 412],
+      ],
+    ],
+    [
+      "listing mobile",
+      [
+        [15482, 509],
+        [15482, 509],
+        [15482, 509],
+        [15482, 509],
+        [15482, 509],
+      ],
+    ],
+    [
+      "search mobile",
+      [
+        [15014, 547],
+        [15014, 547],
+        [15014, 547],
+        [15014, 547],
+        [15014, 547],
+      ],
+    ],
+    [
+      "home desktop",
+      [
+        [7310, 419],
+        [7310, 419],
+        [7310, 419],
+        [7310, 419],
+        [7310, 419],
+      ],
+    ],
+    [
+      "listing desktop",
+      [
+        [8036, 685],
+        [8036, 685],
+        [8036, 685],
+        [8036, 685],
+        [8036, 685],
+      ],
+    ],
+    [
+      "search desktop",
+      [
+        [7541, 780],
+        [7541, 780],
+        [7541, 780],
+        [7541, 780],
+        [7541, 780],
+      ],
+    ],
+    // The one cell that moved between captures: 0.5% of the height, 4% of the elements.
+    [
+      "product desktop",
+      [
+        [4139, 379],
+        [4139, 379],
+        [4139, 379],
+        [4139, 379],
+        [4161, 396],
+      ],
+    ],
+  ];
+  it.each(fixed)("%s: every pair of the five readings is unchanged", (_n, readings) => {
+    for (const a of readings) {
+      for (const b of readings) {
+        const r = judgeGate({
+          observations: [obs(at(...b))],
+          baseline: baseline(at(...a)),
+        });
+        expect(r.cells[0]).toMatchObject({ verdict: "unchanged" });
+        expect(r.cells[0]?.judgedOn).toEqual(expect.arrayContaining(["height", "interactive"]));
+        expect(r.exit).toBe(0);
+      }
+    }
+  });
+
+  it("false regression: old-scroll baselines (15102 / 41564 px, read until the feed stopped) are not a basis for a depth reading", () => {
+    // The old gate recorded these for the same page and called the second a regression. The
+    // baseline carries no depth, so the new reading is of a different thing: say so, do not guess.
+    const old = entry({
+      pageHeight: 41564,
+      interactive: 1006,
+      scroll: {
+        grew: false,
+        stoppedBy: "end",
+        stopHeight: 41652,
+        stopInteractive: 1002,
+        depth: null,
+      },
+    });
+    const r = judgeGate({ observations: [obs(at(15014, 547))], baseline: baseline(old) });
+    expect(r.cells[0]).toMatchObject({ verdict: "inconclusive" });
+    expect(r.cells[0]?.reason).toMatch(/different scroll depth.*re-record the baseline/);
+    expect(r).toMatchObject({ exit: 2, counts: { regressed: 0, compared: 0 } });
+    // A baseline that never recorded the scroll at all is the same case.
+    const none = judgeGate({
+      observations: [obs(at(15014, 547))],
+      baseline: baseline(entry({ pageHeight: 15102, scroll: null })),
+    });
+    expect(none.cells[0]?.verdict).toBe("inconclusive");
+  });
+
+  it("an old reading with its status/errors still blocks: only height and elements are withheld", () => {
+    const old = entry({ scroll: null });
+    const r = judgeGate({
+      observations: [obs({ ...at(15014, 547), status: 500 })],
+      baseline: baseline(old),
+    });
+    expect(r.cells[0]).toMatchObject({ verdict: "regressed", reason: "status 200 -> 500" });
+  });
+
+  it("true positives at the same depth: a section gone (shorter, fewer links) is regressed with both reasons", () => {
+    const r = judgeGate({ observations: [obs(at(9000, 200))], baseline: baseline(at(15482, 509)) });
+    expect(r.cells[0]).toMatchObject({ verdict: "regressed" });
+    expect(r.cells[0]?.reasons).toEqual([
+      "interactive elements 509 -> 200",
+      "page height 15482 -> 9000 px (-6482)",
+    ]);
+    expect(r.exit).toBe(1);
+  });
+
+  it("observe() records the depth the capture was read over", () => {
+    const o = observe(
+      "/",
+      "mobile",
+      makePageCapture({
+        side: "cand",
+        scrollGrowth: {
+          grew: false,
+          initialHeight: 900,
+          finalHeight: 9100,
+          steps: 6,
+          growthEvents: 0,
+          interactiveAtStop: 400,
+          stoppedBy: "depth",
+          depthViewports: 4,
+        },
+      }),
+      { candUrl: "http://localhost:3000" },
+    );
+    expect(o.entry?.scroll).toEqual({
+      grew: false,
+      stoppedBy: "depth",
+      stopHeight: 9100,
+      stopInteractive: 400,
+      depth: 4,
+    });
+  });
+
+  it("a baseline file from before the depth existed reads depth as null, not as a depth", () => {
+    const d = makeTmpDir();
+    try {
+      writeFileSync(
+        join(d.path, BASELINE_FILE),
+        JSON.stringify({
+          formatVersion: 1,
+          entries: { "/::mobile": { scroll: { grew: false, stoppedBy: "end", stopHeight: 5000 } } },
+        }),
+      );
+      const r = readBaseline(d.path);
+      expect("baseline" in r && r.baseline.entries["/::mobile"]?.scroll?.depth).toBeNull();
+    } finally {
+      d.cleanup();
+    }
+  });
+});
+
+describe("judgeGate: the first viewport's rendered controls", () => {
+  const v = (viewportInteractive: number | null, over: Partial<GateEntry> = {}) =>
+    entry({ viewportInteractive, ...over });
+  const judgeV = (cur: number | null, base: number | null, over: Partial<GateEntry> = {}) =>
+    judgeGate({ observations: [obs(v(cur, over))], baseline: baseline(v(base)) });
+
+  it("true positive: a header wrapped in a hidden element leaves the page-wide numbers and takes the first screen", () => {
+    // Measured shape: 243 rendered controls in the first desktop screen, ~20 left; the DOM count
+    // (interactive) and the height moved by a few percent at most, below their own rules.
+    const r = judgeV(20, 243, { interactive: 118, pageHeight: 4950 });
+    expect(r.cells[0]).toMatchObject({
+      verdict: "regressed",
+      reason: "first viewport shows 20 links and buttons, was 243",
+    });
+    expect(r.cells[0]?.judgedOn).toContain("first-viewport-controls");
+    expect(r.exit).toBe(1);
+  });
+
+  it.each([
+    ["listing desktop: the one reading that moved (313 -> 241)", 241, 313],
+    ["a carousel slide or a cookie banner (56 -> 52)", 52, 56],
+    ["more controls (56 -> 90)", 90, 56],
+    ["a tiny first screen, ratio large but under the minimum (8 -> 4)", 4, 8],
+  ])("false positive: %s is unchanged", (_n, cur, base) => {
+    expect(judgeV(cur, base).cells[0]).toMatchObject({ verdict: "unchanged" });
+  });
+
+  it("a baseline recorded before this rule has no reading: not judged on it, and not an error", () => {
+    const r = judgeV(20, null);
+    expect(r.cells[0]).toMatchObject({ verdict: "unchanged" });
+    expect(r.cells[0]?.judgedOn).not.toContain("first-viewport-controls");
   });
 });

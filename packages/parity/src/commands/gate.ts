@@ -70,6 +70,8 @@ export interface GateEntry {
   errors: GateError[];
   pageHeight: number | null;
   interactive: number | null;
+  /** Rendered interactive elements in the first viewport (the hidden-header case). Null = not measured. */
+  viewportInteractive: number | null;
   /** First-viewport sections that came in the server HTML / that were deferred. Null = no probe. */
   ssrSections: string[] | null;
   deferredSections: string[] | null;
@@ -84,11 +86,16 @@ export interface GateEntry {
 
 interface GateScroll {
   grew: boolean;
-  stoppedBy: "end" | "cap" | "budget";
+  stoppedBy: "end" | "cap" | "depth" | "budget";
   /** Document height when the scroll stopped, before any in-flight batch landed. */
   stopHeight: number;
   /** Interactive elements at that moment. Null = not recorded (then the count is not comparable). */
   stopInteractive: number | null;
+  /**
+   * Viewport heights the scroll was limited to. Null = walked to the end of the page (a baseline
+   * recorded before the depth limit existed): that height is not the one measured now.
+   */
+  depth: number | null;
 }
 
 export interface GateObservation {
@@ -128,15 +135,17 @@ const EntrySchema = z.object({
     .default([]),
   pageHeight: z.number().nullable().default(null),
   interactive: z.number().nullable().default(null),
+  viewportInteractive: z.number().nullable().default(null),
   ssrSections: z.array(z.string()).nullable().default(null),
   deferredSections: z.array(z.string()).nullable().default(null),
   blockedShare: z.number().nullable().default(null),
   scroll: z
     .object({
       grew: z.boolean(),
-      stoppedBy: z.enum(["end", "cap", "budget"]),
+      stoppedBy: z.enum(["end", "cap", "depth", "budget"]),
       stopHeight: z.number(),
       stopInteractive: z.number().nullable().default(null),
+      depth: z.number().nullable().default(null),
     })
     .nullable()
     .default(null),
@@ -295,6 +304,7 @@ export function observe(
       errors: gateErrors(cap.console, cap.finalUrl || cap.url, ctx.ignorePatterns),
       pageHeight: cap.gateProbe?.pageHeight ?? null,
       interactive: cap.gateProbe?.interactive ?? null,
+      viewportInteractive: cap.gateProbe?.viewportInteractive ?? null,
       ssrSections: names(view?.filter((s) => !isDeferred(s)) ?? null),
       deferredSections: names(view?.filter(isDeferred) ?? null),
       blockedShare: pts.length > 0 ? pts.filter(isBlocked).length / pts.length : null,
@@ -304,6 +314,7 @@ export function observe(
             stoppedBy: cap.scrollGrowth.stoppedBy,
             stopHeight: cap.scrollGrowth.finalHeight,
             stopInteractive: cap.scrollGrowth.interactiveAtStop ?? null,
+            depth: cap.scrollGrowth.depthViewports ?? null,
           }
         : null,
     },
@@ -372,6 +383,10 @@ function judgeEntry(
   // (one side stopped by `end` or `budget`, an older baseline that never recorded how it ended)
   // is two different pages, so these two rules say nothing: not `regressed`, and not a pass either.
   const unbounded = b.scroll?.grew === true || cur.scroll?.grew === true;
+  // Height and element count are read over a fixed scroll depth. A baseline recorded at another
+  // depth (or before the depth existed, when the walk went to the end of the page) is a different
+  // measurement of the same page: the gap between them is not a change the code made.
+  const sameDepth = (b.scroll?.depth ?? null) === (cur.scroll?.depth ?? null);
   const samePoint =
     b.scroll?.grew === true &&
     cur.scroll?.grew === true &&
@@ -429,9 +444,24 @@ function judgeEntry(
     if (won.length) good.push(`first-viewport section ${won.join(", ")} now server-rendered`);
   }
 
+  // Read at the top of the page after the scroll, so it is the same place on both sides whatever
+  // the page appends below, and no scroll-stop comparability applies.
+  if (b.viewportInteractive != null && cur.viewportInteractive != null) {
+    on.push("first-viewport-controls");
+    const drop = b.viewportInteractive - cur.viewportInteractive;
+    if (
+      drop >= T.viewportDropMin.value &&
+      drop / b.viewportInteractive >= T.viewportDropRel.value
+    ) {
+      bad.push(
+        `first viewport shows ${cur.viewportInteractive} links and buttons, was ${b.viewportInteractive}`,
+      );
+    }
+  }
+
   const bi = interactiveOf(b);
   const ci = interactiveOf(cur);
-  if (unbounded && (!samePoint || bi === null || ci === null)) {
+  if (!sameDepth || (unbounded && (!samePoint || bi === null || ci === null))) {
     skipped.push("interactive");
   } else if (bi && ci !== null) {
     on.push("interactive");
@@ -443,7 +473,7 @@ function judgeEntry(
 
   const bh = heightOf(b);
   const ch = heightOf(cur);
-  if (unbounded && !samePoint) skipped.push("height");
+  if (!sameDepth || (unbounded && !samePoint)) skipped.push("height");
   else if (bh && ch !== null) {
     on.push("height");
     const delta = ch - bh;
@@ -463,7 +493,9 @@ function judgeEntry(
 }
 
 const describeScroll = (s: GateScroll | null): string =>
-  s ? (s.grew ? `grew, stopped by ${s.stoppedBy}` : "did not grow") : "scroll not recorded";
+  s
+    ? `${s.depth ? `read over ${s.depth} viewport heights` : "read at the end of the page"}, ${s.grew ? `grew, stopped by ${s.stoppedBy}` : "did not grow"}`
+    : "scroll not recorded";
 
 const kb = (n: number): string => `${Math.round(n / 1024)} KB`;
 
@@ -532,7 +564,11 @@ export function judgeGate(input: GateJudgeInput): GateReport {
         judgedOn,
       };
     if (skipped.length) {
-      const reason = `${skipped.join(" and ")} not judged: the page appends content on scroll and the two captures did not stop at the same point (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`;
+      const why =
+        (b.scroll?.depth ?? null) !== (o.entry.scroll?.depth ?? null)
+          ? "the baseline was measured over a different scroll depth"
+          : "the page appends content on scroll and the two captures did not stop at the same point";
+      const reason = `${skipped.join(" and ")} not judged: ${why} (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`;
       return {
         ...cell,
         verdict: "inconclusive",
