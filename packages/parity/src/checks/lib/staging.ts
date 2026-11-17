@@ -74,7 +74,7 @@ export function isCandOnLoopbackHost(
  * and the whole 127/8. Private LAN addresses are deliberately not included: a staging box on
  * 10.x is indistinguishable from a production origin behind a VPN.
  */
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   return isLocalhost(`http://${host}/`) || host.endsWith(".localhost") || /^127\./.test(host);
 }
 
@@ -96,7 +96,7 @@ function finalOf(page: PageCapture): string {
 }
 
 /** The host most of a side's pages ended on — the site under test, not where a flow wandered off to. */
-function siteHost(pages: PageCapture[]): string | null {
+export function siteHost(pages: PageCapture[]): string | null {
   const counts = new Map<string, number>();
   for (const page of pages) {
     const host = bareHost(finalOf(page));

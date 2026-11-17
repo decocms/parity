@@ -1,6 +1,7 @@
 import { diffNetwork } from "../diff/network.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
@@ -9,6 +10,10 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  // A dev server serves every module unbundled, so request volume (the only thing `anyFailed`
+  // judges) measures the toolchain. A deco section that prod rendered and cand did not is a
+  // functional gap and stays live.
+  const devServer = isCandDevServer(ctx.candPages, ctx.candIsProduction);
 
   for (const pair of pairs) {
     const diff = diffNetwork(pair.prod.network, pair.cand.network, {
@@ -17,7 +22,7 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
     });
 
     if (diff.anyFailed) {
-      issues.push({
+      const volume: Issue = {
         id: `network:volume:${pair.key}`,
         severity: "medium",
         category: "network",
@@ -30,7 +35,8 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
           `URLs apenas em prod (${diff.urls.onlyProd.length} primeiras 5): ${diff.urls.onlyProd.slice(0, 5).join(", ")}`,
           `URLs apenas em cand (${diff.urls.onlyCand.length} primeiras 5): ${diff.urls.onlyCand.slice(0, 5).join(", ")}`,
         ].join("\n"),
-      });
+      };
+      issues.push(devServer ? asDevServerInconclusive(volume) : volume);
     }
 
     // Critical endpoint disappearance
@@ -51,6 +57,7 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
 
   return {
     name: "network-summary-delta",
+    // Inconclusive issues lift the status off `pass` too: "nothing judged" is not a clean run.
     status: issues.length > 0 ? "warn" : "pass",
     severity: "medium",
     durationMs: Date.now() - start,
