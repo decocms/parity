@@ -6,6 +6,7 @@ import { TOLERANCES } from "./tolerances.ts";
 
 const MIN_COVERAGE = TOLERANCES.clickProbe.overlayMinCoverage.value;
 const MIN_SHARE = TOLERANCES.clickProbe.blockedShareMin.value;
+const HIGH_VISIBLE_SHARE = TOLERANCES.clickProbe.visibleBlockHighShare.value;
 
 /**
  * "Can the user click the page on the candidate where they can on prod?"
@@ -25,9 +26,11 @@ const MIN_SHARE = TOLERANCES.clickProbe.blockedShareMin.value;
  *    swallows clicks on nothing.
  *  - Blocked on cand, not on prod, and the overlay paints nothing there -> `invisible` (high):
  *    the user cannot see why the page is dead. Share of points at or above `blockedShareMin`.
- *  - Same, but the overlay paints (a scrim, an open modal) -> `overlay-cand-only` (medium, not
- *    high: it is visible, the user can act on it, and the visual checks see its pixels. The
- *    invisible one is the one nothing else reports and no one can dismiss).
+ *  - Same, but the overlay paints (a scrim, an open modal) -> `overlay-cand-only`. High when it
+ *    blocks at least `visibleBlockHighShare` of the grid (a majority: the page is unusable until
+ *    the overlay is dismissed and prod does not ask for that; the probe cannot verify the overlay
+ *    offers a usable way to dismiss it, so that is not assumed). Medium below that share, down
+ *    to `blockedShareMin`.
  *  - Blocked on prod, not on cand -> not this check's defect (the candidate is MORE clickable).
  *    Reported as an informational inconclusive note, never a failure.
  *  - Blocked on both sides (a consent modal that really is modal on prod too), or the share
@@ -166,12 +169,13 @@ function judgePair(pair: PagePair): Issue[] {
     });
   }
   if (newVisible.length / n >= MIN_SHARE) {
+    const high = newVisible.length / n >= HIGH_VISIBLE_SHARE;
     out.push({
       ...common,
       id: `click-blocker:overlay-cand-only:${pair.key}`,
-      severity: "medium",
+      severity: high ? "high" : "medium",
       summary: `[${pair.viewport}] cand has a visible overlay blocking the page (${describeBlock(newVisible, n)}) that prod does not have`,
-      details: `${blockDetails(newVisible, n)} Visible, so the user can see it, but prod's page is usable at the same moment. Typical cause: a modal or drawer open in the port that starts closed on prod. Page URL: ${pair.cand.url}`,
+      details: `${blockDetails(newVisible, n)} The overlay is visible, but ${high ? "it blocks most of the page, which stays unusable until the overlay is dismissed" : "it blocks part of the page"}, and prod's page is usable at the same moment; whether the overlay offers a way to dismiss it is not verified. Typical cause: a modal or drawer open in the port that starts closed on prod. Page URL: ${pair.cand.url}`,
       evidence,
     });
   }

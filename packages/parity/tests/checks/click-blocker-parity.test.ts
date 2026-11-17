@@ -37,12 +37,35 @@ describe("click-blocker-parity", () => {
       expect(r.issues[0]?.summary).toContain("dialog");
     });
 
-    it("a visible modal/backdrop open only on cand -> medium, not high", () => {
+    it("a full-viewport visible backdrop on cand only -> high and fail", () => {
       const r = run(clean(), blockedBy(25, { paints: true, selector: "div.drawer-scrim" }));
-      expect(r.status).toBe("warn");
+      expect(r.status).toBe("fail");
       const i = r.issues[0];
       expect(i?.id.startsWith("click-blocker:overlay-cand-only:")).toBe(true);
-      expect(i?.severity).toBe("medium");
+      expect(i?.severity).toBe("high");
+      expect(i?.details).not.toContain("can act on it");
+    });
+
+    it("a visible layer blocking 6 of 25 points on cand only -> medium and warn", () => {
+      const r = run(clean(), blockedBy(6, { paints: true }));
+      expect(r.status).toBe("warn");
+      expect(r.issues[0]?.severity).toBe("medium");
+    });
+
+    it("visible-overlay boundary: 12 of 25 stays medium, 13 of 25 (a majority) is high", () => {
+      // 0.5 * 25 = 12.5, so the share first reaches the tolerance at 13 points.
+      expect(run(clean(), blockedBy(12, { paints: true })).issues[0]?.severity).toBe("medium");
+      expect(run(clean(), blockedBy(13, { paints: true })).issues[0]?.severity).toBe("high");
+    });
+
+    it("the visible-high share is exactly the tolerance (>=): 50% of a 2-point grid is high", () => {
+      const two = (k: number): ClickProbe => ({
+        ...clean(),
+        points: [0, 1].map((i) => (i < k ? overlayPoint({ paints: true }) : contentPoint())),
+      });
+      const cleanTwo: ClickProbe = { ...clean(), points: [contentPoint(), contentPoint()] };
+      // 1 of 2 = 0.5 >= visibleBlockHighShare
+      expect(run(cleanTwo, two(1)).issues[0]?.severity).toBe("high");
     });
 
     it("blocks at least the tolerance share: 5 of 25 files, 4 of 25 does not", () => {

@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with `elementFromPoint` (one `page.evaluate`, at first-visit state, before the autoscroll and
   before any consent dismissal) and records the overlay each hit belongs to, whether it paints,
   and what sits beneath it. An overlay that swallows clicks on cand only is `high` when it paints
-  nothing (a transparent layer is invisible to every pixel check) and `medium` when it is a visible
-  modal or scrim. New optional `PageCapture.clickProbe`; older recordings and `--golden` files
+  nothing (a transparent layer is invisible to every pixel check), and also `high` when it is a
+  visible modal or scrim blocking at least half the grid (`visibleBlockHighShare`); `medium` below. New optional `PageCapture.clickProbe`; older recordings and `--golden` files
   parse unchanged and judge inconclusive for this check. Tolerances in `TOLERANCES.clickProbe`.
 * **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
   html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
