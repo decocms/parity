@@ -16,6 +16,12 @@ what a component IS; the target is what actually got built. You receive:
 `page` (the one page path being closed) plus `page_components` (its component
 names, from `parity plan page <path> --json`), and `issues_path` (e.g.
 `<target_dir>/.parity/qa/triage-<stage>.json`) — where your drafts go, see Output.
+**Locate, do not read.** The `Source: <source_root>/<file>` line is required, but you get it by
+finding the file (Grep/Glob on the component name or manifest key), NOT by reading its body, and
+never by opening images (a heatmap PNG read twice). Reading code is the fixer's job for its own
+area; for "which links / sections differ" use the report's findings and `parity probe`. Measured:
+one triage run read 58 files, consumed 4.4M tokens with its context growing from 15k to 212k, and
+the fixers then re-read the same components.
 Optionally `qa_findings`: a failed `qa` verdict from the page loop. Then skip the
 survey and turn each finding into one Issue (`check` = the component, the verdict's
 diff images as `evidence: [{kind: "screenshot", path}]`, its `parity heatmap`

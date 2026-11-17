@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
+import { hostsOf, linkInventory, multisetDiff } from "../diff/inventory.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
@@ -128,12 +129,15 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         page: pair.key,
         check: "html-structural-diff",
         summary: `Contagem de elementos divergente em ${pair.key}: ${summary}`,
-        ...(staging
-          ? {
-              details:
-                "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors.",
-            }
-          : {}),
+        ...(() => {
+          const details = [
+            staging
+              ? "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors."
+              : "",
+            structural.some(([k]) => k === "links") ? whichLinks(pair.prod, pair.cand) : "",
+          ].filter(Boolean);
+          return details.length ? { details: details.join("\n") } : {};
+        })(),
         evidence: [
           { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
           { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
@@ -233,6 +237,35 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         i.id === "html-structural:staging-vendors",
     }),
   };
+}
+
+const WHICH_LINKS = 10;
+
+/**
+ * The count says `links: 216→190`; a fixer needs to know WHICH ones. Multiset diff of the
+ * normalised hrefs (own host, hash, trailing slash and tracking params removed), first
+ * 10 each way, so the report already answers it without a second tool (`parity probe
+ * --links` gives the full list, scoped).
+ */
+function whichLinks(
+  prod: { html?: string; finalUrl?: string; url: string },
+  cand: { html?: string; finalUrl?: string; url: string },
+): string {
+  const ownHosts = hostsOf(prod.finalUrl || prod.url, cand.finalUrl || cand.url);
+  const d = multisetDiff(
+    linkInventory(prod.html ?? "", { ownHosts }).items,
+    linkInventory(cand.html ?? "", { ownHosts }).items,
+  );
+  const fmt = (xs: typeof d.missingOnCand) =>
+    xs
+      .slice(0, WHICH_LINKS)
+      .map((x) => x.item)
+      .join(", ") + (xs.length > WHICH_LINKS ? `, … +${xs.length - WHICH_LINKS} more` : "");
+  const lines = [
+    d.missingOnCand.length ? `links only on prod (${d.missingOnCand.length}): ${fmt(d.missingOnCand)}` : "",
+    d.extraOnCand.length ? `links only on cand (${d.extraOnCand.length}): ${fmt(d.extraOnCand)}` : "",
+  ].filter(Boolean);
+  return lines.join("\n");
 }
 
 function hostDomain(url: string): string | null {

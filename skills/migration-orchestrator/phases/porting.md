@@ -52,6 +52,10 @@ them:
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.
 
+**Every `porter` prompt carries the checklist in `triage-fix.md` ("What EVERY ... dispatch prompt
+must carry"):** `cand_url` (own preview port), `pages`, `golden_dir`, a recorded gate baseline, and
+"measure with `parity probe`, verify with `parity gate`; never write a browser script".
+
 When a porter signals done, record **where the component came from** as well as
 its status:
 

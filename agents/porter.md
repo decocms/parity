@@ -63,6 +63,35 @@ from one screenshot.
 showed that no source file defines) tiers 4 and 5 are all you have. Say so in
 `notes` so nobody later mistakes a redraw for a translation.
 
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
 ## Before EVERY commit: `parity gate`
 
 ```
@@ -73,7 +102,7 @@ Run it through your own shell. Exit 0 = nothing that was fine before is broken
 (and at least one page was compared). Exit 1 = **do not commit**: the output names the
 page, viewport and reason (a new section crash, a page 500 px shorter, a section that
 lost its server HTML, an overlay blocking clicks); fix it or revert the change, then
-re-run. Exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
+re-run. Exit 2 with "no baseline" = the orchestrator did not record one: do NOT skip the gate, set `gates: "fail"` and `needs: "gate-baseline"` in your `PARITY_RESULT` and stop. Any other exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
 compared): restart or warm the candidate and re-run ONCE; if it is still 2, report the
 page as `unverified` in your reply instead of committing blind. When the commit
 deliberately changes a page for the better and the gate passed, accept it with
@@ -81,7 +110,7 @@ deliberately changes a page for the better and the gate passed, accept it with
 
 Why: a fixer once edited for 40 minutes and the full run, minutes later, showed the round
 had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
-round. The gate is a few seconds per page and judges against the candidate's own last
+round. The gate is seconds per page on a warm preview (on a listing that appends on scroll it was ~200 s before the fixed-depth scroll; if it takes minutes, say so in your result) and judges against the candidate's own last
 accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
 drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
 

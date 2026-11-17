@@ -888,3 +888,11 @@ session — the flow is validated.)
   the count.
 - The cockpit renders `question-parked`, `question-answered`, `run-parked` and `stalled` with its
   generic row.
+
+## `parity probe`: left out
+
+- Hover, typing and multi-step flows (one interaction only: `--click`); those stay with `states` / `run` flows.
+- Layout-visible text: `--text` reads HTML text blocks, so CSS-hidden text counts. `--select` reads the live DOM.
+- Geometry from a recording: sections, boxes and clicks need `--prod` live; the recording could store section tops/heights.
+- Cand priming/cold-start handling (the gate has it): a cold dev server answers late, warm it first.
+- `--golden` defaults to `--scroll full`, which walks a feed for ~20 s; a recorded depth would let both sides stop at the same place.
