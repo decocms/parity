@@ -119,6 +119,45 @@ export const TOLERANCES = {
     },
   },
 
+  clickProbe: {
+    gridCols: {
+      value: 5,
+      unit: "count",
+      basis: "assumed",
+      note: "Columns of the click-probe grid, sampled at the centres of equal cells (x = 10/30/50/70/90% of the viewport). 5x5 = 25 points: enough that a banner strip or a centred modal shows up as several points, few enough that one `elementsFromPoint` pass costs milliseconds. Not calibrated against real storefronts.",
+    },
+    gridRows: {
+      value: 5,
+      unit: "count",
+      basis: "assumed",
+      note: "Rows of the click-probe grid (y = 10/30/50/70/90% of the viewport). Same reasoning as gridCols. The grid is part of what a recording stores, so changing it makes older recordings inconclusive for this check (point counts differ), not wrong.",
+    },
+    overlayMinCoverage: {
+      value: 0.5,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "An overlay counts as page-blocking at a point when its box covers at least this share of the viewport. A sticky header, a chat bubble or a back-to-top button covers a few percent; a backdrop, a drawer scrim or a full-screen wrapper covers most of it. A half-viewport side drawer sits right on the line, on purpose.",
+    },
+    blockedShareMin: {
+      value: 0.2,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Share of grid points newly blocked on cand (not blocked on prod) at which click-blocker-parity files a finding: 5 of 25. Below it the difference is a thin strip (an edge-hugging bar a few px taller), which the grid cannot tell from sampling noise.",
+    },
+    visibleBlockHighShare: {
+      value: 0.5,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Share of grid points newly blocked on cand by a VISIBLE overlay at which click-blocker-parity files high instead of medium. At a majority of the viewport the page is unusable until the overlay is dismissed, and prod does not ask for that; the probe cannot verify the overlay offers a way to dismiss it (a confirm button can itself be nearly illegible), so 'the user can close it' is not assumed. Below it, down to blockedShareMin, the finding stays medium.",
+    },
+    paintAlpha: {
+      value: 0.05,
+      unit: "alpha (0-1)",
+      basis: "assumed",
+      note: "A background, border or `::backdrop` colour with alpha below this, or an element chain whose opacity multiplies down below it, is treated as painting nothing. Matches 'nearly invisible' (a confirm button at opacity 0.02) without calling a faint tint invisible. Baked into the recorded `paints` flag, so changing it applies to new captures only.",
+    },
+  },
+
   geometry: {
     subpixelPx: {
       value: 1,
