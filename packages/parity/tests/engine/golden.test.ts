@@ -365,8 +365,53 @@ describe("mergeGoldenContext", () => {
       makeRelocator(join(tmp(), "s")),
     );
     expect(m.flows).toEqual([]);
-    expect(m.pages.map((p) => p.pairKey ?? new URL(p.url).pathname)).toEqual(["/", "/"]);
+    // Only the visual-pass page: the homepage flow's own page went with its flow. (This asserted
+    // `["/", "/"]`, which kept the dropped flow's page and left it as an orphan in the checks.)
+    expect(m.pages.map((p) => p.pairKey ?? new URL(p.url).pathname)).toEqual(["/"]);
     expect(m.visualProbes).toBeUndefined();
+  });
+
+  it("`--flows none`: a flow page present only because a flow visited it is not left as an orphan", async () => {
+    const base = tmp();
+    const f = fixture(base);
+    // The purchase journey landed on a listing no pass captured: prod holds it only through the flow.
+    const flowPlp = makePageCapture({
+      url: `${PROD}/plp-only-in-flow`,
+      side: "prod",
+      viewport: "mobile",
+      screenshotPath: shot(join(base, "src"), "plp-mobile-prod.png"),
+    });
+    f.ctx.prodPages.push(flowPlp);
+    f.ctx.prodFlows.push({
+      flow: "purchase-journey",
+      side: "prod",
+      viewport: "mobile",
+      pages: [flowPlp],
+      totalDurationMs: 1,
+    });
+    const rec = await recorded(f);
+    const merged = (flows: string[]) =>
+      mergeGoldenContext(
+        rec,
+        planGoldenRun(rec, input({ flows, visualPagesLimit: 5, vitalsPagesLimit: 0 })),
+        {
+          pages: f.candPages.filter((p) => p.pass === "visual"),
+          flows: [],
+          visualProbes: undefined,
+        },
+        makeRelocator(join(tmp(), "s")),
+      );
+    const orphansOf = (m: ReturnType<typeof merged>) =>
+      pairCaptures(
+        m.pages.filter((p) => p.side === "prod"),
+        m.pages.filter((p) => p.side === "cand"),
+      ).orphansProd.map((p) => new URL(p.url).pathname);
+    expect(orphansOf(merged([]))).toEqual([]);
+    expect(merged([]).flows).toEqual([]);
+    // False-positive guard: with the journey in scope its page is still the golden's.
+    expect(
+      merged(["purchase-journey"]).pages.some((p) => p.url.endsWith("/plp-only-in-flow")),
+    ).toBe(true);
   });
 });
 
