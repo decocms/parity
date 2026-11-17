@@ -29,10 +29,10 @@
 // stored login. Nothing here writes or logs a token.
 
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { conductorApplies, emit } from "./lib/state.mjs";
+import { conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
   decide,
   poolDir,
@@ -55,7 +55,7 @@ const read = () => JSON.parse(readFileSync(pausedFile, "utf8"));
 // Clearing the pid is what lets the next StopFailure spawn a new resumer.
 const release = () => {
   const { pid, ...rest } = read();
-  writeFileSync(pausedFile, `${JSON.stringify(rest, null, 2)}\n`);
+  writeJsonAtomic(pausedFile, rest);
 };
 // `env` is the child's environment only; a token reaches it through here and
 // nowhere else.
@@ -63,6 +63,8 @@ const run = (bin, args, cwd, env) =>
   spawnSync(bin, args, { cwd, env, stdio: "ignore", timeout: 2 * 60 * 1000 }).status === 0;
 
 const paused = read();
+// The resumer owns its pid (the hook writes none after the spawn, see on-limit).
+writeJsonAtomic(pausedFile, { ...paused, pid: process.pid });
 const started = Date.now();
 const dir = poolDir();
 const labels = poolLabels(dir);
