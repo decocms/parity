@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`first-viewport-ssr` check (html module)** answers "is what the user sees in the first viewport
+  already in the server response, or does it arrive later?". A deferred header (a skeleton in the
+  server HTML that client JS fills in) passed `ssr-no-js` (the rest of the page carried the text)
+  and `lazy-section-presence` (the final DOM has the section on both sides). `capturePage` now
+  compares, per top-level section, the final DOM with the navigation response's raw HTML (text,
+  links, images, form fields; `<script>` payloads never count), matched by manifest key / landmark.
+  Cand defers a first-viewport section prod server-renders: `high`. Both sides defer it: `medium`
+  `first-viewport:improve:*`, worded as an improvement and left to the owner's `as-is` / `upgrade`
+  call; no cap, never critical. A localhost cand whose every judged section is deferred (the page
+  rendered client-side) is inconclusive. New optional `PageCapture.firstViewport`; older
+  recordings and `--golden` files parse unchanged and judge inconclusive. Tolerances in
+  `TOLERANCES.firstViewportSsr`.
 * **`click-blocker-parity` check (visual module)** answers "can the user click the page on the
   candidate where they can on prod?". `capturePage` now samples a 5x5 grid of viewport points
   with `elementFromPoint` (one `page.evaluate`, at first-visit state, before the autoscroll and

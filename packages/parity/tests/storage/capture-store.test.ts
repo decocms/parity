@@ -15,6 +15,7 @@ import {
   saveFetchLog,
 } from "../../src/storage/capture-store.ts";
 import { makeClickProbe, overlayPoint } from "../helpers/make-click-probe.ts";
+import { deferred, hero, probe as fvProbe, section } from "../helpers/make-first-viewport.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture, makePairedPages } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
@@ -82,8 +83,12 @@ function build(src: string) {
       screenshotPath: png(src, "a-prod.png"),
       harPath: "/nowhere/x.har",
       clickProbe: makeClickProbe(3, () => overlayPoint({ selector: "div#layer" })),
+      firstViewport: fvProbe([section(), hero()]),
     },
-    candOver: { screenshotPath: png(src, "a-cand.png") },
+    candOver: {
+      screenshotPath: png(src, "a-cand.png"),
+      firstViewport: fvProbe([deferred(), hero()], { serverChars: 1234 }),
+    },
   });
   const b = makePairedPages({
     url: "https://example.com/b",
@@ -158,6 +163,18 @@ describe("save → load", () => {
       ctx.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe,
     );
     expect(back.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe?.points).toHaveLength(25);
+    // Same for the first-viewport summary, including a null `server` (no counterpart in the HTML).
+    for (const side of ["prodPages", "candPages"] as const) {
+      const fv = (c: typeof back) => c[side].find((p) => p.url.endsWith("/a"))?.firstViewport;
+      expect(fv(back)).toEqual(fv(ctx));
+      expect(fv(back)?.sections).toHaveLength(2);
+    }
+    expect(back.candPages.find((p) => p.url.endsWith("/a"))?.firstViewport?.sections[0]?.server).toEqual({
+      text: 0,
+      links: 0,
+      images: 0,
+      inputs: 0,
+    });
     expect(back.visualProbes).toBeInstanceOf(Map);
     // Same-basename files from two dirs must not collide.
     expect(back.prodPages[0]?.screenshotPath).not.toBe(back.prodPages[1]?.screenshotPath);

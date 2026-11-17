@@ -2,6 +2,7 @@ import type { Browser, BrowserContext, Page, Response } from "playwright";
 import type {
   ClickProbe,
   ConsoleEntry,
+  FirstViewportProbe,
   NetworkEntry,
   PageCapture,
   Side,
@@ -14,6 +15,7 @@ import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { readClickProbe } from "./click-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
 
@@ -997,6 +999,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     xRobotsTag,
     pairKey: opts.pairKey,
     ...(clickProbe ? { clickProbe } : {}),
+    ...(firstViewport ? { firstViewport } : {}),
     ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
@@ -1009,6 +1012,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsStats: WebVitalsStats | undefined;
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
+  let firstViewport: FirstViewportProbe | undefined;
   let html = "";
 
   /**
@@ -1041,6 +1045,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           readClickProbe(page),
           new Promise<undefined>((resolve) =>
             setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+          ),
+        ])
+      : undefined;
+
+  /** Same race as the click probe; reads the navigation body, so it also needs a live response. */
+  const readFirstViewportCapped = async (): Promise<FirstViewportProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readFirstViewportProbe(page, response),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(4_000, remaining())),
           ),
         ])
       : undefined;
@@ -1095,6 +1110,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // as the non-fast path's pre-scroll read.
         vitals = await readVitals();
         clickProbe = await readClickProbeCapped();
+        firstViewport = await readFirstViewportCapped();
       } else {
         dlog(
           opts.side,
@@ -1131,6 +1147,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // Same point of the capture on both sides: settled, scrolled to the top, and before the
         // autoscroll below, which would move the viewport and any scroll-triggered overlay.
         clickProbe = await readClickProbeCapped();
+        firstViewport = await readFirstViewportCapped();
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {

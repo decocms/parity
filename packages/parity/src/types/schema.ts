@@ -190,6 +190,44 @@ export const ClickProbe = z.object({
 });
 export type ClickProbe = z.infer<typeof ClickProbe>;
 
+/**
+ * What a section holds, counted the same way on the server HTML and on the final DOM (see
+ * `engine/first-viewport-probe.ts`): visible text characters (script/style/noscript/template
+ * excluded, so a serialized payload never counts), links, images, form fields.
+ */
+export const SectionContent = z.object({
+  text: z.number(),
+  links: z.number(),
+  images: z.number(),
+  inputs: z.number(),
+});
+export type SectionContent = z.infer<typeof SectionContent>;
+
+export const FirstViewportSection = z.object({
+  /** Display name: the section's manifest key basename, else its landmark, else its tag. */
+  name: z.string(),
+  /** Stable identity for pairing across sides: manifest keys inside the section (wrapper's own key dropped). */
+  keys: z.array(z.string()),
+  /** `header` | `main` | `footer` | `nav` when the section is or contains one, else null. */
+  landmark: z.string().nullable(),
+  /** Share (0-1) of the viewport area the section covers in the final render; 0 below the fold. */
+  share: z.number(),
+  /** The section in the final DOM, at first-visit state. */
+  final: SectionContent,
+  /** The same section in the navigation response's raw HTML; null when the server HTML has no counterpart. */
+  server: SectionContent.nullable(),
+});
+export type FirstViewportSection = z.infer<typeof FirstViewportSection>;
+
+export const FirstViewportProbe = z.object({
+  viewportWidth: z.number(),
+  viewportHeight: z.number(),
+  /** Length of the raw navigation response the server side was measured on. 0 = nothing to compare with. */
+  serverChars: z.number(),
+  sections: z.array(FirstViewportSection),
+});
+export type FirstViewportProbe = z.infer<typeof FirstViewportProbe>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -269,6 +307,13 @@ export const PageCapture = z.object({
    * "nothing blocks".
    */
   clickProbe: ClickProbe.optional(),
+  /**
+   * Per-section "server HTML vs final DOM" summary for the sections of this page (see
+   * `engine/first-viewport-probe.ts`). Absent on recordings made before it existed, when the
+   * navigation response body was unreadable or belonged to another document, and when the probe
+   * threw: `first-viewport-ssr` reads absence as "cannot judge", never as "server-rendered".
+   */
+  firstViewport: FirstViewportProbe.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 

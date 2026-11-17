@@ -707,6 +707,37 @@ The check judges one state: first visit, top of the page, after settle. Not cove
 
 ---
 
+## 25. `first-viewport-ssr` — what stays open
+
+The check compares the final DOM with the raw navigation response, section by section. Not covered,
+on purpose or for lack of data:
+
+- **`ssr-no-js` is unchanged.** Its pass threshold (200 chars, or 30% of prod's text) is not what let
+  a deferred header through: it measures the whole page, and a footer plus body copy carry the number.
+  No page-wide threshold can see one deferred section, so this check does it per section. A
+  stricter `ssr-no-js` would only add false positives.
+- **Sections without a manifest key or a landmark.** A stack that emits neither (a bare `div#root`
+  SPA with no `header`/`main`) yields no sections, so the pair is inconclusive, not clean. A
+  fallback that segments `body` by its top-level children is the follow-up if such sites show up.
+- **Sections still skeletons in the final render** (the deferred section never resolved before the
+  probe ran) have the same content on both sides and are not judged; that is a blank-section problem
+  for the visual checks.
+- **Server HTML for bots vs people.** Deferral can be disabled for crawlers; the probe reads the
+  response the capturing browser got, which is the human one.
+- **Dev servers.** "Whole page deferred on a localhost cand" is inconclusive; the rule is inferred
+  from what `ssr-no-js` protects against, not measured against a dev build of every framework.
+- **Thresholds are `assumed`** (`TOLERANCES.firstViewportSsr`): 5% viewport share, mean server
+  share <= 0.5, 20 chars of text. A calibration over several storefronts is the follow-up.
+- **One finding per page x viewport x section**, so a deferred header on 5 pages and 2 viewports is
+  10 medium findings (one issue group). The score divides by pages, so it costs a few points, not a
+  cap; if that is too loud for a flaw prod shares, weight the `improve:` family lower in `verdict.ts`.
+- **Single-site mode** (`parity e2e` / `audit`) skips: the "prod has it too" distinction needs a prod.
+  An absolute version (any deferred first-viewport section is a medium) is a small follow-up.
+- **Sections the server renders but the client replaces with something else** (an A/B swap) read
+  as rendered; the probe compares quantity of content, not identity of it.
+
+---
+
 ## Priority order for a follow-up PR
 
 **Audited 2026-09-29** — every item was checked against the code, not against its own label.

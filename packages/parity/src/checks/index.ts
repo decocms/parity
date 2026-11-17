@@ -26,6 +26,7 @@ import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
 import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
+import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
 import { loginFlow } from "./login-flow.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
 import { navLinksHealth as navLinksHealthRaw } from "./nav-links-health.ts";
@@ -78,6 +79,8 @@ const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
 // A never-answered side has no probe, and "no probe" is already inconclusive in the check; the
 // guard adds the shared not-captured wording and caveat instead of a second phrasing.
 const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
+// Same reasoning: a never-answered side has no probe, and the guard gives the shared wording.
+const firstViewportSsr = withCapturedPairs(firstViewportSsrRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
@@ -143,6 +146,7 @@ export const ALL_CHECKS: Check[] = [
   notFoundParity,
   cookieCepModalCls,
   clickBlockerParity,
+  firstViewportSsr,
   pdpGalleryRelated,
   footerLinksHealth,
   loginFlow,
@@ -199,6 +203,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "not-found-parity": notFoundParity,
   "cookie-cep-modal-cls": cookieCepModalCls,
   "click-blocker-parity": clickBlockerParity,
+  "first-viewport-ssr": firstViewportSsr,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
