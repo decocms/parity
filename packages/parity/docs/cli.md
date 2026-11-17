@@ -40,6 +40,7 @@
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -1027,6 +1028,48 @@ the probes. A long listing page costs more: the scroll is ~250 ms per viewport-h
 **What it cannot see.** It judges a page as it loads. A drawer that opens but ignores clicks, a
 cart that does not add, a menu that does not expand: anything behind an interaction is invisible
 to it. Those are `parity run`'s flows and `parity states`.
+
+## `parity timeline` — where did the time and tokens go?
+
+A migration used to be tuned from numbers read off agent completion notices one by one.
+During an active migration the `emit-agent-lifecycle` plugin hook records every agent's start
+and stop in `.parity/events.jsonl`, and `parity timeline` turns that log into a report.
+
+```bash
+parity timeline --dir <target>/.parity                 # text report
+parity timeline --dir <target>/.parity --json          # same data
+parity timeline --since 6h                             # or an ISO time
+parity timeline --round 2                              # events of one round (events carrying `round`)
+parity timeline --transcripts ~/.claude/projects/<project> --prices prices.json
+```
+
+Exit 0 printed, 2 `nothing recorded` (missing or empty log, or a filter that leaves nothing).
+Totals print how many events they come from.
+
+| Event | Fields |
+| --- | --- |
+| `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
+| `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
+| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit` |
+
+Pairing and its limits. Claude Code documents `PreToolUse`/`PostToolUse` on the `Agent` tool and
+`SubagentStop`. A foreground agent's stop reuses the start's `tool_use_id`. A background agent
+returns `status: "async_launched"` with an `agentId`; its `SubagentStop` knows only `agent_id`, so
+the timeline joins them through that id. The docs do not state that the two ids are the same value;
+if they differ in some version, that agent is listed as "still running or never reported" rather than
+guessed. Agents that never reach `SubagentStop` (session killed) land in the same list.
+
+Tokens come from the transcripts, not the hook, and `totalTokens` in the Agent tool result covers the
+last request only (the docs say so): on a measured run it was 92k against 1.2M actually processed.
+Each message id is counted once (a transcript repeats a message per content block). The transcript
+path in `agent-start` is stored with `~` for the home dir. A run whose transcript is missing is
+`not measured`, not 0; the orchestrator's own usage is the main transcript inside the log's window.
+The per-tool figures are an ESTIMATE of what entered the context (result text length / 4), not billed
+tokens. Cost is printed only with `--prices` (currency per million tokens, per model).
+
+Not reported: rework (the log has no per-commit file lists), findings closed per token, machine load
+over time. See `NEXT.md`.
 
 ## `parity capacity` — may one more agent start?
 
