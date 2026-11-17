@@ -837,6 +837,18 @@ What is actually left, most useful first:
    events still carry an empty `errorType` on current Claude Code. (e) Nothing detects a revoked
    or expired token file; the pool just keeps selecting it.
 
+9. **`parity gate`: what the fixed-depth read does not see.** The gate reads height, element count
+   and first-viewport controls over the first `gateDepthViewports` (4) screens; a regression below
+   that (a footer, a lower shelf, the 2nd batch of a feed) is not seen, and a page shorter than the
+   depth that appends on scroll is still bounded only by the growth cap. Interaction regressions
+   (drawer, menu, cart, a "load more" that no longer loads) are invisible to it: those are `run`'s
+   flows and `parity states`. A header hidden on mobile is not flagged when it holds fewer than
+   `viewportDropMin` of the first screen's controls (measured: the first-screen count moved 23% between
+   two captures of an unchanged listing, which bounds how low `viewportDropRel` can go). Depth 4 and
+   the tolerances are `assumed`: measured on one storefront, not a corpus. Time is ~3 s per cell, of
+   which ~1.5 s is the navigation and the fixed `settleMs`; shaving it further needs a readiness
+   signal instead of a timer.
+
 Two calls belong to a person, not a queue: the name of the isolated-component command
 (`PLAN.md` §9.5) and whether `heatmap`'s noise number and `parity variance` become one concept.
 

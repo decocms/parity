@@ -37,6 +37,7 @@ export function summarizeScrollGrowth(a: {
   steps: number;
   interactiveAtStop?: number;
   stoppedBy: ScrollGrowth["stoppedBy"];
+  depthViewports?: number;
 }): ScrollGrowth {
   const growthEvents = countGrowthEvents(a.reads, a.viewportPx);
   return {
@@ -47,5 +48,6 @@ export function summarizeScrollGrowth(a: {
     growthEvents,
     ...(a.interactiveAtStop !== undefined ? { interactiveAtStop: a.interactiveAtStop } : {}),
     stoppedBy: a.stoppedBy,
+    ...(a.depthViewports ? { depthViewports: a.depthViewports } : {}),
   };
 }

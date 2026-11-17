@@ -232,7 +232,7 @@ export type FirstViewportProbe = z.infer<typeof FirstViewportProbe>;
  * What the autoscroll saw of a page that may append content as it is scrolled (infinite scroll,
  * load-more-on-scroll). `grew`: the height kept rising at the bottom, repeatedly and by whole rows
  * (not a settle, not one late section). `stoppedBy`: `cap` = the growth-event budget ended the
- * scroll, `end` = height stopped rising, `budget` = time ran out. Absent = the page was not
+ * scroll, `depth` = the gate's fixed scroll depth was reached (a bounded read, independent of how much the page would append), `end` = height stopped rising, `budget` = time ran out. Absent = the page was not
  * scrolled or the recording predates it; never read as "bounded".
  */
 export const ScrollGrowth = z.object({
@@ -243,7 +243,9 @@ export const ScrollGrowth = z.object({
   growthEvents: z.number(),
   /** Interactive elements (`INTERACTIVE_SELECTOR`) at the moment the scroll stopped, before any in-flight batch landed. */
   interactiveAtStop: z.number().optional(),
-  stoppedBy: z.enum(["end", "cap", "budget"]),
+  stoppedBy: z.enum(["end", "cap", "depth", "budget"]),
+  /** Viewport heights the scroll was limited to (the gate). Absent = walked to the end of the page. */
+  depthViewports: z.number().optional(),
 });
 export type ScrollGrowth = z.infer<typeof ScrollGrowth>;
 
@@ -345,7 +347,14 @@ export const PageCapture = z.object({
    * height after the standard autoscroll, and how many interactive elements the page holds
    * (`INTERACTIVE_SELECTOR`). Absent on every other capture; absence is "not measured".
    */
-  gateProbe: z.object({ pageHeight: z.number(), interactive: z.number() }).optional(),
+  gateProbe: z
+    .object({
+      pageHeight: z.number(),
+      interactive: z.number(),
+      /** Rendered (not `display: none`) interactive elements inside the first viewport, read at the top after the scroll. */
+      viewportInteractive: z.number().optional(),
+    })
+    .optional(),
   /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
   scrollGrowth: ScrollGrowth.optional(),
 });

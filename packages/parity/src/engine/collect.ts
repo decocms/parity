@@ -815,14 +815,16 @@ export async function scrollFullPage(
 ): Promise<ScrollFullPageResult> {
   const start = Date.now();
   const W = quick
-    ? { step: 250, stableN: 2, stable: 300, bottom: 300, top: 100 }
-    : { step: 400, stableN: 3, stable: 500, bottom: 1500, top: 700 };
+    ? { step: 250, stableN: 2, stable: 300, bottom: 0, top: 100, skeletonCap: 0 }
+    : { step: 400, stableN: 3, stable: 500, bottom: 1500, top: 700, skeletonCap: 1500 };
   const G = {
     share: TOLERANCES.scrollGrowth.minGrowthViewportShare.value,
     cap: quick
       ? TOLERANCES.scrollGrowth.gateCapEvents.value
       : TOLERANCES.scrollGrowth.captureCapEvents.value,
     interactive: INTERACTIVE_SELECTOR,
+    // 0 = no depth limit (the full capture walks to the end of the page).
+    depth: quick ? TOLERANCES.scrollGrowth.gateDepthViewports.value : 0,
   };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
@@ -853,7 +855,7 @@ export async function scrollFullPage(
       let lastHeight = 0;
       let initialHeight = 0;
       let growth = 0;
-      let stoppedBy: "end" | "cap" | "budget" = "budget";
+      let stoppedBy: "end" | "cap" | "depth" | "budget" = "budget";
 
       while (budget - (Date.now() - innerStart) > 2000) {
         window.scrollTo(0, y);
@@ -861,11 +863,13 @@ export async function scrollFullPage(
         await new Promise<void>((r) => setTimeout(r, w.step));
 
         // Inter-step skeleton wait — give this section's lazy fetch a chance
-        // to land BEFORE we scroll past. Cap per step at 1500ms.
+        // to land BEFORE we scroll past. Cap per step at 1500ms (0 = none: the gate takes no
+        // screenshot, and the match is document-wide, so one placeholder that never clears
+        // costs the whole cap on every step).
         const stepWaitStart = Date.now();
         while (
           document.querySelectorAll(SK).length > 0 &&
-          Date.now() - stepWaitStart < 1500 &&
+          Date.now() - stepWaitStart < w.skeletonCap &&
           budget - (Date.now() - innerStart) > 1000
         ) {
           await new Promise<void>((r) => setTimeout(r, 200));
@@ -891,6 +895,13 @@ export async function scrollFullPage(
           }
         }
         lastHeight = height;
+        // Fixed depth (the gate): stop once the viewport's bottom edge has reached N viewport
+        // heights from the top, wherever the document ends. Content below is neither scrolled to
+        // nor waited for, so nothing a scroll-triggered feed would append is requested.
+        if (g.depth > 0 && y + viewport >= g.depth * viewport && y + viewport < height - 50) {
+          stoppedBy = "depth";
+          break;
+        }
         if (y + viewport >= height - 50) {
           if (height === prevHeight) {
             stableTicks++;
@@ -912,7 +923,9 @@ export async function scrollFullPage(
       // Counted now, before the waits below let an in-flight batch land: the bounded snapshot.
       const interactiveAtStop = document.querySelectorAll(g.interactive).length;
       // At the cap the bottom is exactly where the next batch is triggered: do not go back to it.
-      if (stoppedBy !== "cap") {
+      // Same for the depth stop and for the gate (`bottom` 0): it would request one more batch
+      // that lands after the reads, which is how the same page came out 15 000 and 41 000 px tall.
+      if (stoppedBy !== "cap" && stoppedBy !== "depth" && w.bottom > 0) {
         window.scrollTo(0, finalHeight);
         await new Promise<void>((r) => setTimeout(r, w.bottom));
       }
@@ -948,6 +961,7 @@ export async function scrollFullPage(
             steps: result.steps,
             interactiveAtStop: result.interactiveAtStop,
             stoppedBy: result.stoppedBy,
+            depthViewports: G.depth,
           }),
         }
       : {}),
@@ -1344,7 +1358,9 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       gateProbe = await Promise.race([
         page
           .evaluate(
-            `({ pageHeight: document.documentElement.scrollHeight, interactive: document.querySelectorAll(${JSON.stringify(INTERACTIVE_SELECTOR)}).length })`,
+            // `viewportInteractive`: a header wrapped in a hidden element is still in the DOM, so the
+            // page-wide count and the height barely move; what a visitor lost is in the first screen.
+            `(() => { var els = document.querySelectorAll(${JSON.stringify(INTERACTIVE_SELECTOR)}); var vh = window.innerHeight; var n = 0; for (var i = 0; i < els.length; i++) { var e = els[i]; if (e.getClientRects().length === 0) continue; var r = e.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && !(e.checkVisibility && !e.checkVisibility())) n++; } return { pageHeight: document.documentElement.scrollHeight, interactive: els.length, viewportInteractive: n }; })()`,
           )
           .then((r) => r as NonNullable<PageCapture["gateProbe"]>)
           .catch(() => undefined),

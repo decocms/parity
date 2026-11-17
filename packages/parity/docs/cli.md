@@ -968,11 +968,11 @@ toward prod is an improvement), `--update-baseline`, `--json`.
 **What it captures** per page x viewport, with one browser and strictly sequential navigations
 (a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
 console errors classified by `diff/console.ts` (section crash, hydration, uncaught exception),
-page height after the standard autoscroll, the click probe and first-viewport probe, and the
+page height after the fixed-depth scroll, the rendered controls in the first viewport, the click probe and first-viewport probe, and the
 count of interactive elements (`INTERACTIVE_SELECTOR`, the click probe's own list). It reuses
 `capturePage` with `lean: true`, which **skips** every vitals read, the repeated vitals runs and
-(with `skipScreenshot`) the screenshot, carousel pin and skeleton wait, and shortens the scroll's
-waits (`scrollFullPage(..., quick)`). Versus `run` it also has no flows, no pixel diff, no
+(with `skipScreenshot`) the screenshot, carousel pin and skeleton wait, and runs the depth-limited,
+no-skeleton-wait scroll (`scrollFullPage(..., quick)`). Versus `run` it also has no flows, no pixel diff, no
 network/cache modules, and no prod capture.
 
 **Rules, against the baseline entry of the same `page::viewport` key.**
@@ -986,18 +986,26 @@ network/cache modules, and no prod capture.
 | server HTML below `htmlCollapseRatio` (50%) of the baseline | |
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
+| rendered links and buttons in the first viewport dropped by `viewportDropRel` (30%) and at least `viewportDropMin` (5): a header or hero still in the DOM but hidden | |
 
-**Pages that append content on scroll** (infinite scroll, load-more-on-scroll). The gate's scroll
-stops after `TOLERANCES.scrollGrowth.gateCapEvents` (3) growth events, i.e. three batches landing
-at the bottom, and does not scroll on or wait for more: a listing costs about what any other page
-costs, and both the baseline and the check stop after the same number of batches however fast the
-server answers. The baseline records how each scroll ended (`scroll.grew`, `stoppedBy`, and the
-height and interactive count read at the moment it stopped). Height and interactive-count rules on
-such a page compare those bounded readings, and only when BOTH captures stopped at the cap; when
-they stopped differently, or the baseline predates the field, those two rules are not judged and
-the cell is `inconclusive` (named in its reason), never `regressed` and never counted as compared.
-Status, errors, HTML size, first-viewport and click-blocker rules still apply. Re-record the
-baseline (`--update-baseline`) to start recording the scroll.
+**How deep it measures.** The scroll goes to a fixed depth, `TOLERANCES.scrollGrowth.gateDepthViewports`
+(4 viewport heights from the top), then reads the document height, the interactive element count and
+the rendered controls of the first viewport, and stops. It does not wait for skeleton placeholders
+(a page can keep one that never clears), and does not go to the bottom, so a page that appends
+products on scroll is never asked for more: the reading is the same whatever the feed would append and
+however fast it answers. A walk "until the height stops rising" read the same listing at 15 102,
+28 498 and 41 564 px on an unchanged build; over the fixed depth five captures agree. Consequence: a
+regression BELOW that depth (a footer, a lower shelf) is not seen by the gate; `parity run` walks the
+whole page. A page shorter than the depth that appends on scroll before reaching it is still bounded by
+`gateCapEvents`. The baseline records the depth (`scroll.depth`) and how the scroll ended; height and
+element count are compared only when both sides were read over the same depth. A baseline recorded
+before this (no depth), or one where the scroll was not recorded, makes those two rules `inconclusive`
+(named in the reason), never `regressed` and never counted as compared; re-record it with
+`--update-baseline`. Status, errors, HTML size, first-viewport and click-blocker rules always apply.
+
+**Timing.** About 3 s per page x viewport on a production-built storefront (navigation + load +
+800 ms settle + ~1.5 s of scroll), plus ~2 s of priming for a local candidate: 8 cells in under 30 s,
+not minutes. A dev server compiles routes on first request, which priming absorbs but is not free.
 
 Tolerances are in `src/commands/gate-tolerances.ts`, all `assumed`, not flags: a verdict that
 moves with a flag cannot be compared between runs. A page with **no baseline entry** is judged

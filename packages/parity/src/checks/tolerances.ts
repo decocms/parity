@@ -57,11 +57,17 @@ export const TOLERANCES = {
       basis: "assumed",
       note: "A full capture stops scrolling after this many growth events. The unit is events, not time or px: batches landing is what the page does in response to the scroll, so both sides stop after the same number of batches however fast either server answers. Six batches is far past the first screens of any listing while the screenshot stays inside Chromium's capture ceiling.",
     },
+    gateDepthViewports: {
+      value: 4,
+      unit: "viewport heights",
+      basis: "assumed",
+      note: "`parity gate` scrolls until the viewport's bottom edge is this many viewport heights from the top, then reads the height and the interactive count and stops, wherever the document ends. A reading over a FIXED depth does not depend on how many batches a feed appends or how fast it answers, which a stop on growth does (the same listing read 15 000 and 41 000 px). Four screens is past the first rows of a listing and the lazy sections of a home page's upper half; what lies below it is not seen (NEXT.md).",
+    },
     gateCapEvents: {
       value: 3,
       unit: "growth events",
       basis: "assumed",
-      note: "`parity gate` stops after this many growth events (equal to `flagAfterEvents`, so reaching it is what flags the page). The gate asks whether the page broke, not whether the 40th batch matches, and a listing then costs about what any other page costs.",
+      note: "`parity gate` stops after this many growth events when a page appends before the fixed depth is reached (equal to `flagAfterEvents`, so reaching it is what flags the page): a page shorter than `gateDepthViewports` screens whose feed keeps extending as it is scrolled.",
     },
   },
 
