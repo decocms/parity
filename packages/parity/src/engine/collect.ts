@@ -1,4 +1,4 @@
-import type { Browser, BrowserContext, Page, Response } from "playwright";
+import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
 import type {
   ClickProbe,
   ConsoleEntry,
@@ -635,16 +635,49 @@ export async function settlePage(
  * loop is bounded by `maxMs` and runs at most ~12 iterations so the
  * overhead is negligible compared to a 30s+ page capture.
  */
-export async function waitForSkeletonsToResolve(page: Page, maxMs = 10_000): Promise<void> {
+export async function waitForSkeletonsToResolve(
+  page: Page,
+  maxMs = 10_000,
+  /**
+   * How many requests are in flight right now. With it, the wait ends early once nothing is in
+   * flight AND the page has not changed (same skeleton count, same element count) for
+   * `QUIET_MS`: a placeholder that nothing is loading for and that does not move is a decoration
+   * (an image overlay that never clears cost every capture the whole cap). A request in flight,
+   * or any change, restarts the quiet period, so a slow API and progressive rendering are still
+   * waited for in full. Omit it for the old unconditional wait. Not covered: a placeholder
+   * resolved by a timer with nothing in flight and no DOM change for 1.5 s.
+   */
+  known?: { pending: () => number },
+): Promise<void> {
   const start = Date.now();
+  let last = "";
+  let quietSince = start;
   while (Date.now() - start < maxMs) {
-    const count = await page
-      .evaluate((sel) => document.querySelectorAll(sel).length, SKELETON_SELECTOR)
-      .catch(() => 0);
-    if (count === 0) return;
+    const state = await page
+      .evaluate(
+        (sel) => ({
+          live: document.querySelectorAll(sel).length,
+          all: document.querySelectorAll("*").length,
+        }),
+        SKELETON_SELECTOR,
+      )
+      .catch(() => ({ live: 0, all: 0 }));
+    if (state.live === 0) return;
+    if (known) {
+      const sig = `${state.live}|${state.all}`;
+      if (sig !== last || known.pending() > 0) {
+        last = sig;
+        quietSince = Date.now();
+      } else if (Date.now() - quietSince >= QUIET_MS) {
+        return;
+      }
+    }
     await page.waitForTimeout(500).catch(() => undefined);
   }
 }
+
+/** How long a page with nothing in flight must stay unchanged before its placeholders are let go. */
+const QUIET_MS = 1_500;
 
 /** What `waitForLayoutStable` observed, so a caller can say it gave up. */
 export interface LayoutSettle {
@@ -766,7 +799,14 @@ export interface ScrollFullPageResult {
   /** Absent when the browser-side loop did not report heights (never a claim of "bounded"). */
   growth?: ScrollGrowth;
   /** Time the loop spent waiting for skeleton placeholders between steps (`parity run --timings`). */
-  skeleton?: { waitMs: number; waitSteps: number; capHits: number; stepWaits: number[] };
+  skeleton?: {
+    waitMs: number;
+    waitSteps: number;
+    capHits: number;
+    stepWaits: number[];
+    /** Placeholder kinds (tag + class) that never cleared in the steps that waited on them. */
+    permanent: string[];
+  };
 }
 
 /**
@@ -818,8 +858,26 @@ export async function scrollFullPage(
 ): Promise<ScrollFullPageResult> {
   const start = Date.now();
   const W = quick
-    ? { step: 250, stableN: 2, stable: 300, bottom: 0, top: 100, skeletonCap: 0 }
-    : { step: 400, stableN: 3, stable: 500, bottom: 1500, top: 700, skeletonCap: 1500 };
+    ? {
+        step: 250,
+        stableN: 2,
+        stable: 300,
+        bottom: 0,
+        top: 100,
+        skeletonCap: 0,
+        giveUp: 2,
+        totalCap: 0,
+      }
+    : {
+        step: 400,
+        stableN: 3,
+        stable: 500,
+        bottom: 1500,
+        top: 700,
+        skeletonCap: 1500,
+        giveUp: 2,
+        totalCap: 20_000,
+      };
   const G = {
     share: TOLERANCES.scrollGrowth.minGrowthViewportShare.value,
     cap: quick
@@ -864,32 +922,83 @@ export async function scrollFullPage(
       let skWaitMs = 0;
       let skWaitSteps = 0;
       let skCapHits = 0;
+      // Placeholders being waited for -> their kind; and per kind how many steps used the whole
+      // cap on it vs how many of its elements were seen to clear.
+      const tracked = new Map<Element, string>();
+      const sigStat: Record<string, { capped: number; cleared: number }> = {};
 
       while (budget - (Date.now() - innerStart) > 2000) {
         window.scrollTo(0, y);
         steps++;
         await new Promise<void>((r) => setTimeout(r, w.step));
 
-        // Inter-step skeleton wait — give this section's lazy fetch a chance
-        // to land BEFORE we scroll past. Cap per step at 1500ms (0 = none: the gate takes no
-        // screenshot, and the match is document-wide, so one placeholder that never clears
-        // costs the whole cap on every step).
+        // Inter-step skeleton wait — give this section's lazy fetch a chance to land BEFORE we
+        // scroll past, because a screenshot or box tree taken while real skeletons are still
+        // resolving is a false visual finding. 0 = none (the gate takes no screenshot).
+        //
+        // What it waits for is narrower than "any placeholder in the document", which is what it
+        // used to be and which made a page with a few placeholders that never clear (an image
+        // overlay, a widget at the foot of the page) pay the whole per-step cap on EVERY step: 94%
+        // of a gate cell, 25-40 s per page. Three narrowings, each keeping the protection:
+        //  - only placeholders that are rendered and inside the viewport right now. One further
+        //    down is waited for when the scroll gets there (its fetch is usually triggered by being
+        //    seen), and the final wait before the screenshot still covers the whole document;
+        //  - not a KIND of placeholder (tag + class) that has used the whole cap in `giveUp` steps
+        //    and has used it more often than one of its elements was seen to clear: net evidence
+        //    that it is a decoration, not a loading state. Each clear buys one more strike, so a
+        //    shelf kind that mostly resolves is never given up, while an image overlay whose
+        //    class is shared by one that does resolve still is (a veto on "has ever cleared"
+        //    kept the decoration waited for on every step in a real run). Giving up here costs
+        //    nothing the screenshot relies on: the wait before it holds for anything still loading;
+        //  - at most `totalCap` ms per page, so a page full of genuinely slow shelves cannot spend
+        //    the scroll budget here.
         const stepWaitStart = Date.now();
-        let stepSkeletons = document.querySelectorAll(SK).length;
-        while (
-          stepSkeletons > 0 &&
-          Date.now() - stepWaitStart < w.skeletonCap &&
-          budget - (Date.now() - innerStart) > 1000
-        ) {
+        let stepLive = 0;
+        while (w.skeletonCap > 0) {
+          // Placeholders we were waiting for that are gone (or stopped matching) have cleared.
+          tracked.forEach((sig, el) => {
+            if (!el.isConnected || !el.matches(SK)) {
+              (sigStat[sig] = sigStat[sig] ?? { capped: 0, cleared: 0 }).cleared++;
+              tracked.delete(el);
+            }
+          });
+          const nodes = document.querySelectorAll(SK);
+          const vh = window.innerHeight;
+          const liveSigs: string[] = [];
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i] as Element;
+            const rc = el.getBoundingClientRect();
+            if (rc.width <= 0 || rc.height <= 0 || rc.bottom <= 0 || rc.top >= vh) continue;
+            const sig = el.tagName + "." + String(el.className).slice(0, 120);
+            const st = sigStat[sig];
+            if (st && st.capped >= w.giveUp && st.capped > st.cleared) continue;
+            if (!tracked.has(el)) tracked.set(el, sig);
+            liveSigs.push(sig);
+          }
+          stepLive = liveSigs.length;
+          const spent = Date.now() - stepWaitStart;
+          if (
+            stepLive === 0 ||
+            spent >= w.skeletonCap ||
+            skWaitMs + spent >= w.totalCap ||
+            budget - (Date.now() - innerStart) <= 1000
+          ) {
+            // Used the whole step on these: one more strike for each kind.
+            if (stepLive > 0) {
+              for (const sig of new Set(liveSigs)) {
+                (sigStat[sig] = sigStat[sig] ?? { capped: 0, cleared: 0 }).capped++;
+              }
+            }
+            break;
+          }
           await new Promise<void>((r) => setTimeout(r, 200));
-          stepSkeletons = document.querySelectorAll(SK).length;
         }
         const stepWaited = Date.now() - stepWaitStart;
         stepWaits.push(stepWaited);
         if (stepWaited > 0) skWaitMs += stepWaited;
         if (stepWaited > 0) skWaitSteps++;
         // Still there after the whole cap: the placeholder did not clear in that step.
-        if (stepSkeletons > 0 && w.skeletonCap > 0 && stepWaited >= w.skeletonCap) skCapHits++;
+        if (stepLive > 0 && w.skeletonCap > 0 && stepWaited >= w.skeletonCap) skCapHits++;
 
         const height = document.documentElement.scrollHeight;
         const viewport = window.innerHeight;
@@ -961,6 +1070,10 @@ export async function scrollFullPage(
         skWaitSteps,
         skCapHits,
         stepWaits: stepWaits.slice(0, 200),
+        // Kinds given up on (see the step wait): reported, so `--timings` can say what was let go.
+        permanent: Object.keys(sigStat).filter(
+          (k) => sigStat[k]!.capped >= w.giveUp && sigStat[k]!.capped > sigStat[k]!.cleared,
+        ),
       };
     },
     { budget: budgetMs, w: W, g: G },
@@ -976,6 +1089,7 @@ export async function scrollFullPage(
       waitSteps: result.skWaitSteps,
       capHits: result.skCapHits,
       stepWaits: result.stepWaits,
+      permanent: result.permanent,
     },
     ...(Array.isArray(result.reads)
       ? {
@@ -1112,6 +1226,22 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }
   };
   const state = attachCollectors(page);
+  // What the skeleton wait before the screenshot may let go of: a placeholder nothing is loading
+  // for. Document, script, fetch and XHR only; an image or a beacon still in flight does not
+  // resolve a placeholder, and analytics pings are open on most storefronts all the time.
+  const inFlight = new Set<Request>();
+  const trackable = (r: Request) =>
+    ["document", "script", "fetch", "xhr"].includes(r.resourceType());
+  const onRequest = (r: Request): void => {
+    if (trackable(r)) inFlight.add(r);
+  };
+  const onRequestDone = (r: Request): void => {
+    inFlight.delete(r);
+  };
+  page.on("request", onRequest);
+  page.on("requestfinished", onRequestDone);
+  page.on("requestfailed", onRequestDone);
+  let permanentSkeletons: string[] = [];
   /** Hard total cap so a single bad page can never hang the whole crawl. */
   // Extra `runs` (issue #179) each cost a full lightweight navigation on top
   // of the base budget — 8s/run is generous headroom for the fast goto +
@@ -1368,12 +1498,14 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           );
           if (scrollResult) {
             scrollGrowth = scrollResult.growth;
+            permanentSkeletons = scrollResult.skeleton?.permanent ?? [];
             scrollTimings = {
               steps: scrollResult.steps,
               durationMs: scrollResult.durationMs,
               skeletonWaitMs: scrollResult.skeleton?.waitMs ?? 0,
               skeletonWaitSteps: scrollResult.skeleton?.waitSteps ?? 0,
               skeletonCapHits: scrollResult.skeleton?.capHits ?? 0,
+              skeletonGaveUp: permanentSkeletons.length,
             };
             dlog(
               opts.side,
@@ -1469,11 +1601,18 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         dlog(
           opts.side,
           opts.viewport,
-          `    capturePage: waitForSkeletons (cap=${skeletonBudget}ms)`,
+          `    capturePage: waitForSkeletons (cap=${skeletonBudget}ms, permanent kinds=${permanentSkeletons.length}, in flight=${inFlight.size}: ${[
+            ...inFlight,
+          ]
+            .slice(0, 3)
+            .map((r) => r.url().slice(0, 80))
+            .join(" ")})`,
         );
         await stage("skeletonFinal", () =>
           Promise.race([
-            waitForSkeletonsToResolve(page, skeletonBudget).catch(() => undefined),
+            waitForSkeletonsToResolve(page, skeletonBudget, {
+              pending: () => inFlight.size,
+            }).catch(() => undefined),
             new Promise<void>((resolve) => setTimeout(resolve, skeletonBudget)),
           ]),
         );
@@ -1597,6 +1736,9 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   ]);
   clearTimeout(outerTimer);
   capturesInFlight--;
+  page.off("request", onRequest);
+  page.off("requestfinished", onRequestDone);
+  page.off("requestfailed", onRequestDone);
   browser?.off("disconnected", handleBrowserDisconnect);
   page.off("crash", handlePageCrash);
   return result;

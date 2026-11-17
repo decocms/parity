@@ -267,7 +267,7 @@ export const CaptureTimings = z.object({
       /** Steps that waited at all / steps that waited the whole cap and still saw a placeholder. */
       skeletonWaitSteps: z.number(),
       skeletonCapHits: z.number(),
-      /** Placeholders the adaptive wait stopped waiting for (it had already waited as long as the final wait would). */
+      /** Placeholder kinds (tag + class) the step wait gave up on: used the whole cap repeatedly and never net-cleared. */
       skeletonGaveUp: z.number().optional(),
     })
     .optional(),
@@ -591,6 +591,12 @@ export const CheckResult = z.object({
   status: z.enum(["pass", "fail", "warn", "skipped"]),
   severity: Severity,
   durationMs: z.number(),
+  /**
+   * Time spent inside the check's synchronous part (it blocks the event loop for every other
+   * check). Additive and informational: what `parity run --timings` ranks the checks by. Absent on
+   * reports from before it existed and on results a check built after the fact.
+   */
+  syncMs: z.number().optional(),
   summary: z.string(),
   data: z.record(z.string(), z.unknown()).optional(),
   issues: z.array(Issue),
