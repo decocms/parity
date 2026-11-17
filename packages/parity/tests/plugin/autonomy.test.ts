@@ -75,10 +75,25 @@ describe("autonomy Stop hook — decide()", () => {
   });
 
   it("background agents running → stop (from lifecycle events, when the list is absent)", () => {
-    const events = [{ type: "agent-backgrounded", agentId: "a1" }];
+    const events = [{ type: "agent-backgrounded", agentId: "a1", ts: new Date().toISOString() }];
     expect(run({ events }).reason).toBe("background-work");
     const finished = [...events, { type: "agent-stop", agentId: "a1" }];
     expect(run({ events: finished }).action).toBe("continue");
+  });
+
+  it("an unmatched background launch from another session, or older than the bound, is not running", () => {
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const launch = (session: string, ts: string) => [
+      { type: "agent-start", id: "t1", session, ts },
+      { type: "agent-backgrounded", id: "t1", agentId: "a1", ts },
+    ];
+    const input = { session_id: "s-now" };
+    expect(run({ input, events: launch("s-old", hoursAgo(0.1)) }).action).toBe("continue");
+    expect(run({ input, events: launch("s-now", hoursAgo(6)) }).action).toBe("continue");
+    expect(run({ input, events: launch("s-now", hoursAgo(0.1)) }).reason).toBe("background-work");
+    // a failure stop that lost the agentId still closes the launch through its tool_use_id
+    const closed = [...launch("s-now", hoursAgo(0.1)), { type: "agent-stop", id: "t1" }];
+    expect(run({ input, events: closed }).action).toBe("continue");
   });
 
   it("a scheduled wakeup → stop", () => {
@@ -124,7 +139,9 @@ describe("autonomy Stop hook — decide()", () => {
   });
 
   it("respects the fix-round budget, a usage-limit pause and a gave-up resumer", () => {
-    expect(run({ state: autonomous({ round: 6 }) }).reason).toBe("fix-round-budget");
+    // round N of fixRounds is the last allowed one; only N+1 is past the budget
+    expect(run({ state: autonomous({ phase: "triage", round: 6 }) }).action).toBe("continue");
+    expect(run({ state: autonomous({ phase: "triage", round: 7 }) }).reason).toBe("fix-round-budget");
     expect(run({ state: autonomous({ phase: "parity", round: 6 }) }).action).toBe("continue");
     expect(run({ resumerWaiting: true }).reason).toBe("usage-limit-pause");
     expect(run({ events: ev("paused", "resume-gave-up") }).reason).toBe("resume-gave-up");
@@ -190,6 +207,14 @@ describe("autonomy Stop hook — the script", () => {
     expect(fire(dir)).toBe(""); // cannot count → cannot cap → does not continue
   });
 
+  it("says why a run stopped (loop-stop), once per (reason, round)", () => {
+    const dir = migration(autonomous({ phase: "triage", round: 7 }));
+    expect(fire(dir)).toBe("");
+    expect(fire(dir)).toBe("");
+    const stops = events(dir).filter((e: { type: string }) => e.type === "loop-stop");
+    expect(stops).toMatchObject([{ reason: "fix-round-budget", round: 7, phase: "triage" }]);
+  });
+
   it("lets a paused run alone while its resumer is alive", () => {
     const dir = migration(autonomous());
     writeFileSync(join(dir, ".parity", "paused.json"), JSON.stringify({ pid: process.pid }));
@@ -200,7 +225,7 @@ describe("autonomy Stop hook — the script", () => {
     const dir = migration(autonomous());
     appendFileSync(
       join(dir, ".parity", "events.jsonl"),
-      `${JSON.stringify({ type: "agent-backgrounded", agentId: "a1" })}\n`,
+      `${JSON.stringify({ type: "agent-backgrounded", agentId: "a1", ts: new Date().toISOString() })}\n`,
     );
     expect(fire(dir)).toBe("");
   });

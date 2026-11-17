@@ -14,6 +14,8 @@
 // A guess; tune it with `parity timeline`'s orchestrator context block. For scale: a
 // brand-new session with this plugin loaded already enters its first turn at ~46k
 // (measured, Claude Code 2.1.326), so that is the floor a restart returns to.
+import { liveAgent } from "./loop.mjs";
+
 export const DEFAULT_CONTEXT_TOKENS = 150000;
 export const MODES = ["round", "context", "off"];
 export const HANDOVER = "rounds/handover.md";
@@ -37,13 +39,14 @@ export function restartConfig(state) {
  * Agents of this session with an `agent-start` and no `agent-stop`. A foreground
  * stop carries the start's `id`; a background one only `agentId`, joined through
  * `agent-backgrounded`. A start from ANOTHER session (a killed earlier one that
- * never reported) is not in flight here, or it would block restarts forever.
+ * never reported), or one older than AGENT_STALE_MS, is not in flight here, or
+ * it would block restarts forever.
  */
-export function agentsInFlight(events, sessionId) {
+export function agentsInFlight(events, sessionId, now = Date.now()) {
   const open = new Map(); // id -> agentId|null
   for (const e of events) {
     if (e.type === "agent-start" && e.id) {
-      if (!sessionId || !e.session || e.session === sessionId) open.set(e.id, null);
+      if (liveAgent(e, sessionId, now)) open.set(e.id, null);
     } else if (e.type === "agent-backgrounded" && e.id && open.has(e.id)) {
       open.set(e.id, e.agentId ?? null);
     } else if (e.type === "agent-stop") {
