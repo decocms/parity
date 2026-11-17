@@ -747,6 +747,20 @@ on purpose or for lack of data:
 
 ---
 
+## 26. Dev-server findings — what stays open
+
+- **Detection is marker-based.** `?v=<hash>` module URLs and the HMR websocket are not used (the
+  first is common on prod assets, the second is not in `network`). A dev server whose framework
+  leaves none of the listed markers is judged as a normal host. Add the marker to
+  `checks/lib/dev-server.ts` when one turns up.
+- **Run-level, not per page.** One dev marker anywhere in cand's captures marks the whole cand side.
+- **Not touched:** `serverfn-hover-flood` and the flow timing in `purchase-journey-flow` read
+  request counts/timings on cand; no false finding seen from a dev server yet.
+- The `cand-staging-host` caveat still fires for any loopback cand (it is about noindex / vendors,
+  a different claim); a local production build keeps that leniency.
+
+---
+
 ## Priority order for a follow-up PR
 
 **Audited 2026-09-29** — every item was checked against the code, not against its own label.

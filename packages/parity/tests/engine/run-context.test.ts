@@ -31,6 +31,23 @@ describe("detectRunCaveats (#292)", () => {
     expect(out[0]?.detail).toContain("build de produção");
   });
 
+  it("a localhost candidate whose captures show a production build is not called a dev server", () => {
+    const build = {
+      ...page("http://localhost:4173/"),
+      network: [{ url: "http://localhost:4173/assets/app.abc.js" }],
+    } as unknown as PageCapture;
+    const got = ids({ ...clean, candUrl: "http://localhost:4173", candPages: [build] });
+    expect(got).toContain("cand-local-build");
+    expect(got).not.toContain("cand-dev-server");
+    const dev = {
+      ...page("http://localhost:5173/"),
+      network: [{ url: "http://localhost:5173/@vite/client" }],
+    } as unknown as PageCapture;
+    const gotDev = ids({ ...clean, candUrl: "http://localhost:5173", candPages: [dev] });
+    expect(gotDev).toContain("cand-dev-server");
+    expect(gotDev).not.toContain("cand-local-build");
+  });
+
   it("adds a cold-candidate caveat only when warm-up/priming loads mostly failed", () => {
     expect(ids({ ...clean, warmLoads: { total: 22, failed: 18 } })).toEqual(["cand-cold"]);
     // Healthy local candidate: the dev-server caveat only, no cold one.

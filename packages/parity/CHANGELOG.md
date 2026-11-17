@@ -94,6 +94,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A dev-server candidate no longer fails the run on numbers the dev server itself produces.**
+  `cache-coverage` ("22 cacheable requests are not cached", hit rate down 54 points),
+  `network-summary-delta` (request volume 7x prod) and `web-vitals-mobile` were filed live against
+  a Vite dev server, while the `cand-dev-server` caveat said those numbers were not representative.
+  When cand is on a loopback host AND its captures show the dev toolchain (`/@vite/client`,
+  `/@react-refresh`, `/@id/`, `/node_modules/.vite/`, Next/webpack HMR, raw `/src/*.tsx` requests,
+  or the dev client tag in the HTML), the cand-derived findings of those checks, of
+  `lighthouse-opportunities`, of `lighthouse-scores` (performance category only) and of
+  `cookie-cep-modal-cls` are `inconclusive`: kept with a note, out of the score, check `warn`
+  rather than `fail`, pairs counted as inconclusive. A request that 404s, a lost deco section, an
+  accessibility score drop etc. stay live. A production build served on localhost is NOT a dev
+  server and keeps every finding (it now gets an info `cand-local-build` caveat instead of
+  `cand-dev-server`). The verdict is derived from the recorded captures, so `replay` / `--golden`
+  agree; no new recorded field.
+
 * **The compared / passed counts agree across checks again.** Three changes that each assumed
   the others were already in: a pair a not-captured guard (`withCapturedPairs`) withholds now
   lands in the check's `inconclusive` count (a check that does not count stays uncounted);

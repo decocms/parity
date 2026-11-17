@@ -10,7 +10,8 @@
  * This is deliberately not a scoring change. It labels the run; it does not move the verdict.
  */
 
-import { isCandOnStagingHost } from "../checks/lib/staging.ts";
+import { isCandDevServer } from "../checks/lib/dev-server.ts";
+import { isCandOnStagingHost, isLoopbackHost, siteHost } from "../checks/lib/staging.ts";
 import type { PageCapture, Verdict } from "../types/schema.ts";
 import type { CandHealthReport } from "./cand-health.ts";
 import { isColdCandidate } from "./cand-prime.ts";
@@ -50,7 +51,27 @@ export interface DetectRunCaveatsInput {
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
   const out: RunCaveat[] = [];
 
-  if (isLocalhost(input.candUrl)) {
+  // Localhost alone is not a dev server: a production build served locally is a legitimate
+  // measurement and its cache/volume/vitals findings are live. Only when the captures POSITIVELY
+  // show a loopback build with no dev toolchain do we say so; with no network read at all we
+  // cannot tell, and the dev-server caveat stays (the cautious reading).
+  const candHost = siteHost(input.candPages);
+  const localBuild =
+    isLocalhost(input.candUrl) &&
+    !input.candIsProduction &&
+    candHost !== null &&
+    isLoopbackHost(candHost) &&
+    input.candPages.some((p) => (p.network?.length ?? 0) > 0) &&
+    !isCandDevServer(input.candPages, input.candIsProduction);
+  if (localBuild) {
+    out.push({
+      id: "cand-local-build",
+      level: "info",
+      summary: "Candidato servido localmente, sem sinais de dev server",
+      detail:
+        "Nenhum marcador de dev server (HMR, módulos sem bundle) nas capturas: cache, volume de requests e vitals foram julgados como num host remoto. Se este local é na verdade um dev server, os números de performance não são representativos.",
+    });
+  } else if (isLocalhost(input.candUrl)) {
     out.push({
       id: "cand-dev-server",
       level: "warn",
