@@ -19,6 +19,8 @@
  * the shutdown banner; this PR records their durations.
  */
 
+import type { CaptureTimings, Side, Viewport } from "../types/schema.ts";
+
 export interface PhaseTiming {
   /** Phase label, e.g. "vitals-pages". */
   phase: string;
@@ -31,6 +33,15 @@ export interface RunTimings {
   totalMs: number;
   /** Ordered list of phases in execution order. */
   phases: PhaseTiming[];
+  /** Per-capture breakdown (see `Run.timings.captures`). */
+  captures?: Array<{
+    pass: string;
+    side: Side;
+    viewport: Viewport;
+    path: string;
+    durationMs: number;
+    timings?: CaptureTimings;
+  }>;
 }
 
 /**
@@ -165,6 +176,109 @@ export function buildFlowBreakdown(
   }
   // Preserve declaration order from input.
   return Array.from(byFlow.values());
+}
+
+/** The slice of a `PageCapture` the profile reads (kept structural so tests need no full capture). */
+export interface ProfiledCapture {
+  url: string;
+  side: string;
+  viewport: string;
+  pass?: string;
+  durationMs: number;
+  timings?: {
+    stages: Record<string, number>;
+    scroll?: { steps: number; skeletonWaitMs: number; skeletonCapHits: number };
+    concurrentAtStart?: number;
+  };
+}
+
+/**
+ * `parity run --timings`: where the capture time went, per capture and summed per stage. Stage sums
+ * are CPU-seconds of waiting across captures that overlap (sides, viewports, pool workers), so they
+ * add up to more than the pass's wall-clock; the per-capture rows are the real durations. A capture
+ * without `timings` (recordings from before they existed) shows its duration and nothing else.
+ */
+export function formatCaptureProfile(
+  captures: ProfiledCapture[],
+  checks: Array<{ name: string; durationMs?: number | null; syncMs?: number }> = [],
+  flows: Array<{
+    flow: string;
+    side: string;
+    viewport: string;
+    steps?: Array<{ name: string; status: string; durationMs: number }>;
+  }> = [],
+): string {
+  if (captures.length === 0) return "    (no captures to profile)";
+  const lines: string[] = ["    capture profile (per capture; sides/viewports overlap)"];
+  const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  const stageTotals = new Map<string, number>();
+  let peak = 0;
+  for (const c of captures) {
+    const path = (() => {
+      try {
+        const u = new URL(c.url);
+        return u.pathname + u.search;
+      } catch {
+        return c.url;
+      }
+    })();
+    const t = c.timings;
+    const stages = t
+      ? Object.entries(t.stages)
+          .filter(([, ms]) => ms >= 100)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, ms]) => `${k} ${sec(ms)}`)
+          .join(" · ")
+      : "";
+    for (const [k, ms] of Object.entries(t?.stages ?? {}))
+      stageTotals.set(k, (stageTotals.get(k) ?? 0) + ms);
+    peak = Math.max(peak, t?.concurrentAtStart ?? 0);
+    const sk = t?.scroll
+      ? ` | scroll ${t.scroll.steps} steps, skeleton wait ${sec(t.scroll.skeletonWaitMs)} (${t.scroll.skeletonCapHits} at cap)`
+      : "";
+    lines.push(
+      `    ${(c.pass ?? "flow").padEnd(6)} ${c.viewport.padEnd(7)} ${c.side.padEnd(4)} ${sec(c.durationMs).padStart(6)}  ${path.slice(0, 48)}${stages ? `  [${stages}]` : ""}${sk}`,
+    );
+  }
+  if (stageTotals.size > 0) {
+    const total = [...stageTotals.values()].reduce((a, b) => a + b, 0);
+    lines.push("", "    stage totals (summed across captures)");
+    for (const [k, ms] of [...stageTotals].sort((a, b) => b[1] - a[1])) {
+      lines.push(`    ${k.padEnd(14)} ${sec(ms).padStart(7)}  ${Math.round((ms / total) * 100)}%`);
+    }
+  }
+  if (peak > 0) lines.push("", `    peak captures in flight at a capture's start: ${peak}`);
+  const steps = flows
+    .flatMap((f) =>
+      (f.steps ?? []).map((st) => ({ ...st, where: `${f.flow} ${f.viewport}/${f.side}` })),
+    )
+    .filter((st) => st.durationMs >= 2_000)
+    .sort((a, b) => b.durationMs - a.durationMs)
+    .slice(0, 10);
+  if (steps.length > 0) {
+    lines.push("", "    slowest flow steps (2s and over)");
+    for (const st of steps) {
+      lines.push(
+        `    ${st.where.padEnd(34)} ${st.name.padEnd(24)} ${st.status.padEnd(7)} ${sec(st.durationMs)}`,
+      );
+    }
+  }
+  // The check's own synchronous time when known: `durationMs` of a check that does not await
+  // is measured from a tick it shares with every other check, so it includes their work.
+  const own = (c: { durationMs?: number | null; syncMs?: number }) => c.syncMs ?? c.durationMs ?? 0;
+  const slow = checks
+    .filter((c) => own(c) > 0)
+    .sort((a, b) => own(b) - own(a))
+    .slice(0, 5);
+  if (slow.length > 0) {
+    lines.push("", "    slowest checks (own synchronous time, then wall-clock)");
+    for (const c of slow) {
+      lines.push(
+        `    ${c.name.padEnd(34)} ${sec(own(c)).padStart(6)}  wall ${sec(c.durationMs ?? 0)}`,
+      );
+    }
+  }
+  return lines.join("\n");
 }
 
 function formatMs(ms: number): string {

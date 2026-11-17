@@ -5,7 +5,7 @@ import type { ReplayResult } from "../../src/replay/replay.ts";
  * named list on purpose: anything not on it is asserted equal, and ORDER is part of what is
  * asserted, so this file must never sort.
  */
-export const VARYING_KEYS = ["durationMs", "generatedAt"] as const;
+export const VARYING_KEYS = ["durationMs", "syncMs", "generatedAt"] as const;
 
 /** Rewrites the absolute directories a replay wrote into, so two replays compare equal. */
 export function normalizeReplay(r: ReplayResult, dirs: Record<string, string>): unknown {

@@ -249,6 +249,33 @@ export const ScrollGrowth = z.object({
 });
 export type ScrollGrowth = z.infer<typeof ScrollGrowth>;
 
+/**
+ * Where one capture's wall-clock went (`parity run --timings`; always recorded, it is a handful of
+ * numbers). Additive: absent on recordings made before it existed, and on captures that did not go
+ * through `capturePage`. Nothing judges on it.
+ */
+export const CaptureTimings = z.object({
+  /** Milliseconds per capture stage (goto, load, networkidle, settle, probes, scroll, postScroll, carousel, skeletonWait, screenshot, html, flush). */
+  stages: z.record(z.string(), z.number()),
+  /** The autoscroll's own account of itself; absent when the page was not scrolled. */
+  scroll: z
+    .object({
+      steps: z.number(),
+      durationMs: z.number(),
+      /** Total time the loop waited for skeleton placeholders between steps. */
+      skeletonWaitMs: z.number(),
+      /** Steps that waited at all / steps that waited the whole cap and still saw a placeholder. */
+      skeletonWaitSteps: z.number(),
+      skeletonCapHits: z.number(),
+      /** Placeholder kinds (tag + class) the step wait gave up on: used the whole cap repeatedly and never net-cleared. */
+      skeletonGaveUp: z.number().optional(),
+    })
+    .optional(),
+  /** Captures in flight (this one included) when it started: the concurrency actually achieved. */
+  concurrentAtStart: z.number().optional(),
+});
+export type CaptureTimings = z.infer<typeof CaptureTimings>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -357,6 +384,8 @@ export const PageCapture = z.object({
     .optional(),
   /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
   scrollGrowth: ScrollGrowth.optional(),
+  /** See `CaptureTimings`. */
+  timings: CaptureTimings.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
@@ -562,6 +591,12 @@ export const CheckResult = z.object({
   status: z.enum(["pass", "fail", "warn", "skipped"]),
   severity: Severity,
   durationMs: z.number(),
+  /**
+   * Time spent inside the check's synchronous part (it blocks the event loop for every other
+   * check). Additive and informational: what `parity run --timings` ranks the checks by. Absent on
+   * reports from before it existed and on results a check built after the fact.
+   */
+  syncMs: z.number().optional(),
   summary: z.string(),
   data: z.record(z.string(), z.unknown()).optional(),
   issues: z.array(Issue),
@@ -1059,6 +1094,23 @@ export const Run = z.object({
     .object({
       totalMs: z.number(),
       phases: z.array(z.object({ phase: z.string(), durationMs: z.number() })),
+      /**
+       * One row per page capture of the run (flows, extra-vitals and visual passes, both sides that
+       * were captured live), with its stage timings: what `parity run --timings` prints, kept for
+       * whoever reads the report later. Absent on reports from before it existed.
+       */
+      captures: z
+        .array(
+          z.object({
+            pass: z.string(),
+            side: Side,
+            viewport: Viewport,
+            path: z.string(),
+            durationMs: z.number(),
+            timings: CaptureTimings.optional(),
+          }),
+        )
+        .optional(),
     })
     .optional(),
   /**

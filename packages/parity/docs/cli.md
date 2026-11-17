@@ -187,6 +187,7 @@ red one does, at every level.
 | `--html` | Also write `report.html`. Off by default: the run writes `report.json` only and prints `parity report <runDir>`, which renders the HTML from `report.json` when someone wants to look. `--open` implies it |
 | `--open` | Write `report.html` and open it when the run ends |
 | `--keep-runs <n>` | After a completed run, delete all but the `n` newest runs of the same prod/cand host pair under `--output` (default 10; `0` keeps everything). Never touches the current run, a run a baseline was cut from, other host pairs, or a dir without a readable `report.json`. Prints the ids it removed |
+| `--timings` | After the run, print where the capture time went: one line per capture (navigation, load, networkidle, settle, probes, scroll with its skeleton wait, post-scroll, screenshot, box tree, HTML), the stage totals summed across captures, the concurrency reached, the slowest flow steps and the slowest checks. The data is always recorded: `report.json` `timings.phases` (one line per phase, `cand-health` split out of `checks`), `timings.captures[]` (one row per capture with its stages), `flowCaptures[].pages[].timings` and `checks[].syncMs` (a check's own synchronous time; `durationMs` of a check that does not await also contains the work of every check started after it). See [Measuring where `parity run` spends its time](#measuring-where-parity-run-spends-its-time) |
 | `--llm-timeout <seconds>` | Deprecated, no effect — `topIssues` is ranked deterministically (see `report.json`), so there is no LLM aggregation call left to time out |
 | `--llm <provider>` | Force a provider: `anthropic`, `openrouter`, `claude-code`, or `none` (offline) |
 | `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax) |
@@ -464,6 +465,17 @@ not shrink the flow set (`e2e` alone needs 7 flows, and every other module needs
 
 Narrowing is not silent either — if an explicit `--flows` leaves a selected module without the
 capture its checks read, the run says which flows were left out.
+
+### `--flows none` — capture no flow
+
+`--flows none` captures no flow at all (an empty `--flows` is still a typo, and `none,plp` keeps `plp`).
+The purchase journey was most of the collect phase (about 2 minutes of a run on a storefront, one
+long chain per viewport), and a loop that names its pages with `--pages` reads everything it judges
+from the visual pass. The checks that read a flow (the whole `e2e` module: purchase journey, cart,
+search, login, SPA navigation, server-function hover flood, sweep) report `skipped`, not `pass`
+(the same status they already had under `--flows homepage`), and the run carries a `flows-skipped`
+caveat so the report says so without anyone reading the command line. Run once **without** `none`
+before sign-off: a loop that never ran the checkout says nothing about the checkout.
 
 ### Adaptive scoring
 
@@ -1825,6 +1837,74 @@ of a rarely edited site stays useful longer). The recording is never written to.
 
 Not covered: `parity section`, `states`, `heatmap`, `bench` have their own capture functions and
 ignore `--golden`. Without `--golden` nothing changes.
+
+### Measuring where `parity run` spends its time
+
+`parity run --timings` prints the breakdown below; the same numbers are in `report.json`. Measured
+on one storefront (4 pages x mobile and desktop, candidate a local production build, prod from a
+recording, `--golden`), one run, before the skeleton-wait change:
+
+| Phase | Wall-clock | What it is |
+| --- | --- | --- |
+| `collect` | 2m40s (36%) | the purchase journey, one chain per viewport; the desktop chain (home 51 s, listing 45 s, product 25 s, add-to-cart 13 s) is the long pole, mobile finished at 59 s |
+| `visual-diff` | 3m39s (48%) | 8 captures over 2 workers (a local candidate gets 2 contexts) |
+| `checks` | 18 s to 1m17s across runs (7-15%) | the slowest in its own time: visual-regression-keyframes 9 s, seo-deep-audit 2 s |
+| `prime-cand` | 5 s | one sequential load per URL |
+
+Summed over the captures (they overlap, so this is effort, not wall-clock), the stages were:
+
+| Stage | Summed | Share |
+| --- | --- | --- |
+| scroll: waiting for skeleton placeholders between steps | 208 s | 38% |
+| scroll: the steps themselves (400 ms per step, bottom, top) | 151 s | 28% |
+| settle (2 s in a flow, 4 s in the visual pass) | 40 s | 7% |
+| `networkidle` (6 s cap, hit on every page that never goes idle) | 38 s | 7% |
+| vitals warm-up (one throwaway load per page) | 35 s | 6% |
+| post-scroll (3 s `networkidle` cap + 0.8 s) | 22 s | 4% |
+| final skeleton wait before the screenshot | 20 s | 4% |
+| screenshot, load, goto, carousel pin, HTML | 32 s | 6% |
+
+The skeleton wait was the cost: the autoscroll waited up to 1.5 s per step for any placeholder in
+the document, and the page holds a few that never clear (an image overlay), so every step of every
+capture paid the whole cap (a home page: 16 steps, 26 s). It now waits for placeholders that are
+rendered and in the viewport, gives up on a kind (tag + class) that has used the cap more often than
+one of its elements was seen to clear, spends at most 20 s per page, and ends the wait before the
+screenshot once nothing is in flight and the page has not changed for 1.5 s. A placeholder that is
+resolving (a request in flight, or the page still changing) is still waited for in full. After the
+change the same pages spend 0-5 s there, and the run took 268-296 s (median 287) against 372-447 s
+(median 404) before, three runs each, same flags.
+
+**What did not change, on purpose.** The scroll step wait, the settle, `networkidle` and the vitals
+warm-up decide what a capture looks like, and shortening them would change screenshots and vitals;
+they are the next costs (see `NEXT.md`). Pages that append content on scroll are still cut at a fixed
+number of growth events or at the 45 s scroll budget, whichever comes first, and with the placeholder
+waits gone the walk gets further in that budget: a listing that used to be cut at 28 000 px now
+reaches the growth cap. **A golden recorded before this change holds the old, time-cut height**, so
+that pair is now reported as not compared (`appends content as it is scrolled`) instead of as a
+small height difference between two captures that stopped at the same wall-clock. Re-record the
+golden once after upgrading.
+
+### The migration fix loop: what to run, and what each flag costs
+
+```bash
+parity run --cand <candUrl> --golden <dir> --pages <the pages this round touches> \
+           --flows none --vitals-pages 0
+```
+
+Run the full command (no `--flows none`, no `--pages`) once before sign-off.
+
+| Flag | What it saves | What it costs you |
+| --- | --- | --- |
+| `--golden <dir>` | prod is not captured: no second browser side, no pre-flight, no sitemap sampling, and prod's own run-to-run noise leaves the comparison (measured earlier on the same storefront: 393-543 s without it, 317-396 s with) | prod is as it was when recorded: re-record when it moves (the summary prints the golden's age) |
+| `--pages <list>` | only the listed pages are captured and compared, on top of the golden's own: each page costs roughly 15-55 s of capture per viewport on a local candidate (2 workers) | pages not listed are not judged this round |
+| `--flows none` | the whole collect phase: 2m03s of a 5-minute run | the `e2e` checks (14) report `skipped` and the report says `flows-skipped`; the checkout is not exercised |
+| `--vitals-pages 0` | the sampled extra-vitals pass | none for a fix loop; vitals belong to the performance phase |
+| `--viewports mobile` (or desktop) | half of every pass | the other viewport is not judged: use it when the round only touches one |
+
+Measured, same storefront, 4 pages x 2 viewports: the full run with `--golden` took a median 287 s
+(268-296, three runs); the loop command took a median 177 s (164-193, six runs; what is left is the
+capture of the listing pages, about 45 s each, over two workers). The findings of a loop run are the
+full run's with the flow-only ones removed: the pages only a flow visits, and the `e2e` family.
 
 ## `parity heatmap` — the zero-tolerance gate
 

@@ -41,6 +41,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity run --timings`: where a run's time went.** Prints one line per capture (navigation,
+  load, networkidle, settle, probes, scroll with its skeleton wait, post-scroll, screenshot, box
+  tree, HTML), the stage totals, the concurrency reached, the slowest flow steps and the slowest
+  checks. Always recorded, additive: `PageCapture.timings`, `report.json` `timings.captures[]`, a
+  `cand-health` phase split out of `checks`, and `CheckResult.syncMs` (a check's own synchronous
+  time: `durationMs` of a check that does not await also contained the work of every check started
+  after it, so a 1 ms check read as 57 s).
+* **`parity run --flows none`: capture no flow.** For a fix loop that names its pages. The checks
+  that read a flow report `skipped` (never pass) and the run carries a `flows-skipped` caveat. An
+  empty `--flows` is still a typo. The fix-loop command and what each flag costs are in
+  `docs/cli.md` ("The migration fix loop").
+
+
 * **`parity timeline`: where a migration's time and tokens went.** Reads `<dir>/events.jsonl` and
   prints wall-clock per phase and round; per agent type the count, total, median and share of
   wall-clock, with the five longest runs; concurrency (time with 0, 1, 2, 3+ agents running);
@@ -164,6 +177,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   candidates and prod behave as before. See `docs/cli.md`.
 
 ### Fixed
+
+* **A capture no longer waits out skeleton placeholders that never clear.** The autoscroll waited up
+  to 1.5 s per step for any placeholder in the document, and the screenshot wait 5 s: a page with a
+  few permanent placeholders (an image overlay) paid the whole cap on every step of every capture
+  (22-35 s of a 50 s capture on the storefront profiled). It now waits for placeholders that are
+  rendered and in the viewport, gives up on a kind that has used the cap more often than one of its
+  elements was seen to clear, spends at most 20 s per page, and ends the screenshot wait once nothing
+  is in flight and the page has not changed for 1.5 s; a resolving placeholder (request in flight, or
+  the page still changing) is waited for in full. A full `parity run --golden` took a median 287 s
+  against 404 s before. **Re-record a golden made before this**: a listing that used to be cut at the
+  45 s scroll budget now reaches the growth cap, so its pair is reported as not compared instead of as
+  a height difference between two captures cut at the same wall-clock.
+* **`plp-pagination` no longer files "page 2 identical to page 1" for a requested PLP that already
+  carries `?page=N`.** `--pages /category?page=2` handed the check a URL that was page 2 already, so
+  "page 1" was page 2 and a healthy site got a critical.
 
 * **`parity gate` was slow and reported regressions on an unchanged storefront.** Measured on a real
   production build served locally (8 cells, no code change between runs): ~200 s per run, and three

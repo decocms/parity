@@ -869,6 +869,46 @@ session — the flow is validated.)
   if it does not, background agents appear as unmatched.
 - The cockpit feed shows the new event types with its generic row; icons are not added.
 
+## `parity run` speed — what is left open
+
+Profiled with `parity run --timings` on one storefront (4 pages x 2 viewports, `--golden`); the
+skeleton wait was the one cost that was waste, and it is gone. What remains, in the order the profile
+ranks it (summed effort of the captures after the change, which still add up to far more than the
+wall-clock because they overlap):
+
+- **The scroll steps themselves** (about 150 s summed, the largest cost left): 400 ms per step plus a
+  bottom and a top wait, on a page of 40-60 steps. It exists so lazy images land before the
+  screenshot; shortening it blindly changes screenshots. An adaptive step (go on once the images in
+  the viewport are `complete` and the DOM has been quiet for a tick) is the candidate, and it needs
+  its own equivalence run: it changes what is on the page at each screenshot.
+- **Settle (2 s in a flow, 4 s in the visual pass) and `networkidle` (6 s cap, plus a 3 s one after the
+  scroll)**: every page that never goes idle (analytics beacons) pays the whole cap, about 60 s
+  summed. Same trade: they decide what a capture looks like. A cap that ends when only third-party
+  beacons are in flight is the candidate.
+- **Vitals warm-up** (one throwaway load per page and capture, about 35 s summed): it exists so a cold
+  first hit is not read as a regression. A visual-pass capture reads its vitals too, which is why it
+  warms; skipping it where nothing reads those vitals needs the check that reads them to say so.
+- **Concurrency.** A local candidate gets 2 contexts in the visual pass (`--golden` leaves prod's 4
+  unused), and the collect phase is one chain per viewport, so the mobile chain ends at 35-60 s and
+  the desktop one at 120 s. Running the visual pass during collect would hide most of the shorter
+  of the two, but both would then compete for a dev server that wedges when requests overlap; it needs
+  the candidate to be known as a production build, which is only visible after the first capture.
+- **The flow pages and the visual-pass pages are the same pages, captured twice** (home always; the
+  listing and product when `--pages` names the flow's own). They differ on purpose (settle, timeout,
+  device scale, scrollbars), so the second is not a copy of the first. Merging them needs a capture
+  that satisfies both.
+- **Listings that append on scroll are still cut at the 45 s scroll budget** when the growth cap is
+  not reached first; the height of such a page is still a function of machine speed. The verdict
+  does not read it (not compared), but a pair where one side is cut by time and the other by growth
+  events says only `other`. Recording the golden with the same build as the candidate keeps both
+  sides on the same rule.
+- **`--flows none` has no per-flow form**: `--flows` names the flows to run, so keeping the cheap
+  `homepage`/`plp`/`pdp` ones and dropping only the purchase journey is `--flows plp,pdp`, which also
+  changes which pages the flow-fed checks see.
+- **The 173 s "step"** in the original report is a flow's elapsed time, not one step: the failed
+  add-to-cart itself took 13 s; the rest was the three full captures (home, listing, product) that
+  precede it in the chain. Faster captures shorten it; no step-level timeout was changed.
+
 ## Autonomous loop — what is left open
 
 - **Restart the orchestrator with a clean context.** Measured on a real run: the orchestrator's own

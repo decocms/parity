@@ -108,7 +108,11 @@ describe("detectRunCaveats (#292)", () => {
   });
 
   it("carries the partial-run reason into the same banner", () => {
-    const out = detectRunCaveats({ ...clean, partial: true, partialReason: "timeout during collect" });
+    const out = detectRunCaveats({
+      ...clean,
+      partial: true,
+      partialReason: "timeout during collect",
+    });
     expect(out.map((c) => c.id)).toEqual(["partial-run"]);
     expect(out[0]?.detail).toContain("timeout during collect");
   });
@@ -149,7 +153,24 @@ describe("detectRunCaveats (#292)", () => {
   it("is silent when every page was captured", () => {
     const ok = (u: string) => ({ ...page(u), status: 200, viewport: "mobile" }) as PageCapture;
     expect(
-      ids({ ...clean, prodPages: [ok("https://p.example/")], candPages: [ok("https://c.example/")] }),
+      ids({
+        ...clean,
+        prodPages: [ok("https://p.example/")],
+        candPages: [ok("https://c.example/")],
+      }),
     ).toEqual([]);
+  });
+});
+
+describe("detectRunCaveats: --flows none", () => {
+  it("says no flow was captured, so a quiet e2e module is not read as a pass", () => {
+    const got = detectRunCaveats({ ...clean, flowsSkipped: true });
+    expect(got.map((c) => c.id)).toEqual(["flows-skipped"]);
+    expect(got[0]?.detail).toContain("skipped, not passed");
+  });
+
+  it("false positive: a run that captured its flows carries no such caveat", () => {
+    expect(ids({ ...clean, flowsSkipped: false })).not.toContain("flows-skipped");
+    expect(ids(clean)).not.toContain("flows-skipped");
   });
 });

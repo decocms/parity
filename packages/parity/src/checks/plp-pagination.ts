@@ -114,7 +114,10 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
       data[`${side}_page_counts`] = { skippedFetchProbe: true, reason: `mode=${stepData.mode}` };
       continue;
     }
-    const page1 = await fetchPlpProducts(plp);
+    // Page 1 is the listing WITHOUT a page param. The URL may already carry one: a `--pages` entry
+    // like `/category?page=2` is a legitimate paired PLP, and fetching it as "page 1" compared page
+    // 2 with itself and filed a critical "?page=N is being ignored" on a site that paginates fine.
+    const page1 = await fetchPlpProducts(withoutPage(plp));
     const page2 = await fetchPlpProducts(withPage(plp, 2));
     const page3 = await fetchPlpProducts(withPage(plp, 3));
     data[`${side}_page_counts`] = {
@@ -263,6 +266,16 @@ async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
     return { status: 200, productPaths: Array.from(paths) };
   } catch (err) {
     return { status: 0, productPaths: [] };
+  }
+}
+
+function withoutPage(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete("page");
+    return u.toString();
+  } catch {
+    return url;
   }
 }
 

@@ -288,11 +288,29 @@ export function mergeGoldenContext(
   relocate: (path: string) => string,
 ): GoldenMerge {
   const extraKept = (p: PageCapture) => plan.extraPaths.includes(pathname(p.url));
+  // The extra-vitals pass also wraps each page in a one-page synthetic "homepage" flow.
+  const keepFlow = (f: FlowCapture): boolean => {
+    if (!plan.viewports.has(f.viewport)) return false;
+    const only = f.pages.length === 1 ? f.pages[0] : undefined;
+    if (only && isExtraPage(only)) return extraKept(only);
+    return plan.flows.has(f.flow);
+  };
+  // A flow's pages are also in `prodPages`. When the flow is not reproduced (`--flows none`,
+  // `--flows plp` against a recording with a journey) its pages must go with it: cand never visits
+  // them, so each stays as an orphan and is filed as "present in prod, not captured in cand" for a
+  // page nobody asked about.
+  const pageId = (p: PageCapture) => `${p.viewport} ${p.url} ${p.screenshotPath}`;
+  const inKeptFlow = new Set(
+    rec.ctx.prodFlows.filter(keepFlow).flatMap((f) => f.pages.map(pageId)),
+  );
+  const inDroppedFlow = new Set(
+    rec.ctx.prodFlows.filter((f) => !keepFlow(f)).flatMap((f) => f.pages.map(pageId)),
+  );
   const keepPage = (p: PageCapture): boolean => {
     if (!plan.viewports.has(p.viewport)) return false;
     if (isExtraPage(p)) return extraKept(p);
     if (isVisualPage(p)) return plan.visualKeys.has(pairKeyOf(p));
-    return true;
+    return !inDroppedFlow.has(pageId(p)) || inKeptFlow.has(pageId(p));
   };
   const page = (p: PageCapture): PageCapture => ({
     ...p,
@@ -305,13 +323,6 @@ export function mergeGoldenContext(
       ? { screenshotBeforePath: relocate(s.screenshotBeforePath) }
       : {}),
   });
-  // The extra-vitals pass also wraps each page in a one-page synthetic "homepage" flow.
-  const keepFlow = (f: FlowCapture): boolean => {
-    if (!plan.viewports.has(f.viewport)) return false;
-    const only = f.pages.length === 1 ? f.pages[0] : undefined;
-    if (only && isExtraPage(only)) return extraKept(only);
-    return plan.flows.has(f.flow);
-  };
 
   const keptPages = rec.ctx.prodPages.filter(keepPage);
   const pages = [...keptPages.map(page), ...live.pages];

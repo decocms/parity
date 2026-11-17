@@ -51,7 +51,15 @@ function install(opts: {
         return height;
       },
     },
-    querySelectorAll: () => new Array(opts.stuckSkeletons ?? 0).fill({}),
+    // Fixed-position overlays: always in the viewport, never clear, all the same kind.
+    querySelectorAll: () =>
+      new Array(opts.stuckSkeletons ?? 0).fill({
+        tagName: "DIV",
+        className: "overlay animate-pulse",
+        isConnected: true,
+        matches: () => true,
+        getBoundingClientRect: () => ({ top: 10, bottom: 60, width: 100, height: 50 }),
+      }),
   });
   return { scrolls, height: () => height };
 }
@@ -170,17 +178,18 @@ describe("scrollFullPage quick (the gate): a fixed depth, whatever the page woul
     expect(heights).toEqual([15_000, 15_000, 15_000, 15_000]);
   });
 
-  it("does not wait on placeholders that never clear (the full capture does, up to its cap per step)", async () => {
+  it("does not wait on placeholders that never clear (the full capture gives up after two capped steps)", async () => {
     install({ start: 15_000, batches: 0, latencyMs: 100, stuckSkeletons: 20 });
     const quick = await run(true);
     vi.unstubAllGlobals();
     install({ start: 15_000, batches: 0, latencyMs: 100, stuckSkeletons: 20 });
-    const t0 = Date.now();
-    await run(false);
-    const full = Date.now() - t0;
-    // Virtual time: quick = steps x 250 ms; the full walk adds 1.5 s of waiting per step.
+    const full = await run(false);
+    // Virtual time: quick = steps x 250 ms and no skeleton wait at all. The full walk used to add
+    // the 1.5 s cap on EVERY step (this test asserted that); now it pays it on two steps, then
+    // knows the kind never clears. (Updated: it encoded the wasteful behaviour.)
     expect(quick.durationMs).toBeLessThan(3_000);
-    expect(full).toBeGreaterThan(quick.durationMs * 5);
+    expect(full.skeleton?.waitMs).toBeLessThanOrEqual(2 * 1500 + 600);
+    expect(full.skeleton?.permanent).toEqual(["DIV.overlay animate-pulse"]);
   });
 
   it("a page shorter than the depth is read at its end, as before", async () => {
