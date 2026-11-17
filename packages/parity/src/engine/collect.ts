@@ -662,7 +662,8 @@ export async function waitForSkeletonsToResolve(
         SKELETON_SELECTOR,
       )
       .catch(() => ({ live: 0, all: 0 }));
-    if (state.live === 0) return;
+    // An evaluate that answers nothing usable is "no placeholders", as the count it replaced was.
+    if (!state || !state.live) return;
     if (known) {
       const sig = `${state.live}|${state.all}`;
       if (sig !== last || known.pending() > 0) {

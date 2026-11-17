@@ -266,4 +266,14 @@ describe("waitForSkeletonsToResolve: the wait before the screenshot", () => {
     doc({ live: 0, all: 900 });
     expect(await elapsed({ pending: () => 0 })).toBeLessThan(500);
   });
+
+  it("an evaluate that answers nothing usable is no placeholders, not a spin until the cap", async () => {
+    // A page mock (or a wedged page) answering a bare number: the wait it replaced read that as a
+    // count of 0 and returned; reading `.live` off it must not turn into a 5 s busy loop.
+    const page = { evaluate: async () => 0, waitForTimeout: async () => undefined };
+    const t0 = Date.now();
+    // biome-ignore lint/suspicious/noExplicitAny: minimal Playwright Page stand-in
+    await waitForSkeletonsToResolve(page as any, 5_000, { pending: () => 0 });
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
 });
