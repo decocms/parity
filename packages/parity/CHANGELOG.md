@@ -124,6 +124,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   captures stopped at the cap, else the cell is `inconclusive`. Older recordings and baselines
   without the field are judged as before (gate: those two rules are not judged against an
   unbounded capture).
+* **`html-structural-diff` no longer reports `scripts: 81→7` as `high` on a staging/local candidate
+  without the tag manager.** The inline `<script>`s prod has and the candidate lacks (written by the
+  tag manager and pixels) are set aside and listed in `html-structural:staging-vendors`, as the
+  third-party scripts already were; scripts with a first-party `src` and inline scripts the candidate
+  has more of still count. `--cand-is-production` is unchanged.
+
 * **A dev-server candidate no longer fails the run on numbers the dev server itself produces.**
   `cache-coverage` ("22 cacheable requests are not cached", hit rate down 54 points),
   `network-summary-delta` (request volume 7x prod) and `web-vitals-mobile` were filed live against

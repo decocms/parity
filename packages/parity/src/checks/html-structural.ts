@@ -42,13 +42,23 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
       for (const tag of ["scripts", "iframes"] as const) {
         const prod = embeds(pair.prod.html ?? "", tag, site);
         const cand = embeds(pair.cand.html ?? "", tag, site);
+        // Inline <script>s that prod has and a staging cand lacks are the tag manager's and the
+        // pixels' (`fbq` init, dataLayer pushes, custom HTML tags): prod carries dozens, the
+        // candidate without the container none, and they cannot be told from the site's own inline
+        // state. Counted, `scripts: 81→7` was a `high` on every page while the same pass said the
+        // third-party scripts were "not counted". Only the prod-side surplus is set aside; inline
+        // scripts cand has MORE of, and every script with a first-party `src`, still count.
+        const inlineLost = tag === "scripts" ? Math.max(0, prod.inline - cand.inline) : 0;
+        prod.firstParty -= inlineLost;
         delete diff.countsDelta[tag];
         const d = cand.firstParty - prod.firstParty;
         if (Math.abs(d) > COUNT_TOLERANCE) {
           diff.countsDelta[tag] = { prod: prod.firstParty, cand: cand.firstParty, delta: d };
         }
         const vendorLine = originDelta(prod.vendor, cand.vendor);
-        if (vendorLine) lines.push(`${tag}: ${vendorLine}`);
+        const inlineLine = inlineLost > 0 ? `(inline) ×${prod.inline}→${cand.inline}` : null;
+        const both = [vendorLine, inlineLine].filter(Boolean).join(", ");
+        if (both) lines.push(`${tag}: ${both}`);
       }
       if (lines.length > 0) vendorDeltas.push({ page: pair.key, lines });
     } else if (tagManagerAbsentOnCand(pair.prod, pair.cand)) {
@@ -243,9 +253,10 @@ function embeds(
   html: string,
   tag: "scripts" | "iframes",
   site: Set<string | null>,
-): { firstParty: number; vendor: Map<string, number> } {
+): { firstParty: number; inline: number; vendor: Map<string, number> } {
   const $ = cheerio.load(html);
   let firstParty = 0;
+  let inline = 0;
   const vendor = new Map<string, number>();
   $(tag === "scripts" ? "script" : "iframe").each((_, el) => {
     const src = ($(el).attr("src") ?? "").trim();
@@ -256,9 +267,12 @@ function embeds(
       const d = hostDomain(src.startsWith("//") ? `https:${src}` : src);
       origin = d && !site.has(d) ? d : null;
     }
-    if (origin == null) firstParty++; else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
+    if (origin == null) {
+      firstParty++;
+      if (tag === "scripts" && !src) inline++;
+    } else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
   });
-  return { firstParty, vendor };
+  return { firstParty, inline, vendor };
 }
 
 /** `checkout.trinio.co ×1→0, criteo.com ×2→1` — only the origins whose counts differ. */
