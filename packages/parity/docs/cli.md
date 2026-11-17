@@ -2171,6 +2171,50 @@ parity plan set-reference ProductCard --note "prod A/B: following variant B (_ab
 
 Without `--url` the reference stays prod; the note is what carries the pin.
 
+### Controlling the browser (`--browser-policy`)
+
+`parity heatmap` and `parity section` accept `--browser-policy <file>`: a
+trusted LOCAL ES module whose default export may set four optional fields.
+Remote URLs and inline code strings are rejected; unknown fields are errors.
+
+```js
+// policy.mjs
+export default {
+  // An existing Chromium. If it is missing or fails to launch, the run is
+  // inconclusive — parity never downloads a different browser instead.
+  launch: { executablePath: "/usr/bin/chromium" },
+  // "auto-accept" (default, historic behaviour) or "preserve": never click a
+  // consent banner, keep whatever consent state the caller set up.
+  consent: "preserve",
+  // Runs on each side's context BEFORE any page is created or navigated, so a
+  // route installed here covers the first document and every on-load request.
+  async configureContext(ctx, { side, url }) {
+    await ctx.route("**/*", (route) =>
+      route.request().method() === "GET" ? route.continue() : route.abort(),
+    );
+  },
+  // Runs after the page settled, before anything is measured. For authored UI
+  // actions a real user would take (open a tab, pick a variant) — nothing else.
+  async preparePage(page, { side, url }) {},
+};
+```
+
+```bash
+parity heatmap --prod https://source.example/ --cand http://localhost:3000/ \
+  --browser-policy ./policy.mjs --json
+```
+
+The policy's absolute path, sha256, size, consent mode, executable and active
+hooks are recorded (`browserPolicy` in `--json` output, a dim line otherwise)
+so every capture is auditable. A policy that fails to load, a browser that
+refuses to launch, or a hook that throws makes the result `inconclusive`
+(`heatmap` exit 2, `section` exit 2) — never `identical`. Thresholds, masking
+and the comparator are unchanged by a policy.
+
+A policy must not alter the app's appearance (hide, restyle or remove content)
+to force a result. That defeats the comparison; the hash exists so a reviewer
+can find it.
+
 ### Parallel migrations on one repo (scopes)
 
 Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
