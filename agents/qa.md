@@ -145,6 +145,35 @@ rejecting.
    `inconclusive` keeps it on the worksheet, which is right, because nothing
    was measured and there is no defect to send anyone after yet.
 
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
 ## Rules
 
 - **Fail closed.** The `reviewer` approves when it cannot read a diff; you do the

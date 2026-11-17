@@ -28,6 +28,7 @@ Do **not** run parity for:
 | "did my change just break a page that was fine?" (before each commit) | `parity gate --cand ... --dir <target>/.parity --only <pages>` (baseline once with `--update-baseline`; exit 1 = do not commit, 2 = could not judge; see `docs/cli.md`) |
 | "did web vitals regress?"                    | `parity vitals --prod ... --cand ... --limit 20`                   |
 | "is the new site missing cache?"             | `parity cache --cand ... --limit 30`                               |
+| "which links / images / text differ on this page?" · "where does each section start, how tall?" · "does this console message / request appear?" · "where is this element?" · "does this click work?" | `parity probe --cand ... [--golden <dir>] --page <path> --links \| --images \| --text \| --sections \| --console --match <re> \| --requests --match <re> \| --select <css> \| --text-anchor <text> \| --click <css>` — one page, both viewports, compact JSON, seconds; use it instead of a throwaway browser script (exit 2 = could not compare, never a pass) |
 | "I want an LLM prompt with all the issues"   | `parity prompt <runId>` (writes Markdown to stdout)                |
 | "explain this specific issue"                | `parity explain <runId> <issueId>` (needs `ANTHROPIC_API_KEY`)     |
 | "does THIS single site actually work?"       | `parity e2e --url ... --flows ...` (no comparison — pre-launch / partner audit) |

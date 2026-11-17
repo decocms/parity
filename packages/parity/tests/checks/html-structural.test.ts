@@ -31,6 +31,21 @@ describe("htmlStructuralDiff", () => {
     expect(r.issues[0]?.summary).toMatch(/links/);
   });
 
+  it("names WHICH links differ, not only how many (reorder, trailing slash and tracking params are not differences)", () => {
+    const prodHtml = baseHtml(`<h1>x</h1>${"<a href='/keep/'>k</a>".repeat(3)}<a href='/lost-1'>l</a><a href='/lost-2?utm_source=z'>l</a><a href='/lost-3'>l</a><a href='/lost-4'>l</a>`);
+    const candHtml = baseHtml("<h1>x</h1><a href='/new'>n</a><a href='/keep'>k</a><a href='/keep#h'>k</a><a href='/keep'>k</a>");
+    const r = htmlStructuralDiff(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", html: prodHtml })],
+        candPages: [makePageCapture({ url: "https://x.com/", side: "cand", html: candHtml })],
+      }),
+    );
+    const d = r.issues[0]?.details ?? "";
+    expect(d).toMatch(/links only on prod \(4\): .*\/lost-1.*\/lost-2.*\/lost-3.*\/lost-4/);
+    expect(d).toMatch(/links only on cand \(1\): \/new/);
+    expect(d).not.toMatch(/keep/);
+  });
+
   it("demotes an img-only count delta to informational (low + inconclusive), not fail (#252)", () => {
     const prodHtml = baseHtml(`${"<img src='/a.jpg'/>".repeat(60)}`);
     const candHtml = baseHtml(`${"<img src='/a.jpg'/>".repeat(20)}`);

@@ -39,6 +39,7 @@
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
+| `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
@@ -2410,3 +2411,42 @@ request failed · `3` client-limited.
 
 Not yet: a section in the HTML report, and reuse as the warmup stage for
 `benchmark`/`vitals`.
+
+
+## `parity probe` — one question, one page, seconds
+
+Fix agents measuring a page used to write a throwaway browser script each time (launch, two
+viewports, prod vs candidate, scroll, sleeps, JSON): more than 37 in one migration, with a 27 s
+median per run. `probe` is the harness they kept rewriting: `capturePage` with `lean` (the gate's
+fixed-depth scroll, no screenshot, no vitals, CSS animations frozen in the context as `heatmap`
+does) plus a few in-page reads on the page it leaves open, both sides and both viewports in one
+call. It is not a verdict (`run`), a regression gate (`gate`) or a pixel diff (`heatmap`).
+
+| Question | Flags |
+| --- | --- |
+| Where does each section start, how tall, per side? | `--sections` (name, top, height, placeholder; pairing, per-section delta, page height) |
+| WHICH links / images / text differ? | `--links` / `--images` / `--text`, scoped with `--within <css>` (multiset diff of normalised hrefs; own host, hash, trailing slash and tracking params removed; reordering is not a difference) |
+| Does this console message appear, is it new on cand? | `--console [--match <regex>]` (errors + warnings, classified) |
+| Which requests matched? | `--requests --match <regex>` (counts by status, first ones, diff by host+path) |
+| Where is this element, what is its style? | `--select <css>` or `--text-anchor <visible text>`, `--ancestors <n>`, `--screenshot <path>` |
+| Does this click work? | `--click <css>` or `--click text:<visible text>`: what `elementFromPoint` hits, then a real click; URL change, dialog opened, overlay share, new console errors |
+
+Sides: `--cand`, `--prod`, or `--golden <dir>` for prod. A recording holds each page's post-scroll
+HTML, console and network, so `--links --images --text --console --requests` read prod from it and the
+production site is not hit; the output says `from: golden` and when it was recorded. A recording holds no
+geometry: `--sections`, `--select`, `--text-anchor` and `--click` need `--prod` live (exit 2 otherwise).
+With `--golden` the scroll defaults to `full`, because the recording was walked to the end and a
+shallower cand would list everything below as missing. `--scroll none|depth:<n>|full` overrides (default:
+the gate's depth, 4 viewports).
+
+Honesty: every mode prints what it read (`read: {prod, cand}`). A selector or `--within` that matches
+nothing, a side that did not answer, zero items on both sides, and an empty diff on a page that appends on
+scroll are `inconclusive`, never `match`; a diff on such a page is reported with a `caveat`. `--allow-missing`
+turns "matched nothing" into a finding. One side only reads (`compared: false`).
+Exit 0 read and nothing differs, 1 differs, 2 could not read or compare.
+
+Timings, measured against a local production build with a recording as prod (one storefront, both
+viewports): cand alone at the gate's depth ~4 s per call; links/images/text/console with prod from the
+recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--scroll full` (a feed: the
+`--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
+A cold dev server answers its first request late: warm it first (probe does not prime).

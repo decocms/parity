@@ -98,6 +98,17 @@ commit and stops on a regression. A fix PR whose gate passed and that intentiona
 page re-baselines itself. Why: a regression found by the end-of-round `parity run` costs a
 whole extra round; the gate finds it before the commit, in seconds.
 
+**What EVERY `fixer` / `porter` / `fallbacker` dispatch prompt must carry** (the agent file is
+its system prompt, a long handoff file gets read with `head`, so the dispatch prompt itself is the
+only place measuring instructions are reliably seen):
+- `cand_url`: its OWN preview port (`bun run preview -- --port <n> --strictPort`, one per agent), never the dev server;
+- `pages`: the paths it owns (what `parity gate --only` and `probe --page` take);
+- `golden_dir`: the prod recording, so prod is not hit in a fix loop (`--golden`);
+- the baseline is recorded (see above) and the agent runs `parity gate` before every commit;
+- the measuring rule, verbatim: "measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT".
+Never write "a small playwright/bun script" or "optionally `parity ...`" in a prompt: three of four
+fixers in one run were told to script, and none was told to gate.
+
 **Merge mode (`budget.stackPrs: false`, default).** Independent PRs off `main`,
 merged one at a time. For each card this round filed or updated (up to 5 per
 round, each admitted as above; get their numbers by matching the titles `parity qa file` printed against
