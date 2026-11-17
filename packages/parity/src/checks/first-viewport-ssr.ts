@@ -147,14 +147,14 @@ function kindsOf(final: SectionContent, server: SectionContent | null): Kind[] {
 }
 
 const judgeable = (s: FirstViewportSection): boolean => kindsOf(s.final, s.server).length > 0;
-const inViewport = (s: FirstViewportSection): boolean =>
+export const inViewport = (s: FirstViewportSection): boolean =>
   s.share >= T.minViewportShare.value && judgeable(s);
 
 function serverShare(s: FirstViewportSection): number {
   const kinds = kindsOf(s.final, s.server);
   return kinds.reduce((sum, k) => sum + Math.min(1, k.server / k.final), 0) / kinds.length;
 }
-const isDeferred = (s: FirstViewportSection): boolean => serverShare(s) <= T.deferredBelow.value;
+export const isDeferred = (s: FirstViewportSection): boolean => serverShare(s) <= T.deferredBelow.value;
 
 function unjudgeable(
   prod: FirstViewportProbe | undefined,

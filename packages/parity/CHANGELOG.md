@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity gate`: a fast pre-commit regression gate.** Loads each page x viewport once (one browser,
+  sequential, primed like `run`) and compares status, server HTML size, new section-crash / hydration /
+  uncaught errors, page height after the scroll, interactive element count, server-rendered
+  first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of
+  the candidate itself. Exit 0 no regression with at least one page compared, 1 regression, 2 could not
+  judge (no baseline, cold or degraded candidate, nothing compared). `--update-baseline` accepts the
+  current state and refuses when a page is unjudgeable. `capturePage` gains an additive `lean` option
+  (skips vitals) and `PageCapture.gateProbe`; `fixer` and `porter` run the gate before every commit.
 * **`parity run` notices a local candidate that degrades mid-run.** Priming records each URL's
   status, document bytes and time; after the passes the same URLs are re-requested once, in order,
   and compared (tolerances in `TOLERANCES.candHealth`). When the server is found degraded, a

@@ -121,7 +121,7 @@ function unjudgeable(prod: ClickProbe | undefined, cand: ClickProbe | undefined)
   return null;
 }
 
-function isBlocked(p: ClickProbePoint): boolean {
+export function isBlocked(p: ClickProbePoint): boolean {
   return (
     p.overlay !== null &&
     p.overlay.coverage >= MIN_COVERAGE &&

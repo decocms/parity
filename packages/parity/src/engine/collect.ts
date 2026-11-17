@@ -13,7 +13,7 @@ import type {
 } from "../types/schema.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
-import { readClickProbe } from "./click-probe.ts";
+import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { fingerprintVariant } from "./variant.ts";
@@ -787,8 +787,23 @@ export interface ScrollFullPageResult {
  *  - Exits cleanly once the page is stable AND we've reached the bottom
  *  - Bounded by `budgetMs` so a misbehaved infinite-feed page can't hang
  */
-export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<ScrollFullPageResult> {
+export async function scrollFullPage(
+  page: Page,
+  budgetMs = 45_000,
+  /**
+   * `parity gate`: the same walk with every wait cut to what a height read needs. The long waits
+   * (400 ms per step, 3 x 500 ms of "stable", 1.5 s at the bottom, 0.7 s back at the top) exist so
+   * lazy images land before a SCREENSHOT; the gate takes none, and paid ~4 s of them per page x
+   * viewport before the first step. The cost is a lazy section that lands later than ~250 ms
+   * after its scroll position can be missed: both the baseline and the check are measured the same
+   * way, so it shows as height noise, which `heightRel` is sized for.
+   */
+  quick = false,
+): Promise<ScrollFullPageResult> {
   const start = Date.now();
+  const W = quick
+    ? { step: 250, stableN: 2, stable: 300, bottom: 300, top: 100 }
+    : { step: 400, stableN: 3, stable: 500, bottom: 1500, top: 700 };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
   // helper when you declare named arrow functions (`const foo = () => ...`)
@@ -797,7 +812,9 @@ export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<Scr
   // and `.catch` eats it silently. Bug history shows this exact failure
   // pattern took two debug rounds to isolate — avoid named arrow consts
   // here and inline the work directly.
-  const result = await page.evaluate(async (budget: number) => {
+  const result = await page.evaluate(async (a: { budget: number; w: typeof W }) => {
+    const budget = a.budget;
+    const w = a.w;
     // SKELETON_SELECTOR_INLINE — keep in sync with module-level SKELETON_SELECTOR
     const SK =
       "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
@@ -807,12 +824,12 @@ export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<Scr
     let prevHeight = 0;
     let stableTicks = 0;
     let steps = 0;
-    const STABLE_THRESHOLD = 3;
+    const STABLE_THRESHOLD = w.stableN;
 
     while (budget - (Date.now() - innerStart) > 2000) {
       window.scrollTo(0, y);
       steps++;
-      await new Promise<void>((r) => setTimeout(r, 400));
+      await new Promise<void>((r) => setTimeout(r, w.step));
 
       // Inter-step skeleton wait — give this section's lazy fetch a chance
       // to land BEFORE we scroll past. Cap per step at 1500ms.
@@ -835,7 +852,7 @@ export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<Scr
           stableTicks = 0;
           prevHeight = height;
         }
-        await new Promise<void>((r) => setTimeout(r, 500));
+        await new Promise<void>((r) => setTimeout(r, w.stable));
       } else {
         y = Math.min(y + Math.max(viewport * 0.8, 600), height);
       }
@@ -843,12 +860,12 @@ export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<Scr
 
     const finalHeight = document.documentElement.scrollHeight;
     window.scrollTo(0, finalHeight);
-    await new Promise<void>((r) => setTimeout(r, 1500));
+    await new Promise<void>((r) => setTimeout(r, w.bottom));
     window.scrollTo(0, 0);
-    await new Promise<void>((r) => setTimeout(r, 700));
+    await new Promise<void>((r) => setTimeout(r, w.top));
 
     return { steps, finalHeight, stableAtEnd: stableTicks >= STABLE_THRESHOLD };
-  }, budgetMs);
+  }, { budget: budgetMs, w: W });
 
   return {
     steps: result.steps,
@@ -912,6 +929,14 @@ export interface CaptureOptions {
    * visit like run 1. Without it samples reuse the primary context. #190.
    */
   newSampleContext?: () => Promise<BrowserContext>;
+  /**
+   * Gate capture (`parity gate`): keep status, console, network, HTML, the click and first-viewport
+   * probes and the autoscroll, and SKIP what only the full run reads: every vitals read (the
+   * LCP/CLS observers are still installed by the caller, nothing reads them), the repeated vitals
+   * runs. Pair it with `skipScreenshot: true`, which also drops the carousel pin and the skeleton
+   * wait. Adds `gateProbe` (page height after the scroll, interactive element count). Default false.
+   */
+  lean?: boolean;
 }
 
 /** `page.content()` raced against `capMs`; "" when it throws (navigation, closed page) or loses. */
@@ -1000,6 +1025,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     pairKey: opts.pairKey,
     ...(clickProbe ? { clickProbe } : {}),
     ...(firstViewport ? { firstViewport } : {}),
+    ...(gateProbe ? { gateProbe } : {}),
     ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
@@ -1013,6 +1039,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
+  let gateProbe: PageCapture["gateProbe"];
   let html = "";
 
   /**
@@ -1021,6 +1048,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
    * scrollFullPage `__name` comment above) can't block past its budget.
    */
   const readVitals = async (): Promise<WebVitals | null> => {
+    if (opts.lean) return null;
     dlog(
       opts.side,
       opts.viewport,
@@ -1163,7 +1191,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
             `    capturePage: scrollFullPage start (budget=${scrollBudget}ms, remaining=${remaining()}ms)`,
           );
           const scrollResult = await Promise.race([
-            scrollFullPage(page, scrollBudget).catch((err) => {
+            scrollFullPage(page, scrollBudget, opts.lean).catch((err) => {
               // Don't swallow — a syntax/reference error inside the browser-
               // side evaluate would otherwise look indistinguishable from a
               // legitimate timeout, and that exact bug bit us once already.
@@ -1204,7 +1232,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
               .waitForLoadState("networkidle", { timeout: Math.min(3_000, remaining()) })
               .catch(() => undefined);
           }
-          await page.waitForTimeout(Math.min(800, remaining()));
+          await page.waitForTimeout(Math.min(opts.lean ? 200 : 800, remaining()));
 
           // Second, distinct read: full-page LCP/CLS including whatever
           // the forced scroll dragged into view. Useful as "field-like"
@@ -1226,6 +1254,22 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     // all-null vitals.
     if (vitals === null) {
       vitals = await readVitals();
+    }
+
+    if (opts.lean && response) {
+      // After the autoscroll: the height a visitor who scrolled sees, which is what a layout
+      // regression changes. Raced like the other reads so a wedged page cannot eat the budget.
+      gateProbe = await Promise.race([
+        page
+          .evaluate(
+            `({ pageHeight: document.documentElement.scrollHeight, interactive: document.querySelectorAll(${JSON.stringify(INTERACTIVE_SELECTOR)}).length })`,
+          )
+          .then((r) => r as NonNullable<PageCapture["gateProbe"]>)
+          .catch(() => undefined),
+        new Promise<undefined>((resolve) =>
+          setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+        ),
+      ]);
     }
 
     if (!opts.skipScreenshot) {

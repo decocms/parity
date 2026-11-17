@@ -629,6 +629,25 @@ dependency rather than effort: a scheduled job that runs it and opens an issue w
   with an upstream; a CI job has neither the credentials nor the clone today.
 - Nothing here writes state: advancing `reconciledTo` stays at the end of a reconcile round.
 
+## 20b. `parity gate` — what it leaves out
+
+`parity gate` judges a page as it LOADS. Left out on purpose or for lack of data:
+
+- **Interaction regressions are not caught.** A drawer that opens but ignores clicks, a cart that
+  does not add, a menu that does not expand: nothing is clicked. The click probe only sees an overlay
+  that is already blocking at first visit. Those stay with `parity run`'s flows and `parity states`.
+- **`--golden` is used for the page list and prod's page height only.** Prod's click and first-viewport
+  probes are recorded in the golden but not compared: every other rule is candidate-vs-its-own-baseline.
+- **Tolerances are `assumed`** (5% / 100 px height, 10% / 3 elements, 50% document size) and have only
+  been exercised on fixtures. Calibrate on a real catalog: run the gate twice on unchanged code on a
+  few real pages and read the spread (the way `parity variance` does for the score).
+- **The scroll is shortened** (`scrollFullPage(..., quick)`), so a lazy section that lands late can make
+  height noisy on a real listing; the fix is a per-page settle, not longer waits for everyone.
+- **A remote candidate is not primed**, so a page that never answers there is `inconclusive`, never
+  `regressed`: the gate has no proof the server was up.
+- **No CI run of the browser path**: CI installs no browser, so only the pure decision functions and
+  the command wiring (browser injected) are tested; the real-browser run is a manual check.
+
 ## 21. Compared / passed counts — what still reports none
 
 `CheckResult.compared | passed | inconclusive | unit` (`src/checks/lib/counts.ts`) landed for the

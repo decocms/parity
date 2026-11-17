@@ -25,6 +25,7 @@ Do **not** run parity for:
 | "is everything still working?"               | `parity run --preset smoke` then `--preset full` if smoke is clean |
 | "compare these two URLs in CI"               | `parity journey --prod ... --cand ... --junit ... --github`        |
 | "find sections missing in the migration"     | `parity run --visual-pages 5` then read `report.json` `.visualDiff` |
+| "did my change just break a page that was fine?" (before each commit) | `parity gate --cand ... --dir <target>/.parity --only <pages>` (baseline once with `--update-baseline`; exit 1 = do not commit, 2 = could not judge; see `docs/cli.md`) |
 | "did web vitals regress?"                    | `parity vitals --prod ... --cand ... --limit 20`                   |
 | "is the new site missing cache?"             | `parity cache --cand ... --limit 30`                               |
 | "I want an LLM prompt with all the issues"   | `parity prompt <runId>` (writes Markdown to stdout)                |

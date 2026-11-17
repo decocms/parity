@@ -321,6 +321,12 @@ export const PageCapture = z.object({
    * threw: `first-viewport-ssr` reads absence as "cannot judge", never as "server-rendered".
    */
   firstViewport: FirstViewportProbe.optional(),
+  /**
+   * Layout facts only `parity gate` reads (`capturePage` with `lean: true`): the document's scroll
+   * height after the standard autoscroll, and how many interactive elements the page holds
+   * (`INTERACTIVE_SELECTOR`). Absent on every other capture; absence is "not measured".
+   */
+  gateProbe: z.object({ pageHeight: z.number(), interactive: z.number() }).optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
