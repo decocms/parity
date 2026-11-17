@@ -184,6 +184,19 @@ try {
       done();
     }
   }
+  // Say why a run ended its turn, once per (reason, round): a silent stop cost a
+  // run hours. Not-autonomous is the supervised default and says nothing.
+  if (result.action === "stop" && result.reason !== "not-autonomous") {
+    const key = `${result.reason}@${result.loop.round ?? 0}`;
+    if (result.loop.lastStopKey !== key) {
+      emit(parityDir, "loop-stop", { reason: result.reason, round: result.loop.round ?? 0, phase: result.loop.phase });
+      try {
+        writeFileSync(join(parityDir, "loop.json"), `${JSON.stringify({ ...result.loop, lastStopKey: key }, null, 2)}\n`);
+      } catch {
+        /* the event is already out; worst case it repeats */
+      }
+    }
+  }
   if (result.stalled) emit(parityDir, "stalled", result.stalled);
   if (blockMessage) process.stdout.write(JSON.stringify({ decision: "block", reason: blockMessage }));
 } catch {

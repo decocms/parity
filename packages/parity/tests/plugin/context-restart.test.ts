@@ -54,9 +54,16 @@ describe("decideRestart — table", () => {
     ["mid-round (phase is not triage)", { state: state({ phase: "fix" }) }, "none", "mid-round"],
     [
       "agents running",
-      { events: [{ type: "agent-start", id: "t1", session: "s1", ts: at(0) }] },
+      // real clock: an agent older than the stale bound is a ghost, not in flight
+      { events: [{ type: "agent-start", id: "t1", session: "s1", ts: new Date().toISOString() }] },
       "none",
       "agents-running",
+    ],
+    [
+      "a stale unfinished agent does not block",
+      { events: [{ type: "agent-start", id: "t1", session: "s1", ts: at(0) }] },
+      "restart",
+      "round-boundary",
     ],
     ["paused (usage-limit resumer alive)", { resumerWaiting: true }, "none", "usage-limit-pause"],
     ["a live job", { jobsLive: true }, "none", "job-running"],

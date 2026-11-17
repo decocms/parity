@@ -34,16 +34,32 @@ export function contractConfirmed(state) {
   return Boolean(a && a.mode === "autonomous" && typeof a.confirmedAt === "string" && a.confirmedAt);
 }
 
+// An agent with no stop after this long is a ghost (its session died, or the stop
+// hook never carried its id), not a long run. ponytail: fixed 3h ceiling, longer
+// than the longest real agent run seen; make it a state setting if one outlives it.
+export const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
+
+// Is this unmatched launch from this session and recent enough to be real?
+export const liveAgent = (e, sessionId, now) =>
+  (!sessionId || !e.session || e.session === sessionId) && !(now - (Date.parse(e.ts) || now) > AGENT_STALE_MS);
+
 // Background agents still running, from the lifecycle events: launched with
-// `agent-backgrounded` and never followed by an `agent-stop` carrying their id.
+// `agent-backgrounded` and never followed by an `agent-stop` carrying their id
+// (the agentId, or the dispatching tool_use_id for a failure that lost the agentId).
+// The launch has no session of its own: it takes the one from its `agent-start`.
 // Used only when Claude Code did not hand us `background_tasks`.
-export function backgroundRunning(events) {
-  const open = new Set();
+export function backgroundRunning(events, sessionId, now = Date.now()) {
+  const sessions = new Map(); // start id -> session
+  const open = new Map(); // agentId -> launch event (with session)
   for (const e of events) {
-    if (e.type === "agent-backgrounded" && e.agentId) open.add(e.agentId);
-    else if (e.type === "agent-stop" && e.agentId) open.delete(e.agentId);
+    if (e.type === "agent-start" && e.id) sessions.set(e.id, e.session);
+    else if (e.type === "agent-backgrounded" && e.agentId) open.set(e.agentId, { ...e, session: sessions.get(e.id) });
+    else if (e.type === "agent-stop") {
+      if (e.agentId) open.delete(e.agentId);
+      if (e.id) for (const [k, v] of open) if (v.id === e.id) open.delete(k);
+    }
   }
-  return open.size > 0;
+  return [...open.values()].some((e) => liveAgent(e, sessionId, now));
 }
 
 /**
@@ -86,7 +102,7 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   // here would only burn the context the wait is meant to save.
   const bg = Array.isArray(input.background_tasks)
     ? input.background_tasks.some((t) => !t.status || t.status === "running")
-    : backgroundRunning(events);
+    : backgroundRunning(events, input.session_id);
   if (bg || (Array.isArray(input.session_crons) && input.session_crons.length > 0)) {
     return stop("background-work", { ...next, noProgress: 0, continued: false });
   }
@@ -109,9 +125,11 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   }
 
   // The fix-round budget is a ceiling, and the phases move on from it by
-  // themselves; a session still in triage/fix past it is not going to.
+  // themselves; a session still in triage/fix past it is not going to. Round N of
+  // fixRounds is the last allowed one (round++ precedes the measurement, parity.md
+  // sends `round < fixRounds` back to triage), so only N > fixRounds is past it.
   const budget = state.budget?.fixRounds;
-  if (["triage", "fix"].includes(state.phase) && Number.isFinite(budget) && now.round >= budget) {
+  if (["triage", "fix"].includes(state.phase) && Number.isFinite(budget) && now.round > budget) {
     return stop("fix-round-budget", next);
   }
 
