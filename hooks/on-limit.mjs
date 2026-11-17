@@ -111,6 +111,8 @@ try {
     sessionId: input.session_id,
     conductorSessionId: process.env.CONDUCTOR_SESSION_ID,
     cwd: input.cwd || process.cwd(),
+    // The pane the resumer types into, so it never starts a copy of a live chat.
+    ...(process.env.TMUX_PANE ? { pane: process.env.TMUX_PANE } : {}),
     ...info,
     ...(tokenLabel ? { tokenLabel } : {}),
   };

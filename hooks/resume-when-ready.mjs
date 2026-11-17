@@ -17,6 +17,15 @@
 //      user key for the others.
 //   2. `claude --bg --resume <id>` — works anywhere (headless, terminal). If
 //      the original chat is still open this runs a copy of the session.
+// Between the two sits tmux: when the session runs in a pane (`paused.pane`),
+// the resumer types `/parity:resume` into THAT pane once it is idle, and never
+// falls back to a copy while the pane exists.
+//
+// Never a second copy of a live session: the resumer stands down (event
+// `resume-skipped`) when `paused.json` is deleted — the supported way for an
+// operator to stop it, no `kill` — or when an orchestrator event (agent-start,
+// phase-change, commit, score) appears after the pause, i.e. someone carried on
+// in the still-open chat once the limit cleared.
 //
 // Token failover (opt-in, PARITY_CLAUDE_TOKEN_DIR, see lib/token-pool.mjs):
 // when on-limit recorded which account was running (`tokenLabel`), this
@@ -29,9 +38,10 @@
 // stored login. Nothing here writes or logs a token.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { paneState, parseCursor } from "./lib/pane.mjs";
 import { CLAUDE, spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
@@ -48,6 +58,10 @@ const PROMPT = "/parity:resume";
 const PROBE_INTERVAL_MS = Number(process.env.PARITY_PROBE_INTERVAL_MS) || 10 * 60 * 1000;
 const DEADLINE_MS = 8 * 60 * 60 * 1000;
 const CONDUCTOR = process.env.PARITY_CONDUCTOR_BIN ?? "conductor";
+const TMUX = process.env.PARITY_TMUX_BIN ?? "tmux";
+// Only an orchestrator emits these. An agent-stop right after the pause can be a
+// background agent finishing, which proves nothing about the main session.
+const LIVE_EVENTS = new Set(["agent-start", "phase-change", "commit", "score"]);
 
 const pausedFile = process.argv[2];
 const parityDir = dirname(pausedFile);
@@ -62,7 +76,43 @@ const release = () => {
 const run = (bin, args, cwd, env) =>
   spawnSync(bin, args, { cwd, env, stdio: "ignore", timeout: 2 * 60 * 1000 }).status === 0;
 
-const paused = read();
+let paused;
+try {
+  paused = read();
+} catch {
+  // Deleted before we even started: stood down already.
+  emit(parityDir, "resume-skipped", { reason: "paused-removed" });
+  process.exit(0);
+}
+const sessionActive = () => {
+  try {
+    const at = Date.parse(paused.at) || 0;
+    return readFileSync(join(parityDir, "events.jsonl"), "utf8")
+      .split("\n")
+      .some((l) => {
+        try {
+          const e = JSON.parse(l);
+          return LIVE_EVENTS.has(e.type) && Date.parse(e.ts) > at;
+        } catch {
+          return false;
+        }
+      });
+  } catch {
+    return false;
+  }
+};
+// Exits when resuming would be wrong: marker deleted, or the session carried on.
+const standDownIfNeeded = () => {
+  const reason = !existsSync(pausedFile)
+    ? "paused-removed"
+    : sessionActive()
+      ? "session-active"
+      : null;
+  if (!reason) return;
+  emit(parityDir, "resume-skipped", { reason });
+  if (existsSync(pausedFile)) release();
+  process.exit(0);
+};
 // The resumer owns its pid (the hook writes none after the spawn, see on-limit).
 writeJsonAtomic(pausedFile, { ...paused, pid: process.pid });
 const started = Date.now();
@@ -106,6 +156,7 @@ for (;;) {
   // All accounts limited: sleep to the earliest reset instead of probing a
   // token that is known spent.
   await sleep(waitUntil ? Math.max(waitUntil - Date.now(), 0) : PROBE_INTERVAL_MS);
+  standDownIfNeeded();
   if (waitUntil && Date.now() - started <= DEADLINE_MS) continue;
   // Hooks off: the probe failing on the same limit must not re-enter on-limit.
   const probe = ["-p", "ok", "--model", "haiku", "--tools", "", "--no-session-persistence"];
@@ -121,8 +172,40 @@ for (;;) {
   }
 }
 
+// tmux: the session is still in its pane, so resume there, not in a copy.
+const tmux = (...args) => spawnSync(TMUX, args, { encoding: "utf8", timeout: 10_000 });
+const screen = () => {
+  const r = tmux("capture-pane", "-p", "-t", paused.pane);
+  if (r.status !== 0) return null;
+  const c = tmux("display-message", "-p", "-t", paused.pane, "#{cursor_x} #{cursor_y}");
+  return { text: r.stdout, cursor: c.status === 0 ? parseCursor(c.stdout) : undefined };
+};
 let via = null;
-if (conductorApplies(process.env, paused.conductorSessionId)) {
+while (paused.pane && !via) {
+  standDownIfNeeded();
+  const s = screen();
+  if (s === null) break; // pane closed: headless path below
+  if (paneState(s.text, s.cursor) === "idle") {
+    const ok =
+      tmux("send-keys", "-t", paused.pane, "-l", PROMPT).status === 0 &&
+      (spawnSync("sleep", ["0.4"]), tmux("send-keys", "-t", paused.pane, "Enter").status === 0);
+    if (ok) via = "tmux";
+    break;
+  }
+  if (Date.now() - started > DEADLINE_MS) {
+    emit(parityDir, "resume-gave-up", { reason: "pane never became idle in 8h" });
+    release();
+    process.exit(0);
+  }
+  await sleep(PROBE_INTERVAL_MS);
+}
+if (paused.pane && !via && screen() !== null) {
+  emit(parityDir, "resume-failed", { via: null, waitedMs: Date.now() - started });
+  release();
+  process.exit(0);
+}
+standDownIfNeeded();
+if (!via && conductorApplies(process.env, paused.conductorSessionId)) {
   const args = ["message", "create", "--session", paused.conductorSessionId, "--message", PROMPT];
   if (run(CONDUCTOR, args, paused.cwd, process.env)) via = "conductor";
 }
