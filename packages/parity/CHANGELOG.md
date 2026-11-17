@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   1 and is named, never read as headroom. Read-only; exit 0 admit, 1 no headroom, 2 could not
   measure enough. The orchestrator checks it before each additional agent and removes a fixer's
   worktree once its PR is merged or closed (disk was the binding constraint).
+
 * **`first-viewport-ssr` check (html module)** answers "is what the user sees in the first viewport
   already in the server response, or does it arrive later?". A deferred header (a skeleton in the
   server HTML that client JS fills in) passed `ssr-no-js` (the rest of the page carried the text)
