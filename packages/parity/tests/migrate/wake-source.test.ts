@@ -194,6 +194,25 @@ describe("wake.inventory", () => {
     const names = wake.inventory(tmp.path).components.map((c) => c.name);
     expect(names).toContain("header");
     expect(names).not.toContain("promo_bar");
+    // Without the note a corrupt file reads as "never used the site editor".
+    const note = /Configs\/settings\.json unreadable: .+; site-editor schema and pages not read/;
+    const inv = wake.inventory(tmp.path);
+    expect(inv.notes.join("\n")).toMatch(note);
+    const project = wake.readProject?.(tmp.path, inv.components);
+    expect(project?.notes.join("\n")).toMatch(note);
+  });
+
+  it("lists a component file it cannot read instead of dropping it", () => {
+    writeTheme();
+    const project = wake.readProject?.(tmp.path, [
+      { name: "ghost", file: "Components/ghost.html" },
+      { name: "header", file: "Components/header.html" },
+    ]);
+    expect(project?.components.ghost).toBeUndefined();
+    expect(project?.components.header).toBeDefined();
+    expect(project?.notes.join("\n")).toMatch(
+      /1 component file\(s\) could not be read.*Components\/ghost\.html/,
+    );
   });
 });
 

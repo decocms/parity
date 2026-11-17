@@ -76,17 +76,26 @@ function isWakeTheme(repoDir: string): boolean {
 
 /**
  * Wake's admin writes `settings.json` with a UTF-8 BOM, which `JSON.parse`
- * rejects. Read failures return `{}`: a theme with an unreadable settings file
- * still has templates worth inventorying.
+ * rejects. A theme with an unreadable settings file still has templates worth
+ * inventorying, so this does not throw, but it MUST say so: the registry is the
+ * CMS schema and `layout` is the page content, and without a note a corrupt
+ * file reads as "a theme that never used the site editor".
  */
-function readSettings(repoDir: string): WakeSettings {
+function readSettings(repoDir: string): { settings: WakeSettings; note: string | null } {
   try {
     const raw = readFileSync(join(repoDir, "Configs", "settings.json"), "utf8").replace(/^﻿/, "");
     const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null ? (parsed as WakeSettings) : {};
-  } catch {
-    return {};
+    if (typeof parsed === "object" && parsed !== null) {
+      return { settings: parsed as WakeSettings, note: null };
+    }
+    return { settings: {}, note: unreadableSettingsNote("not a JSON object") };
+  } catch (err) {
+    return { settings: {}, note: unreadableSettingsNote((err as Error).message) };
   }
+}
+
+function unreadableSettingsNote(reason: string): string {
+  return `Configs/settings.json unreadable: ${reason}; site-editor schema and pages not read.`;
 }
 
 function readRegistry(settings: WakeSettings): WakeRegistryEntry[] {
@@ -173,10 +182,16 @@ function componentFiles(repoDir: string): Map<string, string> {
   return new Map([...byName].map(([name, rel]) => [name, `Components/${rel}`]));
 }
 
-function readText(repoDir: string, rel: string): string {
+/**
+ * A file that cannot be read yields `""` (the call graph just lacks its edges)
+ * and, when the caller passes `failures`, is recorded. Dropping it silently
+ * would understate `totals.components` with nothing to show a row was lost.
+ */
+function readText(repoDir: string, rel: string, failures?: string[]): string {
   try {
     return readFileSync(join(repoDir, rel), "utf8");
-  } catch {
+  } catch (err) {
+    failures?.push(`${rel}: ${(err as Error).message}`);
     return "";
   }
 }
@@ -203,7 +218,7 @@ const HOSTED_FLOW_DIRS = ["checkout", "account", "login"];
 const GLOBAL_HINT = /^(header|footer|navbar|menu|mini_?cart)$/i;
 
 function inventory(repoDir: string): SourceInventory {
-  const settings = readSettings(repoDir);
+  const { settings, note: settingsNote } = readSettings(repoDir);
   const registry = readRegistry(settings);
   const files = componentFiles(repoDir);
   const pages = walkFiles(join(repoDir, "Pages"), [".html"]);
@@ -269,6 +284,7 @@ function inventory(repoDir: string): SourceInventory {
     "Source: Wake storefront theme (Scriban templates rendered by Wake). A component is called by its file basename: `{{ banner values: v }}` renders Components/**/banner.html.",
     `${pages.length} page template(s) under Pages/, ${queries.length} Storefront API GraphQL quer(ies) under Queries/ — the target's Wake commerce loaders replace the queries; read them for which fields each page needs.`,
   ];
+  if (settingsNote) notes.push(settingsNote);
   if (registry.length > 0) {
     notes.push(
       `${registry.length} site-editor component(s) in Configs/settings.json components_registry — their \`props\` IS the CMS schema. Translate it, do not redesign it.`,
@@ -357,14 +373,15 @@ function readProject(
   repoDir: string,
   components: Array<{ name: string; file: string | null }>,
 ): SourceProject {
-  const settings = readSettings(repoDir);
+  const { settings, note: settingsNote } = readSettings(repoDir);
   const registry = new Map(readRegistry(settings).map((e) => [e.component, e]));
   const files = componentFiles(repoDir);
 
   const detail: Record<string, SourceComponentDetail> = {};
+  const unreadable: string[] = [];
   for (const c of components) {
     if (!c.file) continue;
-    const source = readText(repoDir, c.file);
+    const source = readText(repoDir, c.file, unreadable);
     if (!source) continue;
     const props = registryPropsBlock(registry.get(c.name));
     detail[c.name] = {
@@ -383,6 +400,12 @@ function readProject(
   const { pages, total: pageTotal } = readLayoutPages(settings);
 
   const notes: string[] = [];
+  if (settingsNote) notes.push(settingsNote);
+  if (unreadable.length > 0) {
+    notes.push(
+      `${unreadable.length} component file(s) could not be read and have no detail: ${unreadable.join("; ")}.`,
+    );
+  }
   if (tokenFiles.length > 0) {
     notes.push(
       `Design tokens live in ${tokenFiles.join(", ")} — translate these rather than the theme elected from the capture.`,
