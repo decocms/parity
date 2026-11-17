@@ -78,15 +78,18 @@ capture"); it only fires if the path reaches them. Screenshots localise, the
 source specifies — the diff says which band is wrong and proves you are done, it
 never defines what the component is.
 
-When the target was built to a design spec that disagrees with prod, **ask the
-user which wins, per surface**, and put the answer in the issue and PR body so the
-next defect on that surface does not re-litigate it. Never pick silently, and
-never set `as-is`/`upgrade` for them.
+When the target was built to a design spec that disagrees with prod, **which
+wins is decided per surface** — `[ask:judgement]`: prod wins by default (the
+conservative option); the user's answer (`/parity:decide`) or, when they delegated,
+a recorded delegated decision changes it. Put the outcome in the issue and PR body
+so the next defect on that surface does not re-litigate it. Never pick silently, and
+never set `as-is`/`upgrade` outside the decision policy of the run contract.
 
 **Decision log.** The default rule is "identical to prod, including prod's
 bugs" — an optimistic add-to-cart with no error UI, a back-in-stock button that
 does nothing, a dead category page. Every exception, and every confirmation that
-a prod bug is kept on purpose, is an owner decision: append it to
+a prod bug is kept on purpose, is an owner decision (or one the owner delegated in
+the run contract, flagged `delegated: true`): append it to
 `state.decisions` with the date, and when it is about one component also put it
 on that plan row (`parity plan set-status <name> as-is --note "<YYYY-MM-DD>:
 <decision>"`) — the plan is committed, the state file is not. Without a dated
@@ -113,9 +116,155 @@ on the deco Studio board — not GitHub issues. Who fixes them is
   `super-agent`); you monitor the run, verify the PR preview with the card's own
   check and the `qa` gate, and ship through the board.
 
-Ask it once, during `discovery`, with `plugin` as the default, and record the
-answer — never pick `board` on the user's behalf. Both are in `phases/triage-fix.md`. The run ends with a `qa-sweep` of the
+`[ask:contract]` — it is one of the contract's scope items, asked in the single
+`discovery` confirmation with `plugin` as the default; never pick `board` on the
+user's behalf. Both are in `phases/triage-fix.md`. The run ends with a `qa-sweep` of the
 candidate (`phases/parity.md`), so the site leaves with its `tests/qa/` suite.
+
+## Run contract — confirm once, then run in a loop
+
+A migration is confirmed **once, up front**, and then runs by itself until `done`.
+The failure this section exists to prevent: a step ends with a summary and a
+question ("should I go on?"), and the session sits idle until a human answers. A
+session resumed headless after a usage limit (`hooks/resume-when-ready.mjs`) has
+nobody to answer at all, so an unattended run stalls silently.
+
+**The one confirmation.** At the end of `discovery` (`phases/discovery.md`, "Run
+contract"), once the source ladder, the target and the inventory are known, send
+ONE message that carries everything the run will need a human for, each item with
+the default you will use, so a bare "ok" accepts all of it. It is the only
+question a migration asks in autonomous mode; whatever is missing goes into it,
+never into a second one.
+
+| Item | Why it is in the contract | Lands in |
+|---|---|---|
+| Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
+| Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
+| Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled | `autonomy.contract.doneWhen`, `parity.target` |
+| Budgets | fix rounds, parallelism, PR size | `budget.*` |
+| Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
+| Out of bounds | what no agent touches, beyond the standing guardrails | `autonomy.contract.outOfBounds` |
+| Authorised actions | outward-facing actions the user pre-approves BY NAME, e.g. `create-repo:owner/name (private)`, `create-site:<slug>` | `autonomy.authorized` |
+| Decision policy | who settles `as-is` / `upgrade` and similar judgement calls during the run | `autonomy.decisions`, `autonomy.onDoubt` |
+
+State it in the user's language, in the chat; persist it in English:
+
+```jsonc
+"autonomy": {
+  "mode": "autonomous",        // "autonomous" once confirmed | "supervised" (the user declined, or no contract yet)
+  "confirmedAt": "<iso>",      // set only from the user's reply to the contract message
+  "decisions": "delegated",    // "delegated" | "owner" — who settles as-is/upgrade and other judgement calls
+  "onDoubt": "conservative",   // the rule applied when delegated: the most conservative option that still advances the work
+  "hardStops": ["create-repo", "deploy", "publish-cms-production", "domain", "delete", "missing-credential"],
+  "authorized": [],            // hard stops the user approved by name inside the contract
+  "contract": { "doneWhen": "…", "measuredAt": "…", "outOfBounds": [] }
+}
+```
+
+`confirmedAt` is written from the user's answer, never assumed and never copied
+from a previous migration. `decisions: "delegated"` is a grant the user makes in
+that message; it is never the default you pick for them. If they say "ask me" →
+`decisions: "owner"`. If they want to approve step by step → `mode: "supervised"`
+and everything below is skipped: the run behaves as it always did.
+
+**A resume does not ask again.** `/parity:resume` (and the headless resume) on a
+state whose `autonomy.confirmedAt` is set re-enters the phase and carries on. No
+contract in state means the run is `supervised` until `discovery` produces one.
+
+### Every "ask the user" is classified
+
+The phase files tag each point where the old flow asked a human with one of three
+markers. A point with no marker is not a question: do not turn it into one.
+
+- **`[ask:contract]`** — covered by the contract. Proceed and cite it (one phrase:
+  "per the run contract: …"). Only the contract message itself (`discovery`) is
+  ever put to the user, and only once.
+- **`[ask:judgement]`** — a call that has a conservative, reversible answer.
+  - `autonomy.decisions: "delegated"` → decide by `onDoubt`, **record it**, go on.
+    The log is the safeguard: this is how the invariant "`as-is` / `upgrade` are
+    user decisions" survives delegation — the user made the decision once, in the
+    contract, and every use of it is written down where it can be reviewed and
+    undone. Through `runner`:
+    `parity event decision --dir <target.dir>/.parity --data '{"surface":"<what>","decision":"<chosen>","delegated":true,"why":"<reason>","reversible":true}'`,
+    an entry in `state.decisions` with the same fields, and for a component the plan row
+    (`parity plan set-status <name> as-is --note "<YYYY-MM-DD>: DELEGATED — <why>; undo: parity plan set-status <name> pending"`).
+    `reversible: false` is not a judgement call — it is a hard stop.
+  - `autonomy.decisions: "owner"` (or `supervised` plus a state that needs it) →
+    **park** the question (below) with the conservative default as `applied` when one
+    exists, or `blocked`, and continue with work it does not block.
+- **`[ask:hard-stop]`** — irreversible or outward-facing and not named in
+  `autonomy.authorized`: creating a repo, creating a hosting site, deploying,
+  publishing CMS content to production, touching a domain, deleting anything, a
+  credential only a person can provide (SSO, `/mcp` login). **Park it**, never
+  guess, continue with everything else.
+
+`onDoubt: "conservative"` means: keep matching prod; do not mark `as-is` /
+`upgrade` / `skipped` on the first sign of a difference — file it as a defect and
+fix it; take the option that costs least to undo; and when a defect has survived its
+cycles (2 review/QA cycles, the round budget), settle it as `as-is` **with the
+numbers in the note**, `delegated: true`, so the run advances and the gap stays
+visible in the final report instead of looping.
+
+**Never silent.** A delegated decision with no log entry is the failure the
+invariant exists for. The final report (and every round file) lists them under their
+own heading, **Delegated decisions**, next to **Parked questions** and **Deferred**.
+
+### Parked questions
+
+A parked question goes to `.parity/questions.jsonl` (append-only, in the target repo
+beside `migration.json`) and the run goes on. Append through `runner`, one line, so
+a second session answering another question never overwrites it:
+
+```
+cat >> <target.dir>/.parity/questions.jsonl <<'EOF'
+{"id":"q-<phase>-<n>","ts":"<iso>","status":"open","kind":"judgement|hard-stop|credential","phase":"<phase>","question":"<one line>","options":["<a>","<b>"],"applied":"<the default the run went on with, or blocked>","blocks":"<what cannot advance until answered>"}
+EOF
+```
+
+then `parity event question-parked --dir <target.dir>/.parity --data '{"id":"q-…"}'`.
+The user answers with `/parity:decide <id> <answer>` (any time, from any session),
+which appends `{"id","ts","status":"answered","answer","by":"user"}`. The last line
+per id wins. `/parity:status` lists the open ones.
+
+When nothing is left that parked questions do not block, emit
+`parity event run-parked --dir <target.dir>/.parity --data '{"reason":"parked|hard-stop|blocked"}'`
+(through `runner`) and end the turn with the round file and the list of open
+questions. That is the one legitimate way for an autonomous run to stop before
+`done`; it is also what lets the Stop hook let go.
+
+### The loop — Claude Code's own mechanism
+
+`hooks/autonomy-loop.mjs` is a `Stop` hook. A `Stop` hook may answer
+`{"decision":"block","reason":"…"}`, which keeps the session working and delivers
+the reason as the next instruction (documented at
+https://code.claude.com/docs/en/hooks#stop-decision-control). Only when a migration
+is active, `autonomy.mode` is `autonomous` and `confirmedAt` is set does it block
+the end of a turn; otherwise it does nothing. You do not call it and you do not need
+to know when it fires: **never end a turn with a question while autonomous** (the
+hook turns it back into a continuation, and a question wastes the turn). It lets the
+turn end when the phase is `done`, after `run-parked`, while background agents run
+(their completion re-invokes you; spinning would only burn context), while a usage
+limit pause is waiting, and after three continuations in a row with no new
+`commit` / `phase-change` / `score` / `decision` / `agent-stop` / `plan-mutation`
+event — it records `stalled` with what it was waiting on.
+
+### Rounds stay short
+
+Measured on a real run: the orchestrator's own context was **65% of all tokens
+after 13 minutes**, and one agent whose only job was waiting for a process cost
+**140k tokens**. So:
+
+- **Waiting is the runner's, in one blocking command, never an agent that polls.**
+  `until [ -f <flag> ] || ! kill -0 <pid> 2>/dev/null; do sleep 20; done; tail -20 <log>`
+  as ONE `runner` call (Bash timeout up to 10 min; re-issue the same single call if it
+  expires). Never prompt an agent to "watch" or "keep checking".
+- **A round summary is at most 15 lines and goes to `.parity/rounds/<n>.md`**
+  (`runner` writes it); chat gets at most 3 lines and the path. Content: PRs
+  with files/lines, score and trend, **Delegated decisions**, **Parked questions**,
+  **Deferred**. Do not restate it in chat.
+- **Do not paste large files into your context.** Read summaries: `parity timeline`,
+  `parity plan status`, a `jq` extract of `report.json` through `runner`. Pass paths
+  to agents instead of contents.
 
 ## State file location
 
@@ -195,8 +344,10 @@ thing forever:
 parity plan set-reference <name> --url <site it came from> --selector "<sel>" --note "<why>" --dir <target.dir>/.parity
 ```
 
-`--note` is required. Only the **user** decides `as-is` / `upgrade` — see
-`skills/migration-orchestrator/phases/pages.md`.
+`--note` is required. `as-is` / `upgrade` are **user decisions** — the user's own, or
+those they delegated in the run contract and that are recorded as `delegated` (see
+"Run contract" above and `skills/migration-orchestrator/phases/pages.md`). An agent
+never sets them on its own authority.
 
 ## Reading a subagent reply
 
@@ -211,6 +362,13 @@ follows the prefix. Never assume the whole message is JSON, and never fall back
 to "the last `{…}` in the reply" — that picked the wrong object every time an
 agent's own output contained JSON, which `parity … --json` and `gh … --json`
 always do.
+
+A reply may carry `"decisions": [{"what","chose","why","reversible"}]`: choices the
+agent made because a documented, reversible one existed. Log each (`parity event
+decision`, with `"delegated":false,"by":"<agent>"`) and list them in the round file;
+a reply that carries `blocked` / `needs_decision` instead is a question to classify
+(above), never to forward to the user as-is. Every dispatch prompt ends with: "Never
+end your reply with a question; report choices in `decisions`."
 
 If no prefixed line is present, re-dispatch the same task **once**. If the second
 reply also lacks one, stop and report the step as unrunnable rather than guessing
@@ -250,7 +408,12 @@ detaches `hooks/resume-when-ready.mjs`, which probes every 10 min and, once the
 limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
 `resume-gave-up` after 8h or 12 pauses in a day. You do nothing: resuming is
 just `/parity:resume`, so keep `migration.json` and the plan current, as you
-already must.
+already must. The resumed session runs headless (`claude --resume <id> -p
+/parity:resume`) with nobody to answer: that is why a confirmed contract matters, and
+why the `Stop` hook above applies to it unchanged (it reads the same files). Claude
+Code loads plugin hooks in `-p` unless `--bare` is passed
+(https://code.claude.com/docs/en/headless); a `-p` run that ends its turn on a
+question has nobody to answer it.
 
 **Optional: account-token failover.** If `PARITY_CLAUDE_TOKEN_DIR` points at a
 directory of two or more long-lived OAuth token files (one file per label, plus
@@ -333,10 +496,10 @@ Either way the source repo is already settled: `migrate-script` hard-requires
 `source.repo`, and `porting` reaches `live-only` ONLY with
 `source.confirmed === "live-only"` — see the source gate in `phases/discovery.md`.
 
-**The stage decides what `triage` is allowed to report**, and it defaults to
+**and it defaults to
 `pages` — closing one page at a time, because a global queue means no page ever
-finishes. Confirm it with the user rather than asking open-ended, and never
-default to something they did not see. `components` is for a from-zero scaffold;
+finishes. It is a contract item (`[ask:contract]`): shown with its default in the
+single `discovery` confirmation, never defaulted to something the user did not see. `components` is for a from-zero scaffold;
 `polish` is for a target whose pages are already closed. In `pages`,
 `state.currentPage` is required. The table and the reasoning are in
 `phases/pages.md`.
@@ -385,8 +548,11 @@ default to something they did not see. `components` is for a from-zero scaffold;
   // Only on a backend change (target.commerce ≠ prod's). `parity catalog` run ids, the detached
   // load's log, and whether the full scope verified. Each run is its own rollback unit.
   "catalog": { "runs": [], "job": null, "verified": false },
+  "autonomy": { "mode": "supervised", "confirmedAt": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
-  "decisions": [],                // [{date, surface, decision, why}] — owner decisions that deviate from (or knowingly keep) prod behaviour
+  "decisions": [],                // [{date, surface, decision, why, delegated?, reversible?}] — owner decisions that deviate from (or knowingly keep) prod behaviour; delegated: true = taken under the run contract
+  // Beside this file: events.jsonl (activity feed), questions.jsonl (parked questions), loop.json
+  // (the Stop hook's no-progress counter — never edit), rounds/<n>.md (one short summary per round).
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports

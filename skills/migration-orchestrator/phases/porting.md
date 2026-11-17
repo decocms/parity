@@ -88,8 +88,10 @@ Via `runner`: run the target's build command, with the tool in
 `conventions.packageManager` (`skills/migration-orchestrator/package-manager.md`).
 A failing install or a peer-dependency error before any edit is that rule's
 section 3, not a job for `builder`. If it fails, spawn a `builder`.
-Repeat until `runner` reports exit 0. Cap at 3 attempts before escalating to
-the user.
+Repeat until `runner` reports exit 0. Cap at 3 attempts, then `[ask:judgement]`
+the build is red: park it with the last error (`blocks`: everything after
+`build-green`) and `run-parked` only if nothing else can advance — a red build
+leaves nothing downstream to measure.
 
 ### nav-strategy
 Migrated sites arrive with plain `<a href>` everywhere → every navigation is a

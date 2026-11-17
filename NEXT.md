@@ -868,3 +868,23 @@ session — the flow is validated.)
 - Unconfirmed in the docs: that `PostToolUse.tool_response.agentId` equals `SubagentStop.agent_id`;
   if it does not, background agents appear as unmatched.
 - The cockpit feed shows the new event types with its generic row; icons are not added.
+
+## Autonomous loop — what is left open
+
+- **Restart the orchestrator with a clean context.** Measured on a real run: the orchestrator's own
+  context was 65% of all tokens after 13 minutes, and an agent whose only job was waiting for a
+  process cost 140k tokens. This change shortens what it writes (round files, no pasted files, one
+  blocking wait) but its context still only grows. Next step: when it passes a threshold, end the turn
+  after writing the round file and let a fresh session continue through `/parity:resume`, which
+  already reads everything from state.
+- **`/parity:sweep`, `/parity:report` and `/parity:catalog`** still ask their own questions: they are
+  standalone commands, not the migration loop, and are not covered by the contract.
+- **Unconfirmed against the docs:** that the Stop hook's `decision: "block"` fires on every turn of a
+  `claude -p` session (the headless page says plugin hooks load unless `--bare`; the Stop page does not
+  mention `-p`), and whether `background_tasks` lists a background subagent from the Agent tool. The
+  hook falls back to the lifecycle events when the list is absent.
+- The parked-question file is written by `runner` with a heredoc, so a malformed line is possible;
+  `parity` has no `question` command yet. Readers count malformed lines and `/parity:status` shows
+  the count.
+- The cockpit renders `question-parked`, `question-answered`, `run-parked` and `stalled` with its
+  generic row.

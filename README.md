@@ -109,7 +109,7 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 
 ## The plugin surface
 
-Seven slash commands, one orchestrator, fifteen specialists.
+Eight slash commands, one orchestrator, fifteen specialists.
 
 | Command | What it does |
 | --- | --- |
@@ -117,6 +117,7 @@ Seven slash commands, one orchestrator, fifteen specialists.
 | `/parity:status` | Current phase, score, component + page counts |
 | `/parity:validate` | Run parity on demand and report the score |
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
+| `/parity:decide` | Answer a question an autonomous run parked (`.parity/questions.jsonl`), or list them |
 | `/parity:report` | Stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Probe the candidate worker's edge-cache gaps |
 | `/parity:sweep` | Monthly QA sweep of a live store: crawl, flows, logged-in area, break-it probes, checkout to Pix → detailed cards on the Studio board; `schedule` creates the control-plane cron job |

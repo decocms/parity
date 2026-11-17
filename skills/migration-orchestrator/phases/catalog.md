@@ -25,11 +25,18 @@ the dispatch rather than loading it here.
    - a new run id.
 
    Record the run under `state.catalog.runs`.
-2. **Decisions.** Show the user the plan summary and the divergence counts from the reply.
-   - Ask the decisions listed in the skill. Record each one in `state.decisions` with its date.
+2. **Decisions.** Put the plan summary and the divergence counts from the reply in the
+   round file.
+   - `[ask:judgement]` The decisions listed in the skill (grouping, colour spec, images,
+     renamed categories) are catalog mapping calls: `delegated` → the skill's documented
+     default for each, logged (`delegated: true`); `owner` → park each, run the POC with
+     the defaults, and do not `load`. Record each in `state.decisions` with its date.
    - Re-run transform → plan after each one.
-3. **Load.** Only once the user approves that plan: dispatch `step: load` with
-   `approved: true`.
+3. **Load.** `[ask:hard-stop]` The first write to a target catalog is outward-facing and
+   hard to undo record by record: dispatch `step: load` with `approved: true` only when
+   `autonomy.authorized` holds `catalog-load:<run id or "all">` (the contract message
+   names it when `catalog` applies). Otherwise park "approve plan `<run>` for load" with
+   the plan path and carry on with porting.
    - It runs detached, so record the log path in `state.catalog.job`.
    - Go back to porting, and check the job between other work with one `runner` call.
 4. **Verify.** When the job ends, dispatch `step: verify` with `--storefront <cand>`.

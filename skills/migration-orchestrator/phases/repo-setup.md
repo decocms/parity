@@ -21,11 +21,17 @@ GitHub repo with a remote, not a loose local tree.
    `target.dir`/`target.repo`. If the clone is already a scaffolded target, you
    are in reconcile-only mode — go back to `reconcile` and skip the rest of this
    phase. If it is empty, continue to the template copy below.
-4. **Does not exist** → confirm with the user in ONE message, then create it:
+4. **Does not exist** → creating it is `[ask:hard-stop]` unless the run contract
+   authorises exactly this repo (`autonomy.authorized` holds
+   `create-repo:<owner>/<slug>`, which `discovery` put in the contract message as
+   "Target repo"). Authorised and matching → create it, citing the contract. Not
+   authorised, or a different name, org or visibility than the contract named →
+   park it (`kind: hard-stop`, `blocks`: everything after this phase), emit
+   `run-parked` with `reason: "hard-stop"`, and end the turn: nothing downstream can
+   advance without a repo. The proposal that goes in the parked question reads:
 
-   > No repo found for `acme`. I'll create `deco-sites/acme-tanstack` (private)
-   > and scaffold it from `deco-sites/storefront-tanstack`. Different name, owner,
-   > or should it be public?
+   > No repo found for `acme`. I would create `deco-sites/acme-tanstack` (private)
+   > and scaffold it from `deco-sites/storefront-tanstack`.
 
    After the template copy + first commit, via `runner`:
    `gh repo create <owner>/<slug> --private --source <dir> --remote origin --push`
@@ -33,8 +39,9 @@ GitHub repo with a remote, not a loose local tree.
    **Private is the default** — a client's storefront is their code, and a repo
    created public cannot be un-leaked. Only go public if the user says so.
 5. Creating the repo needs `gh auth` with write access to that org. If `gh repo
-   create` fails on permissions, say which org and stop — do not fall back to a
-   remote-less local dir, which just moves the failure to the `fix` phase.
+   create` fails on permissions, `[ask:hard-stop]` park a `credential` question naming
+   the org and stop there — do not fall back to a remote-less local dir, which just
+   moves the failure to the `fix` phase.
 
 - **TanStack**: scaffold by **copying the code** from `deco-sites/storefront-tanstack`
   (public) into the new repo — `git clone` it, copy the tree, re-init git and set
@@ -72,8 +79,8 @@ or `skills/target-tanstack-deco/SKILL.md`.
 
 **`tanstack-deco` — two notes its (vendorized) playbook does not carry yet:**
 - **Commerce backend.** Its `Commerce` block assumes VTEX (`@decocms/apps-vtex`).
-  Ask which backend the NEW store runs on and set `target.commerce` — on a
-  replatform it is not prod's. When it is `nuvemshop`, also load
+  `[ask:contract]` The backend the NEW store runs on is part of the contract's target
+  item: set `target.commerce` from it — on a replatform it is not prod's. When it is `nuvemshop`, also load
   `skills/knowledge/commerce/nuvemshop.md` and name it in every `porter`/`fixer`
   dispatch; `skills/knowledge/vtex/cart.md` and the VTEX invoke references then
   do not apply.
