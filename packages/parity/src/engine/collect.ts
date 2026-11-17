@@ -1,6 +1,7 @@
 import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
 import type {
   ClickProbe,
+  FixedElementsProbe,
   ConsoleEntry,
   FirstViewportProbe,
   NetworkEntry,
@@ -17,6 +18,7 @@ import { TOLERANCES } from "../checks/tolerances.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
+import { readFixedElements } from "./fixed-elements-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { summarizeScrollGrowth } from "./scroll-growth.ts";
@@ -1307,6 +1309,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     xRobotsTag,
     pairKey: opts.pairKey,
     ...(clickProbe ? { clickProbe } : {}),
+    ...(fixedElements ? { fixedElements } : {}),
     ...(firstViewport ? { firstViewport } : {}),
     ...(gateProbe ? { gateProbe } : {}),
     ...(scrollGrowth ? { scrollGrowth } : {}),
@@ -1327,6 +1330,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsStats: WebVitalsStats | undefined;
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
+  let fixedElements: FixedElementsProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
   let gateProbe: PageCapture["gateProbe"];
   let scrollGrowth: ScrollGrowth | undefined;
@@ -1361,6 +1365,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     response
       ? await Promise.race([
           readClickProbe(page),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+          ),
+        ])
+      : undefined;
+
+  /** One evaluate, raced like the click probe. */
+  const readFixedElementsCapped = async (): Promise<FixedElementsProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readFixedElements(page),
           new Promise<undefined>((resolve) =>
             setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
           ),
@@ -1435,6 +1450,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         await stage("probes", async () => {
           vitals = await readVitals();
           clickProbe = await readClickProbeCapped();
+          fixedElements = await readFixedElementsCapped();
           firstViewport = await readFirstViewportCapped();
         });
       } else {
@@ -1480,6 +1496,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           // Same point of the capture on both sides: settled, scrolled to the top, and before the
           // autoscroll below, which would move the viewport and any scroll-triggered overlay.
           clickProbe = await readClickProbeCapped();
+          fixedElements = await readFixedElementsCapped();
           firstViewport = await readFirstViewportCapped();
         });
 

@@ -27,7 +27,16 @@ hold those flows: make it with `--record <dir> --flows purchase-journey,plp,pdp`
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.
-- If `round < budget.fixRounds` → go back to `triage`.
+- If `round < budget.fixRounds` → go back to `triage`, and **write the handover**
+  as the last step of the round (after `phase` is `triage` and its `phase-change`
+  event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
+  rather than a paste, holding: the round, merged PRs, open PRs with their gate
+  state, open cards, parked questions, the goldens and the measuring command in use,
+  ports in use, and the next three actions. Stop dev servers and shells you no
+  longer need. An autonomous run's Stop hook restarts the session with an empty
+  context at this boundary (`autonomy.contextRestart`, see SKILL.md) and the new
+  session resumes from this file; if it is missing or older than the round's last
+  commit/score the hook asks for it once, then gives up and the run goes on as it was.
 - Else → `[ask:judgement]` the round budget is spent. Conservative: do not raise it
   and do not loop; record the score and what is still open, `parity event decision`
   (`"surface":"fix-round budget","decision":"advance to benchmark at <score>","delegated":true,

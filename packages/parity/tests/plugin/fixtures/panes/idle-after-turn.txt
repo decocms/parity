@@ -1,0 +1,50 @@
+
+❯ /clear
+
+❯ /parity:resume
+
+  Read 2 files
+
+● Skill(parity:migration-orchestrator)
+  ⎿  Loaded skill
+
+● parity:runner(List worktrees with unfinished work)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● Resuming the migration at phase triage (round 2). The handover says round 2 finished with nothing queued, and the run contract was confirmed earlier, so I won't ask again. I'm checking for worktrees
+  holding unpushed or uncommitted work before dispatching anything new.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "List worktrees with unfinished work" finished · 11s
+
+● The resume is blocked at step 3, so I haven't dispatched any new work.
+
+  What's stuck: the runner's shell call for the worktree check was rejected by the permission system ("permission denied for git worktree operations"). The command is read-only (git worktree list,
+  status, rev-list, log). Until it runs, I can't tell whether an interrupted specialist left unpushed or uncommitted work in a worktree. The rule is never to start a task fresh while a worktree holds
+  its work, so I'm holding off on new dispatches.
+
+  What I know:
+  - Migration is at phase triage, round 2, autonomous, contract confirmed on 2026-01-01. I didn't re-ask.
+  - .parity/rounds/handover.md says "round 2 done. next: nothing (scratch)". The state file and handover agree, so there's no pending work I can identify from them.
+
+  To unblock: either allow the git worktree commands for this repo in /tmp/site/.claude/settings.json (permissions.allow), or run the check yourself with ! git -C /tmp/site worktree
+  list --porcelain. If it prints only the main worktree, or nothing needing recovery, I'll go on to the triage work. Otherwise I'll re-dispatch the owning specialist on each listed worktree.
+
+● Ran 1 stop hook
+  ⎿  Stop hook reported a problem
+     parity autonomous loop (contract confirmed 2026-01-01T00:00:00Z, mode autonomous): the migration is not done (phase `triage`, page `/`, round 2). Do not summarise or ask whether to continue.
+     Continue with the next step of the current phase (/parity:resume semantics: re-read .parity/migration.json and the plan, then dispatch). If nothing can advance, run `parity event run-parked
+     --data '{"reason":"parked|hard-stop|blocked"}'` through runner and end your turn.
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ /compact
+  ⎿  Error during compaction: summarization produced empty response
+
+❯ /compact keep it short
+  ⎿  Error during compaction: summarization produced empty response
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

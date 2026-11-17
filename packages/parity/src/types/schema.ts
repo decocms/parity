@@ -191,6 +191,42 @@ export const ClickProbe = z.object({
 export type ClickProbe = z.infer<typeof ClickProbe>;
 
 /**
+ * One `position: fixed|sticky` element at first-visit state (see `engine/fixed-elements-probe.ts`).
+ * Raw computed-style strings are recorded as the browser serialised them; the check parses them,
+ * so a recording keeps what was there and a parser fix applies to old recordings.
+ */
+export const FixedElement = z.object({
+  position: z.enum(["fixed", "sticky"]),
+  rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
+  top: z.string(),
+  bottom: z.string(),
+  zIndex: z.string(),
+  opacity: z.number(),
+  visibility: z.string(),
+  pointerEvents: z.string(),
+  backgroundColor: z.string(),
+  /** A background-image (gradient, url) is set; its value is not compared. */
+  hasBackgroundImage: z.boolean(),
+  /** `backdrop-filter` (or `-webkit-`) as serialised; `none` when absent. */
+  backdropFilter: z.string(),
+  hasBoxShadow: z.boolean(),
+  borderBottomWidth: z.number(),
+  borderBottomColor: z.string(),
+  /** Pairing and message only: tag, role attribute, aria-label, first visible text (trimmed). */
+  landmark: z.object({ tag: z.string(), role: z.string(), label: z.string() }),
+});
+export type FixedElement = z.infer<typeof FixedElement>;
+
+export const FixedElementsProbe = z.object({
+  viewportWidth: z.number(),
+  viewportHeight: z.number(),
+  elements: z.array(FixedElement),
+  /** More qualifying elements than the cap, or the DOM scan stopped early: absence is not evidence. */
+  truncated: z.boolean(),
+});
+export type FixedElementsProbe = z.infer<typeof FixedElementsProbe>;
+
+/**
  * What a section holds, counted the same way on the server HTML and on the final DOM (see
  * `engine/first-viewport-probe.ts`): visible text characters (script/style/noscript/template
  * excluded, so a serialized payload never counts), links, images, form fields.
@@ -362,6 +398,13 @@ export const PageCapture = z.object({
    * "nothing blocks".
    */
   clickProbe: ClickProbe.optional(),
+  /**
+   * Fixed/sticky elements and their computed styles at first-visit state (scrollY 0, settled,
+   * before the autoscroll). Absent on recordings made before it existed, when the probe threw, or
+   * when the page never answered: `fixed-style-parity` reads absence as "cannot judge", never as
+   * "no fixed elements".
+   */
+  fixedElements: FixedElementsProbe.optional(),
   /**
    * Per-section "server HTML vs final DOM" summary for the sections of this page (see
    * `engine/first-viewport-probe.ts`). Absent on recordings made before it existed, when the
@@ -568,6 +611,13 @@ export const Issue = z.object({
    * and CI gates should treat them as informational. Issue #47.
    */
   inconclusive: z.boolean().optional(),
+  /**
+   * Cross-check root cause: issues from DIFFERENT checks that name the same defect carry the same
+   * value and fold into one group in `topIssues` / the report (display only: ids, scoring and
+   * baselines are untouched, and neither issue is suppressed). Example: a sort that does nothing is
+   * seen by `plp-controls` (browser) and by `plp-sorting` (server HTML).
+   */
+  rootCause: z.string().optional(),
   /**
    * Set when a scoped `.parityignore` `expectedDivergences` entry matched: the user accepted this
    * difference as-is (#481). Still reported; left out of the headline score, kept in `rawScore`.

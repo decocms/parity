@@ -346,6 +346,23 @@ useful:
 - **Order next steps by cost and dependency, not severity.** The reader wants to know what can
   start tomorrow.
 
+## Fixed elements probe: `PageCapture.fixedElements`
+
+Additive and optional, captured at the same point as the click probe (settled, scrollY 0, before
+the autoscroll). Absent on reports and recordings from before it existed, on a page that never
+answered, and when the probe threw. `fixed-style-parity` reads absence as "cannot judge"
+(inconclusive), never as "no fixed elements".
+
+`{ viewportWidth, viewportHeight, elements[], truncated }`: every OUTERMOST `position: fixed|sticky`
+element that intersects the viewport at load (off-canvas drawers are skipped) and is at least 300 px (or 25% of the viewport) wide, largest first, at most 12 (`truncated` says
+more existed). Per element: `rect`, `position`, `top`/`bottom`, `zIndex`, `opacity`, `visibility`,
+`pointerEvents`, raw `backgroundColor`, `hasBackgroundImage`, raw `backdropFilter` (`-webkit-`
+fallback, `none` when absent), `hasBoxShadow`, `borderBottomWidth`/`borderBottomColor` and a
+`landmark` (`tag`, `role`, `label` = aria-label or first visible text, trimmed). No class names or
+selectors are recorded: they differ between stacks and pairing never uses them. Colours stay as the
+browser serialised them; parsing is in the check, so a parser fix applies to old recordings. One
+`evaluate`, no navigation (measured cost in the PR that added it).
+
 ## Click probe: `PageCapture.clickProbe`
 
 Additive and optional. Present on a captured page (flows, visual and extra passes, every

@@ -18,6 +18,7 @@ import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-err
 import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
 import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
 import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
+import { fixedStyleParity as fixedStyleParityRaw } from "./fixed-style-parity.ts";
 import { fontParity as fontParityRaw } from "./font-parity.ts";
 import { footerLinksHealth as footerLinksHealthRaw } from "./footer-links-health.ts";
 import { htmlStructuralDiff as htmlStructuralDiffRaw } from "./html-structural.ts";
@@ -83,6 +84,8 @@ const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
 const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
 // Same reasoning: a never-answered side has no probe, and the guard gives the shared wording.
 const firstViewportSsr = withCapturedPairs(firstViewportSsrRaw);
+// Same: a never-answered side has no probe; the guard supplies the shared wording and caveat.
+const fixedStyleParity = withCapturedPairs(fixedStyleParityRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
@@ -148,6 +151,7 @@ export const ALL_CHECKS: Check[] = [
   notFoundParity,
   cookieCepModalCls,
   clickBlockerParity,
+  fixedStyleParity,
   firstViewportSsr,
   pdpGalleryRelated,
   footerLinksHealth,
@@ -206,6 +210,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "not-found-parity": notFoundParity,
   "cookie-cep-modal-cls": cookieCepModalCls,
   "click-blocker-parity": clickBlockerParity,
+  "fixed-style-parity": fixedStyleParity,
   "first-viewport-ssr": firstViewportSsr,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,

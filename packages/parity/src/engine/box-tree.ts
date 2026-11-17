@@ -66,6 +66,10 @@ export const BOX_TREE_KEYS: ReadonlyArray<string> = [
   "opacity",
   "z-index",
   "transform",
+  // Invisible to every pixel pass of an element that is faded out at load, and a visible change on
+  // a translucent bar (blur vs none). `getPropertyValue` resolves the unprefixed name; one more
+  // property per node, about 3% more reads.
+  "backdrop-filter",
 ];
 
 /** Attributes that identify a node across two different stacks, best first. */

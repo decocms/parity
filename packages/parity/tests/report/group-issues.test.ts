@@ -124,3 +124,29 @@ describe("rankTopIssues", () => {
     expect(rankTopIssues(many).length).toBe(10);
   });
 });
+
+describe("groupIssues: rootCause", () => {
+  const mk = (
+    check: string,
+    severity: "high" | "low",
+    id: string,
+    summary: string,
+    rootCause?: string,
+  ) => ({ id, check, severity, category: "functional", summary, rootCause }) as never;
+
+  it("folds two checks that name one defect into one group, ranked by the worst, neither suppressed", () => {
+    const g = groupIssues([
+      mk("plp-sorting", "low", "a", "same order for every option", "plp-sort-no-reorder:/x"),
+      mk("plp-controls", "high", "b", "sort does not reorder", "plp-sort-no-reorder:/x"),
+      mk("plp-controls", "high", "c", "sort does not reorder", "plp-sort-no-reorder:/other"),
+    ]);
+    expect(g).toHaveLength(2);
+    const folded = g.find((x) => x.count === 2)!;
+    expect(folded.severity).toBe("high");
+    expect(folded.sample.id).toBe("b");
+  });
+
+  it("leaves issues without a rootCause on the old key", () => {
+    expect(groupIssues([mk("c", "low", "1", "x"), mk("d", "low", "2", "x")])).toHaveLength(2);
+  });
+});

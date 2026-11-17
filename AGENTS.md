@@ -41,7 +41,7 @@ packages/parity/src/
   cli.ts            commander wiring; every command is a file in commands/
   commands/         one file per CLI verb (run, capture, plan, section, vitals, cms…)
   engine/           browser, capture, flows/, selectors, normalize, verdict, lighthouse
-  checks/           46 checks — one file each, registered in checks/index.ts
+  checks/           44 checks — one file each, registered in checks/index.ts
   diff/             pairwise comparators (dom, visual, network, cache, vitals, sitemap…)
   audit/            single-site absolute checks (console, images, network, seo, vitals)
   migrate/          the capture: theme, assets, interactions, plan, sources/, targets/, vtex/

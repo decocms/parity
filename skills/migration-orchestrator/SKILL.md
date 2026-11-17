@@ -157,7 +157,8 @@ State it in the user's language, in the chat; persist it in English:
   "onDoubt": "conservative",   // the rule applied when delegated: the most conservative option that still advances the work
   "hardStops": ["create-repo", "deploy", "publish-cms-production", "domain", "delete", "missing-credential"],
   "authorized": [],            // hard stops the user approved by name inside the contract
-  "contract": { "doneWhen": "…", "measuredAt": "…", "outOfBounds": [] }
+  "contract": { "doneWhen": "…", "measuredAt": "…", "outOfBounds": [] },
+  "contextRestart": { "mode": "round", "contextTokens": 150000 }  // optional, defaulted: "round" | "context" | "off" (see "Context restart")
 }
 ```
 
@@ -247,6 +248,35 @@ turn end when the phase is `done`, after `run-parked`, while background agents r
 limit pause is waiting, and after three continuations in a row with no new
 `commit` / `phase-change` / `score` / `decision` / `agent-stop` / `plan-mutation`
 event — it records `stalled` with what it was waiting on.
+
+### Context restart — a fresh main thread at each round boundary
+
+The main thread re-reads its whole conversation every turn; on a long run that was
+the largest single cost (about 51M tokens in one round, against less than half that
+for all agents together). Everything a new session needs is on disk, so
+`hooks/autonomy-loop.mjs` restarts the session with an empty context when a round
+ends. `autonomy.contextRestart` (optional; old state files default it):
+
+- `mode: "round"` (the default for an autonomous run): at every round boundary.
+- `mode: "context"`: only when the main thread's context is above `contextTokens`
+  (default 150000, a guess to tune with the orchestrator block of `parity timeline`).
+- `mode: "off"`, and any supervised run: never.
+
+The boundary is decided from files, not from you: `state.round` moved past the
+round of the last restart (`loop.json#restartRound`), `phase` is back at `triage`,
+no agent of this session started without stopping, no detached job with a live pid,
+no usage-limit pause, and `.parity/rounds/handover.md` is newer than the last
+`commit` / `phase-change` / `score` event. If the round advanced but the handover
+is missing or stale, the hook blocks the stop **once** asking for it; **you write the
+handover at the end of every round** (`phases/parity.md`), so that normally
+never fires. Still missing on the next stop: no restart, a `context-restart-skipped`
+event, the run goes on as before. Then the hook ends the turn and
+`hooks/context-restart.mjs` (detached) restarts: in tmux it sends `/clear` and
+`/parity:resume` to the same pane once it shows an idle prompt (never into a
+dialog); elsewhere it starts a fresh `claude -p /parity:resume` logging to
+`.parity/resume.log`; with neither, nothing happens. Events: `context-restart`
+`{round, contextTokens, via, sessionBefore}`, `context-restart-skipped`
+`{round, reason}`. Do not call any of it; do not restart yourself.
 
 ### Rounds stay short
 
@@ -552,7 +582,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
   "decisions": [],                // [{date, surface, decision, why, delegated?, reversible?}] — owner decisions that deviate from (or knowingly keep) prod behaviour; delegated: true = taken under the run contract
   // Beside this file: events.jsonl (activity feed), questions.jsonl (parked questions), loop.json
-  // (the Stop hook's no-progress counter — never edit), rounds/<n>.md (one short summary per round).
+  // (the Stop hook's no-progress counter and context-restart guard — never edit), rounds/<n>.md (one short summary per round), rounds/handover.md (what a context restart resumes from).
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,
   // NOT here. Flip status via `parity plan set-status` (see "Plan file" above).
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports

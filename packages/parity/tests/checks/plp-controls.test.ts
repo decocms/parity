@@ -408,3 +408,15 @@ describe("plp-controls: single-site (parity e2e)", () => {
     expect(r.status).toBe("skipped");
   });
 });
+
+describe("plp-controls: root cause shared with plp-sorting", () => {
+  it("tags sort:no-reorder with the listing's sort root cause, and nothing else", () => {
+    const r = run(
+      [filters("prod", OPENS), sort("prod", REACTS)],
+      [filters("cand", DEAD), sort("cand", sortOf({ after: BEFORE }))],
+    );
+    const byId = Object.fromEntries(live(r).map((i) => [i.id.split(":").slice(2).join(":"), i]));
+    expect(byId["sort:no-reorder"]!.rootCause).toBe("plp-sort-no-reorder:/relogio/masculino");
+    expect(byId["filters:dead-control"]!.rootCause).toBeUndefined();
+  });
+});

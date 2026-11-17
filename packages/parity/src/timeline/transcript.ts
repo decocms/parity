@@ -33,6 +33,13 @@ export interface TranscriptUsage {
   lastInput: number;
   /** One entry per message, for attributing spend to a phase or round by time. */
   messages: Array<{ ts: number; tokens: Tokens; model?: string }>;
+  /**
+   * Compaction markers (`type: "system", subtype: "compact_boundary"`, with
+   * `compactMetadata.preTokens` = the context size it compacted). Empty means
+   * "no marker seen", which is NOT the same as "never compacted": the markers
+   * are not part of any documented transcript contract.
+   */
+  compactions: Array<{ ts: number; preTokens?: number }>;
   /** Estimate of what entered the context per tool: result text length, NOT billed tokens. */
   tools: Record<string, { calls: number; resultBytes: number }>;
 }
@@ -86,6 +93,7 @@ export function parseTranscript(text: string): TranscriptUsage | null {
   const toolNames = new Map<string, string>();
   const seenResults = new Set<string>();
   const tools: TranscriptUsage["tools"] = {};
+  const compactions: TranscriptUsage["compactions"] = [];
   let anon = 0;
 
   for (const line of text.split("\n")) {
@@ -98,7 +106,14 @@ export function parseTranscript(text: string): TranscriptUsage | null {
       continue;
     }
     const m = o?.message;
-    if (o?.type === "assistant" && m && typeof m === "object") {
+    if (o?.type === "system" && o.subtype === "compact_boundary") {
+      const ts = Date.parse(o.timestamp);
+      const pre = o.compactMetadata?.preTokens;
+      compactions.push({
+        ts: Number.isFinite(ts) ? ts : 0,
+        preTokens: typeof pre === "number" && Number.isFinite(pre) ? pre : undefined,
+      });
+    } else if (o?.type === "assistant" && m && typeof m === "object") {
       for (const b of Array.isArray(m.content) ? m.content : []) {
         if (b?.type === "tool_use" && typeof b.id === "string" && !toolNames.has(b.id)) {
           toolNames.set(b.id, String(b.name));
@@ -146,6 +161,7 @@ export function parseTranscript(text: string): TranscriptUsage | null {
     firstInput: inputSide(first.tokens),
     lastInput: inputSide(last.tokens),
     messages,
+    compactions,
     tools,
   };
 }
@@ -200,6 +216,10 @@ export function mergeUsage(
     firstInput: side(first.tokens),
     lastInput: side(last.tokens),
     messages,
+    compactions: list
+      .flatMap((u) => u.compactions)
+      .filter((c) => c.ts >= from && c.ts <= to)
+      .sort((a, b) => a.ts - b.ts),
     tools,
   };
 }

@@ -127,14 +127,7 @@ export function readFilter(step: StepCapture | undefined): { state: FilterState;
   return { state: "dead", why: "the click opened nothing" };
 }
 
-type SortState =
-  | "reacts"
-  | "dead"
-  | "unchanged"
-  | "shifted"
-  | "blocked"
-  | "missing"
-  | "unknown";
+type SortState = "reacts" | "dead" | "unchanged" | "shifted" | "blocked" | "missing" | "unknown";
 
 export interface SortRead {
   state: SortState;
@@ -213,4 +206,13 @@ export function readSort(step: StepCapture | undefined): SortRead {
     default:
       return { ...out, state: "unknown", why: "fewer than 2 products to compare" };
   }
+}
+
+/** Root-cause key of "the sort on this listing does nothing", shared by `plp-controls` and `plp-sorting`. */
+export function sortRootCauseOf(url: string): string {
+  let path = url;
+  try {
+    path = new URL(url).pathname;
+  } catch {}
+  return `plp-sort-no-reorder:${path}`;
 }

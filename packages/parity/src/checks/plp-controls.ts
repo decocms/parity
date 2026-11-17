@@ -10,6 +10,7 @@ import {
   priceInversions,
   readFilter,
   readSort,
+  sortRootCauseOf,
 } from "./lib/plp-controls.ts";
 import { urlPageKey } from "./lib/pairing.ts";
 import { looksLikePlpUrl } from "./plp-pagination.ts";
@@ -126,6 +127,11 @@ export function plpControls(ctx: CheckContext): CheckResult {
         check: "plp-controls",
         summary: `[${viewport}] ${v.summary}`,
         ...(v.details ? { details: v.details } : {}),
+        // plp-sorting (server HTML) can file its own "same order for every option" on this listing:
+        // one defect, so the report folds them.
+        ...(control === "sort" && v.id === "no-reorder"
+          ? { rootCause: sortRootCauseOf(listingUrl(prodFlow ?? candFlow)) }
+          : {}),
       });
     }
   }

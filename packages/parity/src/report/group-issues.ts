@@ -45,10 +45,18 @@ export function normalizeSummary(summary: string): string {
 export function groupIssues(issues: Issue[]): IssueGroup[] {
   const groups = new Map<string, IssueGroup>();
   for (const issue of issues) {
-    const key = `${issue.check}::${issue.severity}::${normalizeSummary(issue.summary)}`;
+    // A shared `rootCause` folds across checks and severities: two checks naming one defect are one
+    // row, ranked by the worst of them and shown with its highest-severity member as the sample.
+    const key = issue.rootCause
+      ? `root::${issue.rootCause}`
+      : `${issue.check}::${issue.severity}::${normalizeSummary(issue.summary)}`;
     const existing = groups.get(key);
     if (existing) {
       existing.count++;
+      if (SEVERITY_RANK[issue.severity] < SEVERITY_RANK[existing.severity]) {
+        existing.sample = issue;
+        existing.severity = issue.severity;
+      }
       if (issue.page && !existing.pages.includes(issue.page)) existing.pages.push(issue.page);
     } else {
       groups.set(key, {
