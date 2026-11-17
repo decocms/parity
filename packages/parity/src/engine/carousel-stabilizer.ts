@@ -14,8 +14,7 @@ import type { Page } from "playwright";
  * layer 1 misses `element.animate()` entirely, which is why the hook also pins
  * the Web Animations API and media elements):
  *  1. INIT SCRIPT (loaded once per BrowserContext): runs before any page JS,
- *     stubs `setInterval`/`setTimeout` callbacks that mutate carousel state,
- *     and provides a global `window.__parityStabilizeCarousels()` hook.
+ *     sets the `__parityCarouselStop` flag and provides a global `window.__parityStabilizeCarousels()` hook.
  *  2. PRE-SCREENSHOT call (per shot): the test harness invokes the hook
  *     right before `page.screenshot`, forcing every known carousel back to
  *     slide 0 via the library's API (Swiper, Splide, slick) or a generic
@@ -126,6 +125,36 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
       }
     } catch (_) {}
 
+    // 5b. Hand-rolled transform tracks — a list moved by an inline
+    //     translateX inside a clipping parent, no library, no scrollLeft, no
+    //     data-section name. Seen live on a shelf ("home-slider") whose track
+    //     rested at -62px on one load and -58 or -51.5 on the next, same host:
+    //     the offset is computed during layout, so two captures of identical
+    //     code disagree by a few px and every slide reads as moved. Slide 0
+    //     for this kind of slider is translate 0, the same pin layers 1-5 apply.
+    //
+    //     Narrow on purpose: inline style only (where JS sliders write it, and
+    //     a cheap selector instead of a computed-style scan), a pure
+    //     horizontal translation, at least two children, content wider than
+    //     a parent that clips it. A drawer parked off-screen is one panel no
+    //     wider than its container, and must keep its transform.
+    try {
+      var moved = document.querySelectorAll('[style*="translate"]');
+      for (var t = 0; t < moved.length; t++) {
+        var track = moved[t];
+        var parent = track.parentElement;
+        if (!parent || track.children.length < 2) continue;
+        var m = /^matrix\\(1, 0, 0, 1, (-?[\\d.]+), 0\\)$/.exec(getComputedStyle(track).transform);
+        if (!m || Number(m[1]) === 0) continue;
+        var ox = getComputedStyle(parent).overflowX;
+        if (ox !== 'hidden' && ox !== 'clip') continue;
+        if (track.scrollWidth <= parent.clientWidth) continue;
+        track.style.transition = 'none';
+        track.style.transform = 'none';
+        counts.generic++;
+      }
+    } catch (_) {}
+
     // 6. Web Animations API — everything above is library-specific or
     //    setInterval-driven, and neither reaches an animation started with
     //    element.animate() or a CSS animation whose currentTime the page
@@ -142,8 +171,20 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
         var anims = document.getAnimations();
         for (var a = 0; a < anims.length; a++) {
           try {
+            // A CSS transition is a one-shot move to a state the DOM already
+            // committed (a class/attribute flipped). Rewinding it to frame 0
+            // freezes the UI in the state it is LEAVING: the purchase journey
+            // screenshots right after add-to-cart, and oficina's minicart
+            // drawer stayed parked off-screen for every later step. Finishing
+            // is just as deterministic and shows the state the page is in.
+            if (anims[a].transitionProperty !== undefined && typeof anims[a].finish === 'function') {
+              anims[a].finish();
+              counts.animations++;
+              continue;
+            }
             anims[a].currentTime = 0;
             anims[a].pause();
+            (window.__parityPausedAnims = window.__parityPausedAnims || []).push(anims[a]);
             counts.animations++;
           } catch (_) {}
         }
@@ -169,6 +210,24 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
     //    that check this flag before mutating slide index).
     window.__parityCarouselStop = true;
     return counts;
+  };
+
+  // Undo layer 6 once the screenshot is taken. A flow keeps using the page
+  // after its screenshot, and an animation left paused at frame 0 is UI that
+  // never arrives: oficina's minicart drawer, caught sliding in by the
+  // add-to-cart shot, stayed parked off-screen and checkout was unreachable.
+  // Finite animations jump to their end state; looping ones resume.
+  window.__parityReleaseAnimations = function () {
+    var list = window.__parityPausedAnims || [];
+    window.__parityPausedAnims = [];
+    for (var i = 0; i < list.length; i++) {
+      try {
+        var t = list[i].effect && list[i].effect.getComputedTiming ? list[i].effect.getComputedTiming() : null;
+        if (t && isFinite(t.endTime)) list[i].finish();
+        else list[i].play();
+      } catch (_) {}
+    }
+    return list.length;
   };
 })();
 `.trim();
@@ -245,4 +304,19 @@ export async function stabilizeCarousels(page: Page): Promise<StabilizeResult> {
   } catch {
     return empty;
   }
+}
+
+/**
+ * Let the animations the last {@link stabilizeCarousels} call paused run again.
+ * Call it after the screenshot whenever the page stays in use — see the
+ * in-page `__parityReleaseAnimations` for why. Never throws.
+ */
+export async function releaseAnimations(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      const fn = (window as unknown as { __parityReleaseAnimations?: () => number })
+        .__parityReleaseAnimations;
+      return fn ? fn() : 0;
+    })
+    .catch(() => 0);
 }

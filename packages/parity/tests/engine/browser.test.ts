@@ -86,3 +86,65 @@ describe("newContext / noCache CDP wiring (issue #186)", () => {
     await expect(result.newPage()).resolves.toBeDefined();
   });
 });
+
+describe("newContext / storageState", () => {
+  it("forwards the file so a logged-in page is not measured as /login", async () => {
+    const { ctx } = makeMockContext();
+    const browser = makeMockBrowser(ctx);
+
+    await newContext(browser, { viewport: "desktop", storageState: ".auth/prod.json" });
+    expect(browser.newContext).toHaveBeenCalledWith(
+      expect.objectContaining({ storageState: ".auth/prod.json" }),
+    );
+  });
+
+  it("sends none when unset (anonymous stays the default)", async () => {
+    const { ctx } = makeMockContext();
+    const browser = makeMockBrowser(ctx);
+
+    await newContext(browser, { viewport: "desktop" });
+    expect(browser.newContext).toHaveBeenCalledWith(
+      expect.not.objectContaining({ storageState: expect.anything() }),
+    );
+  });
+});
+
+describe("newContext / hideScrollbars", () => {
+  it("injects the scrollbar-hiding style only when asked", async () => {
+    const off = makeMockContext();
+    await newContext(makeMockBrowser(off.ctx), { viewport: "desktop" });
+    const on = makeMockContext();
+    await newContext(makeMockBrowser(on.ctx), { viewport: "desktop", hideScrollbars: true });
+
+    const scripts = (c: { ctx: BrowserContext }) =>
+      (c.ctx.addInitScript as unknown as ReturnType<typeof vi.fn>).mock.calls
+        .map(([a]) => (a as { content: string }).content)
+        .filter((x) => x.includes("scrollbar-width"));
+    expect(scripts(off)).toHaveLength(0);
+    expect(scripts(on)).toHaveLength(1);
+  });
+});
+
+describe("newContext / animation freeze (#467)", () => {
+  const freezeScripts = (c: { ctx: BrowserContext }) =>
+    (c.ctx.addInitScript as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .map(([a]) => (a as { content: string }).content)
+      .filter((x) => x.includes("animation-duration"));
+
+  it("waits for documentElement instead of appending at document_start", async () => {
+    const m = makeMockContext();
+    await newContext(makeMockBrowser(m.ctx), { viewport: "desktop" });
+    const scripts = freezeScripts(m);
+    expect(scripts).toHaveLength(1);
+    // The old `(document.head || document.documentElement).appendChild` threw on
+    // null at document_start and the catch swallowed it — the style never landed.
+    expect(scripts[0]).toContain("MutationObserver");
+    expect(scripts[0]).not.toContain("document.head ||");
+  });
+
+  it("is skipped when the caller measures motion (keepMotion)", async () => {
+    const m = makeMockContext();
+    await newContext(makeMockBrowser(m.ctx), { viewport: "desktop", keepMotion: true });
+    expect(freezeScripts(m)).toHaveLength(0);
+  });
+});

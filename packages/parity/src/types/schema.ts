@@ -26,6 +26,11 @@ export const FlowName = z.enum([
   "cart-interactions",
   "login",
   "spa-navigation",
+  // `parity sweep` flows. They run AFTER `login` in the same browser context, so the account
+  // area and the checkout see the session the login flow opened — no storage-state plumbing.
+  "account-area",
+  "adversarial",
+  "checkout",
 ]);
 export type FlowName = z.infer<typeof FlowName>;
 
@@ -37,6 +42,8 @@ export const WebVitals = z.object({
   cls: z.number().nullable(),
   fcp: z.number().nullable(),
   ttfb: z.number().nullable(),
+  /** The document came from the browser HTTP cache, so `ttfb` is not a server time (#190). */
+  ttfbCached: z.boolean().optional(),
   inp: z.number().nullable(),
   /** Total Blocking Time — Lighthouse-only (the Playwright collector can't measure it). */
   tbt: z.number().nullable().optional(),
@@ -130,6 +137,145 @@ export const NetworkEntry = z.object({
 });
 export type NetworkEntry = z.infer<typeof NetworkEntry>;
 
+export const ServingStack = z.enum(["fresh", "tanstack", "unknown"]);
+export type ServingStack = z.infer<typeof ServingStack>;
+
+export const VariantFingerprint = z.object({
+  stack: ServingStack,
+  /** The markers behind `stack`: `x-powered-by=…`, `fresh:__FRSH_STATE`, `cookie:_deco_bucket` (names, never values). */
+  signals: z.array(z.string()),
+});
+export type VariantFingerprint = z.infer<typeof VariantFingerprint>;
+
+/**
+ * One sampled viewport point of the click probe (see `engine/click-probe.ts`). Everything a check
+ * needs to judge "would a click here reach the page?" without a browser, so `replay` and
+ * `--golden` can re-judge it.
+ */
+export const ClickProbePoint = z.object({
+  /** Viewport px the point was sampled at. Both sides sample the same fractions of their viewport. */
+  x: z.number(),
+  y: z.number(),
+  /** Description of `document.elementFromPoint` (tag#id.class), null when nothing was hit. */
+  hit: z.string().nullable(),
+  /** Computed `pointer-events` of the hit element. */
+  pointerEvents: z.string(),
+  /**
+   * The hit element's overlay chain (hit up to the overlay root) paints something at this point:
+   * a non-transparent background, border, text, image/media, or a modal dialog's `::backdrop`.
+   * False is "the click lands on something the user cannot see".
+   */
+  paints: z.boolean(),
+  /** Nearest overlay ancestor of the hit, or null when the hit is ordinary page content. */
+  overlay: z
+    .object({
+      /** Stable selector-ish description (tag#id.class1.class2[role]), never a full path. */
+      selector: z.string(),
+      kind: z.enum(["fixed", "dialog", "top-layer", "absolute-cover"]),
+      /** Share (0-1) of the viewport the overlay's box covers; 1 for a modal dialog (page inert). */
+      coverage: z.number(),
+    })
+    .nullable(),
+  /** First page element stacked beneath the overlay at this point, null when only html/body is. */
+  under: z.string().nullable(),
+  /** First interactive element (link, button, input...) stacked beneath the overlay, if any. */
+  underInteractive: z.string().nullable(),
+});
+export type ClickProbePoint = z.infer<typeof ClickProbePoint>;
+
+export const ClickProbe = z.object({
+  viewportWidth: z.number(),
+  viewportHeight: z.number(),
+  points: z.array(ClickProbePoint),
+});
+export type ClickProbe = z.infer<typeof ClickProbe>;
+
+/**
+ * What a section holds, counted the same way on the server HTML and on the final DOM (see
+ * `engine/first-viewport-probe.ts`): visible text characters (script/style/noscript/template
+ * excluded, so a serialized payload never counts), links, images, form fields.
+ */
+export const SectionContent = z.object({
+  text: z.number(),
+  links: z.number(),
+  images: z.number(),
+  inputs: z.number(),
+});
+export type SectionContent = z.infer<typeof SectionContent>;
+
+export const FirstViewportSection = z.object({
+  /** Display name: the section's manifest key basename, else its landmark, else its tag. */
+  name: z.string(),
+  /** Stable identity for pairing across sides: manifest keys inside the section (wrapper's own key dropped). */
+  keys: z.array(z.string()),
+  /** `header` | `main` | `footer` | `nav` when the section is or contains one, else null. */
+  landmark: z.string().nullable(),
+  /** Share (0-1) of the viewport area the section covers in the final render; 0 below the fold. */
+  share: z.number(),
+  /** The section in the final DOM, at first-visit state. */
+  final: SectionContent,
+  /** The same section in the navigation response's raw HTML; null when the server HTML has no counterpart. */
+  server: SectionContent.nullable(),
+});
+export type FirstViewportSection = z.infer<typeof FirstViewportSection>;
+
+export const FirstViewportProbe = z.object({
+  viewportWidth: z.number(),
+  viewportHeight: z.number(),
+  /** Length of the raw navigation response the server side was measured on. 0 = nothing to compare with. */
+  serverChars: z.number(),
+  sections: z.array(FirstViewportSection),
+});
+export type FirstViewportProbe = z.infer<typeof FirstViewportProbe>;
+
+/**
+ * What the autoscroll saw of a page that may append content as it is scrolled (infinite scroll,
+ * load-more-on-scroll). `grew`: the height kept rising at the bottom, repeatedly and by whole rows
+ * (not a settle, not one late section). `stoppedBy`: `cap` = the growth-event budget ended the
+ * scroll, `depth` = the gate's fixed scroll depth was reached (a bounded read, independent of how much the page would append), `end` = height stopped rising, `budget` = time ran out. Absent = the page was not
+ * scrolled or the recording predates it; never read as "bounded".
+ */
+export const ScrollGrowth = z.object({
+  grew: z.boolean(),
+  initialHeight: z.number(),
+  finalHeight: z.number(),
+  steps: z.number(),
+  growthEvents: z.number(),
+  /** Interactive elements (`INTERACTIVE_SELECTOR`) at the moment the scroll stopped, before any in-flight batch landed. */
+  interactiveAtStop: z.number().optional(),
+  stoppedBy: z.enum(["end", "cap", "depth", "budget"]),
+  /** Viewport heights the scroll was limited to (the gate). Absent = walked to the end of the page. */
+  depthViewports: z.number().optional(),
+});
+export type ScrollGrowth = z.infer<typeof ScrollGrowth>;
+
+/**
+ * Where one capture's wall-clock went (`parity run --timings`; always recorded, it is a handful of
+ * numbers). Additive: absent on recordings made before it existed, and on captures that did not go
+ * through `capturePage`. Nothing judges on it.
+ */
+export const CaptureTimings = z.object({
+  /** Milliseconds per capture stage (goto, load, networkidle, settle, probes, scroll, postScroll, carousel, skeletonWait, screenshot, html, flush). */
+  stages: z.record(z.string(), z.number()),
+  /** The autoscroll's own account of itself; absent when the page was not scrolled. */
+  scroll: z
+    .object({
+      steps: z.number(),
+      durationMs: z.number(),
+      /** Total time the loop waited for skeleton placeholders between steps. */
+      skeletonWaitMs: z.number(),
+      /** Steps that waited at all / steps that waited the whole cap and still saw a placeholder. */
+      skeletonWaitSteps: z.number(),
+      skeletonCapHits: z.number(),
+      /** Placeholder kinds (tag + class) the step wait gave up on: used the whole cap repeatedly and never net-cleared. */
+      skeletonGaveUp: z.number().optional(),
+    })
+    .optional(),
+  /** Captures in flight (this one included) when it started: the concurrency actually achieved. */
+  concurrentAtStart: z.number().optional(),
+});
+export type CaptureTimings = z.infer<typeof CaptureTimings>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -147,6 +293,12 @@ export const PageCapture = z.object({
    * report.json files written after that strip. Issue #411.
    */
   html: z.string().optional(),
+  /**
+   * The page answered (status > 0) but its HTML could not be read — `page.content()` threw or
+   * outlived its cap, even after one retry. `html` is then "", which is NOT an empty page: HTML
+   * checks must treat this side as unread (inconclusive), never as a page with no links/meta.
+   */
+  htmlSnapshotFailed: z.boolean().optional(),
   /** Representative value per metric — the median across runs when captured with `runs > 1`, else the single sample. */
   vitals: WebVitals,
   /** Full per-metric stats (median/p75/min/max + raw samples), present only when captured with `runs > 1`. Issue #179. */
@@ -180,6 +332,60 @@ export const PageCapture = z.object({
    * instead of one comparison. Set by an explicit page pair; absent otherwise.
    */
   pairKey: z.string().optional(),
+  /**
+   * Which capture pass of `parity run` produced this page: `extra` (the extra-vitals pass, which
+   * captures with `skipScreenshot`, so `screenshotPath` names a file that was never written) or
+   * `visual` (the visual-diff pass). Absent = captured by a flow. `--golden` reads it to know
+   * which prod pages belong to which pass, and `--record` reads it to know an `extra` page's
+   * missing screenshot is expected.
+   */
+  pass: z.enum(["extra", "visual"]).optional(),
+  /** Which build served this page (see `engine/variant.ts`). Absent when the page never answered. */
+  variant: VariantFingerprint.optional(),
+  /**
+   * True when a local dev candidate's first attempt at this page never answered (status 0) and this
+   * capture is the one retry (engine/cand-prime.ts). A `status: 0` with `retried` is a page that
+   * failed twice, not one that was never tried.
+   */
+  retried: z.boolean().optional(),
+  /**
+   * The local candidate was found DEGRADED during the run and this capture carries its own evidence
+   * of it (document collapsed against the priming baseline, no answer after a good prime…): the
+   * text says what was seen. Every check that judges content withholds the pair as inconclusive
+   * (`withHealthyCand`). Absent = no evidence; older recordings simply lack it. See engine/cand-health.ts.
+   */
+  candDegraded: z.string().optional(),
+  /**
+   * Click probe taken at first-visit state (after load + settle, before the autoscroll and before
+   * any consent dismissal). Absent on recordings made before it existed, when the probe threw, or
+   * when the page never answered: `click-blocker-parity` reads absence as "cannot judge", never as
+   * "nothing blocks".
+   */
+  clickProbe: ClickProbe.optional(),
+  /**
+   * Per-section "server HTML vs final DOM" summary for the sections of this page (see
+   * `engine/first-viewport-probe.ts`). Absent on recordings made before it existed, when the
+   * navigation response body was unreadable or belonged to another document, and when the probe
+   * threw: `first-viewport-ssr` reads absence as "cannot judge", never as "server-rendered".
+   */
+  firstViewport: FirstViewportProbe.optional(),
+  /**
+   * Layout facts only `parity gate` reads (`capturePage` with `lean: true`): the document's scroll
+   * height after the standard autoscroll, and how many interactive elements the page holds
+   * (`INTERACTIVE_SELECTOR`). Absent on every other capture; absence is "not measured".
+   */
+  gateProbe: z
+    .object({
+      pageHeight: z.number(),
+      interactive: z.number(),
+      /** Rendered (not `display: none`) interactive elements inside the first viewport, read at the top after the scroll. */
+      viewportInteractive: z.number().optional(),
+    })
+    .optional(),
+  /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
+  scrollGrowth: ScrollGrowth.optional(),
+  /** See `CaptureTimings`. */
+  timings: CaptureTimings.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
@@ -330,11 +536,14 @@ export const FlowCapture = z.object({
   pages: z.array(PageCapture),
   steps: z.array(StepCapture).optional(),
   totalDurationMs: z.number(),
+  /** `parity sweep`: one .webm per page the flow opened, renamed `<flow>-<viewport>-<n>.webm`. */
+  videoPaths: z.array(z.string()).optional(),
 });
 export type FlowCapture = z.infer<typeof FlowCapture>;
 
 export const EvidenceRef = z.object({
-  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html"]),
+  // `spec`: a Playwright regression test the sweeper wrote for a confirmed bug (fails today).
+  kind: z.enum(["screenshot", "har", "trace", "console", "network", "html", "video", "spec"]),
   path: z.string(),
   label: z.string().optional(),
 });
@@ -359,6 +568,21 @@ export const Issue = z.object({
    * and CI gates should treat them as informational. Issue #47.
    */
   inconclusive: z.boolean().optional(),
+  /**
+   * Set when a scoped `.parityignore` `expectedDivergences` entry matched: the user accepted this
+   * difference as-is (#481). Still reported; left out of the headline score, kept in `rawScore`.
+   */
+  accepted: z.object({ note: z.string() }).optional(),
+  /**
+   * `parity sweep`: the same issue (by id) was already in the previous sweep of this host. A
+   * finding that survives a month is a different conversation from a new one — the board card
+   * says so instead of reading like a fresh discovery.
+   */
+  recurring: z.boolean().optional(),
+  /** One measurable line: what should happen. Written by the sweeper / card-reviewer. */
+  expected: z.string().optional(),
+  /** Paste-ready verification (command + expected output); replaces the card's generic one. */
+  verify: z.string().optional(),
 });
 export type Issue = z.infer<typeof Issue>;
 
@@ -367,13 +591,41 @@ export const CheckResult = z.object({
   status: z.enum(["pass", "fail", "warn", "skipped"]),
   severity: Severity,
   durationMs: z.number(),
+  /**
+   * Time spent inside the check's synchronous part (it blocks the event loop for every other
+   * check). Additive and informational: what `parity run --timings` ranks the checks by. Absent on
+   * reports from before it existed and on results a check built after the fact.
+   */
+  syncMs: z.number().optional(),
   summary: z.string(),
   data: z.record(z.string(), z.unknown()).optional(),
   issues: z.array(Issue),
+  /**
+   * Audit counts — what the check actually judged, so a report can say "142 of 147 page pairs
+   * passed" instead of only listing failures. All four are optional and travel together: a check
+   * with no natural unit (one-shot site checks, link health) sets none, and an old report.json
+   * has none. ABSENT means "this check does not count" and renders as `—`; `compared: 0` means it
+   * counted and found nothing to compare, which renders as "nothing compared" and is never a pass.
+   * Rules and the invariants (`passed <= compared`, `compared + inconclusive <=` units given)
+   * live in `src/checks/lib/counts.ts`.
+   */
+  /** Units the check judged. */
+  compared: z.number().int().nonnegative().optional(),
+  /** Of `compared`, units with no live (non-inconclusive, non-accepted) issue. */
+  passed: z.number().int().nonnegative().optional(),
+  /** Units withheld or unjudgeable — NOT in `compared`, NOT passed. */
+  inconclusive: z.number().int().nonnegative().optional(),
+  /** What one unit is: `page-pair` | `flow-step` | ... A free string so a newer unit still parses here. */
+  unit: z.string().optional(),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
-export const VisualDifferenceType = z.enum([
+/**
+ * Legacy: what the LLM vision pass wrote before the run adopted the heatmap
+ * engine. Nothing produces these any more; they stay so an old report.json
+ * still parses and renders (`differences`).
+ */
+const VisualDifferenceType = z.enum([
   "missing-component",
   "different-component",
   "extra-component",
@@ -383,9 +635,8 @@ export const VisualDifferenceType = z.enum([
   "image-diff",
   "cosmetic",
 ]);
-export type VisualDifferenceType = z.infer<typeof VisualDifferenceType>;
 
-export const VisualRegion = z.enum([
+const VisualRegion = z.enum([
   "header",
   "hero",
   "navigation",
@@ -397,15 +648,35 @@ export const VisualRegion = z.enum([
   "minicart",
   "other",
 ]);
-export type VisualRegion = z.infer<typeof VisualRegion>;
 
-export const VisualDifference = z.object({
+const VisualDifference = z.object({
   type: VisualDifferenceType,
   region: VisualRegion,
   severity: Severity,
   description: z.string(),
 });
-export type VisualDifference = z.infer<typeof VisualDifference>;
+
+/**
+ * One region of the heatmap diff, named. Deterministic: it comes from the pixel
+ * diff plus the box-tree delta under it (`diff/hotspot-findings.ts`), never from
+ * a model looking at screenshots — that is what makes two runs over the same
+ * pages report the same thing.
+ */
+export const VisualFinding = z.object({
+  /** `HotspotFinding["type"]`: offset, size, typography, color, spacing, image-source, unattributed, horizontal-overflow… */
+  type: z.string(),
+  severity: Severity,
+  /** Element + property + px, e.g. `button "Buy" sits 18px further down than prod (rect.offsetY: 572 → 590)`. */
+  summary: z.string(),
+  hotspot: z.object({
+    x: z.number(),
+    y: z.number(),
+    width: z.number(),
+    height: z.number(),
+    pixelCount: z.number(),
+  }),
+});
+export type VisualFinding = z.infer<typeof VisualFinding>;
 
 export const VisualDiffPage = z.object({
   pageKey: z.string(),
@@ -428,6 +699,28 @@ export const VisualDiffPage = z.object({
   llmError: z.string().optional(),
   /** ISO timestamp when this verdict came from the cross-run cache instead of a fresh LLM call. */
   cachedAt: z.string().optional(),
+  /**
+   * Which engine produced this page. Absent on reports written before the run
+   * adopted the heatmap engine — those carry LLM `differences` instead of
+   * `findings`, and the report still renders them.
+   */
+  engine: z.literal("heatmap").optional(),
+  /** Heatmap findings, largest region first. `differences` stays empty on heatmap pages. */
+  findings: z.array(VisualFinding).optional(),
+  /** Zero-tolerance pixel count after masking prod's own motion. Absent when not compared. */
+  diffPixels: z.number().optional(),
+  /** Pixels prod could not reproduce across two captures (masked out of the comparison). */
+  noiseFloorPixels: z.number().optional(),
+  /** Fraction of the frame that mask covers, 0–1. */
+  maskedCoverage: z.number().optional(),
+  /** Why the page differs, or — for `failed` — why it could not be compared. */
+  reason: z.string().optional(),
+  /**
+   * For `failed` pages: the class of reason, so the summary can split "not compared" instead of
+   * lumping a measured height difference with a page that never loaded. Absent on older reports
+   * (read those as `other`).
+   */
+  notComparedKind: z.enum(["height-differs", "not-captured", "other"]).optional(),
 });
 export type VisualDiffPage = z.infer<typeof VisualDiffPage>;
 
@@ -548,9 +841,12 @@ export const Verdict = z.object({
    * `content` profile. Distinct from a module that ran and found nothing:
    * this is "not measured", not "measured, no issues" (#409, #417).
    */
-  modulesSkipped: z
-    .array(z.object({ module: z.string(), reason: z.string() }))
-    .optional(),
+  modulesSkipped: z.array(z.object({ module: z.string(), reason: z.string() })).optional(),
+  /**
+   * The score with user-accepted (as-is) findings counted, i.e. what `score` would be without
+   * `.parityignore` acceptances. Present only when at least one finding was accepted (#481).
+   */
+  rawScore: z.number().optional(),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
@@ -573,6 +869,32 @@ export const ModuleVerdict = z.object({
   low: z.number(),
   checksRun: z.number(),
   pagesAnalyzed: z.number(),
+  /** `score` before the cap at 79 (`capTriggers`). Optional: absent on reports written before it existed. */
+  uncappedScore: z.number().optional(),
+  /**
+   * Audit counts of this module's checks that report them, ONE ROW PER UNIT: page pairs and flow
+   * steps are not the same thing and are never added together. Each row is JUDGEMENTS summed over
+   * checks, not distinct units: 3 checks over the same 5 page pairs sum to 15. Never present it as
+   * a page count. Absent when no check in the module counts (and on old reports) — render `—`,
+   * not `0/0`.
+   */
+  counts: z
+    .array(
+      z.object({
+        unit: z.string(),
+        compared: z.number(),
+        passed: z.number(),
+        inconclusive: z.number(),
+        /** How many of the module's checks contributed to this row. */
+        checks: z.number(),
+      }),
+    )
+    .optional(),
+  /**
+   * How many of `checksRun` report counts at all; the rest (`checksRun - checksCounting`) are not
+   * covered by `counts`, so a module total is never read as covering them. Absent = none do.
+   */
+  checksCounting: z.number().optional(),
 });
 export type ModuleVerdict = z.infer<typeof ModuleVerdict>;
 
@@ -606,6 +928,59 @@ export const ScoreBand = z.object({
   worthShowing: z.boolean(),
 });
 export type ScoreBand = z.infer<typeof ScoreBand>;
+
+/**
+ * One requested `--pages` pair on one viewport, and the URL each side actually
+ * ended up on. `measured` is the capture's final URL (after redirects), null
+ * when no capture landed for that side. `match` is false when a side was not
+ * measured or ended on a different path/query than requested — the run is then
+ * `inconclusive` (no score, no `rawScore`) and exits 1, instead of reporting on
+ * pages nobody asked for (#480).
+ */
+export const PagePairMeasurement = z.object({
+  viewport: Viewport,
+  requested: z.object({ prod: z.string(), cand: z.string() }),
+  measured: z.object({ prod: z.string().nullable(), cand: z.string().nullable() }),
+  match: z.boolean(),
+});
+export type PagePairMeasurement = z.infer<typeof PagePairMeasurement>;
+
+/**
+ * A divergence the team has already decided about: the candidate is deliberately different, often
+ * because a better component was brought in from elsewhere, so prod is no longer the reference for
+ * it. Issue #296.
+ *
+ * This does NOT suppress the finding. Suppression would blind the diff to that region, so a real
+ * regression inside an improved component would stop being reported too. The finding is still
+ * produced and still shown - it is marked `inconclusive`, which keeps it out of the score and off
+ * the blocking path while staying visible with its reason attached.
+ */
+export const ExpectedDivergence = z
+  .object({
+    /**
+     * Case-insensitive substring. Unscoped (no `check`/`id`): matched by the visual check against
+     * the section name and the difference description. Scoped: matched against the issue summary
+     * and details, narrowing the scope further.
+     */
+    match: z.string().optional(),
+    /**
+     * Scopes the entry to every finding of one check (`meta-seo-parity`) or one module (`network`)
+     * — a user-accepted as-is finding (#481). Scoped entries apply to ALL checks after they run,
+     * stay in the report, and are left out of the headline score but kept in `verdict.rawScore`.
+     */
+    check: z.string().optional(),
+    /** Scopes to exactly one issue id. Only useful for ids that are stable across runs. */
+    id: z.string().optional(),
+    /** Scopes to one page key (`/::desktop`). Absent = every page, deliberately. */
+    page: z.string().optional(),
+    /** Why it diverges. Required: an accepted divergence with no reason is a forgotten gap. */
+    note: z.string(),
+  })
+  .refine((e) => Boolean(e.match?.trim() || e.check || e.id), {
+    message:
+      "an expected divergence needs `match`, `check` or `id` — an empty rule matches nothing",
+  });
+export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
 export const Run = z.object({
   schemaVersion: z.literal("0.1"),
@@ -663,6 +1038,53 @@ export const Run = z.object({
    */
   caveats: z.array(RunCaveat).optional(),
   /**
+   * What the run's watch on a LOCAL candidate saw: the priming baselines, the re-request after the
+   * passes, and how many captures were withheld because of it. Absent for a remote candidate or
+   * `--no-prime-cand` (nothing was watched), which is not the same as "healthy". See engine/cand-health.ts.
+   */
+  candHealth: z
+    .object({
+      degraded: z.boolean(),
+      baselined: z.number(),
+      captures: z.number(),
+      evidence: z.array(
+        z.object({
+          url: z.string(),
+          kind: z.enum(["no-answer", "server-error", "bytes-collapsed", "slow"]),
+          before: z.object({ status: z.number(), bytes: z.number().nullable(), ms: z.number() }),
+          after: z.object({ status: z.number(), bytes: z.number().nullable(), ms: z.number() }),
+        }),
+      ),
+    })
+    .optional(),
+  /**
+   * What `--prod-cookie/--prod-header` (and the cand twins, or `.parityrc.json`
+   * `pin`) pinned on each side — NAMES only. The values are often a bypass
+   * token; the report is shared, so it says what was pinned, never to what.
+   */
+  pinned: z
+    .object({
+      prod: z.object({ cookies: z.array(z.string()), headers: z.array(z.string()) }),
+      cand: z.object({ cookies: z.array(z.string()), headers: z.array(z.string()) }),
+    })
+    .optional(),
+  /** Requested vs measured URL per explicit `--pages` pair; absent without `--pages`. See {@link PagePairMeasurement}. */
+  pagePairs: z.array(PagePairMeasurement).optional(),
+  /**
+   * `parity run --golden`: prod was not captured by this run, it came from a recording. `staleRequests`
+   * lists the `METHOD url` of prod-origin requests a check made that the recording never saw — a
+   * check that rests on one of them judged without data, so automation should treat the run as
+   * incomplete when it is present. Absent on a normal run.
+   */
+  golden: z
+    .object({
+      dir: z.string(),
+      recordedAt: z.string(),
+      parityVersion: z.string().optional(),
+      staleRequests: z.array(z.string()).optional(),
+    })
+    .optional(),
+  /**
    * Per-phase wall-clock timing for the run. Lets users see where the
    * time actually went (e.g. checks took 60% of the run vs LLM 20%) so
    * optimization is data-driven. Surfaced in the report header + CLI
@@ -672,6 +1094,58 @@ export const Run = z.object({
     .object({
       totalMs: z.number(),
       phases: z.array(z.object({ phase: z.string(), durationMs: z.number() })),
+      /**
+       * One row per page capture of the run (flows, extra-vitals and visual passes, both sides that
+       * were captured live), with its stage timings: what `parity run --timings` prints, kept for
+       * whoever reads the report later. Absent on reports from before it existed.
+       */
+      captures: z
+        .array(
+          z.object({
+            pass: z.string(),
+            side: Side,
+            viewport: Viewport,
+            path: z.string(),
+            durationMs: z.number(),
+            timings: CaptureTimings.optional(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  /**
+   * Whether vitals/CLS were measured warm: each side's URL loaded in a throwaway
+   * page before every
+   * measured navigation so a cold first hit on one side isn't read as a
+   * regression (engine/vitals-warm.ts). `enabled: false` with
+   * `skippedReason` means the numbers include cold first hits. Absent on
+   * reports written before warming existed — those were not warmed.
+   */
+  vitalsWarmup: z
+    .object({
+      enabled: z.boolean(),
+      skippedReason: z.enum(["bypass-cache", "no-warm"]).optional(),
+      loadsPerPage: z.number().optional(),
+      pages: z.number().optional(),
+      loads: z.number().optional(),
+      failed: z.number().optional(),
+      /** Summed across captures, which overlap — not wall-clock. */
+      totalMs: z.number().optional(),
+    })
+    .optional(),
+  /**
+   * Priming of a local dev candidate before the capture passes (engine/cand-prime.ts). Absent when
+   * the candidate is not local or `--no-prime-cand` was given. `failedUrls` are the URLs that never
+   * answered while priming; `retried`/`recovered` count candidate captures re-attempted after a
+   * navigation timeout and how many of those then answered.
+   */
+  candPrime: z
+    .object({
+      attempted: z.number(),
+      failedUrls: z.array(z.string()),
+      totalMs: z.number(),
+      retried: z.number(),
+      recovered: z.number(),
     })
     .optional(),
   /**
@@ -687,6 +1161,20 @@ export const Run = z.object({
    * in src/engine/verdict.ts.
    */
   moduleVerdicts: z.array(ModuleVerdict).optional(),
+  /**
+   * User-accepted findings (#481). `stale` lists acceptances whose scope ran but matched nothing —
+   * the difference is gone, so the entry should be removed rather than silently kept.
+   */
+  acceptedFindings: z
+    .object({
+      count: z.number(),
+      /** Accepted findings per severity, so a total never hides what was accepted. */
+      bySeverity: z
+        .object({ critical: z.number(), high: z.number(), medium: z.number(), low: z.number() })
+        .optional(),
+      stale: z.array(ExpectedDivergence),
+    })
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 
@@ -710,6 +1198,27 @@ export const ParityRc = z.object({
    * CEP. Auto-detected from the platform when unset (issues #254/#255).
    */
   profile: z.enum(["commerce", "content"]).optional(),
+  /**
+   * Per-side variant pin, the file form of `--prod-cookie name=value` /
+   * `--prod-header "Name: value"` (and the cand twins). CLI flags add to these.
+   * See docs/cli.md "Pinning an A/B variant".
+   */
+  pin: z
+    .object({
+      prod: z
+        .object({
+          cookies: z.array(z.string()).optional(),
+          headers: z.array(z.string()).optional(),
+        })
+        .optional(),
+      cand: z
+        .object({
+          cookies: z.array(z.string()).optional(),
+          headers: z.array(z.string()).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   plpUrlHint: z.string().optional(),
   selectors: z
     .object({
@@ -772,6 +1281,55 @@ export const ParityRc = z.object({
   login: z
     .object({
       enabled: z.boolean().default(false),
+    })
+    .optional(),
+  /**
+   * `parity sweep` — the whole-site crawl + break-it probes. Every field has a default so a
+   * site with no `sweep` block still sweeps; the block exists to bound the crawl on a catalog
+   * with 50k PDPs and to name the account pages a store actually has.
+   */
+  sweep: z
+    .object({
+      /** Hard cap on pages the crawler visits. Default 150. */
+      maxPages: z.number().optional(),
+      /** Link depth from the home. Default 3. */
+      maxDepth: z.number().optional(),
+      /** Per-kind sample caps for the crawl — PDPs/PLPs beyond these are counted, not visited. */
+      sample: z.object({ pdp: z.number().optional(), plp: z.number().optional() }).optional(),
+      /** Extra logged-in paths to verify, beyond the built-in /account, /account/orders, … */
+      accountPaths: z.array(z.string()).optional(),
+      /** Path prefixes the crawler never follows (logout, admin, external checkout). */
+      excludePaths: z.array(z.string()).optional(),
+    })
+    .optional(),
+  /**
+   * `parity sweep` checkout flow — continues past `go-checkout` into the VTEX checkout: email,
+   * profile, address, shipping, payment method (Pix). Gated by `enabled` because it fills real
+   * forms on a real store. `placeOrder` goes one step further and submits the order, which
+   * creates a REAL (unpaid, expiring) Pix order in the account's OMS — it needs BOTH this flag
+   * and `--allow-order` on the command line, so a config file alone can never place orders.
+   * Profile data comes from env (`PARITY_LOGIN_EMAIL`) and from `address`; no document numbers
+   * or card data are ever read from this file.
+   */
+  checkout: z
+    .object({
+      enabled: z.boolean().default(false),
+      placeOrder: z.boolean().default(false),
+      /** Shipping address for the test account. Postal code falls back to `cep`. */
+      address: z
+        .object({
+          postalCode: z.string().optional(),
+          street: z.string().optional(),
+          number: z.string().optional(),
+          complement: z.string().optional(),
+          neighborhood: z.string().optional(),
+          city: z.string().optional(),
+          state: z.string().optional(),
+          receiverName: z.string().optional(),
+        })
+        .optional(),
+      /** Substring the payment option's label must contain. Default "pix". */
+      paymentLabel: z.string().optional(),
     })
     .optional(),
   /** Footer-links-health check config. */
@@ -837,24 +1395,6 @@ export const ParityRc = z.object({
   cartRevealTimeoutMs: z.number().optional(),
 });
 export type ParityRc = z.infer<typeof ParityRc>;
-
-/**
- * A divergence the team has already decided about: the candidate is deliberately different, often
- * because a better component was brought in from elsewhere, so prod is no longer the reference for
- * it. Issue #296.
- *
- * This does NOT suppress the finding. Suppression would blind the diff to that region, so a real
- * regression inside an improved component would stop being reported too. The finding is still
- * produced and still shown - it is marked `inconclusive`, which keeps it out of the score and off
- * the blocking path while staying visible with its reason attached.
- */
-export const ExpectedDivergence = z.object({
-  /** Case-insensitive substring matched against the section name and the difference description. */
-  match: z.string(),
-  /** Why it diverges. Required: an accepted divergence with no reason is a forgotten gap. */
-  note: z.string(),
-});
-export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
 /**
  * Every key here must be READ by something. `ignoreSelectorsVisual` and `toleratedDomDrift` were

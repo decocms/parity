@@ -9,6 +9,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
+import type { DeferralReport } from "./deferred.ts";
+import type { PlanDiscovery } from "./routes.ts";
 import type { SourceComponent, SourceInventory } from "./sources/types.ts";
 
 /**
@@ -42,7 +44,21 @@ export type ComponentOrigin = "both" | "source-only" | "live-only" | "manual";
  * component brought in from elsewhere). Collapsing them into `skipped` loses the only fact a
  * reader wants — was this abandoned, tolerated, or improved.
  */
-export type ComponentStatus = "pending" | "partial" | "done" | "as-is" | "upgrade" | "skipped";
+/**
+ * `vanished` is a third reason to stop, and it is not `skipped`: the component was live on prod at
+ * capture time and prod has since dropped it (a campaign banner that ended). It was built from the
+ * capture and shipped disabled in the CMS, so editors can turn it back on. Unlike `as-is` and
+ * `upgrade` it is not a per-row user decision — it applies a standing rule (issue #466) — but it
+ * still carries a mandatory note, because "gone from prod" with no date is a forgotten gap later.
+ */
+export type ComponentStatus =
+  | "pending"
+  | "partial"
+  | "done"
+  | "as-is"
+  | "upgrade"
+  | "skipped"
+  | "vanished";
 
 /**
  * Where a component is validated against, when it is NOT prod. Set for `upgrade` rows whose
@@ -107,6 +123,24 @@ export interface PlanPage {
    */
   components?: string[];
   /**
+   * Why the page has this kind. A storefront kind (`plp`, `pdp`) is only assigned on evidence
+   * that does not also fit a content page; this is where that evidence is written down.
+   */
+  kindEvidence?: string;
+  /** The route template this page stands for, when pages were discovered from links. */
+  template?: string;
+  /**
+   * Component name to how many live sections of that type THIS page holds, only where more than
+   * one (a row of identical blog cards is one component, N times). Absent = once.
+   */
+  instances?: Record<string, number>;
+  /**
+   * What resolving the page's deferred (lazy) content did. When `complete` is false, the
+   * component list for this page is PARTIAL: the listed selectors are placeholders whose content
+   * was never obtained, and whatever they hold is missing from `components`.
+   */
+  deferral?: DeferralReport;
+  /**
    * Task board card for this page, when the board is mirrored to the Studio. Stored so the
    * card↔page link is an id, not a title match: the client can rename a card, and reading their
    * comments back has to keep working when they do.
@@ -144,6 +178,32 @@ export interface PlanComponent {
    * cheaper" was an assertion. Optional: absent means nobody said.
    */
   provenance?: "library" | "built" | null;
+  /**
+   * The section type the live page declares for this element (`data-manifest-key`,
+   * `data-section`): the page's own statement of what it is.
+   */
+  liveType?: string;
+  /**
+   * Where `name`/`role` came from. `manifest` = derived from `liveType`, which the page stated;
+   * `heuristic` = guessed from tags, classes and geometry (and possibly relabelled by a model),
+   * so treat it as a lead, not a fact.
+   */
+  nameFrom?: "manifest" | "heuristic";
+  /**
+   * The content was not in the HTML at load: `rendered` = the page's own loader filled it in
+   * (scroll/intersect); `fetched` = the capture requested it directly. Absent = in the first HTML.
+   */
+  deferred?: "rendered" | "fetched";
+  /** Inner structures folded into this component (a list, its slides) — parts of it, not rows of their own. */
+  children?: { role: string; selector: string }[];
+  /** How many more were folded than `children` lists. */
+  childrenOmitted?: number;
+  /**
+   * On how many captured pages a declared section type appears. The row is the TYPE and `selector`
+   * points at its first instance; it is not "N things to port". How many times it occurs on one
+   * page is `PlanPage.instances`.
+   */
+  pages?: number;
 }
 
 export interface MigrationPlan {
@@ -176,6 +236,8 @@ export interface MigrationPlan {
     };
   };
   target: { name: string | null };
+  /** How the page list was found (sitemap | links | explicit), and what the discovery capped. */
+  discovery?: PlanDiscovery;
   pages: PlanPage[];
   components: PlanComponent[];
   /**
@@ -197,7 +259,7 @@ function dedupe(names: string[]): string[] {
 }
 
 /** Normalize a name for cross-inventory matching (case + separators). */
-function key(name: string): string {
+export function key(name: string): string {
   return name.toLowerCase().replace(/[\s_/-]+/g, "");
 }
 
@@ -212,10 +274,55 @@ export function buildMigrationPlan(input: {
 }): MigrationPlan {
   const { bundle, source, inventory } = input;
 
-  const liveByKey = new Map<string, { role: string; scope: "global" | "page"; selector: string }>();
+  type Live = {
+    role: string;
+    scope: "global" | "page";
+    selector: string;
+    extra: Pick<
+      PlanComponent,
+      "liveType" | "nameFrom" | "deferred" | "children" | "childrenOmitted"
+    >;
+  };
+  const liveByKey = new Map<string, Live>();
   for (const c of bundle.components) {
-    liveByKey.set(key(c.role), { role: c.role, scope: c.scope, selector: c.selector });
+    const k = key(c.role);
+    const prev = liveByKey.get(k);
+    // A role the page declared names a TYPE, and the same type shows up more
+    // than once (two card sections with different props). The plan row is the
+    // type: keep the first instance's evidence and count the rest, rather than
+    // letting the last silently replace it. A guessed role keeps the old
+    // last-wins behaviour, which nothing here is entitled to change.
+    if (prev?.extra.nameFrom === "manifest" && c.nameFrom === "manifest") {
+      if (c.deferred === "fetched") prev.extra.deferred = "fetched";
+      else if (c.deferred && !prev.extra.deferred) prev.extra.deferred = c.deferred;
+      continue;
+    }
+    liveByKey.set(k, {
+      role: c.role,
+      scope: c.scope,
+      selector: c.selector,
+      extra: {
+        ...(c.liveType ? { liveType: c.liveType } : {}),
+        ...(c.nameFrom ? { nameFrom: c.nameFrom } : {}),
+        ...(c.deferred ? { deferred: c.deferred } : {}),
+        ...(c.children?.length ? { children: c.children } : {}),
+        ...(c.childrenOmitted ? { childrenOmitted: c.childrenOmitted } : {}),
+      },
+    });
   }
+  // Declared sections per page: how many live sections of each type a page holds (a structural
+  // repeat collapses N identical sections into one capture with `repeated: N`), and on how many
+  // distinct pages each type appears. Summing across pages into one number is what made a type
+  // that appears once on each of nine pages read as 35 things.
+  const perPage = bundle.pages.map((p) => {
+    const counts = new Map<string, number>();
+    for (const c of p.components ?? []) {
+      if (c.nameFrom !== "manifest") continue;
+      counts.set(key(c.role), (counts.get(key(c.role)) ?? 0) + (c.repeated ?? 1));
+    }
+    return counts;
+  });
+  const pagesWith = (k: string) => perPage.filter((m) => m.has(k)).length;
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
 
@@ -230,6 +337,10 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: c.file,
       selector: liveByKey.get(k)?.selector ?? null,
+      ...(liveByKey.get(k)?.extra ?? {}),
+      ...(liveByKey.get(k)?.extra.nameFrom === "manifest" && pagesWith(k) > 0
+        ? { pages: pagesWith(k) }
+        : {}),
       reference: null,
       verified: null,
     });
@@ -245,6 +356,8 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: null,
       selector: c.selector,
+      ...c.extra,
+      ...(c.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
     });
@@ -262,9 +375,26 @@ export function buildMigrationPlan(input: {
       ...(input.project ? { project: input.project } : {}),
     },
     target: { name: bundle.target ?? null },
-    pages: bundle.pages.map((p) => ({
+    ...(bundle.discovery ? { discovery: bundle.discovery } : {}),
+    pages: bundle.pages.map((p, i) => ({
       path: p.path,
       kind: p.kind,
+      ...(p.kindEvidence ? { kindEvidence: p.kindEvidence } : {}),
+      ...(p.template ? { template: p.template } : {}),
+      // Only a page that HAD deferred content says anything: a page with none
+      // carries no field, so its row is exactly what it was before.
+      ...(p.deferral && p.deferral.found > 0 ? { deferral: p.deferral } : {}),
+      // Only types occurring more than once on this page; absent = once.
+      ...(() => {
+        const many = [...(perPage[i] ?? [])].filter(([, n]) => n > 1);
+        if (many.length === 0) return {};
+        const names: Record<string, number> = {};
+        for (const [k, n] of many) {
+          const row = components.find((r) => key(r.name) === k);
+          names[row?.name ?? k] = n;
+        }
+        return { instances: names };
+      })(),
       status: "pending" as const,
       // The capture already knows which components each page holds; carrying it here is what
       // makes per-page work possible. Names are resolved back to plan rows through `key()`.
@@ -368,6 +498,8 @@ export function mergePlanDecisions(
   }
 
   if (previous.telemetry) fresh.telemetry = previous.telemetry;
+  // A capture that resumed from cached phases did not re-discover: keep what the last one recorded.
+  if (!fresh.discovery && previous.discovery) fresh.discovery = previous.discovery;
 
   return { plan: fresh, carried, keptUncaptured, droppedWithDecisions: [] };
 }
@@ -375,7 +507,7 @@ export function mergePlanDecisions(
 const PLAN_FILE = "migration-plan.json";
 
 /** Statuses that mean "no further work", whatever the reason. */
-const SETTLED = new Set<ComponentStatus>(["done", "as-is", "upgrade", "skipped"]);
+const SETTLED = new Set<ComponentStatus>(["done", "as-is", "upgrade", "skipped", "vanished"]);
 
 /** Read `migration-plan.json` from a run dir, or null when absent. */
 export function loadPlan(dir: string): MigrationPlan | null {
@@ -400,13 +532,33 @@ export function setComponentStatus(
   plan: MigrationPlan,
   name: string,
   status: ComponentStatus,
-  opts: { create?: { scope: "global" | "page"; role?: string } } = {},
+  opts: { create?: { scope: "global" | "page"; role?: string }; note?: string } = {},
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
+  if (!component && !opts.create) return null;
+  // Enforced here rather than in each caller (CLI, cockpit, MCP) so no write path can record a
+  // `vanished` row without saying when it was seen and why it is gone. Thrown before any mutation.
+  const given = opts.note?.trim() ?? "";
+  if (status === "vanished" && !given && !component?.reference?.note?.trim()) {
+    throw new Error(
+      '`vanished` needs a note — "<capture date>: <why it is gone from prod>". Without it the row reads as a forgotten gap.',
+    );
+  }
+  const withNote = (c: PlanComponent) => {
+    if (given) {
+      c.reference = {
+        url: c.reference?.url ?? "",
+        selector: c.reference?.selector ?? null,
+        note: given,
+        ...(c.reference?.design ? { design: c.reference.design } : {}),
+      };
+    }
+    return c;
+  };
   if (component) {
     component.status = status;
-    return component;
+    return withNote(component);
   }
   if (!opts.create) return null;
 
@@ -427,7 +579,7 @@ export function setComponentStatus(
     verified: null,
   };
   plan.components.push(created);
-  return created;
+  return withNote(created);
 }
 
 /**
@@ -534,7 +686,7 @@ export interface PlanProgress {
   components: {
     total: number;
     byStatus: Record<ComponentStatus, number>;
-    /** Names that need no further work — `done`, `as-is`, `upgrade`, `skipped`. */
+    /** Names that need no further work — `done`, `as-is`, `upgrade`, `skipped`, `vanished`. */
     settled: string[];
     /**
      * The two deliberate outcomes, kept apart from `settled` because "we tolerated a
@@ -546,7 +698,7 @@ export interface PlanProgress {
      * (`done`) isn't reported the same way as one nobody touched on purpose (`skipped`) —
      * `as-is`/`upgrade` are already split out into `accepted` above.
      */
-    settledByStatus: { done: string[]; skipped: string[] };
+    settledByStatus: { done: string[]; skipped: string[]; vanished: string[] };
     /** Names still to build — `pending` + `partial` (partial flagged separately). */
     remaining: { name: string; status: ComponentStatus; scope: string; origin: ComponentOrigin }[];
   };
@@ -574,9 +726,14 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
     "as-is": 0,
     upgrade: 0,
     skipped: 0,
+    vanished: 0,
   };
   const settled: string[] = [];
-  const settledByStatus: PlanProgress["components"]["settledByStatus"] = { done: [], skipped: [] };
+  const settledByStatus: PlanProgress["components"]["settledByStatus"] = {
+    done: [],
+    skipped: [],
+    vanished: [],
+  };
   const accepted: PlanProgress["components"]["accepted"] = { asIs: [], upgrade: [] };
   const remaining: PlanProgress["components"]["remaining"] = [];
   for (const c of plan.components) {
@@ -585,6 +742,7 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
     if (c.status === "upgrade") accepted.upgrade.push(c.name);
     if (c.status === "done") settledByStatus.done.push(c.name);
     if (c.status === "skipped") settledByStatus.skipped.push(c.name);
+    if (c.status === "vanished") settledByStatus.vanished.push(c.name);
     if (SETTLED.has(c.status)) settled.push(c.name);
     else
       remaining.push({
@@ -634,7 +792,8 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
  *  - `upgrade`  — deliberately ahead of prod with no reference to check against, so the only
  *                 honest task is human review. With a reference it becomes `validate`.
  *  - `as-is`    — accepted divergence. No task; listed so nobody re-raises it.
- *  - `settled`  — validated, or explicitly skipped.
+ *  - `settled`  — validated, explicitly skipped, or `vanished` (shipped disabled; prod has
+ *                 nothing left to compare it against).
  */
 export type Disposition = "build" | "validate" | "upgrade" | "as-is" | "settled";
 
@@ -645,6 +804,18 @@ export interface PageTask {
   scope: string;
   origin: ComponentOrigin;
   selector: string | null;
+  /**
+   * The component's implementation on disk, absolute when the plan knows the source repo.
+   *
+   * THE SPECIFICATION. The `command` below only says where the target differs; this says what
+   * the component is — structure, props, state, and every class a screenshot cannot show. Read
+   * it before measuring, on a `validate` row as much as a `build` one: a defect reported on an
+   * already-ported component is still a porting task.
+   *
+   * Null for `live-only` components, which no source file defines. Only then are the captures
+   * the specification.
+   */
+  source: string | null;
   /** Base URL the validation compares against — the reference site, or prod. */
   against: { url: string; kind: "prod" | "reference" } | null;
   /** Runnable `parity section` invocation, or null when no automatic check is possible. */
@@ -672,9 +843,24 @@ function shellQuote(value: string): string {
   return /^[\w./:=-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/**
+ * Absolute path to a component's implementation, or null when nothing defines it.
+ *
+ * Both halves already live in the plan — `source.dir` and the component's repo-relative
+ * `file` — and were simply never joined for the worksheet, so every consumer that wanted the
+ * code had to know to look them up itself. In practice that meant nobody did, and rows were
+ * worked from the `parity section` command alone.
+ */
+function sourcePath(plan: MigrationPlan, c: PlanComponent): string | null {
+  if (!c.file) return null;
+  const dir = plan.source.dir;
+  if (!dir) return c.file;
+  return `${dir.replace(/\/+$/, "")}/${c.file.replace(/^\/+/, "")}`;
+}
+
 export function disposition(c: PlanComponent): Disposition {
   if (c.status === "pending" || c.status === "partial") return "build";
-  if (c.status === "skipped") return "settled";
+  if (c.status === "skipped" || c.status === "vanished") return "settled";
   if (c.status === "as-is") return "as-is";
   // A recorded verdict settles the row — but `inconclusive` is not a verdict
   // about the component, it is the instrument saying it could not read this
@@ -731,6 +917,7 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
         scope: c.scope ?? "page",
         origin: c.origin,
         selector,
+        source: sourcePath(plan, c),
         against: d === "validate" ? { url: refUrl, kind } : null,
         command:
           checkable && candUrl && selector
@@ -775,6 +962,8 @@ export interface BoardCard {
   ready: boolean;
   /** Existing card for this page, when the board was already mirrored. */
   boardItemId?: string;
+  /** Run dir the card came from, on a board merged across scopes. */
+  scope?: string;
 }
 
 export interface Board {
@@ -848,6 +1037,51 @@ export function planBoard(plan: MigrationPlan, candUrl?: string): Board {
   }
 
   return { url: plan.url, columns, shell, unassigned, sampled: plan.pages.length };
+}
+
+/** One component recorded differently by two or more scopes. */
+export interface ScopeConflict {
+  component: string;
+  rows: { scope: string; status: ComponentStatus; disposition: Disposition }[];
+}
+
+/**
+ * One board over several scoped plans (`--dir .parity/<scope>` per owner). Each scope's lanes are
+ * derived from its own plan, so the merge only concatenates and tags. A component both plans
+ * hold (the shared Header) can disagree — one owner ported it, the other's capture still says
+ * pending — and picking either would hide the other owner's decision, so a disagreement is
+ * returned as a conflict for a human to settle instead.
+ */
+export function mergeScopedBoards(
+  scoped: { scope: string; plan: MigrationPlan }[],
+  candUrl?: string,
+): Board & { conflicts: ScopeConflict[] } {
+  const merged: Board = {
+    url: [...new Set(scoped.map((s) => s.plan.url))].join(", "),
+    columns: { triage: [], backlog: [], building: [], review: [], done: [], skipped: [] },
+    shell: [],
+    unassigned: [],
+    sampled: 0,
+  };
+  const rows = new Map<string, ScopeConflict>();
+  for (const { scope, plan } of scoped) {
+    const board = planBoard(plan, candUrl);
+    for (const column of Object.keys(board.columns) as PageColumn[]) {
+      merged.columns[column].push(...board.columns[column].map((card) => ({ ...card, scope })));
+    }
+    merged.shell.push(...board.shell.map((name) => `${scope}: ${name}`));
+    merged.unassigned.push(...board.unassigned.map((name) => `${scope}: ${name}`));
+    merged.sampled += board.sampled;
+    for (const c of plan.components) {
+      const entry = rows.get(key(c.name)) ?? { component: c.name, rows: [] };
+      entry.rows.push({ scope, status: c.status, disposition: disposition(c) });
+      rows.set(key(c.name), entry);
+    }
+  }
+  const conflicts = [...rows.values()].filter(
+    (e) => new Set(e.rows.map((r) => `${r.status}/${r.disposition}`)).size > 1,
+  );
+  return { ...merged, conflicts };
 }
 
 /**

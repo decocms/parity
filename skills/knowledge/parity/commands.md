@@ -48,7 +48,7 @@ parity run --prod <prodUrl> --cand <candUrl> --pages-file <path>   # cross-path 
 
 - `--pages-file` — one `prod->cand` pair per line (see parity-validation SKILL);
   needed when a PDP/PLP lives at a different path on cand.
-- `--visual-pages N` — how many pages get the visual diff (LLM). Default auto.
+- `--visual-pages N` — how many pages get the visual diff (heatmap engine: pixel + box-tree diff, no LLM). Default 5.
 - `--only <modules>` / `--skip <modules>` — scope the ~30 checks by module
   (`e2e`, `visual`, `vitals`, …); `--why "<reason>"` records the scope.
 - `--preset smoke` for a fast pass, then `--preset full` when smoke is clean.
@@ -231,7 +231,7 @@ Console + vitals + SEO + images on ONE url, no comparison. Lighter than `e2e`
 
 `parity-output/runs/<latest>/report.json`:
 - `verdict.score` (0–100), `verdict.status` (`pass|warn|fail`)
-- `topIssues` (LLM-ranked; first 5 actionable), `visualDiff.parityOk` (bool)
+- `topIssues` (one per root cause, by severity then breadth; first 5 actionable), `visualDiff.parityOk` (bool)
 
 Score bands: <60 significant gaps · 60–79 drift · 80–94 fine-grained · 95–97
 target · ≥97 benchmark sign-off.

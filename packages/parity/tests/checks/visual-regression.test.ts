@@ -1,865 +1,776 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// Mock the Anthropic SDK — vi.mock is hoisted, so this runs before imports.
-const mockCreate = vi.fn();
-vi.mock("@anthropic-ai/sdk", () => ({
-  default: vi.fn().mockImplementation(() => ({
-    messages: { create: mockCreate },
-  })),
-}));
-
-import { visualRegressionKeyframes } from "../../src/checks/visual-regression.ts";
-import { readCache } from "../../src/checks/lib/parity-cache.ts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  findingSeverity,
+  heightDiffSeverity,
+  isImperceptible,
+  visualRegressionKeyframes,
+} from "../../src/checks/visual-regression.ts";
+import type { CaptureResult, HeatmapSide } from "../../src/commands/heatmap.ts";
+import type { BoxNode, BoxTreeResult } from "../../src/engine/box-tree.ts";
+import { notComparedSplit } from "../../src/report/visual-split.ts";
+import type { PageCapture, VisualDiffPage } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
-function makePng(path: string, w: number, h: number, fill: [number, number, number]): void {
-  const png = new PNG({ width: w, height: h });
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = (w * y + x) << 2;
-      png.data[idx] = fill[0];
-      png.data[idx + 1] = fill[1];
-      png.data[idx + 2] = fill[2];
-      png.data[idx + 3] = 255;
-    }
-  }
-  writeFileSync(path, PNG.sync.write(png));
-}
-
 /**
- * Same as makePng but flips a `differingRows`-tall strip at the top to white
- * so pixelmatch sees a non-zero but small pctDiff. Use this when a test
- * needs the LLM to be invoked (pctDiff above the trivial 0.5% threshold)
- * without producing the 100% pctDiff that solid-color contrast yields.
+ * The run's visual module on the heatmap engine. Every fixture here is a pair
+ * of PNGs plus the probe `run.ts` would have read off the live page — no model,
+ * no network, which is the point: the same inputs must give the same findings.
  */
-function makePngWithDiff(
-  path: string,
-  w: number,
-  h: number,
-  fill: [number, number, number],
-  differingRows: number,
-): void {
-  const png = new PNG({ width: w, height: h });
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = (w * y + x) << 2;
-      if (y < differingRows) {
-        png.data[idx] = 255;
-        png.data[idx + 1] = 255;
-        png.data[idx + 2] = 255;
-      } else {
-        png.data[idx] = fill[0];
-        png.data[idx + 1] = fill[1];
-        png.data[idx + 2] = fill[2];
-      }
+
+const W = 400;
+const H = 1000;
+const BG: [number, number, number] = [240, 240, 240];
+
+type Patch = { x: number; y: number; w: number; h: number; rgb: [number, number, number] };
+
+function makePng(path: string, patches: Patch[] = [], width = W, height = H): string {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (width * y + x) << 2;
+      const p = patches.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+      const [r, g, b] = p?.rgb ?? BG;
+      png.data[idx] = r;
+      png.data[idx + 1] = g;
+      png.data[idx + 2] = b;
       png.data[idx + 3] = 255;
     }
   }
   writeFileSync(path, PNG.sync.write(png));
+  return path;
 }
 
-describe("visualRegressionKeyframes", () => {
-  let dir: { path: string; cleanup: () => void };
+function node(key: string, rect: BoxNode["rect"], label: string | null = null): BoxNode {
+  return { key, tag: key.split(">").pop() ?? key, depth: 0, label, rect, styles: {}, text: null };
+}
 
+function tree(nodes: BoxNode[]): BoxTreeResult {
+  return { found: true, nodes, truncated: false };
+}
+
+function probe(
+  screenshot: string,
+  over: { repeat?: string | null; boxTree?: BoxTreeResult; side?: Partial<HeatmapSide> } = {},
+): CaptureResult {
+  return {
+    side: {
+      selector: null,
+      matches: null,
+      rect: null,
+      screenshot,
+      imageHosts: [],
+      devicePixelRatio: 1,
+      fontsStatus: "loaded",
+      horizontalOverflow: null,
+      ...over.side,
+    },
+    repeatScreenshot: over.repeat ?? null,
+    boxTree: over.boxTree,
+  };
+}
+
+function pages(
+  prodShot: string,
+  candShot: string,
+  html?: { prod?: string; cand?: string },
+  scroll?: { prod?: PageCapture["scrollGrowth"]; cand?: PageCapture["scrollGrowth"] },
+) {
+  const prod: PageCapture = makePageCapture({
+    scrollGrowth: scroll?.prod,
+    url: "https://x.com/",
+    side: "prod",
+    screenshotPath: prodShot,
+    html: html?.prod ?? "",
+  });
+  const cand: PageCapture = makePageCapture({
+    scrollGrowth: scroll?.cand,
+    url: "https://x.com/",
+    side: "cand",
+    screenshotPath: candShot,
+    html: html?.cand ?? "",
+  });
+  return { prodPages: [prod], candPages: [cand] };
+}
+
+describe("visualRegressionKeyframes (heatmap engine)", () => {
+  let dir: { path: string; cleanup: () => void };
   beforeEach(() => {
-    mockCreate.mockReset();
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.OPENROUTER_API_KEY;
     dir = makeTmpDir();
   });
-  afterEach(() => {
-    dir.cleanup();
-  });
+  afterEach(() => dir.cleanup());
 
-  it("returns pass when prod and cand screenshots are identical (no LLM call)", async () => {
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [100, 100, 100]);
-    makePng(candPath, 50, 50, [100, 100, 100]);
+  it("identical pages → pass, no issues — and the pass rests on a page actually compared", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
     const r = await visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    expect(r.status).toBe("pass");
-    expect(r.issues).toEqual([]);
-    expect(mockCreate).not.toHaveBeenCalled();
-  });
-
-  it("flags sectionsOnlyInProd as a 'high' issue (DOM detection, no LLM needed)", async () => {
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [100, 100, 100]);
-    makePng(candPath, 50, 50, [100, 100, 100]);
-    const prodHtml = `<html><body><div data-section="HeroBanner"></div><div data-section="Shelf"></div></body></html>`;
-    const candHtml = `<html><body><div data-section="HeroBanner"></div></body></html>`;
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
-    );
-    const sectionIssue = r.issues.find((i) => i.id.includes("visual:sections"));
-    expect(sectionIssue?.severity).toBe("high");
-    expect(sectionIssue?.summary).toMatch(/Shelf/);
-  });
-
-  it("does NOT call LLM when no key is set, even when pixels differ", async () => {
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    expect(mockCreate).not.toHaveBeenCalled();
-  });
-
-  it("calls LLM with screenshots + sections context when key is set", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "hero",
-                severity: "critical",
-                description: "hero gone",
-              },
-            ],
-          },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    expect(mockCreate).toHaveBeenCalledOnce();
-    const semantic = r.issues.find((i) => i.id.includes("visual:semantic"));
-    expect(semantic?.severity).toBe("critical");
-    expect(r.data?.visualDiff).toBeDefined();
-    delete process.env.ANTHROPIC_API_KEY;
-  });
-
-  it("emits structured data.visualDiff with results, pagesChecked, pagesWithDiffs", async () => {
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [100, 100, 100]);
-    makePng(candPath, 50, 50, [100, 100, 100]);
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    expect(r.data?.visualDiff).toMatchObject({
-      pagesChecked: 1,
-      pagesWithDiffs: 0,
-      pagesPassed: 1,
-    });
-  });
-
-  it("#22: downgrades hero-region diffs to 'low' when both sides expose a carousel/slider section", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "different-component",
-                region: "hero",
-                severity: "critical",
-                description: "Hero banner completamente diferente: prod 'myGlow', cand 'LIVE ON'",
-              },
-              {
-                type: "missing-component",
-                region: "footer",
-                severity: "high",
-                description: "Footer real regression",
-              },
-            ],
-          },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const prodHtml = `<html><body><div data-section="Images/Carousel"></div></body></html>`;
-    const candHtml = `<html><body><div data-section="Images/Carousel"></div></body></html>`;
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
-    );
-    const semanticIssues = r.issues.filter((i) => i.id.includes("visual:semantic"));
-    const heroIssue = semanticIssues.find((i) => i.summary.includes("[hero]"));
-    const footerIssue = semanticIssues.find((i) => i.summary.includes("[footer]"));
-    expect(heroIssue?.severity).toBe("low");
-    expect(heroIssue?.summary).toMatch(/downgraded/);
-    expect(footerIssue?.severity).toBe("high");
-    delete process.env.ANTHROPIC_API_KEY;
-  });
-
-  it("cubic #32: missing-component / extra-component are STRUCTURAL — never downgraded even when both sides have carousel", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "hero",
-                severity: "critical",
-                description: "Hero shelf component vanished",
-              },
-              {
-                type: "extra-component",
-                region: "hero",
-                severity: "high",
-                description: "Unexpected promo element appeared in hero",
-              },
-              {
-                type: "different-component",
-                region: "hero",
-                severity: "critical",
-                description: "Banner content differs (this IS framing — should downgrade)",
-              },
-            ],
-          },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const prodHtml = `<html><body><div data-section="Images/Carousel"></div></body></html>`;
-    const candHtml = `<html><body><div data-section="Images/Carousel"></div></body></html>`;
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
-    );
-    const semanticIssues = r.issues.filter((i) => i.id.includes("visual:semantic"));
-    const missing = semanticIssues.find((i) => i.summary.includes("vanished"));
-    const extra = semanticIssues.find((i) => i.summary.includes("Unexpected promo"));
-    const different = semanticIssues.find((i) => i.summary.includes("Banner content differs"));
-    // Structural diffs stay at original severity
-    expect(missing?.severity).toBe("critical");
-    expect(extra?.severity).toBe("high");
-    expect(missing?.summary).not.toMatch(/downgraded/);
-    expect(extra?.summary).not.toMatch(/downgraded/);
-    // Framing/timing diff still gets downgraded
-    expect(different?.severity).toBe("low");
-    expect(different?.summary).toMatch(/downgraded/);
-    delete process.env.ANTHROPIC_API_KEY;
-  });
-
-  it("#22: does NOT downgrade hero diffs when only one side has a carousel (real regression)", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "hero",
-                severity: "critical",
-                description: "Hero carousel completely missing in cand",
-              },
-            ],
-          },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const prodHtml = `<html><body><div data-section="Images/Carousel"></div></body></html>`;
-    const candHtml = "<html><body></body></html>";
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
-    );
-    const heroIssue = r.issues.find(
-      (i) => i.id.includes("visual:semantic") && i.summary.includes("[hero]"),
-    );
-    expect(heroIssue?.severity).toBe("critical");
-    expect(heroIssue?.summary).not.toMatch(/downgraded/);
-    delete process.env.ANTHROPIC_API_KEY;
-  });
-
-  it("emits 'failed' verdict (not 'pass') for the page when the vision call errors, and writes nothing to the cache (#410)", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    // Simulates any of the ways a vision call can die (413, 400, timeout, ...) —
-    // all of them used to collapse into `null` and read as "no differences found".
-    mockCreate.mockRejectedValue(new Error("LLM down"));
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const cacheDir = join(dir.path, "cache");
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        cacheDir,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    const vd = r.data?.visualDiff as { results: Array<{ verdict: string }>; pagesFailed: number };
-    expect(vd.results[0]?.verdict).toBe("failed");
-    expect(vd.results[0]?.verdict).not.toBe("pass");
-    expect(vd.pagesFailed).toBe(1);
-    // A failed-only run must not report the check as clean, and the bad verdict
-    // must not get pinned into the cache for the next run to blindly reuse.
-    expect(r.status).not.toBe("pass");
-    expect(readCache(cacheDir)).toEqual({});
-    delete process.env.ANTHROPIC_API_KEY;
-    spy.mockRestore();
-  });
-
-  it("emits visualDiff.parityOk=true when every page passes", async () => {
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [100, 100, 100]);
-    makePng(candPath, 50, 50, [100, 100, 100]);
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    const vd = r.data?.visualDiff as { parityOk: boolean; pagesFromCache: number };
-    expect(vd.parityOk).toBe(true);
-    expect(vd.pagesFromCache).toBe(0);
-  });
-
-  it("emits visualDiff.parityOk=false when any page has diffs", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              { type: "missing-component", region: "main", severity: "critical", description: "x" },
-            ],
-          },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    const vd = r.data?.visualDiff as { parityOk: boolean };
-    expect(vd.parityOk).toBe(false);
-    delete process.env.ANTHROPIC_API_KEY;
-  });
-
-  it("falls back to 'diffs' verdict when LLM skipped + pctDiff is meaningfully high (no false OK)", async () => {
-    // Simulate the budget-cap bug: high pctDiff, no LLM call, no section
-    // drift. Old behavior would return verdict="pass". New behavior should
-    // surface this as "diffs" since we don't have a semantic read.
-    process.env.PARITY_MAX_LLM_CALLS = "0"; // force budget exhaustion
-    process.env.ANTHROPIC_API_KEY = "sk-test"; // LLM available but capped
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]); // ~100% pctDiff
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/account", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/account", side: "cand", screenshotPath: candPath }),
-        ],
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr })],
+          [c, probe(c)],
+        ]),
       }),
     );
     const vd = r.data?.visualDiff as {
+      pagesChecked: number;
       parityOk: boolean;
-      results: Array<{ verdict: string; llmCalled: boolean; pctDiff: number }>;
+      results: unknown[];
     };
-    expect(vd.results[0]?.llmCalled).toBe(false);
-    expect(vd.results[0]?.pctDiff).toBeGreaterThan(0.5);
+    // Floor first: a pass over zero pages is the empty read this guards against.
+    expect(vd.pagesChecked).toBe(1);
+    expect(r.status).toBe("pass");
+    expect(r.issues).toEqual([]);
+    expect(vd.parityOk).toBe(true);
+  });
+
+  it("a shifted button → one offset finding that names the element and the px", async () => {
+    const button = { x: 100, w: 200, h: 40, rgb: [20, 20, 200] as [number, number, number] };
+    const p = makePng(join(dir.path, "p.png"), [{ ...button, y: 572 }]);
+    const pr = makePng(join(dir.path, "p-repeat.png"), [{ ...button, y: 572 }]);
+    const c = makePng(join(dir.path, "c.png"), [{ ...button, y: 590 }]);
+    const label = 'button "Grab Yours Now!"';
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([
+          [
+            p,
+            probe(p, {
+              repeat: pr,
+              boxTree: tree([
+                node("main>button", { x: 100, y: 572, width: 200, height: 40 }, label),
+              ]),
+            }),
+          ],
+          [
+            c,
+            probe(c, {
+              boxTree: tree([
+                node("main>button", { x: 100, y: 590, width: 200, height: 40 }, label),
+              ]),
+            }),
+          ],
+        ]),
+      }),
+    );
+    // Two regions in the diff (where prod has it, where cand put it), one claim.
+    expect(r.issues).toHaveLength(1);
+    const offsets = r.issues.filter((i) => i.summary.startsWith("[offset]"));
+    expect(offsets).toHaveLength(1);
+    expect(offsets[0]?.summary).toContain(label);
+    expect(offsets[0]?.summary).toContain("18px further down");
+    expect(offsets[0]?.summary).toContain("rect.offsetY: 572px → 590px");
+    const vd = r.data?.visualDiff as { results: { verdict: string; findings: unknown[] }[] };
     expect(vd.results[0]?.verdict).toBe("diffs");
+    expect(r.status).not.toBe("pass");
+  });
+
+  it("nothing captured → inconclusive, never a pass", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    // The pass ran (the map exists) but probed nothing.
+    const r = await visualRegressionKeyframes(
+      makeContext({ outDir: dir.path, ...pages(p, c), visualProbes: new Map() }),
+    );
+    const vd = r.data?.visualDiff as { pagesChecked: number; parityOk: boolean };
+    expect(vd.pagesChecked).toBe(0);
     expect(vd.parityOk).toBe(false);
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.PARITY_MAX_LLM_CALLS;
-    expect(mockCreate).not.toHaveBeenCalled();
+    expect(r.status).not.toBe("pass");
+    expect(r.issues.map((i) => i.id)).toEqual(["visual:nothing-compared"]);
+    expect(r.issues[0]?.inconclusive).toBe(true);
   });
 
-  it("passes heatmap as 3rd image to the LLM when heatmap was written", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: { differences: [] },
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    expect(mockCreate).toHaveBeenCalledOnce();
-    const callArgs = mockCreate.mock.calls[0]?.[0];
-    const userMessage = callArgs?.messages?.[0]?.content;
-    const imageBlocks = (userMessage as Array<{ type: string }>)?.filter(
-      (block) => block.type === "image",
-    );
-    expect(imageBlocks?.length).toBe(3); // prod + cand + heatmap
-    delete process.env.ANTHROPIC_API_KEY;
+  it("the visual pass not running at all is `skipped`, not `pass`", async () => {
+    const r = await visualRegressionKeyframes(makeContext({ outDir: dir.path }));
+    expect(r.status).toBe("skipped");
   });
 
-  it("uses cached verdict on second run with identical screenshots (no LLM call)", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: { differences: [] }, // first run finds no diffs, caches pass
-        },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]); // forces LLM (pctDiff above trivial)
-    const cacheDir = join(dir.path, "cache");
-
-    const r1 = await visualRegressionKeyframes(
+  it("one side unprobed → that page is inconclusive (failed), not identical", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const r = await visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
-        cacheDir,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
+        ...pages(p, c),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
       }),
     );
-    const vd1 = r1.data?.visualDiff as { llmCallsUsed: number; pagesFromCache: number };
-    expect(vd1.llmCallsUsed).toBe(1);
-    expect(vd1.pagesFromCache).toBe(0);
+    const vd = r.data?.visualDiff as { results: { verdict: string; reason?: string }[] };
+    expect(vd.results).toHaveLength(1);
+    expect(vd.results[0]?.verdict).toBe("failed");
+    expect(vd.results[0]?.reason).toMatch(/cand was not captured/);
+    expect(r.issues.every((i) => i.inconclusive)).toBe(true);
+  });
 
-    // Reset the mock spy; if the cache works the 2nd run must NOT hit it.
-    mockCreate.mockClear();
-
-    const r2 = await visualRegressionKeyframes(
+  it("false positive: a carousel prod cannot hold still is masked, not filed against cand", async () => {
+    // Render-strategy noise: the slide advanced between prod's two frames, and
+    // cand happens to show yet another frame. Prod nominated those pixels by
+    // failing to reproduce them, so they are out of the comparison.
+    const slide = (rgb: [number, number, number]): Patch => ({ x: 0, y: 0, w: 400, h: 100, rgb });
+    const p = makePng(join(dir.path, "p.png"), [slide([200, 0, 0])]);
+    const pr = makePng(join(dir.path, "p-repeat.png"), [slide([0, 200, 0])]);
+    const c = makePng(join(dir.path, "c.png"), [slide([0, 0, 200])]);
+    const r = await visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
-        cacheDir,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr })],
+          [c, probe(c)],
+        ]),
       }),
     );
-    const vd2 = r2.data?.visualDiff as {
-      llmCallsUsed: number;
-      pagesFromCache: number;
-      results: Array<{ cachedAt?: string; verdict: string }>;
+    const vd = r.data?.visualDiff as { pagesChecked: number; results: { verdict: string }[] };
+    expect(vd.pagesChecked).toBe(1);
+    expect(vd.results[0]?.verdict).toBe("pass");
+    expect(r.issues).toEqual([]);
+  });
+
+  it("false positive: a carousel track resting a few px apart is one low issue, not N high defects", async () => {
+    // Live run, site vs an identical copy of itself: every slide of one shelf
+    // came back rect.offsetX -7.5px. Prod held still between its own frames, so
+    // the mask cannot help — the rule is the uniform shift across list items.
+    const slides = [0, 1, 2].map((i) => ({ x: 20 + i * 120, y: 300, w: 80, h: 400 }));
+    const rgb: [number, number, number] = [30, 30, 30];
+    const p = makePng(
+      join(dir.path, "p.png"),
+      slides.map((sl) => ({ ...sl, rgb })),
+    );
+    const pr = makePng(
+      join(dir.path, "p-repeat.png"),
+      slides.map((sl) => ({ ...sl, rgb })),
+    );
+    const c = makePng(
+      join(dir.path, "c.png"),
+      slides.map((sl) => ({ ...sl, x: sl.x - 8, rgb })),
+    );
+    const nodes = (dx: number) =>
+      tree(
+        slides.map((sl, i) =>
+          node(`body>section[0]>ul[0]>li[${i}]`, {
+            x: sl.x + dx,
+            y: sl.y,
+            width: sl.w,
+            height: sl.h,
+          }),
+        ),
+      );
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: nodes(0) })],
+          [c, probe(c, { boxTree: nodes(-8) })],
+        ]),
+      }),
+    );
+    // One track, one issue — however many slides show the shift.
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.severity).toBe("low");
+    expect(r.issues[0]?.summary).toContain("[offset]");
+    expect(r.issues[0]?.summary).toMatch(/\+\d more item\(s\) of the same list/);
+    expect(r.issues[0]?.summary).toContain("carousel/slider track");
+  });
+
+  it("a single list item moved alone keeps its severity — the carousel rule needs a uniform shift", async () => {
+    const item = { x: 20, y: 300, w: 80, h: 400, rgb: [30, 30, 30] as [number, number, number] };
+    const p = makePng(join(dir.path, "p.png"), [item]);
+    const pr = makePng(join(dir.path, "p-repeat.png"), [item]);
+    const c = makePng(join(dir.path, "c.png"), [{ ...item, x: 12 }]);
+    const at = (x: number) =>
+      tree([node("body>section[0]>ul[0]>li[0]", { x, y: 300, width: 80, height: 400 })]);
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: at(20) })],
+          [c, probe(c, { boxTree: at(12) })],
+        ]),
+      }),
+    );
+    const offsets = r.issues.filter((i) => i.summary.startsWith("[offset]"));
+    expect(offsets).toHaveLength(1);
+    expect(offsets[0]?.severity).toBe("medium");
+    expect(offsets[0]?.summary).not.toContain("carousel");
+  });
+
+  /** Run one page pair through the check: prod's repeat equals prod (no motion). */
+  async function judge(
+    prodPatches: Patch[],
+    candPatches: Patch[],
+    over: {
+      prodTree?: BoxTreeResult;
+      candTree?: BoxTreeResult;
+      side?: { prod?: Partial<HeatmapSide>; cand?: Partial<HeatmapSide> };
+    } = {},
+  ) {
+    const p = makePng(join(dir.path, "p.png"), prodPatches);
+    const pr = makePng(join(dir.path, "p-repeat.png"), prodPatches);
+    const c = makePng(join(dir.path, "c.png"), candPatches);
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: over.prodTree, side: over.side?.prod })],
+          [c, probe(c, { boxTree: over.candTree, side: over.side?.cand })],
+        ]),
+      }),
+    );
+    const vd = r.data?.visualDiff as {
+      pagesChecked: number;
+      results: { verdict: string; reason?: string; diffPixels?: number }[];
     };
-    expect(vd2.llmCallsUsed).toBe(0);
-    expect(vd2.pagesFromCache).toBe(1);
-    expect(vd2.results[0]?.cachedAt).toBeDefined();
-    expect(vd2.results[0]?.verdict).toBe("pass");
-    expect(mockCreate).not.toHaveBeenCalled();
-    delete process.env.ANTHROPIC_API_KEY;
+    expect(vd.pagesChecked).toBe(1);
+    return { r, page: vd.results[0] };
+  }
+
+  it("false positive: a footer link 0.02px apart is rasterisation, not a finding — the page passes", async () => {
+    // Live: `footer>…>a[0] sits 0.02px further left (920.02px → 920px)`, three
+    // per page on a site compared against itself. The edge column re-anti-aliases.
+    const link = { x: 100, y: 500, w: 60, h: 22 };
+    const at = (x: number) =>
+      tree([node("body>footer[0]>a[0]", { x, y: link.y, width: link.w, height: link.h })]);
+    const { r, page } = await judge(
+      [{ ...link, rgb: [0, 0, 0] }],
+      // First patch wins in `makePng`, so the re-rasterised edge goes first. A
+      // shade brighter than both neighbours: pixelmatch already ignores a pixel
+      // it can read as plain anti-aliasing, and this has to be one it does not.
+      [
+        { x: 100, y: 500, w: 2, h: 22, rgb: [255, 255, 255] },
+        { ...link, rgb: [0, 0, 0] },
+      ],
+      { prodTree: at(100.02), candTree: at(100) },
+    );
+    expect(page?.diffPixels).toBeGreaterThan(0); // something was compared and differed
+    expect(page?.verdict).toBe("pass");
+    expect(page?.reason).toMatch(/imperceptible/);
+    expect(r.issues).toEqual([]);
   });
 
-  it("downgrades skeleton-vs-loaded diffs to 'low' when low pctDiff + LLM flagged them as missing/different", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
+  it("noise in the five named regions does not pass a page whose sixth region is real", async () => {
+    // The engine names the five largest regions. Passing on those alone would
+    // be a pass resting on the regions we happened to look at.
+    const boxes = [0, 1, 2, 3, 4].map((i) => ({ x: 20 + i * 70, y: 100, w: 30, h: 30 }));
+    // 7×7: real, but smaller than each 2×30 edge — so it ranks sixth.
+    const real = { x: 20, y: 600, w: 7, h: 7 };
+    const tr = (dx: number, bg: string): BoxTreeResult =>
+      tree([
+        ...boxes.map((b, i) =>
+          node(`body>div[${i}]`, { x: b.x + dx, y: b.y, width: b.w, height: b.h }),
+        ),
         {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "shelf",
-                severity: "critical",
-                description:
-                  "Product shelf shows only gray skeleton placeholder cards in cand while prod has fully loaded products",
-              },
-              {
-                type: "missing-component",
-                region: "footer",
-                severity: "high",
-                description:
-                  "Footer 'About Us' navigation block is absent in cand — entire <ul> markup removed",
-              },
-            ],
-          },
+          ...node("body>span[0]", { x: real.x, y: real.y, width: real.w, height: real.h }),
+          styles: { color: bg },
         },
+      ]);
+    const { r, page } = await judge(
+      [
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [0, 0, 255] },
       ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    // Low pctDiff (~1%) — under the 25% structural ceiling — so the downgrade
-    // is allowed to fire for the skeleton-flavored diff.
-    makePng(prodPath, 50, 50, [100, 100, 100]);
-    makePngWithDiff(candPath, 50, 50, [100, 100, 100], 1);
-    // Imbalanced skeletons: cand has 8 skeletons, prod has none
-    const prodHtml =
-      "<html><body><div data-section='Shelf'><div class='product'>real product</div></div></body></html>";
-    const candHtml = `<html><body><div data-section='Shelf'>${"<div class='skeleton'></div>".repeat(8)}</div></body></html>`;
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
+      [
+        ...boxes.map((b) => ({ ...b, w: 2, rgb: [255, 255, 255] as [number, number, number] })),
+        ...boxes.map((b) => ({ ...b, rgb: [0, 0, 0] as [number, number, number] })),
+        { ...real, rgb: [255, 0, 0] },
+      ],
+      { prodTree: tr(0.02, "rgb(0, 0, 255)"), candTree: tr(0, "rgb(255, 0, 0)") },
     );
-    const semantic = r.issues.filter((i) => i.id.includes("visual:semantic"));
-    const shelfIssue = semantic.find((i) => i.summary.includes("[shelf]"));
-    const footerIssue = semantic.find((i) => i.summary.includes("[footer]"));
-    // shelf diff matches skeleton wording → downgraded to low
-    expect(shelfIssue?.severity).toBe("low");
-    expect(shelfIssue?.summary).toMatch(/skeleton-vs-loaded/);
-    // footer diff is unrelated → keeps original severity
-    expect(footerIssue?.severity).toBe("high");
-    expect(footerIssue?.summary).not.toMatch(/downgraded/);
-    delete process.env.ANTHROPIC_API_KEY;
+    expect(r.issues).toEqual([]); // the five named regions are all sub-pixel noise…
+    expect(page?.verdict).toBe("diffs"); // …and the page still does not pass
   });
 
-  it("does NOT downgrade skeleton diffs when pctDiff is high (structural failure, not timing)", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
+  it("a 12px button shift is still a finding — the sub-pixel floor is not a tolerance", async () => {
+    const button = { x: 100, w: 200, h: 40, rgb: [20, 20, 200] as [number, number, number] };
+    const at = (x: number) =>
+      tree([node("main>button", { x, y: 300, width: 200, height: 40 }, "button")]);
+    const { r, page } = await judge([{ ...button, y: 300 }], [{ ...button, x: 112, y: 300 }], {
+      prodTree: at(100),
+      candTree: at(112),
+    });
+    expect(page?.verdict).toBe("diffs");
+    const offsets = r.issues.filter((i) => i.summary.startsWith("[offset]"));
+    expect(offsets).toHaveLength(1);
+    expect(offsets[0]?.summary).toContain("12px further right");
+  });
+
+  it("false positive: a 2×1 speck on an image from another host is not filed", async () => {
+    const hosts = { prod: { imageHosts: ["a.cdn"] }, cand: { imageHosts: ["b.cdn"] } };
+    const img = tree([node("body>ul[0]>li[0]>img", { x: 200, y: 400, width: 100, height: 100 })]);
+    const { r, page } = await judge(
+      [{ x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] }],
+      [
+        { x: 209, y: 433, w: 2, h: 1, rgb: [95, 95, 95] },
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+      ],
+      { prodTree: img, candTree: img, side: hosts },
+    );
+    expect(page?.verdict).toBe("pass");
+    expect(r.issues).toEqual([]);
+  });
+
+  it("a large image missing in cand is still reported, even beside a dropped speck", async () => {
+    const hosts = { prod: { imageHosts: ["a.cdn"] }, cand: { imageHosts: ["b.cdn"] } };
+    const img = tree([
+      node("body>ul[0]>li[0]>img", { x: 200, y: 400, width: 100, height: 100 }),
+      node("body>ul[0]>li[1]>img", { x: 50, y: 600, width: 200, height: 150 }),
+    ]);
+    const { r, page } = await judge(
+      [
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+        { x: 50, y: 600, w: 200, h: 150, rgb: [10, 120, 30] },
+      ],
+      [
+        { x: 209, y: 433, w: 2, h: 1, rgb: [95, 95, 95] },
+        { x: 200, y: 400, w: 100, h: 100, rgb: [90, 90, 90] },
+      ],
+      { prodTree: img, candTree: img, side: hosts },
+    );
+    expect(page?.verdict).toBe("diffs");
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toContain("li[1]");
+  });
+
+  it("false positive: body white → transparent is not blamed for a region it cannot paint", async () => {
+    // Live: `[color] body … background-color: rgb(255, 255, 255) → rgba(0, 0, 0, 0)`,
+    // high, over a carousel whose slides were the real difference. Both sides
+    // render white; with nothing else under the region it is unattributed.
+    const body = (bg: string): BoxTreeResult =>
+      tree([
         {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "main",
-                severity: "critical",
-                description:
-                  "Half the page is filled with skeleton placeholder cards — prod failed to load the product shelves",
-              },
-            ],
-          },
+          ...node("body", { x: 0, y: 0, width: W, height: H }),
+          styles: { "background-color": bg },
         },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    // Large color delta produces ~100% pctDiff — above the structural ceiling.
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    // Same skeleton imbalance as the downgrade test, but pctDiff makes it structural.
-    const prodHtml = `<html><body>${"<div class='skeleton'></div>".repeat(8)}</body></html>`;
-    const candHtml = "<html><body><div class='product'>loaded</div></body></html>";
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
+      ]);
+    const { r } = await judge(
+      [{ x: 0, y: 400, w: 400, h: 200, rgb: [200, 200, 200] }],
+      [{ x: 0, y: 400, w: 400, h: 200, rgb: [180, 180, 180] }],
+      { prodTree: body("rgb(255, 255, 255)"), candTree: body("rgba(0, 0, 0, 0)") },
     );
-    const issue = r.issues.find(
-      (i) => i.id.includes("visual:semantic") && i.summary.includes("[main]"),
-    );
-    // High pctDiff bypasses the skeleton downgrade — severity stays critical
-    expect(issue?.severity).toBe("critical");
-    expect(issue?.summary).not.toMatch(/downgraded/);
-    delete process.env.ANTHROPIC_API_KEY;
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toMatch(/^\[unattributed\]/);
+    expect(r.issues[0]?.summary).not.toContain("background-color");
+    expect(r.issues[0]?.severity).toBe("high"); // 80,000 px: the region is still real
   });
 
-  it("does NOT downgrade when skeleton imbalance is below threshold (1-2 baseline skeletons are noise)", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
+  it("a small offset is still found on a page with hundreds of heavier deltas elsewhere", async () => {
+    // Live: the box-tree diff's default cap kept the 200 heaviest deltas, a 4px
+    // carousel offset weighs 4, every value change on the page weighs 8 — so
+    // the offset was cut and the region blamed on whatever survived.
+    const elsewhere = Array.from({ length: 300 }, (_, i) => ({
+      ...node(`body>aside[0]>p[${i}]`, { x: 0, y: 900, width: 10, height: 10 }),
+      styles: { "list-style-type": "disc" },
+    }));
+    const t = (x: number, style: string): BoxTreeResult =>
+      tree([
+        node("body", { x: 0, y: 0, width: W, height: H }),
+        node("body>ul[0]>li[0]", { x, y: 300, width: 80, height: 200 }),
+        ...elsewhere.map((n) => ({ ...n, styles: { "list-style-type": style } })),
+      ]);
+    const item = { x: 20, y: 300, w: 80, h: 200, rgb: [30, 30, 30] as [number, number, number] };
+    const { r } = await judge([item], [{ ...item, x: 24 }], {
+      prodTree: t(20, "disc"),
+      candTree: t(24, "circle"),
+    });
+    expect(r.issues.length).toBeGreaterThan(0);
+    expect(r.issues.every((i) => i.summary.startsWith("[offset]"))).toBe(true);
+    expect(r.issues[0]?.summary).toContain("li[0]");
+  });
+
+  it("a real colour change on a visible element is still a colour finding", async () => {
+    const btn = (bg: string): BoxTreeResult =>
+      tree([
+        node("body", { x: 0, y: 0, width: W, height: H }),
         {
-          type: "tool_use",
-          name: "report_visual_differences",
-          input: {
-            differences: [
-              {
-                type: "missing-component",
-                region: "shelf",
-                severity: "critical",
-                description: "Product shelf section is showing skeleton loaders in cand",
-              },
-            ],
-          },
+          ...node("body>button[0]", { x: 100, y: 300, width: 200, height: 40 }),
+          styles: { "background-color": bg },
         },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    // Only 2-skeleton imbalance: under the 5 threshold, should NOT downgrade
-    const prodHtml = "<html><body><div class='skeleton'></div></body></html>";
-    const candHtml =
-      "<html><body><div class='skeleton'></div><div class='skeleton'></div><div class='skeleton'></div></body></html>";
-    const r = await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        prodPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "prod",
-            screenshotPath: prodPath,
-            html: prodHtml,
-          }),
-        ],
-        candPages: [
-          makePageCapture({
-            url: "https://x.com/",
-            side: "cand",
-            screenshotPath: candPath,
-            html: candHtml,
-          }),
-        ],
-      }),
+      ]);
+    const { r } = await judge(
+      [{ x: 100, y: 300, w: 200, h: 40, rgb: [0, 0, 255] }],
+      [{ x: 100, y: 300, w: 200, h: 40, rgb: [255, 0, 0] }],
+      { prodTree: btn("rgb(0, 0, 255)"), candTree: btn("rgb(255, 0, 0)") },
     );
-    const shelfIssue = r.issues.find(
-      (i) => i.id.includes("visual:semantic") && i.summary.includes("[shelf]"),
-    );
-    expect(shelfIssue?.severity).toBe("critical"); // unchanged
-    expect(shelfIssue?.summary).not.toMatch(/downgraded/);
-    delete process.env.ANTHROPIC_API_KEY;
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.summary).toMatch(/^\[color\]/);
+    expect(r.issues[0]?.summary).toContain("button[0]");
+    expect(r.issues[0]?.severity).toBe("medium");
   });
 
-  it("noCache=true bypasses cache and forces a fresh LLM call", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    mockCreate.mockResolvedValue({
-      content: [
-        { type: "tool_use", name: "report_visual_differences", input: { differences: [] } },
-      ],
-    });
-    const prodPath = join(dir.path, "p.png");
-    const candPath = join(dir.path, "c.png");
-    makePng(prodPath, 50, 50, [0, 0, 0]);
-    makePng(candPath, 50, 50, [255, 255, 255]);
-    const cacheDir = join(dir.path, "cache");
-
-    // Seed the cache with a first run
-    await visualRegressionKeyframes(
-      makeContext({
-        outDir: dir.path,
-        cacheDir,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
-      }),
-    );
-    mockCreate.mockClear();
-
-    // Second run with noCache=true must ignore the seeded entry and call LLM again
+  it("false positive: a webfont still loading is inconclusive, not a typography defect", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"), [{ x: 0, y: 0, w: 50, h: 10, rgb: [0, 0, 0] }]);
     const r = await visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
-        cacheDir,
-        noCache: true,
-        prodPages: [
-          makePageCapture({ url: "https://x.com/", side: "prod", screenshotPath: prodPath }),
-        ],
-        candPages: [
-          makePageCapture({ url: "https://x.com/", side: "cand", screenshotPath: candPath }),
-        ],
+        ...pages(p, c),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr })],
+          [c, probe(c, { side: { fontsStatus: "loading" } })],
+        ]),
       }),
     );
-    const vd = r.data?.visualDiff as { llmCallsUsed: number; pagesFromCache: number };
-    expect(mockCreate).toHaveBeenCalledOnce();
-    expect(vd.llmCallsUsed).toBe(1);
-    expect(vd.pagesFromCache).toBe(0);
-    delete process.env.ANTHROPIC_API_KEY;
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.inconclusive).toBe(true);
+    expect(r.issues[0]?.severity).toBe("low");
+  });
+
+  it("still flags sections missing from cand's DOM as high", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c, {
+          prod: `<html><body><div data-section="HeroBanner"></div><div data-section="Shelf"></div></body></html>`,
+          cand: `<html><body><div data-section="HeroBanner"></div></body></html>`,
+        }),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr })],
+          [c, probe(c)],
+        ]),
+      }),
+    );
+    const sectionIssue = r.issues.find((i) => i.id.startsWith("visual:sections:"));
+    expect(sectionIssue?.severity).toBe("high");
+    expect(sectionIssue?.summary).toMatch(/Shelf/);
+  });
+});
+
+describe("isImperceptible", () => {
+  const f = (type: "offset" | "size" | "typography", prop: string, deltaPx: number, px = 40) => ({
+    type,
+    hotspot: { x: 0, y: 0, width: 10, height: 10, pixelCount: px },
+    nodes: [],
+    summary: "",
+    truncated: false,
+    because: { key: "a", label: null, prop, prod: "", cand: "", deltaPx, weight: 1 },
+  });
+  it.each([
+    ["sub-pixel offset", f("offset", "rect.offsetX", -0.02), true],
+    ["sub-pixel width (219.98 → 220px, live footer)", f("size", "rect.width", 0.02), true],
+    ["speck under 9px", f("offset", "rect.offsetX", -12, 2), true],
+    ["12px offset", f("offset", "rect.offsetX", 12), false],
+    ["1px width", f("size", "rect.width", 1), false],
+    ["0.5px font-size — re-flows text, real", f("typography", "font-size", 0.5), false],
+  ] as const)("%s → %s", (_, finding, expected) => {
+    expect(isImperceptible(finding)).toBe(expected);
+  });
+});
+
+describe("findingSeverity", () => {
+  const at = (pixelCount: number) => ({ x: 0, y: 0, width: 1, height: 1, pixelCount });
+  it.each([
+    ["horizontal-overflow", 0, "high"],
+    ["image-source", 1_000_000, "low"],
+    ["offset", 60_000, "high"],
+    ["offset", 3_000, "medium"],
+    ["color", 100, "low"],
+  ] as const)("%s with %d px → %s", (type, px, sev) => {
+    expect(findingSeverity({ type, hotspot: at(px) })).toBe(sev);
+  });
+});
+
+describe("page height differs (same width)", () => {
+  let dir: { path: string; cleanup: () => void };
+  beforeEach(() => {
+    dir = makeTmpDir();
+  });
+  afterEach(() => dir.cleanup());
+
+  /** prod is 1000 px tall; cand is `candW`×`candH`. Returns the check result. */
+  async function run(
+    candH: number,
+    candW = W,
+    boxTrees = false,
+    scroll?: Parameters<typeof pages>[3],
+  ) {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"), [], candW, candH);
+    const sec = (h: number) =>
+      tree([node("main>div[0]", { x: 0, y: 100, width: 400, height: h }, "sections/Shelf.tsx")]);
+    const html = '<div data-section="sections/Shelf.tsx"></div>';
+    return visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c, { prod: html, cand: html }, scroll),
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr, boxTree: boxTrees ? sec(600) : undefined })],
+          [c, probe(c, { boxTree: boxTrees ? sec(100) : undefined })],
+        ]),
+      }),
+    );
+  }
+  const page = (r: Awaited<ReturnType<typeof run>>) =>
+    (r.data?.visualDiff as { parityOk: boolean; results: Record<string, unknown>[] }).results[0];
+
+  it("is a real finding scaled to the size, not an inconclusive one — pixel diff still skipped", async () => {
+    const r = await run(450);
+    const f = r.issues.find((i) => i.id.startsWith("visual:height:"));
+    expect(f?.inconclusive).toBeUndefined();
+    expect(f?.severity).toBe("high");
+    expect(f?.summary).toBe("page height differs: prod 1000 px, cand 450 px (Δ -550 px, -55.0%)");
+    expect(f?.suggestedFix).toMatch(/parity section --box-tree/);
+    expect(r.issues.some((i) => i.id.startsWith("visual:inconclusive:"))).toBe(false);
+    // Unchanged contract: not compared, reason kept, parityOk false.
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "height-differs" });
+    expect(String(page(r)?.reason)).toMatch(/different dimensions/);
+    expect((r.data?.visualDiff as { parityOk: boolean }).parityOk).toBe(false);
+    expect(r.status).toBe("fail");
+  });
+
+  it("counts: a height-differs page was measured and found different — compared, not passed, not inconclusive", async () => {
+    const r = await run(450);
+    expect([r.unit, r.compared, r.passed, r.inconclusive]).toEqual(["page-pair", 1, 0, 0]);
+    // The promotion keys on the real issue's `page` (the pair key), not on a hand-built one.
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.page).toBe(
+      (r.data?.visualDiff as { results: { pageKey: string }[] }).results[0]?.pageKey,
+    );
+  });
+
+  it("counts: a width mismatch or an uncaptured side stays inconclusive, never compared", async () => {
+    const w = await run(1000, 380);
+    expect([w.compared, w.passed, w.inconclusive]).toEqual([0, 0, 1]);
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const u = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect([u.compared, u.passed, u.inconclusive]).toEqual([0, 0, 1]);
+  });
+
+  it("counts agree with the not-compared split: a live finding on a not-captured page does not make it compared", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const html = '<div data-section="sections/Shelf.tsx"></div>';
+    // cand never probed (not captured) AND its DOM lacks prod's section: a live `visual:sections`.
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c, { prod: html, cand: "<div></div>" }),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect(r.issues.some((i) => i.id.startsWith("visual:sections:") && !i.inconclusive)).toBe(true);
+    const vd = r.data?.visualDiff as { results: VisualDiffPage[]; pagesFailed: number };
+    const split = notComparedSplit(vd);
+    expect(split).toEqual({ heightDiffers: 0, notCaptured: 1, other: 0 });
+    expect([r.compared, r.passed, r.inconclusive]).toEqual([0, 0, 1]);
+    // And for the height case: inconclusive == notCaptured + other, compared >= heightDiffers.
+    const h = await run(450);
+    const hs = notComparedSplit(h.data?.visualDiff as { results: VisualDiffPage[] });
+    expect(h.inconclusive).toBe(hs.notCaptured + hs.other);
+    expect(h.compared).toBe(hs.heightDiffers);
+  });
+
+  it("a 2 px difference is low", async () => {
+    const r = await run(998);
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.severity).toBe("low");
+  });
+
+  it("names the section whose height differs when both box trees are in hand", async () => {
+    const r = await run(450, W, true);
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.details).toContain(
+      "sections/Shelf.tsx 600 → 100 px",
+    );
+  });
+
+  it("false positive: a width mismatch stays inconclusive, never a height finding", async () => {
+    const r = await run(1000, 380);
+    expect(r.issues.some((i) => i.id.startsWith("visual:height:"))).toBe(false);
+    expect(r.issues.every((i) => i.inconclusive)).toBe(true);
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "other" });
+  });
+
+  const grew = (stoppedBy: "end" | "cap" | "budget") => ({
+    grew: true,
+    initialHeight: 900,
+    finalHeight: 9000,
+    steps: 20,
+    growthEvents: 3,
+    stoppedBy,
+  });
+
+  it.each([
+    ["both stopped at the cap", grew("cap"), grew("cap")],
+    ["stopped differently", grew("cap"), grew("end")],
+    ["only cand appends on scroll", undefined, grew("budget")],
+  ])("a page that appends on scroll never gets a height finding (%s)", async (_n, prod, cand) => {
+    const r = await run(450, W, true, { prod, cand });
+    expect(r.issues.some((i) => i.id.startsWith("visual:height:"))).toBe(false);
+    const inc = r.issues.find((i) => i.id.startsWith("visual:inconclusive:"));
+    expect(inc?.inconclusive).toBe(true);
+    expect(inc?.severity).toBe("low");
+    expect(inc?.summary).toMatch(/appends content as it is scrolled/);
+    expect(r.status).not.toBe("fail");
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "other" });
+    // Not judged: the empty verdict is not a pass and not a "compared".
+    expect([r.compared, r.passed, r.inconclusive]).toEqual([0, 0, 1]);
+    expect((r.data?.visualDiff as { parityOk: boolean }).parityOk).toBe(false);
+  });
+
+  it("false positive: a recorded scroll that did not grow keeps the height finding", async () => {
+    const calm = { ...grew("end"), grew: false, growthEvents: 1 };
+    const r = await run(450, W, false, { prod: calm, cand: calm });
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.severity).toBe("high");
+  });
+
+  it("an unbounded pair with EQUAL heights is still pixel-compared", async () => {
+    const r = await run(H, W, false, { prod: grew("cap"), cand: grew("cap") });
+    expect(r.issues).toEqual([]);
+    expect(page(r)).toMatchObject({ verdict: "pass" });
+  });
+
+  it("false positive: equal sizes still go to the pixel comparison", async () => {
+    const r = await run(H);
+    expect(r.issues).toEqual([]);
+    expect(page(r)).toMatchObject({ verdict: "pass" });
+    expect(page(r)?.notComparedKind).toBeUndefined();
+  });
+
+  it("a side the visual pass never captured is `not-captured`, not a height finding", async () => {
+    const p = makePng(join(dir.path, "p.png"));
+    const pr = makePng(join(dir.path, "p-repeat.png"));
+    const c = makePng(join(dir.path, "c.png"));
+    const r = await visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        ...pages(p, c),
+        visualProbes: new Map([[p, probe(p, { repeat: pr })]]),
+      }),
+    );
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "not-captured" });
+  });
+
+  it.each([
+    [2171, 2169, "low"],
+    [1000, 985, "low"],
+    [1000, 960, "medium"],
+    [1000, 940, "medium"],
+    [6105, 2793, "high"],
+    [100, 60, "high"],
+    [600, 560, "medium"],
+  ] as const)("heightDiffSeverity prod %d cand %d → %s", (a, b, sev) => {
+    expect(heightDiffSeverity(a, b)).toBe(sev);
   });
 });

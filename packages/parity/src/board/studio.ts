@@ -56,6 +56,11 @@ export const LANE_TO_STUDIO: Record<PageColumn, StudioStatus | null> = {
 export interface StudioConfig {
   url: string;
   token: string;
+  /**
+   * Studio project (`vir_…`) the cards belong to — `PARITY_STUDIO_PROJECT`. A card created without
+   * one lands on the org board but on no project board, so the project's Board tab stays empty.
+   */
+  project?: string;
 }
 
 /** What the Studio CLI writes after `decocms auth login`; only the fields parity reads. */
@@ -94,7 +99,8 @@ export function studioConfigFromEnv(
 ): StudioConfig | null {
   const url = env.PARITY_STUDIO_URL;
   const token = env.PARITY_STUDIO_TOKEN;
-  if (url && token) return { url: mcpEndpoint(url), token };
+  const project = env.PARITY_STUDIO_PROJECT || undefined;
+  if (url && token) return { url: mcpEndpoint(url), token, project };
 
   const host = url ? new URL(mcpEndpoint(url)).host : "studio.decocms.com";
   const home = env.DECOCMS_HOME || join(env.HOME || homedir(), "deco");
@@ -117,7 +123,7 @@ export function studioConfigFromEnv(
     : env.PARITY_STUDIO_ORG
       ? `${origin}/api/${env.PARITY_STUDIO_ORG}/mcp/self`
       : `${origin}/mcp/self`;
-  return { url: endpoint, token: session.accessToken };
+  return { url: endpoint, token: session.accessToken, project };
 }
 
 function readSessionFile(file: string): StudioSession | null {
@@ -156,19 +162,60 @@ export function mcpEndpoint(url: string): string {
  * One card per page. The board item carries `repo`, so the site does not belong in the title —
  * a clean path is what the client reads on the card.
  */
-export function cardTitle(path: string): string {
-  return path;
+/** What a page is, in words the client uses. Unknown kinds fall back to the kind itself. */
+const KIND_LABEL: Record<string, string> = {
+  home: "Home",
+  plp: "Listagem",
+  pdp: "Produto",
+  search: "Busca",
+  institutional: "Institucional",
+  blog: "Blog",
+  account: "Minha conta",
+  checkout: "Checkout",
+};
+
+/**
+ * A card title a client can read on the board. It used to be the bare path, so the home card was
+ * titled "/" and a sampled listing "category-auto": correct, and meaningless to the person the
+ * board exists for. Sampled pages have a placeholder instead of a path; say so instead of showing it.
+ */
+export function cardTitle(card: Pick<BoardCard, "path" | "kind">): string {
+  const label = KIND_LABEL[card.kind] ?? card.kind;
+  if (!card.path.startsWith("/")) return `${label} (página de amostra)`;
+  return card.path === "/" ? label : `${label} · ${card.path}`;
 }
 
 /** Comments we wrote. Prefixed so reading client input back never echoes our own confirmations. */
 export const PARITY_COMMENT_PREFIX = "[parity]";
 
+const LANE_TEXT: Record<string, string> = {
+  triage: "Em triagem: a captura ainda não ligou componentes a esta página.",
+  backlog: "Na fila: falta construir os componentes abaixo.",
+  building: "Em construção.",
+  review: "Em revisão: PR aberto, aguardando os gates.",
+  done: "Concluída: componentes construídos e comparação aprovada.",
+};
+
+/**
+ * Markdown, because Studio renders it and the old `kind: … lane: … blocked by: …` lines collapsed
+ * into one run-on sentence on the card.
+ */
 export function cardDescription(card: BoardCard): string {
-  const lines = [`kind: ${card.kind}`, `lane: ${card.column}`];
-  if (card.blockers.length) lines.push(`blocked by: ${card.blockers.join(", ")}`);
-  else if (card.column === "triage") {
-    lines.push("scope not confirmed — no page/component edges yet");
+  const where = card.path.startsWith("/") ? `\`${card.path}\`` : "página de amostra da captura";
+  const lines = [
+    `Migrar **${KIND_LABEL[card.kind] ?? card.kind}** (${where}) para o site novo.`,
+    "",
+    `**Status:** ${LANE_TEXT[card.column] ?? card.column}`,
+  ];
+  if (card.blockers.length) {
+    lines.push("", "### O que falta", ...card.blockers.map((b) => `- [ ] ${b}`));
   }
+  lines.push(
+    "",
+    "### Pronto quando",
+    "- todos os componentes da página estão construídos",
+    "- `parity heatmap` da página não acusa diferença de pixel (mobile e desktop)",
+  );
   return lines.join("\n");
 }
 
@@ -176,6 +223,8 @@ interface StudioItem {
   id: string;
   title: string;
   status: StudioStatus;
+  virtualMcpId?: string | null;
+  repo?: string | null;
 }
 
 interface RpcPayload {
@@ -201,6 +250,50 @@ export function parseRpcBody(body: string): RpcPayload {
   const last = data[data.length - 1];
   if (!last) throw new Error("empty SSE response");
   return JSON.parse(last) as RpcPayload;
+}
+
+/**
+ * Put a local file in the org's Library (`org` volume) and return a URL that renders on the board.
+ *
+ * Cards used to carry the screenshot's local path (`/Users/…/screenshots/x.png`), which nobody
+ * reading the board can open. `PUT_PRESIGNED_URL` with a `_fs/` key uploads through Studio, and
+ * `/api/<org>/fs/org/read` serves the file to any logged-in member of the org — and to nobody
+ * else, which is right for screenshots of a client's store. A presigned GET would expire and
+ * leave a broken image on a card that lives for months.
+ *
+ * Null when the endpoint names no org (a bare `/mcp/self` session) or the upload fails: the card
+ * then keeps the path, as before.
+ */
+export async function uploadToLibrary(
+  cfg: StudioConfig,
+  localPath: string,
+  libraryPath: string,
+  call: ToolCaller = callTool,
+  put: typeof fetch = fetch,
+): Promise<string | null> {
+  const base = cfg.url.match(/^(https?:\/\/[^/]+\/api\/[^/]+)\/mcp(\/|$)/)?.[1];
+  if (!base) return null;
+  const contentType = /\.webm$/i.test(localPath)
+    ? "video/webm"
+    : /\.jpe?g$/i.test(localPath)
+      ? "image/jpeg"
+      : "image/png";
+  try {
+    const { url } = await call<{ url?: string }>(cfg, "PUT_PRESIGNED_URL", {
+      key: `_fs/org/${libraryPath}`,
+      contentType,
+    });
+    if (!url) return null;
+    const res = await put(url, {
+      method: "PUT",
+      headers: { "content-type": contentType },
+      body: readFileSync(localPath),
+    });
+    if (!res.ok) return null;
+    return `${base}/fs/org/read?path=${encodeURIComponent(libraryPath)}`;
+  } catch {
+    return null;
+  }
 }
 
 export type ToolCaller = <T>(cfg: StudioConfig, name: string, args: unknown) => Promise<T>;
@@ -267,8 +360,15 @@ export async function syncBoardToStudio(
   call: ToolCaller = callTool,
 ): Promise<SyncResult> {
   const existing = await call<{ items?: StudioItem[] }>(cfg, "TASK_BOARD_ITEM_LIST", {});
-  const byTitle = new Map((existing.items ?? []).map((i) => [i.title, i]));
-  const byId = new Map((existing.items ?? []).map((i) => [i.id, i]));
+  // The list is the whole org, and titles are page paths: every migrated site has a "/" card. An
+  // unscoped match updated another site's card, or a project-less one, instead of creating ours in
+  // the project — and the project's board stayed empty while the sync reported success. Scope to
+  // the project when there is one, else to the repo.
+  const inScope = (i: StudioItem) =>
+    cfg.project ? i.virtualMcpId === cfg.project : opts.repo ? i.repo === opts.repo : true;
+  const scoped = (existing.items ?? []).filter(inScope);
+  const byTitle = new Map(scoped.map((i) => [i.title, i]));
+  const byId = new Map(scoped.map((i) => [i.id, i]));
 
   const result: SyncResult = { created: 0, updated: 0, skipped: 0, ids: {} };
 
@@ -277,8 +377,14 @@ export async function syncBoardToStudio(
     description: string,
     status: StudioStatus,
     knownId?: string,
+    legacyTitle?: string,
   ): Promise<string | undefined> => {
-    const found = (knownId ? byId.get(knownId) : undefined) ?? byTitle.get(title);
+    // `legacyTitle`: cards mirrored before titles became readable were titled with the bare path.
+    // Matching it too keeps a re-run from duplicating every page's card.
+    const found =
+      (knownId ? byId.get(knownId) : undefined) ??
+      byTitle.get(title) ??
+      (legacyTitle ? byTitle.get(legacyTitle) : undefined);
     if (found) {
       await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: found.id, title, status, description });
       result.updated += 1;
@@ -289,6 +395,7 @@ export async function syncBoardToStudio(
       description,
       status,
       ...(opts.repo ? { repo: opts.repo } : {}),
+      ...(cfg.project ? { virtualMcpId: cfg.project } : {}),
     });
     result.created += 1;
     return created.item?.id;
@@ -302,10 +409,11 @@ export async function syncBoardToStudio(
         continue;
       }
       const id = await upsert(
-        cardTitle(card.path),
+        cardTitle(card),
         cardDescription(card),
         status,
         card.boardItemId,
+        card.path,
       );
       if (id) result.ids[card.path] = id;
     }
@@ -508,12 +616,16 @@ export async function automatedColumns(
   cfg: StudioConfig,
   call: ToolCaller = callTool,
 ): Promise<string[]> {
-  const res = await call<{ automations?: { columnKey?: string }[] }>(
-    cfg,
-    "TASK_BOARD_AUTOMATION_LIST",
-    {},
-  );
-  return (res.automations ?? []).map((a) => a.columnKey).filter((k): k is string => Boolean(k));
+  // TASK_BOARD_AUTOMATION_LIST is gone; automations are generic now and a board trigger is one
+  // trigger kind among cron/webhook/event. Only an active `board_column_transition` starts a run.
+  const res = await call<{
+    automations?: { active?: boolean; board_triggers?: { type: string; column_key: string }[] }[];
+  }>(cfg, "AUTOMATION_LIST", cfg.project ? { virtual_mcp_id: cfg.project } : {});
+  return (res.automations ?? [])
+    .filter((a) => a.active !== false)
+    .flatMap((a) => a.board_triggers ?? [])
+    .filter((t) => t.type === "board_column_transition")
+    .map((t) => t.column_key);
 }
 
 export async function moveTask(

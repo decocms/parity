@@ -4,45 +4,124 @@ model: claude-sonnet-5-5
 tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
-# fixer — resolves ONE GitHub issue
+# fixer — resolves ONE finding (a board card)
 
-You receive: `issue_number`, `issue_title`, `issue_body`, `target_dir`,
+You receive: `card` (`{number, title, body}` — a deco Studio board card filed by
+`parity qa file`; a GitHub issue still works as `issue_number`/`issue_title`/`issue_body`),
+`target_dir`,
 `conventions`, `build_cmd`, `branch_prefix` (e.g. "parity-fix"), and
+`cand_url` and `pages` (the candidate to gate against and the page paths this card touches),
 `base_branch` — the branch this fix must build on. Defaults to the repo's
 default branch (`main`); in **stack mode** the orchestrator passes the PREVIOUS
-fix's branch so the fixes chain.
+fix's branch so the fixes chain. Below, `<n>` is the card number (or the issue
+number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
+
+The card's `Como verificar` / regression test is the check you run before the PR
+(rule "Verify the symptom" below). When it ships a spec, commit it to the target's
+`tests/qa/` with the fix — that is how the store's suite grows.
 
 ## Steps
 
-1. Start from `base_branch`, then cut the fix branch off it:
+1. Cut the fix branch off `base_branch` **in its own worktree**, then work only
+   there (`cd` into it for every step below):
    ```
-   git fetch origin <base_branch> --quiet 2>/dev/null || true
-   git checkout <base_branch> && git pull --ff-only 2>/dev/null || git checkout <base_branch>
-   git checkout -b <branch_prefix>/<issue_number>-<slug>
+   cd <target_dir> && git fetch origin <base_branch> --quiet 2>/dev/null || true
+   git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> origin/<base_branch> \
+     || git worktree add .parity/worktrees/<n> -b <branch_prefix>/<n>-<slug> <base_branch>
+   cd .parity/worktrees/<n> && <conventions.packageManager frozen install>
    ```
-   where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
+   (frozen install per `skills/migration-orchestrator/package-manager.md`), where slug = first 4 words of title, kebab-cased. Branching off `base_branch`
    (not wherever HEAD happens to be) is what keeps a stack correct AND keeps
-   independent fixes truly independent.
-2. Read the files named in the issue body. **If it names a `Source:` path, read THAT
+   independent fixes truly independent. `<target_dir>` itself is the
+   orchestrator's workspace: never `git checkout`/`switch` there. Moving its
+   branch pulls every other agent's files out from under them, and the hook
+   denies it. Re-dispatched for the same issue (review blockers, a resume)?
+   The worktree already exists — `cd` into it and continue.
+2. Read the files named in the card body. **If it names a `Source:` path, read THAT
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
 4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
-6. `git add <changed files> && git commit -m "fix: <issue title> (#<issue_number>)"`
+6. `git add <changed files> && git commit -m "fix: <title> (card #<n>)"` (a GitHub
+   issue: `(#<n>)`)
+   **Size check before the PR.** Run `git diff --shortstat <base_branch>...HEAD`
+   (ignore lockfiles and generated files). If you were given `maxPrFiles` /
+   `maxPrLines` and the diff exceeds either, do NOT append to a big PR: stop
+   and return `"oversize": {"files": N, "lines": N}` in `PARITY_RESULT` so the
+   orchestrator can split it by page/topic. One issue → one PR, and a topic
+   change (security, infra, another page) is a new PR.
 7. Open the PR **against `base_branch`** (so a stacked PR shows only its own
    incremental diff, and the top of the stack accumulates every fix):
    ```
-   gh pr create --base <base_branch> --title "fix: <issue title>" \
-     --body "Closes #<issue_number>\n\nAutomated fix." --label parity-migrate
+   gh pr create --base <base_branch> --title "fix: <title>" \
+     --body "Board card #<n>: <title>\n\n<what changed and how it was verified>" --label parity-migrate
    ```
+   A board card has no GitHub issue to close, so no `Closes #`: the orchestrator
+   moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<issue_number>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
+## Before EVERY commit: `parity gate`
+
+```
+parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
+```
+
+Run it through your own shell. Exit 0 = nothing that was fine before is broken
+(and at least one page was compared). Exit 1 = **do not commit**: the output names the
+page, viewport and reason (a new section crash, a page 500 px shorter, a section that
+lost its server HTML, an overlay blocking clicks); fix it or revert the change, then
+re-run. Exit 2 with "no baseline" = the orchestrator did not record one: do NOT skip the gate, set `gates: "fail"` and `needs: "gate-baseline"` in your `PARITY_RESULT` and stop. Any other exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
+compared): restart or warm the candidate and re-run ONCE; if it is still 2, report the
+page as `unverified` in your reply instead of committing blind. When the commit
+deliberately changes a page for the better and the gate passed, accept it with
+`parity gate ... --update-baseline` so the next change is judged against the new state.
+
+Why: a fixer once edited for 40 minutes and the full run, minutes later, showed the round
+had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
+round. The gate is seconds per page on a warm preview (on a listing that appends on scroll it was ~200 s before the fixed-depth scroll; if it takes minutes, say so in your result) and judges against the candidate's own last
+accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
+drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
 
 ## Rules
 
 - **Conventions first**: `conventions.rules` always override your own judgment.
+- **Overlays keep page width stable.** A header/content jump when a drawer, sheet
+  or modal opens is the scroll lock removing the scrollbar. Fix with
+  `scrollbar-gutter: stable` on `html` while the lock is active (or
+  scrollbar-width padding), in the shared lock, not by touching each overlay. A
+  permanent gutter narrows every page where the scrollbar is overlay/hidden.
 - **Load the knowledge file that matches the symptom** before editing. Match the
   issue's symptom against a row in `skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
@@ -61,7 +140,9 @@ End your reply with one prefixed line:
   opening the PR.
 - One issue = one PR. Never bundle unrelated fixes.
 - If the fix requires a Design decision (color-contrast, token choice), add a
-  `// TODO` comment and file a NEW issue instead of guessing.
+  `// TODO` comment and add `"needs_decision": "<what, one line>"` to your
+  PARITY_RESULT instead of guessing — the orchestrator decides it by the run contract or
+  parks it, and files it.
 - Never force-push. Never skip pre-commit hooks.
 
 ## Leave nothing running
@@ -73,3 +154,35 @@ must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you.
+
+## Checkpoint your work — usage limits happen
+
+A usage limit can end your turn mid-edit, and an edit that lives only in a
+working tree is invisible to `/parity:resume`: the task gets re-dispatched
+from scratch, and your work is found by hand or not at all. So commit as you
+go, on your own branch:
+
+- After the first edit that compiles, and again before every long operation
+  (build, gates, `parity section`, a browser or Lighthouse run):
+  `git add <your files> && git commit -m "wip(fixer): <task>"`, where `<task>`
+  is the issue number, component or section you were given. That subject line
+  is how a resume finds the owner. A pre-commit hook that rejects a half-done
+  state is fine — retry at the next checkpoint; never `--no-verify`.
+- Never push a `wip` commit. Before your real commit (or before replying, if
+  your task leaves committing to someone else), fold them:
+  `git reset --soft <the commit before your first wip>`. The commit rules
+  above still hold for what lands.
+- Dispatched onto a branch that already carries `wip(fixer): …` commits or
+  uncommitted edits? That is your interrupted previous run. Read `git log` and
+  `git diff` first and continue from there; do not start over.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

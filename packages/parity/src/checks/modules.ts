@@ -31,8 +31,8 @@ export interface ModuleDef {
   flows: FlowName[];
   /** Drives whether the sitemap crawl (vitals-pages/visual-pages) runs. */
   needsSitemapPages?: boolean;
-  /** Whether this module's checks need an LLM pass to produce full value. */
-  needsLlm?: boolean;
+  /** Whether this module's checks read the visual-diff capture pass (`--visual-pages`). */
+  needsVisualPass?: boolean;
 }
 
 export const MODULES: Record<ModuleName, ModuleDef> = {
@@ -54,6 +54,10 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "plp-sorting",
       "spa-navigation-flow",
       "serverfn-hover-flood",
+      // Reads the `parity sweep` flows (account-area/adversarial/checkout) and skips when none
+      // ran. Those flows are NOT in `flows` below on purpose: `parity run --only e2e` must never
+      // fire break-it probes or a checkout at a production store it is merely comparing.
+      "sweep-flows",
     ],
     flows: [
       "purchase-journey",
@@ -86,10 +90,15 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   visual: {
     name: "visual",
     description:
-      "Visual regression — keyframe screenshots, banner aspect ratio, cookie/CEP modal layout shift",
-    checks: ["visual-regression-keyframes", "banner-aspect-ratio", "cookie-cep-modal-cls"],
+      "Visual regression — heatmap pixel + box-tree diff of sampled pages, banner aspect ratio, cookie/CEP modal layout shift, overlays that swallow clicks on cand only",
+    checks: [
+      "visual-regression-keyframes",
+      "banner-aspect-ratio",
+      "cookie-cep-modal-cls",
+      "click-blocker-parity",
+    ],
     flows: ["homepage", "plp", "pdp"],
-    needsLlm: true,
+    needsVisualPass: true,
   },
   vitals: {
     name: "vitals",
@@ -113,7 +122,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   html: {
     name: "html",
     description:
-      "HTML structure — structural diff, lazy sections, image loading health, missing picture dimensions, editorial content structure",
+      "HTML structure — structural diff, lazy sections, first-viewport content in the server response, image loading health, missing picture dimensions, editorial content structure",
     checks: [
       "html-structural-diff",
       "lazy-section-presence",
@@ -121,6 +130,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "picture-missing-dims",
       "font-parity",
       "ssr-no-js",
+      "first-viewport-ssr",
       "section-order-parity",
       "content-structure",
     ],

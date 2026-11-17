@@ -1,0 +1,708 @@
+/**
+ * `parity sweep` — the monthly "try to break the whole store" run.
+ *
+ * Three verbs:
+ *   - `sweep --url`          crawl + every functional flow + the sweep flows (account area,
+ *                            adversarial probes, checkout to Pix) + all checks → report.json with
+ *                            `mode: "sweep"`, a trend against the previous sweep of the same host,
+ *                            and optionally the Studio board cards (`--board studio --yes`).
+ *   - `sweep file --run`     file an existing run's findings on the board. Separate from the run
+ *                            so the `sweeper` agent can confirm/enrich findings in between — it
+ *                            writes `<run>/sweeper-issues.json`, which this verb merges in.
+ *   - `sweep schedule`       build (and preview) the control-plane `JOB_CREATE` payload for a
+ *                            monthly cron job. It does not call the control plane: that MCP is
+ *                            authenticated by the Claude Code session, so the plugin's
+ *                            `/parity:sweep schedule` makes the call with the payload printed here.
+ *
+ * The run itself is `e2eCommand` with `sweep` set (see `e2e.ts`): one flows loop, one watchdog,
+ * one report shape. This file owns what is sweep-specific — flow selection, the trend, the board.
+ */
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import chalk from "chalk";
+import { z } from "zod";
+import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
+import {
+  type FileResult,
+  type SweepRunInfo,
+  fileSweepCards,
+  hostOf,
+} from "../board/sweep-cards.ts";
+import { a11yIssues, probeA11y } from "../engine/a11y-audit.ts";
+import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
+import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
+import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
+import { selectorsFor } from "../engine/selectors.ts";
+import { loadParityRc } from "../ignore/parser.ts";
+import { getRunPaths, listRuns } from "../storage/fs.ts";
+import { type FlowName, Issue } from "../types/schema.ts";
+import { e2eCommand } from "./e2e.ts";
+import { overlayIssues, probeOverlays } from "./overlay.ts";
+
+export interface SweepCommandOptions {
+  url: string;
+  viewports: string;
+  cep?: string;
+  maxPages?: number;
+  maxDepth?: number;
+  /** Explicit flow list; default is every flow the config enables. */
+  flows?: string;
+  skipAdversarial?: boolean;
+  /** Store repo checkout whose tests/qa regression suite runs against the site. */
+  specs?: string;
+  allowOrder?: boolean;
+  board?: string;
+  yes?: boolean;
+  allowAutomation?: boolean;
+  minSeverity?: string;
+  repo?: string;
+  artifactsUrl?: string;
+  output: string;
+  json?: boolean;
+  open?: boolean;
+  timeout?: number;
+  failOn?: string;
+  autoSelectors?: boolean;
+  refreshSelectors?: boolean;
+  learn?: boolean;
+  loginEmail?: string;
+  loginPassword?: string;
+}
+
+const BASE_FLOWS: FlowName[] = [
+  "homepage",
+  "plp",
+  "pdp",
+  "purchase-journey",
+  "search",
+  "cart-interactions",
+  "spa-navigation",
+];
+
+/**
+ * Which flows a sweep runs, from the config and the environment. Pure, exported for the test:
+ * the gating is the contract ("checkout only runs when you asked for it").
+ */
+export function selectSweepFlows(
+  rc: { login?: { enabled?: boolean }; checkout?: { enabled?: boolean } },
+  env: { PARITY_LOGIN_EMAIL?: string; PARITY_LOGIN_PASSWORD?: string },
+  opts: { skipAdversarial?: boolean } = {},
+): FlowName[] {
+  const flows: FlowName[] = [...BASE_FLOWS];
+  const creds = !!env.PARITY_LOGIN_EMAIL && !!env.PARITY_LOGIN_PASSWORD;
+  // `login` must come right before `account-area`: the account flow reads the session login left
+  // in the shared context, and nothing else runs in between to disturb it.
+  if (rc.login?.enabled !== false && creds) flows.push("login", "account-area");
+  if (!opts.skipAdversarial) flows.push("adversarial");
+  if (rc.checkout?.enabled) flows.push("checkout");
+  return flows;
+}
+
+export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
+  const rc = loadParityRc();
+  if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
+  if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
+  const flows = opts.flows?.trim()
+    ? opts.flows
+    : selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }).join(",");
+
+  let completed: { runId: string; runDir: string; reportJson: string; reportHtml: string } | null =
+    null;
+  const code = await e2eCommand({
+    url: opts.url,
+    flows,
+    viewports: opts.viewports,
+    cep: opts.cep ?? rc.cep,
+    timeout: opts.timeout,
+    output: opts.output,
+    open: false,
+    json: opts.json,
+    failOn: opts.failOn ?? "critical,high",
+    autoSelectors: opts.autoSelectors,
+    refreshSelectors: opts.refreshSelectors,
+    learn: opts.learn,
+    sweep: {
+      crawl: {
+        maxPages: opts.maxPages ?? rc.sweep?.maxPages,
+        maxDepth: opts.maxDepth ?? rc.sweep?.maxDepth,
+        sample: rc.sweep?.sample,
+        excludePaths: rc.sweep?.excludePaths,
+      },
+      allowOrder: opts.allowOrder,
+    },
+    onComplete: (info) => {
+      completed = info;
+    },
+  });
+  if (!completed) return code === 0 ? 2 : code; // nothing written: the run never got to a report
+  const done = completed as {
+    runId: string;
+    runDir: string;
+    reportJson: string;
+    reportHtml: string;
+  };
+
+  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json, opts.specs);
+  const trend = annotateTrend(opts.output, done.runId);
+  if (!opts.json) {
+    if (trend) {
+      console.log(
+        chalk.dim(
+          `  trend vs ${trend.previousRunId}: ${trend.new} new · ${trend.recurring} recurring · ${trend.resolved} resolved`,
+        ),
+      );
+    } else {
+      console.log(chalk.dim("  trend: first sweep of this host"));
+    }
+    const missed = missedFloors(readReport(done.reportJson) ?? { flowCaptures: [] });
+    if (missed.length)
+      console.log(chalk.yellow(`  não alcançado (${missed.length}): ${missed.join(", ")}`));
+    const unverified = readUnverified(done.reportJson);
+    if (unverified.length) {
+      console.log(
+        chalk.yellow(
+          `  não verificado (${unverified.length}): ${unverified.slice(0, 8).join(", ")}${unverified.length > 8 ? "…" : ""}`,
+        ),
+      );
+    }
+  }
+
+  if (opts.board) {
+    const fileCode = await sweepFileCommand({
+      run: done.runId,
+      output: opts.output,
+      board: opts.board,
+      yes: opts.yes,
+      allowAutomation: opts.allowAutomation,
+      minSeverity: opts.minSeverity,
+      repo: opts.repo,
+      artifactsUrl: opts.artifactsUrl,
+      json: opts.json,
+    });
+    if (fileCode !== 0) return fileCode;
+  }
+  if (opts.open) {
+    try {
+      const { default: open } = await import("open");
+      await open(done.reportHtml);
+    } catch {
+      /* optional */
+    }
+  }
+  return code;
+}
+
+/* ───────────────────────────── trend ───────────────────────────── */
+
+interface RawSweepReport {
+  runId: string;
+  mode?: string;
+  url: string;
+  timestamp: string;
+  allIssues?: Issue[];
+  totals?: SweepRunInfo["totals"];
+  crawl?: { visited: number; discovered: number; skippedByCap: number };
+  flowChecks?: { name: string; status: string; summary: string }[];
+  flowCaptures?: { flow: string; viewport: string; steps?: { name?: string; status: string }[] }[];
+  trend?: SweepRunInfo["trend"];
+}
+
+function readReport(path: string): RawSweepReport | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as RawSweepReport;
+  } catch {
+    return null;
+  }
+}
+
+/** Newest earlier sweep of the same host. Raw read — older report shapes must not throw here. */
+function findPreviousSweep(
+  outputDir: string,
+  host: string,
+  excludeRunId: string,
+): { runId: string; report: RawSweepReport } | null {
+  for (const r of listRuns(outputDir)) {
+    if (r.id === excludeRunId) continue;
+    const rep = readReport(r.reportPath);
+    if (!rep || rep.mode !== "sweep" || hostOf(rep.url) !== host) continue;
+    return { runId: r.id, report: rep };
+  }
+  return null;
+}
+
+/** Pure diff of issue ids between two sweeps. Exported for the test. */
+export function diffIssues(
+  current: Issue[],
+  previous: Issue[],
+): { recurringIds: Set<string>; resolved: number; new: number } {
+  const prev = new Set(previous.map((i) => i.id));
+  const cur = new Set(current.map((i) => i.id));
+  const recurringIds = new Set([...cur].filter((id) => prev.has(id)));
+  return {
+    recurringIds,
+    resolved: [...prev].filter((id) => !cur.has(id)).length,
+    new: cur.size - recurringIds.size,
+  };
+}
+
+/**
+ * Mark `recurring` on the run's issues and write `trend` into report.json. Mutates the file in
+ * place: the report is the one artifact the board and the agent read, so the flags have to live
+ * there, not in a sidecar.
+ */
+export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["trend"] {
+  const paths = getRunPaths(outputDir, runId);
+  const report = readReport(paths.reportJson);
+  if (!report) return null;
+  const prev = findPreviousSweep(outputDir, hostOf(report.url), runId);
+  if (!prev) {
+    report.trend = null;
+    writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    return null;
+  }
+  const d = diffIssues(report.allIssues ?? [], prev.report.allIssues ?? []);
+  for (const issue of report.allIssues ?? []) {
+    if (d.recurringIds.has(issue.id)) issue.recurring = true;
+  }
+  report.trend = {
+    previousRunId: prev.runId,
+    recurring: d.recurringIds.size,
+    resolved: d.resolved,
+    new: d.new,
+  };
+  writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  return report.trend;
+}
+
+/**
+ * Probes that need their own browser, after the flows: every menu link opened and judged
+ * (`menu-audit.ts`), and drawers that shove the page sideways when they open. Runs after the flows, in its own browser
+ * with real scrollbars (see `probeOverlays`), and appends to report.json so the trend, the board
+ * and the sweeper see it like any other finding. The HTML report is already written and does not
+ * list these.
+ */
+async function addProbeFindings(
+  url: string,
+  runDir: string,
+  reportJson: string,
+  rc: ReturnType<typeof loadParityRc>,
+  json?: boolean,
+  specsRepo?: string,
+): Promise<void> {
+  const probes = await probeOverlays(url, [
+    { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
+    { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
+    { label: "menu", selectors: HAMBURGER_SELECTORS },
+  ]).catch(() => []);
+  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots") }).catch(
+    () => [],
+  );
+  // The evidence the sweeper judges "is this the right page for its label" from.
+  writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
+  const listing = menu.find((v) => v.listingUi && v.products > 0);
+  const a11y = await probeA11y(
+    url,
+    listing ? new URL(listing.link.href).pathname : undefined,
+  ).catch(() => []);
+  const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
+  const issues = [
+    ...overlayIssues(probes),
+    ...menuLinkIssues(menu),
+    ...a11yIssues(a11y),
+    // --specs given but no tests/qa: say so, a missing suite is not a passing one.
+    ...(specsRepo ? regressionIssues(regression) : []),
+  ];
+  const report = readReport(reportJson);
+  if (!report || !issues.length) return;
+  report.allIssues = [...(report.allIssues ?? []), ...issues];
+  const t = report.totals as Record<string, number> | undefined;
+  if (t) {
+    for (const i of issues.filter((x) => !x.inconclusive)) {
+      t.issues = (t.issues ?? 0) + 1;
+      t[i.severity] = (t[i.severity] ?? 0) + 1;
+    }
+  }
+  writeFileSync(reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  if (!json) {
+    for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
+  }
+}
+
+/**
+ * What every sweep has to have reached, or it says so. A run whose cart never filled reports no
+ * cart bugs — not because there are none, but because nothing was tried — and its summary looked
+ * as clean as a store with a perfect cart. Each floor is a shopper milestone; one not reached in
+ * any viewport is listed as "não alcançado" on the run and on the board's summary card
+ * (Antithesis calls these "sometimes" properties: they fail when never true). Pure, exported for
+ * the test.
+ */
+export function missedFloors(report: Pick<RawSweepReport, "flowCaptures" | "allIssues">): string[] {
+  const caps = report.flowCaptures ?? [];
+  const ok = (flow: string, step: string) =>
+    caps.some(
+      (f) => f.flow === flow && (f.steps ?? []).some((s) => s.name === step && s.status === "ok"),
+    );
+  const ran = (flow: string) => caps.some((f) => f.flow === flow);
+  const searchEmpty = (report.allIssues ?? []).some(
+    (i) => i.check === "search-results" && !i.inconclusive,
+  );
+  const floors: [string, boolean][] = [
+    [
+      "adicionar ao carrinho",
+      ok("purchase-journey", "add-to-cart") || ok("cart-interactions", "seed-cart"),
+    ],
+    ["escolher uma variante", ok("purchase-journey", "select-variant")],
+    ["busca com resultado", ok("search", "submit-results") && !searchEmpty],
+    ["chegar ao checkout", ok("purchase-journey", "go-checkout")],
+  ];
+  if (ran("checkout")) floors.push(["selecionar Pix", ok("checkout", "select-payment")]);
+  if (ran("account-area")) floors.push(["área logada", ok("account-area", "verify-session")]);
+  return floors.filter(([, reached]) => !reached).map(([name]) => name);
+}
+
+/** `flow/probe` names the sweep check reported as not verified. */
+function readUnverified(reportJson: string): string[] {
+  const report = readReport(reportJson);
+  const sweep = report?.flowChecks?.find((c) => c.name === "sweep-flows");
+  const m = sweep?.summary.match(/não verificada\(s\) — (.+)$/);
+  return m
+    ? m[1]!
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s && s !== "…")
+    : [];
+}
+
+/* ───────────────────────────── file ───────────────────────────── */
+
+export interface SweepFileOptions {
+  /** Run id; default: the newest sweep run in `output`. */
+  run?: string;
+  output: string;
+  board?: string;
+  yes?: boolean;
+  allowAutomation?: boolean;
+  minSeverity?: string;
+  repo?: string;
+  artifactsUrl?: string;
+  json?: boolean;
+}
+
+const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+const SWEEPER_ISSUES_FILE = "sweeper-issues.json";
+
+/** Issues the `sweeper` agent wrote next to the report (confirmed, enriched, or newly found). */
+function readSweeperIssues(runDir: string): { issues: Issue[]; dropped: Set<string> } {
+  const path = join(runDir, SWEEPER_ISSUES_FILE);
+  if (!existsSync(path)) return { issues: [], dropped: new Set() };
+  const parsed = z
+    .object({
+      issues: agentIssues,
+      /** Ids the agent reproduced and found NOT to be bugs — filtered out of the filing. */
+      dropped: z.array(z.string()).default([]),
+    })
+    .safeParse(JSON.parse(readFileSync(path, "utf8")));
+  if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
+  return { issues: parsed.data.issues, dropped: new Set(parsed.data.dropped) };
+}
+
+const CARD_REVIEW_FILE = "card-review.json";
+
+/**
+ * Agents write the Issue shape loosely: the first real sweeper runs gave `evidence` as bare paths
+ * and `reproduction` as an array of steps, and `sweep file` threw on the whole file — every
+ * finding lost to one field's shape. Normalize the shapes an agent naturally produces; anything
+ * else still fails loudly. Pure, exported for the test.
+ */
+export function normalizeAgentIssue(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const i = { ...(raw as Record<string, unknown>) };
+  if (Array.isArray(i.reproduction))
+    i.reproduction = i.reproduction
+      .map((step, n) => `${n + 1}. ${String(step).replace(/^\d+[.)]\s*/, "")}`)
+      .join("\n");
+  if (Array.isArray(i.evidence))
+    i.evidence = i.evidence.map((e) =>
+      typeof e === "string"
+        ? {
+            kind: /\.spec\.[tj]s$/.test(e) ? "spec" : /\.webm$/.test(e) ? "video" : "screenshot",
+            path: e,
+          }
+        : e,
+    );
+  return i;
+}
+
+export const agentIssues = z.preprocess(
+  (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),
+  z.array(Issue).default([]),
+);
+
+/**
+ * The card-reviewer agent's verdict on a dry run: cards to hold back (with why) and rewrites.
+ * Held cards stay off the board and are listed on the summary card — said out loud, not dropped.
+ */
+export function readCardReview(runDir: string): { issues: Issue[]; hold: Map<string, string> } {
+  const path = join(runDir, CARD_REVIEW_FILE);
+  if (!existsSync(path)) return { issues: [], hold: new Map() };
+  const parsed = z
+    .object({
+      issues: agentIssues,
+      hold: z.array(z.object({ id: z.string(), reason: z.string() })).default([]),
+    })
+    .safeParse(JSON.parse(readFileSync(path, "utf8")));
+  if (!parsed.success) throw new Error(`${path}: ${parsed.error.message}`);
+  return {
+    issues: parsed.data.issues,
+    hold: new Map(parsed.data.hold.map((h) => [h.id, h.reason])),
+  };
+}
+
+/** Reviewer rewrites win on id; held ids leave the filing and become summary-card lines. Pure. */
+export function applyCardReview(
+  issues: Issue[],
+  review: { issues: Issue[]; hold: Map<string, string> },
+): { issues: Issue[]; held: string[] } {
+  const held = issues
+    .filter((i) => review.hold.has(i.id))
+    .map((i) => `retido pela revisão: ${i.summary.slice(0, 80)} — ${review.hold.get(i.id)}`);
+  // Held ids stay in the list: selectIssues drops their whole card (see its `hold`), and removing
+  // them here would let their siblings rebuild it.
+  return { issues: mergeIssues(issues, review.issues, new Set()), held };
+}
+
+/** Report issues + agent issues, agent version winning on id, agent-dropped ids removed. Pure. */
+export function mergeIssues(report: Issue[], agent: Issue[], dropped: Set<string>): Issue[] {
+  // The same page is captured by several flows and audited each time, so one id can appear five
+  // times with different numbers ("18.9MB" on one capture, "31.9MB" on another). A Map kept the
+  // last one, arbitrarily; keep the most severe, then the first seen.
+  const rank = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+  const byId = new Map<string, Issue>();
+  for (const i of report) {
+    if (dropped.has(i.id)) continue;
+    const prev = byId.get(i.id);
+    if (!prev || rank[i.severity] < rank[prev.severity]) byId.set(i.id, i);
+  }
+  for (const i of agent) if (!dropped.has(i.id)) byId.set(i.id, { ...byId.get(i.id), ...i });
+  return [...byId.values()];
+}
+
+export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> {
+  if ((opts.board ?? "studio") !== "studio") {
+    console.error(chalk.red(`--board ${opts.board}: only "studio" is supported`));
+    return 2;
+  }
+  const minSeverity = (opts.minSeverity ?? "medium") as (typeof SEVERITIES)[number];
+  if (!SEVERITIES.includes(minSeverity)) {
+    console.error(chalk.red(`--min-severity ${opts.minSeverity}: use ${SEVERITIES.join("|")}`));
+    return 2;
+  }
+  const runId =
+    opts.run ?? listRuns(opts.output).find((r) => readReport(r.reportPath)?.mode === "sweep")?.id;
+  if (!runId) {
+    console.error(chalk.red(`no sweep run in ${opts.output} — run \`parity sweep --url …\` first`));
+    return 2;
+  }
+  const paths = getRunPaths(opts.output, runId);
+  const report = readReport(paths.reportJson);
+  if (!report || report.mode !== "sweep") {
+    console.error(chalk.red(`${runId} is not a sweep run`));
+    return 2;
+  }
+  const cfg = studioConfigFromEnv();
+  if (!cfg) {
+    console.error(
+      chalk.red(
+        `Studio not configured — ${STUDIO_LOGIN_HINT}; org via PARITY_STUDIO_ORG or PARITY_STUDIO_URL.`,
+      ),
+    );
+    return 2;
+  }
+
+  const agent = readSweeperIssues(paths.runDir);
+  // The agent writes evidence relative to the run dir ("screenshots/x.png"); upload and spec
+  // reading resolve paths from the cwd, where those do not exist.
+  for (const i of agent.issues)
+    for (const e of i.evidence ?? [])
+      if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
+  const review = readCardReview(paths.runDir);
+  // Same for the reviewer's rewrites: a relative spec path silently dropped the card's regression
+  // test, and a relative screenshot its image — the first review had to fall back to absolute paths.
+  for (const i of review.issues)
+    for (const e of i.evidence ?? [])
+      if (!e.path.startsWith("/")) e.path = join(paths.runDir, e.path);
+  const { issues, held } = applyCardReview(
+    mergeIssues(report.allIssues ?? [], agent.issues, agent.dropped),
+    review,
+  );
+  const info: SweepRunInfo = {
+    runId,
+    url: report.url,
+    timestamp: report.timestamp,
+    reportHtml: paths.reportHtml,
+    artifactsUrl: opts.artifactsUrl,
+    totals: report.totals ?? countTotals(issues),
+    crawl: report.crawl,
+    unverified: [
+      ...missedFloors(report).map((f) => `não alcançado: ${f}`),
+      ...held,
+      ...readUnverified(paths.reportJson),
+    ],
+    trend: report.trend ?? null,
+    flows: (report.flowCaptures ?? []).map((f) => ({
+      flow: f.flow,
+      viewport: f.viewport,
+      failed: (f.steps ?? []).filter((s) => s.status === "failed").length,
+      ok: (f.steps ?? []).filter((s) => s.status === "ok").length,
+      skipped: (f.steps ?? []).filter((s) => s.status === "skipped").length,
+    })),
+  };
+
+  let result: FileResult;
+  try {
+    result = await fileSweepCards(issues, info, cfg, {
+      minSeverity,
+      repo: opts.repo,
+      dryRun: !opts.yes,
+      hold: new Set(review.hold.keys()),
+      allowAutomation: opts.allowAutomation,
+    });
+  } catch (err) {
+    console.error(chalk.red(err instanceof Error ? err.message : String(err)));
+    return 1;
+  }
+
+  if (opts.json) {
+    console.log(
+      JSON.stringify({
+        runId,
+        dryRun: !opts.yes,
+        ...result,
+        entries: result.entries.map((e) => ({
+          action: e.action,
+          id: e.issue?.id,
+          title: e.title,
+          ...(e.body ? { body: e.body } : {}),
+        })),
+      }),
+    );
+    return 0;
+  }
+  const head = opts.yes
+    ? chalk.bold("  filed on the Studio board")
+    : chalk.bold("  dry run — add --yes to file");
+  console.log(
+    `\n${head} (run ${runId}, ≥ ${minSeverity}${agent.issues.length ? `, +${agent.issues.length} from sweeper` : ""})`,
+  );
+  for (const e of result.entries) {
+    const tag =
+      e.action === "create"
+        ? chalk.green("create ")
+        : e.action === "update"
+          ? chalk.yellow("update ")
+          : e.action === "regression"
+            ? chalk.red("regress")
+            : chalk.dim("skip   ");
+    console.log(`  ${tag} ${e.title}`);
+  }
+  console.log(
+    chalk.dim(
+      `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${result.skipped} skipped${result.summaryRef ? ` · summary ${result.summaryRef}` : ""}`,
+    ),
+  );
+  return 0;
+}
+
+export function countTotals(issues: Issue[]): SweepRunInfo["totals"] {
+  return {
+    pages: 0,
+    issues: issues.length,
+    critical: issues.filter((i) => i.severity === "critical").length,
+    high: issues.filter((i) => i.severity === "high").length,
+    medium: issues.filter((i) => i.severity === "medium").length,
+    low: issues.filter((i) => i.severity === "low").length,
+  };
+}
+
+/* ───────────────────────────── schedule ───────────────────────────── */
+
+export interface SweepScheduleOptions {
+  url: string;
+  /** Registered control-plane site (derives the org) — or pass `org`. */
+  site?: string;
+  org?: string;
+  cron: string;
+  image: string;
+  name?: string;
+  maxPages?: number;
+  minSeverity?: string;
+  repo?: string;
+  json?: boolean;
+}
+
+export const DEFAULT_SWEEP_IMAGE = "ghcr.io/decocms/parity";
+export const DEFAULT_SWEEP_CRON = "0 6 1 * *"; // 06:00 UTC on the 1st
+
+/**
+ * The `JOB_CREATE` arguments for a monthly sweep. Pure, exported for the test and for the plugin
+ * command, which passes exactly this object to the control-plane MCP tool.
+ *
+ * Secrets are NOT in here on purpose: a k8s job gets them from a cluster Secret (`secretRefs`,
+ * super-admin only today) — the payload names the variables the container expects so whoever
+ * creates that Secret knows what to put in it.
+ */
+export function buildScheduleJob(opts: SweepScheduleOptions): Record<string, unknown> {
+  const host = hostOf(opts.url);
+  const args = ["sweep", "--url", opts.url, "--board", "studio", "--yes", "--json"];
+  if (opts.maxPages) args.push("--max-pages", String(opts.maxPages));
+  if (opts.minSeverity) args.push("--min-severity", opts.minSeverity);
+  if (opts.repo) args.push("--repo", opts.repo);
+  return {
+    name: opts.name ?? `parity-sweep-${host.replace(/[^a-z0-9]+/gi, "-")}`,
+    description: `Monthly QA sweep of ${opts.url}: crawl, flows, adversarial probes, checkout; files findings on the Studio board.`,
+    kind: "cronjob",
+    schedule: opts.cron,
+    ...(opts.site ? { site: opts.site } : {}),
+    ...(opts.org ? { org: opts.org } : {}),
+    timeoutMs: 300_000,
+    target: {
+      kind: "k8s-job",
+      image: opts.image,
+      args,
+      activeDeadlineSeconds: 5_400,
+      backoffLimit: 0,
+      resources: { cpuRequest: "1", cpuLimit: "2", memoryRequest: "2Gi", memoryLimit: "4Gi" },
+      env: { PARITY_STUDIO_ORG: opts.org ?? "", CI: "1" },
+      // Cluster Secret to mount; expected keys: PARITY_LOGIN_EMAIL, PARITY_LOGIN_PASSWORD,
+      // PARITY_STUDIO_URL, PARITY_STUDIO_TOKEN, optional PARITY_CHECKOUT_NAME/DOCUMENT/PHONE.
+      secretRefs: [`parity-sweep-${host.replace(/[^a-z0-9]+/gi, "-")}`],
+    },
+  };
+}
+
+export async function sweepScheduleCommand(opts: SweepScheduleOptions): Promise<number> {
+  const job = buildScheduleJob(opts);
+  if (opts.json) {
+    console.log(JSON.stringify(job));
+    return 0;
+  }
+  console.log(chalk.bold("\n  control-plane JOB_CREATE payload (monthly sweep)\n"));
+  console.log(JSON.stringify(job, null, 2));
+  console.log(
+    chalk.dim(
+      [
+        "",
+        "  How to create it:",
+        "    • from Claude Code with the parity plugin: /parity:sweep schedule … (calls the deco-control-plane MCP `JOB_CREATE` with this payload)",
+        "    • preview the cron first with `JOB_SCHEDULE_PREVIEW`",
+        "  Requirements on the platform side (ask the control-plane team):",
+        "    • the `jobs` feature enabled for the org",
+        `    • image prefix \`${opts.image.split(":")[0]}\` allowed`,
+        `    • a cluster Secret \`${(job.target as { secretRefs: string[] }).secretRefs[0]}\` with PARITY_LOGIN_EMAIL, PARITY_LOGIN_PASSWORD, PARITY_STUDIO_URL, PARITY_STUDIO_TOKEN`,
+        "  Until then the same command runs anywhere with a browser: `parity sweep --url … --board studio --yes`.",
+      ].join("\n"),
+    ),
+  );
+  return 0;
+}

@@ -69,6 +69,27 @@ rejecting.
    is `inconclusive`. Do not retry the command because the shell reported
    failure; read the JSON.
 
+   **Prod matched nothing → check whether the component is gone, before
+   anything else.** When a viewport's `prod.matches` is `0` and the page itself
+   loaded (no `prod.error`, the page screenshot is a real page), the component
+   may have been taken off prod since the capture — a campaign banner that
+   ended. That is neither a defect nor an unreadable instrument, so neither
+   `differs` nor `inconclusive` describes it. Re-check twice, both after
+   consent dismissal and a scroll:
+   - `parity section --prod <prod_url> --cand <cand_url> --selector '<selector>' --viewport desktop`
+     (dismisses the cookie/consent banner and scrolls before it looks);
+   - `parity locate --prod <prod_url> --cand <cand_url> --label '<the text the component started with in the capture>'`
+     (scrolls the whole page and matches by copy, so a selector that merely
+     drifted on prod still finds the element).
+   If either finds it, the selector is wrong — that is `inconclusive`, go on to
+   step 3. If both come back empty on prod, report `"verdict": "vanished"`
+   (`approved: false`, `diffPixels: null`, one finding saying what you ran and
+   what prod returned). Do not record it with `plan verify`; the orchestrator
+   applies the vanished rule in `triage-fix.md`, which owns that row.
+
+   **Prod and the user disagree on what prod shows** → run `parity ab-detect --url <prod_url> --selector '<selector>' --sessions 5`
+   before another fix cycle; if it reports A/B or possible A/B (exit 1), re-run heatmap with `--prod-cookie name=value` for the variant the user chose.
+
 3. **`inconclusive` → reject**, quoting the `reason`. Do not retry with
    different flags to get a cleaner answer; there is no flag that loosens this
    gate, and an `inconclusive` is telling you something real (the selector
@@ -94,6 +115,24 @@ rejecting.
    - If a finding is typed `image-source`, say plainly that pixel parity is
      unreachable until both sides use the same image provider. That is not a CSS
      bug and a fixer sent after it will burn a round.
+   - A `horizontal-overflow` finding means the candidate page scrolls sideways
+     where prod does not; it names the widest offending element and its px.
+     Report that element as the defect and nothing else for that viewport —
+     every other position on the page is shifted by it. An `inconclusive`
+     reading "horizontal overflow not measured" is a failed read: reject it like
+     any other `inconclusive`, do not treat it as a fit.
+
+   - **Overlays.** Heatmaps are taken with overlays closed, so they cannot see
+     this one. Pass every overlay trigger on the page (login sheet, minicart,
+     mobile menu) to
+     `parity overlay --url <cand_url> --trigger '<sel>' ['<sel>' …] [--close '<sel>']`.
+     Exit 1 is an `overlay-layout-shift` defect: the scroll lock removes the
+     scrollbar and the page widens. Report the trigger and the px it prints;
+     the fix is `scrollbar-gutter: stable` on `html` while the lock is active
+     (set by the shared lock, not permanently — see
+     `skills/knowledge/ui/interaction-fidelity.md` §4). Exit 2 is inconclusive
+     (trigger not found, overlay never opened or closed) — fix the selector or
+     pass `--open`/`--close`, never read it as clean.
 
 5. **`identical` on every viewport → approve.**
 
@@ -106,6 +145,35 @@ rejecting.
    `inconclusive` keeps it on the worksheet, which is right, because nothing
    was measured and there is no defect to send anyone after yet.
 
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
 ## Rules
 
 - **Fail closed.** The `reviewer` approves when it cannot read a diff; you do the
@@ -115,8 +183,17 @@ rejecting.
 - **Zero means zero.** One differing pixel is a rejection. Antialiasing, font
   rasterisation and image recompression are causes to chase, not tolerances to
   grant — name them as findings.
+- **A residue that survives identical CSS can be the compositing layer.**
+  Antialiasing on a rounded arc differs when the layer tree differs
+  (`will-change`, a transformed ancestor), with every computed style equal.
+  Prove it before calling it: clone the element on prod, inline its computed
+  styles into a standalone page, and screenshot both. Same pixels → it is the
+  layer, not CSS; report it as a finding proposing `as-is` with that evidence,
+  so the next round does not reopen it. Without the proof it stays a rejection.
 - **Never mark `as-is` or `upgrade`.** Both mean "stop opening work for this",
-  and only the user gets to say that. Propose it and wait.
+  and only the user gets to say that, or the run contract that delegates it. Propose it
+  in `findings` (with the evidence) and return `approved: false` or `inconclusive` for
+  the row; the orchestrator decides or parks it. Never wait for an answer.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.
 - Everything you write to a PR, an issue or a commit is **English**.
 
@@ -132,7 +209,8 @@ or
 
 `PARITY_RESULT: {"approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": ["<file:line — what to change>"]}`
 
-`verdict` is `parity heatmap`'s aggregate, verbatim. Fill the rest like this,
+`verdict` is `parity heatmap`'s aggregate, verbatim — except `vanished`, which
+only step 2's re-check can produce. Fill the rest like this,
 so two runs of the same situation produce the same object:
 
 - `diffPixels` — the sum across every viewport that `differs`. `0` when the
@@ -157,3 +235,14 @@ must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

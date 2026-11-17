@@ -9,10 +9,39 @@ turns and sessions get cut off mid-phase.
    - If none is found, tell the user there's nothing to resume and point them at
      `/parity:migrate`. Stop.
 2. Load `skills/migration-orchestrator/SKILL.md`.
-3. Re-enter the phase machine at the **current** `phase` (the last one that was
+3. **Recover interrupted work before dispatching anything new.** A limit kills
+   the subagents with the main turn, and what they had not pushed sits in their
+   worktrees. Dispatch `runner` with this `cmd` (signal: "every output line"):
+   ```
+   git -C <target.dir> worktree list --porcelain | sed -n 's/^worktree //p' | while read -r wt; do d=$(git -C "$wt" status --porcelain | wc -l | tr -d ' '); u=$(git -C "$wt" rev-list --count HEAD --not --remotes); [ "$d$u" = "00" ] || echo "$wt | $(git -C "$wt" branch --show-current) | uncommitted=$d unpushed=$u | $(git -C "$wt" log -1 --format=%s)"; done
+   ```
+   Each line is a worktree with uncommitted edits or commits on no remote.
+   Skip your own workspace when all it carries is `.parity/` state. For every
+   other line, find the owner and **re-dispatch that specialist on that
+   worktree** with its original task plus "resume: `<worktree>` on `<branch>`
+   holds your interrupted previous run — continue from it":
+   - a `wip(<agent>): <task>` subject names both;
+   - else a fixer branch (`<branch_prefix>/<issue>-<slug>`) names the issue;
+   - else match the changed files against plan rows still `pending`/`partial`.
+   No owner found → list it to the user and leave it alone. Never start a task
+   fresh while a worktree holds its work, and never delete one to "clean up".
+4. Re-enter the phase machine at the **current** `phase` (the last one that was
    in progress) and carry on — no "resume from <phase>?" question, just continue.
    Unlike `/parity:migrate`, this assumes the user already committed to the run.
-4. Report what phase you resumed at and the next action before doing it.
+   If `autonomy.confirmedAt` is set, the run contract holds: **do not ask it again**,
+   and do not end this turn with a question — this command also runs headless
+   (`claude --resume <id> -p /parity:resume`, from `hooks/resume-when-ready.mjs`),
+   where nobody can answer. Read `.parity/questions.jsonl`: answered questions
+   unblock their work (apply the answer first), open ones stay parked.
+   **Exception — an oversized branch.** If the current branch or an open PR is
+   over `budget.maxPrFiles` / `maxPrLines` (`gh pr view <n> --json
+   additions,deletions,changedFiles`, or `git diff --shortstat <base>...HEAD`
+   for work with no PR yet — ad-hoc porter/fixer dispatches before the resume
+   land here), do not keep committing onto it. `[ask:judgement]` Split it by
+   page/topic (the conservative unit: one PR per page), record the units in
+   `state.stack`, and log it as a decision; under `decisions: "owner"` park the
+   split and carry on with other work.
+5. Say, in one line, what phase you resumed at and the next action, and do it.
 
 ## Notes
 

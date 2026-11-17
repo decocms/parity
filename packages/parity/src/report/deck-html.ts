@@ -8,7 +8,14 @@
  * Pure — takes a `DeckModel`, returns a string. All CSS/JS comes from `deck-template.ts`.
  */
 
-import type { DeckFinding, DeckModel, DeckTile, I18nText } from "./deck-model.ts";
+import type {
+  DeckBlockTone,
+  DeckBlocks,
+  DeckFinding,
+  DeckModel,
+  DeckTile,
+  I18nText,
+} from "./deck-model.ts";
 import { DECK_CSS, DECK_JS } from "./deck-template.ts";
 
 export type DeckLang = "pt" | "en";
@@ -113,6 +120,118 @@ function findingsTable(findings: DeckFinding[], omitted: number, lang: DeckLang)
   )}</th><th>${L("Achado", "Finding", lang)}</th></tr></thead><tbody>${rows}</tbody></table>${tail}`;
 }
 
+const CELL_CLASS: Record<DeckBlockTone, string> = {
+  ok: "cell-ok",
+  new: "cell-new",
+  warn: "cell-warn",
+  gap: "cell-gap",
+};
+
+const PILL_CLASS: Record<DeckBlockTone, string> = {
+  ok: "pill-good",
+  new: "pill-lime",
+  warn: "pill-warn",
+  gap: "pill-bad",
+};
+
+/**
+ * Heat map + block table, from the migration plan (#291). The legend names the plan's statuses
+ * rather than the template's "parity / divergent" wording: `done` is a porter's claim, and calling
+ * it "parity" would assert a measurement the deck never read. The `verified` column is where a
+ * measurement shows up, when one was recorded.
+ */
+function blockPages(blocks: DeckBlocks, lang: DeckLang): string[] {
+  const eyebrow = L("Blocos", "Blocks", lang);
+  // A plan with no rows is something the deck read and found empty — say that, never draw an
+  // empty grid, which reads as "nothing left to do".
+  if (blocks.rows.length === 0) {
+    return [
+      page(
+        eyebrow,
+        L("Mapa de calor dos componentes", "Component heat map", lang),
+        `<p class="annotation">${L(
+          "O migration-plan.json foi lido, mas não lista nenhum componente — não há o que mostrar aqui.",
+          "migration-plan.json was read but lists no components — there is nothing to show here.",
+          lang,
+        )}</p>`,
+      ),
+    ];
+  }
+  const byName = new Map(blocks.rows.map((r) => [r.component, r]));
+  const legend = `<div class="legend">${(
+    [
+      ["ok", "feito", "done"],
+      ["new", "upgrade", "upgrade"],
+      ["warn", "parcial / as-is / skipped / vanished", "partial / as-is / skipped / vanished"],
+      ["gap", "pendente", "pending"],
+    ] as const
+  )
+    .map(
+      ([tone, pt, en]) =>
+        `<span class="lg"><i class="cell ${CELL_CLASS[tone]}"></i>${L(pt, en, lang)}</span>`,
+    )
+    .join("")}</div>`;
+  const zones = blocks.zones
+    .map((z) => {
+      const label =
+        z.zone === "global"
+          ? L("Global (header, footer, nav)", "Global (header, footer, nav)", lang)
+          : z.zone === "unassigned"
+            ? L("Sem página", "Unassigned", lang)
+            : esc(z.zone);
+      const cells = z.components
+        .map((name) => {
+          const tone = byName.get(name)?.tone ?? "gap";
+          return `<div class="cell ${CELL_CLASS[tone]}">${esc(name)}</div>`;
+        })
+        .join("");
+      return `<div class="zone"><div class="zone-head"><b>${label}</b><span class="zone-score num">${z.settled}/${z.components.length}</span></div><div class="cells">${cells}</div></div>`;
+    })
+    .join("");
+
+  const rows = blocks.rows
+    .map(
+      (r) =>
+        `<tr><td>${esc(r.component)}</td><td>${esc(r.role)}</td><td><span class="pill ${
+          PILL_CLASS[r.tone]
+        }">${esc(r.status)}</span></td><td>${r.verified ? esc(r.verified) : "—"}</td><td>${esc(
+          r.note,
+        )}</td></tr>`,
+    )
+    .join("");
+
+  return [
+    page(
+      eyebrow,
+      L("Mapa de calor dos componentes", "Component heat map", lang),
+      legend + zones,
+      L(
+        `${blocks.rows.length} componentes do migration-plan.json, agrupados pela página em que a captura os viu. O placar de cada zona conta done e upgrade.`,
+        `${blocks.rows.length} components from migration-plan.json, grouped by the page the capture saw them on. Each zone's score counts done and upgrade.`,
+        lang,
+      ),
+    ),
+    page(
+      eyebrow,
+      L("Bloco a bloco", "Block by block", lang),
+      `<table class="grid compact"><thead><tr><th>${L("Componente", "Component", lang)}</th><th>${L(
+        "Papel",
+        "Role",
+        lang,
+      )}</th><th>${L("Status", "Status", lang)}</th><th>${L(
+        "Verificado",
+        "Verified",
+        lang,
+      )}</th><th>${L("Nota", "Note", lang)}</th></tr></thead><tbody>${rows}</tbody></table>`,
+      L(
+        "Status como o plano registra. Verificado vazio (—) quer dizer que ninguém mediu, não que passou.",
+        "Status as the plan records it. An empty verified (—) means nobody measured it, not that it passed.",
+        lang,
+      ),
+    ),
+  ];
+}
+
 export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string {
   const pages: string[] = [];
 
@@ -163,7 +282,13 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string 
     .map(
       (m) =>
         `<tr><td>${esc(m.module)}</td><td><b class="num">${m.score}</b></td><td><span class="pill pill-${
-          m.tone === "good" ? "good" : m.tone === "warn" ? "warn" : m.tone === "neutral" ? "neutral" : "bad"
+          m.tone === "good"
+            ? "good"
+            : m.tone === "warn"
+              ? "warn"
+              : m.tone === "neutral"
+                ? "neutral"
+                : "bad"
         }">${esc(m.status)}</span></td></tr>`,
     )
     .join("");
@@ -179,7 +304,10 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string 
     ),
   );
 
-  // 4 — findings
+  // 4 — heat map + block table, only when a plan was read (#291)
+  if (model.blocks) pages.push(...blockPages(model.blocks, lang));
+
+  // 5 — findings
   pages.push(
     page(
       L("Achados", "Findings", lang),
@@ -188,7 +316,7 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string 
     ),
   );
 
-  // 5 — visual, when the module ran
+  // 6 — visual, when the module ran
   if (model.visual) {
     pages.push(
       page(

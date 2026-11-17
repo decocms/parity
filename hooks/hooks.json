@@ -24,6 +24,15 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/require-runner.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -35,6 +44,15 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-activity.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          }
+        ]
       }
     ],
     "StopFailure": [
@@ -44,6 +62,37 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/on-limit.mjs\""
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-loop.mjs\""
           }
         ]
       }

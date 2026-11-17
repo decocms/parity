@@ -10,19 +10,19 @@ describe("diffVitals", () => {
     expect(d.anyFailed).toBe(false);
   });
 
-  it("falha quando LCP cresce mais que 20%", () => {
+  it("falha quando LCP cresce mais que 20% e sai da faixa good (1.8s → 3.2s)", () => {
     const d = diffVitals(
-      { lcp: 1000, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
-      { lcp: 1400, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 1800, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 3200, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
     );
     expect(d.lcp.passed).toBe(false);
     expect(d.anyFailed).toBe(true);
   });
 
-  it("falha quando CLS cresce mais que 0.05 absoluto", () => {
+  it("falha quando CLS cresce mais que 0.05 absoluto e sai da faixa good (0.02 → 0.15)", () => {
     const d = diffVitals(
-      { lcp: 1000, cls: 0.01, fcp: 500, ttfb: 100, inp: 50 },
-      { lcp: 1000, cls: 0.08, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 1000, cls: 0.02, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 1000, cls: 0.15, fcp: 500, ttfb: 100, inp: 50 },
     );
     expect(d.cls.passed).toBe(false);
   });
@@ -37,10 +37,44 @@ describe("diffVitals", () => {
 
   it("aceita thresholds customizados", () => {
     const d = diffVitals(
-      { lcp: 1000, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
-      { lcp: 1500, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 2200, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+      { lcp: 3400, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
       { ...DEFAULT_THRESHOLDS, lcp: 1.6 },
     );
+    // Fails under the defaults, so the pass is the custom ratio's doing.
+    expect(
+      diffVitals(
+        { lcp: 2200, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+        { lcp: 3400, cls: 0, fcp: 500, ttfb: 100, inp: 50 },
+      ).lcp.passed,
+    ).toBe(false);
     expect(d.lcp.passed).toBe(true);
+  });
+
+  // Same-deployment noise measured on oficina.com vs oficina-reserva.deco.site
+  // (see the comment on DEFAULT_THRESHOLDS): ratio breaches, none a regression.
+  const base = { lcp: 1000, cls: 0, fcp: 500, ttfb: 100, inp: 50 };
+  const noise: Array<[string, Partial<typeof base>, Partial<typeof base>]> = [
+    ["TTFB 17.8 → 22.3ms (+25%, under the 100ms floor)", { ttfb: 17.8 }, { ttfb: 22.3 }],
+    ["TTFB 47 → 53ms (+13%, under the 100ms floor)", { ttfb: 47 }, { ttfb: 53 }],
+    ["FCP 616 → 1600ms (2.6x, still good)", { fcp: 616 }, { fcp: 1600 }],
+    ["LCP 612 → 1536ms (2.5x, still good)", { lcp: 612 }, { lcp: 1536 }],
+    ["CLS 0.02 → 0.04 (under 0.05)", { cls: 0.02 }, { cls: 0.04 }],
+    ["CLS 0 → 0.067 (over 0.05, still good)", { cls: 0 }, { cls: 0.067 }],
+    ["INP 40 → 80ms (2x, under the 50ms floor)", { inp: 40 }, { inp: 80 }],
+  ];
+
+  it("has noise fixtures to check", () => {
+    expect(noise.length).toBeGreaterThan(0);
+  });
+
+  it.each(noise)("não acusa regressão em ruído: %s", (_label, prod, cand) => {
+    const d = diffVitals({ ...base, ...prod }, { ...base, ...cand });
+    expect(d.anyFailed).toBe(false);
+  });
+
+  it("acusa TTFB que sai da faixa good com delta acima do piso", () => {
+    const d = diffVitals({ ...base, ttfb: 400 }, { ...base, ttfb: 1200 });
+    expect(d.ttfb.passed).toBe(false);
   });
 });

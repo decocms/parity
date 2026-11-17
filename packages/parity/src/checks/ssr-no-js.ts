@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 
 /**
  * SSR / no-JS render test. A TanStack candidate that defers every section
@@ -79,7 +80,7 @@ export async function ssrNoJs(ctx: CheckContext): Promise<CheckResult> {
 /** Plain fetch = no JS execution → the server-rendered HTML. Strip script/style, read visible text. */
 async function fetchSsrText(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)) });
     if (!res.ok) return null;
     const html = await res.text();
     const $ = cheerio.load(html);

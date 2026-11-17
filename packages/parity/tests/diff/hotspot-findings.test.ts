@@ -160,6 +160,81 @@ describe("attributeHotspots", () => {
     expect(findings[0]?.nodes).toHaveLength(3);
   });
 
+  it("false positive: body white vs transparent paints the same canvas — it explains nothing", () => {
+    // Live: prod's body is `bg-base-200` (white), cand's is unstyled. body sits
+    // under every hotspot, so this delta used to claim a carousel's pixels.
+    const findings = attributeHotspots({
+      hotspots: [HOTSPOT],
+      nodes: [node({ key: "body", tag: "body", rect: { x: 0, y: 0, width: 412, height: 6949 } })],
+      deltas: [
+        delta({
+          key: "body",
+          prop: "background-color",
+          prod: "rgb(255, 255, 255)",
+          cand: "rgba(0, 0, 0, 0)",
+        }),
+      ],
+      truncated: false,
+    });
+    expect(findings[0]?.type).toBe("unattributed");
+    expect(findings[0]?.summary).not.toContain("background-color");
+  });
+
+  it("a body background that really changes colour is still a colour finding", () => {
+    const findings = attributeHotspots({
+      hotspots: [HOTSPOT],
+      nodes: [node({ key: "body", tag: "body", rect: { x: 0, y: 0, width: 100, height: 100 } })],
+      deltas: [
+        delta({
+          key: "body",
+          prop: "background-color",
+          prod: "rgb(255, 255, 255)",
+          cand: "rgb(17, 17, 17)",
+        }),
+      ],
+      truncated: false,
+    });
+    expect(findings[0]?.type).toBe("color");
+  });
+
+  it("a sub-pixel offset does not outrank a real colour change on the same node", () => {
+    const findings = attributeHotspots({
+      hotspots: [HOTSPOT],
+      nodes: [node({ key: "btn", tag: "button", rect: { x: 16, y: 16, width: 96, height: 32 } })],
+      deltas: [
+        delta({
+          key: "btn",
+          prop: "rect.offsetX",
+          prod: "920.02px",
+          cand: "920px",
+          deltaPx: -0.02,
+        }),
+        delta({
+          key: "btn",
+          prop: "background-color",
+          prod: "rgb(0, 0, 255)",
+          cand: "rgb(255, 0, 0)",
+        }),
+      ],
+      truncated: false,
+    });
+    expect(findings[0]?.type).toBe("color");
+    expect(findings[0]?.because?.prop).toBe("background-color");
+  });
+
+  it("a sub-pixel offset alone is still named, so the caller can judge it", () => {
+    const findings = attributeHotspots({
+      hotspots: [HOTSPOT],
+      nodes: [node({ key: "a", tag: "a", rect: { x: 16, y: 16, width: 96, height: 32 } })],
+      deltas: [
+        delta({ key: "a", prop: "rect.offsetX", prod: "920.02px", cand: "920px", deltaPx: -0.02 }),
+      ],
+      truncated: false,
+    });
+    expect(findings[0]?.type).toBe("offset");
+    expect(findings[0]?.because?.deltaPx).toBe(-0.02);
+  });
+
   it("returns nothing for no hotspots — and nothing is not a finding", () => {
     expect(attributeHotspots({ hotspots: [], nodes: [], deltas: [], truncated: false })).toEqual(
       [],

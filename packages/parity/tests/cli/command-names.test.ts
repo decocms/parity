@@ -20,6 +20,8 @@ vi.mock("../../src/commands/cache.ts", () => ({ cacheCommand: vi.fn(async () => 
 vi.mock("../../src/commands/compare.ts", () => ({ compareCommand: vi.fn(() => 0) }));
 vi.mock("../../src/commands/section.ts", () => ({ sectionCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/fix.ts", () => ({ fixCommand: vi.fn(async () => 0) }));
+vi.mock("../../src/commands/gate.ts", () => ({ gateCommand: vi.fn(async () => 0) }));
+vi.mock("../../src/commands/probe.ts", () => ({ probeCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/heatmap.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/commands/heatmap.ts")>()),
   heatmapCommand: vi.fn(async () => 0),
@@ -80,6 +82,19 @@ describe("command names that do not lie (#415)", () => {
       await run(program, ["migrate", "--url", "https://example.com"]);
       expect(migrateCommand).toHaveBeenCalledTimes(1);
       expect(notices()).toMatch(/`parity migrate` is deprecated.*`parity capture`/);
+    });
+
+    it("downloads component images only with --download-component-assets (#466)", async () => {
+      const off = await loadProgram();
+      await run(off.program, ["capture", "--url", "https://example.com"]);
+      expect(off.migrateCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ downloadComponentAssets: false }),
+      );
+      const on = await loadProgram();
+      await run(on.program, ["capture", "--url", "https://example.com", "--download-component-assets"]);
+      expect(on.migrateCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ downloadComponentAssets: true }),
+      );
     });
   });
 
@@ -237,5 +252,55 @@ describe("heatmap is a standalone command", () => {
     const flags = (cmd?.options ?? []).map((o) => o.long);
     expect(flags.length, "heatmap declares options").toBeGreaterThan(5);
     expect(flags.join(" ")).not.toMatch(/threshold|tolerance|max-pct|min-region/);
+  });
+});
+
+describe("parity gate is mounted (pre-commit regression gate)", () => {
+  it("routes to gateCommand with the documented defaults", async () => {
+    vi.resetModules();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const { gateCommand } = await import("../../src/commands/gate.ts");
+    const { program } = await import("../../src/cli.ts");
+    await program.parseAsync(["gate", "--cand", "http://localhost:3000", "--only", "/a"], {
+      from: "user",
+    });
+    expect(gateCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cand: "http://localhost:3000",
+        only: "/a",
+        viewports: "mobile,desktop",
+        dir: ".parity",
+        updateBaseline: false,
+        json: false,
+      }),
+    );
+    exitSpy.mockRestore();
+  });
+});
+
+describe("parity probe is mounted", () => {
+  it("routes to probeCommand with the documented defaults and every flag spelled as documented", async () => {
+    vi.resetModules();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const { probeCommand } = await import("../../src/commands/probe.ts");
+    const { program } = await import("../../src/cli.ts");
+    await program.parseAsync(
+      ["probe", "--cand", "http://localhost:3000", "--links", "--console", "--match", "x", "--text-anchor", "Frete", "--allow-missing"],
+      { from: "user" },
+    );
+    expect(probeCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cand: "http://localhost:3000",
+        page: "/",
+        viewports: "mobile,desktop",
+        links: true,
+        console: true,
+        match: "x",
+        textAnchor: "Frete",
+        allowMissing: true,
+        sections: false,
+      }),
+    );
+    exitSpy.mockRestore();
   });
 });

@@ -19,6 +19,15 @@ export interface PagePair {
  * capture is the one used for comparison — and the visual-diff capture
  * pass deliberately pushes after the flows so its higher-quality artifact
  * is what the LLM judges against.
+ *
+ * Which flow capture wins for home / PLP / PDP: flows push in `--flows` order,
+ * so it is the last dedicated flow (`homepage`, `plp`, `pdp`) that captured the
+ * page — with all three, the `pdp` flow's, since it walks home → PLP → PDP.
+ * purchase-journey no longer competes when one of them ran first on the same
+ * side × viewport: it navigates without capturing and its INP lands on the
+ * dedicated PDP capture (`captureOrVisit` in `engine/flows/shared.ts`). A
+ * journey-only run still captures, and then its captures are the ones read.
+ * Checks that take the FIRST home (`pickHome`) read the first flow's capture.
  */
 export function pairCaptures(
   prod: PageCapture[],
@@ -51,11 +60,20 @@ export function pairCaptures(
  */
 export function captureKey(c: PageCapture): string {
   if (c.pairKey) return `${c.pairKey}::${c.viewport}`;
+  return urlPageKey(c.url, c.viewport);
+}
+
+/**
+ * `path::viewport` for a URL that has no PageCapture — a check that fetches a URL itself. The
+ * `Issue.page` field is this key, never a full URL: baselines, accept rules and the per-page
+ * roll-ups all match on it, and an absolute URL (host and query included) matches none of them.
+ */
+export function urlPageKey(url: string, viewport: Viewport): string {
   let path = "";
   try {
-    path = new URL(c.url).pathname || "/";
+    path = new URL(url).pathname || "/";
   } catch {
-    path = c.url;
+    path = url;
   }
-  return `${path}::${c.viewport}`;
+  return `${path}::${viewport}`;
 }

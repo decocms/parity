@@ -205,10 +205,12 @@ delete rather than batch); `variant-selection.md` splits same-product
 `preload="intent"` double-fetch. `triager` check 15 now greps for the N+1
 pattern, so the doc has a consumer.
 
-Still open in the same area (no reported symptom yet, so not written):
-a SEO/head/JSON-LD knowledge doc, and analytics/GTM porting guidance —
-both confirmed absent, both currently only measured (`parity` checks), never
-explained to an agent that has to write the code.
+Both follow-ups named here are now written:
+`knowledge/faststore/seo-metadata.md` (metadata, the title-template trap, JSON-LD,
+two sitemaps, robots on preview hosts) and `knowledge/analytics/gtm-porting.md`
+(tag inventory, the load-gate vs send-gate seam, `dataLayer` timing, consent
+mechanics, the deploy-ordering invariant). Both were previously only measured by
+`parity` checks and never explained to an agent that has to write the code.
 
 ---
 
@@ -391,6 +393,10 @@ animations were real but they were not what moved those pixels.
 
 Still open from the original idea: pinning `Math.random` / `Date.now`.
 
+Measured since: the checks themselves are deterministic on a frozen input (a recording replayed
+twice is identical, `tests/determinism/`), so any run-to-run score movement comes from capture.
+Two live captures of an unchanged site have not been compared.
+
 ### 16h. `position: fixed` elements are captured unreliably — DONE
 
 `captureSectionScreenshot` took a full-page screenshot and cropped it by
@@ -532,7 +538,8 @@ could not look" keeps the row open.
 
 ## 17. `vtex-cms` — what the extraction left open
 
-The Content Platform CLI moved to `packages/vtex-cms` (`@decocms/vtex-cms`, PR #446). Its read and
+The Content Platform CLI moved to its own package (`@decocms/vtex-cms`, PR #446) and then to its
+own repo, `decocms/vtex-cms`, which is where the open items below get worked on. Its read and
 branch calls are the Admin UI's own, read off its bundle, and several were verified read-only
 against a live account. What is still open:
 
@@ -576,7 +583,219 @@ the Admin's API. Publishing stays a human action; `open --branch` gets them to i
   client's board instead of only publishing to it — decide whether that is a direction worth
   having before wiring it.
 
+## 19. `parity sweep` — the monthly QA sweep (shipped) and what is still open
+
+`parity sweep` (crawl + flows + account-area/adversarial/checkout + Studio cards + trend), the
+`sweeper` agent, `/parity:sweep`, `packages/parity/Dockerfile` and the `docker` publish job landed
+together. Left open, by dependency rather than by effort:
+
+- **Scheduling on the control plane is blocked on platform features, not on code.** `sweep
+  schedule` builds the `JOB_CREATE` payload (k8s cron job, `ghcr.io/decocms/parity`), but the
+  tenant identity this repo's users have reports `jobs: false`, and a container job's secrets
+  (`secretRefs`) are super-admin only. Ask the control-plane team for: `jobs` on the org, the
+  `ghcr.io/decocms/` image prefix allowed, a Secret `parity-sweep-<host>` with
+  `PARITY_LOGIN_*` + `PARITY_STUDIO_*`. Until then the sweep runs anywhere with a browser.
+  `E2E_RUN --schedule` (the `@decocms/qa` journey) already covers a monthly deterministic smoke.
+- **Checkout is VTEX checkout-ui only.** Custom/headless checkouts get `inconclusive` at the
+  first unknown step. A second driver (FastStore checkout, Shopify) is a new file in
+  `engine/flows/`, same `ProbeOutcome` contract.
+- **Evidence on cards is a path unless `--artifacts-url` is given.** Nothing uploads the run dir
+  yet; in the k8s job the screenshots die with the pod. Either upload `screenshots/` to the E2E
+  artifact bucket the control plane already has (`E2E_RUN_GET` returns presigned URLs) or attach
+  them via a Studio upload tool if one appears.
+- **The `sweeper` agent's exploration is unmeasured.** No run has yet shown how many of its new
+  issues survive a human look; `/parity:sweep` should record `confirmed/dropped/new` per run so
+  the budget (`explore_minutes`) can be tuned on data.
+- **One QA for sweep and migration (partly resolves PLAN.md's "does the loop keep running after
+  go-live?").** A migration now files through the same core (`parity qa file`, board cards, not
+  GitHub issues), fixes with the plugin's `fixer` or — `state.qa.fixMode: "board"` — the board's
+  Super Agent, and ends with a sweep of the candidate that leaves `tests/qa` and the first monthly
+  baseline. Still open: the monthly job itself (scheduling, above), and whether `parity pr` in CI
+  is the documented per-change gate next to `sweep regress`.
+- **Selector discovery is the sweep's weakest link** (the user's own warning). Every probe that
+  depends on a selector reports `inconclusive` rather than guessing, so misses are visible in
+  the summary card — the next step is to read those lists across sites and add defaults.
+
+## 20. `parity drift` — the scheduled canary is still open
+
+`parity drift` (read-only; exit 0/1/2; JSON brief of commits, files and path groups) replaced the
+raw git the `source-drift` phase and `/parity:status` used to run in prose. Not built, by
+dependency rather than effort: a scheduled job that runs it and opens an issue when drift appears.
+
+- **`.parity/migration.json` is gitignored in target repos** by the recommended rule, so a
+  workflow in the target cannot read the cut (`snapshot.sha`, `reconciledTo.sha`). Either pass
+  `--base` from a value the workflow can see, or decide where the cut is published.
+- **The target's CI needs read access to the source repo.** `parity drift` needs a local clone
+  with an upstream; a CI job has neither the credentials nor the clone today.
+- Nothing here writes state: advancing `reconciledTo` stays at the end of a reconcile round.
+
+## 20b. `parity gate` — what it leaves out
+
+`parity gate` judges a page as it LOADS. Left out on purpose or for lack of data:
+
+- **Interaction regressions are not caught.** A drawer that opens but ignores clicks, a cart that
+  does not add, a menu that does not expand: nothing is clicked. The click probe only sees an overlay
+  that is already blocking at first visit. Those stay with `parity run`'s flows and `parity states`.
+- **`--golden` is used for the page list and prod's page height only.** Prod's click and first-viewport
+  probes are recorded in the golden but not compared: every other rule is candidate-vs-its-own-baseline.
+- **Tolerances are `assumed`** (5% / 100 px height, 10% / 3 elements, 50% document size) and have only
+  been exercised on fixtures. Calibrate on a real catalog: run the gate twice on unchanged code on a
+  few real pages and read the spread (the way `parity variance` does for the score).
+- **The scroll is shortened** (`scrollFullPage(..., quick)`), so a lazy section that lands late can make
+  height noisy on a real listing; the fix is a per-page settle, not longer waits for everyone.
+- **A remote candidate is not primed**, so a page that never answers there is `inconclusive`, never
+  `regressed`: the gate has no proof the server was up.
+- **No CI run of the browser path**: CI installs no browser, so only the pure decision functions and
+  the command wiring (browser injected) are tested; the real-browser run is a manual check.
+
+## 21. Compared / passed counts — what still reports none
+
+`CheckResult.compared | passed | inconclusive | unit` (`src/checks/lib/counts.ts`) landed for the
+checks whose unit is an unambiguous page pair or flow step: http-status-parity, html-structural-diff,
+network-summary-delta, image-loading-health, lazy-section-presence, web-vitals-mobile,
+banner-aspect-ratio, visual-regression-keyframes, purchase-journey-flow, and lighthouse-scores
+(which runs only under `parity vitals`, not in `ALL_CHECKS`). These still report none:
+
+- **Page-pair checks left for a per-check read of their `continue`s** — each skips pairs for
+  reasons that are "not applicable", not "not judged", and counting them as passed would overclaim:
+  `section-order-parity` (skips when prod/cand sets differ — "a presence issue, not ours"),
+  `third-party-scripts-parity` (skips pairs with no network on either side; its staging-vendor issues
+  are inconclusive but also a finding), `picture-missing-dims` (scans cand only, no prod unit),
+  `meta-seo-parity`, `content-structure` (editorial pages only, others not a unit),
+  `analytics-beacon-parity`, `console-errors-baseline`, `redirects-parity`, `favicon-parity`,
+  `font-parity`, `ssr-no-js`, `not-found-parity`, `plp-pagination`, `pdp-gallery-related`,
+  `pdp-breadcrumbs`, `cookie-cep-modal-cls`. Each needs a decision on what "judged" means for it.
+- **Flow checks judged per viewport/term, not per step**: `search-presence`, `search-autocomplete`,
+  `search-results`, `search-no-results`, `cart-interactions-flow`, `login-flow`, `plp-sorting`,
+  `spa-navigation-flow`, `serverfn-hover-flood`, `cart-reveal-mode-divergence`, `sweep-flows`. The
+  natural unit is a (flow, viewport) or a probe, and `Issue.page` is not set for them (`plp-sorting` aside), so
+  attribution would go through issue ids as purchase-journey's does. Mixed units inside one check
+  (a viewport and a step) were not worth guessing.
+- **No natural unit** (one-shot or aggregate): `cache-coverage`, `seo-deep-audit` (site-level files
+  plus per-page audits), `footer-links-health` and `nav-links-health` (units are links, probed once
+  from the home page).
+- **Deck**: `report/deck-model.ts` does not read the counts yet.
+- **Accepted findings on flow checks**: `recountPassed` attributes a page-less live issue by its id,
+  which is right for purchase-journey (one live issue per step) and would need a `unitOf` hook for
+  a flow check with several issues per unit.
+
+Also open: single-site runs (`parity e2e`) pair nothing, so every counting page-pair check there
+reads `nothing compared`. That is true, but the table has no way to say "not applicable".
+
+## 22. `parity run --golden` — what stays open
+
+`--golden` (prod from a recording, cand captured live) shipped for `parity run` only.
+
+- **`section`, `states`, `heatmap`, `bench` still recapture prod.** Each has its own capture
+  function, so each needs its own recorded shape; the loop that fixes one component recaptures
+  prod on every measure.
+- **The golden's `rc` and CEP win over today's flags.** A run uses the recording's resolved rc;
+  a `--cep` typed now overrides it for cand only, so the sides can differ. Nothing warns.
+- **Prod-side learning is skipped.** `learned-selectors.json` is not promoted from the golden's prod
+  flows (they were promoted when it was recorded).
+- **A stale golden is whole-run, not per check.** The run exits 2 and names the requests; it does
+  not mark which checks rested on them.
+
+## 23. Local dev candidate priming — what stays open
+
+- **`cand-degraded` has known blind spots.** (1) Only URLs priming loaded have a baseline, so a
+  flow-discovered PLP/PDP or a flow step cannot be marked degraded; flow-step checks still judge
+  what a wedged server returned. (2) The re-request runs once, after the passes; there is no
+  between-pass check and no wait-and-re-prime recovery (a server that wedges in pass 1 is only
+  noticed at the end, and the later passes still run against it). (3) Capture-level evidence
+  compares the document with the priming baseline of the first viewport; an unusually different
+  mobile SSR would need a per-viewport baseline. (4) The link probes of `nav-links-health` and
+  `footer-links-health` still fire up to 25 HEADs at once at a local candidate (only their abort
+  was removed); a bounded pool would need the check to know the candidate is local.
+- **Flow-discovered pages are not primed.** Flows pick their PLP/PDP at run time, so only `/` is
+  primed before them; two viewports can still cold-compile a discovered route at once. Flow
+  captures are not retried either.
+- **Warm-up failures are not split by side.** The `cand-cold` caveat counts warm-up loads of both
+  sides plus priming, so a flaky prod can raise it.
+- **Priming time equals the server's compile time.** A candidate with many heavy routes pays that
+  once, up front, as the `prime-cand` line; there is no cap on the number of primed URLs.
+
 ---
+
+## 24. `click-blocker-parity` — what stays open
+
+The check judges one state: first visit, top of the page, after settle. Not covered, on purpose:
+
+- **Blockers that appear later** — after scroll, after a timed popup, on hover or after a click.
+  The probe runs once, before the autoscroll; a newsletter modal that opens at 8s is invisible to it.
+- **Low-contrast or tiny controls** — a confirm button that paints at alpha 0.1 counts as visible
+  (`TOLERANCES.clickProbe.paintAlpha`). The check says "the layer paints something", not "a person
+  can read it".
+- **Non-modal `dialog[open]`** is judged by its box coverage like any other layer, so a small
+  empty one is not a blocker. Only `showModal()` dialogs count as page-wide.
+- **Single-site mode** (`parity e2e`/`audit`) skips: there is no prod to say what "usable" means.
+  An absolute version (any invisible full-viewport layer is a defect) is a small follow-up.
+- **Grid** is 5x5 and unmeasured; a thin blocker strip (under 20% of the grid) is dropped as noise.
+- **Stack-variant guard** (`withSameVariant`) is not applied: a Fresh-vs-TanStack A/B pair is judged.
+
+---
+
+## 25. `first-viewport-ssr` — what stays open
+
+The check compares the final DOM with the raw navigation response, section by section. Not covered,
+on purpose or for lack of data:
+
+- **`ssr-no-js` is unchanged.** Its pass threshold (200 chars, or 30% of prod's text) is not what let
+  a deferred header through: it measures the whole page, and a footer plus body copy carry the number.
+  No page-wide threshold can see one deferred section, so this check does it per section. A
+  stricter `ssr-no-js` would only add false positives.
+- **Sections without a manifest key or a landmark.** A stack that emits neither (a bare `div#root`
+  SPA with no `header`/`main`) yields no sections, so the pair is inconclusive, not clean. A
+  fallback that segments `body` by its top-level children is the follow-up if such sites show up.
+- **Sections still skeletons in the final render** (the deferred section never resolved before the
+  probe ran) have the same content on both sides and are not judged; that is a blank-section problem
+  for the visual checks.
+- **Server HTML for bots vs people.** Deferral can be disabled for crawlers; the probe reads the
+  response the capturing browser got, which is the human one.
+- **Dev servers.** "Whole page deferred on a localhost cand" is inconclusive; the rule is inferred
+  from what `ssr-no-js` protects against, not measured against a dev build of every framework.
+- **Thresholds are `assumed`** (`TOLERANCES.firstViewportSsr`): 5% viewport share, mean server
+  share <= 0.5, 20 chars of text. A calibration over several storefronts is the follow-up.
+- **One finding per page x viewport x section**, so a deferred header on 5 pages and 2 viewports is
+  10 medium findings (one issue group). The score divides by pages, so it costs a few points, not a
+  cap; if that is too loud for a flaw prod shares, weight the `improve:` family lower in `verdict.ts`.
+- **Single-site mode** (`parity e2e` / `audit`) skips: the "prod has it too" distinction needs a prod.
+  An absolute version (any deferred first-viewport section is a medium) is a small follow-up.
+- **Sections the server renders but the client replaces with something else** (an A/B swap) read
+  as rendered; the probe compares quantity of content, not identity of it.
+
+---
+
+## 26. Dev-server findings — what stays open
+
+- **Detection is marker-based.** `?v=<hash>` module URLs and the HMR websocket are not used (the
+  first is common on prod assets, the second is not in `network`). A dev server whose framework
+  leaves none of the listed markers is judged as a normal host. Add the marker to
+  `checks/lib/dev-server.ts` when one turns up.
+- **Run-level, not per page.** One dev marker anywhere in cand's captures marks the whole cand side.
+- **Not touched:** `serverfn-hover-flood` and the flow timing in `purchase-journey-flow` read
+  request counts/timings on cand; no false finding seen from a dev server yet.
+- The `cand-staging-host` caveat still fires for any loopback cand (it is about noindex / vendors,
+  a different claim); a local production build keeps that leniency.
+
+---
+
+## 27. `parity capacity` — what it assumes instead of measures
+
+- **Per-agent footprint is assumed.** 1.5 GB / 2 cores / 1 GB disk per agent come from one
+  laptop (3 agents tipping 16 GB into swap), not from sampling an agent's process tree. Measuring
+  the resident set of a real fixer (dev server + Chromium + gate) and replacing the `assumed` basis
+  in `src/commands/capacity-tolerances.ts` is the next step.
+- **Admission, not scheduling.** It answers "now"; two orchestrators checking in the same second can
+  both be admitted. Fine for one orchestrator re-measuring before each start.
+- **Containers.** Memory is capped by cgroup v2 `memory.max`/`memory.current`; cgroup v1 is not read.
+  Cores come from `os.availableParallelism()`, but `os.loadavg()` is the host's, so on a shared
+  host the load term over-counts other tenants (conservative, never optimistic).
+- **Not measured:** GPU and thermal throttling (a hot laptop is slower at the same load), memory
+  pressure beyond swap ratio (macOS `memory_pressure`), disk IO saturation, and Windows swap/load
+  (both read as unknown, so Windows always runs one at a time).
+- **Worktree hygiene is prose.** The orchestrator removes a fixer's worktree after merge/close via
+  `runner`; there is no `parity` command that lists stale worktrees and their size.
 
 ## Priority order for a follow-up PR
 
@@ -594,10 +813,126 @@ What is actually left, most useful first:
    porter tiering with data instead of a guess.
 4. **17b/17c — verify `vtex-cms login` against real SSO** and pin the unseen response shapes.
 5. **§18 — Studio board follow-ups** (assignee, the new lanes, whether the orchestrator reads it).
+   **§19 — sweep follow-ups**: platform `jobs` feature for the cron job, artifact upload for card
+   evidence, a non-VTEX checkout driver.
 6. **16e** — the heatmap mask ceiling, once more than one site has been measured.
+7. **Unbounded pages, what the first fix leaves out.** `scrollGrowth` bounds pages that append
+   on SCROLL. Not covered: "load more" BUTTONS that need a click (the scroll never triggers
+   them, so the page reads as bounded and the two sides can still differ by what was clicked);
+   virtualised lists that REMOVE nodes as they leave the viewport (counts then depend on the
+   final scroll position, not on batches); the other count-based checks (`lazy-section-presence`,
+   `content-structure`, `plp-pagination`) which still read an unbounded snapshot as-is; and the
+   visual comparison of the common region when heights differ (today the pair is inconclusive
+   instead of cropped to the shorter side). The cap values (`TOLERANCES.scrollGrowth`) are
+   `assumed`: measure them on a few real listings before moving them.
+
+8. **Token failover, what the first cut leaves out.** (a) Unconfirmed in the docs: whether a
+   `--bg` session honours a `CLAUDE_CODE_OAUTH_TOKEN` exported by the dispatcher (the docs say
+   background sessions take credentials from the supervisor), so the failover resume is a plain
+   `claude --resume <id> -p` child, whose output goes to `.parity/resume.log`, not a `--bg` job
+   visible in `claude agents`. (b) Only unambiguous reset times are parsed (epoch after `|`, ISO);
+   "resets 3pm (tz)" falls back to a 5h window. (c) `.limits.json` is read-modify-write without a
+   lock. (d) The existing hook reads `error_type`/`error_message`, the docs name the fields
+   `error`/`last_assistant_message`; only the new code falls back to both, so `paused`/`gave-up`
+   events still carry an empty `errorType` on current Claude Code. (e) Nothing detects a revoked
+   or expired token file; the pool just keeps selecting it.
+
+9. **`parity gate`: what the fixed-depth read does not see.** The gate reads height, element count
+   and first-viewport controls over the first `gateDepthViewports` (4) screens; a regression below
+   that (a footer, a lower shelf, the 2nd batch of a feed) is not seen, and a page shorter than the
+   depth that appends on scroll is still bounded only by the growth cap. Interaction regressions
+   (drawer, menu, cart, a "load more" that no longer loads) are invisible to it: those are `run`'s
+   flows and `parity states`. A header hidden on mobile is not flagged when it holds fewer than
+   `viewportDropMin` of the first screen's controls (measured: the first-screen count moved 23% between
+   two captures of an unchanged listing, which bounds how low `viewportDropRel` can go). Depth 4 and
+   the tolerances are `assumed`: measured on one storefront, not a corpus. Time is ~3 s per cell, of
+   which ~1.5 s is the navigation and the fixed `settleMs`; shaving it further needs a readiness
+   signal instead of a timer.
 
 Two calls belong to a person, not a queue: the name of the isolated-component command
 (`PLAN.md` §9.5) and whether `heatmap`'s noise number and `parity variance` become one concept.
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)
+
+## `parity timeline` — what is left open
+
+- **Rework** (commits touching a file the previous round touched, findings that reappear) is not
+  reported: `commit` events carry no file lists and findings are not logged per round. Needs the
+  commit hook to record changed paths, or a findings event from `parity run`.
+- **Findings closed per token** is not derivable for the same reason.
+- **Machine load over time** is only the `capacity` snapshot at each `agent-start`; no sampling.
+- **Tokens are read after the fact** from the transcripts the events point at, not by the hook:
+  whether the subagent transcript is flushed when `SubagentStop` fires is undocumented. A migration
+  whose transcripts were deleted shows "not measured". Per-tool sizes are an estimate.
+- Unconfirmed in the docs: that `PostToolUse.tool_response.agentId` equals `SubagentStop.agent_id`;
+  if it does not, background agents appear as unmatched.
+- The cockpit feed shows the new event types with its generic row; icons are not added.
+
+## `parity run` speed — what is left open
+
+Profiled with `parity run --timings` on one storefront (4 pages x 2 viewports, `--golden`); the
+skeleton wait was the one cost that was waste, and it is gone. What remains, in the order the profile
+ranks it (summed effort of the captures after the change, which still add up to far more than the
+wall-clock because they overlap):
+
+- **The scroll steps themselves** (about 150 s summed, the largest cost left): 400 ms per step plus a
+  bottom and a top wait, on a page of 40-60 steps. It exists so lazy images land before the
+  screenshot; shortening it blindly changes screenshots. An adaptive step (go on once the images in
+  the viewport are `complete` and the DOM has been quiet for a tick) is the candidate, and it needs
+  its own equivalence run: it changes what is on the page at each screenshot.
+- **Settle (2 s in a flow, 4 s in the visual pass) and `networkidle` (6 s cap, plus a 3 s one after the
+  scroll)**: every page that never goes idle (analytics beacons) pays the whole cap, about 60 s
+  summed. Same trade: they decide what a capture looks like. A cap that ends when only third-party
+  beacons are in flight is the candidate.
+- **Vitals warm-up** (one throwaway load per page and capture, about 35 s summed): it exists so a cold
+  first hit is not read as a regression. A visual-pass capture reads its vitals too, which is why it
+  warms; skipping it where nothing reads those vitals needs the check that reads them to say so.
+- **Concurrency.** A local candidate gets 2 contexts in the visual pass (`--golden` leaves prod's 4
+  unused), and the collect phase is one chain per viewport, so the mobile chain ends at 35-60 s and
+  the desktop one at 120 s. Running the visual pass during collect would hide most of the shorter
+  of the two, but both would then compete for a dev server that wedges when requests overlap; it needs
+  the candidate to be known as a production build, which is only visible after the first capture.
+- **The flow pages and the visual-pass pages are the same pages, captured twice** (home always; the
+  listing and product when `--pages` names the flow's own). They differ on purpose (settle, timeout,
+  device scale, scrollbars), so the second is not a copy of the first. Merging them needs a capture
+  that satisfies both.
+- **Listings that append on scroll are still cut at the 45 s scroll budget** when the growth cap is
+  not reached first; the height of such a page is still a function of machine speed. The verdict
+  does not read it (not compared), but a pair where one side is cut by time and the other by growth
+  events says only `other`. Recording the golden with the same build as the candidate keeps both
+  sides on the same rule.
+- **`--flows none` has no per-flow form**: `--flows` names the flows to run, so keeping the cheap
+  `homepage`/`plp`/`pdp` ones and dropping only the purchase journey is `--flows plp,pdp`, which also
+  changes which pages the flow-fed checks see.
+- **The 173 s "step"** in the original report is a flow's elapsed time, not one step: the failed
+  add-to-cart itself took 13 s; the rest was the three full captures (home, listing, product) that
+  precede it in the chain. Faster captures shorten it; no step-level timeout was changed.
+
+## Autonomous loop — what is left open
+
+- **Restart the orchestrator with a clean context.** Measured on a real run: the orchestrator's own
+  context was 65% of all tokens after 13 minutes, and an agent whose only job was waiting for a
+  process cost 140k tokens. This change shortens what it writes (round files, no pasted files, one
+  blocking wait) but its context still only grows. Next step: when it passes a threshold, end the turn
+  after writing the round file and let a fresh session continue through `/parity:resume`, which
+  already reads everything from state.
+- **`/parity:sweep`, `/parity:report` and `/parity:catalog`** still ask their own questions: they are
+  standalone commands, not the migration loop, and are not covered by the contract.
+- **Unconfirmed against the docs:** that the Stop hook's `decision: "block"` fires on every turn of a
+  `claude -p` session (the headless page says plugin hooks load unless `--bare`; the Stop page does not
+  mention `-p`), and whether `background_tasks` lists a background subagent from the Agent tool. The
+  hook falls back to the lifecycle events when the list is absent.
+- The parked-question file is written by `runner` with a heredoc, so a malformed line is possible;
+  `parity` has no `question` command yet. Readers count malformed lines and `/parity:status` shows
+  the count.
+- The cockpit renders `question-parked`, `question-answered`, `run-parked` and `stalled` with its
+  generic row.
+
+## `parity probe`: left out
+
+- Hover, typing and multi-step flows (one interaction only: `--click`); those stay with `states` / `run` flows.
+- Layout-visible text: `--text` reads HTML text blocks, so CSS-hidden text counts. `--select` reads the live DOM.
+- Geometry from a recording: sections, boxes and clicks need `--prod` live; the recording could store section tops/heights.
+- Cand priming/cold-start handling (the gate has it): a cold dev server answers late, warm it first.
+- `--golden` defaults to `--scroll full`, which walks a feed for ~20 s; a recorded depth would let both sides stop at the same place.

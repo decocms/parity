@@ -1,4 +1,4 @@
-# Phase: parity / performance / benchmark
+# Phase: parity / performance / benchmark / qa-sweep
 
 Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
@@ -6,11 +6,26 @@ Not a registered skill — no always-on cost.
 ### parity
 Load skill `skills/parity-validation/SKILL.md`.
 `parity-specialist` picks the right command, `runner` executes it.
+**Measure with the cheap loop, sign off with the full run.** A fix round re-measures only what it
+touched, so the command `parity-specialist` hands to `runner` for rounds 1..N is the loop form:
+`parity run --cand <candUrl> --golden <dir> --pages <the plan's pages this round changed>
+--flows none --vitals-pages 0` (`<dir>` is a `--record` of production, made once at the start with
+a full `parity run --prod … --cand … --record <dir>`; re-record it if its age warning prints).
+On a 4-page storefront that is about 175 s against 290 s for the full run with `--golden` and 400 s
+or more without it. Two consequences: the `e2e` checks come back `skipped` (the report says
+`flows-skipped`), so a loop score says nothing about the checkout; and the last measurement before
+`benchmark` is the full run, with flows, which is the one that decides whether `score >=
+parity.target`. Never record the loop's score as the sign-off score.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.
 - If `round < budget.fixRounds` → go back to `triage`.
-- Else → ask the user whether to raise the round budget or accept the score.
+- Else → `[ask:judgement]` the round budget is spent. Conservative: do not raise it
+  and do not loop; record the score and what is still open, `parity event decision`
+  (`"surface":"fix-round budget","decision":"advance to benchmark at <score>","delegated":true,
+  "reversible":true`) and advance to `benchmark`. Under `decisions: "owner"` do the
+  same and park the question "raise the budget or accept `<score>`?" (`applied`:
+  advanced). Raising `budget.fixRounds` later and resuming re-enters `triage`.
 
 ### performance
 **Runs only when `stage === "polish"`** — perf is explicitly deferred in the
@@ -69,8 +84,43 @@ Cap it at one round. A second perf round belongs to a new run with a fresh
 `parity vitals`, not to a loop here.
 
 ### benchmark
-Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> 2>&1 | tail -60`
-Report the result to the user. If there are regressions, loop back to
+Pin the pages from the plan (`<target.dir>/.parity/migration-plan.json`,
+`pages[]`), so the benchmark times the pages this migration actually closed
+instead of whatever the scout scrapes off the home nav:
+
+- **Content site** (no `plp`/`pdp` pages in the plan): pass every page whose
+  `kind` is not `home`/`auth`/`search` and whose `status` is `done`, in plan
+  order, as `--pages /a,/b,...`. The first two that load on both sites are used.
+- **Storefront**: pass the first `done` page of kind `plp` as `--plp <path>`.
+- No qualifying page → omit the flag; the scout picks one and says which.
+
+Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list> | --plp <path>] 2>&1 | tail -60`
+Put the result in the round file. If there are regressions, loop back to
 `performance` — that is where the transforms and the render-location/cache legs
 live; `triage`'s checks are static and will not see a timing regression.
-Otherwise → `done`.
+Otherwise → `qa-sweep`.
+
+### qa-sweep — the shared QA on the candidate
+Parity says the candidate matches prod; it does not say nothing is broken where
+the two never differed (a coupon, the account area, a double-click on "add").
+Before handing off, run the same QA the store will get every month, in migration
+mode. These are `/parity:sweep`'s steps, so there is nothing else to load; pass
+`skills/board-task-writing/SKILL.md` to the agents by path:
+
+1. Via `runner`, detached: `parity sweep --url <cand_url> --repo <target.repo> --json`.
+2. `sweeper` with `url`/`cand_url`, `run_dir`, `prod_url`, `plan_path`, `target_repo`
+   (its "Migration mode"): a defect prod has too is filed `low` as pre-existing or
+   left out, never as a migration regression; decided plan rows are never filed.
+3. `card-reviewer` on `parity sweep file --run <runId> --board studio --repo <target.repo> --json`,
+   then via `runner` the same command with `--yes`.
+4. The cards it filed go through `fix` like any other — `state.qa.fixMode` decides
+   who fixes. Each fix commits its card's spec into the target's `tests/qa/`.
+5. Once those land: `parity sweep regress --url <cand_url> --specs <target.dir> --json`.
+   Exit 0 → report "regression suite: all passed (N tests)"; 1 → a fix regressed,
+   back to `fix`; 2 → the suite did not run — say why, it is not a pass.
+
+The site leaves the migration with its `tests/qa/` suite and its first sweep on
+record, which is the baseline the monthly `/parity:sweep` trends against (the
+trend matches by host, so run this against the URL that goes live when it already
+serves the candidate, and say so when it does not). Then the next phase
+(`source-drift`, then `done`).

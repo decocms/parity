@@ -33,6 +33,19 @@ Selector overrides and run defaults. Placed at the project root.
     "testUrl": "/this-page-definitely-does-not-exist"
   },
   "login": { "enabled": true },
+  "sweep": {
+    "maxPages": 150,
+    "maxDepth": 3,
+    "sample": { "pdp": 10, "plp": 5 },
+    "accountPaths": ["/account/wishlist"],
+    "excludePaths": ["/blog"]
+  },
+  "checkout": {
+    "enabled": true,
+    "placeOrder": false,
+    "address": { "postalCode": "01310-100", "street": "Av. Paulista", "number": "1000", "neighborhood": "Bela Vista", "city": "São Paulo", "state": "SP" },
+    "paymentLabel": "pix"
+  },
   "coupon": {
     "invalidCode": "INVALIDCOUPON123-XYZ",
     "validCode": "PARITY10"
@@ -50,6 +63,16 @@ Selector overrides and run defaults. Placed at the project root.
 > stats` or check `ParityRc` in `src/types/schema.ts` for the full list; any
 > key you don't set falls back to defaults → learned-selectors → LLM
 > discovery, in that order.
+
+`sweep` and `checkout` are read by `parity sweep` only. `sweep` bounds the whole-site crawl
+(`maxPages`, `maxDepth`, per-kind `sample`), names extra logged-in paths to verify
+(`accountPaths`) and path prefixes never to follow (`excludePaths`, merged with the built-in
+logout/api/checkout/cart excludes). `checkout` gates the VTEX checkout flow: `enabled` lets it run
+(stops with Pix selected), `address` is the shipping address for the test account (postal code
+falls back to `cep`), `paymentLabel` the payment option to pick. `placeOrder: true` **alone does
+nothing** — the command must also get `--allow-order`, because submitting creates a real order.
+Credentials never live here: `PARITY_LOGIN_EMAIL`/`PASSWORD`, and when the checkout asks,
+`PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE`.
 
 `serverFnFloodBudget` / `serverFnPattern` configure the `serverfn-hover-flood`
 check (issue #54): hovering a handful of PLP product cards shouldn't fire
@@ -77,7 +100,12 @@ settable per-run with `--add-to-cart-timeout <ms>` (on `parity run` and
 blocking overlays — newsletter/discount modals, region pickers, app-install
 nags — that the flow runner should close before/while interacting. It's
 **merged with** the built-in defaults (cookie banners, toasts, alertdialogs),
-never replacing them. You usually won't need it: unnamed overlays that
+never replacing them. Before that sweep, a cookie-consent banner is accepted:
+by known accept buttons (OneTrust and common "Aceitar todos" variants) or, for
+a plain `<div>` banner, by a text-only button (`Continuar e fechar`,
+`Continuar`, `Fechar`, `Entendi`, `OK`) — but only when a small container
+around that button mentions cookies (privacy or consent wording alone is not
+enough), so a "Fechar" or "Continuar" on an unrelated modal is never clicked (issue #172). You usually won't need it: unnamed overlays that
 actually intercept a click are handled **structurally** (issue #146) — before
 retrying a failed add-to-cart, parity checks whether the buy button is still
 the topmost element at its click point (`document.elementFromPoint`) and, if
@@ -165,6 +193,12 @@ with no written reason is indistinguishable from a forgotten gap.
 Suppressing the region instead would hide a real regression *inside* the improved component just as
 effectively as it hides the expected difference.
 
+An entry that also sets `check` or `id` is a different kind of rule: a user-accepted finding for
+any check, written by `parity accept` (#481, see [`cli.md`](./cli.md#accepted-findings-parity-accept-481)).
+Those keep their severity, leave the headline score and stay in `verdict.rawScore` — except
+`critical` findings, which only an entry with an explicit `id` accepts; the visual check
+ignores them and only reclassifies the unscoped (`match`-only) entries described here.
+
 ## Environment variables
 
 | Variable | Purpose |
@@ -173,5 +207,7 @@ effectively as it hides the expected difference.
 | `OPENROUTER_API_KEY` | Use OpenRouter as LLM provider |
 | `PARITY_OPENROUTER_MODEL` | Override default OpenRouter model |
 | `PARITY_OPENROUTER_MODEL_HAIKU` / `_OPUS` | Override per-tier OpenRouter slugs |
-| `PARITY_LOGIN_EMAIL` / `_PASSWORD` | Credentials for the `login` flow |
+| `PARITY_LOGIN_EMAIL` / `_PASSWORD` | Credentials for the `login` flow (and `parity sweep`'s account-area / checkout flows) |
+| `PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE` | Profile fields for `parity sweep`'s checkout flow, only when the VTEX checkout asks for them |
+| `PARITY_STUDIO_URL` / `_TOKEN` / `_ORG` | deco Studio task board (`parity studio`, `parity sweep --board studio`); default is the `bunx decocms auth login` session |
 | `GITHUB_STEP_SUMMARY` | (CI-set) When set, `parity pr --github` appends Markdown |

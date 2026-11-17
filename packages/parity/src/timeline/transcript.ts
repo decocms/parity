@@ -1,0 +1,205 @@
+/**
+ * Reads token usage out of a Claude Code transcript (JSONL). Structural fields
+ * only: `type`, `message.id`, `message.model`, `message.usage`, `timestamp`,
+ * and tool_use / tool_result block shapes. Message text, tool inputs and tool
+ * results are never kept, only their sizes.
+ *
+ * Verified shape (read from real transcripts, subagent and main): one assistant
+ * message is written as SEVERAL lines, one per content block (thinking,
+ * text, tool_use), each repeating the same `message.id` and the same `usage`.
+ * Counting lines would multiply the cost by the block count, so each id is
+ * counted once. Check against an independent number: for a finished subagent,
+ * the unique tool_use ids equalled the Agent tool result's `totalToolUseCount`,
+ * and the last message's input+output+cache tokens equalled its `totalTokens`.
+ */
+import { readFileSync } from "node:fs";
+
+export interface Tokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+  total: number;
+}
+
+export interface TranscriptUsage {
+  /** Distinct assistant messages with usage. */
+  turns: number;
+  model?: string;
+  tokens: Tokens;
+  byModel: Record<string, Tokens>;
+  /** Input-side tokens (fresh + cache read + cache creation) of the first and last turn: the context the run started and ended with. */
+  firstInput: number;
+  lastInput: number;
+  /** One entry per message, for attributing spend to a phase or round by time. */
+  messages: Array<{ ts: number; tokens: Tokens; model?: string }>;
+  /** Estimate of what entered the context per tool: result text length, NOT billed tokens. */
+  tools: Record<string, { calls: number; resultBytes: number }>;
+}
+
+export const zeroTokens = (): Tokens => ({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheCreation: 0,
+  total: 0,
+});
+
+export function addTokens(a: Tokens, b: Tokens): Tokens {
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheCreation: a.cacheCreation + b.cacheCreation,
+    total: a.total + b.total,
+  };
+}
+
+const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+function toTokens(u: Record<string, unknown>): Tokens {
+  const t = {
+    input: n(u.input_tokens),
+    output: n(u.output_tokens),
+    cacheRead: n(u.cache_read_input_tokens),
+    cacheCreation: n(u.cache_creation_input_tokens),
+    total: 0,
+  };
+  t.total = t.input + t.output + t.cacheRead + t.cacheCreation;
+  return t;
+}
+
+const sizeOf = (c: unknown): number =>
+  typeof c === "string"
+    ? c.length
+    : Array.isArray(c)
+      ? c.reduce(
+          (s: number, b: { text?: unknown }) =>
+            s + (typeof b?.text === "string" ? b.text.length : JSON.stringify(b ?? "").length),
+          0,
+        )
+      : 0;
+
+/** Null when no assistant message carried usage — "not measured", never zero. */
+export function parseTranscript(text: string): TranscriptUsage | null {
+  const msgs = new Map<string, { ts: number; tokens: Tokens; model?: string }>();
+  const toolNames = new Map<string, string>();
+  const seenResults = new Set<string>();
+  const tools: TranscriptUsage["tools"] = {};
+  let anon = 0;
+
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    // biome-ignore lint/suspicious/noExplicitAny: structural read of foreign JSON
+    let o: any;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const m = o?.message;
+    if (o?.type === "assistant" && m && typeof m === "object") {
+      for (const b of Array.isArray(m.content) ? m.content : []) {
+        if (b?.type === "tool_use" && typeof b.id === "string" && !toolNames.has(b.id)) {
+          toolNames.set(b.id, String(b.name));
+          tools[String(b.name)] = tools[String(b.name)] ?? { calls: 0, resultBytes: 0 };
+          const t = tools[String(b.name)] as { calls: number; resultBytes: number };
+          t.calls++;
+        }
+      }
+      if (m.usage && typeof m.usage === "object") {
+        const ts = Date.parse(o.timestamp);
+        // Later lines of the same id win: a streamed message's last usage is final.
+        msgs.set(typeof m.id === "string" ? m.id : `anon-${anon++}`, {
+          ts: Number.isFinite(ts) ? ts : 0,
+          tokens: toTokens(m.usage),
+          model: typeof m.model === "string" ? m.model : undefined,
+        });
+      }
+    } else if (o?.type === "user" && Array.isArray(m?.content)) {
+      for (const b of m.content) {
+        if (b?.type !== "tool_result" || seenResults.has(b.tool_use_id)) continue;
+        seenResults.add(b.tool_use_id);
+        const name = toolNames.get(b.tool_use_id);
+        const tl = name ? tools[name] : undefined;
+        if (tl) tl.resultBytes += sizeOf(b.content);
+      }
+    }
+  }
+  const messages = [...msgs.values()];
+  const first = messages[0];
+  const last = messages.at(-1);
+  if (!first || !last) return null;
+  const byModel: Record<string, Tokens> = {};
+  let tokens = zeroTokens();
+  for (const x of messages) {
+    tokens = addTokens(tokens, x.tokens);
+    const k = x.model ?? "unknown";
+    byModel[k] = addTokens(byModel[k] ?? zeroTokens(), x.tokens);
+  }
+  const inputSide = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
+  return {
+    turns: messages.length,
+    model: last.model,
+    tokens,
+    byModel,
+    firstInput: inputSide(first.tokens),
+    lastInput: inputSide(last.tokens),
+    messages,
+    tools,
+  };
+}
+
+/** Null on a missing or unreadable file. */
+export function readTranscript(path: string): TranscriptUsage | null {
+  try {
+    return parseTranscript(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Combine several transcripts (a resumed migration spans sessions) and keep
+ * only messages inside [from, to]. Tool sizes carry no timestamps, so they are
+ * summed whole: a window narrower than the transcript overstates them.
+ */
+export function mergeUsage(
+  list: TranscriptUsage[],
+  from: number,
+  to: number,
+): TranscriptUsage | null {
+  const messages = list
+    .flatMap((u) => u.messages)
+    .filter((m) => m.ts >= from && m.ts <= to)
+    .sort((a, b) => a.ts - b.ts);
+  const first = messages[0];
+  const last = messages.at(-1);
+  if (!first || !last) return null;
+  const byModel: Record<string, Tokens> = {};
+  let tokens = zeroTokens();
+  for (const m of messages) {
+    tokens = addTokens(tokens, m.tokens);
+    const k = m.model ?? "unknown";
+    byModel[k] = addTokens(byModel[k] ?? zeroTokens(), m.tokens);
+  }
+  const tools: TranscriptUsage["tools"] = {};
+  for (const u of list)
+    for (const [k, t] of Object.entries(u.tools)) {
+      tools[k] = tools[k] ?? { calls: 0, resultBytes: 0 };
+      const x = tools[k] as { calls: number; resultBytes: number };
+      x.calls += t.calls;
+      x.resultBytes += t.resultBytes;
+    }
+  const side = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
+  return {
+    turns: messages.length,
+    model: last.model,
+    tokens,
+    byModel,
+    firstInput: side(first.tokens),
+    lastInput: side(last.tokens),
+    messages,
+    tools,
+  };
+}

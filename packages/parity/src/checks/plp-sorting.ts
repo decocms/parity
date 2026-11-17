@@ -1,7 +1,9 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
+import { urlPageKey } from "./lib/pairing.ts";
 import { extractOrderedProductHrefs, sortOrderChanged } from "./lib/plp-sort-order.ts";
-import { discoverPlpFromHome, pickPlpUrl } from "./plp-pagination.ts";
+import { resolvePlpUrl } from "./plp-pagination.ts";
 
 /**
  * PLP sort parity — fetch-based, no Playwright (mirrors `plp-pagination.ts`).
@@ -74,7 +76,8 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
       category: "functional",
       check: "plp-sorting",
       summary: `Ordenação de PLP diverge entre os lados: prod ${applied.prod ? "aplicou" : "NÃO aplicou"} o sort, cand ${applied.cand ? "aplicou" : "NÃO aplicou"} — parâmetro de sort pode ter sido perdido/ignorado na migração`,
-      page: candPlp ?? prodPlp ?? undefined,
+      page: urlPageKey((candPlp ?? prodPlp) as string, "mobile"),
+      details: `PLP: ${candPlp ?? prodPlp}`,
     });
   }
 
@@ -108,7 +111,7 @@ async function fetchOrderedHrefs(url: string): Promise<OrderedFetchResult> {
         "User-Agent":
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
     });
     if (res.status !== 200) return { status: res.status, hrefs: [] };
     const html = await res.text();
@@ -128,14 +131,4 @@ function withQuery(url: string, queryStr: string): string {
     const sep = url.includes("?") ? "&" : "?";
     return `${url}${sep}${queryStr}`;
   }
-}
-
-async function resolvePlpUrl(
-  flows: CheckContext["prodFlows"],
-  pages: CheckContext["prodPages"],
-): Promise<string | null> {
-  const fromFlow = pickPlpUrl(flows);
-  if (fromFlow) return fromFlow;
-  if (pages.length > 0) return await discoverPlpFromHome(pages[0]!.url);
-  return null;
 }

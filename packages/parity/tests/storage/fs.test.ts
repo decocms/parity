@@ -8,6 +8,7 @@ import {
   listRuns,
   loadRun,
   newRunId,
+  pruneRuns,
   writeRunReportHtml,
   writeRunReportJson,
 } from "../../src/storage/fs.ts";
@@ -265,5 +266,28 @@ describe("findPreviousRun", () => {
       writeRunFixture("2026-01-01", { verdict: { score: 40 } });
       expect(findPreviousRun(dir.path, { ...HOSTS, modulesRun: ["e2e"] })).toBeNull();
     });
+  });
+});
+
+describe("pruneRuns (--keep-runs)", () => {
+  let dir: { path: string; cleanup: () => void };
+  beforeEach(() => (dir = makeTmpDir()));
+  afterEach(() => dir.cleanup());
+
+  const HOSTS = { prodUrl: "https://prod.example.com", candUrl: "https://cand.example.com" };
+  const write = (id: string, hosts = HOSTS) =>
+    writeFileSync(createRunDir(dir.path, id).reportJson, JSON.stringify(makeRun({ id, ...hosts })));
+  const left = () => listRuns(dir.path).map((r) => r.id);
+
+  it("keeps the n newest of the pair and spares protected, foreign and unreadable runs", () => {
+    for (const id of ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05"]) write(id);
+    write("2026-00", { prodUrl: "https://other.com", candUrl: "https://cand.example.com" });
+    createRunDir(dir.path, "2025-12"); // in progress: no report.json yet
+    expect(left().length).toBe(7);
+
+    const pruned = pruneRuns(dir.path, { ...HOSTS, keep: 2, protect: new Set(["2026-01"]) });
+
+    expect(pruned.sort()).toEqual(["2026-02", "2026-03"]);
+    expect(left().sort()).toEqual(["2025-12", "2026-00", "2026-01", "2026-04", "2026-05"]);
   });
 });

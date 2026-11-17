@@ -28,6 +28,12 @@ import { type CssSource, resolveFromTrace } from "./css-source-resolver.ts";
 export interface SectionArtifacts {
   html: string | null;
   htmlError?: string;
+  /**
+   * Set only when the selector matched no element. `html: null` alone also
+   * covers a failed read, and callers that report "component not rendered"
+   * must not say so about a page they could not read.
+   */
+  htmlNoMatch?: true;
   styles: ComputedStylesResult | ComputedStylesNotFound | null;
   /** Map<property, CssSource | null> when `wantCssSource` was on. */
   cssSources?: Map<string, CssSource | null>;
@@ -56,6 +62,7 @@ export async function captureSectionArtifacts(
       const matches = $(opts.selector);
       if (matches.length === 0) {
         result.htmlError = `seletor '${opts.selector}' não casou nenhum elemento`;
+        result.htmlNoMatch = true;
       } else {
         result.html = $.html(matches.first());
       }
@@ -134,7 +141,24 @@ export async function captureSectionScreenshot(
       // taken under a different context, and a site can change the effective
       // ratio with a `<meta viewport>` or zoom.
       const dpr = await page.evaluate(() => window.devicePixelRatio).catch(() => 1);
-      await writeFile(outPath, cropPngBuffer(preCapturedFullPng, box, dpr));
+      // `boundingBox()` is relative to the VIEWPORT, the buffer is the whole
+      // PAGE, and `scrollIntoViewIfNeeded` above has just moved the viewport.
+      // Without the scroll offset the crop lands `scrollY` pixels too high — on
+      // a live capture an "about us" block's evidence showed the section above
+      // it, and every component below the first screen was affected the same
+      // way. (`pageXOffset`/`pageYOffset`, not `scrollX`/`scrollY`: same
+      // values, and the test harness keys its scroll-position stub on the latter.)
+      const off = await page
+        .evaluate(() => ({ x: window.pageXOffset, y: window.pageYOffset }))
+        .catch(() => null);
+      const at =
+        off && typeof off === "object" && Number.isFinite(off.x) && Number.isFinite(off.y)
+          ? off
+          : { x: 0, y: 0 };
+      await writeFile(
+        outPath,
+        cropPngBuffer(preCapturedFullPng, { ...box, x: box.x + at.x, y: box.y + at.y }, dpr),
+      );
       return null;
     }
 

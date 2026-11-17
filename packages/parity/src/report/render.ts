@@ -1,4 +1,8 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
+import { moduleOfCheck } from "../checks/modules.ts";
+import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
 import type {
   CheckResult,
   Issue,
@@ -6,13 +10,14 @@ import type {
   PageCapture,
   Run,
   SeoPageMeta,
+  Severity,
   VisualDiffPage,
 } from "../types/schema.ts";
 import { groupIssues } from "./group-issues.ts";
-import { REPORT_CSS, REPORT_JS } from "./html-template.ts";
+import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
-import { buildLlmPrompt } from "./prompt-builder.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
+import { notComparedText } from "./visual-split.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
 /**
@@ -34,10 +39,8 @@ const TAB_HELP: Record<string, string> = {
   summary:
     "Migration health at a glance. Score, blocking issues, and a tile per check category. Click a tile to jump to the corresponding tab.",
   visualdiff:
-    "Per-page pixel + semantic diff between prod and cand screenshots. Pages that didn't change are auto-skipped via the cross-run cache. LLM Vision interprets the heatmap when ANTHROPIC_API_KEY or a local claude CLI is available.",
+    "Per-page heatmap of prod vs cand (the parity heatmap engine): a zero-tolerance pixel diff with prod's own motion masked out, each differing region named by element, property and px from the box tree. Deterministic — no model looks at the screenshots, so the same pages give the same findings.",
   seo: "Robots.txt, sitemap, and per-page meta-tag parity between prod and cand. Red rows diverge. Catches noindex / canonical / og:* / JSON-LD regressions that silently destroy organic traffic.",
-  sidebyside:
-    "Live mobile iframe of prod vs cand, with synchronized scroll. Requires `parity serve <runId>` to bypass X-Frame-Options. Mobile viewport is forced via the proxy (Issue #70).",
   issues:
     "Flat list of every issue surfaced by any check, sorted by severity. The Top issues block on the Dashboard is the LLM-aggregated, deduped version of this list.",
   vitals:
@@ -46,8 +49,6 @@ const TAB_HELP: Record<string, string> = {
     "Cache hit rate and missed opportunities on cand. Opportunities = static assets with hashed URLs returning MISS — adding a cache rule for them is usually free perf.",
   checks:
     "Every check that ran in this run, with pass/fail status, duration, and one-line summary. Useful for narrowing down which check produced a confusing issue.",
-  prompt:
-    "Copy-pasteable Markdown prompt that you can drop into any LLM (Claude, ChatGPT, etc.) to get a prioritized fix list. Includes issue context + migration-specific hints.",
   pages:
     "Every URL parity actually captured during the run, with status code and viewport. Use this to confirm coverage when a check reports something unexpected.",
   console:
@@ -69,13 +70,23 @@ function tabHelp(text: string | undefined): string {
 function renderDashboard(run: Run): string {
   const v = run.verdict;
   const inconclusive = v.status === "inconclusive";
+  // `verdict.critical/high` count every finding, inconclusive and accepted included (the schema
+  // keeps them for the record). "31 blocking" or "Critical" printed from those disagrees with the
+  // tiles and the sidebar, which count live findings — so the hero counts live ones too.
+  const { live } = splitFindings(run.issues);
+  const critical = live.filter((i) => i.severity === "critical").length;
+  const blocking = critical + live.filter((i) => i.severity === "high").length;
   const statusLabel = inconclusive
     ? "Inconclusive"
     : v.status === "pass"
       ? "Excellent"
       : v.status === "warn"
         ? "Warnings"
-        : "Critical";
+        : // A FAIL from high findings no longer pins the score (v3), so "91 · Critical" would
+          // contradict itself; "Critical" is kept for runs that actually carry one.
+          critical > 0
+          ? "Critical"
+          : "Fail";
   const ringColor = inconclusive
     ? "var(--text-dim, #888)"
     : v.status === "pass"
@@ -116,11 +127,13 @@ function renderDashboard(run: Run): string {
     </div>
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>
+      ${renderVisualParity(run)}
       ${inconclusive ? "" : deltaChip}
+      ${renderAcceptedFindings(run)}
       <div class="verdict-sub">${
         inconclusive
           ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
-          : `${v.critical + v.high} blocking issue${v.critical + v.high !== 1 ? "s" : ""} ${v.critical > 0 ? `(${v.critical} critical)` : ""}`
+          : `${blocking} blocking issue${blocking !== 1 ? "s" : ""} ${critical > 0 ? `(${critical} critical)` : ""}`
       }</div>
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
@@ -131,7 +144,7 @@ function renderDashboard(run: Run): string {
     </div>
   </div>
 
-  ${renderModuleScores(run)}
+  ${renderScoreBreakdown(run)}
 
   <div class="tiles">
     ${tiles.map((t) => renderTile(t)).join("")}
@@ -141,29 +154,119 @@ function renderDashboard(run: Run): string {
 }
 
 /**
- * Per-module score chips (M3 phase B — adaptive scoring), shown when the
- * run has module-scoped data. Intentionally minimal — a small additional
- * block, not a redesign of the dashboard: just `module: score (status)`
- * chips reusing the existing `.score-delta`-style dim text and inline
- * colors already used elsewhere on this dashboard.
+ * The headline score leaves out findings the user accepted as-is; this line says so and gives the
+ * raw number, plus every acceptance that matched nothing this run (#481).
  */
-function renderModuleScores(run: Run): string {
-  if (!run.moduleVerdicts || run.moduleVerdicts.length === 0) return "";
-  const chips = run.moduleVerdicts
-    .map((mv) => {
-      const color =
-        mv.status === "pass"
-          ? "var(--state-good)"
-          : mv.status === "warn"
-            ? "var(--state-warn)"
-            : "var(--state-bad)";
-      return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(128,128,128,0.12);font-size:12px" title="${esc(mv.checksRun)} check(s) · ${esc(mv.pagesAnalyzed)} page(s) analyzed">
-        <strong>${esc(mv.module)}</strong>
-        <span style="color:${color};font-variant-numeric:tabular-nums">${mv.score}</span>
-      </span>`;
-    })
+function renderAcceptedFindings(run: Run): string {
+  const a = run.acceptedFindings;
+  if (!a) return "";
+  // An inconclusive run has no score and no raw score (#350, #480): name the
+  // acceptances, print no number.
+  const line = !a.count
+    ? ""
+    : run.verdict.status === "inconclusive"
+      ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))} · no score: run inconclusive</div>`
+      : `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">score ${run.verdict.score} · raw ${run.verdict.rawScore ?? run.verdict.score} · ${a.count} accepted as-is${esc(formatAcceptedSeverities(a.bySeverity))}</div>`;
+  const stale = a.stale
+    .map(
+      (e) =>
+        `<div style="color:var(--state-warn);font-size:12px;margin-top:2px">⚠ stale acceptance (matched nothing): ${esc([e.check, e.id, e.page, e.match].filter(Boolean).join(" · "))} — ${esc(e.note)}</div>`,
+    )
     .join("");
-  return `<div class="module-scores" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${chips}</div>`;
+  return line + stale;
+}
+
+const STATUS_COLOR = {
+  pass: "var(--state-good)",
+  warn: "var(--state-warn)",
+  fail: "var(--state-bad)",
+} as const;
+
+/**
+ * Visual parity on its own line, apart from the audits. The headline mixes
+ * "does cand look like prod" with SEO/console/vitals findings, so a site whose
+ * pages all match reads as broken at 68 — this says which half is which.
+ */
+function renderVisualParity(run: Run): string {
+  const vd = run.visualDiff;
+  if (!vd || vd.pagesChecked === 0) return "";
+  const all = vd.pagesPassed === vd.pagesChecked;
+  // "Not compared" is not "different": say which, or an inconclusive page
+  // reads as a defect and a reader goes hunting for one that is not there.
+  const rest = [
+    vd.pagesWithDiffs > 0 ? `${vd.pagesWithDiffs} with differences` : "",
+    notComparedText(vd),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return `<div class="visual-parity" style="color:${all ? STATUS_COLOR.pass : STATUS_COLOR.warn}">
+    <strong>Visual: ${vd.pagesPassed} of ${vd.pagesChecked} page${vd.pagesChecked === 1 ? "" : "s"} match prod</strong>
+    <span>${all ? "no visual difference found" : `${rest} — see Visual Diff`}</span>
+  </div>`;
+}
+
+/**
+ * Why the headline is what it is: each module's score, its weight in the
+ * composite and the points it takes off 100, biggest first — plus the FAIL
+ * cap, named, when it is what sets the number. Derived by
+ * `explainCompositeScore` from the same formula as the headline; when that
+ * can't reproduce the headline nothing is drawn rather than a table that
+ * doesn't add up.
+ */
+function renderScoreBreakdown(run: Run): string {
+  const ex = explainCompositeScore(run.moduleVerdicts ?? [], run.verdict, run.checks);
+  if (!ex) return "";
+  const totalLost = ex.modules.reduce((s, m) => s + m.pointsLost, 0);
+  const maxLost = Math.max(...ex.modules.map((m) => m.pointsLost), 0.0001);
+  const capNote = (by: string[]) =>
+    by.length > 0
+      ? `<div class="sb-cap">held at ${FAIL_SCORE_CAP} by ${esc(by.join(", "))}</div>`
+      : "";
+  const weighed = (mod: string) => {
+    const line = moduleWeighedBy(run, mod);
+    return line ? `<div class="sb-weighed">${esc(line)}</div>` : "";
+  };
+  // Audit counts per module; `—` when no check in it counts (never `0/0`).
+  const countsFor = (mod: string) => {
+    const mv = run.moduleVerdicts?.find((v) => v.module === mod);
+    return (mv && describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun)) ?? "—";
+  };
+  const rows = ex.modules
+    .map(
+      (m) => `<tr>
+        <td><strong>${esc(m.module)}</strong>${weighed(m.module)}${capNote(m.cappedBy)}</td>
+        <td><span class="sb-status" style="color:${STATUS_COLOR[m.status]}">${m.status}</span></td>
+        <td class="num" style="color:${STATUS_COLOR[m.status]}">${m.score}</td>
+        <td class="num">${Math.round(m.weightShare * 100)}%<small> · ${m.weight} page${m.weight === 1 ? "" : "s"}</small></td>
+        <td>${esc(countsFor(m.module))}</td>
+        <td><div class="sb-lost"><span class="sb-bar"><span style="width:${((m.pointsLost / maxLost) * 100).toFixed(1)}%"></span></span><span class="num">−${m.pointsLost.toFixed(1)}</span></div></td>
+      </tr>`,
+    )
+    .join("");
+  const headline = ex.capped
+    ? `<div class="sb-capped">Capped at ${FAIL_SCORE_CAP}: the modules average ${ex.uncappedScore}, but ${esc(ex.capBy.join(", "))} holds the score at ${FAIL_SCORE_CAP} or below.</div>`
+    : "";
+  // Since score v3 a FAIL no longer pins the number, so "91" next to a FAIL badge needs the
+  // failing checks named right here — otherwise the two read as contradicting each other.
+  const failLine =
+    ex.failedBy.length > 0
+      ? `<div class="sb-fail"><strong>${run.verdict.score} · FAIL</strong> — status from ${esc(ex.failedBy.join(", "))}.${
+          // Over the cap and not capped is the one case where "no trigger" is certain.
+          ex.capped || ex.uncappedScore <= FAIL_SCORE_CAP
+            ? ""
+            : ` Not capped at ${FAIL_SCORE_CAP}: no live critical finding and no check that failed without a finding.`
+        }</div>`
+      : "";
+  return `<div class="card score-breakdown">
+    <h2>Why ${ex.score}?</h2>
+    ${failLine}
+    <div class="hint">${ex.uncappedScore} = 100 − ${totalLost.toFixed(1)} points lost, each module weighted by the pages it analyzed.</div>
+    ${headline}
+    <table class="sb-table">
+      <thead><tr><th>Module</th><th>Status</th><th class="num">Score</th><th class="num">Weight</th><th title="Check x unit judgements summed over the module's counting checks, not distinct pages">Judgements</th><th>Points lost</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>`;
 }
 
 interface Tile {
@@ -175,40 +278,121 @@ interface Tile {
   href?: string;
 }
 
+/**
+ * A tile's count is the live findings only. Inconclusive ones (staging noise, one-sided reads)
+ * and accepted-as-is ones are out of the score, so counting them on the tile made "48 issues"
+ * of what were 4 — the number next to the verdict has to be the one the verdict is about. They
+ * are still named, as a suffix, so a tile with nothing live doesn't read as a clean pass when it
+ * is really "nothing judged".
+ */
+function splitFindings(issues: Issue[]) {
+  const live = issues.filter((i) => !i.inconclusive && !i.accepted);
+  const notJudged = issues.filter((i) => i.inconclusive && !i.accepted).length;
+  const accepted = issues.filter((i) => i.accepted).length;
+  const suffix =
+    (notJudged > 0 ? ` · +${notJudged} not judged (inconclusive)` : "") +
+    (accepted > 0 ? ` · ${accepted} accepted` : "");
+  // Nothing live but something unjudged is not a pass: it's "we couldn't tell".
+  const state: Tile["state"] = notJudged > 0 ? "info" : "pass";
+  return { live, notJudged, suffix, state };
+}
+
+/** Sidebar badge: the live count, with the not-judged ones after it — "4 · +44", never "48". */
+function liveBadge(issues: Issue[]): string {
+  const s = splitFindings(issues);
+  return `${s.live.length}${s.notJudged > 0 ? ` · +${s.notJudged}` : ""}`;
+}
+
+/** `"<check> <n>"` for each of the module's checks with live findings. */
+function liveByCheck(run: Run, module: string): string[] {
+  return run.checks
+    .filter((c) => moduleOfCheck(c.name) === module)
+    .map((c) => [c.name, splitFindings(c.issues).live.length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([name, n]) => `${name} ${n}`);
+}
+
+/**
+ * What a module's score is made of, in one line under its row: each of its checks with live
+ * findings and how many. A module is a bag of checks, not one measurement — "visual 63" was two
+ * cookie/CEP CLS findings on a run whose heatmap matched 10 of 10 pages, and nothing on the row
+ * said so. The visual module also leads with the heatmap result, so pixel parity and the layout
+ * checks that share its module can't be mistaken for each other.
+ */
+function moduleWeighedBy(run: Run, module: string): string {
+  const parts = liveByCheck(run, module);
+  const vd = run.visualDiff;
+  if (module === "visual" && vd && vd.pagesChecked > 0) {
+    parts.unshift(`visual parity ${vd.pagesPassed}/${vd.pagesChecked} pages match`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The purchase-journey tile, read per capture. It used to sum skipped steps across all four
+ * viewport×side captures and subtract them from ONE capture's step count, so a journey where
+ * every capture did 7/9 and reached checkout printed "1/9 · 8 skipped (recovery exhausted)".
+ * Counts are per capture, the worst viewport speaks for its side, and a skip both sides share
+ * (a CEP field neither exposes) is told apart from one only cand has.
+ */
+function journeyTile(run: Run, pj: CheckResult): Tile {
+  const failed = ((pj.data ?? {}) as { failedSteps?: number }).failedSteps ?? 0;
+  const caps = run.flowCaptures.filter((fc) => fc.flow === "purchase-journey" && fc.steps?.length);
+  const tile = { icon: "🛒", label: "Journey", href: "#detail/purchase-journey-flow" };
+  // Issue #100's lesson: the check can pass on "everything that ran, ran fine" — with nothing
+  // captured that is the empty read, not "completed in both".
+  if (caps.length === 0) return { ...tile, value: "—", meta: "no journey captured", state: "warn" };
+
+  const total = Math.max(...caps.map((fc) => fc.steps!.length));
+  const side = (name: "prod" | "cand") => {
+    const mine = caps.filter((fc) => fc.side === name);
+    const skipped = [
+      ...new Set(
+        mine.flatMap((fc) => fc.steps!.filter((s) => s.status === "skipped").map((s) => s.name)),
+      ),
+    ];
+    return {
+      captured: mine.length > 0,
+      ok: Math.min(...mine.map((fc) => fc.steps!.filter((s) => s.status === "ok").length)),
+      reached:
+        mine.length > 0 &&
+        mine.every((fc) => fc.steps!.some((s) => s.name === "go-checkout" && s.status === "ok")),
+      skipped,
+    };
+  };
+  const prod = side("prod");
+  const cand = side("cand");
+
+  const reach =
+    prod.reached && cand.reached
+      ? "both sides reached checkout"
+      : `${prod.reached ? "prod reached checkout" : "prod did not reach checkout"} · ${cand.reached ? "cand reached checkout" : "cand did not reach checkout"}`;
+  const sameSkips = prod.skipped.join() === cand.skipped.join();
+  const skips =
+    prod.skipped.length + cand.skipped.length === 0
+      ? ""
+      : sameSkips
+        ? ` · ${prod.skipped.length} skipped on both (${prod.skipped.join(", ")})`
+        : ` · skipped — prod: ${prod.skipped.join(", ") || "none"}; cand: ${cand.skipped.join(", ") || "none"}`;
+  const value =
+    !cand.captured || !prod.captured || prod.ok === cand.ok
+      ? `${Math.min(...caps.map((fc) => fc.steps!.filter((s) => s.status === "ok").length))}/${total}`
+      : `prod ${prod.ok} · cand ${cand.ok}/${total}`;
+  const meta = (failed > 0 ? `${failed} step(s) failed · ` : "") + reach + skips;
+  const state: Tile["state"] =
+    failed > 0 || (prod.reached && !cand.reached)
+      ? "fail"
+      : !cand.reached || !prod.reached || !sameSkips
+        ? "warn"
+        : "pass";
+  return { ...tile, value, meta, state };
+}
+
 function buildTiles(run: Run): Tile[] {
   const tiles: Tile[] = [];
 
-  // Purchase journey. `data.totalSteps` only counts steps that both sides
-  // recorded — when the runner bails early (e.g. PDP entry selector miss),
-  // the check still reports "everything that ran, ran fine". So we *also*
-  // pull the raw flowCaptures step count to detect early aborts and
-  // surface them on the tile rather than letting the run silently look
-  // green. Issue #100.
   const pj = run.checks.find((c) => c.name === "purchase-journey-flow");
-  if (pj) {
-    const data = (pj.data ?? {}) as { totalSteps?: number; failedSteps?: number };
-    const failed = data.failedSteps ?? 0;
-    const pjCaptures = run.flowCaptures.filter((fc) => fc.flow === "purchase-journey");
-    const maxSteps = pjCaptures.reduce((m, fc) => Math.max(m, fc.steps?.length ?? 0), 0);
-    const skippedSteps = pjCaptures.reduce(
-      (n, fc) => n + (fc.steps?.filter((s) => s.status === "skipped").length ?? 0),
-      0,
-    );
-    const okSteps = Math.max(0, maxSteps - failed - skippedSteps);
-    const aborted = skippedSteps > 0;
-    let meta: string;
-    if (failed > 0) meta = `${failed} step(s) failed`;
-    else if (aborted) meta = `${skippedSteps} step(s) skipped (recovery exhausted)`;
-    else meta = "completed in both";
-    tiles.push({
-      icon: "🛒",
-      label: "Journey",
-      value: maxSteps > 0 ? `${okSteps}/${maxSteps}` : "—",
-      meta,
-      state: failed > 0 ? "fail" : aborted ? "warn" : "pass",
-      href: "#detail/purchase-journey-flow",
-    });
-  }
+  if (pj) tiles.push(journeyTile(run, pj));
 
   // Cache
   const cache = run.checks.find((c) => c.name === "cache-coverage");
@@ -227,12 +411,14 @@ function buildTiles(run: Run): Tile[] {
   // Vitals
   const vitals = run.checks.find((c) => c.name === "web-vitals-mobile");
   if (vitals) {
+    const s = splitFindings(vitals.issues);
     tiles.push({
       icon: "📊",
       label: "Vitals",
-      value: vitals.status === "pass" ? "✓" : vitals.issues.length.toString(),
-      meta: vitals.status === "pass" ? "no regressions" : `${vitals.issues.length} regression(s)`,
-      state: vitals.status === "pass" ? "pass" : "fail",
+      value: vitals.status === "pass" ? "✓" : `${s.live.length}`,
+      meta:
+        vitals.status === "pass" ? "no regressions" : `${s.live.length} regression(s)${s.suffix}`,
+      state: vitals.status === "pass" ? "pass" : s.live.length > 0 ? "fail" : s.state,
       href: "#detail/web-vitals-mobile",
     });
   }
@@ -240,18 +426,14 @@ function buildTiles(run: Run): Tile[] {
   // SEO
   const seo = run.checks.find((c) => c.name === "seo-deep-audit");
   if (seo) {
-    const critical = seo.issues.filter((i) => i.severity === "critical").length;
+    const s = splitFindings(seo.issues);
+    const critical = s.live.filter((i) => i.severity === "critical").length;
     tiles.push({
       icon: "🔍",
       label: "SEO",
-      value:
-        critical > 0
-          ? `${critical} crit`
-          : seo.status === "pass"
-            ? "✓"
-            : seo.issues.length.toString(),
-      meta: critical > 0 ? "noindex / robots regression" : `${seo.issues.length} issue(s)`,
-      state: critical > 0 ? "fail" : seo.status === "pass" ? "pass" : "warn",
+      value: critical > 0 ? `${critical} crit` : seo.issues.length === 0 ? "✓" : `${s.live.length}`,
+      meta: (critical > 0 ? "noindex / robots regression" : `${s.live.length} issue(s)`) + s.suffix,
+      state: critical > 0 ? "fail" : s.live.length > 0 ? "warn" : s.state,
       href: "#detail/seo-deep-audit",
     });
   }
@@ -259,12 +441,14 @@ function buildTiles(run: Run): Tile[] {
   // Console
   const console_ = run.checks.find((c) => c.name === "console-errors-baseline");
   if (console_) {
+    const s = splitFindings(console_.issues);
     tiles.push({
       icon: "🔧",
       label: "Console",
-      value: console_.issues.length.toString(),
-      meta: console_.status === "pass" ? "no new errors" : "errors in cand",
-      state: console_.status === "pass" ? "pass" : "fail",
+      value: `${s.live.length}`,
+      meta:
+        (s.live.length > 0 ? `${s.live.length} new error(s) in cand` : "no new errors") + s.suffix,
+      state: s.live.length > 0 ? "fail" : s.state,
       href: "#detail/console-errors-baseline",
     });
   }
@@ -273,20 +457,34 @@ function buildTiles(run: Run): Tile[] {
   const visual = run.checks.find((c) => c.name === "visual-regression-keyframes");
   if (visual) {
     const vd = run.visualDiff;
-    const value = vd ? `${vd.pagesWithDiffs}/${vd.pagesChecked}` : visual.issues.length.toString();
-    const meta = vd
-      ? vd.pagesWithDiffs === 0
-        ? "all pages OK"
-        : `${vd.pagesWithDiffs} page(s) with diff`
-      : visual.status === "pass"
-        ? "no visual regression"
-        : "differences detected";
+    // Pages that MATCH over pages checked — the hero's "10 of 10 pages match prod". It was
+    // diffs/checked, so a clean run printed "0/10" next to "all pages identical".
+    const value = vd ? `${vd.pagesPassed}/${vd.pagesChecked}` : visual.issues.length.toString();
+    // The visual module's score also carries layout checks (banner aspect, cookie/CEP CLS) that
+    // are not pixel diffs; name them here so "visual 63" in the breakdown and a 10/10 tile
+    // don't read as a contradiction.
+    const layout = liveByCheck(run, "visual").filter((p) => !p.startsWith(`${visual.name} `));
+    const layoutNote = layout.length > 0 ? ` · not pixel diffs: ${layout.join(", ")}` : "";
+    // "all pages OK" over zero pages, or over pages that were never compared,
+    // is the empty read rendered as a pass — the one thing this tile must not say.
+    const pixelMeta =
+      visual.status === "skipped"
+        ? "not run"
+        : vd && vd.pagesChecked > 0
+          ? vd.pagesWithDiffs > 0
+            ? `${vd.pagesWithDiffs} page(s) with diff`
+            : vd.pagesFailed > 0
+              ? notComparedText(vd)
+              : "all pages identical"
+          : visual.status === "pass"
+            ? "no visual regression"
+            : "nothing compared";
     tiles.push({
       icon: "🖼",
       label: "Visual",
       value,
-      meta,
-      state: visual.status === "pass" ? "pass" : "warn",
+      meta: pixelMeta + layoutNote,
+      state: visual.status === "pass" ? "pass" : visual.status === "skipped" ? "info" : "warn",
       href: "#detail/visual-regression-keyframes",
     });
   }
@@ -533,7 +731,7 @@ function renderChecksTable(run: Run): string {
   <div class="card">
     <h2>Checks executed</h2>
     <table>
-      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th class="num">Duration</th><th>Summary</th></tr></thead>
+      <thead><tr><th>Check</th><th>Status</th><th class="num">Issues</th><th>Compared</th><th class="num">Duration</th><th>Summary</th></tr></thead>
       <tbody>
         ${run.checks
           .map(
@@ -542,6 +740,7 @@ function renderChecksTable(run: Run): string {
             <td><code>${esc(c.name)}</code></td>
             <td><span class="status-pill status-${c.status}">${c.status}</span></td>
             <td class="num">${c.issues.length}</td>
+            <td title="passed / compared units; — = this check does not count">${esc(describeCounts(c) ?? "—")}</td>
             <td class="num">${c.durationMs}ms</td>
             <td>${esc(c.summary)}</td>
           </tr>`,
@@ -918,8 +1117,16 @@ function renderNetworkPanel(run: Run): string {
     return `<div class="empty">No network requests captured.</div>`;
   }
   const report = buildCacheReport(candEntries, baseUrl);
-  return `${renderWaterfallsSection(perPage)}${renderNetworkTable(report)}`;
+  return `${renderWaterfallsSection(perPage)}${renderNetworkTable(report, run.id)}`;
 }
+
+/**
+ * Row cap for the request table. Every cand page capture lands in one table, so a full run
+ * rendered ~14k rows: 16.7 MB of a 17.4 MB report, for a list no one scrolls. The rows that remain
+ * are the ones a reader is hunting (anything not a cache hit, heaviest first); the full list stays
+ * in report.json, and the header keeps the real total so the cap can't pass for the whole set.
+ */
+export const NETWORK_TABLE_MAX_ROWS = 500;
 
 /**
  * Per-page waterfall blocks. Each `<details>` is collapsed by default so
@@ -954,9 +1161,17 @@ function renderWaterfallsSection(
   </div>`;
 }
 
-function renderNetworkTable(report: CacheReport): string {
-  // Build a single table with all requests, sortable + filterable client-side
-  const rows = report.all.map((r, idx) => {
+function renderNetworkTable(report: CacheReport, runId: string): string {
+  // Build a single table, sortable + filterable client-side, capped at NETWORK_TABLE_MAX_ROWS.
+  const shown = [...report.all]
+    .sort(
+      (a, b) =>
+        Number(a.decision === "hit") - Number(b.decision === "hit") ||
+        (b.entry.bytes ?? 0) - (a.entry.bytes ?? 0),
+    )
+    .slice(0, NETWORK_TABLE_MAX_ROWS);
+  const hidden = report.all.length - shown.length;
+  const rows = shown.map((r, idx) => {
     const url = r.entry.url;
     const sizeKb = r.entry.bytes != null ? (r.entry.bytes / 1024).toFixed(1) : "—";
     const cacheCls =
@@ -978,6 +1193,7 @@ function renderNetworkTable(report: CacheReport): string {
   <div class="card">
     <h2>Network · ${report.total} requests · ${(report.totalBytes / 1024).toFixed(0)} KB</h2>
     <div class="hint">Hits, misses and categories per request captured in cand. Click a column header to sort.</div>
+    ${hidden > 0 ? `<div class="hint net-capped">Showing ${shown.length} of ${report.all.length} requests (non-hits first, heaviest first) · +${hidden} more in report.json: <code>parity report ${esc(runId)} --section network --json</code></div>` : ""}
     <div class="net-toolbar">
       <input id="net-search" type="search" placeholder="filter by URL…" class="net-input"/>
       <select id="net-filter-cat" class="net-input">
@@ -1184,7 +1400,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
     return `
     <div class="card">
       <h2>Visual Diff</h2>
-      <div class="empty">No visual comparison ran. Use <code>--visual-pages &lt;n&gt;</code> (default 5) and set <code>ANTHROPIC_API_KEY</code> (or have <code>claude</code> CLI logged in) for semantic LLM Vision analysis.</div>
+      <div class="empty">No visual comparison ran in this run — it was off (<code>--visual-pages 0</code> / <code>--no-visual-diff</code>) or no page was captured on both sides. That is not a pass. Use <code>--visual-pages &lt;n&gt;</code> (default 5), or <code>parity heatmap</code> for a single page.</div>
     </div>`;
   }
 
@@ -1202,17 +1418,17 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
 
   return `
   <div class="card">
-    <h2>Visual Diff <span class="hint-inline">prod (Fresh) vs cand (TanStack)</span></h2>
+    <h2>Visual Diff <span class="hint-inline">prod (source of truth) vs cand</span></h2>
     <div class="vd-summary">
       <span class="vd-badge total">${vd.pagesChecked} pages</span>
       <span class="vd-badge warn">${vd.pagesWithDiffs} with diff</span>
-      <span class="vd-badge good">${vd.pagesPassed} OK</span>
-      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${vd.pagesFailed} not compared (LLM error)</span>` : ""}
-      <span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls</span>
+      <span class="vd-badge good">${vd.pagesPassed} identical</span>
+      ${vd.pagesFailed > 0 ? `<span class="vd-badge inconclusive">${esc(notComparedText(vd))}</span>` : ""}
+      ${vd.llmCallsUsed > 0 ? `<span class="vd-badge info">${vd.llmCallsUsed} LLM Vision calls (legacy report)</span>` : ""}
     </div>
     <div class="vd-filters">
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="diffs" checked/> with diffs</label>
-      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> OK</label>
+      <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="pass"/> identical</label>
       <label class="label"><input type="checkbox" class="vd-filter" data-vd-show="failed" checked/> inconclusive</label>
       <select id="vd-viewport-filter">
         <option value="">all viewports</option>
@@ -1228,7 +1444,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
 
   <div class="card">
     <h2>LLM prompt (visual)</h2>
-    <div class="hint">Ready to paste into Claude / ChatGPT — lists pages with diffs, missing sections, referenced screenshots, and migration-specific guidance for Fresh → TanStack fixes.</div>
+    <div class="hint">Ready to paste into an agent — every differing region with the element, property and px the heatmap measured, missing sections, and the diff images to open. Same shape as <code>parity heatmap</code>'s report.</div>
     <div class="prompt-toolbar">
       <button id="vprompt-copy">📋 Copy markdown</button>
       <button class="secondary" id="vprompt-download">⬇ Download .md</button>
@@ -1256,94 +1472,110 @@ function renderFig(srcPath: string, alt: string, variantClass: string, label: st
 }
 
 /**
- * Best-effort extraction of the scheme+host from a captured URL so we can
- * build a `--prod`/`--cand` flag that points back at the same site. Returns
- * the original input when parsing fails (URL malformed mid-run, etc.).
- */
-function originOf(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url;
-  }
-}
-
-/**
- * Build the "drill into this one page" shell command. We pick
- * `parity check visual-regression-keyframes` because it re-runs the same
- * check the user is looking at, against the same prod/cand pair, on just
- * this page+viewport — fastest way to see fresh full output (~10s).
+ * Build the "drill into this one page" shell command: `parity heatmap` is the
+ * engine this tab already shows, run against just this page + viewport, so a
+ * fix can be re-verified without a whole run.
  */
 function buildVisualDeepDiveCommand(page: VisualDiffPage): string {
-  const prodOrigin = originOf(page.prodUrl);
-  const candOrigin = originOf(page.candUrl);
-  const pagePath = page.pagePath || "/";
-  return `parity check visual-regression-keyframes --prod ${prodOrigin} --cand ${candOrigin} --page '${pagePath}' --viewports ${page.viewport}`;
+  return `parity heatmap --prod '${page.prodUrl}' --cand '${page.candUrl}' --viewports ${page.viewport}`;
 }
 
 /**
  * Build the deepest-dive shell command (HTML + screenshot + computed-styles +
- * heatmap + CSS source + LLM 1-paragraph summary). Useful when the user wants
- * to actually FIX a specific divergence — we default the selector to `body`
- * so it works without the user needing to pick one upfront. They can rerun
- * with a tighter selector when they spot the bad region.
+ * heatmap + CSS source). Useful when the user wants to actually FIX a specific
+ * divergence — we default the selector to `body` so it works without the user
+ * needing to pick one upfront. They can rerun with a tighter selector when
+ * they spot the bad region.
  *
  * `parity section --all` (issue #415) — `fix` is the deprecated name for
  * the same signal bundle; this is the only place in the product that still
  * recommended it.
  */
 function buildVisualFixCommand(page: VisualDiffPage): string {
-  const prodUrl = page.prodUrl;
-  const candUrl = page.candUrl;
-  return `parity section --all --prod ${prodUrl} --cand ${candUrl} --selector body --viewport ${page.viewport}`;
+  return `parity section --all --prod ${page.prodUrl} --cand ${page.candUrl} --selector body --viewport ${page.viewport}`;
+}
+
+const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+
+/**
+ * One list row per difference, whichever engine wrote the page. Heatmap pages
+ * carry `findings` (element + property + px); reports written before the run
+ * adopted it carry the LLM's `differences` — still rendered, so an old
+ * report.json opens the way it always did.
+ */
+function visualRows(page: VisualDiffPage): { severity: Severity; tags: string[]; text: string }[] {
+  if (page.findings) {
+    return page.findings.map((f) => ({ severity: f.severity, tags: [f.type], text: f.summary }));
+  }
+  return page.differences.map((d) => ({
+    severity: d.severity,
+    tags: [d.region, d.type],
+    text: d.description,
+  }));
 }
 
 function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: boolean): string {
-  // "failed" means the vision call didn't run to completion (413/400/timeout/etc) — the page was
-  // never actually compared. That's inconclusive, not a defect, so it gets the muted pill instead
-  // of the alarm red `.bad` a real regression gets (#410).
-  const verdictClass = page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
+  // "failed" means the page was never actually compared — the heatmap could not
+  // hold the two captures to a comparison, or (legacy) the vision call errored.
+  // That's inconclusive, not a defect, so it gets the muted pill instead of the
+  // alarm red `.bad` a real regression gets (#410).
+  const verdictClass =
+    page.verdict === "pass" ? "ok" : page.verdict === "failed" ? "inconclusive" : "warn";
   const verdictLabel =
-    page.verdict === "pass" ? "OK" : page.verdict === "failed" ? "INCONCLUSIVE" : "DIFFS";
-  const diffsCount = page.differences.length;
+    page.verdict === "pass"
+      ? page.engine
+        ? "IDENTICAL"
+        : "OK"
+      : page.verdict === "failed"
+        ? "INCONCLUSIVE"
+        : "DIFFS";
+  const rows = visualRows(page);
   const sectionsMissing = page.sectionsOnlyInProd.length;
-  const maxSev = page.differences.reduce<string>((best, d) => {
-    const order = { critical: 0, high: 1, medium: 2, low: 3 } as const;
-    if (order[d.severity] < (order[best as keyof typeof order] ?? 99)) return d.severity;
-    return best;
-  }, "");
+  const maxSev = rows.reduce<Severity | "">(
+    (best, r) => (best === "" || SEV_ORDER[r.severity] < SEV_ORDER[best] ? r.severity : best),
+    "",
+  );
 
   const headerBadges: string[] = [];
   headerBadges.push(`<span class="vd-badge ${verdictClass}">${verdictLabel}</span>`);
-  if (diffsCount > 0) headerBadges.push(`<span class="vd-badge info">${diffsCount} diff(s)</span>`);
+  if (rows.length > 0)
+    headerBadges.push(
+      `<span class="vd-badge info">${rows.length} ${page.engine ? "region" : "diff"}(s)</span>`,
+    );
   if (sectionsMissing > 0)
     headerBadges.push(`<span class="vd-badge bad">${sectionsMissing} missing section(s)</span>`);
   if (maxSev) headerBadges.push(`<span class="vd-badge sev-${maxSev}">${maxSev}</span>`);
-  headerBadges.push(`<span class="vd-badge dim">${(page.pctDiff * 100).toFixed(2)}% pixels</span>`);
+  // A pixel count next to INCONCLUSIVE argues with the verdict — nothing was
+  // compared, so there is no number to show.
+  if (page.verdict !== "failed") {
+    headerBadges.push(
+      page.diffPixels != null
+        ? `<span class="vd-badge dim">${page.diffPixels.toLocaleString("en-US")} px differ</span>`
+        : `<span class="vd-badge dim">${(page.pctDiff * 100).toFixed(2)}% pixels</span>`,
+    );
+  }
+  if (page.maskedCoverage)
+    headerBadges.push(
+      `<span class="vd-badge dim" title="prod did not reproduce these pixels across two captures, so they were left out of the comparison">${(page.maskedCoverage * 100).toFixed(1)}% masked</span>`,
+    );
   if (page.cachedAt)
     headerBadges.push(
       `<span class="vd-badge dim" title="reused from cross-run cache">cached</span>`,
     );
 
   const heatmapHtml = page.heatmapPath
-    ? renderFig(
-        relPath(runDir, page.heatmapPath),
-        "heatmap",
-        "vd-fig-heatmap",
-        "HEATMAP (pixelmatch)",
-      )
-    : `<figure class="vd-fig vd-fig-heatmap vd-fig-empty"><figcaption>HEATMAP</figcaption><div class="vd-empty-cell"><span class="icon">🗺️</span><span>heatmap not generated</span></div></figure>`;
+    ? renderFig(relPath(runDir, page.heatmapPath), "diff", "vd-fig-heatmap", "DIFF (heatmap)")
+    : `<figure class="vd-fig vd-fig-heatmap vd-fig-empty"><figcaption>DIFF</figcaption><div class="vd-empty-cell"><span class="icon">🗺️</span><span>${page.verdict === "failed" ? "not compared" : "no diff image"}</span></div></figure>`;
 
-  const diffsList = page.differences
+  const diffsList = rows
     .map(
-      (d) => `
-    <li class="vd-diff sev-${d.severity}">
+      (r) => `
+    <li class="vd-diff sev-${r.severity}">
       <span class="vd-diff-tags">
-        <span class="tag sev-${d.severity}">${esc(d.severity)}</span>
-        <span class="tag">${esc(d.region)}</span>
-        <span class="tag tag-mono">${esc(d.type)}</span>
+        <span class="tag sev-${r.severity}">${esc(r.severity)}</span>
+        ${r.tags.map((t) => `<span class="tag tag-mono">${esc(t)}</span>`).join("")}
       </span>
-      <span class="vd-diff-desc">${esc(d.description)}</span>
+      <span class="vd-diff-desc">${esc(r.text)}</span>
     </li>`,
     )
     .join("");
@@ -1360,7 +1592,9 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
 
   const errorHtml = page.llmError
     ? `<div class="vd-error">⚠️ LLM Vision returned an error: ${esc(page.llmError)}</div>`
-    : "";
+    : page.verdict === "failed" && page.reason
+      ? `<div class="vd-error">Not compared: ${esc(page.reason)}</div>`
+      : "";
 
   // For pages with diffs, surface the exact CLI commands to drill in. This
   // shortens the "I see something off — how do I get more detail?" loop from
@@ -1368,21 +1602,20 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
   const showDeepDive = page.verdict !== "pass";
   const deepDiveId = `vd-cmd-${page.pageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
   const fixId = `vd-fix-${page.pageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
-  const pctLabel = `${(page.pctDiff * 100).toFixed(2)}%`;
   const cmdCheck = buildVisualDeepDiveCommand(page);
   const cmdFix = buildVisualFixCommand(page);
   const deepDiveHtml = showDeepDive
     ? `<div class="vd-deepdive">
-        <div class="vd-deepdive-title">This page has <strong>${pctLabel}</strong> pixel difference. For full details:</div>
+        <div class="vd-deepdive-title">${page.verdict === "failed" ? "This page was not compared." : "This page differs from prod."} For full details:</div>
         <div class="vd-deepdive-cmd">
-          <div class="vd-deepdive-label">Re-run the visual diff just on this page (fast, ~10s):</div>
+          <div class="vd-deepdive-label">Re-run the heatmap on just this page (re-verify a fix):</div>
           <div class="vd-deepdive-row">
             <code class="vd-deepdive-code" id="${deepDiveId}">${esc(cmdCheck)}</code>
             <button class="copy-btn" data-copy-target="${deepDiveId}" type="button">copy</button>
           </div>
         </div>
         <div class="vd-deepdive-cmd">
-          <div class="vd-deepdive-label">Deep investigation (HTML + screenshot + computed styles + heatmap + LLM summary):</div>
+          <div class="vd-deepdive-label">Deep investigation (HTML + screenshot + computed styles + heatmap + CSS source):</div>
           <div class="vd-deepdive-row">
             <code class="vd-deepdive-code" id="${fixId}">${esc(cmdFix)}</code>
             <button class="copy-btn" data-copy-target="${fixId}" type="button">copy</button>
@@ -1390,6 +1623,10 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
         </div>
       </div>`
     : "";
+
+  const engineNote = page.engine
+    ? "engine: heatmap"
+    : `llm: ${page.llmCalled ? "called" : page.cachedAt ? "cached" : "skipped"}`;
 
   return `
   <details class="vd-page" data-vd-verdict="${esc(page.verdict)}" data-vd-viewport="${esc(page.viewport)}" ${openFirst ? "open" : ""}>
@@ -1399,23 +1636,23 @@ function renderVisualDiffPage(page: VisualDiffPage, runDir: string, openFirst: b
     </summary>
     <div class="vd-page-body">
       <div class="vd-gallery">
-        ${renderFig(relPath(runDir, page.prodScreenshotPath), "prod", "vd-fig-prod", "PROD (Fresh — source of truth)")}
-        ${renderFig(relPath(runDir, page.candScreenshotPath), "cand", "vd-fig-cand", "CAND (TanStack)")}
+        ${renderFig(relPath(runDir, page.prodScreenshotPath), "prod", "vd-fig-prod", "PROD (source of truth)")}
+        ${renderFig(relPath(runDir, page.candScreenshotPath), "cand", "vd-fig-cand", "CAND")}
         ${heatmapHtml}
       </div>
       ${sectionsHtml}
-      ${diffsList ? `<div class="vd-diffs-block"><div class="vd-diffs-title">Visual differences (LLM Vision):</div><ul class="vd-diffs-list">${diffsList}</ul></div>` : ""}
+      ${diffsList ? `<div class="vd-diffs-block"><div class="vd-diffs-title">${page.engine ? "Differing regions (element · property · px):" : "Visual differences (LLM Vision):"}</div><ul class="vd-diffs-list">${diffsList}</ul></div>` : ""}
       ${errorHtml}
       ${
-        page.differences.length === 0 && page.sectionsOnlyInProd.length === 0 && !page.llmError
-          ? `<div class="vd-empty-msg">No relevant differences detected on this page. ✅</div>`
+        page.verdict === "pass" && rows.length === 0 && page.sectionsOnlyInProd.length === 0
+          ? `<div class="vd-empty-msg">${page.engine ? "Pixel-identical to prod. ✅" : "No relevant differences detected on this page. ✅"}</div>`
           : ""
       }
       ${deepDiveHtml}
       <div class="vd-meta">
         <a href="${esc(page.prodUrl)}" target="_blank" rel="noreferrer">prod ↗</a>
         <a href="${esc(page.candUrl)}" target="_blank" rel="noreferrer">cand ↗</a>
-        <span class="dim">viewport: ${esc(page.viewport)} · llm: ${page.llmCalled ? "called" : page.cachedAt ? "cached" : "skipped"}</span>
+        <span class="dim">viewport: ${esc(page.viewport)} · ${engineNote}</span>
       </div>
     </div>
   </details>`;
@@ -1588,202 +1825,55 @@ function renderSeoIssuesCard(issues: Issue[], runDir: string): string {
   </div>`;
 }
 
-function renderPromptPanel(run: Run): string {
-  const md = buildLlmPrompt(run, { limit: 20 });
-  const charCount = md.length;
-  return `
-  <div class="card">
-    <h2>LLM prompt</h2>
-    <div class="hint">Ready to paste into Claude / ChatGPT / any chat. Lists ranked issues + migration context + specific diagnose-and-fix instructions.</div>
-    <div class="prompt-toolbar">
-      <button id="prompt-copy">📋 Copy markdown</button>
-      <button class="secondary" id="prompt-download">⬇ Download .md</button>
-      <span class="feedback" id="prompt-feedback"></span>
-      <div class="right">${charCount.toLocaleString("en-US")} chars · ${(charCount / 1024).toFixed(1)} KB</div>
-    </div>
-    <div class="prompt-md" id="prompt-md">${esc(md)}</div>
-  </div>`;
-}
-
-interface SbsPair {
-  label: string;
-  prodUrl: string;
-  candUrl: string;
-  /** When true, the URL pair was inferred from a convention, not actually
-   *  captured during the run. The UI shows the button but flagged so the
-   *  user knows the iframe may 404. Issue #77. */
-  inferred?: boolean;
-  /** Tooltip shown on hover; used for the "not captured" state. */
-  tooltip?: string;
-}
-
-/**
- * Heuristic: does a captured URL path look like a PLP, PDP, cart, or
- * checkout page? PLP and PDP are sequential under purchase-journey
- * (PLP first, then a click into PDP); cart/checkout are recognized by
- * keyword.
- */
-function classifyPath(
-  path: string,
-  isFirstNonHome: boolean,
-): "plp" | "pdp" | "cart" | "checkout" | "other" {
-  const lower = path.toLowerCase();
-  if (/\/(checkout|finalizar|finalize)/.test(lower)) return "checkout";
-  if (/\/(cart|carrinho|sacola|bag)/.test(lower)) return "cart";
-  // PLP heuristics: typical category-listing URL conventions
-  if (/\/(c|category|collections|categoria|departamento)\//.test(lower) || /\/loja\//.test(lower))
-    return "plp";
-  // PDP heuristics
-  if (/\/(p|product|produto)\//.test(lower) || /\/dp\//.test(lower)) return "pdp";
-  // Fallback ordering — first non-home page is usually PLP under purchase-journey
-  return isFirstNonHome ? "plp" : "pdp";
-}
-
-function buildSideBySidePairs(run: Run): SbsPair[] {
-  // Single-site runs (`cache-gap`, `audit`) carry no prod baseline, and a
-  // side-by-side of a site against itself says nothing. Bail before the URL
-  // resolution below, which throws on an empty base.
-  if (!run.prodUrl) return [];
-  // Slot map keyed by the role (Home / PLP / PDP / Cart / Checkout) so each
-  // role gets one button — first capture wins. Issue #77.
-  const slots: Partial<
-    Record<"home" | "plp" | "pdp" | "cart" | "checkout", { prodPath?: string; candPath?: string }>
-  > = {
-    home: { prodPath: "/", candPath: "/" },
-  };
-
-  for (const side of ["prod", "cand"] as const) {
-    let seenNonHome = false;
-    for (const fc of run.flowCaptures) {
-      if (fc.side !== side || fc.viewport !== "mobile") continue;
-      for (const p of fc.pages) {
-        const path = pathOf(p.url);
-        if (path === "/" || path === "") continue;
-        const role = classifyPath(path, !seenNonHome);
-        seenNonHome = true;
-        if (role === "other") continue;
-        if (!slots[role]) slots[role] = {};
-        const slot = slots[role];
-        if (!slot) continue;
-        const key = side === "prod" ? "prodPath" : "candPath";
-        if (!slot[key]) slot[key] = path;
-      }
-    }
-  }
-
-  const order: Array<["home" | "plp" | "pdp" | "cart" | "checkout", string]> = [
-    ["home", "Home"],
-    ["plp", "PLP"],
-    ["pdp", "PDP"],
-    ["cart", "Cart"],
-    ["checkout", "Checkout"],
-  ];
-
-  const pairs: SbsPair[] = [];
-  for (const [role, label] of order) {
-    const slot = slots[role];
-    if (!slot) continue;
-    // If only one side captured, fall back to the same path on the other —
-    // common when prod and cand share routes (typical for migrations).
-    const prodPath = slot.prodPath ?? slot.candPath;
-    const candPath = slot.candPath ?? slot.prodPath;
-    if (!prodPath || !candPath) continue;
-    const bothCaptured = slot.prodPath && slot.candPath;
-    pairs.push({
-      label,
-      prodUrl: new URL(prodPath, run.prodUrl).toString(),
-      candUrl: new URL(candPath, run.candUrl).toString(),
-      inferred: !bothCaptured,
-      tooltip: !bothCaptured
-        ? "Path captured on one side only; the other iframe falls back to the same path. May 404 if the migrated site uses different routing."
-        : undefined,
-    });
-  }
-  return pairs;
-}
-
-function renderSideBySidePanel(run: Run): string {
-  const pairs = buildSideBySidePairs(run);
-  if (pairs.length === 0) {
-    return `<div class="empty">No captured URLs available for side-by-side view.</div>`;
-  }
-  return `
-  <div class="card">
-    <h2>Side-by-side mobile</h2>
-    <div class="hint">Compare prod (Fresh, left) with cand (TanStack, right) in mobile viewport. Scroll sync works when the proxy is active OR when the site implements a <code>postMessage</code> handler.</div>
-    <div id="sbs-status" class="sbs-status warn">loading…</div>
-    <div class="sbs-toolbar">
-      ${pairs
-        .map(
-          (p, i) =>
-            `<button data-sbs-btn="${i}"${p.inferred ? ` class="sbs-btn-inferred" title="${esc(p.tooltip ?? "")}"` : ""}>${esc(p.label)}${p.inferred ? ' <span class="sbs-btn-flag">?</span>' : ""}</button>`,
-        )
-        .join("")}
-      <label class="label"><input type="checkbox" id="sbs-sync" checked/> Synchronized scroll</label>
-      <div class="toolbar-right">tip: use <code>parity serve &lt;runId&gt;</code> to bypass X-Frame-Options</div>
-    </div>
-    <div class="sbs-container">
-      <div class="sbs-frame">
-        <div class="frame-title">prod (Fresh)</div>
-        <div class="frame-url" id="sbs-url-prod">${esc(pairs[0]!.prodUrl)}</div>
-        <iframe id="sbs-prod" class="sbs-iframe" src="" sandbox="allow-same-origin allow-scripts allow-forms allow-popups" loading="lazy"></iframe>
-      </div>
-      <div class="sbs-frame">
-        <div class="frame-title">cand (TanStack)</div>
-        <div class="frame-url" id="sbs-url-cand">${esc(pairs[0]!.candUrl)}</div>
-        <iframe id="sbs-cand" class="sbs-iframe" src="" sandbox="allow-same-origin allow-scripts allow-forms allow-popups" loading="lazy"></iframe>
-      </div>
-    </div>
-    <script>window.__parity_sbs = ${JSON.stringify({ pairs })};</script>
-  </div>`;
-}
-
 interface NavEntry {
   tab: string;
   label: string;
   icon: string;
-  count?: number;
-}
-
-/**
- * Tabs whose ENTIRE content depends on an LLM call having actually run.
- * When the run had no LLM available, these panels render as empty-state
- * placeholders that just say "LLM disabled" — useless noise. Issue #75.
- *
- * Visual Diff: only meaningful when `run.visualDiff` has at least one
- *   result with `llmCalled: true` (the pixelmatch heatmap alone isn't
- *   what users come here for).
- * Prompt: literal LLM-aggregator output. Without aggregation the panel
- *   is just a "ready to paste" wrapper around an empty list.
- *
- * `Issues` is NOT in this list — the issues list is populated by the
- * checks themselves (deterministic) even without an LLM. LLM aggregation
- * only re-ranks them.
- */
-const LLM_ONLY_TABS = new Set(["visualdiff", "prompt"]);
-
-function hasAnyLlmOutput(run: Run): boolean {
-  if (run.visualDiff?.results.some((p) => p.llmCalled)) return true;
-  return false;
+  count?: string | number;
+  /** Hover text for the badge, when its number needs saying what it counts. */
+  countTitle?: string;
 }
 
 function buildNav(run: Run): NavEntry[] {
-  const llmRan = hasAnyLlmOutput(run);
-  const all: NavEntry[] = [
+  // Visual Diff used to hide without an LLM (#75). It is deterministic now —
+  // the heatmap engine's output — so hiding it would hide the very evidence
+  // the issues point at.
+  const vd = run.visualDiff;
+  const entries: NavEntry[] = [
     { tab: "summary", label: "Dashboard", icon: "🏠" },
-    { tab: "visualdiff", label: "Visual Diff", icon: "🖼", count: run.visualDiff?.pagesWithDiffs },
-    { tab: "seo", label: "SEO", icon: "🔍", count: run.seo?.issues.length },
-    { tab: "sidebyside", label: "Side-by-side", icon: "⇆" },
-    { tab: "issues", label: "Issues", icon: "⚠", count: run.issues.length },
+    // Badges count what the verdict is about — pages that differ, live findings — and put the
+    // not-judged ones (pages not compared, inconclusive findings) after a "+", the same split the
+    // dashboard tiles make. Counting everything made "Issues 172" of a run with 68 live findings.
+    {
+      tab: "visualdiff",
+      label: "Visual Diff",
+      icon: "🖼",
+      count: vd
+        ? `${vd.pagesWithDiffs}${vd.pagesFailed > 0 ? ` · +${vd.pagesFailed}` : ""}`
+        : undefined,
+      countTitle: "pages with differences · +pages not compared",
+    },
+    {
+      tab: "seo",
+      label: "SEO",
+      icon: "🔍",
+      count: run.seo ? liveBadge(run.seo.issues) : undefined,
+      countTitle: "live findings · +not judged (inconclusive)",
+    },
+    {
+      tab: "issues",
+      label: "Issues",
+      icon: "⚠",
+      count: liveBadge(run.issues),
+      countTitle: "live findings · +not judged (inconclusive)",
+    },
     { tab: "vitals", label: "Vitals", icon: "📊" },
     { tab: "cache", label: "Cache", icon: "💾" },
     { tab: "checks", label: "Checks", icon: "✓", count: run.checks.length },
-    { tab: "prompt", label: "Prompt LLM", icon: "🤖" },
     { tab: "pages", label: "Pages", icon: "📄" },
     { tab: "console", label: "Console", icon: "🔧" },
     { tab: "network", label: "Network", icon: "🌐" },
   ];
-  const entries = all.filter((e) => llmRan || !LLM_ONLY_TABS.has(e.tab));
   // Diff tab only when a baseline is loaded — otherwise the panel just
   // shows an empty state that looks like a bug. Use --baseline <name> on
   // `parity run` to enable. Issue #68.
@@ -1791,11 +1881,6 @@ function buildNav(run: Run): NavEntry[] {
     entries.push({ tab: "diff", label: "Diff", icon: "📈" });
   }
   return entries;
-}
-
-/** Count of tabs hidden in the nav, for the disabled-LLM banner. Issue #75. */
-function countHiddenLlmTabs(run: Run): number {
-  return hasAnyLlmOutput(run) ? 0 : LLM_ONLY_TABS.size;
 }
 
 export function renderHtmlReport(run: Run, runDir: string): string {
@@ -1806,6 +1891,8 @@ export function renderHtmlReport(run: Run, runDir: string): string {
   <meta charset="utf-8"/>
   <title>parity — ${esc(run.id)}</title>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <script>${THEME_BOOT}</script>
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap"/>
   <style>${REPORT_CSS}</style>
 </head>
 <body>
@@ -1821,7 +1908,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
             (n) => `<div class="nav-item" data-tab="${esc(n.tab)}">
           <span class="icon">${n.icon}</span>
           <span class="label">${esc(n.label)}</span>
-          ${n.count != null ? `<span class="count">${n.count}</span>` : ""}
+          ${n.count != null ? `<span class="count"${n.countTitle ? ` title="${esc(n.countTitle)}"` : ""}>${esc(String(n.count))}</span>` : ""}
         </div>`,
           )
           .join("")}
@@ -1846,22 +1933,18 @@ export function renderHtmlReport(run: Run, runDir: string): string {
       </div>
     </header>
     ${run.partial ? `<div style="background:#7c2d12;color:#fed7aa;padding:12px 24px;border-bottom:2px solid #ea580c;font-weight:600">⚠ Partial run — interrupted${run.partialReason ? ` (${esc(run.partialReason)})` : ""}. Verdict, top-issues, and some sections may be incomplete.</div>` : ""}
+    ${renderPagePairs(run)}
     ${renderCaveats(run)}
-    ${countHiddenLlmTabs(run) > 0 ? `<div class="llm-disabled-banner">LLM disabled — ${countHiddenLlmTabs(run)} tab${countHiddenLlmTabs(run) !== 1 ? "s" : ""} hidden (Visual Diff, LLM Prompt). Set <code>ANTHROPIC_API_KEY</code> or log in to the local <code>claude</code> CLI and re-run for semantic analysis.</div>` : ""}
     ${renderTimingsBar(run)}
     <main class="app-main">
       <section class="panel" data-panel="summary">
         ${tabHelp(TAB_HELP.summary)}
         ${renderDashboard(run)}
       </section>
-      ${hasAnyLlmOutput(run) ? `<section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>` : ""}
+      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>
       <section class="panel" data-panel="seo">
         ${tabHelp(TAB_HELP.seo)}
         ${renderSeoPanel(run, runDir)}
-      </section>
-      <section class="panel" data-panel="sidebyside">
-        ${tabHelp(TAB_HELP.sidebyside)}
-        ${renderSideBySidePanel(run)}
       </section>
       <section class="panel" data-panel="issues">
         ${tabHelp(TAB_HELP.issues)}
@@ -1879,7 +1962,6 @@ export function renderHtmlReport(run: Run, runDir: string): string {
         ${tabHelp(TAB_HELP.checks)}
         ${renderChecksTable(run)}
       </section>
-      ${hasAnyLlmOutput(run) ? `<section class="panel" data-panel="prompt">${tabHelp(TAB_HELP.prompt)}${renderPromptPanel(run)}</section>` : ""}
       <section class="panel" data-panel="pages">
         ${tabHelp(TAB_HELP.pages)}
         ${renderPagesTable(run)}
@@ -1963,6 +2045,27 @@ function renderTimingsBar(run: Run): string {
  * comparable than it looks. Deliberately above the fold rather than a footnote: a reader who sees
  * a number and not its limits will quote the number. Issue #292.
  */
+function renderPagePairs(run: Run): string {
+  const rows = run.pagePairs ?? [];
+  if (rows.length === 0) return "";
+  const bad = rows.filter((r) => !r.match).length;
+  const cell = (u: string | null) => (u ? esc(u) : "<i>not measured</i>");
+  const body = rows
+    .map(
+      (r) =>
+        `<tr style="color:${r.match ? "inherit" : "#fca5a5"}"><td>${r.match ? "✔" : "✖"}</td><td>${esc(r.viewport)}</td><td>${esc(r.requested.prod)}</td><td>${esc(r.requested.cand)}</td><td>${cell(r.measured.prod)}</td><td>${cell(r.measured.cand)}</td></tr>`,
+    )
+    .join("");
+  return `<div style="background:${bad ? "#450a0a" : "#1c1917"};color:#e7e5e4;padding:12px 24px;border-bottom:1px solid #44403c;font-size:13px">
+    <div style="font-weight:600;margin-bottom:4px">${
+      bad
+        ? `✖ ${bad}/${rows.length} requested page pair(s) were not measured as requested — the results below describe other pages`
+        : `Page pairs — all ${rows.length} measured as requested`
+    }</div>
+    <table style="border-collapse:collapse;width:100%"><thead><tr style="text-align:left;opacity:.7"><th></th><th>viewport</th><th>requested prod</th><th>requested cand</th><th>measured prod</th><th>measured cand</th></tr></thead><tbody>${body}</tbody></table>
+  </div>`;
+}
+
 function renderCaveats(run: Run): string {
   const caveats = run.caveats ?? [];
   if (caveats.length === 0) return "";

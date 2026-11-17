@@ -2,5 +2,9 @@
   "deco-control-plane": {
     "type": "http",
     "url": "https://control-plane.infra.deco.cx/mcp"
+  },
+  "playwright": {
+    "command": "npx",
+    "args": ["-y", "@playwright/mcp@latest", "--headless", "--isolated"]
   }
 }

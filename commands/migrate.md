@@ -20,7 +20,17 @@ phase in `.parity/migration.json` (or from `discovery` if no state exists).
 ## First turn
 
 1. Check for `.parity/migration.json` in the current directory or any parent.
-2. If found: announce the current phase and ask "Resume from <phase>?"
-3. If not found: run discovery (delegate to `scout`, then prompt for target).
+2. If found: announce the current phase and continue from it, **without asking** — a
+   state with `autonomy.confirmedAt` is already confirmed, and one without it is
+   supervised: `discovery` produces the contract. Same as `/parity:resume`.
+3. If not found: run discovery (delegate to `scout`). Its last step is the **run
+   contract** (`phases/discovery.md`): ONE consolidated confirmation — source,
+   target, scope, definition of done, budgets, where the candidate is measured, what
+   is out of bounds, and who decides `as-is` / `upgrade` — after which the migration
+   runs in a loop until `done` (see "Run contract" in the skill). Flags passed above
+   pre-fill their lines of that message; they do not skip it.
 4. Write or update `.parity/migration.json`.
-5. Advance one phase at a time, reporting progress.
+5. Advance phase after phase in the same turn. Never end a turn with a question while
+   `autonomy.mode` is `autonomous`: judgement calls are decided by the contract's
+   policy and logged, hard stops are parked in `.parity/questions.jsonl`
+   (`/parity:decide` answers them). Round summaries go to `.parity/rounds/<n>.md`.

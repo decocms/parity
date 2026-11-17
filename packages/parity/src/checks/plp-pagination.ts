@@ -1,6 +1,10 @@
+import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
+import { urlPageKey } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * PLP pagination parity.
@@ -61,19 +65,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
-  // The journey records the PLP it landed on as step 2 of purchase-journey
-  // (or, now, as the second page of the `plp` flow itself). Pull that URL
-  // per side; if missing, fall back to scraping the home page so the check
-  // still runs in single-check mode (`parity check plp-pagination`).
-  let prodPlp = pickPlpUrl(ctx.prodFlows);
-  let candPlp = pickPlpUrl(ctx.candFlows);
-
-  if (!prodPlp && ctx.prodPages.length > 0) {
-    prodPlp = await discoverPlpFromHome(ctx.prodPages[0]!.url);
-  }
-  if (!candPlp && ctx.candPages.length > 0) {
-    candPlp = await discoverPlpFromHome(ctx.candPages[0]!.url);
-  }
+  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages);
+  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages);
 
   if (!prodPlp && !candPlp) {
     // Even with no URL to fetch against, the interactive flow may have
@@ -95,7 +88,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
       severity: "medium",
       durationMs: Date.now() - start,
       summary:
-        "no PLP captured by purchase-journey step 2 AND no home page to discover one from — skipping",
+        "no PLP page to probe — no flow landed on one, no requested page is a PLP, and none was discoverable from the home; ?page=N is never probed on a non-PLP",
       issues: [],
     };
   }
@@ -121,7 +114,10 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
       data[`${side}_page_counts`] = { skippedFetchProbe: true, reason: `mode=${stepData.mode}` };
       continue;
     }
-    const page1 = await fetchPlpProducts(plp);
+    // Page 1 is the listing WITHOUT a page param. The URL may already carry one: a `--pages` entry
+    // like `/category?page=2` is a legitimate paired PLP, and fetching it as "page 1" compared page
+    // 2 with itself and filed a critical "?page=N is being ignored" on a site that paginates fine.
+    const page1 = await fetchPlpProducts(withoutPage(plp));
     const page2 = await fetchPlpProducts(withPage(plp, 2));
     const page3 = await fetchPlpProducts(withPage(plp, 3));
     data[`${side}_page_counts`] = {
@@ -142,7 +138,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=${n} returned HTTP ${result.status} (expected 200) — pagination breaks under ?page=${n}`,
-          page: withPage(plp, n),
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, n)}`,
         });
       }
     }
@@ -157,8 +154,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=2 shows the same ${page1.productPaths.length} products as page=1 (${(overlap * 100).toFixed(0)}% overlap) — ?page=N is being ignored`,
-          page: withPage(plp, 2),
-          details: `Page 1 first product: ${page1.productPaths[0] ?? "(none)"}\nPage 2 first product: ${page2.productPaths[0] ?? "(none)"}`,
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, 2)}\nPage 1 first product: ${page1.productPaths[0] ?? "(none)"}\nPage 2 first product: ${page2.productPaths[0] ?? "(none)"}`,
         });
       }
     }
@@ -172,7 +169,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           category: "functional",
           check: "plp-pagination",
           summary: `[${side}] page=3 shows the same products as page=2 (${(overlap * 100).toFixed(0)}% overlap) — pagination capped or broken`,
-          page: withPage(plp, 3),
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withPage(plp, 3)}`,
         });
       }
     }
@@ -187,7 +185,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     if (prodCounts && candCounts && "page2" in prodCounts && "page2" in candCounts) {
       const p = prodCounts.page2.products;
       const c = candCounts.page2.products;
-      if (p > 0 && Math.abs(p - c) / p > 0.3) {
+      if (p > 0 && Math.abs(p - c) / p > TOLERANCES.network.plpPage2CountDelta.value) {
         issues.push({
           id: "plp-pagination:cross-side-count-divergence",
           severity: "medium",
@@ -224,6 +222,9 @@ interface PlpFetchResult {
   productPaths: string[];
 }
 
+/** The probe fetches with a mobile user agent, so its page key is the mobile viewport's. */
+const PROBE_VIEWPORT = "mobile";
+
 async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
   try {
     const res = await fetch(url, {
@@ -233,7 +234,7 @@ async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
       },
       // Some PLPs are 5-10MB on a fresh response; cap the read so a
       // misbehaving site can't hang the check.
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
     });
     if (res.status !== 200) {
       return { status: res.status, productPaths: [] };
@@ -265,6 +266,16 @@ async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
     return { status: 200, productPaths: Array.from(paths) };
   } catch (err) {
     return { status: 0, productPaths: [] };
+  }
+}
+
+function withoutPage(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete("page");
+    return u.toString();
+  } catch {
+    return url;
   }
 }
 
@@ -300,6 +311,8 @@ export function pickPlpFromHomeHtml(html: string, homeUrl: string): string | nul
     if (!m) break;
     const href = m[1];
     if (!href) continue;
+    // An href lifted from a script's template string (`${x}`, `{{x}}`) is not a link.
+    if (/\$\{|\{\{|%7B|<%/i.test(href)) continue;
     // Skip non-PLP hrefs
     if (
       /^https?:\/\//.test(href) ||
@@ -341,13 +354,49 @@ export async function discoverPlpFromHome(homeUrl: string): Promise<string | nul
         "User-Agent":
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(homeUrl, 15_000)),
     });
     if (!res.ok) return null;
     return pickPlpFromHomeHtml(await res.text(), homeUrl);
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the fetch probes may treat `url` as a PLP. The home is the case that
+ * matters: a flow's captured pages start with it, and `/?page=2` on a home that
+ * ignores `page` "repeats page 1" by design — a false critical (#478). So does
+ * a journey step that landed on /login or a PDP.
+ */
+export function looksLikePlpUrl(url: string): boolean {
+  try {
+    // No depth cap: real PLPs nest (`/mini/infantil/camisetas`,
+    // `/c/feminino/vestidos`), and classifyPath files those under "other".
+    const kind = classifyPath(new URL(url).pathname);
+    return kind !== "home" && kind !== "pdp" && kind !== "auth" && kind !== "search";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where's this side's PLP, in order of trust: the page a flow navigated to,
+ * then a PLP among the explicitly paired pages (`--pages`, carry `pairKey`),
+ * then a category link scraped from the home (single-check mode). Null when
+ * none is a PLP — the caller skips rather than probing a non-PLP.
+ */
+export async function resolvePlpUrl(
+  flows: CheckContext["prodFlows"],
+  pages: CheckContext["prodPages"],
+): Promise<string | null> {
+  const fromFlow = pickPlpUrl(flows);
+  if (fromFlow) return fromFlow;
+  const paired = pages.find((p) => p.pairKey && looksLikePlpUrl(p.finalUrl || p.url));
+  if (paired) return paired.finalUrl || paired.url;
+  if (pages.length === 0) return null;
+  const discovered = await discoverPlpFromHome(pages[0]!.url);
+  return discovered && looksLikePlpUrl(discovered) ? discovered : null;
 }
 
 /** Exported for reuse by `plp-sorting.ts` — same "where's the PLP" heuristic. */
@@ -360,20 +409,10 @@ export function pickPlpUrl(flows: CheckContext["prodFlows"]): string | null {
     if (fc.flow !== "purchase-journey" && fc.flow !== "plp") continue;
     if (fc.flow === "purchase-journey") {
       const plpStep = fc.steps?.find((s) => s.name === "navigate-plp" && s.status === "ok");
-      if (plpStep?.url) return plpStep.url;
+      if (plpStep?.url && looksLikePlpUrl(plpStep.url)) return plpStep.url;
     }
     // Fallback: any PLP-looking URL in the captured pages
-    const plpPage: PageCapture | undefined = fc.pages.find((p) => {
-      try {
-        const u = new URL(p.url);
-        // PLP heuristic: depth-1 or depth-2 path, not /p or /products
-        return (
-          u.pathname.split("/").filter(Boolean).length <= 2 && !/\/p$|\/products\//.test(u.pathname)
-        );
-      } catch {
-        return false;
-      }
-    });
+    const plpPage: PageCapture | undefined = fc.pages.find((p) => looksLikePlpUrl(p.url));
     if (plpPage) return plpPage.url;
   }
   return null;

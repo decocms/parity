@@ -12,9 +12,10 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Page } from "playwright";
-import type { IconRef, RawSiteAssets, SiteAssets } from "../types/migrate.ts";
+import type { ComponentImageFile, IconRef, RawSiteAssets, SiteAssets } from "../types/migrate.ts";
+import { contentImageName } from "./vtex/content-assets.ts";
 
 /** Dedupe icons by kind+id, summing counts. Pure — unit-tested. */
 export function aggregateIcons(icons: IconRef[]): IconRef[] {
@@ -285,4 +286,132 @@ function safeFontName(url: string, i: number): string {
   } catch {
     return `font-${i}.woff2`;
   }
+}
+
+/** Like `FetchBytes`, but a miss says why — an image without a file must carry its reason. */
+export type FetchBytesOrReason = (url: string) => Promise<FetchedBytes | { error: string }>;
+
+/**
+ * Run-wide state shared by every component of every page: `byUrl` is the
+ * dedupe (one file per URL, in the dir of the first component that uses it),
+ * the counters enforce the cap.
+ */
+export interface ComponentImageBudget {
+  maxFiles: number;
+  maxBytes: number;
+  files: number;
+  bytes: number;
+  /** URLs refused because the cap was already reached (each counted once). */
+  capped: number;
+  byUrl: Map<string, ComponentImageFile>;
+}
+
+export function newComponentImageBudget(
+  maxFiles = 200,
+  maxBytes = 50 * 1024 * 1024,
+): ComponentImageBudget {
+  return { maxFiles, maxBytes, files: 0, bytes: 0, capped: 0, byUrl: new Map() };
+}
+
+/** `url(…)` targets inside a computed `background-image` (gradients carry none). */
+export function cssUrls(backgroundImage: string): string[] {
+  return [...backgroundImage.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/g)]
+    .map((m) => m[2]!)
+    .filter(Boolean);
+}
+
+export const SMALLER_SRCSET_WIDTH = "smaller srcset width, not downloaded";
+
+/**
+ * Which URL of one `<img>` to download. `srcset` lists every width of the same
+ * picture — fetching them all multiplied a carousel's cost several times over
+ * (#466) — so keep only the largest candidate (`w`, else `x`; no descriptor =
+ * 1x), or `src` when there is no srcset. The rest are still listed, as
+ * `smaller`. Splits on "," like the component collector does.
+ */
+export function pickLargestImage(
+  src: string | null,
+  srcset: string | null,
+): { keep: string | null; smaller: string[] } {
+  const candidates = (srcset ?? "")
+    .split(",")
+    .map((part) => {
+      const [url, desc = "1x"] = part.trim().split(/\s+/);
+      const n = Number.parseFloat(desc) || 0;
+      return { url: url ?? "", w: desc.endsWith("w") ? n : 0, x: desc.endsWith("x") ? n : 0 };
+    })
+    .filter((c) => c.url);
+  if (!candidates.length) return { keep: src, smaller: [] };
+  const best = candidates.reduce((a, b) => (b.w > a.w || (b.w === a.w && b.x > a.x) ? b : a));
+  const smaller = new Set([...candidates.map((c) => c.url), ...(src ? [src] : [])]);
+  smaller.delete(best.url);
+  return { keep: best.url, smaller: [...smaller] };
+}
+
+/** Resolve against the page; only http(s) is fetchable (`data:` bytes already live in the HTML). */
+function absoluteUrls(raw: string[], pageUrl: string): Set<string> {
+  const urls = new Set<string>();
+  for (const r of raw) {
+    try {
+      const abs = new URL(r, pageUrl);
+      if (abs.protocol === "http:" || abs.protocol === "https:") urls.add(abs.href);
+    } catch {
+      /* unparsable src — nothing to fetch */
+    }
+  }
+  return urls;
+}
+
+/**
+ * Save a component's images into `<componentDir>/images/` so a component that
+ * later vanishes from prod (campaign over, CDN purged) can still be rebuilt
+ * from the capture (#466). `smallerUrls` (other srcset widths of an image
+ * already being saved) are listed with `skipped`, not fetched.
+ */
+export async function downloadComponentImages(
+  rawUrls: string[],
+  pageUrl: string,
+  componentDir: string,
+  runDir: string,
+  fetchBytes: FetchBytesOrReason,
+  budget: ComponentImageBudget,
+  smallerUrls: string[] = [],
+): Promise<ComponentImageFile[]> {
+  const urls = absoluteUrls(rawUrls, pageUrl);
+  const dir = join(componentDir, "images");
+  const used = new Set<string>();
+  const out: ComponentImageFile[] = [];
+  for (const url of urls) {
+    let entry = budget.byUrl.get(url);
+    if (!entry) {
+      if (budget.files >= budget.maxFiles || budget.bytes >= budget.maxBytes) {
+        budget.capped++;
+        const mb = Math.round(budget.maxBytes / 1024 / 1024);
+        entry = {
+          url,
+          error: `not downloaded: per-run cap reached (${budget.maxFiles} files / ${mb} MB)`,
+        };
+      } else {
+        const got = await fetchBytes(url);
+        if ("error" in got) entry = { url, error: got.error };
+        else {
+          mkdirSync(dir, { recursive: true });
+          const name = contentImageName(url, used.size, used);
+          writeFileSync(join(dir, name), got.buf);
+          budget.files++;
+          budget.bytes += got.buf.length;
+          entry = { url, path: relative(runDir, join(dir, name)) };
+        }
+      }
+      budget.byUrl.set(url, entry);
+    }
+    out.push(entry);
+  }
+  for (const url of absoluteUrls(smallerUrls, pageUrl)) {
+    if (urls.has(url)) continue;
+    // Another component may have saved this exact URL as its largest width.
+    const saved = budget.byUrl.get(url);
+    out.push(saved?.path ? saved : { url, skipped: SMALLER_SRCSET_WIDTH });
+  }
+  return out;
 }

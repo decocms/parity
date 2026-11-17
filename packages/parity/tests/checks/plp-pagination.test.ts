@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { plpPagination } from "../../src/checks/plp-pagination.ts";
+import { looksLikePlpUrl, plpPagination } from "../../src/checks/plp-pagination.ts";
 import type { FlowCapture, StepCapture } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
 
 function plpFlow(side: "prod" | "cand", steps: StepCapture[]): FlowCapture {
   return {
@@ -185,6 +186,27 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
       r.issues.some((i) => i.severity === "critical" && i.id.includes("page2-identical")),
     ).toBe(true);
   });
+
+  it("files the finding under the path::viewport page key, with the probed URL in details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(`<a href="/produto-a/p">x</a><a href="/produto-b/p">x</a>`, { status: 200 }),
+      ),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "http://localhost:5173/blog?page=1")],
+        candFlows: [pjFlow("cand", "http://localhost:5173/blog?page=1")],
+      }),
+    );
+    const f = r.issues.find((i) => i.id.includes("page2-identical"));
+    expect(f?.page).toBe("/blog::mobile");
+    expect(f?.details).toContain("http://localhost:5173/blog?page=2");
+    // No emitter may leak an absolute URL into Issue.page.
+    expect(r.issues.every((i) => !/^https?:/.test(i.page ?? ""))).toBe(true);
+  });
 });
 
 describe("plpPagination — fetch fallback gated off for load-more/infinite-scroll", () => {
@@ -231,5 +253,174 @@ describe("plpPagination — fetch fallback gated off for load-more/infinite-scro
       }),
     );
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("plpPagination — only ever probes a PLP (#478)", () => {
+  const HOME = "https://example.com/";
+
+  // Every URL returns the same two products: a `?page=N` probe against ANY
+  // page here would "repeat" — so a critical can only come from probing.
+  let fetchSpy: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    fetchSpy = vi.fn(
+      async () => new Response(`<a href="/produto-a/p">x</a><a href="/produto-b/p">x</a>`),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function journey(side: "prod" | "cand", navigatedTo?: string): FlowCapture {
+    return {
+      flow: "purchase-journey",
+      side,
+      viewport: "mobile",
+      pages: [makePageCapture({ url: HOME, finalUrl: HOME, side })],
+      steps: navigatedTo
+        ? [
+            {
+              step: 2,
+              name: "navigate-plp",
+              side,
+              viewport: "mobile",
+              status: "ok",
+              durationMs: 10,
+              screenshotPath: "",
+              url: navigatedTo,
+            },
+          ]
+        : [],
+      totalDurationMs: 1000,
+    };
+  }
+
+  function probedPageUrls(): string[] {
+    return fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("page="));
+  }
+
+  it("skips with a reason when the only captured page is the home — never /?page=N", async () => {
+    const home = (side: "prod" | "cand") => makePageCapture({ url: HOME, finalUrl: HOME, side });
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [journey("prod")],
+        candFlows: [journey("cand")],
+        prodPages: [home("prod")],
+        candPages: [home("cand")],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toMatch(/no PLP/);
+    expect(r.issues).toHaveLength(0);
+    expect(probedPageUrls()).toEqual([]);
+  });
+
+  it("does not take a journey step that landed on /login for a PLP", async () => {
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [journey("prod", "https://example.com/login")],
+        candFlows: [journey("cand", "https://example.com/login")],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(probedPageUrls()).toEqual([]);
+  });
+
+  it("trusts a deep navigate-plp URL (no depth cap)", async () => {
+    const deep = "https://example.com/mini/infantil/camisetas";
+    await plpPagination(
+      makeContext({ prodFlows: [journey("prod", deep)], candFlows: [journey("cand", deep)] }),
+    );
+    expect(probedPageUrls().length).toBeGreaterThan(0);
+    expect(probedPageUrls().every((u) => u.startsWith(`${deep}?`))).toBe(true);
+  });
+
+  it("probes an explicitly requested PLP pair when no flow reached one", async () => {
+    const plp = (side: "prod" | "cand") =>
+      makePageCapture({
+        url: "https://example.com/feminino",
+        finalUrl: "https://example.com/feminino",
+        pairKey: "/feminino",
+        side,
+      });
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [journey("prod")],
+        candFlows: [journey("cand")],
+        prodPages: [makePageCapture({ url: HOME, finalUrl: HOME }), plp("prod")],
+        candPages: [plp("cand")],
+      }),
+    );
+    expect(probedPageUrls().length).toBeGreaterThan(0);
+    expect(probedPageUrls().every((u) => u.startsWith("https://example.com/feminino?"))).toBe(true);
+    expect(r.status).toBe("fail"); // the fixture genuinely repeats — on a real PLP that IS the bug
+  });
+});
+
+describe("looksLikePlpUrl", () => {
+  it.each([
+    "https://example.com/feminino",
+    "https://example.com/feminino/vestidos",
+    "https://example.com/collections/sale",
+    "https://example.com/categoria/",
+    // Deep PLPs — a depth cap rejected these (the #478 cand PLP is the first).
+    "https://example.com/mini/infantil/camisetas",
+    "https://example.com/c/feminino/vestidos",
+    "https://example.com/colecao-x?productclusterids=12739",
+    // Nuvemshop /<category>/<sub>
+    "https://example.com/roupas/camisetas-basicas/",
+  ])("accepts listing %s", (u) => expect(looksLikePlpUrl(u)).toBe(true));
+
+  it.each([
+    "https://example.com/",
+    "https://example.com/?page=2",
+    "https://example.com/login",
+    "https://example.com/account/orders",
+    "https://example.com/vestido-azul/p",
+    "https://example.com/search?q=x",
+    "not a url",
+  ])("rejects non-PLP %s", (u) => expect(looksLikePlpUrl(u)).toBe(false));
+});
+
+describe("plpPagination: a requested PLP that already carries ?page=N", () => {
+  // False-positive fixture: the listing paginates correctly (each page is a different set).
+  // `--pages /category?page=2` hands the check a URL that is page 2 already; treating it as
+  // "page 1" made page 1 identical to page 2 and filed a critical on a healthy site.
+  const URL2 = "https://example.com/categoria?page=2";
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const page = new URL(url).searchParams.get("page") ?? "1";
+        const sets: Record<string, string[]> = {
+          "1": ["/a/p", "/b/p"],
+          "2": ["/c/p", "/d/p"],
+          "3": ["/e/p", "/f/p"],
+        };
+        return new Response((sets[page] ?? []).map((p) => `<a href="${p}">x</a>`).join(""));
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const plpPage = (side: "prod" | "cand") =>
+    makePageCapture({ url: URL2, finalUrl: URL2, pairKey: "/categoria?page=2", side });
+
+  it("does not report page 2 identical to page 1", async () => {
+    const r = await plpPagination(
+      makeContext({ prodPages: [plpPage("prod")], candPages: [plpPage("cand")] }),
+    );
+    expect(r.issues.filter((i) => i.id.includes("identical"))).toEqual([]);
+    expect(r.status).toBe("pass");
+  });
+
+  it("still reports it when the site really ignores ?page=N", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response('<a href="/a/p">x</a><a href="/b/p">x</a>')),
+    );
+    const r = await plpPagination(
+      makeContext({ prodPages: [plpPage("prod")], candPages: [plpPage("cand")] }),
+    );
+    expect(r.issues.some((i) => i.id === "plp-pagination:cand:page2-identical")).toBe(true);
   });
 });

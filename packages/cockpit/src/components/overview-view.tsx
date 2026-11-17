@@ -35,6 +35,7 @@ const COMPONENT_STATUS: Array<{ value: ComponentStatus; label: string; hint: str
   { value: "as-is", label: "as-is", hint: "keep what the target has today; not a gap" },
   { value: "upgrade", label: "upgrade", hint: "the target's version is better; keep it" },
   { value: "skipped", label: "skipped", hint: "not migrating this" },
+  { value: "vanished", label: "vanished", hint: "was live at capture, gone from prod now — built and shipped disabled" },
 ];
 const PAGE_STATUS: Array<{ value: PageStatus; label: string }> = [
   { value: "pending", label: "not migrated" },
@@ -50,6 +51,7 @@ const STATUS_TONE: Record<string, string> = {
   "as-is": "text-chart-4",
   upgrade: "text-chart-3",
   skipped: "text-muted-foreground/60",
+  vanished: "text-muted-foreground/60",
 };
 const VERIFIED: Record<string, { text: string; tone: string }> = {
   pass: { text: "verified", tone: "text-success border-success/40" },
@@ -386,6 +388,7 @@ export function OverviewView({
             ["partial", count(o.components, "partial"), "bg-warning"],
             ["pending", count(o.components, "pending"), "bg-muted-foreground/40"],
             ["skipped", count(o.components, "skipped"), "bg-muted-foreground/20"],
+            ["vanished", count(o.components, "vanished"), "bg-muted-foreground/10"],
           ]}
         />
       </div>

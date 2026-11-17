@@ -139,3 +139,18 @@ describe("diffDom", () => {
     expect(d.anyFailed).toBe(true);
   });
 });
+
+describe("snapshotDom imageStats.withoutAlt", () => {
+  it("counts only a missing alt — empty alt, aria-hidden and presentational images are correct", () => {
+    const s = snapshotDom(`<body>
+      <img src="a.jpg">
+      <img src="b.jpg" alt="">
+      <img src="c.jpg" alt="Vestido azul">
+      <img src="d.jpg" aria-hidden="true">
+      <img src="e.jpg" role="presentation">
+      <img src="f.jpg" role="none">
+    </body>`);
+    expect(s.imageStats.total).toBe(6);
+    expect(s.imageStats.withoutAlt).toBe(1);
+  });
+});

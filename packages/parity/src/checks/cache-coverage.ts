@@ -1,6 +1,8 @@
 import { type CacheReport, buildCacheReport } from "../diff/cache.ts";
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { DEV_SERVER_NOTE, asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 /**
  * Check #12 — cache coverage in cand.
@@ -46,7 +48,11 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
   const oppBytes = report.opportunities.reduce((s, r) => s + (r.entry.bytes ?? 0), 0);
 
   if (oppCount > 0) {
-    const severity = oppCount >= 10 || oppBytes > 1_000_000 ? "high" : "medium";
+    const severity =
+      oppCount >= TOLERANCES.cache.coverageHighOpportunities.value ||
+      oppBytes > TOLERANCES.cache.coverageHighBytes.value
+        ? "high"
+        : "medium";
     const isSingleSite = ctx.prodPages.length === 0;
     const target = isSingleSite ? "no site" : "em cand";
     issues.push({
@@ -60,7 +66,10 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
   }
 
   // Hit rate regression issue (vs prod baseline)
-  if (prodReport && prodReport.hitRate - report.hitRate > 0.15) {
+  if (
+    prodReport &&
+    prodReport.hitRate - report.hitRate > TOLERANCES.cache.hitRateRegression.value
+  ) {
     issues.push({
       id: "cache:hit-rate-regression",
       severity: "medium",
@@ -83,9 +92,31 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
     });
   }
 
-  const status: CheckResult["status"] = issues.some((i) => i.severity === "high")
+  // A dev server sends no cache headers at all, so every finding above is the dev server talking:
+  // all of them are cache-header reads of cand. They stay visible but cannot fail the check, and
+  // a run that judged no cache at all must not read as "0 issues, pass" — hence the marker issue
+  // when there was nothing to demote.
+  const devServer = isCandDevServer(ctx.candPages, ctx.candIsProduction);
+  const reported = devServer
+    ? issues.length > 0
+      ? issues.map(asDevServerInconclusive)
+      : [
+          {
+            id: "cache:dev-server-not-judged",
+            severity: "low" as const,
+            inconclusive: true,
+            category: "performance" as const,
+            check: "cache-coverage",
+            summary: "Cache de cand não julgado: dev server (cand-dev-server)",
+            details: DEV_SERVER_NOTE,
+          },
+        ]
+    : issues;
+
+  const live = reported.filter((i) => !i.inconclusive);
+  const status: CheckResult["status"] = live.some((i) => i.severity === "high")
     ? "fail"
-    : issues.length > 0
+    : reported.length > 0
       ? "warn"
       : "pass";
 
@@ -94,8 +125,8 @@ export function cacheCoverage(ctx: CheckContext): CheckResult {
     status,
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `Cache hit rate cand: ${(report.hitRate * 100).toFixed(0)}% · ${oppCount} oportunidade(s) (${(oppBytes / 1024).toFixed(0)} KB)`,
-    issues,
+    summary: `Cache hit rate cand: ${(report.hitRate * 100).toFixed(0)}% · ${oppCount} oportunidade(s) (${(oppBytes / 1024).toFixed(0)} KB)${devServer ? " · dev server: inconclusivo" : ""}`,
+    issues: reported,
     data: {
       hitRate: report.hitRate,
       prodHitRate: prodReport?.hitRate,

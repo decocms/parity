@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -277,10 +277,21 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
       "Background tasks still running after 600s; terminating.\n",
     );
     writeFileSync(join(dir, "exit"), "0\n");
+    // Why a claude that never exits: retryTask launches attempt 2 for real, and
+    // the launch shell writes `exit` the moment claude ends. With `true` that
+    // was a few ms after the spawn, so the "stale exit was cleared" assertion
+    // below raced the *new* attempt's own marker and failed whenever the test
+    // thread was descheduled. A live attempt 2 has no `exit` yet — which is
+    // exactly what the assertion means.
+    const fake = join(tmp.path, "fake-claude.sh");
+    writeFileSync(fake, "#!/bin/sh\nexec sleep 60\n");
+    chmodSync(fake, 0o755);
     const prev = process.env.PARITY_CLAUDE_BIN;
-    process.env.PARITY_CLAUDE_BIN = "true";
+    process.env.PARITY_CLAUDE_BIN = fake;
+    let pid: number | undefined;
     try {
       const t = retryTask(planDir, "t1", "check at 1280");
+      pid = t.pid;
       expect(t.branch).toBe("cockpit/t1-r2");
       expect(t.base?.sha).toBe(head);
       expect(t.cwd).toBe(repo); // the session was born there; --resume must run there
@@ -304,6 +315,7 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
       expect(after?.attempt).toBe(2);
       expect(after?.agents.find((a) => a.type === "fixer")?.attempt).toBe(1);
     } finally {
+      if (pid) process.kill(-pid, "SIGKILL"); // the launch is detached: its own group
       if (prev === undefined) delete process.env.PARITY_CLAUDE_BIN;
       else process.env.PARITY_CLAUDE_BIN = prev;
     }

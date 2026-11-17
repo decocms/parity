@@ -5,6 +5,358 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+* **`parity probe`: one question about one page, in seconds, instead of a throwaway browser script.**
+  `--sections` (section tops/heights per side, pairing, deltas), `--links` / `--images` / `--text`
+  (multiset diff naming WHICH differ, normalised, scopable with `--within`), `--console --match`,
+  `--requests --match`, `--select` / `--text-anchor` (box, computed style, ancestors, screenshot) and
+  `--click` (what `elementFromPoint` hits, then a real click: URL, dialog, overlay, new errors). Both
+  viewports per call; prod from `--golden` for everything a recording can answer. Every mode prints what
+  it read; nothing-matched, a silent side, zero items and an empty diff on an infinite page are exit 2,
+  never a pass. `html-structural-diff` now lists the first 10 links only on prod / only on cand in
+  `details`. The orchestrator's fixer/porter dispatch checklist now carries `cand_url`, `pages`,
+  `golden_dir` and the rule "measure with `probe`, verify with `gate`, never script a browser"; the
+  fixer, porter and qa say the same and report `probeGap` when `probe` could not answer; the triager
+  locates source files by name instead of reading them.
+
+### Added
+
+* **Autonomous migrations: confirm once, then run in a loop (plugin).** `discovery` now ends with a
+  single run contract (source, target, scope, definition of done, budgets, where the candidate is
+  measured, out of bounds, and who settles `as-is` / `upgrade`), persisted as `autonomy` in
+  `.parity/migration.json`. Once confirmed, the orchestrator never ends a turn with a question: every
+  former "ask the user" in the phase files is tagged `[ask:contract]`, `[ask:judgement]` (decided by
+  the policy and logged as `delegated`, or parked) or `[ask:hard-stop]` (parked). Parked questions
+  live in `.parity/questions.jsonl`; `/parity:decide` answers them; `/parity:status` lists them with
+  the delegated decisions taken. A new `Stop` hook (`hooks/autonomy-loop.mjs`) keeps the session
+  working while the contract is confirmed and work is left, with anti-spin rules: `stop_hook_active`,
+  three continuations with no progress event (then `stalled`), background agents, parked-only,
+  fix-round budget, usage-limit pause, and fail-open. Supervised mode and runs with no contract behave
+  as before. Agents report choices in `PARITY_RESULT.decisions` and return `blocked` instead of
+  asking. Round summaries are short and go to `.parity/rounds/<n>.md`; long waits are one blocking
+  `runner` command.
+
+### Added
+
+* **`parity run --timings`: where a run's time went.** Prints one line per capture (navigation,
+  load, networkidle, settle, probes, scroll with its skeleton wait, post-scroll, screenshot, box
+  tree, HTML), the stage totals, the concurrency reached, the slowest flow steps and the slowest
+  checks. Always recorded, additive: `PageCapture.timings`, `report.json` `timings.captures[]`, a
+  `cand-health` phase split out of `checks`, and `CheckResult.syncMs` (a check's own synchronous
+  time: `durationMs` of a check that does not await also contained the work of every check started
+  after it, so a 1 ms check read as 57 s).
+* **`parity run --flows none`: capture no flow.** For a fix loop that names its pages. The checks
+  that read a flow report `skipped` (never pass) and the run carries a `flows-skipped` caveat. An
+  empty `--flows` is still a typo. The fix-loop command and what each flag costs are in
+  `docs/cli.md` ("The migration fix loop").
+
+
+* **`parity timeline`: where a migration's time and tokens went.** Reads `<dir>/events.jsonl` and
+  prints wall-clock per phase and round; per agent type the count, total, median and share of
+  wall-clock, with the five longest runs; concurrency (time with 0, 1, 2, 3+ agents running);
+  `parity run` / `gate` measurement time; pauses and token switches; score against elapsed time;
+  and token use by agent type and run, kind (fresh input, cache read, cache creation, output), phase,
+  round and tool, read from the Claude Code transcripts the events point at. `--json`, `--since`,
+  `--round`, `--transcripts`, `--prices` (cost only when given). A start with no stop is listed as
+  "still running or never reported", a run whose transcript cannot be read is "not measured" (never 0),
+  and an empty or missing log exits 2 with "nothing recorded".
+* **Agent lifecycle events (plugin hook `emit-agent-lifecycle`).** `agent-start`, `agent-backgrounded`
+  and `agent-stop` are appended to `.parity/events.jsonl` during an active migration, from
+  `PreToolUse`/`PostToolUse`/`PostToolUseFailure` on the Agent tool and `SubagentStop`. Only a short
+  redacted task description is recorded, never the prompt. `parity run` and `parity gate` also append
+  a `measure` event when `.parity/` already exists (they never create it).
+* **Opt-in account-token failover for usage limits (plugin hooks).** With `PARITY_CLAUDE_TOKEN_DIR`
+  set to a directory of two or more token files (one per label, `active` symlink), a usage-limit
+  `StopFailure` marks the running label limited in `<dir>/.limits.json` (labels and reset times only,
+  mode 600), repoints `active` atomically to the next unlimited label in name order and resumes the
+  session at once with that token in the child's environment, emitting `token-switched`
+  (`{from, to, limitedUntil}`). A limited label is not reused before its reset, at most one switch
+  per label per hour, and when every label is limited the resumer waits for the earliest reset.
+  Without a pool nothing changes. Not used for Conductor cloud resumes.
+* **`parity gate`: a fast pre-commit regression gate.** Loads each page x viewport once (one browser,
+  sequential, primed like `run`) and compares status, server HTML size, new section-crash / hydration /
+  uncaught errors, page height after the scroll, interactive element count, server-rendered
+  first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of
+  the candidate itself. Exit 0 no regression with at least one page compared, 1 regression, 2 could not
+  judge (no baseline, cold or degraded candidate, nothing compared). `--update-baseline` accepts the
+  current state and refuses when a page is unjudgeable. `capturePage` gains an additive `lean` option
+  (skips vitals) and `PageCapture.gateProbe`; `fixer` and `porter` run the gate before every commit.
+* **`parity run` notices a local candidate that degrades mid-run.** Priming records each URL's
+  status, document bytes and time; after the passes the same URLs are re-requested once, in order,
+  and compared (tolerances in `TOLERANCES.candHealth`). When the server is found degraded, a
+  `cand-degraded` run caveat names the URLs with before/after numbers, one summary line is printed,
+  `report.json.candHealth` records it, and every candidate capture that carries its own evidence
+  (`PageCapture.candDegraded`, also in recordings) is withheld from all checks as `inconclusive`
+  (`withHealthyCand`, applied in `runAllChecks`, so `parity replay` agrees). Captures without such
+  evidence are judged live, and a consistent 404/500 is never treated as degradation. A local
+  candidate also gets 2 simultaneous capture contexts in the extra-vitals and visual passes (prod
+  keeps 4), and the link/SSR probes of `nav-links-health`, `footer-links-health`, `ssr-no-js`,
+  `favicon-parity`, `plp-sorting` and `plp-pagination` wait 60s on a local URL instead of aborting
+  after 8-15s, since an aborted request is what wedges a dev server's loader de-duplication.
+
+* **`parity capacity`** answers "may one more heavy agent start on this machine now, and how many
+  more?" so the orchestrator admits parallel fixers/porters by what the machine can carry instead
+  of a fixed 5. Measures cores, 1-minute load, available memory (macOS `vm_stat`, because
+  `os.freemem()` reads 2.0 GB where 5.3 GB is available; Linux `MemAvailable`, cgroup-capped),
+  swap and free disk, then `slots = min(max, memory, cpu, swap, disk)`. An unreadable input caps at
+  1 and is named, never read as headroom. Read-only; exit 0 admit, 1 no headroom, 2 could not
+  measure enough. The orchestrator checks it before each additional agent and removes a fixer's
+  worktree once its PR is merged or closed (disk was the binding constraint).
+
+* **`first-viewport-ssr` check (html module)** answers "is what the user sees in the first viewport
+  already in the server response, or does it arrive later?". A deferred header (a skeleton in the
+  server HTML that client JS fills in) passed `ssr-no-js` (the rest of the page carried the text)
+  and `lazy-section-presence` (the final DOM has the section on both sides). `capturePage` now
+  compares, per top-level section, the final DOM with the navigation response's raw HTML (text,
+  links, images, form fields; `<script>` payloads never count), matched by manifest key / landmark.
+  Cand defers a first-viewport section prod server-renders: `high`. Both sides defer it: `medium`
+  `first-viewport:improve:*`, worded as an improvement and left to the owner's `as-is` / `upgrade`
+  call; no cap, never critical. A localhost cand whose every judged section is deferred (the page
+  rendered client-side) is inconclusive. New optional `PageCapture.firstViewport`; older
+  recordings and `--golden` files parse unchanged and judge inconclusive. Tolerances in
+  `TOLERANCES.firstViewportSsr`.
+* **`click-blocker-parity` check (visual module)** answers "can the user click the page on the
+  candidate where they can on prod?". `capturePage` now samples a 5x5 grid of viewport points
+  with `elementFromPoint` (one `page.evaluate`, at first-visit state, before the autoscroll and
+  before any consent dismissal) and records the overlay each hit belongs to, whether it paints,
+  and what sits beneath it. An overlay that swallows clicks on cand only is `high` when it paints
+  nothing (a transparent layer is invisible to every pixel check), and also `high` when it is a
+  visible modal or scrim blocking at least half the grid (`visibleBlockHighShare`); `medium` below. New optional `PageCapture.clickProbe`; older recordings and `--golden` files
+  parse unchanged and judge inconclusive for this check. Tolerances in `TOLERANCES.clickProbe`.
+* **`parity run --record <dir>`** saves the exact input the checks ran on (captures with
+  html, resolved config, visual probes, screenshots incl. the prod noise-floor frame, and the
+  fetches the checks made) as a versioned recording, the input a later replay needs. The run's
+  result is unchanged. Contains full page HTML and screenshots: do not commit. See
+  `docs/reports.md`.
+* **Compared / passed counts per check and per module.** `CheckResult` gains optional `unit`,
+  `compared`, `passed` and `inconclusive`; `moduleVerdicts[]` gains `counts` (one row per unit) and
+  `checksCounting`. Populated for http-status-parity, html-structural-diff, network-summary-delta,
+  image-loading-health, lazy-section-presence, web-vitals-mobile, banner-aspect-ratio,
+  visual-regression-keyframes, purchase-journey-flow (and lighthouse-scores in `parity vitals`).
+  Rendered in the CLI summary, the HTML checks and **Why NN?** tables and the `parity pr` modules
+  table; `—` where a check or module does not count, `nothing compared` where it counted zero.
+  Reporting only: scores, statuses and findings are unchanged. Old `report.json` files still parse.
+* **`src/checks/tolerances.ts`** — one table of the pass/fail tolerances that were file-local
+  constants and inline literals across `src/checks` and `src/diff`, each with a unit, a basis
+  (`measured` / `spec` / `assumed`) and a note. No value changed.
+* **Route discovery without a sitemap.** With no usable `/sitemap.xml` and no
+  `--pages`, capture follows same-origin links (nav and footer first, then content,
+  two levels, `robots.txt`-respecting), groups them into templates and captures one
+  representative per template, capped. `migration-plan.json` gains `discovery`
+  (`sitemap` | `links` | `explicit`, profile + evidence, templates with example
+  URLs, what the cap left out). All plan additions are optional, so existing plans
+  still load and `parity plan merge` carries them.
+* **`parity replay <dir>`** re-runs the checks on a `--record` recording with no browser and scores
+  them with the same code as `parity run`. `--expect` / `--update-expected` pin the outcome (check
+  statuses, issue ids, verdict status) in `<dir>/expected.json`; exit 2 means nothing could be
+  judged (never a pass). A request the recording never saw fails the check and is named. A corpus
+  suite (`tests/corpus/corpus.test.ts`, `PARITY_CORPUS_DIR`) replays a directory of reviewed
+  recordings kept in a separate private repository. See `docs/reports.md`.
+* **Determinism test**: the same recording replayed twice must give identical checks, issues
+  (ids, severity, details, evidence), verdict and score, order included; the corpus suite repeats
+  that for every case.
+* **`parity run --golden <dir>`** uses the prod half of a `--record` recording as the reference
+  and captures only cand (`--prod` optional). Prod is not contacted at all: pages, flows, visual
+  probes and the resolved config come from the recording, cand is captured at exactly the
+  recording's page keys, and prod-origin `fetch` calls made by checks are served only from its
+  fetch log. A prod request the recording never saw is reported as `golden.staleRequests` in
+  `report.json` and exits 2. Validation (other prod origin, missing viewports, uncovered check
+  selection, empty golden, `--pages` outside the golden) exits 2 before any browser work. Recordings
+  now also carry the detected `platform` (optional; older recordings still load). See
+  `docs/cli.md`.
+* **`parity run` primes a local dev candidate** (`--cand` on localhost) before each capture pass:
+  every distinct candidate URL is requested once, sequentially, in a real page (90s cap, nothing
+  measured), so a dev server's first-request compile no longer happens under 4 concurrent
+  captures. A capture that still never answered (status 0) is retried once, sequentially, after
+  the pass (`PageCapture.retried`). When most warm-up/priming loads fail, the run warns at once and
+  adds a `cand-cold` run caveat. The priming cost is its own `prime-cand` timing line;
+  `report.json.candPrime` is new and additive. `--no-prime-cand` turns priming off. Remote
+  candidates and prod behave as before. See `docs/cli.md`.
+
+### Fixed
+
+* **A capture no longer waits out skeleton placeholders that never clear.** The autoscroll waited up
+  to 1.5 s per step for any placeholder in the document, and the screenshot wait 5 s: a page with a
+  few permanent placeholders (an image overlay) paid the whole cap on every step of every capture
+  (22-35 s of a 50 s capture on the storefront profiled). It now waits for placeholders that are
+  rendered and in the viewport, gives up on a kind that has used the cap more often than one of its
+  elements was seen to clear, spends at most 20 s per page, and ends the screenshot wait once nothing
+  is in flight and the page has not changed for 1.5 s; a resolving placeholder (request in flight, or
+  the page still changing) is waited for in full. A full `parity run --golden` took a median 287 s
+  against 404 s before. **Re-record a golden made before this**: a listing that used to be cut at the
+  45 s scroll budget now reaches the growth cap, so its pair is reported as not compared instead of as
+  a height difference between two captures cut at the same wall-clock.
+* **`plp-pagination` no longer files "page 2 identical to page 1" for a requested PLP that already
+  carries `?page=N`.** `--pages /category?page=2` handed the check a URL that was page 2 already, so
+  "page 1" was page 2 and a healthy site got a critical.
+
+* **`parity gate` was slow and reported regressions on an unchanged storefront.** Measured on a real
+  production build served locally (8 cells, no code change between runs): ~200 s per run, and three
+  cells `regressed` on page height (a listing and a search that append products on scroll read
+  15 102, 28 498 or 41 564 px depending on how many batches landed). Two causes. (1) The scroll
+  waited up to 1.5 s per step for "skeleton" placeholders, matched document-wide; a placeholder that
+  never clears (an image overlay) made every step cost the cap: ~30 s on a home page that does not
+  grow. (2) Height and element count were read after a walk that stopped on "the height stopped
+  rising", plus a visit to the bottom that requested one more batch which landed after the reads.
+  The gate now scrolls to a FIXED depth (`TOLERANCES.scrollGrowth.gateDepthViewports`, 4 viewport
+  heights), skips the skeleton wait and the bottom visit, and reads height and counts there, so the
+  reading does not depend on what the page would append or how fast it answers. Same build: 5 of 5
+  readings identical on 7 of 8 cells (the eighth within 0.5%), 8 cells in ~27 s. A baseline recorded
+  before this (no `scroll.depth`) is not comparable: height and element count come out
+  `inconclusive` ("re-record the baseline"), never `regressed`. New rule: rendered controls in the
+  first viewport (`viewportDropRel` / `viewportDropMin`), which catches a header that is still in the
+  DOM but hidden. Additive: `ScrollGrowth.stoppedBy` gains `depth`, `ScrollGrowth.depthViewports`,
+  `gateProbe.viewportInteractive`, baseline `scroll.depth` and `viewportInteractive` (all default
+  null). The full `run` capture is unchanged.
+
+* **Pages that append content on scroll no longer make two captures of the same page disagree.**
+  Infinite-scroll listings gave different heights, element counts, srcset tallies and request volumes
+  on every run (batches landing depends on timing), so `visual:height` (up to `high`),
+  `html-structural`, `image-loading-health`, `network-summary-delta` and `parity gate` reported
+  regressions on an unchanged candidate, and a listing at mobile cost 45 s while the scroll chased
+  a page that kept growing. The autoscroll now counts growth events (rises of at least half a
+  viewport while scrolled to the bottom), records `PageCapture.scrollGrowth`, and stops after a
+  fixed number of them (6; 3 in `gate`): events, not time, so both sides stop after the same number
+  of batches. A pair with an unbounded side gets no height finding and its count deltas are
+  inconclusive; `gate` compares the height and interactive count read at the stop only when both
+  captures stopped at the cap, else the cell is `inconclusive`. Older recordings and baselines
+  without the field are judged as before (gate: those two rules are not judged against an
+  unbounded capture).
+* **`html-structural-diff` no longer reports `scripts: 81→7` as `high` on a staging/local candidate
+  without the tag manager.** The inline `<script>`s prod has and the candidate lacks (written by the
+  tag manager and pixels) are set aside and listed in `html-structural:staging-vendors`, as the
+  third-party scripts already were; scripts with a first-party `src` and inline scripts the candidate
+  has more of still count. `--cand-is-production` is unchanged.
+
+* **A dev-server candidate no longer fails the run on numbers the dev server itself produces.**
+  `cache-coverage` ("22 cacheable requests are not cached", hit rate down 54 points),
+  `network-summary-delta` (request volume 7x prod) and `web-vitals-mobile` were filed live against
+  a Vite dev server, while the `cand-dev-server` caveat said those numbers were not representative.
+  When cand is on a loopback host AND its captures show the dev toolchain (`/@vite/client`,
+  `/@react-refresh`, `/@id/`, `/node_modules/.vite/`, Next/webpack HMR, raw `/src/*.tsx` requests,
+  or the dev client tag in the HTML), the cand-derived findings of those checks, of
+  `lighthouse-opportunities`, of `lighthouse-scores` (performance category only) and of
+  `cookie-cep-modal-cls` are `inconclusive`: kept with a note, out of the score, check `warn`
+  rather than `fail`, pairs counted as inconclusive. A request that 404s, a lost deco section, an
+  accessibility score drop etc. stay live. A production build served on localhost is NOT a dev
+  server and keeps every finding (it now gets an info `cand-local-build` caveat instead of
+  `cand-dev-server`). The verdict is derived from the recorded captures, so `replay` / `--golden`
+  agree; no new recorded field.
+
+* **The compared / passed counts agree across checks again.** Three changes that each assumed
+  the others were already in: a pair a not-captured guard (`withCapturedPairs`) withholds now
+  lands in the check's `inconclusive` count (a check that does not count stays uncounted);
+  `visual-regression-keyframes` counts a height-differs page as compared-and-not-passed and every
+  other `failed` page as inconclusive, even when a live `visual:sections` finding names it, so the
+  check agrees with the "N not compared" split line; and the page-height severity scale moved
+  into `TOLERANCES.visual` (`heightLowMaxPx`, `heightLowMaxPct`, `heightHighMinPct`). No tolerance
+  value changed.
+
+* **A candidate page that was never captured is no longer a status divergence.**
+  A capture that recorded no HTTP answer (status 0: timeout, refused connection)
+  made `http-status-parity` file a critical `prod=200 cand=0`. It is now one
+  inconclusive `http-status:not-captured:<page>` finding naming the side and the
+  capture's duration, the pair is not counted as compared and the check is `warn`.
+  Pair-diffing checks with no HTML guard (console, network summary, web vitals,
+  redirects, third-party scripts, analytics beacon) withhold such a pair through
+  `withCapturedPairs`. The run gains a `cand-pages-not-captured` /
+  `prod-pages-not-captured` caveat listing the paths. A real 404/500 is unchanged.
+* **A section crash is no longer labelled `[hydration]`.** The console classifier
+  matched `/hydrat/` and the `useDevice`/`usePlatform` hook names anywhere in the
+  message. Hydration now means React's own messages (and minified #418/#423/#425);
+  an error-boundary crash is `[section-crash]`, same severity, with the section
+  and thrown error in the summary and a note that stack line numbers come from the
+  capture-time build. Issue ids are unchanged.
+* **A page-height difference is a finding.** Same width, different height was an
+  inconclusive low issue that cost nothing, so a candidate missing half a page
+  could out-score one that matched. It is now `visual:height:<page>` (low under
+  50 px and 2%, high from 10% of prod's height), still without a pixel diff, and
+  `visual:inconclusive:<page>` is no longer emitted for those pages. The run
+  summary splits not-compared pages (`height differs` / `not captured` / `other`).
+  Scores of runs with such pages go down; that is intended.
+* **`Issue.page` is the `path::viewport` key everywhere.** plp-pagination,
+  plp-sorting, not-found-parity, pdp-breadcrumbs, pdp-gallery-related,
+  cookie-cep-modal-cls, footer-links-health and http-status orphans filed a full
+  URL; it moved to `details`.
+* **`parity capture` no longer inventories placeholders as if they were the page.**
+  On a deco (Fresh + htmx) content site the plan listed 4 of the home page's 10
+  sections, 2 pages of a 13-route site, one section twice, and names that
+  contradicted the markup (an about-us block named `cta-banner`, video embeds
+  `testimonials-carousel`, a blog listing typed `plp`). Four causes, each fixed:
+  - Sections are found by what the page declares: `data-manifest-key` /
+    `data-section` give the component its name and a `liveType`, with
+    `nameFrom: "manifest"`; guessed names are `nameFrom: "heuristic"` and the LLM
+    relabel pass never touches a declared one.
+  - One component per live section: a lazy wrapper holding only the section is
+    recorded as `wrapperSelector`, and the list/slides inside a section become its
+    `children` rather than sibling rows.
+  - Deferred sections are resolved before inventory (scroll, then a direct request
+    of the `hx-get` URL, nested, depth-capped). Each component records
+    `deferred: rendered | fetched`; each page records a `deferral` with counts and
+    the unresolved selectors, and `complete: false` marks a partial inventory.
+    `parity html` resolves them too (`--no-resolve-deferred` opts out).
+  - Per-component screenshots cropped the shared full-page capture at
+    viewport-relative coordinates after scrolling the component into view, so every
+    component below the first screen showed the wrong region (a neighbouring
+    section). The crop now uses page coordinates.
+* **Page kind has evidence.** A storefront kind (`plp`, `pdp`) is only assigned on
+  a `commerce` site profile; a content site's listing or about page is `other`.
+  `pages[].kindEvidence` records the decision. `category-auto` no longer hard-codes
+  `plp`.
+* **`checks[]`, and the `issues[]` derived from it, are in registration order** instead of
+  completion order, so `report.json` and the JSONL stream no longer reorder between runs of the
+  same input. Results still land in the crash-safety array as each check finishes.
+
+### Changed
+
+* **A missing tag manager is one finding per page, not four checks' worth.** `analytics-beacon-parity`
+  reports `analytics-beacon:tag-manager-absent:<page>` when prod loaded the GTM container and cand did
+  not, naming the container and the tags that go with it (replaces the per-tag
+  `analytics-beacon:missing:*` ids on that page; with the container present on cand they are
+  unchanged). `third-party-scripts-parity` lowers analytics/marketing vendor origins explained by it
+  to `low` + `inconclusive` (other missing origins keep `high`), and `html-structural-diff`
+  discounts those vendors' `<script>` tags from the script count and lists them once in
+  `html-structural:tag-manager-scripts`. Shared helper: `checks/lib/tag-manager.ts`.
+* **A local dev server counts as a staging host** (`localhost`, `127.0.0.0/8`, `[::1]`,
+  `*.localhost`, prod not local), so the existing staging leniency applies there without a noindex
+  signal; `--cand-is-production` turns it off. On a dev server the consolidated tag-manager finding
+  is `low` + `inconclusive`.
+
+* **`parity run`'s visual module runs on the `parity heatmap` engine — no LLM.**
+  The old pass sent screenshot pairs to a vision model and filed what it said.
+  On real runs it invented findings — a stat card on neither side, prod and cand
+  swapped, a "section empty" that was a lazy load mid-flight — and a different set
+  each run, so the score was not reproducible. Now every visual issue is a
+  measured region: zero-tolerance pixel diff with prod's own motion masked out,
+  named by the box-tree delta under it (`[offset] button "Grab Yours Now!" sits
+  18px further down than prod (rect.offsetY: 572px → 590px)`). Same pages in,
+  same findings out. Severity per region: `horizontal-overflow` high,
+  `image-source` low, otherwise high ≥ 50,000 differing px, medium ≥ 2,500,
+  low below; a uniform horizontal shift of several items of one list (a
+  carousel track at a different position) is low. A page that cannot be compared (different heights, fonts loading,
+  too much motion) is `failed` → an inconclusive issue, never a pass; a pass
+  that compared nothing is flagged as such, and `parityOk` needs ≥ 1 page.
+* **Visual Diff tab** shows prod · cand · diff and the element/property/px list,
+  with a `parity heatmap` command per page. Its visual prompt is the heatmap's
+  findings in `parity heatmap`'s report shape. Visual Diff and Prompt LLM tabs
+  are no longer hidden without an LLM.
+* `report.json` is additive: `visualDiff.results[]` gains `engine`, `findings`,
+  `diffPixels`, `noiseFloorPixels`, `maskedCoverage`, `reason`; old reports with
+  LLM `differences` still render.
+* The visual pass captures at `deviceScaleFactor: 1` (what `parity heatmap`
+  compares) and no longer turns itself off when no LLM provider is configured.
+* `parity heatmap` attributes the cand-side region of a moved element (where cand
+  put it) instead of reporting it `unattributed`.
+
+### Removed
+
+* The vision-model visual diff (`src/llm/visual-semantic-diff.ts`) and its
+  cross-run verdict cache. `--no-cache` / `--clear-cache` are kept as no-ops so
+  existing scripts still parse.
+
 ## [0.28.1] — 2026-08-24
 
 ### Fixed

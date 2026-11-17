@@ -41,14 +41,14 @@ function prodUrl(): string | undefined {
 }
 
 /** Disposition of a plan component — mirrors plan.ts so the library view agrees
- *  with the board on what "done" means. settled = verified or skipped. */
+ *  with the board on what "done" means. settled = verified, skipped or vanished. */
 function dispositionOf(c: {
   status?: string;
   verified?: boolean;
   reference?: unknown;
 }): "build" | "validate" | "upgrade" | "as-is" | "settled" {
   if (c.status === "pending" || c.status === "partial") return "build";
-  if (c.status === "skipped") return "settled";
+  if (c.status === "skipped" || c.status === "vanished") return "settled";
   if (c.status === "as-is") return "as-is";
   if (c.verified) return "settled";
   if (c.status === "upgrade") return c.reference ? "validate" : "upgrade";

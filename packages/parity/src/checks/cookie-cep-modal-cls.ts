@@ -1,8 +1,11 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
+import { captureKey } from "./lib/pairing.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
-const CLS_HIGH_THRESHOLD = 0.1;
-const CLS_REGRESSION_RATIO = 1.5;
+const CLS_HIGH_THRESHOLD = TOLERANCES.geometry.cookieModalClsHigh.value;
+const CLS_REGRESSION_RATIO = TOLERANCES.geometry.cookieModalClsRatio.value;
 
 /**
  * Surface CLS regressions caused by late-rendered modals (cookie banners,
@@ -37,7 +40,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
         category: "performance",
         check: "cookie-cep-modal-cls",
         summary: `[${cand.viewport}] CLS subiu de ${prodCls.toFixed(2)} (prod) para ${candCls.toFixed(2)} (cand) em página com modal — provável regressão de banner cookies/CEP`,
-        page: cand.url,
+        page: captureKey(cand),
+        details: `Page URL: ${cand.url}`,
         evidence: cand.screenshotPath ? [{ kind: "screenshot", path: cand.screenshotPath }] : [],
       });
     } else if (prodCls > 0 && candCls / prodCls > CLS_REGRESSION_RATIO) {
@@ -47,7 +51,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
         category: "performance",
         check: "cookie-cep-modal-cls",
         summary: `[${cand.viewport}] CLS piorou ${((candCls / prodCls - 1) * 100).toFixed(0)}%: ${prodCls.toFixed(2)} → ${candCls.toFixed(2)}`,
-        page: cand.url,
+        page: captureKey(cand),
+        details: `Page URL: ${cand.url}`,
       });
     }
   }
@@ -65,17 +70,23 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
           category: "performance",
           check: "cookie-cep-modal-cls",
           summary: `[${page.viewport}] CLS=${cls.toFixed(2)} em página com modal — banner cookies/CEP pode estar deslocando layout`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
     }
   }
 
-  const status: CheckResult["status"] = issues.some(
-    (i) => i.severity === "critical" || i.severity === "high",
+  // CLS on a dev server includes the flash of unstyled content while HMR-injected CSS lands, a
+  // shift a production build does not have; every finding here is a cand CLS read.
+  const reported = isCandDevServer(ctx.candPages, ctx.candIsProduction)
+    ? issues.map(asDevServerInconclusive)
+    : issues;
+  const status: CheckResult["status"] = reported.some(
+    (i) => !i.inconclusive && (i.severity === "critical" || i.severity === "high"),
   )
     ? "fail"
-    : issues.length > 0
+    : reported.length > 0
       ? "warn"
       : "pass";
 
@@ -84,8 +95,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
     status,
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${issues.length} issue(s)`,
-    issues,
+    summary: `${reported.length} issue(s)`,
+    issues: reported,
   };
 }
 

@@ -6,10 +6,26 @@ Read `.parity/migration.json` from the current directory or any parent.
 Report: phase, round, source.kind, target.name, parity.lastScore, component
 **the source cut** — `source.snapshot.sha` (short) and how many source
 commits have landed since `source.reconciledTo.sha ?? source.snapshot.sha`
-(`git -C <source.repo> rev-list --count <base>..@{upstream}`, via `runner`) —
+(`parity drift --json`, via `runner` — read `commits`; exit 2 means it could not tell, so report the error `message`, never a zero) —
 or say plainly that no cut was recorded, which means drift cannot be
 reconciled by diff; component
 counts (done / pending / total) from the `status` rows in the sibling
-`.parity/migration-plan.json`, and the last 3 open `parity-migrate` issues
-(via `gh issue list --label parity-migrate --limit 3`). Route the gh call
-through `runner`.
+`.parity/migration-plan.json`, `qa.fixMode`, and the last 3 open QA cards on the
+board (`parity studio tasks --repo <target.repo> --search "[QA]" --limit 3`).
+Route that call through `runner`.
+
+Also show **the capacity line**: `parity capacity --json --dir <target.dir> --max
+<budget.maxParallel, default 5>` through `runner`, reporting `slots`, `limitedBy` and
+`advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",
+not an error).
+
+Also show **the autonomy block**, from `.parity/migration.json` and the files beside it:
+`autonomy.mode`, `confirmedAt`, `decisions`/`onDoubt`; the **open parked questions**
+(`.parity/questions.jsonl`, last line per id; each with id, question, `applied` default
+and what it `blocks`, and a count of any malformed lines — a line that does not parse is
+a question nobody will see); the **delegated decisions taken** (`state.decisions` entries
+with `delegated: true`, each with its reason and whether it is reversible); and the last
+`stalled` / `run-parked` event if it is newer than the last progress event. Answer a
+question with `/parity:decide <id> <answer>`.
+
+For where the time and tokens went, point at `parity timeline --dir <target.dir>/.parity` (through `runner`); do not summarise the event log yourself.

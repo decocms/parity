@@ -18,6 +18,13 @@ import type { ConsoleEntry, Issue, Severity } from "../types/schema.ts";
  * Errors are deduplicated by classification + a normalized text key, so a
  * single re-thrown error doesn't create 20 issues.
  */
+/**
+ * Lines `capturePage` writes into the page's console log when parity itself gave up — the outer
+ * deadline or a crashed browser. They are our measurement failing, not the site erroring: filed
+ * as `[generic]` they became a "console error" card on every slow page of a sweep.
+ */
+const MEASUREMENT_FAILURE = /^\[(capture-timeout|browser-disconnected)\]/;
+
 export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] {
   const seen = new Map<string, { issue: Issue; count: number; firstEntry: ConsoleEntry }>();
   for (const entry of entries) {
@@ -43,6 +50,7 @@ export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] 
         check: "audit-console",
         summary: `[${cls}] ${truncate(entry.text, 200)}`,
         details: detailsFor(cls, entry),
+        ...(MEASUREMENT_FAILURE.test(entry.text) ? { inconclusive: true } : {}),
       },
     });
   }
@@ -67,6 +75,7 @@ function severityFor(cls: ConsoleClass, type: ConsoleEntry["type"]): Severity {
   if (type === "warning") return "low";
   switch (cls) {
     case "hydration":
+    case "section-crash":
       return "critical";
     case "csp":
       return "high";
@@ -98,6 +107,10 @@ const HINTS: Record<ConsoleClass, string> = {
     "Causas comuns no Deco: useDevice() no client (não tem userAgent do SSR), Date.now() ou " +
     "Math.random() no render, dangerouslySetInnerHTML usando dados da request. Ações: encapsular " +
     "código client-only em useEffect, usar mesma seed nos dois lados, ou suppressHydrationWarning.",
+  "section-crash":
+    "A section or component threw while rendering and an error boundary caught it. This is a render " +
+    "error in that component, not a server/client mismatch: fix the thrown error named in the message. " +
+    "Line numbers come from the build at capture time and may be stale against the working tree.",
   csp:
     "Content-Security-Policy bloqueou um recurso. Adicionar o host à diretiva relevante " +
     "(script-src, connect-src, img-src, etc) ou remover o recurso. Atenção: bloqueio do " +

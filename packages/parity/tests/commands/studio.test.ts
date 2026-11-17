@@ -44,8 +44,13 @@ function board(items: StudioTask[], opts: { automations?: string[]; prsFail?: bo
     switch (name) {
       case "TASK_BOARD_ITEM_LIST":
         return { items, repos: ["acme/site"], columns: COLUMNS } as T;
-      case "TASK_BOARD_AUTOMATION_LIST":
-        return { automations: (opts.automations ?? []).map((columnKey) => ({ columnKey })) } as T;
+      case "AUTOMATION_LIST":
+        return {
+          automations: (opts.automations ?? []).map((column_key) => ({
+            active: true,
+            board_triggers: [{ type: "board_column_transition", column_key }],
+          })),
+        } as T;
       case "TASK_BOARD_COMMENT_LIST":
         return {
           comments: [

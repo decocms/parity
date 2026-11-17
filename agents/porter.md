@@ -8,7 +8,14 @@ tools: [Bash, Read, Write, Edit, Grep, Glob]
 
 You receive:
 - `component`: `{name, file, role, scope, origin}` from migration-plan.json —
-  `file` is a repo-relative path INSIDE `source_dir` when the source defines it
+  `file` is a repo-relative path INSIDE `source_dir` when the source defines it.
+  Read the optional capture fields too: `nameFrom: "manifest"` means `liveType`
+  (a section's source path as the live page declared it) is the truth about what
+  the section is, `"heuristic"` means the name is a guess to check against the
+  capture; `deferred: "fetched"` means the markup came from a direct request of
+  the lazy section, and `children` are parts of this component (a list, its
+  slides), not separate work. A page whose `deferral.complete` is false is missing
+  sections: say so instead of treating its component list as complete.
 - `source_dir`: the ORIGINAL repo, when one exists. Null means live-only, a mode the
   user explicitly opted into; anything else means the original code is on disk.
 - `source_project`: path to `source-project.json` from the capture, when one was
@@ -18,8 +25,12 @@ You receive:
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
 - `target`: `{name, dir}` — the target repo and tech
+- `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
 - `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+- `knowledge_paths` (optional): extra references to load with it — e.g.
+  `skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
+  They override the target playbook's VTEX-only commerce examples.
 
 ## Where the truth is — READ THIS FIRST
 
@@ -52,10 +63,62 @@ from one screenshot.
 showed that no source file defines) tiers 4 and 5 are all you have. Say so in
 `notes` so nobody later mistakes a redraw for a translation.
 
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
+## Before EVERY commit: `parity gate`
+
+```
+parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
+```
+
+Run it through your own shell. Exit 0 = nothing that was fine before is broken
+(and at least one page was compared). Exit 1 = **do not commit**: the output names the
+page, viewport and reason (a new section crash, a page 500 px shorter, a section that
+lost its server HTML, an overlay blocking clicks); fix it or revert the change, then
+re-run. Exit 2 with "no baseline" = the orchestrator did not record one: do NOT skip the gate, set `gates: "fail"` and `needs: "gate-baseline"` in your `PARITY_RESULT` and stop. Any other exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
+compared): restart or warm the candidate and re-run ONCE; if it is still 2, report the
+page as `unverified` in your reply instead of committing blind. When the commit
+deliberately changes a page for the better and the gate passed, accept it with
+`parity gate ... --update-baseline` so the next change is judged against the new state.
+
+Why: a fixer once edited for 40 minutes and the full run, minutes later, showed the round
+had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
+round. The gate is seconds per page on a warm preview (on a listing that appends on scroll it was ~200 s before the fixed-depth scroll; if it takes minutes, say so in your result) and judges against the candidate's own last
+accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
+drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
+
 ## What you produce
 
 A COMMITTED set of files in the target repo. After writing, run the target's
-`gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash. Only signal done
+`gates` (e.g. `yarn quality:guard`, `bun run check`) via Bash, in the listed
+order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
@@ -81,13 +144,28 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    `source_dir === null` do you build from the capture alone. The framework changes
    (Preact/Fresh → React, signals → hooks, `hx-*` → handlers); the structure, class
    names, spacing and breakpoints port directly.
+   **Behaviour ports too, and it is not decoration you add later:** hover and
+   focus states, the duration and easing of a transition, how a drawer opens and
+   closes, whether a carousel autoplays and how far an arrow advances, what happens
+   on touch that does not happen on a pointer. For an interactive component read
+   the source's CSS **and** its handlers, and port each category in
+   `skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
+   CSS-only at the source — reimplementing it in JS costs both fidelity and INP.
+   Do not assume the pipeline will catch a miss: capture freezes animations and
+   resets every carousel to slide 0, so no screenshot in this tool has seen one.
 2. **Obey `conventions.rules` exactly.** For FastStore: only `--fs-*` tokens,
    never `:global()` in `.module.scss`, always mobile-first, i18n for every
    visible string, close the 3-point invariant (index.tsx + CMS schema +
    whitelist). **`src/components/index.tsx` MUST `export default` the
    `CUSTOM_COMPONENTS` map** (keyed by `$componentKey`), not only named exports —
    FastStore default-imports it and the build fails otherwise. For TanStack:
-   Tailwind utilities, export in index.tsx + schema.
+   Tailwind utilities, export in index.tsx + schema. **Overlays (drawer, sheet,
+   modal, minicart) must not change page width on open/close**: scroll lock removes
+   the scrollbar and the page jumps. Set `scrollbar-gutter: stable` on `html` while
+   the lock is active (or pad by the scrollbar width) — not permanently, which
+   narrows every page where the scrollbar is overlay/hidden; never hide the
+   scrollbar without compensating. Details:
+   `skills/knowledge/ui/interaction-fidelity.md` §4.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
@@ -117,8 +195,51 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    aspect-ratio box or `min-h-[Npx]` (with a `md:` variant when the desktop height
    differs). A section that renders blank until hydration IS the CLS.
 10. **The schema is an admin interface, not a type** — `@title` on every field,
-   group past ~8 fields, a union instead of a free string when the values are known,
-   and no visible copy hardcoded past ~25 chars (it belongs in the schema so the
-   client can edit it). This is the exact ruler `triager` grades you with
-   (`agents/triager.md`, editability + CMS-legibility checks) — meet it now, not
-   after it becomes an issue.
+   `@titleBy` on every array item type (without it the Studio labels every row
+   `Item 1`, `Item 2`), the right widget/`@format` for image, video, colour,
+   rich-text, date and secret fields, group past ~8 fields, a union instead of a
+   free string when the values are known, and no visible copy hardcoded past ~25
+   chars (it belongs in the schema so the client can edit it). Four shapes break
+   the form in ways no screenshot or HTML diff can see — two sibling fields
+   sharing one anonymous inline type, an array linked by a typed key instead of
+   nested, a resolved array that is `Array<T | null>` at runtime, and a section
+   that renders blank on empty `Props`. Full rules, tag table and widget table:
+   `skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
+   with (`agents/triager.md`, editability + CMS-legibility checks) — meet it now,
+   not after it becomes an issue.
+11. **CMS-authored HTML is untrusted input.** If the port converts an `innerHTML`
+   into `dangerouslySetInnerHTML`, or renders an `html`/rich-text CMS field, the
+   string must go through an allowlist sanitizer — port the source's if it has
+   one. `skills/knowledge/security/cms-html.md`.
+
+## Checkpoint your work — usage limits happen
+
+A usage limit can end your turn mid-edit, and an edit that lives only in a
+working tree is invisible to `/parity:resume`: the task gets re-dispatched
+from scratch, and your work is found by hand or not at all. So commit as you
+go, on your own branch:
+
+- After the first edit that compiles, and again before every long operation
+  (build, gates, `parity section`, a browser or Lighthouse run):
+  `git add <your files> && git commit -m "wip(porter): <task>"`, where `<task>`
+  is the issue number, component or section you were given. That subject line
+  is how a resume finds the owner. A pre-commit hook that rejects a half-done
+  state is fine — retry at the next checkpoint; never `--no-verify`.
+- Never push a `wip` commit. Before your real commit (or before replying, if
+  your task leaves committing to someone else), fold them:
+  `git reset --soft <the commit before your first wip>`. The commit rules
+  above still hold for what lands.
+- Dispatched onto a branch that already carries `wip(porter): …` commits or
+  uncommitted edits? That is your interrupted previous run. Read `git log` and
+  `git diff` first and continue from there; do not start over.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

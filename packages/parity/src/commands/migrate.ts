@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import chalk from "chalk";
 import open from "open";
 import type { Page } from "playwright";
@@ -12,20 +12,41 @@ import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type Platform, type SiteProfile, detectPlatform } from "../learned/platform.ts";
 import {
+  type FetchBytesOrReason,
   browserFetchBytes,
   collectSiteAssets,
+  cssUrls,
+  downloadComponentImages,
   downloadSiteAssets,
+  newComponentImageBudget,
   nodeFetchBytes,
+  pickLargestImage,
 } from "../migrate/assets.ts";
 import { browserFetchText } from "../migrate/browser-fetch.ts";
+import {
+  type DeferralReport,
+  resolveDeferredContent,
+  trackDeferredFromStart,
+} from "../migrate/deferred.ts";
+import {
+  type PlanDiscovery,
+  autoUrlRejection,
+  decidePageKind,
+  discoverRoutesFromLinks,
+  fetchRobotsViaPage,
+  siteProfileWithEvidence,
+} from "../migrate/routes.ts";
 import {
   isGlobalRole,
   planComponentDedup,
   structuralSignatures,
   toMigratedComponent,
+  type ViewportCapture,
+  viewportDeltas,
 } from "../migrate/bundle.ts";
+import { captureSectionArtifacts, captureSectionScreenshot } from "../engine/section-capture.ts";
 import { jsonExporter } from "../migrate/exporters/json.ts";
 import { markdownExporter } from "../migrate/exporters/markdown.ts";
 import { htmlExporter } from "../migrate/exporters/html.ts";
@@ -71,6 +92,7 @@ import {
 } from "../migrate/vtex/runtime.ts";
 import { captureInteractions } from "../migrate/interactions.ts";
 import type {
+  ComponentViewportVariant,
   MigratedComponent,
   MigratedPage,
   MigrationBundle,
@@ -99,8 +121,17 @@ export interface MigrateOptions {
   viewport: string;
   /** Comma-separated viewports for theme + site screenshots (default: --viewport). */
   viewports?: string;
+  /** Also capture each component at the non-primary --viewports, keeping only what differs. */
+  componentViewports?: boolean;
+  /** Save each component's images into its capture dir (`imageFiles`), so a vanished component can be rebuilt. */
+  downloadComponentAssets?: boolean;
   /** Extra pages to sample from the sitemap by kind, e.g. "plp=2,pdp=2,other=3,search=1". */
   sample?: string;
+  /**
+   * Playwright storageState file. Capture reads one site, so one file — the
+   * per-side split of `section`/`heatmap` has no second side here.
+   */
+  storageState?: string;
   format: string;
   outDir: string;
   target?: string;
@@ -124,6 +155,10 @@ interface ResolvedPage {
   path: string;
   url: string;
   kind: PageKind;
+  /** Why this kind; see `decidePageKind`. */
+  kindEvidence?: string;
+  /** Link-discovery template this page represents. */
+  template?: string;
 }
 
 export async function migrateCommand(opts: MigrateOptions): Promise<number> {
@@ -133,7 +168,8 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     return 2;
   }
   // Multi-viewport for theme + site screenshots. Defaults to --viewport; the
-  // primary (first) viewport is used for component capture (Phase 3).
+  // primary (first) viewport is used for component capture (Phase 3), and the
+  // rest only with --component-viewports — N× the browser time per page.
   const viewports = (opts.viewports ? opts.viewports.split(",") : [opts.viewport])
     .map((v) => parseViewport(v.trim()))
     .filter((v): v is Viewport => Boolean(v));
@@ -142,6 +178,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     return 2;
   }
   const primaryViewport = viewports[0]!;
+  if (opts.componentViewports && viewports.length < 2) {
+    console.warn(
+      chalk.yellow("  ! --component-viewports needs a second viewport in --viewports; ignored."),
+    );
+  }
   if (!isValidUrl(opts.url)) {
     console.error(chalk.red(`--url inválido: ${opts.url}`));
     return 2;
@@ -228,6 +269,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   const runDir = resolve(opts.outDir, host);
   mkdirSync(runDir, { recursive: true });
 
+  const auth = opts.storageState ? { storageState: opts.storageState } : {};
   const browser = await launchBrowser({ headless: true });
   try {
     // ── Phase 1: THEME + ASSETS ─────────────────────────────────────
@@ -265,7 +307,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
-        const ctx = await newContext(browser, { viewport: vp });
+        const ctx = await newContext(browser, { viewport: vp, keepMotion: true, ...auth });
         const page = await ctx.newPage();
         try {
           await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -348,30 +390,90 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     // ── Phase 2: SITEMAP ────────────────────────────────────────────
     const sitemapPath = resolve(runDir, "sitemap.json");
     let resolvedPages: ResolvedPage[];
+    let discovery: PlanDiscovery | undefined;
     if (!opts.refresh && existsSync(sitemapPath)) {
-      resolvedPages = readJson<{ pages: ResolvedPage[] }>(sitemapPath)!.pages;
+      const cached = readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!;
+      resolvedPages = cached.pages;
+      discovery = cached.discovery;
       console.log(chalk.dim(`  phase 2 sitemap: cached (${resolvedPages.length} page(s))`));
     } else {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
       // Discover through the BROWSER (bypasses bot 403s that would degrade a
       // bare node fetch to home-only).
-      const ctx = await newContext(browser, { viewport: primaryViewport });
+      const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
       const page = await ctx.newPage();
       let sitemapUrls: string[] = [];
+      let linkDiscovery: Awaited<ReturnType<typeof discoverRoutesFromLinks>> | null = null;
+      let profile: SiteProfile = "commerce";
+      let profileEvidence = "";
+      let autoPages: NonNullable<PlanDiscovery["autoPages"]> = {};
       try {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
-        resolvedPages = await resolvePages(page, opts.url, pageTokens, homeHtml, platform);
+        ({ profile, evidence: profileEvidence } = siteProfileWithEvidence(opts.url, homeHtml));
+        ({ pages: resolvedPages, auto: autoPages } = await resolvePages(
+          page,
+          opts.url,
+          pageTokens,
+          homeHtml,
+          platform,
+          profile,
+          profileEvidence,
+        ));
         sitemapUrls = await discoverSitemapUrls(page, opts.url);
+        // No sitemap and no pinned page list: the site's own navigation is the
+        // next best map. Read AFTER lazy content resolved — a deferred header
+        // or footer is exactly where the links are.
+        if (sitemapUrls.length === 0 && !opts.pages) {
+          await resolveDeferredContent(page, () =>
+            settlePage(page, { fonts: false, layoutStable: false }),
+          );
+          const renderedHtml = await page.content().catch(() => homeHtml);
+          const robots = await fetchRobotsViaPage(page, new URL(opts.url).origin);
+          linkDiscovery = await discoverRoutesFromLinks(page, opts.url, renderedHtml, robots);
+        }
       } finally {
         await page.close().catch(() => undefined);
         await ctx.close().catch(() => undefined);
       }
       const classified = sitemapUrls.slice(0, 500).map((u) => ({ url: u, kind: kindOf(u) }));
-      // Sample extra pages per kind (incl. institutional) from the sitemap.
-      const sampled = sampleFromSitemap(classified, parseSample(opts.sample), resolvedPages);
-      resolvedPages = [...resolvedPages, ...sampled].slice(0, MAX_PAGES);
+      // Sample extra pages per kind (incl. institutional) from the sitemap. The
+      // sampling BUCKETS stay URL-shape based (that is what picks a variety of
+      // pages); the kind the plan records is decided afterwards, with evidence.
+      const sampled = sampleFromSitemap(classified, parseSample(opts.sample), resolvedPages).map(
+        (p) => ({ ...p, ...decidePageKind(pathOf(p.url), profile, profileEvidence) }),
+      );
+      resolvedPages = [...resolvedPages, ...sampled];
+      if (linkDiscovery) {
+        const have = new Set(resolvedPages.map((p) => pathOf(p.url)));
+        for (const r of linkDiscovery.representatives) {
+          if (have.has(r.path)) continue;
+          have.add(r.path);
+          resolvedPages.push({
+            path: r.path,
+            url: r.url,
+            template: r.template,
+            ...(() => {
+              const d = decidePageKind(r.path, profile, profileEvidence);
+              return { kind: d.kind, kindEvidence: d.evidence };
+            })(),
+          });
+        }
+        console.log(
+          chalk.dim(
+            `  phase 2 links: no sitemap — ${linkDiscovery.discovery.discovered} same-origin path(s) in ${linkDiscovery.discovery.templates.length} template(s), ${linkDiscovery.representatives.length} sampled${linkDiscovery.discovery.cap.templatesDropped ? ` (${linkDiscovery.discovery.cap.templatesDropped} template(s) over the cap of ${linkDiscovery.discovery.cap.limit} NOT captured)` : ""}`,
+          ),
+        );
+      }
+      resolvedPages = resolvedPages.slice(0, MAX_PAGES);
+      discovery = {
+        pages: sitemapUrls.length ? "sitemap" : linkDiscovery ? "links" : "explicit",
+        siteProfile: profile,
+        profileEvidence,
+        ...(Object.keys(autoPages).length ? { autoPages } : {}),
+        ...(linkDiscovery ? { links: linkDiscovery.discovery } : {}),
+      };
       if (sampled.length) {
         const byKind = sampled.reduce<Record<string, number>>((a, p) => {
           a[p.kind] = (a[p.kind] ?? 0) + 1;
@@ -383,7 +485,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       }
       writeFileSync(
         sitemapPath,
-        `${JSON.stringify({ pages: resolvedPages, sitemapUrls: classified }, null, 2)}\n`,
+        `${JSON.stringify({ pages: resolvedPages, sitemapUrls: classified, discovery }, null, 2)}\n`,
         "utf8",
       );
     }
@@ -426,6 +528,9 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           // no --source) we keep the self-gating scrape (`readVtexBlockTree`
           // returns null off VTEX IO), preserving the original behaviour.
           vtexScrape: opts.source ? source.kind === "vtex-io" : true,
+          auth,
+          extraViewports: opts.componentViewports ? viewports.slice(1) : [],
+          downloadComponentAssets: opts.downloadComponentAssets ?? false,
         },
       ));
       writeFileSync(
@@ -456,6 +561,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       theme,
       assets,
       vtex: vtexBlocks ? { blocks: vtexBlocks, map: mapVtexBlocksToFastStore(vtexBlocks) } : undefined,
+      ...(discovery ? { discovery } : {}),
       pages,
       components,
     };
@@ -590,6 +696,11 @@ async function capturePages(
     baseUrl: string;
     /** Read the VTEX-IO `window.__RUNTIME__` block tree. Default true (self-gates off VTEX). */
     vtexScrape: boolean;
+    auth: { storageState?: string };
+    /** Non-primary viewports to re-capture each component at (`--component-viewports`). */
+    extraViewports: Viewport[];
+    /** Save each component's images next to it (`imageFiles`). */
+    downloadComponentAssets: boolean;
   },
 ): Promise<{
   pages: MigratedPage[];
@@ -604,15 +715,55 @@ async function capturePages(
   // treePath) — so institutional/PLP/PDP content is captured, not just home's.
   const blocksByPath = new Map<string, VtexBlock>();
   const contentMap: Record<string, string> = {};
+  const imageBudget = cfg.downloadComponentAssets ? newComponentImageBudget() : null;
+  let imageMs = 0;
 
   for (const target of resolvedPages) {
-    const ctx = await newContext(browser, { viewport });
+    const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
+    const fetchImage: FetchBytesOrReason = async (url) => {
+      const viaPage = await browserFetchBytes(page, url);
+      if (viaPage) return viaPage;
+      // CDN images are usually cross-origin without CORS, so the in-page fetch
+      // cannot read them. The context's request client has no CORS and sends
+      // the same cookies (--storage-state), unlike a bare node fetch.
+      try {
+        const res = await ctx.request.get(url, { timeout: 15_000 });
+        if (!res.ok()) return { error: `HTTP ${res.status()}` };
+        return { buf: await res.body(), contentType: res.headers()["content-type"] ?? null };
+      } catch (e) {
+        return { error: String((e as Error).message ?? e).split("\n")[0]! };
+      }
+    };
     const pageComponents: MigratedComponent[] = [];
+    // Everything captured on THIS page, globals included (they are captured on
+    // the first page they appear on, so that is where their variants come from).
+    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    let deferral: DeferralReport | undefined;
     try {
+      // Before the first byte, so sections the page's own loader swaps in early are labelled too.
+      await trackDeferredFromStart(page);
       await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-      await settlePage(page, { fonts: false, layoutStable: false });
+      // Deferred sections are resolved BEFORE anything is inventoried: an
+      // inventory of the first paint lists placeholders and calls it a page.
+      deferral = await resolveDeferredContent(page, () =>
+        settlePage(page, { fonts: false, layoutStable: false }),
+      );
+      if (deferral.found > 0) {
+        console.log(
+          chalk.dim(
+            `  ${target.path}: ${deferral.found} deferred placeholder(s) — ${deferral.resolvedByScroll} by scroll, ${deferral.resolvedByFetch} fetched, ${deferral.unresolved.length} unresolved`,
+          ),
+        );
+      }
+      if (deferral.unresolved.length > 0) {
+        console.warn(
+          chalk.yellow(
+            `  ⚠ ${target.path}: ${deferral.unresolved.length} deferred section(s) could NOT be resolved — this page's inventory is PARTIAL (${deferral.unresolved.map((u) => `${u.selector}: ${u.reason}`).join("; ")})`,
+          ),
+        );
+      }
 
       let detected = await detectComponents(page, { llm: cfg.llm });
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
@@ -650,10 +801,47 @@ async function capturePages(
           theme.tokens,
           repeated,
         );
+        if (imageBudget) {
+          const t0 = Date.now();
+          // `assets.images` flattens every srcset width; re-read per <img> so
+          // only the largest width of each picture is fetched.
+          const imgs = await page
+            .evaluate((sel: string) => {
+              const root = document.querySelector(sel);
+              return Array.from(root?.querySelectorAll("img") ?? []).map((img) => ({
+                src: img.getAttribute("src"),
+                srcset: img.getAttribute("srcset"),
+              }));
+            }, component.selector)
+            .catch(() => null);
+          const picks = imgs?.map((i) => pickLargestImage(i.src, i.srcset));
+          const keep = picks
+            ? picks.flatMap((p) => (p.keep ? [p.keep] : []))
+            : extracted.assets.images;
+          migrated.imageFiles = await downloadComponentImages(
+            [...keep, ...extracted.assets.backgroundImages.flatMap(cssUrls)],
+            page.url(),
+            componentDir,
+            cfg.runDir,
+            fetchImage,
+            imageBudget,
+            picks?.flatMap((p) => p.smaller) ?? [],
+          );
+          imageMs += Date.now() - t0;
+        }
         components.push(migrated);
+        capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
       }
-      pages.push({ url: target.url, path: target.path, kind: target.kind, components: pageComponents });
+      pages.push({
+        url: target.url,
+        path: target.path,
+        kind: target.kind,
+        components: pageComponents,
+        ...(target.kindEvidence ? { kindEvidence: target.kindEvidence } : {}),
+        ...(target.template ? { template: target.template } : {}),
+        ...(deferral ? { deferral } : {}),
+      });
 
       // VTEX IO block tree + content for THIS page (merged across pages).
       const pageBlocks = cfg.vtexScrape ? await readVtexBlockTree(page) : null;
@@ -678,6 +866,31 @@ async function capturePages(
       await page.close().catch(() => undefined);
       await ctx.close().catch(() => undefined);
     }
+    if (cfg.extraViewports.length && capturedHere.length) {
+      await captureViewportVariants(
+        browser,
+        target.url,
+        cfg.extraViewports,
+        capturedHere,
+        cfg.runDir,
+        cfg.auth,
+      );
+    }
+  }
+  if (imageBudget) {
+    const unsaved = [...imageBudget.byUrl.values()].filter((f) => !f.path).length;
+    const failed = unsaved - imageBudget.capped;
+    console.log(
+      chalk.dim(
+        `  phase 3 components: ${imageBudget.files} component image(s) saved (${(imageBudget.bytes / 1024 / 1024).toFixed(1)} MB, ${failed} failed) in ${(imageMs / 1000).toFixed(1)}s`,
+      ),
+    );
+    if (imageBudget.capped)
+      console.log(
+        chalk.yellow(
+          `  ⚠ component images: per-run cap hit (${imageBudget.maxFiles} files / ${Math.round(imageBudget.maxBytes / 1024 / 1024)} MB) — ${imageBudget.capped} URL(s) NOT saved, listed per component in imageFiles[].error`,
+        ),
+      );
   }
   return {
     pages,
@@ -689,26 +902,175 @@ async function capturePages(
   };
 }
 
-async function resolvePages(
+/**
+ * `--component-viewports`: re-open the page at each extra viewport and read
+ * every component captured at the primary through the SAME selector — no
+ * re-detection, so a variant is always "this component, at that width", never
+ * whatever the detector happens to call it there. Only deltas are kept
+ * (`viewportDeltas`), so identical HTML costs nothing in the bundle.
+ */
+export async function captureViewportVariants(
+  browser: Awaited<ReturnType<typeof launchBrowser>>,
+  url: string,
+  extraViewports: Viewport[],
+  captured: { migrated: MigratedComponent; componentDir: string }[],
+  runDir: string,
+  auth: { storageState?: string } = {},
+): Promise<void> {
+  const perComponent = captured.map(() => [] as ViewportCapture[]);
+  for (const vp of extraViewports) {
+    let ctx: Awaited<ReturnType<typeof newContext>> | undefined;
+    let page: Page | undefined;
+    let done = 0;
+    try {
+      ctx = await newContext(browser, { viewport: vp, ...auth });
+      page = await ctx.newPage();
+      await trackDeferredFromStart(page);
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+      // Same resolution as the primary pass: the selectors being re-read point
+      // into deferred content, which does not exist here until it is resolved.
+      const vpPage = page;
+      await resolveDeferredContent(vpPage, () =>
+        settlePage(vpPage, { fonts: false, layoutStable: false }),
+      );
+      const pageScreenshot = await page
+        .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
+        .catch(() => undefined);
+      for (const [i, { migrated, componentDir }] of captured.entries()) {
+        const art = await captureSectionArtifacts(page, {
+          selector: migrated.selector,
+          wantHtml: true,
+          wantStyles: false,
+          wantCssSource: false,
+        });
+        if (art.html === null) {
+          // Only a selector that matched nothing means "not rendered here".
+          // Any other null is a read that failed, and calling it absent would
+          // turn a capture failure into a fact about the design.
+          perComponent[i]!.push(
+            art.htmlNoMatch
+              ? { viewport: vp, status: "absent" }
+              : { viewport: vp, status: "failed", reason: art.htmlError ?? "HTML read failed" },
+          );
+          done++;
+          continue;
+        }
+        const shot = resolve(componentDir, vp, "screenshot.png");
+        mkdirSync(resolve(componentDir, vp), { recursive: true });
+        const err = await captureSectionScreenshot(page, migrated.selector, shot, pageScreenshot);
+        perComponent[i]!.push({
+          viewport: vp,
+          status: "ok",
+          html: art.html,
+          screenshot: !err && existsSync(shot) ? readFileSync(shot) : null,
+        });
+        done++;
+      }
+    } catch (err) {
+      // One viewport that will not load (timeout, crashed context) must not
+      // abort a capture whose primary pass already succeeded. Every component
+      // not yet read at this viewport is recorded as failed, never as absent.
+      const reason = `${vp} load failed: ${(err as Error).message.split("\n")[0]}`;
+      console.warn(chalk.yellow(`  ! --component-viewports: ${url} — ${reason}; skipped`));
+      for (let i = done; i < captured.length; i++) {
+        perComponent[i]!.push({ viewport: vp, status: "failed", reason });
+      }
+    } finally {
+      await page?.close().catch(() => undefined);
+      await ctx?.close().catch(() => undefined);
+    }
+  }
+  for (const [i, { migrated, componentDir }] of captured.entries()) {
+    const primaryShot = existsSync(migrated.screenshotPath)
+      ? readFileSync(migrated.screenshotPath)
+      : null;
+    const deltas = viewportDeltas({ html: migrated.html, screenshot: primaryShot }, perComponent[i]!);
+    const variants: ComponentViewportVariant[] = [];
+    for (const vp of extraViewports) {
+      const dir = resolve(componentDir, vp);
+      const d = deltas.find((x) => x.viewport === vp);
+      // Nothing differs, or nothing was read: no files to keep.
+      if (!d || d.absent || d.failed) rmSync(dir, { recursive: true, force: true });
+      if (!d) continue;
+      if (d.html !== undefined) writeFileSync(resolve(dir, "component.html"), d.html, "utf8");
+      if (!d.keepScreenshot) rmSync(resolve(dir, "screenshot.png"), { force: true });
+      variants.push({
+        viewport: vp,
+        ...(d.absent ? { absent: true as const } : {}),
+        ...(d.failed ? { failed: d.failed } : {}),
+        ...(d.html !== undefined ? { html: d.html } : {}),
+        ...(d.keepScreenshot
+          ? { screenshotPath: relative(runDir, resolve(dir, "screenshot.png")) }
+          : {}),
+      });
+    }
+    if (variants.length) migrated.viewportVariants = variants;
+  }
+}
+
+export async function resolvePages(
   page: Page,
   baseUrl: string,
   tokens: string[],
   homeHtml: string,
   platform: Platform,
-): Promise<ResolvedPage[]> {
+  profile: SiteProfile,
+  profileEvidence: string,
+): Promise<{ pages: ResolvedPage[]; auto: NonNullable<PlanDiscovery["autoPages"]> }> {
   const out: ResolvedPage[] = [];
+  const auto: NonNullable<PlanDiscovery["autoPages"]> = {};
+  const origin = new URL(baseUrl).origin;
+  const notFound = (token: string, tried: string[], reason: string) => {
+    auto.notFound = [...(auto.notFound ?? []), { token, tried, reason }];
+    console.warn(
+      chalk.yellow(`  ⚠ ${token}: ${reason}${tried.length ? ` (tried ${tried.join(", ")})` : ""}`),
+    );
+  };
+  // An auto-detected URL becomes a page row only if it is a real, same-origin path that answers
+  // 2xx. `browserFetchText` returns null for non-2xx.
+  const usable = async (url: string): Promise<string | null> =>
+    autoUrlRejection(url, origin) ??
+    ((await browserFetchText(page, url)) === null ? "did not answer 2xx" : null);
+  const withKind = (path: string, url: string): ResolvedPage => {
+    const d = decidePageKind(pathOf(url), profile, profileEvidence);
+    return { path, url, kind: d.kind, kindEvidence: d.evidence };
+  };
+  // On a content site there is no category or product page to detect: skip both, and say so.
+  const autoTokens = tokens.filter((t) => t === "category-auto" || t === "pdp-auto");
+  const skipAuto = profile === "content" && autoTokens.length > 0;
+  if (skipAuto) {
+    auto.skipped = {
+      tokens: [...new Set(autoTokens)],
+      reason: `site profile is content (${profileEvidence}); there is no category or product page to auto-detect`,
+    };
+    console.log(chalk.dim(`  ${auto.skipped.tokens.join(", ")}: skipped — ${auto.skipped.reason}`));
+  }
+
   // PLP comes from the home HTML we already loaded via the browser — no fetch.
-  const plp = pickPlpFromHomeHtml(homeHtml, baseUrl);
+  const plpCandidate = skipAuto ? null : pickPlpFromHomeHtml(homeHtml, baseUrl);
+  let plp: string | null = null;
+  let plpTried: string[] = [];
+  if (plpCandidate) {
+    plpTried = [plpCandidate];
+    const why = await usable(plpCandidate);
+    if (why === null) plp = plpCandidate;
+    else plpTried = [`${plpCandidate} (${why})`];
+  }
 
   for (const token of tokens) {
     if (token === "category-auto") {
-      if (plp) out.push({ path: token, url: plp, kind: "plp" });
-      else console.warn(chalk.yellow("  ⚠ category-auto: nenhuma PLP descoberta na home"));
+      if (skipAuto) continue;
+      // Hard-coded "plp" here used to label whatever the home linked to as a
+      // storefront category, on a blog as much as on a store.
+      if (plp) out.push(withKind(token, plp));
+      else notFound(token, plpTried, "no valid category page found on the home page");
       continue;
     }
     if (token === "pdp-auto") {
+      if (skipAuto) continue;
       if (!plp) {
-        console.warn(chalk.yellow("  ⚠ pdp-auto: sem PLP pra derivar PDP"));
+        notFound(token, [], "no category page to derive a product page from");
         continue;
       }
       // Navigate + read the RENDERED PLP DOM (client-rendered product grids
@@ -722,18 +1084,33 @@ async function resolvePages(
         html = await browserFetchText(page, plp);
       }
       const pdp = html ? firstProductHref(html, plp, platform) : null;
-      if (pdp) out.push({ path: token, url: pdp, kind: "pdp" });
-      else console.warn(chalk.yellow("  ⚠ pdp-auto: nenhum produto encontrado na PLP"));
+      const why = pdp ? await usable(pdp) : "no product link on the category page";
+      if (pdp && why === null)
+        out.push({
+          path: token,
+          url: pdp,
+          kind: "pdp",
+          kindEvidence: "first product link on the PLP found by pdp-auto",
+        });
+      else notFound(token, pdp ? [`${pdp} (${why})`] : [plp], why ?? "no product found");
       continue;
     }
     try {
       const url = new URL(token, baseUrl).toString();
-      out.push({ path: token, url, kind: kindOf(url) });
+      out.push(withKind(token, url));
     } catch {
       /* skip unparseable literal */
     }
   }
-  return out;
+  return { pages: out, auto };
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    return url;
+  }
 }
 
 /** Fetch + parse sitemap.xml through the browser (follows one index level). */
@@ -856,6 +1233,19 @@ function printResults(runDir: string, bundle: MigrationBundle): void {
     );
   }
   console.log(chalk.dim(`  pages:    ${bundle.pages.map((p) => p.kind).join(", ") || "—"}`));
+  if (bundle.discovery)
+    console.log(
+      chalk.dim(
+        `  found by: ${bundle.discovery.pages}${bundle.discovery.siteProfile ? ` · profile ${bundle.discovery.siteProfile}` : ""}`,
+      ),
+    );
+  const partial = bundle.pages.filter((p) => p.deferral && !p.deferral.complete);
+  if (partial.length)
+    console.log(
+      chalk.yellow(
+        `  ⚠ PARTIAL inventory on ${partial.length} page(s): ${partial.map((p) => `${p.path} (${p.deferral!.unresolved.length} unresolved)`).join(", ")} — see migration-plan.json pages[].deferral`,
+      ),
+    );
   console.log(chalk.dim(`  out:      ${runDir}`));
   console.log("");
   console.log(chalk.bold(`  ${bundle.components.length} component(s):`));

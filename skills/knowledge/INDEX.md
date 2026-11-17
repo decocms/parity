@@ -13,6 +13,8 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/tanstack/jsx-migration.md` | Preact → React JSX, class → className, Fragment, forwardRef |
 | `skills/knowledge/tanstack/search.md` | Intelligent Search, autocomplete, useSuggestions, search params |
 | `skills/knowledge/tanstack/typescript-fixes.md` | TS errors that don't break build, gen.ts not to edit |
+| `skills/knowledge/tanstack/on-demand.md` | Cart/user/session API call on every page load or F5, per-user data making the HTML uncacheable, minicart/account/search drawer content in the initial bundle, a skeleton flashing on a drawer that should open instantly. Any commerce backend |
+| `skills/knowledge/tanstack/lazy-bundle-cache.md` | After the matching `perf/*` file, on a deco TanStack target: PDP shows the wrong variant after `?variant=` (Lazy section cached per path), a Lazy SEO section causing PLP CLS, entry chunk holding async sections (`sections.gen.ts` fallbacks), `@decocms` code in the client bundle, listing carried twice in SSR, caching that cannot be validated on a preview or PSI always measuring a MISS |
 | `skills/knowledge/tanstack/responsive-device.md` | Mobile layout on desktop, header wrong for ~5min, React #418/#419, any use of `useDevice`/`isMobile` to pick markup |
 
 ## VTEX
@@ -22,7 +24,13 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/vtex/apps-porting.md` | Mapping VTEX IO blocks to components |
 | `skills/knowledge/vtex/fetch-cache.md` | SWR in-memory cache for VTEX API calls |
 | `skills/knowledge/vtex/invoke.md` | Server functions, createServerFn, CORS, invoke.gen.ts |
-| `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections |
+| `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections (the on-demand pattern itself: `tanstack/on-demand.md`) |
+
+## Commerce backends (non-VTEX)
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/commerce/nuvemshop.md` | Target `tanstack-deco` whose commerce backend is Nuvemshop/Tiendanube — listing/search API limits, category handles, login/account without a customer API, checkout options, catalogue import, `403 cf-mitigated` on server-side calls |
 
 ## Performance
 
@@ -34,6 +42,40 @@ the whole directory. Each entry: path | when to load.
 | `skills/knowledge/perf/edge-caching.md` | Cache-Control, staleTime, cache profiles |
 | `skills/knowledge/perf/n-plus-1.md` | N+1 API calls in loaders, batching |
 | `skills/knowledge/perf/variant-selection.md` | Variant change performance, replaceState |
+
+## UI & behaviour
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/ui/interaction-fidelity.md` | Porting or reviewing an interactive component — hover/focus/disabled states, transition timing, carousel behaviour, drawer/modal open-close, body scroll lock, focus trap, mobile gestures, sticky header, toasts. Also when feedback says "the hover is different", "it feels different on mobile", "the menu closes weird" |
+| `skills/knowledge/ui/preflight-ua-defaults.md` | Source does not reset UA styles (FastStore v4, hand-written themes) and the target uses Tailwind preflight — button labels 0.5px off, tap highlight differs, iOS input zooms on focus, hover sticks/does not stick after a tap |
+
+## CMS
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12 |
+
+## Security
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/security/cms-html.md` | A port converts `innerHTML` to `dangerouslySetInnerHTML`, a section renders an `html`/rich-text CMS field, or JSON-LD is built from authored strings |
+
+## FastStore
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/faststore/rendering-split.md` | Porting a page/route to FastStore Next — what renders SSR vs CSR, App Router route groups, ISR literals, a listing page that hangs on first byte |
+| `skills/knowledge/faststore/bundle-and-sections.md` | Registering a ported section (sync / sync+layout / lazy), a route's initial JS too large, `unused-javascript` pointing at our own chunks |
+| `skills/knowledge/faststore/graphql-extensions.md` | Adding a field the platform API lacks, codegen errors pointing at files you did not touch, a resolver override that behaves as if unregistered |
+| `skills/knowledge/faststore/seo-metadata.md` | `generateMetadata`, a wrong or double-branded `<title>`, JSON-LD, sitemap/robots on a FastStore target |
+
+## Analytics
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/analytics/gtm-porting.md` | Carrying a tag container, pixels or a cookie banner across a migration; a third-party-scripts or analytics-beacon gap; tracking volume dropping after cutover |
 
 ## Parity
 

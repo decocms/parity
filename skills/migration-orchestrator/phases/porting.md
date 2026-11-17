@@ -41,9 +41,20 @@ them:
    - Dispatch one batch per group of components whose write sets are pairwise
      disjoint. Anything touching a shared registration file goes **sequentially**,
      last, after the independent work has landed.
+   - Collision sets the groups; the machine sets how many start at once. Before
+     starting each porter beyond the first in a batch, run through `runner`
+     `parity capacity --json --dir <target.dir> --max <budget.maxParallel, default 5>`
+     and start it only when `admit` is true; when false, wait for a running porter to
+     finish and re-check; exit 2 means run one at a time and say which input
+     (`unknown`) could not be read. Each porter runs a dev server and a headless
+     Chromium, and the load average already counts the ones running.
    - In practice a batch of 6-8 independent sections is safe, and two components
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.
+
+**Every `porter` prompt carries the checklist in `triage-fix.md` ("What EVERY ... dispatch prompt
+must carry"):** `cand_url` (own preview port), `pages`, `golden_dir`, a recorded gate baseline, and
+"measure with `parity probe`, verify with `parity gate`; never write a browser script".
 
 When a porter signals done, record **where the component came from** as well as
 its status:
@@ -77,9 +88,14 @@ ones legitimately built from the capture.
 After all `pending` are `done`: advance to `build-green`.
 
 ### build-green
-Via `runner`: run the target's build command. If it fails, spawn a `builder`.
-Repeat until `runner` reports exit 0. Cap at 3 attempts before escalating to
-the user.
+Via `runner`: run the target's build command, with the tool in
+`conventions.packageManager` (`skills/migration-orchestrator/package-manager.md`).
+A failing install or a peer-dependency error before any edit is that rule's
+section 3, not a job for `builder`. If it fails, spawn a `builder`.
+Repeat until `runner` reports exit 0. Cap at 3 attempts, then `[ask:judgement]`
+the build is red: park it with the last error (`blocks`: everything after
+`build-green`) and `run-parked` only if nothing else can advance — a red build
+leaves nothing downstream to measure.
 
 ### nav-strategy
 Migrated sites arrive with plain `<a href>` everywhere → every navigation is a

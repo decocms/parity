@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { MigrationPlan, PlanComponent } from "../../src/migrate/plan.ts";
 import { buildDeckModel } from "../../src/report/deck-model.ts";
 import type { Issue, Run } from "../../src/types/schema.ts";
 
@@ -164,5 +165,97 @@ describe("buildDeckModel (#289)", () => {
       { module: "html", score: 62, status: "fail", tone: "bad" },
       { module: "e2e", score: 100, status: "pass", tone: "good" },
     ]);
+  });
+});
+
+function plan(over: Partial<MigrationPlan> = {}): MigrationPlan {
+  const row = (name: string, scope: "global" | "page", status: PlanComponent["status"]) =>
+    ({
+      name,
+      role: name.toLowerCase(),
+      scope,
+      origin: "both",
+      status,
+      file: null,
+    }) as PlanComponent;
+  return {
+    url: "https://prod.example/",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    source: { kind: "deco", label: "deco", dir: null, notes: [] },
+    target: { name: "tanstack" },
+    pages: [
+      { path: "/", kind: "home", components: ["Hero", "shelf"] },
+      { path: "/p", kind: "pdp", components: ["BuyBox", "Shelf", "Header"] },
+    ],
+    components: [
+      row("Header", "global", "done"),
+      row("Footer", "global", "pending"),
+      row("Hero", "page", "upgrade"),
+      row("Shelf", "page", "as-is"),
+      row("BuyBox", "page", "partial"),
+      row("Orphan", "page", "pending"),
+    ],
+    ...over,
+  } as MigrationPlan;
+}
+
+describe("buildDeckModel blocks (#291)", () => {
+  it("leaves blocks null when no plan was read, so nothing implies coverage", () => {
+    expect(buildDeckModel(run()).blocks).toBeNull();
+  });
+
+  it("groups every plan row into global, its pages, or unassigned — none dropped", () => {
+    const b = buildDeckModel(run(), plan()).blocks;
+    // Floor: the plan has 6 rows; an empty read must not pass the per-zone assertions below.
+    expect(b?.rows).toHaveLength(6);
+    const zones = Object.fromEntries((b?.zones ?? []).map((z) => [z.zone, z.components]));
+    expect(zones).toEqual({
+      global: ["Header", "Footer"],
+      // Page membership matches case/separator-insensitively, like the rest of the plan reads.
+      "/": ["Hero", "Shelf"],
+      // A global row listed on a page stays in `global` — counted once, not twice.
+      "/p": ["BuyBox", "Shelf"],
+      unassigned: ["Orphan"],
+    });
+    const placed = new Set((b?.zones ?? []).flatMap((z) => z.components));
+    expect([...placed].sort()).toEqual((b?.rows ?? []).map((r) => r.component).sort());
+  });
+
+  it("scores a zone by done + upgrade only — as-is and partial are not parity", () => {
+    const b = buildDeckModel(run(), plan()).blocks;
+    const score = (zone: string) => b?.zones.find((z) => z.zone === zone)?.settled;
+    expect(score("global")).toBe(1);
+    expect(score("/")).toBe(1);
+    expect(score("/p")).toBe(0);
+    expect(b?.rows.find((r) => r.component === "Shelf")?.tone).toBe("warn");
+  });
+
+  it("puts a vanished row in the amber band — shipped disabled is not parity", () => {
+    const p = plan();
+    const shelf = p.components.find((c) => c.name === "Shelf");
+    if (!shelf) throw new Error("fixture lost Shelf");
+    shelf.status = "vanished";
+    const b = buildDeckModel(run(), p).blocks;
+    expect(b?.rows.find((r) => r.component === "Shelf")?.tone).toBe("warn");
+    expect(b?.zones.find((z) => z.zone === "/")?.settled).toBe(1);
+  });
+
+  it("carries the hand-written note and the recorded verdict, and invents neither", () => {
+    const p = plan();
+    const hero = p.components.find((c) => c.name === "Hero");
+    if (!hero) throw new Error("fixture lost Hero");
+    hero.reference = { url: "", selector: null, note: "new carousel" };
+    hero.verified = { at: "2026-01-01", verdict: "pass", against: "reference" };
+    const rows = buildDeckModel(run(), p).blocks?.rows ?? [];
+    expect(rows.find((r) => r.component === "Hero")).toMatchObject({
+      note: "new carousel",
+      verified: "pass",
+    });
+    expect(rows.find((r) => r.component === "Footer")).toMatchObject({ note: "", verified: null });
+  });
+
+  it("returns an empty block set, not null, for a plan with no components", () => {
+    const b = buildDeckModel(run(), plan({ components: [], pages: [] })).blocks;
+    expect(b).toEqual({ rows: [], zones: [] });
   });
 });

@@ -1,5 +1,6 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
 
 const NOT_FOUND_PATH_REGEX = /\/this-page-definitely-does-not-exist|\/__parity-404-test/i;
 const NOT_FOUND_TEXT_PATTERNS = [
@@ -47,7 +48,8 @@ export function notFoundParity(ctx: CheckContext): CheckResult {
         category: "functional",
         check: "not-found-parity",
         summary: `URL inválida retornou HTTP ${page.status} (esperado 404) — catch-all rota incorreta`,
-        page: page.url,
+        page: captureKey(page),
+        details: `Page URL: ${page.url}`,
       });
     }
     if (!hasNotFoundText(page)) {
@@ -57,7 +59,8 @@ export function notFoundParity(ctx: CheckContext): CheckResult {
         category: "functional",
         check: "not-found-parity",
         summary: "Página 404 não tem mensagem de erro reconhecível — UX prejudicada",
-        page: page.url,
+        page: captureKey(page),
+        details: `Page URL: ${page.url}`,
       });
     }
   } else {
@@ -74,7 +77,8 @@ export function notFoundParity(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "not-found-parity",
           summary: `[${viewport}] URL inválida retornou HTTP ${c.status} em cand (prod retornou 404) — catch-all rota incorreta`,
-          page: c.url,
+          page: captureKey(c),
+          details: `Page URL: ${c.url}`,
         });
       } else if (p.status !== 404 && c.status === 404) {
         issues.push({
@@ -83,7 +87,8 @@ export function notFoundParity(ctx: CheckContext): CheckResult {
           category: "functional",
           check: "not-found-parity",
           summary: `[${viewport}] URL inválida retornou HTTP ${p.status} em prod (cand retornou 404) — prod pode ter catch-all 200`,
-          page: p.url,
+          page: captureKey(p),
+          details: `Page URL: ${p.url}`,
         });
       }
 

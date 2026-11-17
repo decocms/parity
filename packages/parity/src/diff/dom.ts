@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { collapseWhitespace, normalizeForCompare } from "../engine/normalize.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface DomCounts {
   h1: number;
@@ -27,7 +28,7 @@ export interface MetaSeo {
  *  the kind of image where aspect-ratio regressions matter (heroes,
  *  category banners, full-width carousel slides). PDP product images and
  *  shelf thumbnails fall well below this threshold and aren't compared. */
-export const BANNER_WIDTH_THRESHOLD = 600;
+export const BANNER_WIDTH_THRESHOLD = TOLERANCES.geometry.bannerWidthPx.value;
 
 /** Sections whose nested images are always compared regardless of width.
  *  Captures legacy markup that doesn't declare width/height on banners. */
@@ -171,7 +172,15 @@ export function snapshotDom(html: string): DomSnapshot {
     total: imgs.length,
     withSrcset: imgs.filter((_, el) => Boolean($(el).attr("srcset"))).length,
     withAlt: imgs.filter((_, el) => Boolean($(el).attr("alt"))).length,
-    withoutAlt: imgs.filter((_, el) => !$(el).attr("alt")).length,
+    // Missing, not empty: alt="" is how a decorative image is marked correctly (WCAG H67), and
+    // counting it made this audit report 29/45 where axe found one real miss. Images hidden from
+    // assistive tech (aria-hidden, role=presentation/none) need no alt either.
+    withoutAlt: imgs.filter((_, el) => {
+      const $el = $(el);
+      if ($el.attr("alt") !== undefined) return false;
+      if ($el.attr("aria-hidden") === "true") return false;
+      return !/^(presentation|none)$/.test($el.attr("role") ?? "");
+    }).length,
     src: imgs
       .map((_, el) => $(el).attr("src") ?? "")
       .get()
@@ -233,7 +242,7 @@ export interface DomDiffOptions {
 }
 
 export function diffDom(prod: DomSnapshot, cand: DomSnapshot, opts: DomDiffOptions = {}): DomDiff {
-  const tol = opts.countTolerance ?? 2;
+  const tol = opts.countTolerance ?? TOLERANCES.imagesDom.domCountTolerance.value;
   const countsDelta: DomDiff["countsDelta"] = {};
   let anyFailed = false;
   for (const key of Object.keys(prod.counts) as (keyof DomCounts)[]) {

@@ -1,15 +1,27 @@
-import type { BrowserContext, Page, Response } from "playwright";
+import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
 import type {
+  ClickProbe,
   ConsoleEntry,
+  FirstViewportProbe,
   NetworkEntry,
   PageCapture,
+  CaptureTimings,
+  ScrollGrowth,
   Side,
   Viewport,
   WebVitalStat,
   WebVitals,
   WebVitalsStats,
 } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
+import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
+import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
+import { acceptCookieBanner } from "./cookie-banner.ts";
+import { readFirstViewportProbe } from "./first-viewport-probe.ts";
+import { summarizeScrollGrowth } from "./scroll-growth.ts";
+import { fingerprintVariant } from "./variant.ts";
+import { warmBeforeCapture } from "./vitals-warm.ts";
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
 const DEBUG_START = Date.now();
@@ -48,6 +60,29 @@ export function clsWindowReducer(
 }
 
 /**
+ * TTFB off a Navigation Timing entry, the way web-vitals' onTTFB reads it:
+ * relative to `activationStart`, so a prerendered page doesn't report the
+ * prerender's fetch time. `cached` flags a document served from the browser's
+ * HTTP cache (`deliveryType: "cache"`, or zero bytes transferred for a
+ * non-empty body) — `responseStart` is then ~1ms and says nothing about the
+ * server, so the value is kept but labelled rather than compared as-is
+ * (issue #190). Exported for unit testing; inlined into VITALS_INIT_SCRIPT via
+ * toString() like `clsWindowReducer`.
+ */
+export function navigationTtfb(nav: {
+  responseStart: number;
+  activationStart?: number;
+  transferSize?: number;
+  encodedBodySize?: number;
+  deliveryType?: string;
+}): { ttfb: number; cached: boolean } {
+  const ttfb = Math.max(0, nav.responseStart - (nav.activationStart || 0));
+  const cached =
+    nav.deliveryType === "cache" || (nav.transferSize === 0 && (nav.encodedBodySize || 0) > 0);
+  return { ttfb, cached };
+}
+
+/**
  * Inline collector that runs inside the page to capture Core Web Vitals
  * via PerformanceObserver. Uses a window-attached object that we read
  * via page.evaluate after navigation settles.
@@ -60,8 +95,13 @@ const VITALS_INIT_SCRIPT = `
 
     // TTFB
     try {
+      const navigationTtfb = ${navigationTtfb.toString()};
       const nav = performance.getEntriesByType('navigation')[0];
-      if (nav) window.__parity_vitals.ttfb = nav.responseStart;
+      if (nav) {
+        const t = navigationTtfb(nav);
+        window.__parity_vitals.ttfb = t.ttfb;
+        if (t.cached) window.__parity_vitals.ttfbCached = true;
+      }
     } catch (e) {}
 
     // LCP
@@ -117,19 +157,45 @@ export async function installVitalsCollector(ctx: BrowserContext): Promise<void>
 }
 
 /**
+ * `newContext` + `installVitalsCollector`, closing the context if the install
+ * throws — a context leaked on that path keeps its Chromium renderer alive for
+ * the rest of the crawl (the orphaned-browser OOMs, exit 137).
+ */
+export async function newVitalsContext(
+  browser: Browser,
+  opts: ContextOptions,
+): Promise<BrowserContext> {
+  const ctx = await newContext(browser, opts);
+  try {
+    await installVitalsCollector(ctx);
+    return ctx;
+  } catch (err) {
+    await ctx.close().catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
  * One extra vitals-only navigation for `CaptureOptions.runs` (issue #179).
- * Runs in a throwaway page on the same context (which already has the
- * vitals init script from `installVitalsCollector`) so it doesn't pollute
- * the primary page's console/network collectors with a second navigation's
- * worth of requests.
+ * Runs in a throwaway page so it doesn't pollute the primary page's
+ * console/network collectors with a second navigation's worth of requests.
+ * The page lives in a FRESH context when the caller can make one: a page on
+ * the primary's context inherits its HTTP cache and open sockets, so the
+ * document comes back from cache (TTFB ~1ms, FCP ~50ms) or over a warm
+ * connection, and the median of N runs measured a repeat visit while run 1
+ * measured a first one (issue #190).
  */
 async function captureVitalsSample(
-  context: BrowserContext,
+  newSampleContext: (() => Promise<BrowserContext>) | undefined,
+  primary: BrowserContext,
   url: string,
   timeoutMs: number,
 ): Promise<WebVitals | null> {
-  const page = await context.newPage();
+  let context: BrowserContext | undefined;
+  let page: Page | undefined;
   try {
+    context = newSampleContext ? await newSampleContext() : primary;
+    page = await context.newPage();
     await page
       .goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs })
       .catch(() => undefined);
@@ -145,8 +211,13 @@ async function captureVitalsSample(
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
       ])) ?? null
     );
+  } catch {
+    // A sample that could not even open a page is one data point fewer, not a
+    // reason to throw away the primary capture already in hand.
+    return null;
   } finally {
-    await page.close().catch(() => undefined);
+    await page?.close().catch(() => undefined);
+    if (context && context !== primary) await context.close().catch(() => undefined);
   }
 }
 
@@ -178,7 +249,7 @@ function statFor(raw: number[]): WebVitalStat {
   };
 }
 
-function percentile(sorted: number[], p: number): number {
+export function percentile(sorted: number[], p: number): number {
   if (sorted.length === 1) return sorted[0]!;
   const idx = (p / 100) * (sorted.length - 1);
   const lo = Math.floor(idx);
@@ -477,6 +548,8 @@ export interface SettlePageOptions {
   layoutStable?: boolean;
   /** Pin carousels, freeze animations, pause media. */
   stabilize?: boolean;
+  /** Accept a visible cookie-consent banner so it does not overlap the capture. */
+  dismissCookies?: boolean;
   /** Scroll the whole document so lazy content loads. */
   scroll?: boolean;
   scrollBudgetMs?: number;
@@ -498,6 +571,7 @@ export async function settlePage(
     fonts = true,
     layoutStable = true,
     stabilize = true,
+    dismissCookies = false,
     scroll = true,
     scrollBudgetMs = 30_000,
     skeletons = scroll,
@@ -508,6 +582,7 @@ export async function settlePage(
   // `waitMs` is a guess about the other side's timing; this is the measurement.
   if (fonts) await reloadIfOptionalFonts(page, waitMs);
   if (layoutStable) out.settle = await waitForLayoutStable(page);
+  if (dismissCookies) await acceptCookieBanner(page).catch(() => undefined);
 
   // Before the screenshot AND before any computed-style read: the motivating
   // bug for this step is a section that shifts between visible and invisible
@@ -534,6 +609,16 @@ export async function settlePage(
       new Promise<void>((r) => setTimeout(r, 5_000)),
     ]);
   }
+  // Pinned once more AFTER the scroll and the skeleton wait, which together can
+  // take ~35s: a 5s autoplay advances several times in that window, so the pin
+  // above is long gone by the time the screenshot fires and prod and cand end up
+  // photographed on different slides.
+  if (stabilize && (scroll || skeletons)) {
+    await Promise.race([
+      stabilizeCarousels(page).catch(() => undefined),
+      new Promise<void>((r) => setTimeout(r, 3_000)),
+    ]);
+  }
   return out;
 }
 
@@ -550,16 +635,50 @@ export async function settlePage(
  * loop is bounded by `maxMs` and runs at most ~12 iterations so the
  * overhead is negligible compared to a 30s+ page capture.
  */
-export async function waitForSkeletonsToResolve(page: Page, maxMs = 10_000): Promise<void> {
+export async function waitForSkeletonsToResolve(
+  page: Page,
+  maxMs = 10_000,
+  /**
+   * How many requests are in flight right now. With it, the wait ends early once nothing is in
+   * flight AND the page has not changed (same skeleton count, same element count) for
+   * `QUIET_MS`: a placeholder that nothing is loading for and that does not move is a decoration
+   * (an image overlay that never clears cost every capture the whole cap). A request in flight,
+   * or any change, restarts the quiet period, so a slow API and progressive rendering are still
+   * waited for in full. Omit it for the old unconditional wait. Not covered: a placeholder
+   * resolved by a timer with nothing in flight and no DOM change for 1.5 s.
+   */
+  known?: { pending: () => number },
+): Promise<void> {
   const start = Date.now();
+  let last = "";
+  let quietSince = start;
   while (Date.now() - start < maxMs) {
-    const count = await page
-      .evaluate((sel) => document.querySelectorAll(sel).length, SKELETON_SELECTOR)
-      .catch(() => 0);
-    if (count === 0) return;
+    const state = await page
+      .evaluate(
+        (sel) => ({
+          live: document.querySelectorAll(sel).length,
+          all: document.querySelectorAll("*").length,
+        }),
+        SKELETON_SELECTOR,
+      )
+      .catch(() => ({ live: 0, all: 0 }));
+    // An evaluate that answers nothing usable is "no placeholders", as the count it replaced was.
+    if (!state || !state.live) return;
+    if (known) {
+      const sig = `${state.live}|${state.all}`;
+      if (sig !== last || known.pending() > 0) {
+        last = sig;
+        quietSince = Date.now();
+      } else if (Date.now() - quietSince >= QUIET_MS) {
+        return;
+      }
+    }
     await page.waitForTimeout(500).catch(() => undefined);
   }
 }
+
+/** How long a page with nothing in flight must stay unchanged before its placeholders are let go. */
+const QUIET_MS = 1_500;
 
 /** What `waitForLayoutStable` observed, so a caller can say it gave up. */
 export interface LayoutSettle {
@@ -678,6 +797,17 @@ export interface ScrollFullPageResult {
   finalHeight: number;
   stableAtEnd: boolean;
   durationMs: number;
+  /** Absent when the browser-side loop did not report heights (never a claim of "bounded"). */
+  growth?: ScrollGrowth;
+  /** Time the loop spent waiting for skeleton placeholders between steps (`parity run --timings`). */
+  skeleton?: {
+    waitMs: number;
+    waitSteps: number;
+    capHits: number;
+    stepWaits: number[];
+    /** Placeholder kinds (tag + class) that never cleared in the steps that waited on them. */
+    permanent: string[];
+  };
 }
 
 /**
@@ -705,9 +835,64 @@ export interface ScrollFullPageResult {
  *    (lets each shelf land its fetch before scrolling past)
  *  - Exits cleanly once the page is stable AND we've reached the bottom
  *  - Bounded by `budgetMs` so a misbehaved infinite-feed page can't hang
+ *
+ * **Pages that append on scroll** (infinite scroll) never reach "stable": every arrival of the
+ * bottom triggers the next batch. The loop counts growth events (height rising by whole rows
+ * while at the bottom, `TOLERANCES.scrollGrowth`) and stops at the cap, without scrolling on or
+ * waiting for more. The unit is events and not time on purpose: how many batches land in N
+ * seconds is the server's speed and the machine's load, so a time stop gives two sides (or two
+ * runs of one side) different pages, which is the non-determinism this exists to remove. Stopping
+ * after the same number of batches does not.
  */
-export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<ScrollFullPageResult> {
+export async function scrollFullPage(
+  page: Page,
+  budgetMs = 45_000,
+  /**
+   * `parity gate`: the same walk with every wait cut to what a height read needs. The long waits
+   * (400 ms per step, 3 x 500 ms of "stable", 1.5 s at the bottom, 0.7 s back at the top) exist so
+   * lazy images land before a SCREENSHOT; the gate takes none, and paid ~4 s of them per page x
+   * viewport before the first step. The cost is a lazy section that lands later than ~250 ms
+   * after its scroll position can be missed: both the baseline and the check are measured the same
+   * way, so it shows as height noise, which `heightRel` is sized for.
+   */
+  quick = false,
+  /**
+   * `parity probe`: viewport heights to scroll in the quick walk instead of the gate's fixed depth;
+   * 0 walks to the end of the page (still stopping at the growth cap). Ignored unless `quick`.
+   */
+  depthViewports?: number,
+): Promise<ScrollFullPageResult> {
   const start = Date.now();
+  const W = quick
+    ? {
+        step: 250,
+        stableN: 2,
+        stable: 300,
+        bottom: 0,
+        top: 100,
+        skeletonCap: 0,
+        giveUp: 2,
+        totalCap: 0,
+      }
+    : {
+        step: 400,
+        stableN: 3,
+        stable: 500,
+        bottom: 1500,
+        top: 700,
+        skeletonCap: 1500,
+        giveUp: 2,
+        totalCap: 20_000,
+      };
+  const G = {
+    share: TOLERANCES.scrollGrowth.minGrowthViewportShare.value,
+    cap: quick
+      ? TOLERANCES.scrollGrowth.gateCapEvents.value
+      : TOLERANCES.scrollGrowth.captureCapEvents.value,
+    interactive: INTERACTIVE_SELECTOR,
+    // 0 = no depth limit (the full capture walks to the end of the page).
+    depth: quick ? (depthViewports ?? TOLERANCES.scrollGrowth.gateDepthViewports.value) : 0,
+  };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
   // helper when you declare named arrow functions (`const foo = () => ...`)
@@ -716,64 +901,226 @@ export async function scrollFullPage(page: Page, budgetMs = 45_000): Promise<Scr
   // and `.catch` eats it silently. Bug history shows this exact failure
   // pattern took two debug rounds to isolate — avoid named arrow consts
   // here and inline the work directly.
-  const result = await page.evaluate(async (budget: number) => {
-    // SKELETON_SELECTOR_INLINE — keep in sync with module-level SKELETON_SELECTOR
-    const SK =
-      "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
-    const innerStart = Date.now();
+  const result = await page.evaluate(
+    async (a: { budget: number; w: typeof W; g: typeof G }) => {
+      const budget = a.budget;
+      const w = a.w;
+      const g = a.g;
+      // SKELETON_SELECTOR_INLINE — keep in sync with module-level SKELETON_SELECTOR
+      const SK =
+        "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
+      const innerStart = Date.now();
 
-    let y = 0;
-    let prevHeight = 0;
-    let stableTicks = 0;
-    let steps = 0;
-    const STABLE_THRESHOLD = 3;
+      let y = 0;
+      let prevHeight = 0;
+      let stableTicks = 0;
+      let steps = 0;
+      const STABLE_THRESHOLD = w.stableN;
+      // One [height, was this tick's scroll position at the bottom of the previous tick's document]
+      // per tick, and the first height read at all (see ScrollGrowth).
+      const reads: Array<[number, boolean]> = [];
+      let lastHeight = 0;
+      let initialHeight = 0;
+      let growth = 0;
+      let stoppedBy: "end" | "cap" | "depth" | "budget" = "budget";
+      // Where the skeleton wait went, so `parity run --timings` can say whether it earned its cost.
+      const stepWaits: number[] = [];
+      let skWaitMs = 0;
+      let skWaitSteps = 0;
+      let skCapHits = 0;
+      // Placeholders being waited for -> their kind; and per kind how many steps used the whole
+      // cap on it vs how many of its elements were seen to clear.
+      const tracked = new Map<Element, string>();
+      const sigStat: Record<string, { capped: number; cleared: number }> = {};
 
-    while (budget - (Date.now() - innerStart) > 2000) {
-      window.scrollTo(0, y);
-      steps++;
-      await new Promise<void>((r) => setTimeout(r, 400));
+      while (budget - (Date.now() - innerStart) > 2000) {
+        window.scrollTo(0, y);
+        steps++;
+        await new Promise<void>((r) => setTimeout(r, w.step));
 
-      // Inter-step skeleton wait — give this section's lazy fetch a chance
-      // to land BEFORE we scroll past. Cap per step at 1500ms.
-      const stepWaitStart = Date.now();
-      while (
-        document.querySelectorAll(SK).length > 0 &&
-        Date.now() - stepWaitStart < 1500 &&
-        budget - (Date.now() - innerStart) > 1000
-      ) {
-        await new Promise<void>((r) => setTimeout(r, 200));
-      }
-
-      const height = document.documentElement.scrollHeight;
-      const viewport = window.innerHeight;
-      if (y + viewport >= height - 50) {
-        if (height === prevHeight) {
-          stableTicks++;
-          if (stableTicks >= STABLE_THRESHOLD) break;
-        } else {
-          stableTicks = 0;
-          prevHeight = height;
+        // Inter-step skeleton wait — give this section's lazy fetch a chance to land BEFORE we
+        // scroll past, because a screenshot or box tree taken while real skeletons are still
+        // resolving is a false visual finding. 0 = none (the gate takes no screenshot).
+        //
+        // What it waits for is narrower than "any placeholder in the document", which is what it
+        // used to be and which made a page with a few placeholders that never clear (an image
+        // overlay, a widget at the foot of the page) pay the whole per-step cap on EVERY step: 94%
+        // of a gate cell, 25-40 s per page. Three narrowings, each keeping the protection:
+        //  - only placeholders that are rendered and inside the viewport right now. One further
+        //    down is waited for when the scroll gets there (its fetch is usually triggered by being
+        //    seen), and the final wait before the screenshot still covers the whole document;
+        //  - not a KIND of placeholder (tag + class) that has used the whole cap in `giveUp` steps
+        //    and has used it more often than one of its elements was seen to clear: net evidence
+        //    that it is a decoration, not a loading state. Each clear buys one more strike, so a
+        //    shelf kind that mostly resolves is never given up, while an image overlay whose
+        //    class is shared by one that does resolve still is (a veto on "has ever cleared"
+        //    kept the decoration waited for on every step in a real run). Giving up here costs
+        //    nothing the screenshot relies on: the wait before it holds for anything still loading;
+        //  - at most `totalCap` ms per page, so a page full of genuinely slow shelves cannot spend
+        //    the scroll budget here.
+        const stepWaitStart = Date.now();
+        let stepLive = 0;
+        while (w.skeletonCap > 0) {
+          // Placeholders we were waiting for that are gone (or stopped matching) have cleared.
+          tracked.forEach((sig, el) => {
+            if (!el.isConnected || !el.matches(SK)) {
+              let gone = sigStat[sig];
+              if (!gone) {
+                gone = { capped: 0, cleared: 0 };
+                sigStat[sig] = gone;
+              }
+              gone.cleared++;
+              tracked.delete(el);
+            }
+          });
+          const nodes = document.querySelectorAll(SK);
+          const vh = window.innerHeight;
+          const liveSigs: string[] = [];
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i] as Element;
+            const rc = el.getBoundingClientRect();
+            if (rc.width <= 0 || rc.height <= 0 || rc.bottom <= 0 || rc.top >= vh) continue;
+            const sig = `${el.tagName}.${String(el.className).slice(0, 120)}`;
+            const st = sigStat[sig];
+            if (st && st.capped >= w.giveUp && st.capped > st.cleared) continue;
+            if (!tracked.has(el)) tracked.set(el, sig);
+            liveSigs.push(sig);
+          }
+          stepLive = liveSigs.length;
+          const spent = Date.now() - stepWaitStart;
+          if (
+            stepLive === 0 ||
+            spent >= w.skeletonCap ||
+            skWaitMs + spent >= w.totalCap ||
+            budget - (Date.now() - innerStart) <= 1000
+          ) {
+            // Used the whole step on these: one more strike for each kind.
+            if (stepLive > 0) {
+              for (const sig of new Set(liveSigs)) {
+                let strike = sigStat[sig];
+                if (!strike) {
+                  strike = { capped: 0, cleared: 0 };
+                  sigStat[sig] = strike;
+                }
+                strike.capped++;
+              }
+            }
+            break;
+          }
+          await new Promise<void>((r) => setTimeout(r, 200));
         }
-        await new Promise<void>((r) => setTimeout(r, 500));
-      } else {
-        y = Math.min(y + Math.max(viewport * 0.8, 600), height);
+        const stepWaited = Date.now() - stepWaitStart;
+        stepWaits.push(stepWaited);
+        if (stepWaited > 0) skWaitMs += stepWaited;
+        if (stepWaited > 0) skWaitSteps++;
+        // Still there after the whole cap: the placeholder did not clear in that step.
+        if (stepLive > 0 && w.skeletonCap > 0 && stepWaited >= w.skeletonCap) skCapHits++;
+
+        const height = document.documentElement.scrollHeight;
+        const viewport = window.innerHeight;
+        if (!initialHeight) initialHeight = height;
+        // Growth only counts when this tick scrolled to the bottom of the document as last measured:
+        // that is content the SCROLL asked for. A shelf landing mid-page as it comes into view also
+        // raises the height, but it is not a feed; and the height is compared tick to tick, not only
+        // when `at the bottom` below is true, because a feed that answers faster than one step has
+        // already grown past the viewport by the time it is measured, so "at the bottom" is never
+        // observed and the loop would chase it until the budget ends.
+        const bottomBefore = lastHeight > 0 && y + viewport >= lastHeight - 50;
+        reads.push([height, bottomBefore]);
+        // Same rule as countGrowthEvents (engine/scroll-growth.ts), which cannot be imported here.
+        if (bottomBefore && height - lastHeight >= viewport * g.share) {
+          growth++;
+          if (growth >= g.cap) {
+            stoppedBy = "cap";
+            break;
+          }
+        }
+        lastHeight = height;
+        // Fixed depth (the gate): stop once the viewport's bottom edge has reached N viewport
+        // heights from the top, wherever the document ends. Content below is neither scrolled to
+        // nor waited for, so nothing a scroll-triggered feed would append is requested.
+        if (g.depth > 0 && y + viewport >= g.depth * viewport && y + viewport < height - 50) {
+          stoppedBy = "depth";
+          break;
+        }
+        if (y + viewport >= height - 50) {
+          if (height === prevHeight) {
+            stableTicks++;
+            if (stableTicks >= STABLE_THRESHOLD) {
+              stoppedBy = "end";
+              break;
+            }
+          } else {
+            stableTicks = 0;
+            prevHeight = height;
+          }
+          await new Promise<void>((r) => setTimeout(r, w.stable));
+        } else {
+          y = Math.min(y + Math.max(viewport * 0.8, 600), height);
+        }
       }
-    }
 
-    const finalHeight = document.documentElement.scrollHeight;
-    window.scrollTo(0, finalHeight);
-    await new Promise<void>((r) => setTimeout(r, 1500));
-    window.scrollTo(0, 0);
-    await new Promise<void>((r) => setTimeout(r, 700));
+      const finalHeight = document.documentElement.scrollHeight;
+      // Counted now, before the waits below let an in-flight batch land: the bounded snapshot.
+      const interactiveAtStop = document.querySelectorAll(g.interactive).length;
+      // At the cap the bottom is exactly where the next batch is triggered: do not go back to it.
+      // Same for the depth stop and for the gate (`bottom` 0): it would request one more batch
+      // that lands after the reads, which is how the same page came out 15 000 and 41 000 px tall.
+      if (stoppedBy !== "cap" && stoppedBy !== "depth" && w.bottom > 0) {
+        window.scrollTo(0, finalHeight);
+        await new Promise<void>((r) => setTimeout(r, w.bottom));
+      }
+      window.scrollTo(0, 0);
+      await new Promise<void>((r) => setTimeout(r, w.top));
 
-    return { steps, finalHeight, stableAtEnd: stableTicks >= STABLE_THRESHOLD };
-  }, budgetMs);
+      return {
+        steps,
+        finalHeight,
+        stableAtEnd: stableTicks >= STABLE_THRESHOLD,
+        reads: reads.slice(0, 500),
+        viewportPx: window.innerHeight,
+        initialHeight,
+        interactiveAtStop,
+        stoppedBy,
+        skWaitMs,
+        skWaitSteps,
+        skCapHits,
+        stepWaits: stepWaits.slice(0, 200),
+        // Kinds given up on (see the step wait): reported, so `--timings` can say what was let go.
+        permanent: Object.keys(sigStat).filter(
+          (k) => sigStat[k]!.capped >= w.giveUp && sigStat[k]!.capped > sigStat[k]!.cleared,
+        ),
+      };
+    },
+    { budget: budgetMs, w: W, g: G },
+  );
 
   return {
     steps: result.steps,
     finalHeight: result.finalHeight,
     stableAtEnd: result.stableAtEnd,
     durationMs: Date.now() - start,
+    skeleton: {
+      waitMs: result.skWaitMs,
+      waitSteps: result.skWaitSteps,
+      capHits: result.skCapHits,
+      stepWaits: result.stepWaits,
+      permanent: result.permanent,
+    },
+    ...(Array.isArray(result.reads)
+      ? {
+          growth: summarizeScrollGrowth({
+            reads: result.reads,
+            viewportPx: result.viewportPx,
+            initialHeight: result.initialHeight,
+            finalHeight: result.finalHeight,
+            steps: result.steps,
+            interactiveAtStop: result.interactiveAtStop,
+            stoppedBy: result.stoppedBy,
+            depthViewports: G.depth,
+          }),
+        }
+      : {}),
   };
 }
 
@@ -825,11 +1172,94 @@ export interface CaptureOptions {
    * lightweight vitals read is repeated. Default 1 (no repeat). Issue #179.
    */
   runs?: number;
+  /**
+   * Builds a context configured like the primary one (vitals collector
+   * installed) for each extra `runs` sample, so every sample is a cold first
+   * visit like run 1. Without it samples reuse the primary context. #190.
+   */
+  newSampleContext?: () => Promise<BrowserContext>;
+  /**
+   * Gate capture (`parity gate`): keep status, console, network, HTML, the click and first-viewport
+   * probes and the autoscroll, and SKIP what only the full run reads: every vitals read (the
+   * LCP/CLS observers are still installed by the caller, nothing reads them), the repeated vitals
+   * runs. Pair it with `skipScreenshot: true`, which also drops the carousel pin and the skeleton
+   * wait. Adds `gateProbe` (page height after the scroll, interactive element count). Default false.
+   */
+  lean?: boolean;
+  /** With `lean`: scroll depth in viewport heights (0 = to the end). Default: the gate's fixed depth. */
+  scrollDepthViewports?: number;
 }
 
+/** `page.content()` raced against `capMs`; "" when it throws (navigation, closed page) or loses. */
+async function readHtml(page: Page, capMs: number): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const html = await Promise.race([
+    page.content().catch(() => ""),
+    new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(""), capMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  return html;
+}
+
+/**
+ * The page's HTML, read once within `firstCapMs` and retried once on a fixed cap when that
+ * comes back empty. "" only when both reads fail.
+ *
+ * The snapshot is the last thing capturePage does, so on a slow page (heavy mobile PLP: scroll +
+ * skeleton wait + a 15s full-page screenshot) the budget is already spent and `remaining()`
+ * bottoms out at 500ms — too short to serialize a big DOM. The race resolved "" on a page whose
+ * screenshot showed it fully rendered, and every HTML check read that as a page with no links,
+ * no title, no canonical (oficina, /roupas/camisetas-off mobile). The retry's fixed cap is paid
+ * for by the outer deadline's SAFETY_MARGIN_MS.
+ */
+export async function snapshotHtml(page: Page, firstCapMs: number): Promise<string> {
+  const html = await readHtml(page, firstCapMs);
+  if (html) return html;
+  await page.waitForLoadState("load", { timeout: 2_000 }).catch(() => undefined);
+  return readHtml(page, 5_000);
+}
+
+/** Captures between `capturePage` entry and exit right now, across every context of the process. */
+let capturesInFlight = 0;
+
 export async function capturePage(page: Page, opts: CaptureOptions): Promise<PageCapture> {
+  const warmStart = Date.now();
+  // Before `start`: warming is its own bounded cost and must not eat the
+  // capture's budget, nor show up in `durationMs`. No-op unless the run
+  // turned warming on for this context (see vitals-warm.ts).
+  await warmBeforeCapture(page.context(), opts.url, opts.viewport);
   const start = Date.now();
+  const tm: Record<string, number> = { warm: start - warmStart };
+  const concurrentAtStart = ++capturesInFlight;
+  let scrollTimings: CaptureTimings["scroll"];
+  /** Run `fn`, add its wall-clock to stage `name`. A stage hit twice (the two vitals reads) sums. */
+  const stage = async <R>(name: string, fn: () => Promise<R>): Promise<R> => {
+    const t = Date.now();
+    try {
+      return await fn();
+    } finally {
+      tm[name] = (tm[name] ?? 0) + (Date.now() - t);
+    }
+  };
   const state = attachCollectors(page);
+  // What the skeleton wait before the screenshot may let go of: a placeholder nothing is loading
+  // for. Document, script, fetch and XHR only; an image or a beacon still in flight does not
+  // resolve a placeholder, and analytics pings are open on most storefronts all the time.
+  const inFlight = new Set<Request>();
+  const trackable = (r: Request) =>
+    ["document", "script", "fetch", "xhr"].includes(r.resourceType());
+  const onRequest = (r: Request): void => {
+    if (trackable(r)) inFlight.add(r);
+  };
+  const onRequestDone = (r: Request): void => {
+    inFlight.delete(r);
+  };
+  page.on("request", onRequest);
+  page.on("requestfinished", onRequestDone);
+  page.on("requestfailed", onRequestDone);
+  let permanentSkeletons: string[] = [];
   /** Hard total cap so a single bad page can never hang the whole crawl. */
   // Extra `runs` (issue #179) each cost a full lightweight navigation on top
   // of the base budget — 8s/run is generous headroom for the fast goto +
@@ -862,6 +1292,10 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     side: opts.side,
     durationMs: Date.now() - start,
     html,
+    // page.content() never returns "" for a document that answered (an empty one serializes to
+    // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
+    // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
+    ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
     vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
     vitalsStats,
     vitalsFullPage: vitalsFullPage ?? undefined,
@@ -872,14 +1306,30 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     tracePath: opts.tracePath,
     xRobotsTag,
     pairKey: opts.pairKey,
+    ...(clickProbe ? { clickProbe } : {}),
+    ...(firstViewport ? { firstViewport } : {}),
+    ...(gateProbe ? { gateProbe } : {}),
+    ...(scrollGrowth ? { scrollGrowth } : {}),
+    timings: {
+      stages: { ...tm },
+      ...(scrollTimings ? { scroll: scrollTimings } : {}),
+      concurrentAtStart,
+    },
+    ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
+  /** A/B cookie candidates the variant fingerprint reads; names only (see variant.ts). */
+  let cookieNames: string[] = [];
   let response: Response | null = null;
   let finalUrl = opts.url;
   let xRobotsTag: string | null = null;
   let vitals: WebVitals | null = null;
   let vitalsStats: WebVitalsStats | undefined;
   let vitalsFullPage: WebVitals | null = null;
+  let clickProbe: ClickProbe | undefined;
+  let firstViewport: FirstViewportProbe | undefined;
+  let gateProbe: PageCapture["gateProbe"];
+  let scrollGrowth: ScrollGrowth | undefined;
   let html = "";
 
   /**
@@ -888,6 +1338,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
    * scrollFullPage `__name` comment above) can't block past its budget.
    */
   const readVitals = async (): Promise<WebVitals | null> => {
+    if (opts.lean) return null;
     dlog(
       opts.side,
       opts.viewport,
@@ -904,6 +1355,28 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       ])) ?? null
     );
   };
+
+  /** One evaluate, raced like `readVitals` so a wedged page cannot eat the budget. */
+  const readClickProbeCapped = async (): Promise<ClickProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readClickProbe(page),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+          ),
+        ])
+      : undefined;
+
+  /** Same race as the click probe; reads the navigation body, so it also needs a live response. */
+  const readFirstViewportCapped = async (): Promise<FirstViewportProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readFirstViewportProbe(page, response),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(4_000, remaining())),
+          ),
+        ])
+      : undefined;
 
   // Resolve immediately when the browser process dies or the page crashes so
   // the outer race returns a partial capture instead of hanging until the
@@ -927,10 +1400,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   const inner = async (): Promise<PageCapture> => {
     try {
       dlog(opts.side, opts.viewport, `    capturePage: goto(${opts.url}) start`);
-      response = await page.goto(opts.url, {
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(opts.timeoutMs ?? 30_000, remaining()),
-      });
+      response = await stage("goto", () =>
+        page.goto(opts.url, {
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(opts.timeoutMs ?? 30_000, remaining()),
+        }),
+      );
       dlog(
         opts.side,
         opts.viewport,
@@ -946,39 +1421,53 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // Issue #55: skip networkidle entirely for dev servers (HMR/SSE keep the
         // network busy forever).
         if (!opts.noNetworkIdle) {
-          await page
-            .waitForLoadState("networkidle", { timeout: Math.min(4_000, remaining()) })
-            .catch(() => undefined);
+          await stage("networkidle", () =>
+            page
+              .waitForLoadState("networkidle", { timeout: Math.min(4_000, remaining()) })
+              .catch(() => undefined),
+          );
         }
-        await page.waitForTimeout(Math.min(opts.settleMs ?? 1_200, remaining()));
+        await stage("settle", () =>
+          page.waitForTimeout(Math.min(opts.settleMs ?? 1_200, remaining())),
+        );
         // Fast path never scrolls, so this is the only read — same scope
         // as the non-fast path's pre-scroll read.
-        vitals = await readVitals();
+        await stage("probes", async () => {
+          vitals = await readVitals();
+          clickProbe = await readClickProbeCapped();
+          firstViewport = await readFirstViewportCapped();
+        });
       } else {
         dlog(
           opts.side,
           opts.viewport,
           `    capturePage: waitForLoadState('load') (cap=${Math.min(12_000, remaining())}ms)`,
         );
-        await page
-          .waitForLoadState("load", { timeout: Math.min(12_000, remaining()) })
-          .catch(() => undefined);
+        await stage("load", () =>
+          page
+            .waitForLoadState("load", { timeout: Math.min(12_000, remaining()) })
+            .catch(() => undefined),
+        );
         if (!opts.noNetworkIdle) {
           dlog(
             opts.side,
             opts.viewport,
             `    capturePage: waitForLoadState('networkidle') (cap=${Math.min(6_000, remaining())}ms)`,
           );
-          await page
-            .waitForLoadState("networkidle", { timeout: Math.min(6_000, remaining()) })
-            .catch(() => undefined);
+          await stage("networkidle", () =>
+            page
+              .waitForLoadState("networkidle", { timeout: Math.min(6_000, remaining()) })
+              .catch(() => undefined),
+          );
         }
         dlog(
           opts.side,
           opts.viewport,
           `    capturePage: settle (cap=${Math.min(opts.settleMs ?? 2_000, remaining())}ms)`,
         );
-        await page.waitForTimeout(Math.min(opts.settleMs ?? 2_000, remaining()));
+        await stage("settle", () =>
+          page.waitForTimeout(Math.min(opts.settleMs ?? 2_000, remaining())),
+        );
 
         // Read LCP/CLS BEFORE the forced full-page autoscroll. Reading
         // after scrollFullPage() (the old behavior) let below-the-fold
@@ -986,7 +1475,13 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // real above-the-fold LCP candidate and count its layout shifts
         // toward CLS — neither of which a real first-paint or Lighthouse's
         // fixed-viewport, non-scrolling trace would ever see. Issue #185.
-        vitals = await readVitals();
+        await stage("probes", async () => {
+          vitals = await readVitals();
+          // Same point of the capture on both sides: settled, scrolled to the top, and before the
+          // autoscroll below, which would move the viewport and any scroll-triggered overlay.
+          clickProbe = await readClickProbeCapped();
+          firstViewport = await readFirstViewportCapped();
+        });
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {
@@ -1001,23 +1496,37 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
             opts.viewport,
             `    capturePage: scrollFullPage start (budget=${scrollBudget}ms, remaining=${remaining()}ms)`,
           );
-          const scrollResult = await Promise.race([
-            scrollFullPage(page, scrollBudget).catch((err) => {
-              // Don't swallow — a syntax/reference error inside the browser-
-              // side evaluate would otherwise look indistinguishable from a
-              // legitimate timeout, and that exact bug bit us once already.
-              dlog(
-                opts.side,
-                opts.viewport,
-                `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
-              );
-              return undefined;
-            }),
-            new Promise<undefined>((resolve) =>
-              setTimeout(() => resolve(undefined), scrollBudget + 2_000),
-            ),
-          ]);
+          const scrollResult = await stage("scroll", () =>
+            Promise.race([
+              scrollFullPage(page, scrollBudget, opts.lean, opts.scrollDepthViewports).catch(
+                (err) => {
+                  // Don't swallow — a syntax/reference error inside the browser-
+                  // side evaluate would otherwise look indistinguishable from a
+                  // legitimate timeout, and that exact bug bit us once already.
+                  dlog(
+                    opts.side,
+                    opts.viewport,
+                    `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
+                  );
+                  return undefined;
+                },
+              ),
+              new Promise<undefined>((resolve) =>
+                setTimeout(() => resolve(undefined), scrollBudget + 2_000),
+              ),
+            ]),
+          );
           if (scrollResult) {
+            scrollGrowth = scrollResult.growth;
+            permanentSkeletons = scrollResult.skeleton?.permanent ?? [];
+            scrollTimings = {
+              steps: scrollResult.steps,
+              durationMs: scrollResult.durationMs,
+              skeletonWaitMs: scrollResult.skeleton?.waitMs ?? 0,
+              skeletonWaitSteps: scrollResult.skeleton?.waitSteps ?? 0,
+              skeletonCapHits: scrollResult.skeleton?.capHits ?? 0,
+              skeletonGaveUp: permanentSkeletons.length,
+            };
             dlog(
               opts.side,
               opts.viewport,
@@ -1039,17 +1548,21 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
               opts.viewport,
               `    capturePage: post-scroll networkidle (cap=${Math.min(3_000, remaining())}ms)`,
             );
-            await page
-              .waitForLoadState("networkidle", { timeout: Math.min(3_000, remaining()) })
-              .catch(() => undefined);
+            await stage("postScroll", () =>
+              page
+                .waitForLoadState("networkidle", { timeout: Math.min(3_000, remaining()) })
+                .catch(() => undefined),
+            );
           }
-          await page.waitForTimeout(Math.min(800, remaining()));
+          await stage("postScroll", () =>
+            page.waitForTimeout(Math.min(opts.lean ? 200 : 800, remaining())),
+          );
 
           // Second, distinct read: full-page LCP/CLS including whatever
           // the forced scroll dragged into view. Useful as "field-like"
           // CLS (real users do scroll), but kept out of `vitals` so it's
           // never silently diffed 1:1 against Lighthouse. Issue #185.
-          vitalsFullPage = await readVitals();
+          vitalsFullPage = await stage("probes", readVitals);
         }
       }
     } catch (err) {
@@ -1067,16 +1580,36 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       vitals = await readVitals();
     }
 
+    if (opts.lean && response) {
+      // After the autoscroll: the height a visitor who scrolled sees, which is what a layout
+      // regression changes. Raced like the other reads so a wedged page cannot eat the budget.
+      gateProbe = await Promise.race([
+        page
+          .evaluate(
+            // `viewportInteractive`: a header wrapped in a hidden element is still in the DOM, so the
+            // page-wide count and the height barely move; what a visitor lost is in the first screen.
+            `(() => { var els = document.querySelectorAll(${JSON.stringify(INTERACTIVE_SELECTOR)}); var vh = window.innerHeight; var n = 0; for (var i = 0; i < els.length; i++) { var e = els[i]; if (e.getClientRects().length === 0) continue; var r = e.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && !(e.checkVisibility && !e.checkVisibility())) n++; } return { pageHeight: document.documentElement.scrollHeight, interactive: els.length, viewportInteractive: n }; })()`,
+          )
+          .then((r) => r as NonNullable<PageCapture["gateProbe"]>)
+          .catch(() => undefined),
+        new Promise<undefined>((resolve) =>
+          setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+        ),
+      ]);
+    }
+
     if (!opts.skipScreenshot) {
       // Pin every detected carousel to slide 0 BEFORE the screenshot so
       // prod and cand capture the same frame (issue #22). Race against a
       // 3s cap — if the page's JS queue is wedged, we'd rather take a
       // possibly-mis-framed shot than burn the capture budget here.
       // (cubic review feedback on #32: previous unbounded await could hang.)
-      await Promise.race([
-        stabilizeCarousels(page).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, Math.min(3_000, remaining()))),
-      ]);
+      await stage("carousel", () =>
+        Promise.race([
+          stabilizeCarousels(page).catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, Math.min(3_000, remaining()))),
+        ]),
+      );
       // Final safety net: wait for any lingering skeleton placeholders to
       // resolve before the screenshot fires. Budget reduced from 10s to 5s
       // since the adaptive scrollFullPage already does inter-step skeleton
@@ -1088,12 +1621,21 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         dlog(
           opts.side,
           opts.viewport,
-          `    capturePage: waitForSkeletons (cap=${skeletonBudget}ms)`,
+          `    capturePage: waitForSkeletons (cap=${skeletonBudget}ms, permanent kinds=${permanentSkeletons.length}, in flight=${inFlight.size}: ${[
+            ...inFlight,
+          ]
+            .slice(0, 3)
+            .map((r) => r.url().slice(0, 80))
+            .join(" ")})`,
         );
-        await Promise.race([
-          waitForSkeletonsToResolve(page, skeletonBudget).catch(() => undefined),
-          new Promise<void>((resolve) => setTimeout(resolve, skeletonBudget)),
-        ]);
+        await stage("skeletonFinal", () =>
+          Promise.race([
+            waitForSkeletonsToResolve(page, skeletonBudget, {
+              pending: () => inFlight.size,
+            }).catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, skeletonBudget)),
+          ]),
+        );
       }
       // Log the final skeleton count right before the screenshot so we can
       // diagnose "page wasn't ready" issues without having to re-run.
@@ -1114,12 +1656,14 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         opts.viewport,
         `    capturePage: screenshot start (cap=${Math.min(15_000, remaining())}ms)`,
       );
-      await Promise.race([
-        page
-          .screenshot({ path: opts.screenshotPath, fullPage: true, animations: "disabled" })
-          .catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, remaining()))),
-      ]);
+      await stage("screenshot", () =>
+        Promise.race([
+          page
+            .screenshot({ path: opts.screenshotPath, fullPage: true, animations: "disabled" })
+            .catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, remaining()))),
+        ]),
+      );
       dlog(opts.side, opts.viewport, "    capturePage: screenshot done");
     }
 
@@ -1128,17 +1672,19 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       opts.viewport,
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
-    html = await Promise.race([
-      page.content().catch(() => ""),
-      new Promise<string>((resolve) => setTimeout(() => resolve(""), Math.min(5_000, remaining()))),
-    ]);
+    html = await stage("html", () => snapshotHtml(page, Math.min(5_000, remaining())));
+    // Fingerprinting is evidence, never a reason to lose the capture: any throw → no cookie signal.
+    cookieNames = await Promise.resolve()
+      .then(() => page.context().cookies(page.url()))
+      .then((cs) => cs.map((c) => c.name))
+      .catch(() => []);
 
     dlog(
       opts.side,
       opts.viewport,
       `    capturePage: flushCollectors (cap=${Math.min(3_000, remaining())}ms)`,
     );
-    await flushCollectors(state, Math.min(3_000, remaining()));
+    await stage("flush", () => flushCollectors(state, Math.min(3_000, remaining())));
 
     const extraRuns = Math.max(0, (opts.runs ?? 1) - 1);
     if (extraRuns > 0 && vitals) {
@@ -1146,7 +1692,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       const samples: WebVitals[] = [vitals];
       const ctx = page.context();
       for (let i = 0; i < extraRuns && remaining() > 4_000; i++) {
-        const sample = await captureVitalsSample(ctx, opts.url, Math.min(10_000, remaining()));
+        const sample = await captureVitalsSample(
+          opts.newSampleContext,
+          ctx,
+          opts.url,
+          Math.min(10_000, remaining()),
+        );
         if (sample) samples.push(sample);
       }
       vitalsStats = aggregateVitalsSamples(samples);
@@ -1156,6 +1707,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         fcp: vitalsStats.fcp?.median ?? vitals.fcp,
         ttfb: vitalsStats.ttfb?.median ?? vitals.ttfb,
         inp: vitalsStats.inp?.median ?? vitals.inp,
+        // The median mixes samples, so one cache-served sample taints it.
+        ...(samples.some((s) => s.ttfbCached) ? { ttfbCached: true } : {}),
       };
       dlog(
         opts.side,
@@ -1178,17 +1731,21 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   // when a wedged CDP socket prevents the event loop from advancing.
   const SAFETY_MARGIN_MS = 10_000;
   const outerDeadlineMs = overallBudgetMs + SAFETY_MARGIN_MS;
+  // The timer is cleared once the race settles: left armed, it fired 70s later on every page
+  // that finished in time and pushed a bogus `[capture-timeout]` into the capture it had
+  // already returned (the console array is shared by reference).
+  let outerTimer: ReturnType<typeof setTimeout> | undefined;
   const result = await Promise.race([
     inner(),
-    new Promise<PageCapture>((resolve) =>
-      setTimeout(() => {
+    new Promise<PageCapture>((resolve) => {
+      outerTimer = setTimeout(() => {
         state.console.push({
           type: "error",
           text: `[capture-timeout] capturePage exceeded ${outerDeadlineMs}ms outer deadline — returning partial capture`,
         });
         resolve(buildPartial());
-      }, outerDeadlineMs),
-    ),
+      }, outerDeadlineMs);
+    }),
     disconnectPromise.then((): PageCapture => {
       state.console.push({
         type: "error",
@@ -1197,6 +1754,11 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       return buildPartial();
     }),
   ]);
+  clearTimeout(outerTimer);
+  capturesInFlight--;
+  page.off("request", onRequest);
+  page.off("requestfinished", onRequestDone);
+  page.off("requestfailed", onRequestDone);
   browser?.off("disconnected", handleBrowserDisconnect);
   page.off("crash", handlePageCrash);
   return result;

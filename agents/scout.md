@@ -62,9 +62,12 @@ Reject anything whose name ends in `-tanstack`, `-faststore`, `-next` or
 `-cand`: that is the migration TARGET, and pointing `--source` at it makes the
 plan compare the candidate to itself and report everything as already done.
 
-**find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...]}`
+**find-conventions**: `{"files": ["AGENTS.md", "CLAUDE.md", ...], "rules": ["<rule 1>", "<rule 2>", ...], "gates": ["yarn quality:guard", ...], "packageManager": "bun|pnpm|yarn|npm"}`
 Read AGENTS.md, CLAUDE.md, any docs/ai-playbooks.md, and .github/skills/*/SKILL.md.
 Extract the 5-10 most actionable rules an AI agent would violate first.
+`packageManager` and `gates` follow `skills/migration-orchestrator/package-manager.md`:
+the lockfile in the repo decides, not the README, and each gate uses that tool,
+in run order (generate/build before typecheck).
 
 **find-prod-url**: `{"url": "<prod url or null>", "source": "discovery.config.js|package.json|README|unknown"}`
 Check discovery.config.js, package.json (homepage), README.md, .env.example.
@@ -82,3 +85,14 @@ Check discovery.config.js, package.json (homepage), README.md, .env.example.
   migration mode is the orchestrator's job, and choosing `live-only` is the user's.
 - **You have no Bash by design.** Sibling scans, `gh search repos` and cloning
   belong to the orchestrator via `runner`; you classify the dirs it hands you.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

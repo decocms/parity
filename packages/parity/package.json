@@ -1,7 +1,7 @@
 {
   "name": "@decocms/parity",
-  "version": "0.33.0",
-  "description": "E2E parity validator for site migrations. Compares prod vs cand and reports UI, functional, SEO, visual, and Web Vitals deltas with an LLM-ranked HTML report.",
+  "version": "0.35.3",
+  "description": "E2E parity validator for site migrations. Compares prod vs cand and reports UI, functional, SEO, visual, and Web Vitals deltas with a ranked HTML report.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -43,7 +43,7 @@
   ],
   "scripts": {
     "dev": "bun run --hot src/cli.ts",
-    "build": "bun build src/cli.ts --target=node --outfile=dist/cli.js --external @anthropic-ai/claude-agent-sdk --external @anthropic-ai/sdk --external @decocms/vtex-cms --external chalk --external commander --external diff --external open --external ora --external pixelmatch --external playwright --external pngjs --external prettier --external zod && bun run scripts/postbuild.ts",
+    "build": "bun build src/cli.ts --target=node --outfile=dist/cli.js --external @anthropic-ai/claude-agent-sdk --external @anthropic-ai/sdk --external @decocms/catalog --external @decocms/vtex-cms --external chalk --external commander --external diff --external open --external ora --external pixelmatch --external playwright --external pngjs --external prettier --external zod && bun run scripts/postbuild.ts",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -64,7 +64,9 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.179",
     "@anthropic-ai/sdk": "^0.100.1",
-    "@decocms/vtex-cms": "workspace:*",
+    "@axe-core/playwright": "^4.14.0",
+    "@decocms/catalog": "workspace:*",
+    "@decocms/vtex-cms": "^0.1.7",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
     "diff": "^9.0.0",

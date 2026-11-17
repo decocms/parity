@@ -1,18 +1,24 @@
 import { relative } from "node:path";
-import type { Run, Severity, VisualDiffPage, VisualDifference } from "../types/schema.ts";
+import type { Run, Severity, VisualDiffPage } from "../types/schema.ts";
+import { notComparedBreakdown } from "./visual-split.ts";
+
+/**
+ * The visual tab's "LLM prompt": the heatmap engine's findings, in the shape
+ * `parity heatmap` reports them (`report/qa-comment.ts`) — one block per page ×
+ * viewport, each differing region named by element, property and px, the diff
+ * image beside it.
+ *
+ * The prompt hands an agent measurements, not impressions. Each line already
+ * says what moved and by how much; the agent's job is to find the CSS that
+ * produced it, not to look at two screenshots and guess what differs. Legacy
+ * reports (LLM `differences`, no `findings`) still render, under their own label.
+ */
 
 const SEVERITY_ORDER: Record<Severity, number> = {
   critical: 0,
   high: 1,
   medium: 2,
   low: 3,
-};
-
-const SEVERITY_EMOJI: Record<Severity, string> = {
-  critical: "🔴",
-  high: "🟠",
-  medium: "🟡",
-  low: "⚪",
 };
 
 export interface BuildVisualPromptOptions {
@@ -31,23 +37,23 @@ function relPath(runDir: string, absPath: string | undefined): string {
   }
 }
 
-function pageMaxSeverity(page: VisualDiffPage): Severity | null {
-  if (page.differences.length === 0 && page.sectionsOnlyInProd.length === 0) return null;
-  if (page.sectionsOnlyInProd.length > 0) {
-    // missing sections are treated as at least "high"
-    const maxFromDiffs =
-      page.differences.length > 0 ? minByOrder(page.differences.map((d) => d.severity)) : "high";
-    return SEVERITY_ORDER[maxFromDiffs] < SEVERITY_ORDER.high ? maxFromDiffs : "high";
-  }
-  return minByOrder(page.differences.map((d) => d.severity));
+function severities(page: VisualDiffPage): Severity[] {
+  const own = page.findings
+    ? page.findings.map((f) => f.severity)
+    : page.differences.map((d) => d.severity);
+  // Missing sections are treated as at least "high".
+  return page.sectionsOnlyInProd.length > 0 ? [...own, "high"] : own;
 }
 
-function minByOrder(sevs: Severity[]): Severity {
-  let best: Severity = "low";
-  for (const s of sevs) {
-    if (SEVERITY_ORDER[s] < SEVERITY_ORDER[best]) best = s;
-  }
-  return best;
+/**
+ * Worst severity on the page, or null when there is nothing to fix. An
+ * inconclusive page has no severity but is still listed — "not compared" is
+ * something the reader has to know, not a clean page.
+ */
+function pageMaxSeverity(page: VisualDiffPage): Severity | null {
+  const sevs = severities(page);
+  if (sevs.length === 0) return null;
+  return sevs.reduce((best, s) => (SEVERITY_ORDER[s] < SEVERITY_ORDER[best] ? s : best));
 }
 
 export function buildVisualPrompt(
@@ -63,125 +69,111 @@ export function buildVisualPrompt(
   sections.push(buildHeader(run, summary));
 
   if (!summary || summary.results.length === 0) {
-    sections.push("_No visual comparison ran in this run (visual-pages=0 or capture error)._");
+    sections.push(
+      "_No visual comparison ran in this run (visual-pages=0 or capture error). Nothing was compared — this is not a pass._",
+    );
     return sections.join("\n");
   }
 
+  const rank = (p: VisualDiffPage) => {
+    const sev = pageMaxSeverity(p);
+    return sev ? SEVERITY_ORDER[sev] : p.verdict === "failed" ? 4 : 99;
+  };
   const pages = summary.results
     .filter((p) => {
       if (includePassed) return true;
+      if (p.verdict === "failed") return true;
       const sev = pageMaxSeverity(p);
-      if (!sev) return false;
-      return SEVERITY_ORDER[sev] <= SEVERITY_ORDER[minSev];
+      return sev !== null && SEVERITY_ORDER[sev] <= SEVERITY_ORDER[minSev];
     })
-    .sort((a, b) => {
-      const sa = pageMaxSeverity(a);
-      const sb = pageMaxSeverity(b);
-      const va = sa ? SEVERITY_ORDER[sa] : 99;
-      const vb = sb ? SEVERITY_ORDER[sb] : 99;
-      return va - vb;
-    });
+    .sort((a, b) => rank(a) - rank(b));
 
   if (pages.length === 0) {
-    sections.push("_All compared pages passed (no relevant differences)._");
+    sections.push(`_All ${summary.pagesChecked} compared pages are identical to prod._`);
     return sections.join("\n");
   }
 
-  sections.push("", `## Pages with differences (${pages.length}/${summary.pagesChecked})`, "");
-
-  for (const [idx, page] of pages.entries()) {
-    sections.push(renderPageBlock(idx + 1, page, runDir));
-  }
-
+  sections.push("", `## Pages to fix (${pages.length}/${summary.pagesChecked})`, "");
+  for (const page of pages) sections.push(renderPageBlock(page, runDir));
   sections.push(buildInstructions());
   return sections.join("\n");
 }
 
 function buildHeader(run: Run, summary: Run["visualDiff"]): string {
-  const lines: string[] = [];
-  lines.push(
+  const lines: string[] = [
     `# Visual Diff Report — ${run.id}`,
     "",
-    "You are reviewing **visual differences** between two versions of an e-commerce site, detected by comparing full-page screenshots:",
+    "Visual differences between two versions of a storefront, measured by the heatmap engine (`parity heatmap`): a zero-tolerance pixel diff of full-page screenshots, with the pixels prod cannot reproduce across two of its own captures masked out, and each differing region named from the box tree — element, property, px.",
     "",
-    `- **prod (source of truth, Fresh/Preact):** ${run.prodUrl}`,
-    `- **cand (migrated, TanStack/React):** ${run.candUrl}`,
+    `- **prod (source of truth):** ${run.prodUrl}`,
+    `- **cand (migrated):** ${run.candUrl}`,
     "",
-    "Prod is always correct. Every visual difference in cand is a regression that must be diagnosed and fixed, unless explicitly intentional in the migration.",
+    "Prod is always correct. Every difference in cand is a regression to fix, unless explicitly intentional in the migration.",
     "",
-  );
+  ];
   if (summary) {
     lines.push(
       "## Summary",
       "",
       `- **Pages compared:** ${summary.pagesChecked}`,
+      `- **Identical:** ${summary.pagesPassed}`,
       `- **With differences:** ${summary.pagesWithDiffs}`,
-      `- **OK:** ${summary.pagesPassed}`,
-      `- **Analysis failures:** ${summary.pagesFailed}`,
-      `- **LLM Vision calls:** ${summary.llmCallsUsed}`,
+      `- **Not compared (inconclusive):** ${summary.pagesFailed}${notComparedBreakdown(summary)}`,
       "",
     );
   }
   return lines.join("\n");
 }
 
-function renderPageBlock(idx: number, page: VisualDiffPage, runDir: string): string {
-  const lines: string[] = [];
-  const maxSev = pageMaxSeverity(page);
-  const emoji = maxSev ? SEVERITY_EMOJI[maxSev] : "✅";
-  const sevLabel = maxSev ? maxSev.toUpperCase() : "OK";
-  const diffsCount = page.differences.length;
-  const missingSecs = page.sectionsOnlyInProd.length;
-
+function renderPageBlock(page: VisualDiffPage, runDir: string): string {
+  const head =
+    page.verdict === "failed"
+      ? "not compared"
+      : page.diffPixels != null
+        ? `${page.diffPixels.toLocaleString("en-US")} differing pixels`
+        : `${(page.pctDiff * 100).toFixed(2)}% pixel diff`;
+  const lines: string[] = [`### ${page.pageLabel} — ${head}`, ""];
+  if (page.reason) lines.push(page.reason, "");
   lines.push(
-    "---",
-    "",
-    `### ${idx}. ${emoji} ${page.pageLabel} [${sevLabel} · ${diffsCount} diff(s)${missingSecs ? ` · ${missingSecs} missing section(s)` : ""}]`,
-    "",
-    `- **Path:** \`${page.pagePath}\``,
-    `- **Viewport:** \`${page.viewport}\``,
-    `- **Pixel diff:** ${(page.pctDiff * 100).toFixed(2)}%`,
-    `- **prod URL:** ${page.prodUrl}`,
-    `- **cand URL:** ${page.candUrl}`,
-    "",
-    "**Screenshots:**",
-    `- prod: \`${relPath(runDir, page.prodScreenshotPath)}\``,
-    `- cand: \`${relPath(runDir, page.candScreenshotPath)}\``,
+    `- prod: ${page.prodUrl} · \`${relPath(runDir, page.prodScreenshotPath)}\``,
+    `- cand: ${page.candUrl} · \`${relPath(runDir, page.candScreenshotPath)}\``,
   );
-  if (page.heatmapPath) {
-    lines.push(`- heatmap (pixelmatch): \`${relPath(runDir, page.heatmapPath)}\``);
+  if (page.heatmapPath && page.verdict !== "failed") {
+    lines.push(`- diff: \`${relPath(runDir, page.heatmapPath)}\``);
+  }
+  if (page.maskedCoverage) {
+    lines.push(
+      `- ${(page.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
+    );
+  }
+  lines.push("");
+
+  if (page.findings && page.findings.length > 0) {
+    for (const f of page.findings) lines.push(`- **${f.type}** (${f.severity}) — ${f.summary}`);
+    lines.push("");
+  } else if (!page.findings && page.differences.length > 0) {
+    lines.push("**Visual differences identified by LLM Vision (legacy report):**", "");
+    for (const d of page.differences) {
+      lines.push(`- [${d.region} · ${d.type} · ${d.severity}] ${d.description}`);
+    }
+    lines.push("");
   }
 
   if (page.sectionsOnlyInProd.length > 0) {
     lines.push(
-      "",
-      "**Sections found in prod DOM but MISSING in cand (probably not yet migrated):**",
+      "**Sections in prod's DOM but MISSING in cand (probably not yet migrated):**",
       ...page.sectionsOnlyInProd.map((s) => `- \`${s}\``),
+      "",
     );
   }
-
   if (page.sectionsOnlyInCand.length > 0) {
     lines.push(
-      "",
-      "**Sections only in cand (new/extra sections, suspicious):**",
+      "**Sections only in cand (new/extra, suspicious):**",
       ...page.sectionsOnlyInCand.map((s) => `- \`${s}\``),
+      "",
     );
   }
-
-  if (page.differences.length > 0) {
-    lines.push("", "**Visual differences identified by LLM Vision:**", "");
-    for (const [i, d] of page.differences.entries()) {
-      lines.push(
-        `${i + 1}. ${SEVERITY_EMOJI[d.severity]} [${d.region} · ${d.type} · ${d.severity}] ${d.description}`,
-      );
-    }
-  }
-
-  if (page.llmError) {
-    lines.push("", `> ⚠️ LLM Vision returned an error: ${page.llmError}`);
-  }
-
-  lines.push("");
+  if (page.llmError) lines.push(`> LLM Vision returned an error: ${page.llmError}`, "");
   return lines.join("\n");
 }
 
@@ -191,28 +183,16 @@ function buildInstructions(): string {
 
 ## What I need from you
 
-For each page above, in order of severity:
+Each finding above is a measurement: the element, the property that differs, and both values. Work from those, not from the screenshots.
 
-1. **Diagnose** the most likely root cause specific to a Fresh → TanStack Start migration of a Deco storefront. Common patterns:
-   - **Section missing in cand** → not registered in \`registerSections()\` in \`src/setup.ts\`, or the CMS resolves the key but can't find the component
-   - **Section with different layout** → loader returns a different shape (\`@decocms/apps-start\` vs \`deco-cx/apps\`), props received via JSDoc changed, or \`useDevice()\` hydrates differently
-   - **Missing image / no srcset** → image helper drift (lost \`preload\`, lost \`Picture\` or uses bare \`<img>\`), CDN URL changed
-   - **Different text/CTA** → CMS draft vs published, or copy hardcoded in new code
-   - **Different color/style** → CSS tokens not ported, Tailwind config drift, or a more specific selector in cand overriding
-   - **Wrong hero/banner** → VTEX/Shopify loader returning different data, cookies (geo, cohort) not propagating, or stale cache
-   - **Layout shift / hydration** → \`useDevice\` divergent between SSR and client, or \`<Suspense>\` without proper fallback
+1. **Fix the property.** \`rect.offsetY: 572px → 590px\` means something above that element is 18px taller in cand — find the first element on the page whose box differs and fix that; everything below it is the same shift. \`font-size\`, \`color\`, \`padding\`… name the longhand: find the rule that sets it in cand and match prod.
+2. **\`unattributed\`** means the pixels differ but no box-tree delta explains them — check computed styles and the CSS source for the element under that region (\`parity section --all --selector <sel>\`).
+3. **\`image-source\`** means both sides serve images from different hosts; recompression alone moves pixels, so that region cannot reach zero until both use the same provider. Say so instead of chasing it.
+4. **Not compared** pages have no verdict. Re-run them (\`parity heatmap --prod <url> --cand <url>\`) before calling them clean.
+5. **Missing sections** → usually not registered in \`registerSections()\` in \`src/setup.ts\`, or the CMS key does not resolve in cand.
 
-2. **Propose a concrete fix** — file + specific change + why. If two plausible alternatives, list both.
+Group findings that share a root cause (the same shift on several pages is one fix), and re-verify each fix with \`parity heatmap\` on the page it touched.
 
-3. **Group** pages that likely share the same root cause (e.g. broken shelf on home AND PLP → shared loader, consolidated fix).
-
-4. **Rank** execution order:
-   - Which fix unblocks the most pages (impact)?
-   - Which is cheapest to implement?
-   - Which depends on a migration that isn't done yet (must port first)?
-
-No preamble. If you need extra context (a section's source code, HAR, loader output), ask for it with a specific path and I'll fetch it.
-
-Important: **only suggest changes in cand**. Prod is the source of truth — never ask to modify prod.
+Important: **only change cand**. Prod is the source of truth — never ask to modify prod.
 `;
 }

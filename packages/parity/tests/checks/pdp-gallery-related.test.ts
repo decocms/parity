@@ -1,19 +1,56 @@
 import { describe, expect, it } from "vitest";
+import { hasProductEvidence } from "../../src/checks/lib/product-evidence.ts";
 import { pdpGalleryRelated } from "../../src/checks/pdp-gallery-related.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 
 const PDP_URL = "https://example.com/p/some-product";
 
+const PRODUCT_LD = `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Camiseta","offers":{"@type":"Offer","price":"99.90"}}</script>`;
+
 const FULL_PDP_HTML = `
-<html><body>
+<html><head>${PRODUCT_LD}</head><body>
   <div data-gallery-main><img src="/main.jpg"></div>
   <div data-gallery-thumb><img src="/thumb.jpg"></div>
   <section data-related-products>Você também pode gostar</section>
 </body></html>
 `;
 
+const PDP_NO_RELATED_HTML = `<html><head>${PRODUCT_LD}</head><body>
+  <div data-gallery-main><img src="/main.jpg"></div>
+  <div data-gallery-thumb><img src="/thumb.jpg"></div>
+</body></html>`;
+
 const BAD_PDP_HTML = "<html><body>Just the title</body></html>";
+
+// oficina.com's blog ("The Oficina Post") lives at `/the-post/<slug>/p` — the
+// VTEX PDP URL shape — and both sides render it identically: editorial sections,
+// no price, no buy button, no related-products shelf.
+const BLOG_POST_URL =
+  "https://www.oficina.com/the-post/bambu-o-material-que-dobra-mas-nao-quebra/p";
+const BLOG_POST_HTML = `<html><head><meta property="og:type" content="article"></head><body>
+  <article><h1>Bambu: o material que dobra mas não quebra</h1><p>…</p></article>
+  <section><h2>Mais histórias</h2><a href="/the-post/aviacao/p">Aviação</a></section>
+</body></html>`;
+
+describe("hasProductEvidence", () => {
+  it.each([
+    ["JSON-LD Product", `<html><head>${PRODUCT_LD}</head></html>`],
+    ["og:type product", `<meta property="og:type" content="product">`],
+    ["deco add-to-cart", `<button data-deco="add-to-cart">Comprar</button>`],
+    [
+      "price + buy button",
+      `<span>R$ 99,90</span><button class="x"><span>Adicionar à sacola</span></button>`,
+    ],
+  ])("reconhece %s", (_, html) => {
+    expect(hasProductEvidence(html)).toBe(true);
+  });
+
+  it("não reconhece um post de blog nem uma página com preço mas sem botão de compra", () => {
+    expect(hasProductEvidence(BLOG_POST_HTML)).toBe(false);
+    expect(hasProductEvidence("<p>Frete grátis acima de R$ 299</p>")).toBe(false);
+  });
+});
 
 describe("pdpGalleryRelated", () => {
   it("skipa quando nenhuma PDP foi capturada", () => {
@@ -31,7 +68,7 @@ describe("pdpGalleryRelated", () => {
     expect(r.status).toBe("pass");
   });
 
-  it("critical quando gallery main desapareceu em cand", () => {
+  it("critical quando gallery main desapareceu em cand (prod prova que é PDP)", () => {
     const r = pdpGalleryRelated(
       makeContext({
         prodPages: [makePageCapture({ url: PDP_URL, html: FULL_PDP_HTML, side: "prod" })],
@@ -42,17 +79,76 @@ describe("pdpGalleryRelated", () => {
     expect(r.issues.some((i) => i.severity === "critical")).toBe(true);
   });
 
-  it("medium quando related-products ausente em cand", () => {
-    const html = `<html><body>
-      <div data-gallery-main><img src="/main.jpg"></div>
-      <div data-gallery-thumb><img src="/thumb.jpg"></div>
-    </body></html>`;
+  it("medium quando related-products ausente em cand e presente em prod", () => {
     const r = pdpGalleryRelated(
       makeContext({
         prodPages: [makePageCapture({ url: PDP_URL, html: FULL_PDP_HTML, side: "prod" })],
-        candPages: [makePageCapture({ url: PDP_URL, html, side: "cand" })],
+        candPages: [makePageCapture({ url: PDP_URL, html: PDP_NO_RELATED_HTML, side: "cand" })],
       }),
     );
-    expect(r.issues.some((i) => i.severity === "medium" && /related/i.test(i.summary))).toBe(true);
+    expect(r.issues.map((i) => i.id)).toEqual(["pdp-gallery:mobile:lost-related"]);
+  });
+
+  it("ainda compara PDPs de produtos diferentes (purchase-journey) pelo viewport", () => {
+    const r = pdpGalleryRelated(
+      makeContext({
+        prodPages: [
+          makePageCapture({ url: "https://example.com/a/p", html: FULL_PDP_HTML, side: "prod" }),
+        ],
+        candPages: [
+          makePageCapture({
+            url: "https://cand.example.com/b/p",
+            html: PDP_NO_RELATED_HTML,
+            side: "cand",
+          }),
+        ],
+      }),
+    );
+    expect(r.issues.map((i) => i.id)).toEqual(["pdp-gallery:mobile:lost-related"]);
+  });
+
+  it("oficina: post de blog em /p não é PDP — nada a reportar, nem contra a PDP real de prod", () => {
+    const prodPdp = makePageCapture({
+      url: "https://www.oficina.com/camiseta/p",
+      html: FULL_PDP_HTML,
+      side: "prod",
+    });
+    const r = pdpGalleryRelated(
+      makeContext({
+        prodPages: [
+          prodPdp,
+          makePageCapture({ url: BLOG_POST_URL, html: BLOG_POST_HTML, side: "prod" }),
+        ],
+        candPages: [
+          makePageCapture({
+            url: BLOG_POST_URL.replace("www.oficina.com", "oficina-reserva.deco.site"),
+            html: BLOG_POST_HTML,
+            side: "cand",
+          }),
+        ],
+      }),
+    );
+    expect(r.issues).toEqual([]);
+  });
+
+  it("PDP de cand sem contraparte em prod num run comparativo → inconclusive, não finding", () => {
+    const r = pdpGalleryRelated(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://example.com/", side: "prod" })],
+        candPages: [makePageCapture({ url: PDP_URL, html: PDP_NO_RELATED_HTML, side: "cand" })],
+      }),
+    );
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]?.inconclusive).toBe(true);
+    expect(r.status).toBe("pass");
+  });
+
+  it("single-site (e2e) ainda cobra related de uma PDP real", () => {
+    const r = pdpGalleryRelated(
+      makeContext({
+        candPages: [makePageCapture({ url: PDP_URL, html: PDP_NO_RELATED_HTML, side: "cand" })],
+      }),
+    );
+    expect(r.issues.map((i) => i.id)).toEqual(["pdp-gallery:mobile:no-related"]);
   });
 });

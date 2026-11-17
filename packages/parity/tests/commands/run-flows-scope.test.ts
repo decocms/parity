@@ -77,3 +77,16 @@ describe("resolveScopedFlows (#350)", () => {
     expect(flows).toEqual(["plp"]);
   });
 });
+
+describe("--flows none: skip every flow on purpose", () => {
+  it("is explicit: only the word none, and an empty list is not it", async () => {
+    const { parseFlowsOption } = await import("../../src/commands/run.ts");
+    expect(parseFlowsOption("none")).toEqual({ flows: [], none: true });
+    expect(parseFlowsOption(" None ")).toEqual({ flows: [], none: true });
+    // A typo (empty) must not silently drop the checkout from a run meant to cover it.
+    expect(parseFlowsOption("")).toEqual({ flows: [], none: false });
+    expect(parseFlowsOption("homepage,plp")).toEqual({ flows: ["homepage", "plp"], none: false });
+    // "none" next to a real flow is a mistake, not a request: the real flow stays.
+    expect(parseFlowsOption("none,plp").none).toBe(false);
+  });
+});

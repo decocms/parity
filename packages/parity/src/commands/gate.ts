@@ -1,0 +1,969 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import chalk from "chalk";
+import { z } from "zod";
+import { isBlocked } from "../checks/click-blocker-parity.ts";
+import { inViewport, isDeferred } from "../checks/first-viewport-ssr.ts";
+import { registrableDomain } from "../checks/lib/staging.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
+import { diffConsole, parseSectionCrash } from "../diff/console.ts";
+import { readPngSize } from "../diff/noise-mask.ts";
+import { VIEWPORT_PRESETS, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type CandProbe,
+  judgeRecheck,
+  markDegradedCaptures,
+  recheckCand,
+  watchesCandHealth,
+} from "../engine/cand-health.ts";
+import { isColdCandidate, planCandPrime, primeCandUrls } from "../engine/cand-prime.ts";
+import { capturePage } from "../engine/collect.ts";
+import { loadGolden } from "../engine/golden.ts";
+import { loadParityIgnore } from "../ignore/parser.ts";
+import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
+import { Viewport as ViewportSchema } from "../types/schema.ts";
+import { emitMeasure } from "../measure-event.ts";
+import { parsePageList } from "../util/pages.ts";
+import { GATE_TOLERANCES as T } from "./gate-tolerances.ts";
+import { resolveExplicitPages } from "./run.ts";
+
+/**
+ * `parity gate` — "did this change break a page that was fine at the last accepted state?"
+ *
+ * A regression gate against a BASELINE OF THE CANDIDATE ITSELF, not a parity verdict against prod
+ * (that stays `parity run`). It exists because a fixer can edit for 40 minutes, then a full run
+ * (5-8 min) shows the round broke a listing at one viewport, made a page 500 px shorter, left a
+ * drawer unclickable: each one a whole extra round to undo. Nothing cheap said "you just broke a
+ * page that was fine" before the commit.
+ *
+ * Every decision here is a pure function of recorded numbers (`observe`, `judgeGate`) so it is
+ * tested without a browser; `captureGate` is the only part that touches one, and it reuses
+ * `capturePage` (with `lean: true`) and the priming/health code of `parity run` rather than
+ * owning a second capture path.
+ *
+ * What it is NOT: it judges a page as it LOADS. A drawer that opens but ignores clicks, a cart
+ * that does not add, a menu that does not expand, anything behind an interaction, is invisible to
+ * it. That is `parity run`'s flows and `parity states`.
+ *
+ * Exit: 0 no regression AND at least one page compared against a baseline; 1 a regression; 2 could
+ * not judge. An empty result is never a pass: no baseline, no pages, a cold or degraded candidate
+ * and "every page was inconclusive" all exit 2.
+ */
+
+// ---- model --------------------------------------------------------------------------------------
+
+export type GateVerdict = "regressed" | "improved" | "unchanged" | "new" | "inconclusive";
+
+/** The classes that block. `generic` console errors, 404s, CSP and failed requests are noise at this speed. */
+export type GateErrorClass = "section-crash" | "hydration" | "uncaught";
+
+export interface GateError {
+  cls: GateErrorClass;
+  /** Stable identity: survives a changed line number or id in the message. */
+  key: string;
+  text: string;
+}
+
+/** What one page x viewport looked like. Also the baseline file's per-key record. */
+export interface GateEntry {
+  status: number | null;
+  htmlBytes: number | null;
+  errors: GateError[];
+  pageHeight: number | null;
+  interactive: number | null;
+  /** Rendered interactive elements in the first viewport (the hidden-header case). Null = not measured. */
+  viewportInteractive: number | null;
+  /** First-viewport sections that came in the server HTML / that were deferred. Null = no probe. */
+  ssrSections: string[] | null;
+  deferredSections: string[] | null;
+  /** Share (0-1) of click-probe points an overlay blocks. Null = no probe. */
+  blockedShare: number | null;
+  /**
+   * How the autoscroll ended (`PageCapture.scrollGrowth`), with the height read at the moment it
+   * stopped. Null = not measured (older baseline, no scroll): read as "not known to append".
+   */
+  scroll: GateScroll | null;
+}
+
+interface GateScroll {
+  grew: boolean;
+  stoppedBy: "end" | "cap" | "depth" | "budget";
+  /** Document height when the scroll stopped, before any in-flight batch landed. */
+  stopHeight: number;
+  /** Interactive elements at that moment. Null = not recorded (then the count is not comparable). */
+  stopInteractive: number | null;
+  /**
+   * Viewport heights the scroll was limited to. Null = walked to the end of the page (a baseline
+   * recorded before the depth limit existed): that height is not the one measured now.
+   */
+  depth: number | null;
+}
+
+export interface GateObservation {
+  /** `<path>::<viewport>`, the `Issue.page` convention. */
+  key: string;
+  path: string;
+  viewport: Viewport;
+  /** Null when `unjudged` is set. */
+  entry: GateEntry | null;
+  /** Why this cell cannot be judged: the candidate was cold, degraded, never answered. */
+  unjudged?: string;
+  ms?: number;
+}
+
+export const gateKey = (path: string, viewport: Viewport): string => `${path}::${viewport}`;
+
+const is2xx = (s: number | null): boolean => s !== null && s >= 200 && s < 300;
+
+// ---- baseline file ------------------------------------------------------------------------------
+
+const FORMAT_VERSION = 1;
+export const BASELINE_FILE = "gate-baseline.json";
+
+// Every field defaults: an older or hand-trimmed file loses signals (they are then not judged), it
+// does not fail to load, and it never reads a missing field as a value.
+const EntrySchema = z.object({
+  status: z.number().nullable().default(null),
+  htmlBytes: z.number().nullable().default(null),
+  errors: z
+    .array(
+      z.object({
+        cls: z.enum(["section-crash", "hydration", "uncaught"]),
+        key: z.string(),
+        text: z.string().default(""),
+      }),
+    )
+    .default([]),
+  pageHeight: z.number().nullable().default(null),
+  interactive: z.number().nullable().default(null),
+  viewportInteractive: z.number().nullable().default(null),
+  ssrSections: z.array(z.string()).nullable().default(null),
+  deferredSections: z.array(z.string()).nullable().default(null),
+  blockedShare: z.number().nullable().default(null),
+  scroll: z
+    .object({
+      grew: z.boolean(),
+      stoppedBy: z.enum(["end", "cap", "depth", "budget"]),
+      stopHeight: z.number(),
+      stopInteractive: z.number().nullable().default(null),
+      depth: z.number().nullable().default(null),
+    })
+    .nullable()
+    .default(null),
+});
+
+const BaselineSchema = z.object({
+  formatVersion: z.number().default(FORMAT_VERSION),
+  recordedAt: z.string().optional(),
+  cand: z.string().optional(),
+  entries: z.record(z.string(), EntrySchema).default({}),
+});
+export type GateBaseline = z.infer<typeof BaselineSchema>;
+
+export type BaselineRead = { baseline: GateBaseline } | { missing: true } | { error: string };
+
+export function readBaseline(dir: string): BaselineRead {
+  const file = join(dir, BASELINE_FILE);
+  if (!existsSync(file)) return { missing: true };
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { formatVersion?: unknown };
+    if (typeof raw.formatVersion === "number" && raw.formatVersion > FORMAT_VERSION) {
+      return {
+        error: `${file}: formatVersion ${raw.formatVersion} is newer than this parity reads (${FORMAT_VERSION})`,
+      };
+    }
+    return { baseline: BaselineSchema.parse(raw) };
+  } catch (err) {
+    // Not "missing": a baseline that exists and cannot be read must not quietly become "no baseline".
+    return { error: `${file}: ${(err as Error).message}` };
+  }
+}
+
+/** Merge `entries` into the baseline at `dir` (keys not re-measured are kept). Atomic: temp file + rename. */
+export function writeBaseline(
+  dir: string,
+  cand: string,
+  entries: Record<string, GateEntry>,
+  prior: GateBaseline | null,
+): string {
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, BASELINE_FILE);
+  const next: GateBaseline = {
+    formatVersion: FORMAT_VERSION,
+    recordedAt: new Date().toISOString(),
+    cand,
+    entries: { ...(prior?.entries ?? {}), ...entries },
+  };
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  renameSync(tmp, file);
+  return file;
+}
+
+// ---- observation (capture -> entry) -------------------------------------------------------------
+
+/** Lines `capturePage` writes when parity itself gave up: our measurement failing, not the site. */
+const MEASUREMENT_FAILURE = /^\[(capture-timeout|browser-disconnected|navigation-error)\]/;
+
+/** First absolute URL in a console entry's own location (a frame or the failing resource). */
+function urlOf(e: ConsoleEntry): string | null {
+  const m = /https?:\/\/[^\s)]+/.exec(e.location ?? "");
+  return m ? m[0] : null;
+}
+
+/**
+ * A third-party script's error is not the candidate's. Judged by the entry's own URL against the
+ * page's registrable domain; an entry naming no URL is kept (first-party until shown otherwise).
+ */
+function isThirdParty(e: ConsoleEntry, pageUrl: string): boolean {
+  const u = urlOf(e);
+  if (!u) return false;
+  try {
+    return registrableDomain(new URL(u).hostname) !== registrableDomain(new URL(pageUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The blocking errors of a capture, by stable key. Pure. */
+export function gateErrors(
+  entries: ConsoleEntry[],
+  pageUrl: string,
+  ignorePatterns: string[] = [],
+): GateError[] {
+  const own = entries.filter((e) => !MEASUREMENT_FAILURE.test(e.text) && !isThirdParty(e, pageUrl));
+  const out = new Map<string, GateError>();
+  for (const c of diffConsole(own, [], { ignorePatterns, errorsOnly: true }).prodErrors) {
+    let cls: GateErrorClass | null = null;
+    if (c.cls === "section-crash" || c.cls === "hydration") cls = c.cls;
+    // A `pageerror` is logged with its stack frame as `location` ("at fn (url:1:2)"); a console
+    // message's location is a bare URL. That is the only thing telling an uncaught exception from
+    // an app's own console.error, which is noise here.
+    else if (
+      c.cls === "generic" &&
+      (/^at\s/.test(c.entry.location ?? "") || /^Uncaught\b/.test(c.entry.text))
+    )
+      cls = "uncaught";
+    if (!cls) continue;
+    // A section is named by the section: a different message from the same crashing section is
+    // the same defect, and the message carries line numbers that move with every edit.
+    const section = cls === "section-crash" ? parseSectionCrash(c.entry.text).section : undefined;
+    const key = `${cls}:${section ?? c.key.slice(0, 160)}`;
+    if (!out.has(key)) out.set(key, { cls, key, text: c.entry.text.slice(0, 200) });
+  }
+  return [...out.values()];
+}
+
+function docBytes(cap: PageCapture): number | null {
+  const docs = cap.network.filter((n) => n.resourceType === "document" && n.method === "GET");
+  return (docs.find((n) => n.url === cap.url || n.url === cap.finalUrl) ?? docs[0])?.bytes ?? null;
+}
+
+export interface ObserveContext {
+  candUrl: string;
+  /** Set when the whole candidate was cold: nothing it answered can be judged. */
+  cold?: string;
+  /** This URL's priming load never answered. */
+  primeFailed?: boolean;
+  /** The priming load of this URL answered: the server was demonstrably up when the gate started. */
+  primedOk?: boolean;
+  ignorePatterns?: string[];
+}
+
+/**
+ * Capture -> entry, or a reason the cell cannot be judged. "Never answered" is a regression only
+ * when the priming load of the same URL did answer and the server was not found degraded after:
+ * without that, a page that did not load says nothing about the code.
+ */
+export function observe(
+  path: string,
+  viewport: Viewport,
+  cap: PageCapture | undefined,
+  ctx: ObserveContext,
+): GateObservation {
+  const base = { key: gateKey(path, viewport), path, viewport };
+  const no = (unjudged: string): GateObservation => ({ ...base, entry: null, unjudged });
+  if (ctx.cold) return no(ctx.cold);
+  if (ctx.primeFailed) return no("the priming load never answered: the candidate is cold or down");
+  if (!cap) return no("not captured");
+  if (cap.candDegraded) return no(`candidate degraded: ${cap.candDegraded}`);
+  if (cap.status === 0 && !ctx.primedOk) {
+    return no(
+      "never answered, and nothing shows the server was up (a remote candidate is not primed)",
+    );
+  }
+  const fv = cap.firstViewport;
+  const view = fv && fv.serverChars > 0 ? fv.sections.filter(inViewport) : null;
+  const names = (ss: typeof view) => (ss ? [...new Set(ss.map((s) => s.name))] : null);
+  const pts = cap.clickProbe?.points ?? [];
+  return {
+    ...base,
+    ms: cap.durationMs,
+    entry: {
+      status: cap.status,
+      htmlBytes: docBytes(cap),
+      errors: gateErrors(cap.console, cap.finalUrl || cap.url, ctx.ignorePatterns),
+      pageHeight: cap.gateProbe?.pageHeight ?? null,
+      interactive: cap.gateProbe?.interactive ?? null,
+      viewportInteractive: cap.gateProbe?.viewportInteractive ?? null,
+      ssrSections: names(view?.filter((s) => !isDeferred(s)) ?? null),
+      deferredSections: names(view?.filter(isDeferred) ?? null),
+      blockedShare: pts.length > 0 ? pts.filter(isBlocked).length / pts.length : null,
+      scroll: cap.scrollGrowth
+        ? {
+            grew: cap.scrollGrowth.grew,
+            stoppedBy: cap.scrollGrowth.stoppedBy,
+            stopHeight: cap.scrollGrowth.finalHeight,
+            stopInteractive: cap.scrollGrowth.interactiveAtStop ?? null,
+            depth: cap.scrollGrowth.depthViewports ?? null,
+          }
+        : null,
+    },
+  };
+}
+
+// ---- verdict ------------------------------------------------------------------------------------
+
+export interface GateCell {
+  key: string;
+  page: string;
+  viewport: Viewport;
+  verdict: GateVerdict;
+  /** The single most important reason. */
+  reason: string;
+  /** Every reason found, most important first. */
+  reasons: string[];
+  /** Whether a baseline entry existed for this key. */
+  baselined: boolean;
+  /** The rules that actually had both sides to compare: a cell judged on `status` alone says so. */
+  judgedOn: string[];
+  ms?: number;
+}
+
+export interface GateCounts {
+  /** Judged against a baseline entry: unchanged + improved + regressed-with-baseline. */
+  compared: number;
+  unchanged: number;
+  improved: number;
+  /** All regressed cells, including a new page that fails an absolute signal. */
+  regressed: number;
+  new: number;
+  inconclusive: number;
+}
+
+export interface GateReport {
+  cells: GateCell[];
+  counts: GateCounts;
+  summary: string;
+  exit: 0 | 1 | 2;
+}
+
+export interface GateJudgeInput {
+  observations: GateObservation[];
+  /** Null = there is no baseline file at all. */
+  baseline: GateBaseline | null;
+  /** Prod's page height in CSS px per `<path>::<viewport>`, from `--golden`. */
+  goldenHeights?: Record<string, number>;
+}
+
+const R = TOLERANCES.clickProbe.blockedShareMin.value;
+
+/** Judge one entry against its baseline entry. Pure. Reasons come out most important first. */
+function judgeEntry(
+  cur: GateEntry,
+  b: GateEntry,
+  prodHeight: number | undefined,
+): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[] } {
+  const bad: string[] = [];
+  const good: string[] = [];
+  const on: string[] = [];
+  const skipped: string[] = [];
+  // A page that appends content as it is scrolled has no height or element count of its own: both
+  // are the number of batches the capture let land. They are comparable only when both captures
+  // were stopped by the same cap, and then the height is the one read at the stop. Anything else
+  // (one side stopped by `end` or `budget`, an older baseline that never recorded how it ended)
+  // is two different pages, so these two rules say nothing: not `regressed`, and not a pass either.
+  const unbounded = b.scroll?.grew === true || cur.scroll?.grew === true;
+  // Height and element count are read over a fixed scroll depth. A baseline recorded at another
+  // depth (or before the depth existed, when the walk went to the end of the page) is a different
+  // measurement of the same page: the gap between them is not a change the code made.
+  const sameDepth = (b.scroll?.depth ?? null) === (cur.scroll?.depth ?? null);
+  const samePoint =
+    b.scroll?.grew === true &&
+    cur.scroll?.grew === true &&
+    b.scroll.stoppedBy === "cap" &&
+    cur.scroll.stoppedBy === "cap";
+  // Both read at the moment the scroll stopped, so an in-flight batch landing after it (which the
+  // post-scroll `gateProbe` sees) cannot move them.
+  const heightOf = (e: GateEntry): number | null =>
+    unbounded && e.scroll ? e.scroll.stopHeight : e.pageHeight;
+  const interactiveOf = (e: GateEntry): number | null =>
+    unbounded ? (e.scroll?.stopInteractive ?? null) : e.interactive;
+
+  if (b.status !== null && cur.status !== null) {
+    on.push("status");
+    if (is2xx(b.status) && !is2xx(cur.status)) {
+      bad.push(
+        cur.status === 0
+          ? `no answer where the baseline answered ${b.status}`
+          : `status ${b.status} -> ${cur.status}`,
+      );
+    } else if (!is2xx(b.status) && is2xx(cur.status))
+      good.push(`status ${b.status} -> ${cur.status}`);
+  }
+
+  on.push("errors");
+  const had = new Set(b.errors.map((e) => e.key));
+  const has = new Set(cur.errors.map((e) => e.key));
+  for (const e of cur.errors) {
+    if (!had.has(e.key)) bad.push(`new ${e.cls}: ${e.key.slice(e.cls.length + 1) || e.text}`);
+  }
+  for (const e of b.errors) if (!has.has(e.key)) good.push(`${e.cls} gone: ${e.key}`);
+
+  if (b.htmlBytes && cur.htmlBytes !== null) {
+    on.push("html-size");
+    if (cur.htmlBytes < b.htmlBytes * T.htmlCollapseRatio.value) {
+      bad.push(`server HTML ${kb(b.htmlBytes)} -> ${kb(cur.htmlBytes)}`);
+    }
+  }
+
+  if (b.blockedShare !== null && cur.blockedShare !== null) {
+    on.push("click-blockers");
+    if (b.blockedShare < R && cur.blockedShare >= R) {
+      bad.push(
+        `an overlay now blocks ${Math.round(cur.blockedShare * 100)}% of the viewport's click points`,
+      );
+    }
+  }
+
+  if (b.ssrSections && cur.deferredSections) {
+    on.push("first-viewport");
+    const lost = b.ssrSections.filter((n) => cur.deferredSections?.includes(n));
+    if (lost.length)
+      bad.push(`first-viewport section ${lost.join(", ")} was server-rendered, now deferred`);
+    const won = (b.deferredSections ?? []).filter((n) => cur.ssrSections?.includes(n));
+    if (won.length) good.push(`first-viewport section ${won.join(", ")} now server-rendered`);
+  }
+
+  // Read at the top of the page after the scroll, so it is the same place on both sides whatever
+  // the page appends below, and no scroll-stop comparability applies.
+  if (b.viewportInteractive != null && cur.viewportInteractive != null) {
+    on.push("first-viewport-controls");
+    const drop = b.viewportInteractive - cur.viewportInteractive;
+    if (
+      drop >= T.viewportDropMin.value &&
+      drop / b.viewportInteractive >= T.viewportDropRel.value
+    ) {
+      bad.push(
+        `first viewport shows ${cur.viewportInteractive} links and buttons, was ${b.viewportInteractive}`,
+      );
+    }
+  }
+
+  const bi = interactiveOf(b);
+  const ci = interactiveOf(cur);
+  if (!sameDepth || (unbounded && (!samePoint || bi === null || ci === null))) {
+    skipped.push("interactive");
+  } else if (bi && ci !== null) {
+    on.push("interactive");
+    const drop = bi - ci;
+    if (drop >= T.interactiveDropMin.value && drop / bi >= T.interactiveDropRel.value) {
+      bad.push(`interactive elements ${bi} -> ${ci}`);
+    }
+  }
+
+  const bh = heightOf(b);
+  const ch = heightOf(cur);
+  if (!sameDepth || (unbounded && !samePoint)) skipped.push("height");
+  else if (bh && ch !== null) {
+    on.push("height");
+    const delta = ch - bh;
+    if (Math.abs(delta) >= T.heightMinPx.value && Math.abs(delta) / bh > T.heightRel.value) {
+      const text = `page height ${Math.round(bh)} -> ${Math.round(ch)} px (${delta > 0 ? "+" : ""}${Math.round(delta)})`;
+      // With prod's height, direction matters: closing the gap is the migration working. Without
+      // it a change either way is only "different from what was accepted", and says so.
+      // Prod's golden height is a full-page screenshot's: not the bounded region measured here.
+      const prod = unbounded ? undefined : prodHeight;
+      if (prod === undefined) bad.push(text);
+      else if (Math.abs(ch - prod) > Math.abs(bh - prod))
+        bad.push(`${text}, away from prod's ${Math.round(prod)}`);
+      else good.push(`${text}, toward prod's ${Math.round(prod)}`);
+    }
+  }
+  return { bad, good, judgedOn: on, skipped };
+}
+
+const describeScroll = (s: GateScroll | null): string =>
+  s
+    ? `${s.depth ? `read over ${s.depth} viewport heights` : "read at the end of the page"}, ${s.grew ? `grew, stopped by ${s.stoppedBy}` : "did not grow"}`
+    : "scroll not recorded";
+
+const kb = (n: number): string => `${Math.round(n / 1024)} KB`;
+
+export function judgeGate(input: GateJudgeInput): GateReport {
+  const { baseline } = input;
+  const cells: GateCell[] = input.observations.map((o) => {
+    const cell = {
+      key: o.key,
+      page: o.path,
+      viewport: o.viewport,
+      ...(o.ms !== undefined ? { ms: o.ms } : {}),
+    };
+    if (!o.entry) {
+      const reason = o.unjudged ?? "not judged";
+      return {
+        ...cell,
+        verdict: "inconclusive",
+        reason,
+        reasons: [reason],
+        baselined: false,
+        judgedOn: [],
+      };
+    }
+    const b = baseline?.entries[o.key];
+    if (!b) {
+      // No baseline entry: only what is wrong on its face can be said, and it is said as such.
+      const bad: string[] = [];
+      if (!is2xx(o.entry.status)) bad.push(`new page answers ${o.entry.status} (no baseline)`);
+      for (const e of o.entry.errors.filter((x) => x.cls === "section-crash"))
+        bad.push(`new page: section-crash ${e.key.slice("section-crash:".length)} (no baseline)`);
+      return bad.length
+        ? {
+            ...cell,
+            verdict: "regressed",
+            reason: bad[0] as string,
+            reasons: bad,
+            baselined: false,
+            judgedOn: ["status", "section-crash"],
+          }
+        : {
+            ...cell,
+            verdict: "new",
+            reason: "no baseline entry for this page",
+            reasons: ["no baseline entry for this page"],
+            baselined: false,
+            judgedOn: ["status", "section-crash"],
+          };
+    }
+    const { bad, good, judgedOn, skipped } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
+    if (bad.length)
+      return {
+        ...cell,
+        verdict: "regressed",
+        reason: bad[0] as string,
+        reasons: bad,
+        baselined: true,
+        judgedOn,
+      };
+    if (good.length)
+      return {
+        ...cell,
+        verdict: "improved",
+        reason: good[0] as string,
+        reasons: good,
+        baselined: true,
+        judgedOn,
+      };
+    if (skipped.length) {
+      const why =
+        (b.scroll?.depth ?? null) !== (o.entry.scroll?.depth ?? null)
+          ? "the baseline was measured over a different scroll depth"
+          : "the page appends content on scroll and the two captures did not stop at the same point";
+      const reason = `${skipped.join(" and ")} not judged: ${why} (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`;
+      return {
+        ...cell,
+        verdict: "inconclusive",
+        reason,
+        reasons: [reason],
+        baselined: true,
+        judgedOn,
+      };
+    }
+    return {
+      ...cell,
+      verdict: "unchanged",
+      reason: "same as baseline",
+      reasons: [],
+      baselined: true,
+      judgedOn,
+    };
+  });
+
+  const n = (v: GateVerdict) => cells.filter((c) => c.verdict === v).length;
+  const counts: GateCounts = {
+    compared: cells.filter((c) => c.baselined && c.verdict !== "inconclusive").length,
+    unchanged: n("unchanged"),
+    improved: n("improved"),
+    regressed: n("regressed"),
+    new: n("new"),
+    inconclusive: n("inconclusive"),
+  };
+  const parts = [`${counts.compared} compared`, `${counts.unchanged} unchanged`];
+  if (counts.improved) parts.push(`${counts.improved} improved`);
+  parts.push(`${counts.regressed} regressed`);
+  if (counts.new) parts.push(`${counts.new} new (no baseline)`);
+  if (counts.inconclusive) parts.push(`${counts.inconclusive} inconclusive`);
+
+  let exit: 0 | 1 | 2;
+  let summary = parts.join(", ");
+  if (counts.regressed > 0) exit = 1;
+  else if (counts.compared === 0) {
+    exit = 2;
+    summary = `nothing compared: ${
+      cells.length === 0
+        ? "no pages"
+        : baseline === null
+          ? "no baseline"
+          : counts.inconclusive === cells.length
+            ? "every page was inconclusive"
+            : "no page has a baseline entry"
+    } (${parts.join(", ")})`;
+  } else if (counts.inconclusive > 0) {
+    exit = 2;
+    summary += `: ${counts.inconclusive} page(s) could not be judged, treat them as unverified`;
+  } else exit = 0;
+  return { cells, counts, summary, exit };
+}
+
+/** Why `--update-baseline` must not write: a baseline made of unjudgeable pages records nothing. */
+export function updateRefusal(observations: GateObservation[]): string[] {
+  if (observations.length === 0) return ["no pages were observed"];
+  return observations.filter((o) => !o.entry).map((o) => `${o.key}: ${o.unjudged ?? "not judged"}`);
+}
+
+// ---- golden -------------------------------------------------------------------------------------
+
+const pathAndQuery = (url: string): string => {
+  try {
+    const u = new URL(url);
+    return (u.pathname || "/") + u.search;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * Pages and prod heights out of a `--record` recording. Heights come from the full-page
+ * screenshot's header (device pixels, divided by the viewport's pixel ratio to get CSS px, the
+ * unit `scrollHeight` is in). A page whose screenshot is gone simply has no height.
+ */
+export function goldenPages(
+  dir: string,
+): { pages: string[]; heights: Record<string, number> } | { error: string } {
+  const g = loadGolden(dir);
+  if ("error" in g) return g;
+  const { prodPages, candPages } = g.rec.ctx;
+  const idOf = (p: PageCapture) => p.pairKey ?? pathAndQuery(p.url);
+  const pages: string[] = [];
+  const heights: Record<string, number> = {};
+  for (const c of candPages.filter((p) => p.pass === "visual")) {
+    const path = pathAndQuery(c.url);
+    if (!pages.includes(path)) pages.push(path);
+    const prod = prodPages.find(
+      (p) => p.pass === "visual" && p.viewport === c.viewport && idOf(p) === idOf(c),
+    );
+    const px = prod ? readPngSize(prod.screenshotPath)?.height : undefined;
+    if (px)
+      heights[gateKey(path, c.viewport)] =
+        px / (VIEWPORT_PRESETS[c.viewport].deviceScaleFactor ?? 1);
+  }
+  return { pages, heights };
+}
+
+// ---- capture ------------------------------------------------------------------------------------
+
+export interface GateCaptureResult {
+  observations: GateObservation[];
+  primeMs: number;
+  captureMs: number;
+  /** Set when the run noticed the candidate degrading while it ran. */
+  degraded: boolean;
+}
+
+/**
+ * One browser, strictly sequential navigations: a local dev server degrades under concurrent and
+ * aborted requests, and that is the harness failing, not the site. Prime first (the same
+ * sequential first-load `parity run` does), skip every page whose prime never answered, capture
+ * the rest lean, then re-request the primed URLs and withhold whatever carries evidence of a
+ * server that went bad meanwhile (`markDegradedCaptures`).
+ */
+async function captureGate(
+  cand: string,
+  paths: string[],
+  viewports: Viewport[],
+): Promise<GateCaptureResult> {
+  const browser = await launchBrowser({ headless: true });
+  const ignorePatterns = loadParityIgnore().ignoreConsolePatterns;
+  const urlOf = (p: string) => new URL(p, cand).toString();
+  try {
+    const t0 = Date.now();
+    const baselines = new Map<string, CandProbe>();
+    const primeUrls = planCandPrime(cand, paths.map(urlOf), new Set());
+    const primed = new Set<string>();
+    const prime = await primeCandUrls(
+      browser,
+      primeUrls,
+      primed,
+      { viewport: viewports[0] as Viewport },
+      baselines,
+    );
+    const primeFailed = new Set(prime.failed);
+    const cold = isColdCandidate({ total: prime.attempted, failed: prime.failed.length })
+      ? `the candidate is cold: ${prime.failed.length} of ${prime.attempted} priming loads never answered`
+      : undefined;
+    const primeMs = Date.now() - t0;
+
+    const caps = new Map<string, PageCapture>();
+    const t1 = Date.now();
+    if (!cold) {
+      for (const viewport of viewports) {
+        const ctx = await newContext(browser, { viewport, cohortCookieValue: "control" });
+        try {
+          for (const path of paths) {
+            const url = urlOf(path);
+            if (primeFailed.has(url)) continue;
+            const page = await ctx.newPage();
+            try {
+              const cap = await capturePage(page, {
+                url,
+                side: "cand",
+                viewport,
+                screenshotPath: "",
+                settleMs: 800,
+                timeoutMs: 20_000,
+                skipScreenshot: true,
+                noNetworkIdle: true,
+                lean: true,
+              });
+              caps.set(gateKey(path, viewport), cap);
+            } catch {
+              /* left out: the cell reads "not captured" */
+            } finally {
+              await page.close().catch(() => undefined);
+            }
+          }
+        } finally {
+          await ctx.close().catch(() => undefined);
+        }
+      }
+    }
+    const captureMs = Date.now() - t1;
+
+    let degraded = false;
+    if (!cold && watchesCandHealth(cand)) {
+      const after = await recheckCand([...baselines.keys()]);
+      degraded = markDegradedCaptures(
+        [...caps.values()],
+        baselines,
+        judgeRecheck(baselines, after),
+      ).degraded;
+    }
+
+    const observations = viewports.flatMap((viewport) =>
+      paths.map((path) =>
+        observe(path, viewport, caps.get(gateKey(path, viewport)), {
+          candUrl: cand,
+          cold,
+          primeFailed: primeFailed.has(urlOf(path)),
+          primedOk: baselines.has(urlOf(path)),
+          ignorePatterns,
+        }),
+      ),
+    );
+    return { observations, primeMs, captureMs, degraded };
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
+
+// ---- command ------------------------------------------------------------------------------------
+
+export interface GateFlags {
+  cand?: string;
+  pages?: string;
+  pagesFile?: string;
+  golden?: string;
+  viewports?: string;
+  dir?: string;
+  only?: string;
+  updateBaseline?: boolean;
+  json?: boolean;
+}
+
+/** Injectable seam: tests replace the browser. */
+export interface GateDeps {
+  capture: typeof captureGate;
+}
+
+function fail(flags: GateFlags, code: string, message: string): number {
+  if (flags.json) console.log(JSON.stringify({ exit: 2, error: { code, message } }));
+  else console.error(chalk.red(`  gate: ${message}`));
+  return 2;
+}
+
+const normalize = (p: string): string => (p.startsWith("/") ? p : `/${p}`);
+
+export async function gateCommand(
+  flags: GateFlags,
+  deps: GateDeps = { capture: captureGate },
+): Promise<number> {
+  const startedAt = Date.now();
+  const meta: { pages?: number; viewports?: number } = {};
+  const exit = await gateCommandInner(flags, deps, meta);
+  emitMeasure(resolve(flags.dir ?? ".parity"), { command: "gate", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  return exit;
+}
+
+async function gateCommandInner(
+  flags: GateFlags,
+  deps: GateDeps,
+  meta: { pages?: number; viewports?: number },
+): Promise<number> {
+  if (!flags.cand) return fail(flags, "no_cand", "--cand <url> is required");
+  try {
+    new URL(flags.cand);
+  } catch {
+    return fail(flags, "bad_cand", `--cand "${flags.cand}" is not a URL`);
+  }
+  const viewports: Viewport[] = [];
+  for (const v of (flags.viewports ?? "mobile,desktop")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    const r = ViewportSchema.safeParse(v);
+    if (!r.success)
+      return fail(flags, "bad_viewport", `--viewports: "${v}" is not mobile, tablet or desktop`);
+    if (!viewports.includes(r.data)) viewports.push(r.data);
+  }
+  if (viewports.length === 0) return fail(flags, "bad_viewport", "--viewports is empty");
+
+  const dir = resolve(flags.dir ?? ".parity");
+  const read = readBaseline(dir);
+  if ("error" in read) return fail(flags, "baseline_unreadable", read.error);
+  const baseline = "baseline" in read ? read.baseline : null;
+  if (!baseline && !flags.updateBaseline) {
+    return fail(
+      flags,
+      "no_baseline",
+      `nothing compared: no baseline at ${join(dir, BASELINE_FILE)}. Run once with --update-baseline on a state known to be good.`,
+    );
+  }
+
+  // Pages: --pages/--pages-file, else the golden's, else whatever the baseline already tracks.
+  let paths: string[] | null = null;
+  let heights: Record<string, number> | undefined;
+  try {
+    const explicit = resolveExplicitPages(flags.pagesFile, flags.pages);
+    if (explicit) paths = explicit.map((p) => normalize(p.cand));
+  } catch (err) {
+    return fail(flags, "bad_pages", (err as Error).message);
+  }
+  if (flags.golden) {
+    const g = goldenPages(flags.golden);
+    if ("error" in g) return fail(flags, "bad_golden", g.error);
+    paths ??= g.pages;
+    heights = g.heights;
+  }
+  const only = flags.only ? parsePageList(flags.only, { fallback: [] }).map(normalize) : null;
+  if (!paths && baseline) {
+    paths = [...new Set(Object.keys(baseline.entries).map((k) => k.slice(0, k.lastIndexOf("::"))))];
+    // A baseline-derived list has nothing to filter: --only names exactly the pages to gate,
+    // including one the baseline has never seen (judged as new).
+    if (only) paths = only;
+  } else if (paths && only) {
+    paths = paths.filter((p) => only.includes(p));
+  }
+  if (!paths || paths.length === 0) {
+    return fail(
+      flags,
+      "no_pages",
+      only
+        ? "--only matched none of the pages"
+        : "no pages: pass --pages, --pages-file or --golden",
+    );
+  }
+  paths = [...new Set(paths)];
+  meta.pages = paths.length;
+  meta.viewports = viewports.length;
+
+  const cap = await deps.capture(flags.cand, paths, viewports).catch((err: Error) => err);
+  if (cap instanceof Error) return fail(flags, "capture_failed", cap.message);
+
+  if (flags.updateBaseline) {
+    const why = updateRefusal(cap.observations);
+    if (why.length > 0) {
+      if (flags.json)
+        console.log(JSON.stringify({ exit: 2, baselineWritten: false, refused: why }));
+      else {
+        console.error(chalk.red("  gate: baseline NOT written, these pages could not be judged:"));
+        for (const w of why) console.error(chalk.red(`    ${w}`));
+      }
+      return 2;
+    }
+    const entries = Object.fromEntries(cap.observations.map((o) => [o.key, o.entry as GateEntry]));
+    const file = writeBaseline(dir, flags.cand, entries, baseline);
+    // A baseline can record a page that is already broken; say so rather than bless it quietly.
+    const broken = cap.observations.filter(
+      (o) => o.entry && (!is2xx(o.entry.status) || o.entry.errors.length > 0),
+    );
+    if (flags.json) {
+      console.log(
+        JSON.stringify({
+          exit: 0,
+          baselineWritten: true,
+          file,
+          pages: cap.observations.length,
+          withDefects: broken.map((o) => o.key),
+        }),
+      );
+    } else {
+      console.log(
+        chalk.green(`  baseline written: ${cap.observations.length} page x viewport -> ${file}`),
+      );
+      for (const o of broken) {
+        console.log(
+          chalk.yellow(
+            `  ! ${o.key} was recorded WITH a defect (status ${o.entry?.status}, ${o.entry?.errors.length} error(s)): future runs will treat it as accepted`,
+          ),
+        );
+      }
+    }
+    return 0;
+  }
+
+  const report = judgeGate({ observations: cap.observations, baseline, goldenHeights: heights });
+  if (flags.json) {
+    console.log(
+      JSON.stringify({
+        exit: report.exit,
+        summary: report.summary,
+        counts: report.counts,
+        cells: report.cells,
+        degraded: cap.degraded,
+        timing: { primeMs: cap.primeMs, captureMs: cap.captureMs },
+      }),
+    );
+  } else {
+    for (const c of report.cells) {
+      const mark = {
+        regressed: chalk.red("REGRESSED  "),
+        improved: chalk.green("improved   "),
+        unchanged: chalk.dim("unchanged  "),
+        new: chalk.yellow("new        "),
+        inconclusive: chalk.yellow("inconclusive"),
+      }[c.verdict];
+      const ms = c.ms !== undefined ? chalk.dim(` ${(c.ms / 1000).toFixed(1)}s`) : "";
+      console.log(
+        `  ${mark} ${c.page} [${c.viewport}]  ${c.verdict === "unchanged" ? "" : c.reason}${ms}`,
+      );
+    }
+    const color = report.exit === 0 ? chalk.green : report.exit === 1 ? chalk.red : chalk.yellow;
+    console.log(color(`  ${report.summary}`));
+    console.log(
+      chalk.dim(
+        `  prime ${(cap.primeMs / 1000).toFixed(1)}s, capture ${(cap.captureMs / 1000).toFixed(1)}s`,
+      ),
+    );
+  }
+  return report.exit;
+}

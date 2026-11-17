@@ -31,6 +31,7 @@ export const COMPONENT_STATUSES: ComponentStatus[] = [
   "as-is",
   "upgrade",
   "skipped",
+  "vanished",
 ];
 export const PAGE_STATUSES: PageStatus[] = ["pending", "code", "done", "skipped"];
 
@@ -133,9 +134,10 @@ export function setComponent(
   }
   const plan = loadPlan(planDir);
   if (!plan) throw new Error("no migration-plan.json");
-  const c = setComponentStatus(plan, name, status as ComponentStatus);
-  if (!c) throw new Error(`no component "${name}" in the plan`);
   const note = decision.note?.trim() ?? "";
+  // The note goes in with the status so `vanished`'s note requirement sees it.
+  const c = setComponentStatus(plan, name, status as ComponentStatus, { note });
+  if (!c) throw new Error(`no component "${name}" in the plan`);
   if (note || url || design) {
     setComponentReference(plan, name, {
       url,

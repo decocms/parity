@@ -1,7 +1,7 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-
-const PDP_PATH_REGEX = /\/p\/|\/products?\//i;
+import { captureKey, pairCaptures } from "./lib/pairing.ts";
+import { PDP_PATH_REGEX, hasProductEvidence } from "./lib/product-evidence.ts";
 
 const GALLERY_MAIN_PATTERNS = [
   /data-gallery-main/i,
@@ -32,101 +32,131 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const issues: Issue[] = [];
 
-  const prodPdps = ctx.prodPages.filter(isPdp);
-  const candPdps = ctx.candPages.filter(isPdp);
-  if (prodPdps.length === 0 && candPdps.length === 0) {
-    return {
-      name: "pdp-gallery-related",
-      status: "skipped",
-      severity: "high",
-      durationMs: Date.now() - start,
-      summary: "Nenhuma captura de PDP no run",
-      issues: [],
-    };
-  }
+  const prodPdps = ctx.prodPages.filter(isPdpUrl);
+  const candPdps = ctx.candPages.filter(isPdpUrl);
+  // Single-site means a whole side is absent (`parity e2e`), not that one side
+  // happened to capture no `/p` URL — that case can't be judged against prod,
+  // so it goes out as inconclusive below instead of an absolute-bar finding.
+  const single = ctx.prodPages.length === 0 || ctx.candPages.length === 0;
+  let judged = 0;
 
-  const single = prodPdps.length === 0 || candPdps.length === 0;
-  const sourcePages = single ? (candPdps.length > 0 ? candPdps : prodPdps) : candPdps;
-
-  for (const page of sourcePages) {
-    const pair = single ? undefined : prodPdps.find((p) => p.viewport === page.viewport);
-
-    const hasGalleryMain = matchAny(page.html ?? "", GALLERY_MAIN_PATTERNS);
-    const hasThumb = matchAny(page.html ?? "", GALLERY_THUMB_PATTERNS);
-    const hasRelated = matchAny(page.html ?? "", RELATED_PATTERNS);
-
-    if (single) {
-      if (!hasGalleryMain) {
+  if (single) {
+    for (const page of [...prodPdps, ...candPdps].filter(isProduct)) {
+      judged++;
+      const html = page.html ?? "";
+      if (!matchAny(html, GALLERY_MAIN_PATTERNS)) {
         issues.push({
           id: `pdp-gallery:${page.viewport}:no-main`,
           severity: "critical",
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem imagem principal de galeria detectável (${page.url})`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
-      if (!hasThumb) {
+      if (!matchAny(html, GALLERY_THUMB_PATTERNS)) {
         issues.push({
           id: `pdp-gallery:${page.viewport}:no-thumbs`,
           severity: "high",
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem thumbnails de galeria — usuário não consegue ver outras fotos`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
-      if (!hasRelated) {
+      if (!matchAny(html, RELATED_PATTERNS)) {
         issues.push({
           id: `pdp-gallery:${page.viewport}:no-related`,
           severity: "medium",
           category: "functional",
           check: "pdp-gallery-related",
           summary: `[${page.viewport}] PDP sem shelf "Related products" — cross-sell perdido`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
-    } else if (pair) {
-      const prodGallery = matchAny(pair.html ?? "", GALLERY_MAIN_PATTERNS);
-      const prodThumb = matchAny(pair.html ?? "", GALLERY_THUMB_PATTERNS);
-      const prodRelated = matchAny(pair.html ?? "", RELATED_PATTERNS);
+    }
+  } else {
+    const { pairs, orphansProd, orphansCand } = pairCaptures(prodPdps, candPdps);
+    // Same path on both sides: a product if EITHER side says so — a cand PDP
+    // broken badly enough to lose its JSON-LD and buy button is still the PDP
+    // prod proves it to be. Neither side → not a product (a blog post on `/p`).
+    const toJudge: { prod: PageCapture; cand: PageCapture }[] = pairs.filter(
+      (p) => isProduct(p.prod) || isProduct(p.cand),
+    );
+    // The purchase journey opens whichever product each side's shelf offers
+    // first, so the two PDPs often sit at different paths. Those still pair by
+    // viewport — but only product with product. Pairing any `/p` page with any
+    // prod PDP is how a blog post was once "missing" a real PDP's related shelf.
+    const spare = orphansProd.filter(isProduct);
+    for (const cand of orphansCand.filter(isProduct)) {
+      const i = spare.findIndex((p) => p.viewport === cand.viewport);
+      const prod = i >= 0 ? spare.splice(i, 1)[0] : undefined;
+      if (prod) toJudge.push({ prod, cand });
+      else issues.push(unjudged(cand, "sem PDP de prod no mesmo viewport para comparar"));
+    }
 
-      if (prodGallery && !hasGalleryMain) {
+    for (const { prod, cand } of toJudge) {
+      if (!prod.html || !cand.html) {
+        issues.push(unjudged(cand, `HTML ausente em ${prod.html ? "cand" : "prod"}`));
+        continue;
+      }
+      judged++;
+      const lost = (patterns: RegExp[]) =>
+        matchAny(prod.html ?? "", patterns) && !matchAny(cand.html ?? "", patterns);
+      if (lost(GALLERY_MAIN_PATTERNS)) {
         issues.push({
-          id: `pdp-gallery:${page.viewport}:lost-main`,
+          id: `pdp-gallery:${cand.viewport}:lost-main`,
           severity: "critical",
           category: "functional",
           check: "pdp-gallery-related",
-          summary: `[${page.viewport}] Imagem principal de PDP ausente em cand (presente em prod)`,
-          page: page.url,
+          summary: `[${cand.viewport}] Imagem principal de PDP ausente em cand (presente em prod)`,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
-      if (prodThumb && !hasThumb) {
+      if (lost(GALLERY_THUMB_PATTERNS)) {
         issues.push({
-          id: `pdp-gallery:${page.viewport}:lost-thumbs`,
+          id: `pdp-gallery:${cand.viewport}:lost-thumbs`,
           severity: "high",
           category: "functional",
           check: "pdp-gallery-related",
-          summary: `[${page.viewport}] Thumbnails de PDP ausentes em cand (presentes em prod)`,
-          page: page.url,
+          summary: `[${cand.viewport}] Thumbnails de PDP ausentes em cand (presentes em prod)`,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
-      if (prodRelated && !hasRelated) {
+      if (lost(RELATED_PATTERNS)) {
         issues.push({
-          id: `pdp-gallery:${page.viewport}:lost-related`,
+          id: `pdp-gallery:${cand.viewport}:lost-related`,
           severity: "medium",
           category: "functional",
           check: "pdp-gallery-related",
-          summary: `[${page.viewport}] Shelf "Related products" ausente em cand — cross-sell perdido`,
-          page: page.url,
+          summary: `[${cand.viewport}] Shelf "Related products" ausente em cand — cross-sell perdido`,
+          page: captureKey(cand),
+          details: `Page URL: ${cand.url}`,
         });
       }
     }
   }
 
-  const status: CheckResult["status"] = issues.some((i) => i.severity === "critical")
+  if (judged === 0 && issues.length === 0) {
+    return {
+      name: "pdp-gallery-related",
+      status: "skipped",
+      severity: "high",
+      durationMs: Date.now() - start,
+      summary: "Nenhuma PDP (com evidência de produto) capturada no run",
+      issues: [],
+    };
+  }
+
+  const firm = issues.filter((i) => !i.inconclusive);
+  const status: CheckResult["status"] = firm.some((i) => i.severity === "critical")
     ? "fail"
-    : issues.length > 0
+    : firm.length > 0
       ? "warn"
       : "pass";
 
@@ -135,13 +165,30 @@ export function pdpGalleryRelated(ctx: CheckContext): CheckResult {
     status,
     severity: "critical",
     durationMs: Date.now() - start,
-    summary: `${issues.length} issue(s) — mode: ${single ? "single-site" : "comparative"}`,
+    summary: `${firm.length} issue(s), ${issues.length - firm.length} inconclusiva(s) — mode: ${single ? "single-site" : "comparative"}`,
     issues,
   };
 }
 
-function isPdp(page: PageCapture): boolean {
+function unjudged(page: PageCapture, why: string): Issue {
+  return {
+    id: `pdp-gallery:${page.viewport}:inconclusive`,
+    severity: "low",
+    category: "functional",
+    check: "pdp-gallery-related",
+    summary: `[${page.viewport}] Galeria/related da PDP não comparada — ${why} (${page.url})`,
+    page: captureKey(page),
+    details: `Page URL: ${page.url}`,
+    inconclusive: true,
+  };
+}
+
+function isPdpUrl(page: PageCapture): boolean {
   return PDP_PATH_REGEX.test(page.url);
+}
+
+function isProduct(page: PageCapture): boolean {
+  return hasProductEvidence(page.html ?? "");
 }
 
 function matchAny(text: string, patterns: RegExp[]): boolean {

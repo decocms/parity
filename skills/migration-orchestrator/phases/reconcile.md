@@ -16,10 +16,13 @@ often has NO pending real work — the value is the `parity → triage → fix` 
 not porting. Say so to the user.
 
 1. If `source.repo` exists: run
-   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl>`
+   `parity migrate --source <dir> --source-kind <source.kind> --url <prodUrl> --download-component-assets`
    via `runner` to get `migration-plan.json`. Passing `--source-kind` stops a found
    repo from being silently re-sniffed back to `live-only` on a detection miss.
-2. **Only when `source.confirmed === "live-only"`**: run `parity migrate --url <prodUrl>`.
+   `--download-component-assets` keeps a local copy of every component image, so
+   a component prod drops later (`vanished`) can still be rebuilt (~10 s per page).
+2. **Only when `source.confirmed === "live-only"`**: run
+   `parity migrate --url <prodUrl> --download-component-assets`.
    If `confirmed` is anything else — `null` included — the source gate never ran: go
    back to `discovery` and climb the ladder. Never reach for `--url` alone just
    because `source.repo` happens to be null. A capture-only plan costs the run every
@@ -71,8 +74,8 @@ not porting. Say so to the user.
    stage floods the queue with work you explicitly deferred and starves the
    actual gap. Items that do not match the stage stay in the file — do not
    import them "for later".
-7. **Report the inventory before doing any work.** Run BOTH via `runner` and show
-   the user:
+7. **Report the inventory before doing any work.** Run BOTH via `runner` and put the
+   result in `.parity/rounds/0.md` (a few lines, not a paste):
    - `parity plan status --dir <target.dir>/.parity` — components settled (no work
      needed) vs remaining, pages done vs awaiting CMS content.
    - `parity plan board --dir <target.dir>/.parity` — the same migration as a
@@ -80,8 +83,11 @@ not porting. Say so to the user.
      `review`/`done`) with what blocks it, plus `shell` (globals, which block every
      page) and `no page` (components no sampled page uses).
 
-   This is the answer to "what's left?" — surface it, then pick the stage with the
-   user if it is not already set. The board is also how you pick what to work on:
+   This is the answer to "what's left?" — surface it. The stage is already in the
+   run contract (`[ask:contract]`: it was shown with its default in `discovery`, so no
+   second question; if the inventory contradicts it, e.g. every page is already closed,
+   `[ask:judgement]` take the conservative reading — stay in the contracted stage — and
+   say so in the round file). The board is also how you pick what to work on:
    **the next page is the one furthest along that is not `done`** (`building`
    before `backlog`), because finishing a page beats starting three.
 
@@ -116,13 +122,16 @@ Each note is a **proposal**, never an instruction to apply:
    what `upgrade` + a reference exist for:
    `parity plan set-reference <name> --url <that site> --note "<client's words>"`
    then `parity plan set-status <name> upgrade`.
-2. **Ask the user before applying.** `as-is` and `upgrade` mean "stop opening work
-   for this", and the rule above stands: only the user gets to say that. A client
-   comment raises the question; it does not answer it.
+2. **Park it, do not apply it.** `[ask:judgement]` `as-is` and `upgrade` mean "stop
+   opening work for this", and the rule above stands: only the user gets to say that.
+   A client comment raises the question; it does not answer it — and a delegation in
+   the run contract covers the agent's own judgement calls, not a third party's
+   request. Park the question (`kind: judgement`, `applied`: "kept measuring against
+   prod", `blocks`: the component's `upgrade`), keep the row as it is, and go on.
 3. After applying, confirm on the card so the client sees their note became a
    decision:
    `parity plan notes --page <path> --post "referência apontada para <site> — <what changed>"`
    Our comments are prefixed, so they never come back as fresh input next cycle.
-4. A note you cannot act on (a question, a design opinion) → surface it to the
-   user and answer it with `--post`. Never leave a note silently unread; the
+4. A note you cannot act on (a question, a design opinion) → `[ask:judgement]` park it
+   for the user and acknowledge it on the card with `--post`. Never leave a note silently unread; the
    client is watching that card to know they were heard.

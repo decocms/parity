@@ -21,6 +21,28 @@ const DISABLE_ANIMATIONS_CSS = `
 `;
 
 /**
+ * Init-script source that appends `css` as a `<style>` as soon as the document
+ * has a root element. An init script runs before it does — `document.head` and
+ * `document.documentElement` are both null — so appending straight away throws,
+ * and for a long time the animation freeze above never landed at all (#467).
+ */
+function injectStyleScript(css: string): string {
+  return `
+    (function () {
+      var apply = function () {
+        var style = document.createElement('style');
+        style.textContent = ${JSON.stringify(css)};
+        document.documentElement.appendChild(style);
+      };
+      if (document.documentElement) return apply();
+      new MutationObserver(function (_, o) {
+        if (document.documentElement) { o.disconnect(); apply(); }
+      }).observe(document, { childList: true });
+    })();
+  `;
+}
+
+/**
  * Per-viewport User-Agent strings. Exposed for callers that issue raw
  * `fetch()` requests (preflight, sitemap warmup, html prefetch) so that
  * those calls match the UA the browser will send for the same viewport.
@@ -82,6 +104,13 @@ export const VIEWPORT_PRESETS: Record<Viewport, BrowserContextOptions> = {
 export interface LaunchOptions {
   headless?: boolean;
   slowMo?: number;
+  /**
+   * Keep classic scrollbars in headless mode. Playwright passes
+   * `--hide-scrollbars` to every headless Chromium, so `clientWidth` equals
+   * `innerWidth` regardless of the page's CSS — and `parity overlay`, which
+   * measures exactly that gap, would read every scroll lock as stable.
+   */
+  showScrollbars?: boolean;
 }
 
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
@@ -98,6 +127,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> 
         // 30 s hard ceiling on the launch handshake at the subprocess/pipe
         // level — fires even when libuv is blocked (unlike JS timers).
         timeout: 30_000,
+        ignoreDefaultArgs: opts.showScrollbars ? ["--hide-scrollbars"] : undefined,
         args: [
           "--disable-blink-features=AutomationControlled",
           // Prevents macOS sandbox_init stalls that headless-shell triggers
@@ -226,6 +256,43 @@ function missingBrowserError(cause: unknown): Error {
 export interface ContextOptions {
   viewport: Viewport;
   /**
+   * Hide scrollbars, including the space `scrollbar-gutter: stable` reserves.
+   * A candidate that deliberately keeps the gutter (so overlays do not shift the
+   * layout) is 15px narrower than prod, and a pixel/box comparison of
+   * differently sized boxes can only say "inconclusive". Off by default: the
+   * overlay-layout-shift check reads `clientWidth` and must see the real gutter.
+   */
+  hideScrollbars?: boolean;
+  /**
+   * Skip the animation/transition freeze. For callers whose subject IS motion
+   * (`states`, `bench`, the migrate theme + interaction scrape): they read
+   * computed `transition-duration` / `animation-duration`, and under the freeze
+   * every element reads `0s` on both sides — a motion diff that compared
+   * nothing and reports identical.
+   */
+  keepMotion?: boolean;
+  /**
+   * Playwright `storageState` file (cookies + localStorage) for a logged-in
+   * session. Pages behind a login (my account, checkout) redirect to /login for
+   * an anonymous context, so without it the comparison measures the login page
+   * on both sides and calls it parity.
+   */
+  storageState?: string;
+  /**
+   * Extra cookies set before the first navigation — `--prod-cookie`, which
+   * pins prod to one A/B bucket so the comparison stops depending on which
+   * variant a fresh context happened to draw (#487).
+   */
+  cookies?: Array<{ name: string; value: string; domain: string; path: string }>;
+  /**
+   * Extra request headers for every request this context makes — `--prod-header`
+   * / `--cand-header`, the header twin of `cookies` (a CDN bucket override, a
+   * "serve the legacy build" flag). Playwright sends them to third parties too:
+   * it has no per-origin variant, and `context.route()` would scope them at the
+   * price of disabling the HTTP cache, which every vitals number depends on.
+   */
+  headers?: Record<string, string>;
+  /**
    * Exact pixel size, overriding the preset's. The preset still supplies the
    * UA / isMobile / hasTouch, because those are what a site branches on to pick
    * a layout — a 1024x768 context carrying a Pixel 7 UA gets served the mobile
@@ -236,6 +303,14 @@ export interface ContextOptions {
   viewportSize?: { width: number; height: number };
   harPath?: string;
   tracesDir?: string;
+  /**
+   * Record a .webm per page into this directory (Playwright `recordVideo`). `parity sweep` uses
+   * it so a drawer that opens with a jump, a carousel that stutters or a modal that never
+   * animates in is REVIEWABLE — a screenshot cannot show motion. Pair with `keepMotion`, or the
+   * video shows the frozen page. Files get Playwright's random names until the context closes;
+   * the caller renames them (`page.video().path()`).
+   */
+  recordVideo?: { dir: string };
   /** Force cohort/A-B cookies to a stable bucket */
   cohortCookieValue?: string;
   /**
@@ -296,23 +371,49 @@ async function disableHttpCache(page: Page): Promise<void> {
   }
 }
 
+/** The preset's viewport, for the video frame size (Playwright scales the page to fit). */
+function sizeOf(preset: BrowserContextOptions): { width: number; height: number } | undefined {
+  return preset.viewport
+    ? { width: preset.viewport.width, height: preset.viewport.height }
+    : undefined;
+}
+
+// Playwright has no getter for a context's extraHTTPHeaders, and the vitals
+// warm-up builds its throwaway context from the measured one — without this it
+// would warm a different variant than the one it is warming for.
+const headersByContext = new WeakMap<BrowserContext, Record<string, string>>();
+
+/** The `ContextOptions.headers` a context was created with (never the no-cache pair). */
+export function contextPinHeaders(ctx: BrowserContext): Record<string, string> | undefined {
+  return headersByContext.get(ctx);
+}
+
 export async function newContext(browser: Browser, opts: ContextOptions): Promise<BrowserContext> {
   const baseContext = VIEWPORT_PRESETS[opts.viewport];
   const ctx = await browser.newContext({
     ...baseContext,
     ...(opts.viewportSize ? { viewport: opts.viewportSize, screen: opts.viewportSize } : {}),
     ...(opts.deviceScaleFactor != null ? { deviceScaleFactor: opts.deviceScaleFactor } : {}),
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
     // `full` (not `minimal`) so the downloaded HAR carries the complete
     // request waterfall + per-entry `timings` a HAR viewer/DevTools needs to
     // "validate the time of each thing"; `content: "omit"` drops response
     // bodies so the artifact stays shareable (timings/sizes/headers kept).
     recordHar: opts.harPath ? { path: opts.harPath, mode: "full", content: "omit" } : undefined,
+    recordVideo: opts.recordVideo
+      ? { dir: opts.recordVideo.dir, size: opts.viewportSize ?? sizeOf(baseContext) }
+      : undefined,
     bypassCSP: true,
     ignoreHTTPSErrors: true,
-    extraHTTPHeaders: opts.noCache
-      ? { "Cache-Control": "no-cache", Pragma: "no-cache" }
-      : undefined,
+    extraHTTPHeaders:
+      opts.noCache || opts.headers
+        ? {
+            ...opts.headers,
+            ...(opts.noCache ? { "Cache-Control": "no-cache", Pragma: "no-cache" } : {}),
+          }
+        : undefined,
   });
+  if (opts.headers && Object.keys(opts.headers).length > 0) headersByContext.set(ctx, opts.headers);
 
   if (opts.noCache || opts.diskCacheDisabled) {
     // Every call site across the codebase creates pages via `ctx.newPage()`
@@ -329,21 +430,25 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     }) as BrowserContext["newPage"];
   }
 
-  // Disable animations on every page in this context
-  await ctx.addInitScript({
-    content: `
-      try {
-        const style = document.createElement('style');
-        style.textContent = ${JSON.stringify(DISABLE_ANIMATIONS_CSS)};
-        (document.head || document.documentElement).appendChild(style);
-      } catch (e) {}
-    `,
-  });
+  // Disable animations on every page in this context — unless the caller is
+  // the one measuring them (see `keepMotion`).
+  if (!opts.keepMotion)
+    await ctx.addInitScript({ content: injectStyleScript(DISABLE_ANIMATIONS_CSS) });
+
+  if (opts.hideScrollbars) {
+    await ctx.addInitScript({
+      content: injectStyleScript(
+        "html, body, * { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }",
+      ),
+    });
+  }
 
   // Install the carousel-stabilizer hook (issue #22). Runs before any user
   // JS so `window.__parityStabilizeCarousels()` is callable from
   // `stabilizeCarousels(page)` right before any screenshot.
   await ctx.addInitScript({ content: CAROUSEL_STABILIZER_INIT_SCRIPT });
+
+  if (opts.cookies?.length) await ctx.addCookies(opts.cookies);
 
   // Stable cohort cookie if requested
   if (opts.cohortCookieValue) {

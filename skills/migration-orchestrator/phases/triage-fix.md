@@ -8,11 +8,29 @@ Not a registered skill — no always-on cost.
 `reconcile` gate). Without it the triager cannot know what is missing and will
 only report lint-level findings.
 
-Spawn `triager` with `stage` (see "Stage" above), the plan path, and
-`source_root: <state.source.repo>` so every issue it files can point at the original
-component instead of describing a visual diff. It surveys the migrated repo and returns issue
-drafts. Create GitHub issues via `gh issue create --label parity-migrate` (skip
-if title already exists — check with `gh issue list --label parity-migrate`).
+Spawn `triager` with `stage` (see "Stage" above), the plan path,
+`source_root: <state.source.repo>` so every finding can point at the original
+component instead of describing a visual diff, and `issues_path:
+<target.dir>/.parity/qa/triage-<stage>.json`. It surveys the migrated repo and writes
+its drafts there in the shared QA `Issue` shape. Then file them through the same QA
+core as the monthly sweep — findings go to the deco Studio board as cards, not to
+GitHub issues:
+
+1. **Card review.** Invoke the Task tool with `subagent_type: "card-reviewer"`,
+   passing the issues file, `cand_url`, `prod_url`, `plan_path`, `target_repo`
+   (its "Migration mode") and the dry run
+   `parity qa file --issues <issues_path> --url <cand_url> --repo <target.repo> --min-severity low --json`.
+   It writes `card-review.json` next to the file (rewrites, held cards with reasons).
+2. **File**, via `runner`:
+   `parity qa file --issues <issues_path> --url <cand_url> --repo <target.repo> --min-severity low --yes`.
+   `--min-severity low` because the triager's `low` findings (editor labels, dead
+   code) are migration work too; the sweep's `medium` default is for a live store.
+   It dedups against the board (an open card is updated, not duplicated). If it
+   refuses because the board's `triage` column has an automation, `[ask:hard-stop]`
+   park it: filing would start one agent run per card, which is the `board` fix mode's
+   decision, not the filer's. Keep the drafts in the issues file and go on with what
+   needs no filing.
+3. Name the held cards and the triager's `deferred` list in the round summary.
 
 When `stage: pages`, also pass `page` (`state.currentPage`) and that page's
 component list from the worksheet. Anything outside the page goes to the
@@ -22,8 +40,20 @@ again.
 
 Order the queue by the stage's goal: missing/partial components and unpublished
 pages first, never polish while `stage !== "polish"`. If the triager returns
-nothing for the stage, say so and ask whether to advance the stage rather than
-inventing work. Advance to `fix`.
+nothing for the stage, say so in the round file and do not invent work.
+`[ask:judgement]` Advancing the stage (`pages` → `polish`) widens the contract's scope:
+the conservative answer is to stay in the stage, go on to `parity`, and park
+"advance the stage?" (`applied`: stayed). Otherwise advance to `fix`.
+
+### Fix mode — who fixes the cards
+
+`state.qa.fixMode` — the user's choice (`[ask:contract]`, in the contract message), never yours; default `plugin`, kept on resume:
+
+- **`plugin`** (default) — this plugin's `fixer` fixes each card, behind the
+  `reviewer` + `qa` + `security` gates below. Everything in "fix" applies.
+- **`board`** (orchestrator-only) — the board's Super Agent fixes, and you
+  monitor and verify. See "Board mode" at the end of this file; "fix" below does
+  not apply except the specialist routing and the merge gate's evidence rule.
 
 ### fix
 Two modes, chosen by `budget.stackPrs` (see "PR mode" below). Default is **merge
@@ -43,30 +73,80 @@ scratch, usually worse:
 Everything else is the `fixer`'s. The review + merge gates below are identical
 whichever specialist produced the branch.
 
+**Admission before every parallel agent.** "Up to 5 per round" is a ceiling, not a
+target. Before dispatching EACH additional `fixer` (or `fallbacker` / `perf-optimizer`)
+that would run alongside another, run through `runner`:
+`parity capacity --json --dir <target.dir> --max <budget.maxParallel, default 5> --running <n agents running>`,
+and dispatch only when `admit` is true (exit 0). When it is false (exit 1), do NOT queue
+blindly: wait for a running agent to finish, then re-check. Exit 2 means an input could
+not be read (`unknown` names it): run one agent at a time and name the input
+that could not be read in the round file. Re-measure before every start, never once per round: the load average
+already includes the agents that are running, so a snapshot cannot say "how many in
+total". Why: each fixer runs a dev server and a headless Chromium and its gates a test
+suite and a build; on a 10-core / 16 GB laptop with swap 90% used, three concurrent
+agents pushed the 1-minute load to 11.8 and everything got slower, not faster. The first
+agent of a round needs no check.
+
+**Gate baseline, once per round.** Before the FIRST `fixer` of a round (and before a
+`porter` batch in the port phase), through `runner`:
+`parity gate --cand <cand_url> --dir <target.dir>/.parity --pages <the card/component pages> --update-baseline`
+on the target's current accepted state. It refuses (exit 2, nothing written) when a page
+could not be loaded: warm or restart the candidate and re-run; never dispatch fixers
+without a baseline, they would get exit 2 on every commit. Pass each fixer `cand_url` and
+`pages` (the paths its card touches); it runs `parity gate --only <pages>` before every
+commit and stops on a regression. A fix PR whose gate passed and that intentionally moved a
+page re-baselines itself. Why: a regression found by the end-of-round `parity run` costs a
+whole extra round; the gate finds it before the commit, in seconds.
+
+**What EVERY `fixer` / `porter` / `fallbacker` dispatch prompt must carry** (the agent file is
+its system prompt, a long handoff file gets read with `head`, so the dispatch prompt itself is the
+only place measuring instructions are reliably seen):
+- `cand_url`: its OWN preview port (`bun run preview -- --port <n> --strictPort`, one per agent), never the dev server;
+- `pages`: the paths it owns (what `parity gate --only` and `probe --page` take);
+- `golden_dir`: the prod recording, so prod is not hit in a fix loop (`--golden`);
+- the baseline is recorded (see above) and the agent runs `parity gate` before every commit;
+- the measuring rule, verbatim: "measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT".
+Never write "a small playwright/bun script" or "optionally `parity ...`" in a prompt: three of four
+fixers in one run were told to script, and none was told to gate.
+
 **Merge mode (`budget.stackPrs: false`, default).** Independent PRs off `main`,
-merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
-1. Spawn `fixer` with the issue body and `base_branch: <target default branch>`
-   → it creates a commit + PR off `main`.
+merged one at a time. For each card this round filed or updated (up to 5 per
+round, each admitted as above; get their numbers by matching the titles `parity qa file` printed against
+`parity studio tasks --repo <target.repo> --search "[QA]" --json`, via `runner`):
+1. Spawn `fixer` with the card (`card: {number, title, body}`) and
+   `base_branch: <target default branch>` → it creates a commit + PR off `main`.
 2. Run `runner` with the build command to catch regressions.
 3. **Review gate (code).** Spawn `reviewer` with the PR number + conventions. If
    `approved: false`, re-spawn the `fixer` with the `blockers` and repeat (max 2
-   review cycles per issue, then escalate the issue to the user).
+   review cycles per issue, then the issue escalates: see "When a gate escalates").
 3b. **QA gate (pixels).** Invoke the Task tool with `subagent_type: "qa"`,
    passing `scope`, `name`, `prod_url`, `cand_url` (**the PR's preview deploy**),
    `selector`, `target_dir`, `plan_dir`, `pr` and `repo`. It posts the verdict
    and the diff images on the PR itself. Same loop as step 3: `approved: false`
-   → re-spawn the `fixer` with its `findings`, max 2 cycles, then escalate.
+   → re-spawn the `fixer` with its `findings`, max 2 cycles, then it escalates.
 
    `cand_url` must be the PR's preview, never localhost: the dev server is on
    the base branch and would measure code the PR has not applied — the same
    reason step 4 refuses to advance on an unmerged fix.
+3c. **Security gate.** Per `budget.securityGate` (`sensitive` default | `always` |
+   `off`): run `gh pr diff <pr> --name-only` through `runner` and, when any path
+   or its content touches a sensitive surface, invoke the Task tool with
+   `subagent_type: "security"` (`pr_number`, `pr_url`, `target_dir`,
+   `conventions`, `creds` if the user gave a test login). Sensitive means:
+   auth/login/session/cookies, account/orders/addresses/wishlist, cart/checkout/
+   payment, server functions / invoke / API routes, worker-entry or cache
+   headers, env/secrets, proxies. `approved: false` → re-spawn the `fixer` with
+   its `blockers`, max 2 cycles, then it escalates. Not sensitive → record
+   `security: "skipped"`; `off` → `"off"`.
 
-   Why both: `reviewer` reads the diff and `qa` looks at the page. Clean code
+   Why all three: `reviewer` reads the diff, `qa` looks at the page and
+   `security` hunts what neither can see — another customer's data. `reviewer`
+   reads the diff and `qa` looks at the page. Clean code
    that renders wrong passes the first and fails the second, and it is the
    failure a client notices. A `qa` verdict of `inconclusive` is NOT a pass —
    it means nothing was measured, and it blocks exactly like a rejection.
 
-   **Record both gates in `state.gates[<pr>]`** as they resolve. Without it a
+   **Record the gates in `state.gates[<pr>]`** as they resolve. Without it a
    compaction or a `/parity:resume` re-enters `fix` with no memory of whether
    QA ran, and "only a PR approved by BOTH gates merges" becomes a claim with no
    evidence — where the path of least resistance is to merge.
@@ -75,22 +155,98 @@ merged one at a time. For each open `parity-migrate` issue (up to 5 per round):
    pulling images from different CDNs is one infrastructure decision, not a
    per-component defect, and dispatching it per component turns day one of a
    migration into an escalation storm — after which somebody stops running the
-   gate, which is worse than not having it. Report it ONCE to the user as a
-   migration-wide blocker, name the two hosts, and say plainly that pixel parity
-   is unreachable until it is resolved. Anything the user then decides to accept
-   is an `as-is` decision and theirs to make.
+   gate, which is worse than not having it. `[ask:judgement]` Park it ONCE as a
+   migration-wide blocker (`kind: judgement`, `applied`: "blocked for pixel parity
+   on image-bearing components"), name the two hosts, and say plainly in the round
+   file that pixel parity is unreachable until it is resolved; keep working on
+   everything that does not depend on images. Anything the user then decides to accept
+   is an `as-is` decision and theirs to make — including `parity accept`, which
+   takes findings out of the score; never run it on your own, delegated or not.
 
-   **When QA escalates**, say what happens to the round: the PR stays open, the
-   issue keeps its label, it is named in the round summary as deferred, and the
-   round advances with that issue excluded. An escalation with no stated exit
-   stalls the phase.
+   **When QA returns `vanished`** — prod matched the component zero times on a
+   page that loaded, still zero after consent dismissal and a scroll — the
+   component was live at capture and is gone from prod now (a campaign that
+   ended). **Apply this rule without asking the user** (`[ask:contract]`: it is a
+   standing decision, no question exists). It is a standing
+   decision the user made once, recorded in decocms/parity#466, which is why it
+   needs no question per component. It is NOT `as-is` or `upgrade`: those still
+   stay the user's call, row by row.
+
+   **The evidence is the only trigger.** Do NOT apply this rule, and do NOT
+   set `vanished`, unless `qa` itself returned `"verdict": "vanished"` with
+   BOTH re-checks (`parity section` and `parity locate --label`) finding
+   nothing on prod. Your own reading of a heatmap, a fixer's report, a
+   screenshot or a hunch is not that evidence. If prod still renders the
+   component, or either re-check finds it, it is not gone — the selector is
+   wrong: treat it as `inconclusive` and keep the card open. Applied without
+   that proof, this rule ships a live component disabled and settles its row,
+   which is exactly how a real gap disappears from view.
+
+   With that verdict in hand, re-spawn the `fixer` on the same card with
+   these instructions:
+   1. Port the component from the capture — the screenshots, copy and asset
+      URLs saved for it, plus the card body. Prod has nothing left to read.
+      Take images from the component's `imageFiles[].path` (local copies made
+      by `--download-component-assets` in reconcile), not the URLs, which the
+      CDN may have purged. An entry with `error` or `skipped` has no local
+      copy; a capture made without the flag has no `imageFiles` at all — then
+      fall back to the URLs in `assets.images`.
+   2. Make it CMS-editable section(s), and ship them **disabled**: saved as a
+      reusable block that is not placed on the page, or placed behind a flag /
+      matcher that is off. Editors turn it back on for the next campaign.
+   3. Remove any starter or placeholder content occupying that slot.
+   4. Write a **"How to re-enable"** section in the PR body: which block, where
+      in the CMS, what to flip.
+
+   Then, through `runner`:
+   ```
+   parity event decision --dir <plan_dir> --data '{"component":"<name>","rule":"vanished","capturedAt":"<capture date>","why":"<what prod shows now>","pr":<pr>}'
+   parity plan set-status <name> vanished --note "<capture date>: <why it is gone>" --dir <plan_dir>
+   ```
+   `set-status … vanished` refuses to run without `--note`: a vanished row with
+   no date reads as a forgotten gap later. The capture date is the plan's
+   `timestamp`. Finally dispatch `qa` in page mode (no `selector`) to verify the
+   page without the component: no regressions, and nothing compared against the
+   vanished element. The merge gate is unchanged — that page-mode verdict is
+   the `qa` gate for this PR.
+
+   **When a gate escalates** (review, QA or security out of cycles, a card out of
+   reruns), say what happens to the round: the PR stays open, the card stays in its
+   column, it is named in the round file as deferred, and the round advances with that
+   issue excluded. `[ask:judgement]` Delegated, a defect that needs a decision rather
+   than more code (design call, prod-vs-spec) follows the `as-is` rule in
+   `phases/pages.md`; everything else is parked (`applied`: "PR left open, issue
+   excluded"). An escalation with no stated exit stalls the phase, and a "escalate to
+   the user" that waits for a reply stalls the run.
 4. **Merge gate.** Merge only when `state.gates[<pr>].review === "approved"`
-   **and** `state.gates[<pr>].qa === "identical"`:
+   **and** `state.gates[<pr>].qa === "identical"` **and**
+   `state.gates[<pr>].security` is `"approved"`, `"skipped"` or `"off"`:
    - `gh pr merge <pr> --squash --auto` when auto-merge is enabled.
-   - If branch protection blocks auto-merge, **pause and ask the user to merge**
-     — do NOT continue to `parity` against an unmerged fix (the dev server would
-     still be running the unpatched code).
+   - Merging into the target's default branch after the three gates is a contract item
+     (`[ask:contract]`, merge mode). If branch protection blocks auto-merge,
+     `[ask:hard-stop]` park "merge PR #n" (`blocks`: this issue) and exclude the
+     issue from the round — do NOT continue to `parity` against an unmerged fix (the
+     dev server would still be running the unpatched code). Other issues go on.
 5. After the merge, pull the target so the running dev server picks up the fix.
+   **Remove the fixer's worktree** (also when its PR was closed instead): through
+   `runner`, `git -C <target.dir> worktree remove <worktree path>`. Disk, not CPU, was the
+   silent limit once (19 worktrees of ~540 MB left 4.7 GB free), and a merged PR's
+   worktree is dead weight. Never add `--force`: git refuses a worktree with uncommitted
+   changes, so keep it, name it in the round summary and leave it to the user.
+6. **Close the card on evidence**, via `runner`:
+   `parity studio move <card> done --comment "<pr url> — review: <…>, qa: <…>, security: <…>" --yes`.
+   The gate results go on the card because the client reads the board, not the PR.
+
+**Round summary.** End every round by writing `.parity/rounds/<round>.md` through
+`runner` — at most 15 lines, never re-stated in chat (3 lines and the path at most) —
+listing each PR with its files/lines
+(`gh pr view <pr> --json changedFiles,additions,deletions`) and flagging any
+over `budget.maxPrFiles` / `maxPrLines`, then the score, **Delegated decisions**,
+**Parked questions** and **Deferred** (the triager's `deferred` list, held cards,
+escalated issues). When the fixer returns `oversize`,
+split by page/topic into a new branch (stacked on the previous one when
+`stackPrs`) instead of growing the open PR. Each fix round is its own commit
+range, mapped to one card.
 
 Increment `round`. Advance to `parity` only once this round's fixes are merged.
 
@@ -101,18 +257,21 @@ fix and its preview deploy shows all fixes together**. Process issues
 `state.stack = [{issue, pr, branch, base}]`.
 1. `base` for the first issue = the target's default branch; for issue *k* = the
    `branch` returned by issue *k-1*'s fixer.
-2. Spawn `fixer` with the issue body and `base_branch: <base>` → commit + PR
+2. Spawn `fixer` with the card and `base_branch: <base>` → commit + PR
    **based on `<base>`** (the fixer passes `--base`). Append `{issue, pr, branch,
    base}` to `state.stack`.
 3. Build check + **the review gate** exactly as merge mode — the `reviewer` sees
    only the incremental diff against `<base>`, which is the right unit to review.
+   Run the **security gate (3c)** per PR as well: it reads the diff, so it is
+   attributable to the PR even in a stack.
    **The QA gate does not run per-PR here.** A stacked PR's preview contains its
    own fix plus every fix beneath it, so a `differs` there is not attributable to
    that PR, and with no merge gate the verdict would block nothing anyway. QA
    runs once, at `stack-review`, against the top branch.
 4. **No merge gate.** Leave the PR open. Do NOT merge, do NOT delete branches.
-5. Do NOT restore HEAD to `main` between issues — the next fixer branches off the
-   previous fix branch to continue the chain.
+5. The next fixer branches off the previous fix branch to continue the chain.
+   Each fixer works in its own worktree, so the workspace's HEAD never moves
+   and there is nothing to restore between issues.
 
 After the last issue, go to **stack-review** (below) instead of `parity`. Never
 interleave stack mode with the merge-gated `parity` loop — with nothing merged,
@@ -123,8 +282,9 @@ The top branch (`state.stack[last].branch`) is the cumulative candidate — so
 this is where the QA gate belongs in stack mode. Dispatch `qa` against the top
 PR's preview before reporting, and include its verdict below; a stack that is
 about to be landed in one go deserves one pixel verdict on what will actually
-ship. Report to the user:
-- The ordered stack (issue → PR → branch), bottom to top.
+ship. The final report (not a question) carries:
+- The ordered stack (card → PR → branch), bottom to top, each with its
+  files/lines and an over-cap flag.
 - The **top PR's preview URL** — that deploy contains ALL the fixes together
   (the deco control plane's per-PR preview, posted by `deco-hosting[bot]`). This is the "one
   preview with everything" the stack exists for.
@@ -132,4 +292,68 @@ ship. Report to the user:
   merge #2, …). Do NOT `--delete-branch` mid-stack — deleting a base branch
   closes its child PR. Delete branches only after the whole stack is merged.
 
-Then stop and hand off — landing the stack is the user's call.
+Then write this as the final report, set `phase: "done"` and stop: landing the stack
+is `[ask:hard-stop]` (merging is not in the contract of a stack run), so it is listed
+under **Parked questions** as "land the stack", never attempted.
+
+### Board mode  *(`state.qa.fixMode: "board"`)*
+
+The cards are already on the board (triage above). The board's Super Agent fixes
+them; you do not dispatch `fixer`. These are deco Studio MCP calls (the user's
+Studio connector — it is not bundled in `.mcp.json`; if its tools are missing,
+`[ask:hard-stop]` park a `credential` question "board mode needs the Studio connector"
+and run the cards in `plugin` mode only if the contract allows it; otherwise nothing
+here can advance). Card authoring and monitoring details:
+`skills/board-task-writing/SKILL.md`, "Monitoring a run" — pass the path, do not
+load it here.
+
+For each filed card (same 5-per-round cap; the board's agents run in Studio, so assigning
+needs no admission check, but the local verification you run per card (steps 3-4) does: check
+capacity before starting each additional one; specialist issues — `fallbacker`,
+`perf-optimizer`, `image-source` — keep the routing above and are not assigned):
+1. **Assign:** `TASK_BOARD_ITEM_UPDATE` with `assigneeId: "super-agent"`. That
+   queues a run. `TASK_BOARD_ITEM_RERUN` only works on a card already assigned
+   this way, so never reach for RERUN first.
+2. **Monitor:** the run is the thread `Implementer: <card title>`
+   (`COLLECTION_THREADS_LIST`, then `COLLECTION_THREAD_MESSAGES_LIST` for what it
+   ran); the PR and its `deco/preview` check come from `TASK_BOARD_ITEM_PRS_GET`.
+   Check between other work, not in a loop.
+3. **Verify on the PR preview** once the check is green — a green check means the
+   preview built, not that the bug is fixed. Via `runner`, run the card's own
+   `verify` command (or its regression spec:
+   `BASE_URL=<preview> npx playwright test -c tests/qa/playwright.config.ts <spec>`)
+   against the preview, then the `qa` pixel gate (step 3b above) with `cand_url`
+   = the preview. A `qa` `inconclusive` is not a pass here either.
+   Then dispatch `reviewer` on the PR diff — a passing check is not a sound fix.
+   On the first board run this caught three kinds of fix the specs passed: one that
+   made a category "non-empty" by pointing it at an unrelated collection (the test
+   passed, the shopper would see the wrong products), two PRs fixing one root cause
+   in different ways (keep the one that fixes the cause, close the other, and re-check
+   the cards it also fixed), and generated files or a second lockfile committed by
+   accident. Any of these → comment and hold the card (or RERUN with the reason);
+   a content decision (which products a category shows) is `[ask:judgement]` and
+   never delegable — it is the merchant's: hold the card, park it, go on.
+4. **Comment the verification on the card** (`parity studio comment <card>
+   "<command> → <output>; qa: <verdict>" --yes` via `runner`) and record it in
+   `state.gates[<pr>]`, so a resume knows what was checked.
+5. **Wrong fix:** comment the exact failing command and its output on the card,
+   then `TASK_BOARD_ITEM_RERUN`. Max 2 reruns per card, then it escalates (above) and
+   is named as deferred in the round file.
+   If the target repo runs `tests/qa` on every PR preview (a CI check, usually `qa`), that
+   check must have **finished and passed** before shipping — a check still running reports an
+   empty conclusion, not "pending"; the first hand-run shipped a PR while it was still going. If
+   the repo has no such check yet, add one (it is what stopped a merged regression from
+   recurring) — the board's GitHub App cannot push `.github/workflows/`, so push it via `runner`.
+6. **Ship one at a time** — `[ask:hard-stop]` promoting to production is outward-facing:
+   only when `autonomy.authorized` holds `promote-board-cards`, otherwise park "promote
+   card #n" and stop at `ready_for_deployment`. Authorised: move the card to `ready_for_deployment` (`parity studio move <card>
+   ready_for_deployment --yes`), then `TASK_BOARD_PROMOTE_TO_PRODUCTION`. Every fix
+   PR adds the same `tests/qa/playwright.config.ts` and `@playwright/test` entry, so
+   after the first ships the rest conflict there: update each branch with the target's
+   main (taking main's side for those shared files), wait for its preview, then
+   promote. Pull the target afterwards so the dev server runs the fix, and run
+   `parity sweep regress` against production once the deploy lands.
+
+The round summary and the advance to `parity` are the same as merge mode. Board
+mode does not combine with `budget.stackPrs` — the board ships each card on its
+own; say so if both are set.

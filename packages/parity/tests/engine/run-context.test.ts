@@ -31,6 +31,31 @@ describe("detectRunCaveats (#292)", () => {
     expect(out[0]?.detail).toContain("build de produção");
   });
 
+  it("a localhost candidate whose captures show a production build is not called a dev server", () => {
+    const build = {
+      ...page("http://localhost:4173/"),
+      network: [{ url: "http://localhost:4173/assets/app.abc.js" }],
+    } as unknown as PageCapture;
+    const got = ids({ ...clean, candUrl: "http://localhost:4173", candPages: [build] });
+    expect(got).toContain("cand-local-build");
+    expect(got).not.toContain("cand-dev-server");
+    const dev = {
+      ...page("http://localhost:5173/"),
+      network: [{ url: "http://localhost:5173/@vite/client" }],
+    } as unknown as PageCapture;
+    const gotDev = ids({ ...clean, candUrl: "http://localhost:5173", candPages: [dev] });
+    expect(gotDev).toContain("cand-dev-server");
+    expect(gotDev).not.toContain("cand-local-build");
+  });
+
+  it("adds a cold-candidate caveat only when warm-up/priming loads mostly failed", () => {
+    expect(ids({ ...clean, warmLoads: { total: 22, failed: 18 } })).toEqual(["cand-cold"]);
+    // Healthy local candidate: the dev-server caveat only, no cold one.
+    expect(
+      ids({ ...clean, candUrl: "http://localhost:3000", warmLoads: { total: 22, failed: 0 } }),
+    ).toEqual(["cand-dev-server"]);
+  });
+
   it("flags a localhost reference separately from a localhost candidate", () => {
     expect(
       ids({ ...clean, prodUrl: "http://127.0.0.1:8080", candUrl: "http://localhost:3000" }),
@@ -68,10 +93,10 @@ describe("detectRunCaveats (#292)", () => {
     ).toEqual([]);
   });
 
-  it("says LLM-dependent modules did not run, so no visual findings is not parity", () => {
+  it("says issue ranking fell back, and that the visual module did not depend on the LLM", () => {
     const out = detectRunCaveats({ ...clean, llmEnabled: false });
     expect(out.map((c) => c.id)).toEqual(["llm-disabled"]);
-    expect(out[0]?.detail).toContain("não significa paridade visual");
+    expect(out[0]?.detail).toContain("O módulo visual não depende de LLM");
   });
 
   it("states skipped checks, because a skipped check is not a passing one", () => {
@@ -83,7 +108,11 @@ describe("detectRunCaveats (#292)", () => {
   });
 
   it("carries the partial-run reason into the same banner", () => {
-    const out = detectRunCaveats({ ...clean, partial: true, partialReason: "timeout during collect" });
+    const out = detectRunCaveats({
+      ...clean,
+      partial: true,
+      partialReason: "timeout during collect",
+    });
     expect(out.map((c) => c.id)).toEqual(["partial-run"]);
     expect(out[0]?.detail).toContain("timeout during collect");
   });
@@ -102,5 +131,46 @@ describe("detectRunCaveats (#292)", () => {
 
   it("survives an unparseable URL instead of throwing", () => {
     expect(() => detectRunCaveats({ ...clean, candUrl: "not a url" })).not.toThrow();
+  });
+
+  it("names the candidate pages that were never captured, with their paths", () => {
+    const out = detectRunCaveats({
+      ...clean,
+      prodPages: [
+        { ...page("https://prod.example/a"), status: 200, viewport: "mobile" },
+        { ...page("https://prod.example/b"), status: 200, viewport: "mobile" },
+      ] as PageCapture[],
+      candPages: [
+        { ...page("https://cand.example/a"), status: 0, viewport: "mobile" },
+        { ...page("https://cand.example/b"), status: 200, viewport: "mobile" },
+      ] as PageCapture[],
+    });
+    expect(out.map((c) => c.id)).toEqual(["cand-pages-not-captured"]);
+    expect(out[0]?.level).toBe("warn");
+    expect(out[0]?.summary).toBe("1 candidate page(s) were not captured: /a::mobile");
+  });
+
+  it("is silent when every page was captured", () => {
+    const ok = (u: string) => ({ ...page(u), status: 200, viewport: "mobile" }) as PageCapture;
+    expect(
+      ids({
+        ...clean,
+        prodPages: [ok("https://p.example/")],
+        candPages: [ok("https://c.example/")],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("detectRunCaveats: --flows none", () => {
+  it("says no flow was captured, so a quiet e2e module is not read as a pass", () => {
+    const got = detectRunCaveats({ ...clean, flowsSkipped: true });
+    expect(got.map((c) => c.id)).toEqual(["flows-skipped"]);
+    expect(got[0]?.detail).toContain("skipped, not passed");
+  });
+
+  it("false positive: a run that captured its flows carries no such caveat", () => {
+    expect(ids({ ...clean, flowsSkipped: false })).not.toContain("flows-skipped");
+    expect(ids(clean)).not.toContain("flows-skipped");
   });
 });

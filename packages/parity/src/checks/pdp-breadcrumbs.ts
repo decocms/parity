@@ -1,8 +1,10 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { captureKey } from "./lib/pairing.ts";
 import { hasAnyBreadcrumbSignal } from "./lib/breadcrumb-detect.ts";
 
-const PDP_PATH_REGEX = /\/p\/|\/products?\//i;
+// VTEX's canonical PDP is `/<slug>/p` with nothing after it; `/p/` alone missed every one of them.
+const PDP_PATH_REGEX = /\/p(\/|$|\?|#)|\/products?\//i;
 
 /**
  * PDP breadcrumb presence/parity. Operates on ALREADY-CAPTURED PDP page
@@ -53,7 +55,8 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
           category: "seo",
           check: "pdp-breadcrumbs",
           summary: `[${page.viewport}] PDP sem breadcrumbs detectáveis (nem markup, nem JSON-LD BreadcrumbList) — ${page.url}`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
     } else if (pair) {
@@ -65,7 +68,8 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
           category: "seo",
           check: "pdp-breadcrumbs",
           summary: `[${page.viewport}] Breadcrumbs ausentes em cand (presentes em prod) — impacto em UX e em SEO estruturado (rich results)`,
-          page: page.url,
+          page: captureKey(page),
+          details: `Page URL: ${page.url}`,
         });
       }
     }

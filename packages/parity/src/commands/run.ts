@@ -1,27 +1,33 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
 import type { Browser } from "playwright";
 import { runAllChecks } from "../checks/index.ts";
+import {
+  assertRecordDirFree,
+  recordFetch,
+  saveCheckContext,
+  saveFetchLog,
+} from "../storage/capture-store.ts";
+import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
-import { pairCaptures } from "../checks/lib/pairing.ts";
+import { type CaptureResult, probeFullPage } from "./heatmap.ts";
+import { describeModuleCounts } from "../checks/lib/counts.ts";
+import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
-import { capturePage, installVitalsCollector } from "../engine/collect.ts";
+import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
-import {
-  SCORE_VERSION,
-  computeCompositeVerdict,
-  computeModuleVerdicts,
-  computeVerdict,
-} from "../engine/verdict.ts";
+import { emitMeasure } from "../measure-event.ts";
+import { SCORE_VERSION, computeVerdict } from "../engine/verdict.ts";
+import { scoreChecks } from "../engine/score-run.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
 import {
   type Platform,
@@ -31,7 +37,6 @@ import {
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
-import { aggregateIssues } from "../llm/aggregate-issues.ts";
 import {
   disableLlm,
   isLlmAvailable,
@@ -46,17 +51,38 @@ import {
   applyModelOverrides,
   parseFeatureOverrides,
 } from "../llm/models.ts";
-import { groupIssues } from "../report/group-issues.ts";
+import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
-import { compareToBaseline, loadBaseline } from "../storage/baselines.ts";
-import { createRunDir, findComparableRuns, findPreviousRun, newRunId, writeRunReportHtml, writeRunReportJson } from "../storage/fs.ts";
+import { notComparedText } from "../report/visual-split.ts";
+import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
+import {
+  type RunPaths,
+  createRunDir,
+  findComparableRuns,
+  findPreviousRun,
+  newRunId,
+  pruneRuns,
+  writeRunReportHtml,
+  writeRunReportJson,
+} from "../storage/fs.ts";
 import { JsonlWriter, checkToJsonl } from "../storage/jsonl.ts";
+import {
+  goldenAge,
+  goldenPlatform,
+  goldenReportField,
+  loadGolden,
+  makeRelocator,
+  mergeGoldenContext,
+  planGoldenRun,
+  installGoldenFetch,
+} from "../engine/golden.ts";
 import type {
   CheckResult,
   FlowCapture,
   FlowName,
   Issue,
   PageCapture,
+  PagePairMeasurement,
   Run,
   SeoSummary,
   Side,
@@ -66,10 +92,43 @@ import type {
 } from "../types/schema.ts";
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
+import {
+  type SidePin,
+  describePin,
+  isEmptyPin,
+  pinFetchHeaders,
+  pinNames,
+  resolveSidePin,
+} from "../engine/side-pin.ts";
+import {
+  type VitalsWarmConfig,
+  newVitalsWarmStats,
+  resolveVitalsWarm,
+  setVitalsWarm,
+  VITALS_WARM_TIMEOUT_MS,
+} from "../engine/vitals-warm.ts";
 import { isLocalhost } from "../util/localhost.ts";
+import {
+  type CandProbe,
+  buildCandHealthReport,
+  judgeRecheck,
+  markDegradedCaptures,
+  recheckCand,
+} from "../engine/cand-health.ts";
+import {
+  type PrimeResult,
+  isColdCandidate,
+  needsRetry,
+  planCandPrime,
+  primeCandUrls,
+} from "../engine/cand-prime.ts";
 import { parsePageList, validatePageEntry } from "../util/pages.ts";
-import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
-import { serveRunAndBlock } from "./serve.ts";
+import {
+  TimingRegistry,
+  buildFlowBreakdown,
+  formatCaptureProfile,
+  formatTimingsSummary,
+} from "../util/timing.ts";
 
 export interface RunOptions {
   prod: string;
@@ -77,6 +136,12 @@ export interface RunOptions {
   flows: string;
   viewports: string;
   cep: string;
+  /** `--prod-cookie name=value`, repeatable — pins prod to one A/B variant (see engine/side-pin.ts). */
+  prodCookie?: string[];
+  candCookie?: string[];
+  /** `--prod-header "Name: value"`, repeatable — the header twin of `prodCookie`. */
+  prodHeader?: string[];
+  candHeader?: string[];
   /** Site profile scoping. Auto-detected from platform when unset. #254/#255. */
   profile?: "commerce" | "content";
   runs: string;
@@ -84,6 +149,12 @@ export interface RunOptions {
   output: string;
   failOn: string;
   open?: boolean;
+  /**
+   * Also write report.html. Off by default: agents read report.json, and the HTML (17 MB on a full
+   * run) is for the rare human who opens it, which `parity report <runId>` renders on demand.
+   * `--open` implies it.
+   */
+  html?: boolean;
   /** When false, skip LLM-based selector discovery (default: true if API key set) */
   autoSelectors?: boolean;
   /** Force discovery to re-run even if a cached entry exists */
@@ -102,10 +173,12 @@ export interface RunOptions {
    * with >2 viewports if Chromium memory becomes an issue.
    */
   maxViewportConcurrency?: number;
-  /** Pages to compare visually (prod vs cand screenshots + LLM). Default 5. */
+  /** Pages to compare visually (heatmap: pixel + box-tree diff). Default 5. */
   visualPages?: number;
   /** Disable the visual-diff capture pass entirely. */
   noVisualDiff?: boolean;
+  /** What commander actually sets for `--no-visual-diff` (`false`). Read via `resolveVisualPagesLimit`. */
+  visualDiff?: boolean;
   /**
    * Comma-separated paths to compare visually. When set, overrides
    * sitemap-based sampling — the caller takes responsibility for picking
@@ -115,14 +188,6 @@ export interface RunOptions {
   pages?: string;
   /** Path to a text file with one path per line. Overrides --pages when both are set. */
   pagesFile?: string;
-  /**
-   * Disable the cross-run cache that persists visual verdicts at
-   * `<output>/cache/verdicts.json`. By default the cache is enabled so
-   * re-runs skip the LLM call for pages whose screenshots haven't changed.
-   */
-  cache?: boolean;
-  /** Wipe the cache file before the run starts. */
-  clearCache?: boolean;
   /** Named bundle of defaults. Individual flags still override the preset. */
   preset?: "smoke" | "full" | "ci";
   /**
@@ -137,6 +202,18 @@ export interface RunOptions {
    */
   warmup?: boolean;
   /**
+   * Warm each side's URL before every vitals-measured navigation, so a cold
+   * first hit on one side is not reported as a regression. Default true;
+   * `--no-warm` turns it off, `--bypass-cache` overrides it. See
+   * engine/vitals-warm.ts.
+   */
+  warm?: boolean;
+  /**
+   * Request each candidate URL once, one at a time, before the capture passes when the candidate
+   * is a local dev server. Default true; `--no-prime-cand` turns it off. See engine/cand-prime.ts.
+   */
+  primeCand?: boolean;
+  /**
    * Demote prod-side cart-empty failures to `skipped` when the VTEX
    * session quirk hits (cart genuinely empty after navigation). The
    * separate `cart-reveal-mode-divergence` check still emits `critical`
@@ -144,12 +221,23 @@ export interface RunOptions {
    * a real regression. Issue #12.
    */
   acceptProdQuirks?: boolean;
+  /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
+  candIsProduction?: boolean;
   /**
-   * Hard timeout in seconds for the LLM aggregation call. The run
-   * completes in offline mode if the LLM hangs past this. Default: 60.
-   * Issue #52.
+   * `--record <dir>`: save the exact input the checks ran on (captures with html, resolved rc,
+   * visual probes, referenced files, and the fetches the checks made) for later replay.
+   * Never changes the run's result — a failure to record is a warning.
    */
-  llmTimeout?: number;
+  record?: string;
+  /**
+   * `--golden <dir>`: use the prod half of a `--record` recording as the reference and capture
+   * only cand. `--prod` becomes optional (defaults to the recording's). See engine/golden.ts.
+   */
+  golden?: string;
+  /** Print the capture profile after the run (`PageCapture.timings`, always recorded). */
+  timings?: boolean;
+  /** Keep this many newest runs of the same prod/cand pair; older ones are deleted. 0 = keep all. */
+  keepRuns?: number;
   /**
    * Wall-clock cap for the whole run (minutes). On expiry, parity writes
    * a partial report and exits 130. Default: 30. Issue #56.
@@ -280,6 +368,23 @@ const PRESETS: Record<NonNullable<RunOptions["preset"]>, PresetDefaults> = {
  *
  * Exported for unit testing; not meant to be called outside `runCommand`.
  */
+/**
+ * `--flows none`: capture no flow at all. A migration fix loop that names its pages (`--pages`)
+ * gets everything it judges from the visual pass, and the purchase journey alone was most of the
+ * collect phase. `none` is explicit on purpose: an empty `--flows` is a typo, and a typo must not
+ * silently drop the checkout from a run that was meant to cover it. The checks that read a flow
+ * report `skipped` when it was not captured (they already did, for `--flows homepage`), and the
+ * run carries a `flows-skipped` caveat so the report says so without anyone reading the command.
+ */
+export function parseFlowsOption(raw: string): { flows: FlowName[]; none: boolean } {
+  const names = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (names.length === 1 && names[0]!.toLowerCase() === "none") return { flows: [], none: true };
+  return { flows: names as FlowName[], none: false };
+}
+
 export function resolveScopedFlows(args: {
   /** Parsed `--flows`/`--flow`. Empty when the user did not set it. */
   explicitFlows: FlowName[];
@@ -288,7 +393,9 @@ export function resolveScopedFlows(args: {
 }): { flows: FlowName[]; starved: FlowName[] } {
   const needed = Array.from(args.selectionFlows);
   const flows =
-    args.explicitFlows.length > 0 ? Array.from(new Set(args.explicitFlows)) : Array.from(new Set(needed));
+    args.explicitFlows.length > 0
+      ? Array.from(new Set(args.explicitFlows))
+      : Array.from(new Set(needed));
   const starved = needed.filter((f) => !flows.includes(f));
   return { flows, starved };
 }
@@ -314,44 +421,56 @@ export function pagesFlowsScopeWarning(
   return `--pages/--pages-file only scope the visual-diff/vitals passes — the flows crawl (${flows.join(",")}) discovers its own pages; use --flows or .parityrc.json *UrlHint overrides to scope that.`;
 }
 
-/**
- * Apply LLM-availability heuristics to the resolved options. Issue #71:
- * Several flags are wasteful when no LLM provider is available — e.g.
- * `--visual-pages 5` captures screenshots and computes pixelmatch heatmaps
- * but the semantic analysis (the actual value) is LLM-only. We auto-zero
- * those numeric defaults when no LLM is configured, unless the user
- * explicitly set them.
- *
- * Detection is intentionally conservative: we only auto-disable if the
- * caller never touched the flag (still equals commander's default).
- *
- * Issue #178 (problem 2): when the caller explicitly passed `--pages`/
- * `--pages-file`, that's a deliberate request for deterministic coverage of
- * those exact paths — the pixelmatch heatmap capture is still useful without
- * an LLM (just no semantic verdict on top). Don't silently force
- * `noVisualDiff = true` in that case, or `--pages` becomes inert in
- * no-LLM environments on top of the flows-scoping gap this issue tracks.
- */
 function caveatsOrUndefined(caveats: RunCaveat[]): RunCaveat[] | undefined {
   return caveats.length > 0 ? caveats : undefined;
 }
 
-export function applySmartDefaults(opts: RunOptions, llmAvailable: boolean): RunOptions {
-  if (llmAvailable) return opts;
-  if (opts.pages || opts.pagesFile) return opts;
-  const merged: RunOptions = { ...opts };
-  const COMMANDER_DEFAULTS: Record<string, unknown> = {
-    visualPages: 5,
-  };
-  const mergedRec = merged as unknown as Record<string, unknown>;
-  // Without LLM the visual diff has no analysis layer — skip the capture
-  // pass entirely to save ~10-30s per page. Users can still opt in with
-  // `--visual-pages N` to get the prod/cand screenshots + pixelmatch heatmap.
-  if (mergedRec.visualPages === COMMANDER_DEFAULTS.visualPages) {
-    mergedRec.visualPages = 0;
-    mergedRec.noVisualDiff = true;
+/**
+ * Sitemap-dependent crawl passes are wasted work when no selected module
+ * needs them — auto-zero them, only when the caller never touched the flag. Mutates `opts`;
+ * returns the notes to print. Exported for unit testing.
+ */
+export function applySelectionDefaults(opts: RunOptions, modules: ModuleName[]): string[] {
+  const notes: string[] = [];
+  const needsSitemapPages = modules.some((m) => MODULES[m].needsSitemapPages);
+  const needsVisualPass = modules.some((m) => MODULES[m].needsVisualPass);
+  const VITALS_PAGES_DEFAULT = 10;
+  const VISUAL_PAGES_DEFAULT = 5;
+  if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
+    opts.vitalsPages = 0;
+    notes.push("vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)");
   }
-  return merged;
+  // Explicit --pages are only ever captured by the visual-diff pass; zeroing
+  // it here dropped them silently and the report measured the flows' home
+  // instead (#480).
+  if (
+    !needsVisualPass &&
+    opts.visualPages === VISUAL_PAGES_DEFAULT &&
+    !opts.pages &&
+    !opts.pagesFile
+  ) {
+    opts.visualPages = 0;
+    opts.noVisualDiff = true;
+    notes.push("visual-pages auto-set to 0 (no selected module needs the visual-diff pass)");
+  }
+  return notes;
+}
+
+/**
+ * How many pages the visual pass captures; 0 turns it (and the visual check,
+ * which then reports `skipped`) off.
+ *
+ * `--no-visual-diff` arrives from commander as `visualDiff: false`, not as
+ * `noVisualDiff` — presets and selection defaults set the latter, the flag
+ * sets the former. Reading only `noVisualDiff` made the flag a no-op that
+ * still paid the ~4 min visual pass. Both spellings are honoured here.
+ */
+export function resolveVisualPagesLimit(
+  opts: RunOptions,
+  explicitPathCount: number | null,
+): number {
+  if (opts.noVisualDiff || opts.visualDiff === false) return 0;
+  return explicitPathCount ?? opts.visualPages ?? 5;
 }
 
 function applyPreset(opts: RunOptions): RunOptions {
@@ -449,7 +568,8 @@ export function evaluateFailOnGate(
   if (verdictStatus === "inconclusive") {
     return {
       exitCode: 1,
-      message: "\n  ✖ run inconclusivo — nenhum check executou, não há resultado para aprovar — exit 1",
+      message:
+        "\n  ✖ run inconclusivo — nenhum check executou ou as páginas pedidas não foram medidas; não há resultado para aprovar — exit 1",
     };
   }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
@@ -473,8 +593,9 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
       checks?: Array<{ name?: string; status?: string }>;
     };
     return (raw.checks ?? [])
-      .filter((c): c is { name: string; status: CheckResult["status"] } =>
-        typeof c.name === "string" && typeof c.status === "string",
+      .filter(
+        (c): c is { name: string; status: CheckResult["status"] } =>
+          typeof c.name === "string" && typeof c.status === "string",
       )
       .map((c) => ({ name: c.name, status: c.status }));
   } catch {
@@ -483,21 +604,75 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
 }
 
 export async function runCommand(rawOpts: RunOptions): Promise<number> {
+  const startedAt = Date.now();
+  const meta: { pages?: number; viewports?: number; score?: number } = {};
+  const exit = await runCommandInner(rawOpts, meta);
+  // `run` has no --dir: the migration's `.parity` in the cwd, only if it exists.
+  emitMeasure(resolve(".parity"), {
+    command: "run",
+    seconds: (Date.now() - startedAt) / 1000,
+    ...meta,
+    exit,
+  });
+  return exit;
+}
+
+async function runCommandInner(
+  rawOpts: RunOptions,
+  meta: { pages?: number; viewports?: number; score?: number },
+): Promise<number> {
+  // Before the single-site check below: with a golden, `--prod` is optional (the recording knows it).
+  const goldenLoaded = rawOpts.golden ? loadGolden(rawOpts.golden) : undefined;
+  if (goldenLoaded && "error" in goldenLoaded) {
+    console.error(chalk.red(`  ${goldenLoaded.error}`));
+    return 2;
+  }
+  const goldenRec = goldenLoaded?.rec;
+  const userProd = rawOpts.prod;
   // Issue #141: `run` is a prod↔cand comparison and needs both URLs. When
   // only a single site is given, steer the user to `parity e2e` (which runs
   // the flows + all checks in single-site mode) instead of forcing a
   // degenerate `--prod X --cand X` self-comparison.
-  if (!rawOpts.prod) {
+  if (!rawOpts.prod && !goldenRec) {
     const target = rawOpts.cand ?? "<url>";
     console.error(
       `${chalk.yellow("Single-site run?")} \`parity run\` compares two URLs (prod↔cand).\n  For one site, use: ${chalk.cyan(`parity e2e --url ${target}`)}\n  (runs the functional flows + all checks in single-site mode — no prod baseline needed).`,
     );
     return 2;
   }
-  let opts = applyPreset(rawOpts);
+  const opts = applyPreset(rawOpts);
+  if (goldenRec) opts.prod = goldenRec.meta.prodUrl;
+  // Before any capture: finding out the directory is taken after a multi-minute run would
+  // either lose the run or tempt overwriting someone's recording.
+  if (opts.record) {
+    try {
+      assertRecordDirFree(opts.record);
+    } catch (err) {
+      console.error(chalk.red(`  ${(err as Error).message}`));
+      return 2;
+    }
+  }
   if (rawOpts.preset) {
     console.log(chalk.dim(`  preset: ${rawOpts.preset}`));
   }
+  // Resolved before the first request: the profile/platform probe below is
+  // already a prod fetch, and an unpinned one can read the other build.
+  let pins: Record<Side, SidePin>;
+  try {
+    const pinRc = loadParityRc().pin;
+    pins = {
+      prod: resolveSidePin(opts.prod, pinRc?.prod, opts.prodCookie, opts.prodHeader),
+      cand: resolveSidePin(opts.cand, pinRc?.cand, opts.candCookie, opts.candHeader),
+    };
+  } catch (err) {
+    console.error(chalk.red(`  ${(err as Error).message}`));
+    return 2;
+  }
+  for (const side of ["prod", "cand"] as const) {
+    if (!isEmptyPin(pins[side]))
+      console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
+  }
+  const pinContext = (side: Side) => ({ cookies: pins[side].cookies, headers: pins[side].headers });
   if (opts.pt) setLlmLanguage("pt");
   // commander stores --no-interactive as `interactive: false`. We only act
   // on the explicit false; undefined leaves auto-detect alone. Issue #72.
@@ -507,19 +682,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.error(chalk.red(`  ${llmCfgErr}`));
     return 2;
   }
-  // Apply smart defaults AFTER --llm flags are applied so the heuristic
-  // reads the user's final intent (--llm none disables LLM-dependent capture
-  // even when the env has a key). Issue #71.
+  // Read AFTER --llm flags are applied: --llm none disables the LLM even when
+  // the env has a key. The visual pass no longer depends on it (heatmap engine).
   const llmStillAvailable = isLlmAvailable();
-  const preSmart = opts;
-  opts = applySmartDefaults(opts, llmStillAvailable);
-  if (!llmStillAvailable && opts.visualPages !== preSmart.visualPages) {
-    console.log(
-      chalk.dim(
-        "  visual-pages auto-set to 0 (no LLM available — analysis layer would be skipped; opt in with --visual-pages N)",
-      ),
-    );
-  }
   // M3 module selection (docs/ROADMAP-1.0.md phase A): resolve --only/--skip
   // into a concrete module/check/flow set. When neither flag (nor --preset,
   // which may set --only itself) is given in a TTY, nudge the dev with an
@@ -546,10 +711,15 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let profile: SiteProfile;
   if (opts.profile === "commerce" || opts.profile === "content") {
     profile = opts.profile;
+  } else if (goldenRec) {
+    // Prod is not touched: the recording's resolved rc already carries the detected profile.
+    profile = goldenRec.ctx.rc.profile ?? "commerce";
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
-    earlyProdHtml = await fetchHomeHtml(opts.prod, pv);
-    profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
+    earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
+    profile = earlyProdHtml
+      ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml })
+      : "commerce";
   }
   const isContentProfile = profile === "content";
   let moduleDropReason: string | undefined;
@@ -573,13 +743,17 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   const userSetFlows = rawOpts.flows !== undefined && rawOpts.flows !== FLOWS_COMMANDER_DEFAULT;
 
   let flows: FlowName[];
-  if (hasSelection) {
-    const explicitFlows = userSetFlows
-      ? (opts.flows
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean) as FlowName[])
-      : [];
+  const parsedFlows = parseFlowsOption(opts.flows);
+  const flowsSkipped = userSetFlows && parsedFlows.none;
+  if (flowsSkipped) {
+    flows = [];
+    console.log(
+      chalk.dim(
+        "  flows: none (--flows none) — no flow is captured; checks that read a flow report skipped",
+      ),
+    );
+  } else if (hasSelection) {
+    const explicitFlows = userSetFlows ? parsedFlows.flows : [];
     const scoped = resolveScopedFlows({ explicitFlows, selectionFlows: selection.flows });
     flows = scoped.flows;
     console.log(
@@ -609,7 +783,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
 
   // Content profile: PLP/PDP don't exist — scope flows to the homepage (plus
   // any content route the user asked for explicitly), never plp/pdp (#255).
-  if (isContentProfile) {
+  if (isContentProfile && !flowsSkipped) {
     const before = flows.join(",");
     flows = flows.filter((f) => f !== "plp" && f !== "pdp");
     if (!flows.includes("homepage")) flows.unshift("homepage");
@@ -627,26 +801,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     console.log(chalk.dim(`  ${pagesScopeWarning}`));
   }
 
-  // Sitemap/LLM-dependent crawl passes are wasted work when no selected
-  // module needs them — auto-zero the same way `applySmartDefaults` does
-  // for the no-LLM case, only when the caller never touched the flag.
   if (hasSelection) {
-    const needsSitemapPages = selection.modules.some((m) => MODULES[m].needsSitemapPages);
-    const needsLlmPass = selection.modules.some((m) => MODULES[m].needsLlm);
-    const VITALS_PAGES_DEFAULT = 10;
-    const VISUAL_PAGES_DEFAULT = 5;
-    if (!needsSitemapPages && opts.vitalsPages === VITALS_PAGES_DEFAULT) {
-      opts.vitalsPages = 0;
-      console.log(
-        chalk.dim("  vitals-pages auto-set to 0 (no selected module needs sitemap-page crawling)"),
-      );
-    }
-    if (!needsLlmPass && opts.visualPages === VISUAL_PAGES_DEFAULT) {
-      opts.visualPages = 0;
-      opts.noVisualDiff = true;
-      console.log(
-        chalk.dim("  visual-pages auto-set to 0 (no selected module needs the visual-diff pass)"),
-      );
+    for (const note of applySelectionDefaults(opts, selection.modules)) {
+      console.log(chalk.dim(`  ${note}`));
     }
   }
 
@@ -656,7 +813,50 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     .map((s) => s.trim())
     .filter(Boolean) as Issue["severity"][];
 
-  const rc = loadParityRc();
+  // Everything the golden can be checked against is known now; none of it needs a browser or prod.
+  let explicitForGolden: PagePathPair[] | null = null;
+  if (goldenRec) {
+    try {
+      explicitForGolden = resolveExplicitPages(opts.pagesFile, opts.pages);
+    } catch (err) {
+      console.error(chalk.red(`  ${(err as Error).message}`));
+      return 2;
+    }
+  }
+  const goldenPlan = goldenRec
+    ? planGoldenRun(goldenRec, {
+        prod: userProd,
+        viewports,
+        checkNames: hasSelection ? selection.checkNames : undefined,
+        flows,
+        explicitPages: explicitForGolden,
+        visualPagesLimit: resolveVisualPagesLimit(opts, explicitForGolden?.length ?? null),
+        vitalsPagesLimit: opts.vitalsPages ?? (isLocalhost(opts.cand) ? 3 : 10),
+      })
+    : undefined;
+  if (goldenRec && goldenPlan) {
+    if (goldenPlan.errors.length > 0) {
+      console.error(chalk.red(`  --golden ${opts.golden}: cannot use this recording:`));
+      for (const e of goldenPlan.errors) console.error(chalk.red(`    - ${e}`));
+      return 2;
+    }
+    const age = goldenAge(goldenRec.meta.recordedAt);
+    const line = `  prod: from golden ${opts.golden} (recorded ${goldenRec.meta.recordedAt}, ${age.text}) — prod is not captured by this run`;
+    console.log(
+      age.warn ? chalk.yellow(`${line}; older than a week, prod may have moved`) : chalk.dim(line),
+    );
+    for (const w of goldenPlan.warnings) console.log(chalk.yellow(`  ! ${w}`));
+    if (goldenRec.missingFiles.length > 0) {
+      console.log(
+        chalk.yellow(
+          `  ! ${goldenRec.missingFiles.length} file(s) the golden references were missing when it was saved`,
+        ),
+      );
+    }
+  }
+
+  // A golden carries the rc the recorded run resolved (prod-discovered selectors included).
+  const rc = goldenRec ? structuredClone(goldenRec.ctx.rc) : loadParityRc();
   rc.profile = profile;
   // Content sites have no shipping/CEP flow — skip it (#255). Commerce keeps
   // the CLI value / .parityrc default.
@@ -667,35 +867,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   }
   const ignore = loadParityIgnore();
 
-  if (opts.clearCache) {
-    const cacheFile = join(opts.output, "cache", "verdicts.json");
-    if (existsSync(cacheFile)) {
-      try {
-        unlinkSync(cacheFile);
-        console.log(chalk.dim(`  cache wiped: ${cacheFile}`));
-      } catch (err) {
-        console.log(chalk.yellow(`  cache wipe falhou: ${(err as Error).message}`));
-      }
-    }
-  }
-
-  // Print LLM mode banner so the user knows what the aggregation phase will
-  // attempt before it starts (issue #52). Online mode shows the provider +
-  // timeout so a hang past the budget is auditable from the log alone.
-  // Validate --llm-timeout: reject NaN explicitly (commander hands NaN
-  // through unchanged when the user types `--llm-timeout foo`, and
-  // `setTimeout(NaN)` fires immediately, which would silently downgrade
-  // the timeout to ~5s). Review feedback on PR #58.
-  const llmTimeoutRaw = opts.llmTimeout ?? 60;
-  if (!Number.isFinite(llmTimeoutRaw)) {
-    console.error(chalk.red(`  --llm-timeout inválido: "${opts.llmTimeout}" não é um número`));
-    return 2;
-  }
-  const llmTimeoutSec = Math.max(5, Math.floor(llmTimeoutRaw));
   if (isLlmAvailable()) {
-    console.log(chalk.dim(`  llm: ${providerLabel()} (timeout=${llmTimeoutSec}s)`));
+    console.log(chalk.dim(`  llm: ${providerLabel()}`));
   } else {
-    console.log(chalk.dim("  llm: offline (LLM keys ausentes — agregação heurística)"));
+    console.log(chalk.dim("  llm: offline (LLM keys ausentes — selector discovery pulado)"));
   }
   if (isInteractiveMode()) {
     console.log(
@@ -709,7 +884,13 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // doomed run. We send the UA of the first viewport so the warm-up hits the
   // same device-segmented cache bucket the measurement loop will read from.
   const primaryViewport = viewports[0] ?? "mobile";
-  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport);
+  const preflight = await preflightCheck(
+    opts.prod,
+    opts.cand,
+    primaryViewport,
+    pins,
+    Boolean(goldenRec),
+  );
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
     for (const err of preflight.errors) console.error(chalk.red(`    - ${err}`));
@@ -723,7 +904,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let platform: Platform = "custom";
   // Reuse the home HTML already fetched for profile auto-detection (avoids a
   // second GET); re-fetch only if profile was set explicitly via --profile.
-  const prodHomeHtml = earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport));
+  const prodHomeHtml = goldenRec
+    ? null
+    : (earlyProdHtml ??
+      (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod))));
+  if (goldenRec) platform = goldenPlatform(goldenRec);
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
     if (platform !== "custom") {
@@ -738,7 +923,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   // always win). Shared with `parity e2e` via runSelectorDiscoveryPass —
   // grounds PDP/PLP-only keys in real markup, live-validates, merges into
   // rc.selectors, and seeds learned-selectors. Mutates rc + learned in place.
-  const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable();
+  // A golden's rc already holds what discovery found on prod; discovering again would load prod.
+  const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable() && !goldenRec;
   // Capture the browser handed back by discovery so we can reuse it for the
   // main collect pass instead of launching a second Chromium (issue #167).
   // Mirrors `e2e.ts`. Without this, `parity run` left the discovery/live-
@@ -782,7 +968,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   console.log(chalk.dim(`  cand: ${opts.cand}`));
   console.log(
     chalk.dim(
-      `  profile: ${profile} · flows: ${flows.join(", ")} · viewports: ${viewports.join(", ")}${rc.cep ? ` · CEP: ${rc.cep}` : ""}\n`,
+      `  profile: ${profile} · flows: ${flows.join(", ") || "none"} · viewports: ${viewports.join(", ")}${rc.cep ? ` · CEP: ${rc.cep}` : ""}\n`,
     ),
   );
 
@@ -830,6 +1016,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   let currentPhase = "launch";
   let shuttingDown = false;
   const partialChecks: CheckResult[] = [];
+  let goldenFetch: ReturnType<typeof installGoldenFetch> | undefined;
   // Close the browser but never let a wedged Chromium block process exit:
   // race the graceful close against a short cap. Previously `shutdown` fired
   // `browser.close()` fire-and-forget and immediately called
@@ -876,10 +1063,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         partialReason: `${reason} during ${currentPhase}`,
         timings: partialTimings,
       });
-      writeRunReportJson(paths.runDir, partial);
-      const html = renderHtmlReport(partial, paths.runDir);
-      writeRunReportHtml(paths.runDir, html);
-      process.stderr.write(`  report parcial em ${paths.reportHtml}\n`);
+      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open));
+      process.stderr.write(`  report parcial:\n${where.map((l) => `  ${l}\n`).join("")}`);
       // Print the timing summary to stderr too so the shutdown path
       // surfaces it (success path prints to stdout).
       process.stderr.write(
@@ -899,6 +1084,105 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
+  // One config shared by both sides and every viewport: equal treatment is
+  // the whole point — warming only one side would manufacture the very
+  // asymmetry it exists to remove.
+  const warmPlan = resolveVitalsWarm(opts);
+  const vitalsWarm: VitalsWarmConfig | undefined =
+    warmPlan.loads > 0 ? { loads: warmPlan.loads, stats: newVitalsWarmStats() } : undefined;
+  if (vitalsWarm) {
+    console.log(
+      chalk.dim(
+        `  vitals warm-up: ${vitalsWarm.loads} throwaway load(s) per page on both sides before measuring (--no-warm to disable)`,
+      ),
+    );
+  } else if (warmPlan.skippedReason === "bypass-cache") {
+    console.log(chalk.dim("  vitals warm-up: off (--bypass-cache measures cold on purpose)"));
+  }
+
+  // A local dev candidate compiles each route on its first request; see engine/cand-prime.ts.
+  // Independent of `--no-warm`/`--bypass-cache`: priming is cand-only and measures nothing, and a
+  // compile cache is not an HTTP cache, so `--bypass-cache` does not make a cold compile any less cold.
+  const primeEnabled = opts.primeCand !== false && isLocalhost(opts.cand);
+  const primed = new Set<string>();
+  // What each primed candidate URL answered while the server was fresh; see engine/cand-health.ts.
+  const candBaselines = new Map<string, CandProbe>();
+  const primeAcc: PrimeResult = { attempted: 0, failed: [], totalMs: 0 };
+  const candRetry = { retried: 0, recovered: 0 };
+  const retrying = new Set<object>();
+  // Warm-up (both sides) and priming loads together: the share that never answered.
+  const warmLoadsNow = () => ({
+    total: primeAcc.attempted + (vitalsWarm?.stats.loads ?? 0),
+    failed: primeAcc.failed.length + (vitalsWarm?.stats.failed ?? 0),
+  });
+  let coldWarned = false;
+  // The warm-up's own failure count only prints after the last pass, which is how a run of
+  // 18-of-22 timeouts scrolled past; say it as soon as the numbers so far show it.
+  const warnIfCold = (): void => {
+    const loads = warmLoadsNow();
+    if (coldWarned || !isColdCandidate(loads)) return;
+    coldWarned = true;
+    console.log(
+      chalk.yellow(
+        `  ! ${loads.failed} of ${loads.total} warm-up/priming loads never answered — the server looks cold or unhealthy. Captures that follow will likely time out. Wait for it to finish starting, or request each route once, then re-run.`,
+      ),
+    );
+  };
+  const primeCand = async (candPaths: string[]): Promise<void> => {
+    if (!primeEnabled || !browser) return;
+    const urls = planCandPrime(opts.cand, candPaths, primed);
+    if (urls.length === 0) return;
+    console.log(
+      chalk.dim(`  priming cand: ${urls.length} URL(s), one at a time (--no-prime-cand to skip)`),
+    );
+    const r = await primeCandUrls(
+      browser,
+      urls,
+      primed,
+      {
+        viewport: viewports[0]!,
+        cookies: pins.cand.cookies,
+        headers: pins.cand.headers,
+      },
+      candBaselines,
+    );
+    primeAcc.attempted += r.attempted;
+    primeAcc.failed.push(...r.failed);
+    primeAcc.totalMs += r.totalMs;
+    // Reported as its own timing line, so it must not also land in the phase it ran inside.
+    phaseStart += r.totalMs;
+    warnIfCold();
+  };
+  // One more sequential attempt, after a pass's parallel batch, for local-candidate captures that
+  // never answered. Never prod, never a 404/500 (needsRetry). A recovered capture replaces the failed one.
+  const retryColdCand = async <T extends { path: string; viewport: Viewport; side: Side }>(
+    pass: "extra" | "visual",
+    passTasks: T[],
+    runTask: (t: T) => Promise<void>,
+  ): Promise<void> => {
+    const capOf = (t: T) => {
+      const url = new URL(t.path, opts.cand).toString();
+      return allPageCaptures.find(
+        (c) => c.pass === pass && c.side === "cand" && c.viewport === t.viewport && c.url === url,
+      );
+    };
+    for (const t of passTasks.filter((x) => needsRetry(x.side, opts.cand, capOf(x)))) {
+      const old = capOf(t);
+      const before = allPageCaptures.length;
+      retrying.add(t);
+      candRetry.retried++;
+      await runTask(t);
+      if (allPageCaptures.length === before) continue;
+      const fresh = allPageCaptures[allPageCaptures.length - 1]!;
+      if (fresh.status > 0) candRetry.recovered++;
+      if (old) {
+        allPageCaptures.splice(allPageCaptures.indexOf(old), 1);
+        const fi = allFlowCaptures.findIndex((f) => f.pages.length === 1 && f.pages[0] === old);
+        if (fi >= 0) allFlowCaptures.splice(fi, 1);
+      }
+    }
+  };
+
   const timeoutMinutes = Math.max(1, Math.floor(opts.timeout ?? 30));
   const globalTimeoutTimer = setTimeout(() => {
     void shutdown(`timeout ${timeoutMinutes}min`);
@@ -915,7 +1199,10 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     if (opts.warmup) {
       const warmupSpinner = ora("Warmup: bustando cache em prod + cand…").start();
       const result = await warmupTargets({
-        urls: [opts.prod, opts.cand],
+        urls: goldenRec ? [opts.cand] : [opts.prod, opts.cand],
+        headersFor: goldenRec
+          ? [pinFetchHeaders(pins.cand)]
+          : [pinFetchHeaders(pins.prod), pinFetchHeaders(pins.cand)],
         viewports,
         bypassCache: opts.bypassCache !== false,
       });
@@ -953,12 +1240,18 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // artifact only. Gate it behind PARITY_TRACE=1 so the default run doesn't
     // pay for it.
     const traceEnabled = process.env.PARITY_TRACE === "1";
+    // A golden stands in for prod in all three capture passes; only cand is captured live.
+    const liveSides: Side[] = goldenRec ? ["cand"] : ["prod", "cand"];
     const runOneSide = async (
       viewport: Viewport,
       side: Side,
     ): Promise<{ captures: FlowCapture[]; pages: PageCapture[] }> => {
       const baseUrl = side === "prod" ? opts.prod : opts.cand;
-      const harPath = join(paths.harDir, `${viewport}-${side}.har`);
+      // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
+      // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
+      // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
+      const harEnabled = process.env.PARITY_HAR === "1";
+      const harPath = harEnabled ? join(paths.harDir, `${viewport}-${side}.har`) : undefined;
       const tracePath = traceEnabled ? join(paths.tracesDir, `${viewport}-${side}.zip`) : null;
       const ctx = await newContext(browser!, {
         viewport,
@@ -966,7 +1259,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         tracesDir: traceEnabled ? paths.tracesDir : undefined,
         cohortCookieValue: "control",
         noCache: opts.bypassCache,
+        ...pinContext(side),
       });
+      setVitalsWarm(ctx, vitalsWarm);
       await installVitalsCollector(ctx);
       const captures: FlowCapture[] = [];
       const pages: PageCapture[] = [];
@@ -1044,7 +1339,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // memory-constrained machines and for runs with >2 viewports.
     const runOneViewport = async (viewport: Viewport): Promise<void> => {
       const [prodResult, candResult] = await Promise.all([
-        runOneSide(viewport, "prod"),
+        goldenRec ? { captures: [], pages: [] } : runOneSide(viewport, "prod"),
         runOneSide(viewport, "cand"),
       ]);
       // Merge into shared accumulators sequentially (single-threaded
@@ -1066,8 +1361,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     };
 
     const maxViewportConcurrency = Math.max(1, opts.maxViewportConcurrency ?? 2);
+    // Flows discover their own pages at run time, so only the entry page is known here; the
+    // vitals and visual passes prime their own lists below, once discovery has produced them.
+    await primeCand(["/"]);
     await runWithConcurrency(viewports, maxViewportConcurrency, runOneViewport);
     stampPhase("collect");
+    warnIfCold();
     spinner.succeed("Coleta concluída");
 
     // LLM PDP cross-site matcher: confirm prod and cand opened the same product
@@ -1121,7 +1420,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       // advances and the next phase silently absorbs the vitals time.
       // Review feedback on PR #60.
       try {
-        const allUrls = await resolveSitemapUrls(opts.prod);
+        const allUrls = goldenRec ? [] : await resolveSitemapUrls(opts.prod);
         const visitedPaths = new Set<string>();
         for (const p of allPageCaptures) {
           try {
@@ -1144,7 +1443,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           arr.push(p);
           buckets.set(seg, arr);
         }
-        const extraPaths: string[] = [];
+        // Golden: the pages come from the recording, so each has a prod capture to pair with.
+        const extraPaths: string[] = goldenPlan ? [...goldenPlan.extraPaths] : [];
         const keys = [...buckets.keys()];
         let idx = 0;
         while (
@@ -1162,13 +1462,14 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           const tasks: Array<{ path: string; viewport: Viewport; side: Side }> = [];
           for (const viewport of mobileOnly) {
             for (const path of extraPaths) {
-              for (const side of ["prod", "cand"] as Side[]) {
+              for (const side of liveSides) {
                 tasks.push({ path, viewport, side });
               }
             }
           }
           let done = 0;
-          await runWithConcurrency(tasks, 4, async (task) => {
+          await primeCand(extraPaths);
+          const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
             // Issue #55: skip networkidle when targeting a dev server (the side
@@ -1183,14 +1484,26 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
             // Must stay >= capturePage's own outer deadline or this race would
             // fire first and silently drop the capture instead of returning
             // capturePage's own partial result. Issue #55.
-            const PER_TASK_WALLCLOCK_MS = 35_000 + Math.max(0, vitalsRuns - 1) * 8_000;
-            try {
-              const ctx = await newContext(browser!, {
+            // Plus the warm-up, which capturePage runs before its own budget starts.
+            const PER_TASK_WALLCLOCK_MS =
+              35_000 +
+              Math.max(0, vitalsRuns - 1) * 8_000 +
+              (vitalsWarm ? vitalsWarm.loads * (VITALS_WARM_TIMEOUT_MS + 2_000) : 0);
+            // `keepMotion`: vitals-only capture (no screenshot), so the
+            // animation freeze would only hide real layout shifts (#190).
+            const makeContext = async () => {
+              const c = await newVitalsContext(browser!, {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
+                keepMotion: true,
+                ...pinContext(task.side),
               });
-              await installVitalsCollector(ctx);
+              setVitalsWarm(c, vitalsWarm);
+              return c;
+            };
+            try {
+              const ctx = await makeContext();
               const page = await ctx.newPage();
               try {
                 const cap = await Promise.race<PageCapture | null>([
@@ -1206,6 +1519,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                     skipScreenshot: true,
                     noNetworkIdle: targetIsDevServer,
                     runs: vitalsRuns,
+                    newSampleContext: makeContext,
                   }),
                   new Promise<null>((resolve) => {
                     // .unref() so the timer never holds the event loop
@@ -1220,6 +1534,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   // worker busy until the outer global timeout fired.
                   return;
                 }
+                cap.pass = "extra";
+                if (retrying.has(task)) cap.retried = true;
                 allPageCaptures.push(cap);
                 // Also include in a synthetic FlowCapture so the Vitals tab picks it up
                 allFlowCaptures.push({
@@ -1240,7 +1556,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               vitalsHb.bump();
               extraSpinner.text = `[vitals extras] ${done}/${tasks.length} (último: ${task.path})`;
             }
-          });
+          };
+          await runCapturePool(tasks, opts.cand, runTask);
+          await retryColdCand("extra", tasks, runTask);
           vitalsHb.stop();
           extraSpinner.succeed(`+${extraPaths.length} página(s) com vitals`);
         } else {
@@ -1252,16 +1570,15 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         extraSpinner.warn(`vitals extras pulado: ${(err as Error).message}`);
       } finally {
         stampPhase("vitals-pages");
+        warnIfCold();
       }
     }
 
     // Visual diff capture pass: home + sampled PLPs/PDPs from sitemap, with full-page screenshots
     const explicitPaths = resolveExplicitPages(opts.pagesFile, opts.pages);
-    const visualPagesLimit = opts.noVisualDiff
-      ? 0
-      : explicitPaths
-        ? explicitPaths.length
-        : (opts.visualPages ?? 5);
+    const visualPagesLimit = resolveVisualPagesLimit(opts, explicitPaths?.length ?? null);
+    // Heatmap probes of each visual-pass capture, for the visual check.
+    const visualProbes = new Map<string, CaptureResult>();
     if (browser && visualPagesLimit > 0) {
       currentPhase = "visual-diff";
       const visualSpinnerBaseText = explicitPaths
@@ -1274,9 +1591,11 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       try {
         const visualPaths: PagePathPair[] =
           explicitPaths ??
-          (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit })).all.map(
-            (p) => ({ prod: p.path, cand: p.path }),
-          );
+          (goldenPlan
+            ? goldenPlan.visualPaths
+            : (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit })).all.map(
+                (p) => ({ prod: p.path, cand: p.path }),
+              ));
         // Always (re-)capture visual-diff pages with the visual-diff capture
         // settings (4s settleMs, 45s timeoutMs, scrollToLoad: true), even when
         // the same path was already captured by a flow (homepage, purchase-
@@ -1298,7 +1617,7 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         }> = [];
         for (const viewport of viewports) {
           for (const pair of visualPaths) {
-            for (const side of ["prod", "cand"] as Side[]) {
+            for (const side of liveSides) {
               tasks.push({
                 path: side === "prod" ? pair.prod : pair.cand,
                 pairKey: pair.prod,
@@ -1317,7 +1636,8 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
         } else {
           visualSpinner.text = `Visual diff: capturando ${tasks.length} screenshot(s) (${visualPaths.length} páginas × ${viewports.length} viewport(s) × 2 sides)…`;
           let done = 0;
-          await runWithConcurrency(tasks, 4, async (task) => {
+          await primeCand(visualPaths.map((p) => p.cand));
+          const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
             // Name the file after the side's OWN path — a pinned pair has two
@@ -1329,7 +1649,18 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                 viewport: task.viewport,
                 cohortCookieValue: "control",
                 noCache: opts.bypassCache,
+                // What `parity heatmap` captures with, so the two engines judge
+                // the same pixels: box-tree rects are CSS px, so a dpr of 2.625
+                // would need a scale factor to attribute a hotspot honestly, and
+                // a 7x buffer pushes a tall home page past Chromium's ~16k
+                // screenshot ceiling (see `captureSide` in heatmap.ts).
+                deviceScaleFactor: 1,
+                hideScrollbars: true,
+                ...pinContext(task.side),
               });
+              // These captures carry vitals too, and pairing keeps the last
+              // capture per page — so they must be as warm as the flow ones.
+              setVitalsWarm(ctx, vitalsWarm);
               await installVitalsCollector(ctx);
               const page = await ctx.newPage();
               try {
@@ -1352,7 +1683,24 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
                   scrollToLoad: true,
                   pairKey: task.pairKey,
                 });
+                cap.pass = "visual";
+                if (retrying.has(task)) cap.retried = true;
                 allPageCaptures.push(cap);
+                if (existsSync(screenshotPath)) {
+                  const probeStart = Date.now();
+                  visualProbes.set(
+                    screenshotPath,
+                    await probeFullPage(
+                      page,
+                      screenshotPath,
+                      // Prod's second frame is the noise floor that licenses a
+                      // zero-tolerance diff; cand needs none.
+                      task.side === "prod" ? screenshotPath.replace(/\.png$/, "-repeat.png") : null,
+                    ),
+                  );
+                  // The box tree / heatmap read is part of this capture's cost, after capturePage.
+                  if (cap.timings) cap.timings.stages.boxTree = Date.now() - probeStart;
+                }
               } finally {
                 await page.close().catch(() => undefined);
                 await ctx.close().catch(() => undefined);
@@ -1364,7 +1712,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
               visualHb.bump();
               visualSpinner.text = `[visual] ${done}/${tasks.length} (último: ${task.path})`;
             }
-          });
+          };
+          await runCapturePool(tasks, opts.cand, runTask);
+          await retryColdCand("visual", tasks, runTask);
           visualHb.stop();
           visualSpinner.succeed(`Visual diff: ${tasks.length} screenshot(s) capturado(s)`);
         }
@@ -1376,11 +1726,55 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       }
     }
 
+    if (vitalsWarm) {
+      const w = vitalsWarm.stats;
+      // Summed per capture; captures overlap (sides, viewports, 4 workers),
+      // so the wall-clock cost is a fraction of this.
+      console.log(
+        chalk.dim(
+          `  vitals warm-up: ${w.pages} page(s), ${w.loads} load(s)${w.failed ? `, ${w.failed} failed` : ""}, +${(w.totalMs / 1000).toFixed(1)}s summed across captures`,
+        ),
+      );
+    }
+
+    warnIfCold();
+    if (primeAcc.attempted > 0) {
+      const f = primeAcc.failed.map((u) => new URL(u).pathname);
+      console.log(
+        chalk.dim(
+          `  cand priming: ${primeAcc.attempted} URL(s), ${(primeAcc.totalMs / 1000).toFixed(1)}s${f.length ? `, ${f.length} never answered: ${f.slice(0, 5).join(", ")}${f.length > 5 ? "…" : ""}` : ""}`,
+        ),
+      );
+    }
+    if (candRetry.retried > 0) {
+      console.log(
+        chalk.dim(
+          `  cand retry: ${candRetry.retried} capture(s) retried after not answering, ${candRetry.recovered} recovered`,
+        ),
+      );
+    }
+
+    if (goldenRec && goldenPlan) {
+      const merged = mergeGoldenContext(
+        goldenRec,
+        goldenPlan,
+        {
+          pages: allPageCaptures,
+          flows: allFlowCaptures,
+          visualProbes: visualPagesLimit > 0 ? visualProbes : undefined,
+        },
+        makeRelocator(paths.screenshotsDir),
+      );
+      allPageCaptures.splice(0, allPageCaptures.length, ...merged.pages);
+      allFlowCaptures.splice(0, allFlowCaptures.length, ...merged.flows);
+      visualProbes.clear();
+      for (const [k, v] of merged.visualProbes ?? []) visualProbes.set(k, v);
+    }
+
     currentPhase = "checks";
     setSpinnerLabel("Rodando checks…");
     spinner.start();
     const checksHb = attachSpinnerHeartbeat(spinner, { baseText: "Rodando checks…" });
-    const cacheDir = join(opts.output, "cache");
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),
       candPages: allPageCaptures.filter((p) => p.side === "cand"),
@@ -1389,19 +1783,86 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       rc,
       ignore,
       outDir: paths.runDir,
-      cacheDir,
-      noCache: opts.cache === false,
+      // Only when the pass ran: an absent map is how the visual check tells
+      // "not asked" (skipped) from "asked and got nothing" (inconclusive).
+      visualProbes: visualPagesLimit > 0 ? visualProbes : undefined,
       viewports,
+      candIsProduction: opts.candIsProduction,
     };
+    // Did the local candidate degrade during the passes? One sequential re-request of every primed
+    // URL, then mark the captures that carry their own evidence. Before the recording is saved, so
+    // `parity replay` reaches the same verdict. Nothing is watched without priming baselines.
+    let candHealth: ReturnType<typeof buildCandHealthReport> | undefined;
+    if (primeEnabled && candBaselines.size > 0) {
+      const healthStart = performance.now();
+      const recheck = judgeRecheck(
+        candBaselines,
+        await recheckCand([...candBaselines.keys()], { headers: pinFetchHeaders(pins.cand) }),
+      );
+      const marking = markDegradedCaptures(checkCtx.candPages, candBaselines, recheck);
+      candHealth = buildCandHealthReport(candBaselines, recheck, marking);
+      // Its own line, not part of `checks`: one sequential re-request of every primed URL.
+      const healthMs = performance.now() - healthStart;
+      timings.push("cand-health", healthMs);
+      phaseStart += healthMs;
+      if (marking.degraded) {
+        console.log(
+          chalk.yellow(
+            `  ! the candidate server degraded during the run — ${marking.marked} capture(s) withheld as inconclusive (restart it and re-run)`,
+          ),
+        );
+      }
+    }
     // Pass partialChecks as the out-array so a SIGINT mid-runAllChecks
     // captures whatever already completed (review feedback on PR #59).
     // The returned `checks` is the SAME array reference, so assigning
     // back is unnecessary.
-    const checks = await runAllChecks(
-      checkCtx,
-      partialChecks,
-      hasSelection ? selection.checkNames : undefined,
-    );
+    // Saved before the checks, not after: that is the input they saw, and the `-repeat.png`
+    // deletion below would otherwise take the noise floor with it. A recording failure must not
+    // cost the run its result, so it degrades to a warning and the checks run unrecorded.
+    let recordedOk = false;
+    let goldenStale: string[] = [];
+    if (opts.record) {
+      try {
+        saveCheckContext(opts.record, checkCtx, {
+          prodUrl: opts.prod,
+          candUrl: opts.cand,
+          parityVersion: getPackageVersion(),
+          checkNames: hasSelection ? [...selection.checkNames] : undefined,
+          platform,
+        });
+        recordedOk = true;
+      } catch (err) {
+        console.error(chalk.yellow(`  --record: not saved (${(err as Error).message})`));
+      }
+    }
+    const runChecks = () =>
+      runAllChecks(checkCtx, partialChecks, hasSelection ? selection.checkNames : undefined);
+    // Installed BEFORE recordFetch wraps fetch (when --record is set too): recordFetch must sit
+    // on top of it so the new recording also holds the prod answers the golden served, and replays
+    // on its own. The other order records only cand and the recording is born incomplete.
+    goldenFetch = goldenRec
+      ? installGoldenFetch(goldenRec.fetchLog, new URL(opts.prod).origin)
+      : undefined;
+    let checks: Awaited<ReturnType<typeof runAllChecks>>;
+    if (recordedOk && opts.record) {
+      const { result, log } = await recordFetch(runChecks);
+      checks = result;
+      try {
+        saveFetchLog(opts.record, log);
+        console.log(
+          chalk.dim(`  recording saved: ${opts.record} (contains full page HTML — do not commit)`),
+        );
+      } catch (err) {
+        console.error(chalk.yellow(`  --record: fetch log not saved (${(err as Error).message})`));
+      }
+    } else {
+      checks = await runChecks();
+    }
+    if (goldenFetch) {
+      goldenStale = goldenFetch.stale();
+      goldenFetch.restore();
+    }
     checksHb.stop();
     stampPhase("checks");
     spinner.succeed(`Checks concluídos (${checks.length})`);
@@ -1409,56 +1870,45 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // Emit each completed check as a JSONL line for agents/scripts (#53).
     // Done in a batch here (vs streaming during runAllChecks) to keep this
     // PR minimally invasive — the writer is buffered + flushed per line so
+    // Prod's second frame is the visual check's noise floor and nothing else: no report field
+    // points at it, and it is a full-page PNG per visual page (~2.5 MB each). Gone once judged;
+    // PARITY_KEEP_ARTIFACTS=1 keeps it for whoever is debugging the noise floor itself.
+    if (process.env.PARITY_KEEP_ARTIFACTS !== "1") {
+      for (const probe of visualProbes.values()) {
+        if (probe.repeatScreenshot) rmSync(probe.repeatScreenshot, { force: true });
+      }
+    }
     // consumers still see them in order.
     if (jsonl) {
       for (const c of checks) jsonl.write(checkToJsonl(runId, c));
     }
 
-    const allIssues = checks.flatMap((c) => c.issues);
-
-    currentPhase = "llm-aggregate";
-    setSpinnerLabel(
-      isLlmAvailable()
-        ? `Agregando issues via LLM (${providerLabel()}, timeout=${llmTimeoutSec}s)…`
-        : "Agregando issues (modo offline — sem LLM keys)…",
-    );
-    spinner.start();
-    const llmHb = attachSpinnerHeartbeat(spinner, {
-      baseText: isLlmAvailable()
-        ? "Agregando issues via LLM (Sonnet 4.6)…"
-        : "Agregando issues (modo offline)…",
-    });
-    const topIssues = await aggregateIssues({
-      runId,
-      prodUrl: opts.prod,
-      candUrl: opts.cand,
-      viewports,
-      flows,
-      checks,
-      timeoutMs: llmTimeoutSec * 1000,
-    });
-    llmHb.stop();
-    stampPhase("llm-aggregate");
-    spinner.succeed(`${topIssues.length} issue(s) priorizada(s)`);
+    const {
+      allIssues,
+      acceptance,
+      remainingIssues,
+      moduleVerdicts,
+      verdict: scored,
+    } = scoreChecks(checks, ignore, checkCtx);
+    // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
+    // measured run, so what shipped was the fallback — a bare severity sort that listed one
+    // finding ten times. The grouping the report already uses ranks by root cause in
+    // milliseconds and keeps the real ids (baselines, `explain`) and evidence the LLM dropped.
+    const topIssues = rankTopIssues(remainingIssues);
     currentPhase = "report";
 
-    // Normalize the score over the number of paired (path × viewport)
-    // captures — the unit issues multiply over. See src/engine/verdict.ts.
-    const pagesAnalyzed = pairCaptures(checkCtx.prodPages, checkCtx.candPages).pairs.length;
-    // Adaptive scoring (M3 phase B): every check belongs to exactly one
-    // module (src/checks/modules.ts), so module verdicts are basically
-    // always computable — decision: ALWAYS compute them, and use the
-    // composite as the reported verdict whenever at least one module
-    // matched (i.e. essentially always in practice). This makes
-    // `--only e2e` score purely on e2e without a separate code path, and
-    // degrades to the legacy `computeVerdict` only for edge cases where no
-    // check name maps to a registered module (e.g. future/unregistered
-    // checks) — see docs/ROADMAP-1.0.md M3 phase B.
-    const moduleVerdicts = computeModuleVerdicts(checks, allIssues);
-    const verdict =
-      moduleVerdicts.length > 0
-        ? computeCompositeVerdict(moduleVerdicts, checks, allIssues)
-        : computeVerdict(checks, allIssues, { pagesAnalyzed });
+    // After acceptances, so it overrides them: a run that measured other pages
+    // than the ones asked for has no result to report — accepted findings or
+    // not, and no raw score either (#480).
+    const pagePairs = explicitPaths
+      ? measurePagePairs(
+          explicitPaths,
+          viewports,
+          { prod: opts.prod, cand: opts.cand },
+          allPageCaptures,
+        )
+      : undefined;
+    const verdict = verdictForPagePairs(scored, pagePairs);
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -1541,8 +1991,27 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     // bar chart will list every phase except `report`, which is fine
     // since the report rendering is typically <100ms and not the user's
     // bottleneck. Review feedback on PR #60.
+    if (primeAcc.totalMs > 0) timings.push("prime-cand", primeAcc.totalMs);
     const runTimings = timings.finalize();
+    runTimings.captures = allPageCaptures.map((p) => ({
+      pass: p.pass ?? "flow",
+      side: p.side,
+      viewport: p.viewport,
+      path: (() => {
+        try {
+          const u = new URL(p.url);
+          return u.pathname + u.search;
+        } catch {
+          return p.url;
+        }
+      })(),
+      durationMs: p.durationMs,
+      ...(p.timings ? { timings: p.timings } : {}),
+    }));
 
+    meta.pages = verdict.pagesAnalyzed;
+    meta.viewports = viewports.length;
+    meta.score = verdict.score;
     const run: Run = {
       schemaVersion: "0.1",
       id: runId,
@@ -1564,8 +2033,28 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       seo,
       baseline: baselineSection,
       timings: runTimings,
+      vitalsWarmup: vitalsWarm
+        ? { enabled: true, loadsPerPage: vitalsWarm.loads, ...vitalsWarm.stats }
+        : { enabled: false, skippedReason: warmPlan.skippedReason },
+      candPrime:
+        primeAcc.attempted > 0 || candRetry.retried > 0
+          ? {
+              attempted: primeAcc.attempted,
+              failedUrls: primeAcc.failed,
+              totalMs: primeAcc.totalMs,
+              ...candRetry,
+            }
+          : undefined,
       selectionReason: opts.why,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
+      acceptedFindings:
+        acceptance.accepted > 0 || acceptance.stale.length > 0
+          ? {
+              count: acceptance.accepted,
+              bySeverity: acceptance.bySeverity,
+              stale: acceptance.stale,
+            }
+          : undefined,
       caveats: caveatsOrUndefined(
         detectRunCaveats({
           prodUrl: opts.prod,
@@ -1574,18 +2063,30 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
           candPages: checkCtx.candPages,
           verdict,
           llmEnabled: llmStillAvailable,
+          candIsProduction: opts.candIsProduction,
+          prodPinned: !isEmptyPin(pins.prod),
+          warmLoads: warmLoadsNow(),
+          candHealth,
+          flowsSkipped,
         }),
       ),
+      candHealth,
+      pinned:
+        isEmptyPin(pins.prod) && isEmptyPin(pins.cand)
+          ? undefined
+          : { prod: pinNames(pins.prod), cand: pinNames(pins.cand) },
+      pagePairs,
+      golden: goldenRec
+        ? goldenReportField(resolve(opts.golden as string), goldenRec.meta, goldenStale)
+        : undefined,
     };
 
     const reportStart = performance.now();
-    writeRunReportJson(paths.runDir, run);
-    const html = renderHtmlReport(run, paths.runDir);
-    writeRunReportHtml(paths.runDir, html);
+    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open));
     const reportDurationMs = performance.now() - reportStart;
     // Patch the JSON with the actual `report` phase duration so
-    // consumers reading `report.json.timings` see all phases. The HTML
-    // was already rendered above without it (acceptable trade-off).
+    // consumers reading `report.json.timings` see all phases. The HTML (with
+    // --html) was already rendered above without it (acceptable trade-off).
     runTimings.phases.push({ phase: "report", durationMs: reportDurationMs });
     runTimings.totalMs += reportDurationMs;
     run.timings = runTimings;
@@ -1601,23 +2102,57 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
       verdict: { status: verdict.status, score: verdict.score, scoreVersion: SCORE_VERSION },
     });
 
-    printSummary(run, paths.reportHtml, { promotedCount, deprecatedCount, platform });
+    printSummary(run, reportWhere, { promotedCount, deprecatedCount, platform });
+    if (run.golden) {
+      const age = goldenAge(run.golden.recordedAt);
+      const say = age.warn ? chalk.yellow : chalk.dim;
+      console.log(
+        say(`     prod from golden ${run.golden.dir} (${age.text}); prod was not recaptured`),
+      );
+    }
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
+    if (opts.timings) {
+      console.log(`\n${formatCaptureProfile(allPageCaptures, checks, allFlowCaptures)}`);
+    }
 
-    const failOnGate = evaluateFailOnGate(allIssues, failOn, verdict.status);
+    if (pagePairs) {
+      console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
+      const missed = pagePairs.filter((p) => !p.match).length;
+      if (missed > 0) {
+        pruneOldRuns(opts, runId);
+        // No early return: the verdict is already `inconclusive`, so the
+        // fail-on gate below exits 1 the same way it does for #350.
+        console.log(
+          chalk.red(
+            `\n  ✖ ${missed}/${pagePairs.length} requested page pair(s) were not measured as requested — this report describes other pages; fix the URLs or the capture`,
+          ),
+        );
+      }
+    }
+
+    const failOnGate = evaluateFailOnGate(remainingIssues, failOn, verdict.status);
     if (failOnGate.exitCode === 1) {
       console.log(chalk.red(failOnGate.message));
       return 1;
     }
+    // After the fail-on gate: a real failure still exits 1, but a clean verdict that rests on
+    // requests the golden never saw is not a pass, so it exits 2 like an incomplete replay.
+    if (goldenStale.length > 0) {
+      console.log(
+        chalk.red(
+          `\n  ✖ golden is stale for: ${goldenStale.join(", ")} — a check asked prod for something the recording never saw, so its result rests on no data; record a new golden (report.json golden.staleRequests)`,
+        ),
+      );
+      return 2;
+    }
 
-    // --open: spin up a local proxy server (so the Side-by-side iframe works)
-    // and block until the user Ctrl+C's. Must run AFTER Playwright cleanup.
+    // --open used to start a blocking proxy server for the report's
+    // Side-by-side iframes. That tab moved to `parity cockpit`, and the report
+    // is a self-contained file, so opening it is enough — and the command
+    // returns instead of holding the terminal until Ctrl+C.
     if (opts.open) {
-      if (browser) {
-        await browser.close().catch(() => undefined);
-        browser = null;
-      }
-      return await serveRunAndBlock(paths.runDir, { label: `parity run · ${runId}` });
+      const { default: open } = await import("open");
+      await open(paths.reportHtml).catch(() => undefined);
     }
 
     return 0;
@@ -1639,8 +2174,49 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     clearTimeout(globalTimeoutTimer);
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
+    goldenFetch?.restore();
     if (browser) await browser.close().catch(() => undefined);
     jsonl?.close();
+  }
+}
+
+/**
+ * Build a partial Run object from whatever was collected so far. Issue #56:
+ * used by SIGINT/SIGTERM/--timeout shutdown path so the user always gets a
+ * report.html even after an interruption. Renderers should check `partial`
+ * before showing pass/fail verdicts as authoritative.
+/**
+ * `--keep-runs`: runs only pile up — nothing else ever deletes one. Runs after report.json is
+ * written, so a failure here can't cost the current run. A baseline only stores issues, but its
+ * `fromRunId` is how someone finds the screenshots behind it, so those runs are kept too.
+ */
+function pruneOldRuns(opts: RunOptions, runId: string): void {
+  const keep = opts.keepRuns ?? 10;
+  if (!Number.isFinite(keep) || keep <= 0) return;
+  const protect = new Set([runId]);
+  for (const b of listBaselines()) {
+    try {
+      protect.add((JSON.parse(readFileSync(b.path, "utf8")) as { fromRunId: string }).fromRunId);
+    } catch {
+      /* unreadable baseline — it protects nothing */
+    }
+  }
+  try {
+    const pruned = pruneRuns(opts.output, {
+      prodUrl: opts.prod,
+      candUrl: opts.cand,
+      keep,
+      protect,
+    });
+    if (pruned.length > 0) {
+      console.log(
+        chalk.dim(
+          `  --keep-runs ${keep}: removed ${pruned.length} older run(s): ${pruned.join(", ")}`,
+        ),
+      );
+    }
+  } catch (err) {
+    console.log(chalk.yellow(`  --keep-runs: pruning skipped (${(err as Error).message})`));
   }
 }
 
@@ -1678,7 +2254,7 @@ function buildPartialRun(args: {
     cep: args.cep,
     durationMs: Date.now() - args.startedAt,
     verdict,
-    topIssues: [], // LLM aggregation didn't run
+    topIssues: rankTopIssues(allIssues),
     issues: allIssues,
     checks: args.checks,
     flowCaptures: args.flowCaptures,
@@ -1761,6 +2337,140 @@ function normalizePath(p: string): string {
   return p.startsWith("/") ? p : `/${p}`;
 }
 
+/**
+ * Did a capture that was asked for `requested` actually measure it? Compares
+ * path and query only: http→https, www/apex and other host-only redirects
+ * land on the same page and must not fail the run. A trailing slash and
+ * query-param order are not differences either; params the site ADDS on
+ * redirect (`?sc=1`) are tolerated, params it DROPS are not — `?page=2`
+ * redirected to `/` is a different page.
+ */
+export function measuredSameTarget(requested: string, measured: string): boolean {
+  let a: URL;
+  let b: URL;
+  try {
+    a = new URL(requested);
+    b = new URL(measured);
+  } catch {
+    return false;
+  }
+  const path = (u: URL) => {
+    let p = u.pathname;
+    try {
+      p = decodeURI(p);
+    } catch {
+      /* malformed escape — compare raw */
+    }
+    return p.replace(/\/+$/, "") || "/";
+  };
+  if (path(a) !== path(b)) return false;
+  for (const [k, v] of a.searchParams) {
+    if (!b.searchParams.getAll(k).includes(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * Requested `--pages` pairs vs what the run actually captured, per viewport.
+ * Matches the visual-diff captures by `pairKey` (the prod path on both sides)
+ * and reads their post-redirect `finalUrl`. A pair with no capture is a
+ * mismatch: a pass that threw and was "tolerated" left the report measuring
+ * whatever the flows happened to visit instead (#480).
+ */
+export function measurePagePairs(
+  pairs: PagePathPair[],
+  viewports: Viewport[],
+  bases: { prod: string; cand: string },
+  pages: PageCapture[],
+): PagePairMeasurement[] {
+  const rows: PagePairMeasurement[] = [];
+  for (const viewport of viewports) {
+    for (const pair of pairs) {
+      const measured = { prod: null as string | null, cand: null as string | null };
+      let match = true;
+      for (const side of ["prod", "cand"] as const) {
+        // Last wins, like `pairCaptures`.
+        const cap = pages
+          .filter((p) => p.pairKey === pair.prod && p.side === side && p.viewport === viewport)
+          .pop();
+        measured[side] = cap ? cap.finalUrl || cap.url : null;
+        const requested = new URL(pair[side], bases[side]).toString();
+        if (!measured[side] || !measuredSameTarget(requested, measured[side]!)) match = false;
+      }
+      rows.push({ viewport, requested: { prod: pair.prod, cand: pair.cand }, measured, match });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Any requested pair not measured as requested makes the run `inconclusive`
+ * (score 0, exit 1 via `evaluateFailOnGate`): its checks judged other pages,
+ * so a `pass` in report.json would be a claim about pages nobody asked for.
+ */
+export function verdictForPagePairs(
+  verdict: Verdict,
+  pagePairs: PagePairMeasurement[] | undefined,
+): Verdict {
+  if (!pagePairs?.some((p) => !p.match)) return verdict;
+  // Overrides `.parityignore` acceptances too: they decide how a divergence
+  // counts, and here there is no measurement of the requested pages to count.
+  return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
+}
+
+/** Plain-text requested-vs-measured table for the terminal. */
+export function formatPagePairTable(rows: PagePairMeasurement[]): string {
+  const shown = (u: string | null) => {
+    if (!u) return "(not measured)";
+    try {
+      const x = new URL(u);
+      return `${x.pathname}${x.search}`;
+    } catch {
+      return u;
+    }
+  };
+  return rows
+    .map((r) => {
+      const req =
+        r.requested.prod === r.requested.cand
+          ? r.requested.prod
+          : `${r.requested.prod} -> ${r.requested.cand}`;
+      return `  ${r.match ? "✔" : "✖"} [${r.viewport}] ${req}  →  prod ${shown(r.measured.prod)} · cand ${shown(r.measured.cand)}`;
+    })
+    .join("\n");
+}
+
+/** Capture contexts a local candidate serves at once; see `runCapturePool`. */
+const LOCAL_CAND_CAPTURES = 2;
+
+/**
+ * The capture passes' worker pool. Four contexts at once is fine for a deployed build; a local dev
+ * server answers them by queueing, and a navigation that outlives its cap is ABORTED, which is what
+ * wedges that kind of server's loader de-duplication (engine/cand-health.ts). So for a local
+ * candidate the cand tasks get their own smaller pool, running next to prod's unchanged four: prod
+ * is a remote site and loses nothing, cand gets fewer simultaneous loads and so fewer timeouts.
+ * A remote candidate keeps the single pool of four.
+ */
+async function runCapturePool<T extends { side: Side }>(
+  tasks: T[],
+  candBase: string,
+  fn: (t: T) => Promise<void>,
+): Promise<void> {
+  if (!isLocalhost(candBase)) return runWithConcurrency(tasks, 4, fn);
+  await Promise.all([
+    runWithConcurrency(
+      tasks.filter((t) => t.side !== "cand"),
+      4,
+      fn,
+    ),
+    runWithConcurrency(
+      tasks.filter((t) => t.side === "cand"),
+      LOCAL_CAND_CAPTURES,
+      fn,
+    ),
+  ]);
+}
+
 async function runWithConcurrency<T>(
   items: T[],
   workers: number,
@@ -1791,6 +2501,9 @@ async function preflightCheck(
   prodUrl: string,
   candUrl: string,
   viewport: Viewport,
+  pins: Record<Side, SidePin>,
+  /** `--golden`: prod is not going to be loaded by this run, so it is not probed either. */
+  skipProd = false,
 ): Promise<PreflightResult> {
   const spinner = ora("Pre-flight: verificando URLs…").start();
   const errors: string[] = [];
@@ -1802,11 +2515,15 @@ async function preflightCheck(
   // JS challenge; a plain fetch always gets blocked by it.
   const browser = await launchBrowser({ headless: true }).catch(() => null);
 
-  async function probeWithBrowser(label: string, url: string): Promise<void> {
+  async function probeWithBrowser(label: Side, url: string): Promise<void> {
+    // Pinned like the measurement: a fallback cookie can route to a build
+    // whose health is the one worth checking.
     const ctx = await browser!.newContext({
       userAgent: ua,
       ignoreHTTPSErrors: true,
+      extraHTTPHeaders: pins[label].headers,
     });
+    if (pins[label].cookies.length > 0) await ctx.addCookies(pins[label].cookies);
     const page = await ctx.newPage();
     try {
       const res = await page.goto(url, { waitUntil: "commit", timeout: 30_000 });
@@ -1823,7 +2540,7 @@ async function preflightCheck(
     }
   }
 
-  async function probeWithFetch(label: string, url: string): Promise<void> {
+  async function probeWithFetch(label: Side, url: string): Promise<void> {
     // Fallback when Playwright is not available (PARITY_SKIP_PLAYWRIGHT_INSTALL=1
     // or the binary download failed). Best-effort — JS-challenge sites will
     // still return 403 here, but that's better than crashing.
@@ -1835,7 +2552,7 @@ async function preflightCheck(
         method: "GET",
         redirect: "follow",
         signal: controller.signal,
-        headers: { "User-Agent": ua },
+        headers: { "User-Agent": ua, ...pinFetchHeaders(pins[label]) },
       });
       if (res.status >= 500) errors.push(`${label}: HTTP ${res.status} ${res.statusText} (${url})`);
       else if (res.status >= 400)
@@ -1849,7 +2566,7 @@ async function preflightCheck(
     }
   }
 
-  async function probe(label: string, url: string): Promise<void> {
+  async function probe(label: Side, url: string): Promise<void> {
     try {
       new URL(url);
     } catch {
@@ -1863,7 +2580,7 @@ async function preflightCheck(
     }
   }
 
-  await Promise.all([probe("prod", prodUrl), probe("cand", candUrl)]);
+  await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
   await browser?.close().catch(() => {});
 
   if (errors.length > 0) {
@@ -1903,15 +2620,18 @@ interface WarmupResult {
 
 async function warmupTargets(opts: {
   urls: string[];
+  /** Per-url pin headers, same index as `urls` — warming the other A/B variant warms nothing. */
+  headersFor?: Array<Record<string, string>>;
   viewports: Viewport[];
   bypassCache: boolean;
 }): Promise<WarmupResult> {
-  const headers: Record<string, string> = opts.bypassCache
+  const noCache: Record<string, string> = opts.bypassCache
     ? { "Cache-Control": "no-cache", Pragma: "no-cache" }
     : {};
   type Outcome = { ok: true } | { ok: false; url: string; viewport: Viewport; reason: string };
   const jobs: Array<Promise<Outcome>> = [];
-  for (const url of opts.urls) {
+  for (const [i, url] of opts.urls.entries()) {
+    const headers = { ...opts.headersFor?.[i], ...noCache };
     for (const viewport of opts.viewports) {
       // Use the same per-viewport UA the browser will send (issue #25),
       // so the warmup populates the device-segmented cache bucket the
@@ -1970,7 +2690,7 @@ function hostOf(url: string): string {
 
 function printSummary(
   run: Run,
-  htmlPath: string,
+  reportWhere: string[],
   meta: { promotedCount: number; deprecatedCount: number; platform: Platform },
 ): void {
   const { verdict } = run;
@@ -2005,10 +2725,23 @@ function printSummary(
   if (inconclusive) {
     // Say what happened instead of showing a score line — a number here is what made #350
     // dangerous, since `100/100` got quoted as a result.
-    console.log(`  ${emoji}  parity INCONCLUSIVE · nothing was measured (0 checks ran)`);
+    const why = run.pagePairs?.some((p) => !p.match)
+      ? "the requested --pages were not measured (table below)"
+      : "nothing was measured (0 checks ran)";
+    console.log(`  ${emoji}  parity INCONCLUSIVE · ${why}`);
   } else {
+    // Raw beside the headline, not instead of it: the headline is remaining work, the raw number
+    // is how far cand still is from prod once the user's as-is decisions are counted (#481).
+    const accepted = run.acceptedFindings?.count
+      ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} accepted${formatAcceptedSeverities(run.acceptedFindings.bySeverity)}`
+      : "";
     console.log(
-      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${scoreDelta}`,
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,
+    );
+  }
+  for (const e of run.acceptedFindings?.stale ?? []) {
+    console.log(
+      `     ${chalk.yellow("⚠")} stale acceptance (matched nothing — \`parity accept remove\`): ${[e.check, e.id, e.page, e.match].filter(Boolean).join(" · ")} — ${e.note}`,
     );
   }
   console.log(
@@ -2047,14 +2780,30 @@ function printSummary(
       })
       .join(" · ");
     console.log(`     modules: ${perModule} → composite ${score}`);
+    // Audit counts: only modules that have some, then one line naming the rest so "not measured"
+    // stays visible without a line each. Judgements summed over checks, not distinct pages.
+    const counted = run.moduleVerdicts.filter((mv) => mv.counts && mv.counts.length > 0);
+    for (const mv of counted) {
+      const line = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun);
+      console.log(`     ${chalk.dim(`${mv.module} ${line}`)}`);
+    }
+    const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
+    if (uncounted.length > 0) {
+      console.log(
+        `     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`,
+      );
+    }
   }
   if (run.visualDiff) {
     const vd = run.visualDiff;
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");
     const parityLabel = vd.parityOk ? chalk.green("OK") : chalk.red("DIFFS");
     const cacheNote = vd.pagesFromCache > 0 ? chalk.dim(` · ${vd.pagesFromCache} cached`) : "";
+    // `pass` + `diffs` are the compared pages; the rest never reached a pixel diff, and "0 diffs"
+    // beside them read as a clean visual module (see visual-split.ts).
+    const notCompared = vd.pagesFailed > 0 ? ` · ${chalk.yellow(notComparedText(vd))}` : "";
     console.log(
-      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${cacheNote}`,
+      `     visual: ${parityIcon} parityOk=${parityLabel} · ${vd.pagesChecked} pages · ${chalk.red(vd.pagesWithDiffs)} diffs · ${chalk.green(vd.pagesPassed)} pass${notCompared}${cacheNote}`,
     );
   }
   if (run.topIssues.length > 0) {
@@ -2081,6 +2830,21 @@ function printSummary(
     );
   }
   console.log("");
-  console.log(chalk.dim(`  → ${htmlPath}`));
+  for (const line of reportWhere) console.log(chalk.dim(`  ${line}`));
   console.log("");
+}
+
+/**
+ * report.json always; report.html only with --html/--open. Agents read the JSON, and the HTML is
+ * 17 MB on a full run (96% of it the Network tab) for a page a human opens now and then, so it is
+ * rendered on demand by `parity report`. Returns the lines telling the reader where to look.
+ */
+export function writeRunReport(paths: RunPaths, run: Run, html: boolean): string[] {
+  writeRunReportJson(paths.runDir, run);
+  if (html) {
+    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+    return [`→ ${paths.reportHtml}`];
+  }
+  // The run dir, not the bare id: it resolves whatever --output this run used.
+  return [`→ ${paths.reportJson}`, `HTML report: parity report ${paths.runDir}`];
 }

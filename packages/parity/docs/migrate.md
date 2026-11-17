@@ -28,6 +28,7 @@ parity capture --url https://loja.com \
   [--viewport mobile|desktop|tablet] \
   [--format md|json|both] \
   [--out ./parity-migrate] \
+  [--storage-state .auth/prod.json] \
   [--refresh] \
   [--no-llm]
 ```
@@ -44,14 +45,176 @@ parity capture --url https://loja.com \
    (`assets.json`).
 2. **Sitemap** — resolves the pages to capture (default: home + a PLP + a PDP
    via `category-auto`/`pdp-auto`) and saves the site's classified sitemap URLs
-   for reference. Written to `sitemap.json`.
-3. **Components** — per page, detects components (reusing `extract`'s detector),
-   collapses structurally-identical repeats (a row of shelves → one + `×N`)
-   **before** the expensive capture, then for each: rendered HTML, computed
-   styles, screenshot, **deterministic Tailwind classes**, light interaction
-   hints (declared `:hover`/`:focus` + transitions) and **suggested e2e
-   selectors**. Global roles (header/footer/nav/minicart) are captured once.
+   for reference. Written to `sitemap.json`. Each page records its kind **and the
+   evidence for it** (see [Page kinds](#page-kinds-and-the-site-profile)); when
+   there is no usable sitemap and `--pages` was not given, the site's own links
+   are the map (see [Route discovery without a sitemap](#route-discovery-without-a-sitemap)).
+3. **Components** — per page, first **resolves deferred content** (see
+   [Deferred sections](#deferred-sections)), then detects components (reusing
+   `extract`'s detector), collapses structurally-identical repeats (a row of
+   shelves → one + `×N`) **before** the expensive capture, then for each: rendered
+   HTML, computed styles, screenshot, **deterministic Tailwind classes**, light
+   interaction hints (declared `:hover`/`:focus` + transitions) and **suggested
+   e2e selectors**. Global roles (header/footer/nav/minicart) are captured once.
    Written to `capture.json`.
+
+### Deferred sections
+
+Some stacks ship a placeholder per below-the-fold section and fill it in after
+load; htmx `hx-get` with `hx-trigger="intersect"` / `revealed` / `load` (deco's
+`Lazy` wrapper) is the common one. An inventory of the first paint lists the
+placeholders and calls it a page, so Phase 3 resolves them first:
+
+1. **Let the page do it** — the settle pass scrolls the whole page, then each
+   still-pending placeholder is brought into view directly, within a budget.
+2. **Ask for it** — whatever is still pending has its own `hx-get` URL requested
+   (same origin only) and the response swapped in where `hx-target`/`hx-swap`
+   say (`innerHTML` and `outerHTML`), nested deferrals followed to a depth of 3
+   and at most 60 requests per page.
+
+"Deferred" is decided by the trigger: only events that fire without a user
+action count. A button with `hx-get` and `hx-trigger="click"` (or no trigger,
+which htmx reads as click) is **not** a deferred section and is never requested.
+
+Every component records how it arrived: `deferred: "rendered"` (the page's own
+loader did it) or `"fetched"` (the capture requested it); absent means it was in
+the first HTML (labelling starts before the page's own scripts run, so a section
+the loader fills in at load is labelled too). Each page with deferred content gets a `deferral` record in the
+plan: `found`, `resolvedByScroll`, `resolvedByFetch`, `unresolved[]` (selector,
+URL, reason) and `complete`. **`complete: false` means the page's component list
+is partial**: the unresolved selectors are placeholders whose content was never
+obtained. The run prints a warning and `MIGRATION_PROMPT.md` repeats it.
+`parity html` resolves the same way (`--no-resolve-deferred` to keep the
+placeholders); a page without deferred content is unaffected.
+
+Limit: a placeholder whose loader needs more than a GET to its `hx-get` URL
+(other swap modes, `hx-select`, a POST) is reported unresolved, not guessed.
+
+### What the page says about itself
+
+A section root that carries `data-manifest-key` (deco puts the section's source
+path there) or `data-section`/`data-deco-section` names itself. The component's
+`liveType` is that value and its name comes from it
+(`site/sections/TextImageSection.tsx` → `text-image-section`), with
+`nameFrom: "manifest"`. A name guessed from tags, classes or geometry (and
+optionally relabelled by the LLM pass) is `nameFrom: "heuristic"`: a lead, not a
+fact. The LLM pass never sees a name the page declared. `data-section` names keep
+the `section-<slug>` form they have always had. Two different types that share a
+file name are lengthened with their folders so the plan does not merge them.
+
+One component per live section: a wrapper that holds nothing but the section (a
+lazy container) is not a component; it is recorded as `wrapperSelector`. Inner
+structure the section swallows (a carousel's list and slides, the nav in a
+header) is listed under `children` instead of becoming sibling rows, and the
+evidence (`screenshot.png`, `component.html`, `styles.json`) is taken from the
+section root. When the same type appears more than once, the plan row is the
+type: first instance's selector, `pages` says on how many captured pages it
+appears, and `pages[].instances` gives the per-page count where a page holds more
+than one (a type that appears once on each of nine pages is `pages: 9`, not nine
+things to port).
+
+### Page kinds and the site profile
+
+`classifyPath` reads URL shape, and a single-segment slug fits a store
+department as well as an "about" or "blog" page. A storefront kind (`plp`,
+`pdp`) is only assigned when the site profile (the one `parity run` uses:
+`commerce` / `content`, from the commerce backend and platform signals in the
+home HTML) is `commerce`. On a `content` site those pages are `other`, and the
+decision is written to `pages[].kindEvidence` so a reader can see what was
+considered. On a content site `category-auto` and `pdp-auto` are skipped (there is
+no category or product page to detect) and `discovery.autoPages.skipped` says so.
+An auto-detected URL only becomes a page row if it is a real same-origin path that
+answers 2xx; template syntax (`${`, `{{`, `%7B`, `<%`, as in a script's string
+literal) is rejected. When nothing valid is found, `discovery.autoPages.notFound`
+records the token, what was tried and why it failed, instead of a row.
+
+### Route discovery without a sitemap
+
+When `/sitemap.xml` is missing or empty and `--pages` was not given, capture
+reads the rendered home page (after deferred content resolved, since a lazy
+header/footer is where the links are) and collects same-origin links: header/nav
+and footer first, then in-content. It reads a second level through a few of those
+pages (at most 8 fetches, only while the cap has room), groups paths into
+templates (`/blog/*` for a section; a single-segment page stands alone) and
+captures **one representative per template**, in discovery order, up to 12
+pages (and the overall cap of 15). Paths `robots.txt` disallows for `*` are
+skipped. `migration-plan.json` → `discovery` records `pages`
+(`sitemap` \| `links` \| `explicit`), the site profile and its evidence, and for
+links: how many paths, the templates with example URLs, the depth read, the
+robots exclusions, and the cap with how many templates it left out.
+
+Limit: the second level is a plain fetch of each page, so links that exist only
+in that page's lazy sections are not seen; the cap cuts the tail of the
+navigation order.
+
+### Per-viewport components (`--component-viewports`)
+
+By default components are captured at the primary viewport only. With
+`--viewports mobile,desktop --component-viewports`, Phase 3 reopens each page
+at every other viewport and reads each captured component through the **same
+selector** (no re-detection). Only what differs is kept, on the component as
+`viewportVariants`:
+
+```json
+"viewportVariants": [
+  { "viewport": "desktop", "html": "<header>…</header>", "screenshotPath": "components/header-1/desktop/screenshot.png" },
+  { "viewport": "tablet", "absent": true }
+]
+```
+
+- `html` is present only when it differs from the primary after normalisation
+  (timestamps, dynamic ids, hashed asset names, whitespace) — identical HTML is
+  stored once.
+- `screenshotPath` is present only when the bytes differ from the primary.
+- `absent` means the selector matched nothing at that viewport.
+- `failed` (a reason string) means that viewport could not be read — the page
+  did not load or the HTML read errored. It says nothing about whether the
+  component is there, and it does not abort the capture.
+- A viewport where nothing differs is not listed. Default output is unchanged.
+
+Files land under `components/<dir>/<viewport>/`. The flag only applies when
+Phase 3 runs — add `--refresh` if `capture.json` is already cached.
+
+### Local copies of component images (`--download-component-assets`)
+
+By default a component's images are recorded as URLs only (`assets.images`,
+`assets.backgroundImages`). If prod later drops the component (a campaign
+ends — plan status `vanished`) and the CDN purges its assets, the URLs are all
+that is left. With `--download-component-assets`, Phase 3 saves every image a
+component references into `components/<dir>/images/` and records the outcome
+per URL on the component:
+
+```json
+"imageFiles": [
+  { "url": "https://cdn.example.com/hero-1280.webp", "path": "components/banner-4/images/hero-1280.webp" },
+  { "url": "https://cdn.example.com/hero-640.webp", "skipped": "smaller srcset width, not downloaded" },
+  { "url": "https://cdn.example.com/old.webp", "error": "HTTP 404" },
+  { "url": "https://cdn.example.com/x.webp", "error": "not downloaded: per-run cap reached (200 files / 50 MB)" }
+]
+```
+
+- An entry has `path` **only** when the bytes were written; otherwise `error`
+  says why. A failed or refused URL never reads as saved.
+- Per `<img>`, only the **largest** `srcset` candidate is downloaded (`w`
+  descriptors, else `x`), or `src` when there is no `srcset`. The other widths
+  (and `src` beside a `srcset`) are listed with `skipped` — deliberate, not a
+  failure. Background images (`url(...)`) are all downloaded.
+- One file per URL across the run: a URL shared by several components is
+  downloaded once, into the dir of the first one, and every component points
+  at that path.
+- Per-run cap of 200 files / 50 MB. Past it, URLs are not dropped: each gets the
+  cap `error`, the console prints a warning, and `index.md` lists it under
+  "Compaction notes".
+- Downloads go through the capture's own browser context — in-page `fetch`
+  first, then the context's request client (no CORS) — so `--storage-state`
+  cookies apply and logged-in assets download. `data:` URIs are skipped (their
+  bytes are already in the HTML).
+- Cost, measured on a live store home page (mobile) whose banner carousel
+  lists 348 image URLs: ~11 s and 29 files / 10.6 MB added to Phase 3
+  (downloading every srcset width instead took ~106 s and hit the cap at
+  200 files / 32 MB). The flag stays opt-in for ad-hoc captures; the
+  migration orchestrator always passes it, since it cannot know in advance
+  which components prod will drop.
 
 ## Resume
 
@@ -70,7 +233,11 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `wake` \| `live-only` |
 | `--no-source-hunt` | hunt on | Skip the on-disk sweep for a source repo when `--source` is omitted (see below) |
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
+| `--viewports <list>` | `--viewport` | Viewports for theme + site screenshots; the first is the primary for component capture |
+| `--component-viewports` | off | Also capture each component at the non-primary `--viewports` (see below) |
+| `--download-component-assets` | off | Save each component's images to `components/<dir>/images/` and record `imageFiles` (see above) |
 | `--format <fmt>` | `both` | `md` \| `json` \| `both` |
+| `--storage-state <file>` | anonymous | Playwright `storageState` (cookies + localStorage) for pages behind a login (my account, checkout) — without it they capture the `/login` redirect. Keep the file out of git |
 | `--out <dir>` | `./parity-migrate` | Output directory (stable per host) |
 | `--sample <spec>` | `plp=2,pdp=2,other=3,search=1` | Extra pages sampled from the sitemap by kind (`other` = institutional; institutional pages are preferred). Capped at 15 total pages. |
 | `--refresh` | off | Re-run all phases even if cached |
@@ -318,7 +485,7 @@ capture:
 - `origin` — `both` (in code and seen live), `source-only` (in code, not
   observed live), or `live-only` (seen live, no source file).
 - `status` — `pending` \| `partial` \| `done` \| `as-is` \| `upgrade` \|
-  `skipped`, all `pending` at creation; the orchestrator flips it via
+  `skipped` \| `vanished`, all `pending` at creation; the orchestrator flips it via
   `parity plan set-status <name> <status> [--dir]` (default `.parity/`; case- and
   separator-insensitive name match) rather than hand-editing the JSON. `partial`
   is for a half-wired target: on FastStore a section needs component + CMS schema
@@ -329,6 +496,9 @@ capture:
 - `file` — repo-relative source path when the code defines the component.
 - `selector` — the captured CSS selector, so a per-component validation command
   can be built without re-reading the capture.
+- `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
+  `fetched`), `children`, `pages` — what the page declared the component to be
+  and how it was obtained; see "What the page says about itself". All optional.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.
 - `verified` — `{ at, verdict, against, note? }`, the last recorded comparison. A
@@ -345,6 +515,29 @@ is the whole point:
 | `upgrade` | the target is deliberately **ahead** — a better component brought in from elsewhere | **not prod** |
 
 `skipped` keeps its old meaning: not going to do it.
+
+### `vanished` — live at capture, gone from prod now
+
+A component prod showed at capture time and has since dropped (a campaign
+banner that ended) is neither missing work nor skipped. The migration builds it
+from the capture as CMS-editable section(s) and ships it **disabled** — a
+reusable block not placed on the page, or behind an off flag — so editors can
+turn it back on. The plan records that, with the date:
+
+```bash
+parity plan set-status <name> vanished --note "<capture date>: <why it is gone>"
+```
+
+`--note` is **required** for `vanished` (the CLI, the cockpit and the MCP
+`SET_STATUS` tool all refuse without one, unless the row already carries a
+reference note): a vanished row with no date reads as a forgotten gap later.
+The note is stored as the row's `reference.note` with `url: ""` — there is no
+reference site, and nothing on prod left to compare against. The row counts as
+settled, never as remaining, and `planProgress` lists it under
+`settledByStatus.vanished`. QA reports `vanished` only after the prod selector
+matched zero elements on a page that loaded and a re-check after consent
+dismissal and a scroll still found nothing. Unlike `as-is`/`upgrade` it is
+applied by a standing rule rather than asked per row.
 
 An `upgrade` is not a label nuance, it is a change of reference. Point the
 component somewhere else and say why:
@@ -405,7 +598,15 @@ Every component the capture saw on that page, grouped by what to do about it:
 | `validate` | `done`, or `upgrade` **with** a reference, and never verified | run the printed `parity section` command |
 | `upgrade` | `upgrade` with **no** reference | human review — there is nothing to compare against |
 | `as-is` | `as-is` | none; listed so nobody re-raises it |
-| `settled` | verified, or `skipped` | none |
+| `settled` | verified, `skipped`, or `vanished` | none |
+
+Every row also carries `source` (`--json`) and prints a `source:` line before its
+command: the component's implementation on disk, `source.dir` joined with the
+component's repo-relative `file`. It is on `validate` rows as much as `build`
+ones, because a defect on an already-ported component is still a porting task —
+the command says where the target differs, the file says what the component is.
+It is `null` for `live-only` components, which no file defines; only then are the
+captures the specification. Additive: nothing that read the worksheet changes.
 
 Dispositions are **derived, never stored**: a second task store drifts from the
 plan on the first round and then neither is trustworthy. `--cand` is a flag
@@ -448,6 +649,11 @@ Two lists sit outside the lanes:
 
 The board covers the pages the capture **sampled**, not every URL on the site.
 
+Repeat `--dir` to merge scoped plans (one run dir per owner) into one board;
+cards are tagged with their scope and a component the scopes disagree on is
+listed under **conflicts** instead of picked. See "Parallel migrations on one
+repo" in `docs/cli.md`.
+
 #### Mirroring the board into the deco Studio
 
 ```bash
@@ -462,6 +668,8 @@ parity plan board --dir <target>/.parity --board studio
 org's token. `PARITY_STUDIO_URL` alone picks the host and org and keeps the CLI session's
 token. Use `decocms`, not the bare `deco` on your PATH: that is often the legacy
 `deco-cli`, whose session Studio rejects.
+Set `PARITY_STUDIO_PROJECT=vir_…` (the id in the project URL) to put the cards on that
+project's board; without it they land on the org board only.
 
 One card per page in the org's task board, so a client watches progress without a
 terminal. Lanes map onto the board's five fixed columns — `triage`→`triage`,

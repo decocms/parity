@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   type MigrationPlan,
   buildMigrationPlan,
+  disposition,
   loadPlan,
   mergePlanDecisions,
+  mergeScopedBoards,
   pageColumn,
   pagePlan,
   planBoard,
@@ -338,6 +340,55 @@ function planWith(names: string[]): MigrationPlan {
   });
 }
 
+describe("pagePlan — the source file on every row", () => {
+  // The worksheet's `command` says WHERE the target differs; `source` says what the
+  // component IS. Both halves were already in the plan (`source.dir` + the component's
+  // `file`) and were simply never joined, so rows got worked from the command alone.
+  function planWithSource(dir: string | null): MigrationPlan {
+    const comps = [live("Hero", "page")];
+    return buildMigrationPlan({
+      bundle: bundleOf(comps, [{ path: "/p", kind: "pdp", components: comps }]),
+      source: { kind: "deco-fresh", label: "Deco/Fresh", dir },
+      inventory: inv([src("Hero", "Hero", "page")]),
+    });
+  }
+
+  it("joins source.dir with the component's file", () => {
+    const page = pagePlan(planWithSource("/repo"), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("/repo/src/sections/Hero.tsx");
+  });
+
+  it("carries the source on a VALIDATE row, not just a build one", () => {
+    // The case this field exists for: the component is already ported and the user says it
+    // looks wrong. That is still a porting task, so the implementation has to be on the row.
+    const plan = planWithSource("/repo");
+    setComponentStatus(plan, "Hero", "done");
+
+    const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
+    expect(task?.disposition).toBe("validate");
+    expect(task?.source).toBe("/repo/src/sections/Hero.tsx");
+    // Both halves present: the specification AND the oracle.
+    expect(task?.command).toContain("parity section");
+  });
+
+  it("tolerates a trailing slash on source.dir without doubling it", () => {
+    const page = pagePlan(planWithSource("/repo/"), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("/repo/src/sections/Hero.tsx");
+  });
+
+  it("falls back to the repo-relative file when the plan has no source dir", () => {
+    const page = pagePlan(planWithSource(null), "/p");
+    expect(page?.tasks?.[0]?.source).toBe("src/sections/Hero.tsx");
+  });
+
+  it("is null for a live-only component, which no file defines", () => {
+    // Only then are the captures the specification — and the null is what tells a reader
+    // that a redraw was unavoidable rather than chosen.
+    const page = pagePlan(planWith(["a"]), "/p");
+    expect(page?.tasks?.[0]?.source).toBeNull();
+  });
+});
+
 describe("pagePlan — disposition per component", () => {
   it("classifies pending and partial as build", () => {
     const plan = planWith(["a", "b"]);
@@ -514,6 +565,79 @@ describe("planProgress — deliberate outcomes", () => {
     expect(p.components.remaining.map((r) => r.name)).toEqual(["d"]);
     expect(p.components.byStatus["as-is"]).toBe(1);
     expect(p.components.byStatus.upgrade).toBe(1);
+  });
+});
+
+// Issue #466: a component live on prod at capture time that prod has since dropped. It was built
+// from the capture and shipped disabled, so it is neither missing work nor a skipped one.
+describe("vanished", () => {
+  const NOTE = "2026-10-01: campaign banner ended; shipped disabled in the CMS";
+
+  it("is settled, not remaining, and reported apart from skipped", () => {
+    const plan = planWith(["banner", "promo", "hero"]);
+    setComponentStatus(plan, "banner", "vanished", { note: NOTE });
+    setComponentStatus(plan, "promo", "skipped");
+
+    const p = planProgress(plan);
+    expect(p.components.settled).toContain("banner");
+    expect(p.components.remaining.map((r) => r.name)).toEqual(["hero"]);
+    expect(p.components.byStatus.vanished).toBe(1);
+    expect(p.components.settledByStatus).toEqual({
+      done: [],
+      skipped: ["promo"],
+      vanished: ["banner"],
+    });
+  });
+
+  it("disposes as settled on the worksheet, with its note as the why", () => {
+    const plan = planWith(["banner"]);
+    const c = setComponentStatus(plan, "banner", "vanished", { note: NOTE });
+    expect(c && disposition(c)).toBe("settled");
+    const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
+    expect(task).toMatchObject({ disposition: "settled", command: null, note: NOTE });
+    // No reference SITE was invented: the row still has nothing to validate against.
+    expect(c?.reference?.url).toBe("");
+  });
+
+  it("refuses a vanished row without a note, and leaves the row untouched", () => {
+    const plan = planWith(["banner"]);
+    expect(() => setComponentStatus(plan, "banner", "vanished")).toThrow(/needs a note/);
+    expect(() => setComponentStatus(plan, "banner", "vanished", { note: "  " })).toThrow(
+      /needs a note/,
+    );
+    expect(plan.components[0]?.status).toBe("pending");
+    expect(plan.components[0]?.reference).toBeNull();
+  });
+
+  it("accepts a note already recorded on the row", () => {
+    const plan = planWith(["banner"]);
+    setComponentReference(plan, "banner", { url: "", selector: null, note: NOTE });
+    expect(setComponentStatus(plan, "banner", "vanished")?.status).toBe("vanished");
+  });
+
+  it("leaves the other statuses as they were: no note required, same disposition", () => {
+    const plan = planWith(["a", "b", "c", "d", "e", "f"]);
+    const statuses = ["pending", "partial", "done", "as-is", "upgrade", "skipped"] as const;
+    const got = statuses.map((s, i) => {
+      const c = setComponentStatus(plan, plan.components[i]?.name ?? "", s);
+      return [s, c ? disposition(c) : null, c?.reference ?? null];
+    });
+    expect(got).toHaveLength(statuses.length);
+    expect(got).toEqual([
+      ["pending", "build", null],
+      ["partial", "build", null],
+      ["done", "validate", null],
+      ["as-is", "as-is", null],
+      ["upgrade", "upgrade", null],
+      ["skipped", "settled", null],
+    ]);
+  });
+
+  it("survives a re-capture like any other decision", () => {
+    const prev = planWith(["banner"]);
+    setComponentStatus(prev, "banner", "vanished", { note: NOTE });
+    const { plan } = mergePlanDecisions(planWith(["banner"]), prev);
+    expect(plan.components[0]).toMatchObject({ status: "vanished", reference: { note: NOTE } });
   });
 });
 
@@ -751,6 +875,51 @@ describe("planBoard", () => {
     const board = planBoard(plan);
     expect(board.unassigned).toContain("OrphanSection");
     expect(board.unassigned).not.toContain("hero");
+  });
+});
+
+describe("mergeScopedBoards (issue #458)", () => {
+  const scopePlan = (path: string, own: string) => {
+    const header = live("header", "global");
+    const footer = live("footer", "global");
+    const page = live(own, "page");
+    return buildMigrationPlan({
+      bundle: bundleOf([header, footer, page], [{ path, kind: "other", components: [header, page] }]),
+      source: { kind: "vtex-io", label: "VTEX IO", dir: null },
+      inventory: inv([]),
+    });
+  };
+
+  it("tags every card with its scope and shows a component the scopes disagree on", () => {
+    const site = scopePlan("/", "hero");
+    const account = scopePlan("/account", "account-menu");
+    setComponentStatus(account, "header", "done");
+
+    const board = mergeScopedBoards([
+      { scope: ".parity", plan: site },
+      { scope: ".parity/account", plan: account },
+    ]);
+
+    const cards = Object.values(board.columns).flat();
+    expect(cards.map((c) => `${c.scope} ${c.path}`).sort()).toEqual([
+      ".parity /",
+      ".parity/account /account",
+    ]);
+    expect(board.sampled).toBe(2);
+    // Both rows are reported, not one silently picked.
+    expect(board.conflicts).toEqual([
+      {
+        component: "header",
+        rows: [
+          { scope: ".parity", status: "pending", disposition: "build" },
+          { scope: ".parity/account", status: "done", disposition: "validate" },
+        ],
+      },
+    ]);
+    // `footer` is pending in both: shared, not a conflict.
+    expect(board.conflicts.map((c) => c.component)).not.toContain("footer");
+    expect(board.shell).toContain(".parity: footer");
+    expect(board.shell).toContain(".parity/account: footer");
   });
 });
 

@@ -12,6 +12,8 @@
 
 import type { PageKind } from "../engine/sitemap-discover.ts";
 import type { Platform } from "../learned/platform.ts";
+import type { DeferralReport } from "../migrate/deferred.ts";
+import type { PlanDiscovery } from "../migrate/routes.ts";
 import type { StackSignals } from "../migrate/sources/classify.ts";
 import type { BlockMapping } from "../migrate/vtex/faststore-map.ts";
 import type { VtexBlock } from "../migrate/vtex/runtime.ts";
@@ -147,6 +149,42 @@ export interface MigratedComponent extends ExtractedComponent {
    * code, not from a capture.
    */
   synthetic?: boolean;
+  /**
+   * `--component-viewports` only: how this component differs at the other
+   * `--viewports`. A viewport is listed only when something differs from the
+   * primary capture; absent = identical HTML and screenshot.
+   */
+  viewportVariants?: ComponentViewportVariant[];
+  /**
+   * Local copies of `assets.images` + `backgroundImages` URLs (#466), so the
+   * component can be rebuilt after prod drops it. One entry per URL; an entry
+   * without `path` was NOT saved and says why in `error` (or `skipped`).
+   */
+  imageFiles?: ComponentImageFile[];
+}
+
+/** One image URL a component references, and what became of it locally. */
+export interface ComponentImageFile {
+  url: string;
+  /** Relative to the run dir. Present ONLY when the bytes were written. */
+  path?: string;
+  /** Why there is no local copy (HTTP status, network error, or the run cap). */
+  error?: string;
+  /** Not a failure: deliberately not fetched (a smaller srcset width of an image that was saved). */
+  skipped?: string;
+}
+
+/** One non-primary viewport's capture of a component, kept only where it differs. */
+export interface ComponentViewportVariant {
+  viewport: string;
+  /** The primary selector matched nothing here (component not rendered at this viewport). */
+  absent?: true;
+  /** This viewport could not be read (page load or HTML read failed) — says nothing about the component. */
+  failed?: string;
+  /** Raw HTML, present only when it differs from the primary after normalisation. */
+  html?: string;
+  /** Relative to the run dir; present only when the bytes differ from the primary screenshot. */
+  screenshotPath?: string;
 }
 
 /** One resolved page with its enriched components. */
@@ -155,6 +193,12 @@ export interface MigratedPage {
   path: string;
   kind: PageKind;
   components: MigratedComponent[];
+  /** Why this kind (see `decidePageKind`). Absent on captures from before it was recorded. */
+  kindEvidence?: string;
+  /** The link-discovery template this page represents, when pages came from links. */
+  template?: string;
+  /** What deferred-content resolution did on this page; absent on captures from before it existed. */
+  deferral?: DeferralReport;
 }
 
 /** The full migration artifact (Phase 1 theme + Phase 2/3 pages/components). */
@@ -179,6 +223,8 @@ export interface MigrationBundle {
   assets: SiteAssets;
   /** VTEX IO declarative block tree + FastStore mapping (present only for VTEX IO stores). */
   vtex?: { blocks: VtexBlock[]; map: BlockMapping[] };
+  /** How the page list was found. Absent on captures from before it was recorded. */
+  discovery?: PlanDiscovery;
   pages: MigratedPage[];
   /** Flattened across all pages, globals first. */
   components: MigratedComponent[];

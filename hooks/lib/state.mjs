@@ -4,7 +4,7 @@
 // that is not "done". Returns null on anything else — including unreadable
 // JSON — so every caller keeps failing open.
 
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export function findState(startDir) {
@@ -39,4 +39,24 @@ export function emit(parityDir, type, data = {}) {
   } catch {
     /* an activity-log write must never break the hook that emitted it */
   }
+}
+
+// Whether the resumer will go back in through the Conductor API (cloud
+// workspaces) rather than `claude`. Shared so on-limit and the resumer agree:
+// the Conductor path never reads CLAUDE_CODE_OAUTH_TOKEN, so token failover
+// must stay out of its way.
+export function conductorApplies(env, conductorSessionId) {
+  return Boolean(
+    conductorSessionId &&
+      (env.CONDUCTOR_API_KEY || env.CONDUCTOR_API_TOKEN) &&
+      env.CONDUCTOR_IS_LOCAL !== "1",
+  );
+}
+
+// Write-then-rename: a reader (the detached resumer, the next hook) sees the
+// old file or the new one, never the empty file a truncating write exposes.
+export function writeJsonAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  renameSync(tmp, file);
 }

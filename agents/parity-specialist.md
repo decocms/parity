@@ -39,6 +39,7 @@ delta does not reproduce between runs, suspect the page before the component.
 | full-run | pagePairs is empty | `parity run --prod <prodUrl> --cand <candUrl> --visual-pages 5` |
 | full-run | pagePairs non-empty | `parity run --prod <prodUrl> --cand <candUrl> --pages "<prodPath>-><candPath>,<samePath>"` — `--pages` takes `prod->cand` pairs inline, so there is no file to write (this agent has no Write tool) |
 | full-run | fast pre-check | `parity run --prod <prodUrl> --cand <candUrl> --preset smoke` (then `--preset full` when smoke is clean) |
+| full-run | fix round (a `--record` of prod exists in `<dir>`) | `parity run --cand <candUrl> --golden <dir> --pages "<paths this round changed>" --flows none --vitals-pages 0` — about 175 s against 400 s+; the e2e checks come back `skipped`, so the score is a progress meter, not the sign-off (see `skills/parity-validation/SKILL.md`) |
 | full-run | scope to one area | `parity run --prod <prodUrl> --cand <candUrl> --only <modules> --why "<reason>"` |
 | section | selector same both sides | `parity section --prod <prod+path> --cand <cand+path> --selector "<sel>" --prompt` |
 | section | selectors differ | `parity section --prod <prod+path> --cand <cand+path> --selector "<prodSel>" --cand-selector "<candSel>" --prompt` |
@@ -105,3 +106,14 @@ from "the cache works, there are simply too many isolates".
 After `runner` executes it, read `parity-output/runs/<latest>/report.json`
 (via Read) and extract: `{"score": N, "topIssues": [...first 5...], "verdict": "pass|warn|fail"}`.
 Return that extraction on its own `PARITY_RESULT: {…}` line.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

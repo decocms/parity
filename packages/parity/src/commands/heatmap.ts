@@ -8,12 +8,14 @@ import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
-import { launchBrowser, newContext } from "../engine/browser.ts";
+import { parseCookieFlags } from "../engine/ab-detect.ts";
+import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
@@ -48,6 +50,11 @@ export interface HeatmapOptions {
   cand: string;
   selector?: string;
   candSelector?: string;
+  /** Playwright storageState file per side, for pages that need a login. */
+  prodStorageState?: string;
+  candStorageState?: string;
+  /** `--prod-cookie name=value`, repeatable: pins prod to one A/B variant (#487). */
+  prodCookies?: string[];
   viewports: string;
   wait: string;
   outDir: string;
@@ -71,7 +78,25 @@ export interface HeatmapSide {
   devicePixelRatio: number;
   /** `document.fonts.status` at capture time — "loaded" or "loading". */
   fontsStatus: string;
+  /**
+   * Page-level horizontal overflow (`scrollWidth > clientWidth`). `null` when
+   * the page fits; absent when it was not measured — those two must not be
+   * confused, or a failed read would clear a candidate that overflows.
+   */
+  horizontalOverflow?: HorizontalOverflow | null;
   error?: string;
+}
+
+export interface HorizontalOverflow {
+  /** `scrollWidth - clientWidth` of the document. */
+  px: number;
+  clientWidth: number;
+  /** The element whose right edge passes `clientWidth` the most, when one was found. */
+  widest: {
+    selector: string;
+    overflowPx: number;
+    rect: { x: number; y: number; width: number; height: number };
+  } | null;
 }
 
 /**
@@ -82,7 +107,7 @@ export interface HeatmapSide {
  * with a context window. It is needed transiently, to name the element under
  * each hotspot, and then it is done.
  */
-interface CaptureResult {
+export interface CaptureResult {
   side: HeatmapSide;
   /** Second capture of the same page, for the noise floor. */
   repeatScreenshot: string | null;
@@ -266,7 +291,7 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
  * 100px is about a 10x10 icon: small enough that no real section trips it,
  * large enough that no degenerate match passes.
  */
-export const MIN_COMPARABLE_PIXELS = 100;
+export const MIN_COMPARABLE_PIXELS = TOLERANCES.visual.minComparablePixels.value;
 
 export const EXIT_IDENTICAL = 0;
 export const EXIT_DIFFERS = 1;
@@ -312,6 +337,9 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           candUrl: opts.cand,
           selector,
           candSelector,
+          prodStorageState: opts.prodStorageState,
+          candStorageState: opts.candStorageState,
+          prodCookies: parseCookieFlags(opts.prodCookies, opts.prod),
           waitMs,
           outDir: opts.outDir,
           prefix,
@@ -353,6 +381,9 @@ interface CompareArgs {
   candUrl: string;
   selector: string | null;
   candSelector: string | null;
+  prodStorageState?: string;
+  candStorageState?: string;
+  prodCookies?: ContextOptions["cookies"];
   waitMs: number;
   outDir: string;
   prefix: string;
@@ -370,6 +401,8 @@ async function compareViewport(
       spec,
       url: args.prodUrl,
       selector: args.selector,
+      storageState: args.prodStorageState,
+      cookies: args.prodCookies,
       waitMs: args.waitMs,
       outPath: paths.prod,
       repeatPath: paths.prodRepeat,
@@ -378,6 +411,7 @@ async function compareViewport(
       spec,
       url: args.candUrl,
       selector: args.candSelector,
+      storageState: args.candStorageState,
       waitMs: args.waitMs,
       outPath: paths.cand,
       repeatPath: null,
@@ -518,6 +552,22 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
 
   const blocked = firstBlocker(prod, cand);
   if (blocked) return { ...base, verdict: "inconclusive", reason: blocked };
+
+  // Before the pixels, because overflow moves every one of them: the page
+  // widens, the full-page frame changes size, and the diff reports offset and
+  // letter-spacing noise everywhere instead of the one element that is too wide.
+  const overflow = judgeHorizontalOverflow(prod, cand);
+  if (overflow?.verdict === "inconclusive") {
+    return { ...base, verdict: "inconclusive", reason: overflow.reason };
+  }
+  if (overflow) {
+    return {
+      ...base,
+      findings: [overflow.finding],
+      verdict: "differs",
+      reason: overflow.finding.summary,
+    };
+  }
 
   // The instrument's own reading, before the candidate's. Two captures of PROD
   // taken moments apart: whatever differs between them is this page moving on
@@ -691,12 +741,66 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
 }
 
 /**
+ * Does the candidate overflow sideways where prod does not?
+ *
+ * Only a candidate that overflows MORE than prod is its defect. Equal overflow
+ * on both sides is prod's own layout, reproduced — not a diff, so the pixels
+ * still decide (`null`). Prod-only overflow is not something the candidate can
+ * be failed for either.
+ *
+ * An unmeasured side (`undefined`, the read threw) is the trap. An unmeasured
+ * cand is `inconclusive`, never a fall-through: content sticking out past the
+ * right edge can sit outside a full-page frame, so the pixels may come back
+ * clean about exactly the defect nobody read. An unmeasured prod only matters
+ * when cand overflows — then there is no baseline to call it a regression
+ * against. A cand measured as fitting makes prod's reading irrelevant.
+ */
+export function judgeHorizontalOverflow(
+  prod: Pick<HeatmapSide, "horizontalOverflow">,
+  cand: Pick<HeatmapSide, "horizontalOverflow">,
+):
+  | { verdict: "differs"; finding: HotspotFinding }
+  | { verdict: "inconclusive"; reason: string }
+  | null {
+  const c = cand.horizontalOverflow;
+  if (c === undefined)
+    return { verdict: "inconclusive", reason: "cand horizontal overflow not measured" };
+  if (c === null) return null;
+  if (prod.horizontalOverflow === undefined) {
+    return {
+      verdict: "inconclusive",
+      reason: `prod horizontal overflow not measured, so cand's ${c.px}px overflow cannot be judged a regression`,
+    };
+  }
+  const prodPx = prod.horizontalOverflow?.px ?? 0;
+  if (c.px <= prodPx) return null;
+  const culprit = c.widest
+    ? `widest offender \`${c.widest.selector}\` ends ${c.widest.overflowPx}px past it`
+    : "no single element was found past the edge";
+  const baseline = prodPx > 0 ? `prod overflows ${prodPx}px` : "prod fits";
+  return {
+    verdict: "differs",
+    finding: {
+      type: "horizontal-overflow",
+      // Not a diff region, so no diff pixels: the box is the offender, or the strip past the edge.
+      hotspot: {
+        ...(c.widest?.rect ?? { x: c.clientWidth, y: 0, width: c.px, height: 0 }),
+        pixelCount: 0,
+      },
+      nodes: [],
+      summary: `cand scrolls sideways: the page is ${c.px}px wider than its ${c.clientWidth}px viewport (${baseline}); ${culprit} — fix that before reading any pixel diff, every position is shifted by it`,
+      truncated: false,
+    },
+  };
+}
+
+/**
  * Name what each hotspot is. Best-effort by design: the verdict is already
  * decided by the time this runs, so a box tree that failed to read downgrades
  * the explanation, never the finding. A red blob with no name is still a red
  * blob — it just costs the fixer more.
  */
-function explainHotspots(
+export function explainHotspots(
   hotspots: readonly BBox[],
   prod: HeatmapSide,
   cand: HeatmapSide,
@@ -717,12 +821,20 @@ function explainHotspots(
           // would routinely report "no delta explains this" about exactly the
           // differences the verdict was rejecting for.
           tolerancePx: 0,
+          // Uncapped. The default 200 is a reading-length limit for a printed
+          // table; here the list is a lookup, and a full-page `body` tree
+          // easily holds more. The cut is by weight, so a 4px carousel offset
+          // (weight 4) falls below every 8-point value change on the page and
+          // vanishes — leaving whatever delta survived on a container, on
+          // live runs `body`'s background, to be blamed for the blob instead.
+          maxDeltas: Number.POSITIVE_INFINITY,
         })
       : null;
 
   return attributeHotspots({
     hotspots,
     nodes: p?.found ? p.nodes : [],
+    candNodes: c?.found ? c.nodes : [],
     deltas: paired?.deltas ?? [],
     truncated: paired?.truncated ?? true,
     imageHostDelta: hostsOnOneSideOnly(prod.imageHosts, cand.imageHosts),
@@ -773,6 +885,8 @@ interface CaptureArgs {
   spec: ViewportSpec;
   url: string;
   selector: string | null;
+  storageState?: string;
+  cookies?: ContextOptions["cookies"];
   waitMs: number;
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
@@ -806,6 +920,9 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // BOTH sides identically, which reads as parity over a page half of which
     // was never captured. This gate compares layout, not rasterisation quality.
     deviceScaleFactor: 1,
+    hideScrollbars: true,
+    ...(args.storageState ? { storageState: args.storageState } : {}),
+    cookies: args.cookies,
   });
   const page = await ctx.newPage();
   try {
@@ -818,66 +935,43 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     // there the subject IS everything below the fold.
     await settlePage(page, {
       waitMs: args.waitMs,
+      dismissCookies: true,
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
     });
 
+    if (!args.selector) {
+      await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
+      return await probeFullPage(page, args.outPath, args.repeatPath);
+    }
+
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
+    side.horizontalOverflow = await readHorizontalOverflow(page);
 
-    if (args.selector) {
-      const loc = page.locator(args.selector);
-      side.matches = await loc.count();
-      if (side.matches !== 1) return { side, repeatScreenshot };
-      side.rect = await loc.first().boundingBox({ timeout: 3_000 });
-      const err = await captureSectionScreenshot(page, args.selector, args.outPath);
-      if (err) side.error = err;
-      else side.screenshot = args.outPath;
-    } else {
-      await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
-      const clipped = await wasClipped(page, args.outPath);
-      if (clipped) {
-        side.error = clipped;
-        return { side, repeatScreenshot, repeatError: clipped, boxTree };
-      }
-      side.screenshot = args.outPath;
-    }
+    const loc = page.locator(args.selector);
+    side.matches = await loc.count();
+    if (side.matches !== 1) return { side, repeatScreenshot };
+    side.rect = await loc.first().boundingBox({ timeout: 3_000 });
+    const err = await captureSectionScreenshot(page, args.selector, args.outPath);
+    if (err) side.error = err;
+    else side.screenshot = args.outPath;
 
     // Read AFTER the screenshot, against the same root the crop used, so the
     // node rects and the hotspot coordinates share an origin. That shared
     // origin is the whole reason a hotspot can be resolved to an element.
-    // Page mode walks `<body>`, which blows the 400-node / depth-12 defaults on
-    // any storefront — leaving only the top of the page nameable and every
-    // hotspot below it "unattributed". Raised for this command specifically:
-    // the tree is transient (it never reaches the JSON, see CaptureResult) and
-    // an unattributed hotspot costs the fixer a whole investigation round,
-    // which is worth more than the nodes cost to read.
-    boxTree = await readBoxTree(
-      page,
-      args.selector ?? "body",
-      args.selector ? {} : { maxNodes: 4_000, maxDepth: 25 },
-    ).catch(() => undefined);
+    boxTree = await readBoxTree(page, args.selector).catch(() => undefined);
 
     side.imageHosts = await readImageHosts(page, args.selector);
 
     if (args.repeatPath && side.screenshot) {
-      // Same page, ~600ms later. This catches what actually moves between two
-      // reads of one URL — a carousel that advanced, a lazy image that landed,
-      // a marquee — which is the noise a zero-tolerance gate trips over. It
-      // does NOT catch server-side variance (a different banner on a fresh
-      // request); that needs a second navigation, and paying for one per
-      // viewport is not worth it until a real run shows the miss.
+      // See `probeFullPage` for why ~600ms and why one navigation.
       await page.waitForTimeout(600);
-      if (args.selector) {
-        const err = await captureSectionScreenshot(page, args.selector, args.repeatPath);
-        // Record WHY, not just that it did not happen: `judgePair` turns a
-        // missing repeat into `inconclusive`, and a verdict whose reason is
-        // "the repeat is missing" with no cause sends the reader nowhere.
-        if (err) repeatError = err;
-        else repeatScreenshot = args.repeatPath;
-      } else {
-        await page.screenshot({ path: args.repeatPath, fullPage: true, animations: "disabled" });
-        repeatScreenshot = args.repeatPath;
-      }
+      const err = await captureSectionScreenshot(page, args.selector, args.repeatPath);
+      // Record WHY, not just that it did not happen: `judgePair` turns a
+      // missing repeat into `inconclusive`, and a verdict whose reason is
+      // "the repeat is missing" with no cause sends the reader nowhere.
+      if (err) repeatError = err;
+      else repeatScreenshot = args.repeatPath;
     }
   } catch (err) {
     side.error = (err as Error).message;
@@ -885,6 +979,74 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
+  }
+  return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * Everything `judgePair` needs about a page that was ALREADY photographed full
+ * page at `screenshotPath`, read off the same still-open page.
+ *
+ * Split out so `parity run` can reuse its own capture instead of navigating a
+ * second time: the run's visual pass already loads, scrolls, settles and
+ * photographs each sampled page, and paying for another navigation per side per
+ * viewport just to feed this engine would double the visual phase. The heatmap
+ * command calls it too, so the two can never drift into judging different reads.
+ *
+ * `repeatPath` is prod's second capture — the noise floor. Pass `null` on cand.
+ */
+export async function probeFullPage(
+  page: Page,
+  screenshotPath: string,
+  repeatPath: string | null,
+): Promise<CaptureResult> {
+  const side: HeatmapSide = {
+    selector: null,
+    matches: null,
+    rect: null,
+    screenshot: null,
+    imageHosts: [],
+    devicePixelRatio: 1,
+    fontsStatus: "unknown",
+  };
+  let repeatScreenshot: string | null = null;
+  let repeatError: string | undefined;
+  let boxTree: BoxTreeResult | BoxTreeNotFound | undefined;
+  try {
+    side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
+    side.fontsStatus = await page.evaluate(() => document.fonts?.status ?? "unknown");
+    side.horizontalOverflow = await readHorizontalOverflow(page);
+    const clipped = await wasClipped(page, screenshotPath);
+    if (clipped) {
+      side.error = clipped;
+      return { side, repeatScreenshot, repeatError: clipped };
+    }
+    side.screenshot = screenshotPath;
+
+    // `<body>` blows the 400-node / depth-12 defaults on any storefront —
+    // leaving only the top of the page nameable and every hotspot below it
+    // "unattributed". Raised here specifically: the tree is transient (it never
+    // reaches the JSON, see CaptureResult) and an unattributed hotspot costs the
+    // fixer a whole investigation round, which is worth more than the nodes cost.
+    boxTree = await readBoxTree(page, "body", { maxNodes: 4_000, maxDepth: 25 }).catch(
+      () => undefined,
+    );
+    side.imageHosts = await readImageHosts(page, null);
+
+    if (repeatPath) {
+      // Same page, ~600ms later. This catches what actually moves between two
+      // reads of one URL — a carousel that advanced, a lazy image that landed,
+      // a marquee — which is the noise a zero-tolerance gate trips over. It
+      // does NOT catch server-side variance (a different banner on a fresh
+      // request); that needs a second navigation, and paying for one per
+      // viewport is not worth it until a real run shows the miss.
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: repeatPath, fullPage: true, animations: "disabled" });
+      repeatScreenshot = repeatPath;
+    }
+  } catch (err) {
+    side.error = (err as Error).message;
+    repeatError ??= (err as Error).message;
   }
   return { side, repeatScreenshot, repeatError, boxTree };
 }
@@ -938,6 +1100,67 @@ async function isAlreadyOnScreen(page: Page, selector: string | null): Promise<b
   } catch {
     return false;
   }
+}
+
+/**
+ * Page-level horizontal overflow and the element most responsible for it.
+ *
+ * `scrollWidth > clientWidth` stays meaningful under the hidden scrollbars of
+ * `hideScrollbars`: `scrollbar-width: none` removes the bar, not the scroll
+ * range, so a too-wide element still makes the document wider than its viewport.
+ *
+ * The culprit search skips elements clipped by an ancestor whose `overflow-x`
+ * is not `visible`, and fixed ones: a carousel track 4000px wide inside an
+ * `overflow: hidden` frame passes the edge on every storefront and overflows
+ * nothing, so the naive "rightmost edge wins" names the slider every time.
+ * Returns `undefined` when the read throws, never `null` — see HeatmapSide.
+ */
+async function readHorizontalOverflow(page: Page): Promise<HorizontalOverflow | null | undefined> {
+  return page
+    .evaluate(() => {
+      const root = document.documentElement;
+      const clientWidth = root.clientWidth;
+      const px = root.scrollWidth - clientWidth;
+      if (px <= 0) return null;
+      const clipped = (el: Element): boolean => {
+        for (
+          let a = el.parentElement;
+          a && a !== document.body && a !== root;
+          a = a.parentElement
+        ) {
+          if (getComputedStyle(a).overflowX !== "visible") return true;
+        }
+        return false;
+      };
+      let widest: {
+        selector: string;
+        overflowPx: number;
+        rect: { x: number; y: number; width: number; height: number };
+      } | null = null;
+      for (const el of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+        const r = el.getBoundingClientRect();
+        const right = r.right + window.scrollX;
+        const over = Math.round(right - clientWidth);
+        if (over <= 0 || (widest && over <= widest.overflowPx)) continue;
+        if (getComputedStyle(el).position === "fixed" || clipped(el)) continue;
+        const cls = Array.from(el.classList)
+          .slice(0, 2)
+          .map((c) => `.${CSS.escape(c)}`)
+          .join("");
+        widest = {
+          selector: `${el.tagName.toLowerCase()}${el.id ? `#${CSS.escape(el.id)}` : ""}${cls}`,
+          overflowPx: over,
+          rect: {
+            x: Math.round(r.left + window.scrollX),
+            y: Math.round(r.top + window.scrollY),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          },
+        };
+      }
+      return { px, clientWidth, widest };
+    })
+    .catch(() => undefined);
 }
 
 /**
@@ -1010,6 +1233,23 @@ function printReport(report: HeatmapReport): void {
           `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
         ),
       );
+    }
+    // Overflow that is not a cand finding (prod-only, or equal on both) still
+    // explains offset noise in the diff below it, so say it is there.
+    if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
+      for (const [name, s] of [
+        ["prod", v.prod],
+        ["cand", v.cand],
+      ] as const) {
+        const o = s.horizontalOverflow;
+        if (o) {
+          console.log(
+            chalk.yellow(
+              `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
+            ),
+          );
+        }
+      }
     }
     for (const f of v.findings.slice(0, 5)) {
       console.log(chalk.dim(`      [${f.type}] ${f.summary}`));

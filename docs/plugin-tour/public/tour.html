@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>parity — Plugin Tour</title>
+<meta name="description" content="How to start a site migration with the parity Claude Code plugin, what it asks, and how plugin, agents and CLI fit together.">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap">
+<style>
+/* Palette and type follow decocms.com/migrations so the two decks read as one family. */
+:root{
+  --bg:#fff;--ink:#1d1a17;--muted:#6f6964;--faint:#8b8580;
+  --border:rgba(29,26,23,.1);--paper:#fafaf8;--card:rgba(29,26,23,.05);
+  --lime:#d0ec1a;--forest:#07401a;--soft:#5e7500;--lime-tint:#f1f8cf;
+  --bad:#e5372b;--mask:#e040fb;--warn:#f0b613;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;color:var(--ink);background:var(--bg);
+  font:15px/1.6 Switzer,"Inter Variable",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-weight:500;letter-spacing:-.02em;margin:0}
+a{color:var(--forest)}
+code{background:#f3f1ee;padding:1px 5px;border-radius:5px;font-size:.86em;font-family:var(--mono)}
+pre{background:#14120f;color:#ecebe6;border-radius:12px;padding:16px 18px;overflow-x:auto;
+  font:12.5px/1.6 var(--mono);margin:12px 0}
+pre code{background:none;padding:0;font-size:inherit;color:inherit}
+pre .c{color:#8f8a80}
+pre .p{color:var(--lime)}
+pre{position:relative}
+.copy{position:absolute;top:10px;right:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#ecebe6;
+  border-radius:8px;padding:4px 10px;font:600 12px/1.4 Switzer,Helvetica,sans-serif;cursor:pointer;opacity:.75}
+.copy:hover{opacity:1;border-color:var(--lime);color:var(--lime)}
+.copy.ok{background:var(--lime);color:var(--forest);border-color:var(--lime);opacity:1}
+.dim{color:var(--faint)}
+.muted{color:var(--muted)}
+.accent{color:var(--soft)}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:16px;
+  padding:11px 5vw;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.nav b{font-weight:600;letter-spacing:-.01em}
+.nav .spacer{flex:1}
+.nav a{font-size:13px;color:var(--muted);text-decoration:none}
+.nav a:hover{color:var(--ink)}
+.navlinks{display:flex;gap:16px;flex-wrap:wrap}
+@media(max-width:960px){.navlinks{display:none}}
+.langbtn{border:1px solid var(--border);background:#fff;border-radius:999px;padding:4px 12px;
+  font:600 12px/1.4 inherit;cursor:pointer;color:var(--muted)}
+.langbtn:hover{border-color:var(--forest);color:var(--forest)}
+
+/* layout */
+section{padding:72px 5vw;border-bottom:1px solid var(--border)}
+section.paper{background:var(--paper)}
+section.forest{background:var(--forest);color:#fff}
+section.forest .lede,section.forest .muted{color:rgba(255,255,255,.72)}
+.wrap{max-width:1180px;margin:0 auto}
+.eyebrow{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+section.forest .eyebrow{color:var(--lime)}
+h2.sec{font-size:clamp(28px,4vw,46px);line-height:1.15;margin:10px 0 0;letter-spacing:-.015em}
+.lede{color:var(--muted);font-size:17px;max-width:70ch;margin:14px 0 0}
+.blk{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:600;letter-spacing:-.01em;margin:34px 0 10px}
+.sub{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:44px 0 14px}
+
+/* cover */
+.cover{padding-top:64px;padding-bottom:56px;text-align:center}
+.cover h1{font-size:clamp(32px,4.6vw,56px);line-height:1.08;letter-spacing:-.03em;max-width:18ch;margin:14px auto 0}
+.cover .lede{margin:22px auto 0;text-align:center}
+.cover .ctas{display:flex;gap:10px;justify-content:center;margin-top:30px;flex-wrap:wrap}
+.btn{border:1px solid var(--forest);background:var(--forest);color:#fff;border-radius:999px;padding:9px 18px;
+  font-size:14px;font-weight:600;text-decoration:none;display:inline-block}
+.btn-ghost{background:#fff;color:var(--forest)}
+.btn:hover{opacity:.88}
+
+
+/* timeline: ported from TracksSlide (rail behind circles, five stops) */
+.track{position:relative;margin-top:28px}
+.track .rail{position:absolute;left:8%;right:8%;top:36px;height:3px;border-radius:999px;background:rgba(208,236,26,.7)}
+.track.grey .rail{height:0;border-top:1px dashed rgba(0,0,0,.22);background:none}
+.steps{display:grid;grid-template-columns:repeat(var(--n,5),1fr);gap:12px}
+.step{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;min-width:0}
+.step .dot{position:relative;z-index:1;display:grid;place-items:center;width:72px;height:72px;border-radius:50%;background:var(--lime);color:var(--forest)}
+.track.grey .step .dot{background:#fff;border:1px dashed rgba(0,0,0,.22);color:rgba(29,26,23,.55)}
+.step .dot svg{width:32px;height:32px}
+.step b{font-size:18px;font-weight:650;line-height:1.15;letter-spacing:-.02em}
+.step small{display:block;font-size:12.5px;line-height:1.35;color:rgba(255,255,255,.7);margin-top:4px}
+.track.grey .step small{color:var(--muted)}
+.step code{background:rgba(255,255,255,.12);color:var(--lime);font-size:11.5px}
+.track.grey .step code{background:#f3f1ee;color:var(--ink)}
+@media(max-width:820px){
+  .track .rail{display:none}
+  .steps{grid-template-columns:1fr}
+  .step{flex-direction:row;text-align:left}
+  .step .dot{width:44px;height:44px;flex:0 0 44px}
+  .step .dot svg{width:22px;height:22px}
+}
+
+/* cards / grids */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:20px}
+.card{border:1px solid var(--border);border-radius:16px;padding:20px 22px;background:#fff}
+.card h4{font-size:18px;display:flex;align-items:center;gap:10px}
+.card h4 .ic{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--lime);color:var(--forest);flex:0 0 34px}
+.card h4 .ic svg{width:18px;height:18px}
+.card p{color:var(--muted);font-size:14px;margin:10px 0 0}
+.card ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
+.card li{margin:5px 0}
+.card li b{color:var(--ink);font-weight:600}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.pill-lime{background:var(--lime);color:var(--forest)}
+.pill-dim{background:var(--card);color:var(--muted)}
+.pill-bad{background:#fde5e3;color:#99231b}
+.pill-warn{background:#fdf4d9;color:#7a5b00}
+
+/* question list */
+.qa{list-style:none;padding:0;margin:0;counter-reset:q}
+.qa li{counter-increment:q;display:grid;grid-template-columns:28px 1fr;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.qa li::before{content:counter(q);grid-row:span 2;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;
+  background:var(--card);font-size:12px;font-weight:600;color:var(--muted)}
+.qa li b{font-weight:600}
+.qa li>span{font-size:13.5px;color:var(--muted)}
+.check{list-style:none;padding:0;margin:0}
+.check li{position:relative;padding:10px 0 10px 32px;border-bottom:1px solid var(--border)}
+.check li::before{content:"";position:absolute;left:0;top:13px;width:18px;height:18px;border-radius:5px;border:1.5px solid var(--forest);background:var(--lime-tint)}
+.check li>span{display:block;font-size:13.5px;color:var(--muted)}
+
+/* callout */
+.callout{border-left:3px solid var(--soft);background:#f8fbe9;padding:14px 18px;border-radius:0 12px 12px 0;margin:20px 0;font-size:14.5px}
+.callout.bad{border-left-color:var(--bad);background:#fdf3f2}
+.callout.warn{border-left-color:var(--warn);background:#fefaef}
+.callout b{font-weight:600}
+
+/* architecture stack */
+.stack{display:flex;flex-direction:column;align-items:stretch;gap:0;margin-top:34px}
+.layer{display:grid;grid-template-columns:200px 1fr;gap:20px;align-items:center;border:1px solid var(--border);border-radius:16px;padding:18px 22px;background:#fff}
+.layer.hi{background:var(--forest);color:#fff;border-color:var(--forest)}
+.layer.hi .what{color:rgba(255,255,255,.75)}
+.layer.hi code{background:rgba(255,255,255,.12);color:var(--lime)}
+.layer .who{font-weight:600;font-size:17px;letter-spacing:-.01em}
+.layer .who small{display:block;font-size:12px;font-weight:500;color:var(--faint);letter-spacing:.06em;text-transform:uppercase;margin-bottom:2px}
+.layer.hi .who small{color:var(--lime)}
+.layer .what{font-size:14px;color:var(--muted)}
+.layer .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.layer .chips span{border:1px solid var(--border);border-radius:999px;padding:2px 10px;font-size:12px;font-family:var(--mono);background:#fff;color:var(--ink)}
+.layer.hi .chips span{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#fff}
+.down{align-self:center;height:28px;width:2px;background:rgba(7,64,26,.35);position:relative}
+.down::after{content:"";position:absolute;left:50%;bottom:-2px;transform:translateX(-50%);border:6px solid transparent;border-top-color:rgba(7,64,26,.55);border-bottom:0}
+@media(max-width:720px){.layer{grid-template-columns:1fr;gap:8px}}
+
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:14px;margin:14px 0}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:600}
+td code{white-space:nowrap}
+.tw{overflow-x:auto}
+
+/* screenshot frames: MeasuredSlide's ring + bottom fade */
+figure{margin:0}
+.shot{border-radius:16px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),0 30px 80px -40px rgba(13,9,6,.35);background:var(--paper)}
+.shot img{display:block;width:100%;height:auto}
+.shot.fade{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),transparent)}
+figcaption{font-size:13px;color:var(--faint);margin-top:10px}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:24px;margin-top:24px}
+.shots.wide{grid-template-columns:1fr}
+.triptych{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px}
+.tcol>span{display:block;text-align:center;font-size:13px;color:var(--faint);margin-bottom:8px}
+.tcol>span.red{color:var(--bad)}
+.tcol .shot{max-height:520px}
+.legend{font-size:13.5px;color:var(--muted);margin-top:14px}
+.legend .sw{display:inline-block;width:.8em;height:.8em;border-radius:2px;vertical-align:-1px;margin-right:6px}
+@media(max-width:640px){.triptych{gap:6px}.tcol>span{font-size:11px}}
+
+/* QA flow strip */
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+.flow .st{border:1px solid var(--border);border-radius:10px;padding:7px 12px;font-size:13.5px;background:#fff}
+.flow .st.hi{border-color:var(--forest);background:var(--lime-tint);color:var(--forest);font-weight:600}
+.flow .ar{color:var(--faint)}
+
+footer{padding:40px 5vw 64px;color:var(--faint);font-size:13px}
+footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+
+/* reveal: the IntersectionObserver fade-up from DecoReveal */
+.rv{opacity:0;transform:translateY(24px);transition:opacity .9s,transform .9s}
+.rv.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){.rv{opacity:1;transform:none;transition:none}}
+
+/* reading progress + side rail: the tour is long, so it always says where you are */
+.progress{position:fixed;top:0;left:0;height:3px;width:0;background:var(--lime);z-index:70}
+.navlinks a.on{color:var(--forest);font-weight:600}
+.siderail{position:fixed;left:18px;top:50%;transform:translateY(-50%);z-index:50;display:flex;flex-direction:column;gap:4px}
+.siderail a{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--faint);font:600 11px var(--mono);padding:4px 0}
+.siderail a i{width:8px;height:8px;border-radius:50%;background:rgba(29,26,23,.18);transition:transform .2s,background .2s}
+.siderail a span.t{opacity:0;transform:translateX(-4px);transition:opacity .2s,transform .2s;white-space:nowrap;
+  background:#fff;border:1px solid var(--border);border-radius:999px;padding:2px 9px;font-family:Switzer,Helvetica,sans-serif;font-size:12px;color:var(--ink)}
+.siderail:hover a span.t{opacity:1;transform:none}
+.siderail a.on{color:var(--ink)}
+.siderail.dark a.on{color:#fff}
+.siderail a.on i{background:var(--forest);transform:scale(1.5)}
+.siderail.dark a i{background:rgba(255,255,255,.35)}
+.siderail.dark a.on i{background:var(--lime)}
+@media(max-width:1100px){.siderail{display:none}}
+
+/* phase detail: click a stop, read what it runs, when it exits, what to watch */
+.step{cursor:pointer;border-radius:16px;padding:8px 4px;transition:background .2s}
+.step:hover,.step:focus-visible{background:rgba(255,255,255,.06);outline:none}
+.step.on .dot{box-shadow:0 0 0 5px rgba(208,236,26,.3)}
+.hint{font-size:12.5px;color:rgba(255,255,255,.55);margin-top:-4px}
+.pdetail{display:none;margin-top:18px;border:1px solid rgba(255,255,255,.16);border-radius:16px;background:rgba(0,0,0,.18);padding:20px 22px}
+.pdetail.open{display:block}
+.pdetail h5{margin:0;font-size:20px;font-weight:600;color:var(--lime);font-family:var(--mono)}
+.pdetail .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:14px}
+@media(max-width:820px){.pdetail .cols{grid-template-columns:1fr}}
+.pdetail .k{font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.55);margin-bottom:6px}
+.pdetail .v{font-size:14px;color:rgba(255,255,255,.88)}
+.pdetail code{background:rgba(255,255,255,.12);color:var(--lime);white-space:normal}
+
+/* tabs (CLI section) */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:34px;border-bottom:1px solid var(--border)}
+.tabs button{border:0;background:none;padding:10px 14px;font:600 14px Switzer,Helvetica,sans-serif;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-selected="true"]{color:var(--forest);border-bottom-color:var(--forest)}
+.tabpanel{padding-top:26px}
+.tabpanel[hidden]{display:none}
+.findings{font:12.5px/1.7 var(--mono)}
+.findings .t{color:#ff8a80}
+
+/* i18n */
+html[lang="en"] .pt{display:none!important}
+html[lang="pt-BR"] .en{display:none!important}
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress"></div>
+<nav class="siderail" id="siderail" aria-label="Sections">
+  <a href="#comecar"><i></i>01<span class="t"><span class="pt">Começar</span><span class="en">Get started</span></span></a>
+  <a href="#fluxo"><i></i>02<span class="t"><span class="pt">O que acontece</span><span class="en">What happens</span></span></a>
+  <a href="#perguntas"><i></i>03<span class="t"><span class="pt">O que ele pergunta</span><span class="en">What it asks</span></span></a>
+  <a href="#arquitetura"><i></i>04<span class="t"><span class="pt">Arquitetura</span><span class="en">Architecture</span></span></a>
+  <a href="#cli"><i></i>05<span class="t"><span class="pt">A CLI por dentro</span><span class="en">Inside the CLI</span></span></a>
+  <a href="#conteudo"><i></i>06<span class="t"><span class="pt">Conteúdo e catálogo</span><span class="en">Content and catalog</span></span></a>
+  <a href="#cockpit"><i></i>07<span class="t"><span class="pt">Cockpit</span><span class="en">Cockpit</span></span></a>
+  <a href="#docs"><i></i>08<span class="t"><span class="pt">Pra ler depois</span><span class="en">Further reading</span></span></a>
+</nav>
+
+<nav class="nav">
+  <a href="/" style="color:var(--ink);font-size:15px"><b>parity</b></a>
+  <span class="dim" style="font-size:13px">Plugin Tour</span>
+  <div class="spacer"></div>
+  <div class="navlinks">
+    <a href="#comecar"><span class="pt">Começar</span><span class="en">Get started</span></a>
+    <a href="#fluxo"><span class="pt">O que acontece</span><span class="en">What happens</span></a>
+    <a href="#perguntas"><span class="pt">O que ele pergunta</span><span class="en">What it asks</span></a>
+    <a href="#arquitetura"><span class="pt">Arquitetura</span><span class="en">Architecture</span></a>
+    <a href="#cli">CLI</a>
+    <a href="#conteudo"><span class="pt">Conteúdo</span><span class="en">Content</span></a>
+    <a href="#cockpit">Cockpit</a>
+    <a href="#docs">Docs</a>
+  </div>
+  <button class="langbtn" id="lang">EN</button>
+</nav>
+
+<!-- ───────────────────────── 1 · cover ───────────────────────── -->
+<section class="cover paper" id="capa">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">Tour completo · ~15 min de leitura</span><span class="en">Full tour · ~15 min read</span></div>
+    <h1 class="rv">
+      <span class="pt">Troque o frontend da loja. <span class="accent">Prove que ficou igual.</span></span>
+      <span class="en">Replace the storefront's frontend. <span class="accent">Prove it matches.</span></span>
+    </h1>
+    <p class="lede rv">
+      <span class="pt">O plugin orquestra a migração com agentes especializados; a CLI mede a loja nova contra a antiga a cada mudança. Quem decide se a página está pronta é a medição, não a impressão.</span>
+      <span class="en">The plugin orchestrates the migration with specialist agents; the CLI measures the new store against the old one after every change. A measurement decides when a page is done, not an impression.</span>
+    </p>
+
+    <div class="ctas">
+      <a class="btn" href="#comecar"><span class="pt">Como começar</span><span class="en">Get started</span></a>
+      <a class="btn btn-ghost" href="/"><span class="pt">← Visão geral</span><span class="en">← Overview</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 2 · get started ───────────────────────── -->
+<section id="comecar">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">01 · Começar</span><span class="en">01 · Get started</span></div>
+    <h2 class="sec"><span class="pt">Duas instalações, <span class="accent">um comando.</span></span><span class="en">Two installs, <span class="accent">one command.</span></span></h2>
+    <p class="lede"><span class="pt">O plugin (agentes, skills, slash commands) e a CLI (<code>parity</code>) são instalados separadamente. Toda skill chama um <code>parity</code> no <code>PATH</code>: sem a CLI, o plugin carrega e não consegue medir nada.</span><span class="en">The plugin (agents, skills, slash commands) and the CLI (<code>parity</code>) install separately. Every skill calls a bare <code>parity</code> on <code>PATH</code>: without the CLI the plugin loads but cannot measure anything.</span></p>
+
+    <div class="grid two" style="margin-top:30px">
+      <div class="card rv">
+        <h4><span class="ic" data-i="Package"></span><span class="pt">1 · O plugin</span><span class="en">1 · The plugin</span></h4>
+<pre><code><span class="c"># uma vez / once</span>
+<span class="p">$</span> claude plugin marketplace add decocms/parity
+<span class="p">$</span> claude plugin install parity@parity
+<span class="c"># reinicie o Claude Code / restart Claude Code</span></code></pre>
+<pre><code><span class="c"># atualizar / update</span>
+<span class="p">$</span> claude plugin marketplace update parity
+<span class="p">$</span> claude plugin update parity@parity</code></pre>
+        <p><span class="pt">O plugin chama <code>parity@parity</code> (marketplace <code>parity</code>, plugin <code>parity</code>). <code>claude plugin update parity</code> sozinho dá "Plugin not found".</span><span class="en">The plugin id is <code>parity@parity</code> (marketplace <code>parity</code>, plugin <code>parity</code>). A bare <code>claude plugin update parity</code> fails with "Plugin not found".</span></p>
+      </div>
+      <div class="card rv">
+        <h4><span class="ic" data-i="Terminal"></span><span class="pt">2 · A CLI</span><span class="en">2 · The CLI</span></h4>
+<pre><code><span class="p">$</span> npm i -g @decocms/parity
+<span class="p">$</span> parity --version
+
+<span class="c"># smoke test: o mesmo site dos dois lados → score ~100</span>
+<span class="c"># smoke test: same site on both sides → score ~100</span>
+<span class="p">$</span> parity run \
+    --prod https://storefront-tanstack.deco-cx.workers.dev \
+    --cand https://storefront-tanstack.deco-cx.workers.dev</code></pre>
+        <p><span class="pt">Chave de LLM é opcional: <code>ANTHROPIC_API_KEY</code>, <code>OPENROUTER_API_KEY</code> ou o próprio <code>claude</code> logado. Sem nenhuma, as abas ranqueadas por LLM somem e os checks brutos rodam igual.</span><span class="en">An LLM key is optional: <code>ANTHROPIC_API_KEY</code>, <code>OPENROUTER_API_KEY</code>, or your logged-in <code>claude</code>. With none, the LLM-ranked tabs hide and the raw checks still run.</span></p>
+      </div>
+    </div>
+
+    <div class="sub"><span class="pt">3 · Comece a migração</span><span class="en">3 · Start the migration</span></div>
+<pre><code><span class="c"># numa pasta vazia, ou no repo do site novo / in an empty folder, or the new site's repo</span>
+<span class="p">&gt;</span> /parity:migrate --url https://www.sua-loja.com.br --target tanstack-deco</code></pre>
+    <div class="tw"><table>
+      <thead><tr><th><span class="pt">Comando</span><span class="en">Command</span></th><th><span class="pt">Quando</span><span class="en">When</span></th></tr></thead>
+      <tbody>
+        <tr><td><code>/parity:migrate</code></td><td><span class="pt">Começar ou retomar uma migração</span><span class="en">Start or resume a migration</span></td></tr>
+        <tr><td><code>/parity:status</code></td><td><span class="pt">Fase atual, score, contagem de páginas e componentes</span><span class="en">Current phase, score, page and component counts</span></td></tr>
+        <tr><td><code>/parity:validate</code></td><td><span class="pt">Rodar o parity sob demanda e ver o score</span><span class="en">Run parity on demand and read the score</span></td></tr>
+        <tr><td><code>/parity:resume</code></td><td><span class="pt">Retomar do último <code>.parity/migration.json</code></span><span class="en">Resume from the last <code>.parity/migration.json</code></span></td></tr>
+        <tr><td><code>/parity:report</code></td><td><span class="pt">Relatório pra stakeholder: deck ou one-pager</span><span class="en">Stakeholder report: deck or one-pager</span></td></tr>
+        <tr><td><code>/parity:cache-gap</code></td><td><span class="pt">Achar buracos de cache de edge no worker candidato</span><span class="en">Probe the candidate worker's edge-cache gaps</span></td></tr>
+        <tr><td><code>/parity:reconcile</code></td><td><span class="pt">Trazer pro site novo o que mudou na loja antiga desde o corte</span><span class="en">Bring source changes made since the cut into the target</span></td></tr>
+        <tr><td><code>/parity:catalog</code></td><td><span class="pt">Levar o catálogo de produtos pro backend novo (ex.: VTEX → Nuvemshop), mais banners, vídeos e swatches</span><span class="en">Move the product catalog to the new backend (e.g. VTEX → Nuvemshop), plus banners, videos and swatches</span></td></tr>
+      </tbody>
+    </table></div>
+
+    <details class="card" style="margin-top:18px">
+      <summary style="cursor:pointer;font-weight:600"><span class="pt">Rodando o plugin direto do código (pra quem mexe no parity)</span><span class="en">Running the plugin from source (if you work on parity)</span></summary>
+<pre><code><span class="p">$</span> claude plugin uninstall parity@parity     <span class="c"># remove a cópia em cache</span>
+<span class="p">$</span> ln -s "$PWD" ~/.claude/skills/parity      <span class="c"># carrega como parity@skills-dir</span>
+<span class="p">$</span> bun install &amp;&amp; cd packages/parity &amp;&amp; bun run build &amp;&amp; npm link</code></pre>
+      <p><span class="pt">Instalar pelo marketplace <b>copia</b> a árvore; com o symlink, uma edição vale na próxima sessão.</span><span class="en">A marketplace install <b>copies</b> the tree; with the symlink an edit takes effect next session.</span></p>
+    </details>
+  </div>
+</section>
+
+<!-- ───────────────────────── 3 · what happens ───────────────────────── -->
+<section class="forest" id="fluxo">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">02 · O que acontece</span><span class="en">02 · What happens</span></div>
+    <h2 class="sec"><span class="pt">Uma máquina de fases. <span style="color:var(--lime)">Um agente por trabalho.</span></span><span class="en">A phase machine. <span style="color:var(--lime)">One agent per job.</span></span></h2>
+    <p class="lede"><span class="pt">O orquestrador avança uma fase por vez e grava o estado em <code style="background:rgba(255,255,255,.12);color:var(--lime)">.parity/migration.json</code> no repo do site novo. Se a sessão cair ou o limite de uso estourar, <code style="background:rgba(255,255,255,.12);color:var(--lime)">/parity:resume</code> continua de onde parou.</span><span class="en">The orchestrator advances one phase at a time and writes state to <code style="background:rgba(255,255,255,.12);color:var(--lime)">.parity/migration.json</code> in the new site's repo. If the session drops or hits a usage limit, <code style="background:rgba(255,255,255,.12);color:var(--lime)">/parity:resume</code> picks it up.</span></p>
+
+    <p class="hint" style="margin-top:28px"><span class="pt">Clique numa fase para ver o que ela roda, quando sai e o que observar.</span><span class="en">Click a phase to see what it runs, when it exits and what to watch.</span></p>
+    <div class="sub" style="color:var(--lime);margin-top:20px"><span class="pt">Preparar</span><span class="en">Set up</span></div>
+    <div class="track rv"><div class="rail"></div><div class="steps">
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="SearchLg"></span><div><b>discovery</b><small><span class="pt">Fingerprint da loja, acha o repo de origem, grava o SHA do corte</span><span class="en">Fingerprints the store, finds the source repo, records the cut SHA</span></small><small><code>scout</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Columns01"></span><div><b>reconcile</b><small><span class="pt">Captura e monta o plano por página e componente</span><span class="en">Captures and builds the per-page, per-component plan</span></small><small><code>parity capture</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="GitBranch01"></span><div><b>repo-setup</b><small><span class="pt">Cria o repo e copia o template da loja</span><span class="en">Creates the repo, copies the storefront template</span></small><small><code>runner</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Rocket01"></span><div><b>workflows</b><small><span class="pt">CI e o site no control plane da deco: deploy a cada push, preview por PR</span><span class="en">CI, and the site on the deco control plane: deploy on push, preview per PR</span></small><small><code>deployer</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Code02"></span><div><b>porting</b><small><span class="pt">Globais um a um, depois componentes em lotes paralelos</span><span class="en">Globals one by one, then components in parallel batches</span></small><small><code>porter</code></small></div></div>
+    </div></div>
+    <div class="pdetail" aria-live="polite"></div>
+
+    <div class="callout" style="background:rgba(255,255,255,.06);border-left-color:var(--lime);color:#fff;margin-top:24px">
+      <span class="pt"><b>Trocou de backend? Fase <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog</code>, em paralelo ao porting.</b> Sem produtos na loja nova não há PLP pra comparar, e a primeira carga de um catálogo grande leva horas. O <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog-migrator</code> faz um POC, mostra o plano e as divergências, e só grava depois do seu ok.</span>
+      <span class="en"><b>Changing backends? The <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog</code> phase runs alongside porting.</b> With no products in the new store there is no PLP to compare, and the first load of a large catalog takes hours. <code style="background:rgba(255,255,255,.12);color:var(--lime)">catalog-migrator</code> runs a POC, shows the plan and the divergences, and only writes after your ok.</span>
+    </div>
+
+    <div class="sub" style="color:var(--lime)"><span class="pt">Convergir</span><span class="en">Converge</span></div>
+    <div class="track rv"><div class="rail"></div><div class="steps">
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Tool02"></span><div><b>build-green</b><small><span class="pt">Build passando, até 3 tentativas</span><span class="en">Build passes, up to 3 tries</span></small><small><code>builder</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Route"></span><div><b>content · nav</b><small><span class="pt">Conteúdo do CMS numa branch; <code>&lt;Link&gt;</code> SPA ou reload por rota</span><span class="en">CMS content on a branch; SPA <code>&lt;Link&gt;</code> or reload per route</span></small><small><code>cms-writer</code> · <code>spa-strategist</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Flag01"></span><div><b>triage</b><small><span class="pt">Diferenças viram issues no GitHub, por estágio</span><span class="en">Differences become GitHub issues, per stage</span></small><small><code>triager</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="ClipboardCheck"></span><div><b>fix</b><small><span class="pt">PR → review do código → QA de pixel → merge</span><span class="en">PR → code review → pixel QA → merge</span></small><small><code>fixer</code> · <code>reviewer</code> · <code>qa</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="BarChart01"></span><div><b>parity</b><small><span class="pt">Mede; abaixo da meta (97) volta pro triage</span><span class="en">Measures; below target (97) loops back to triage</span></small><small><code>parity-specialist</code></small></div></div>
+    </div></div>
+    <div class="pdetail" aria-live="polite"></div>
+
+    <div class="sub" style="color:var(--lime)"><span class="pt">Polir e fechar</span><span class="en">Polish and close</span></div>
+    <div class="track rv" style="--n:4"><div class="rail"></div><div class="steps" style="--n:4">
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Speedometer02"></span><div><b>performance</b><small><span class="pt">Oportunidades do Lighthouse, onde cada coisa renderiza</span><span class="en">Lighthouse opportunities, render location</span></small><small><code>perf-optimizer</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Zap"></span><div><b>benchmark</b><small><span class="pt">Navegação real nos dois sites; regressão volta pra performance</span><span class="en">Real navigation on both; a regression loops to performance</span></small><small><code>parity benchmark</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="RefreshCcw02"></span><div><b>source-drift</b><small><span class="pt">Porta o que a loja antiga mudou desde o corte</span><span class="en">Ports what the old store changed since the cut</span></small><small><code>reconciler</code></small></div></div>
+      <div class="step" role="button" tabindex="0"><span class="dot" data-i="Hourglass01"></span><div><b>done</b><small><span class="pt">Score na meta, nada adiado sem aviso</span><span class="en">Score at target, nothing deferred silently</span></small></div></div>
+    </div></div>
+    <div class="pdetail" aria-live="polite"></div>
+
+    <div class="callout" style="background:rgba(255,255,255,.06);border-left-color:var(--lime);color:#fff;margin-top:40px">
+      <span class="pt"><b>Estágio <code style="background:rgba(255,255,255,.12);color:var(--lime)">pages</code> (padrão):</b> em vez de triar o site todo, o loop roda <b>uma página por vez</b>: worksheet da página → porta o que falta → heatmap com tolerância zero → próxima. Depois vêm <code style="background:rgba(255,255,255,.12);color:var(--lime)">components</code> e <code style="background:rgba(255,255,255,.12);color:var(--lime)">polish</code>.</span>
+      <span class="en"><b>Stage <code style="background:rgba(255,255,255,.12);color:var(--lime)">pages</code> (default):</b> instead of triaging the whole site, the loop runs <b>one page at a time</b>: page worksheet → port what's missing → zero-tolerance heatmap → next. Then <code style="background:rgba(255,255,255,.12);color:var(--lime)">components</code> and <code style="background:rgba(255,255,255,.12);color:var(--lime)">polish</code>.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 4 · what it asks ───────────────────────── -->
+<section id="perguntas">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">03 · Conversa</span><span class="en">03 · Conversation</span></div>
+    <h2 class="sec"><span class="pt">O que ele te pergunta, <span class="accent">e o que você já pode deixar pronto.</span></span><span class="en">What it asks you, <span class="accent">and what you can have ready.</span></span></h2>
+    <p class="lede"><span class="pt">Cada pergunta tem um jeito de ser pulada: uma flag no <code>/parity:migrate</code> ou um campo já preenchido no estado. Duas não têm, de propósito.</span><span class="en">Every question can be skipped: a flag on <code>/parity:migrate</code> or a field already in state. Two cannot, on purpose.</span></p>
+
+    <div class="grid two" style="margin-top:30px">
+      <div class="card">
+        <h4><span class="ic" data-i="MessageQuestionCircle"></span><span class="pt">Ele pergunta</span><span class="en">It asks</span></h4>
+        <ol class="qa" style="margin-top:8px">
+          <li><b><span class="pt">Retomar da fase X?</span><span class="en">Resume from phase X?</span></b><span><span class="pt">Quando já existe <code>.parity/migration.json</code></span><span class="en">When <code>.parity/migration.json</code> exists</span> · <code>--resume</code></span></li>
+          <li><b><span class="pt">Qual a URL da loja no ar?</span><span class="en">What's the live store URL?</span></b><span><span class="pt">Só se o scout não achar no repo</span><span class="en">Only if scout can't find it in the repo</span> · <code>--url</code></span></li>
+          <li><b><span class="pt">Achei este repo de origem. Uso?</span><span class="en">Found this source repo. Use it?</span></b><span><span class="pt">Ou: me dá o path / URL git</span><span class="en">Or: give me a path / git URL</span> · <code>--source</code></span></li>
+          <li><b><span class="pt">Qual o target?</span><span class="en">Which target?</span></b><span><code>tanstack-deco</code> · <code>faststore-v4</code> · <code>--target</code></span></li>
+          <li><b><span class="pt">Onde fica o repo do site novo?</span><span class="en">Where is the new site's repo?</span></b><span><span class="pt">Se não existir, ele cria</span><span class="en">If missing, it creates one</span> · <code>--target-dir</code></span></li>
+          <li><b><span class="pt">Board no terminal ou no deco Studio?</span><span class="en">Board in the terminal or deco Studio?</span></b><span><code>--board terminal|studio</code></span></li>
+          <li><b><span class="pt">Crio <code>org/loja-tanstack</code> (privado)?</span><span class="en">Create <code>org/store-tanstack</code> (private)?</span></b><span><span class="pt">Nome, dono, visibilidade</span><span class="en">Name, owner, visibility</span></span></li>
+          <li><b><span class="pt">Posso criar o site no control plane?</span><span class="en">May I create the site on the control plane?</span></b><span><span class="pt">Mostra os argumentos do <code>SITE_CREATE</code> e espera seu sim: é escrita em produção</span><span class="en">Shows the <code>SITE_CREATE</code> arguments and waits for your yes: it writes to production</span></span></li>
+          <li><b><span class="pt">Backend muda? Aprova o plano do catálogo?</span><span class="en">Backend changes? Approve the catalog plan?</span></b><span><span class="pt">Mostra o POC (contagens, divergências, handles renomeados) e as decisões de mapeamento (spec de cor, agrupamento, limite de imagens) antes do primeiro <code>load --yes</code></span><span class="en">Shows the POC (counts, divergences, renamed handles) and the mapping decisions (colour spec, grouping, image cap) before the first <code>load --yes</code></span></span></li>
+          <li><b><span class="pt">Rodadas acabaram abaixo da meta: mais budget ou aceita?</span><span class="en">Rounds used up below target: more budget, or accept?</span></b><span><code>budget.fixRounds</code></span></li>
+        </ol>
+      </div>
+      <div class="card">
+        <h4><span class="ic" data-i="CheckCircle"></span><span class="pt">Deixe pronto</span><span class="en">Have ready</span></h4>
+        <ul class="check" style="margin-top:8px">
+          <li><b><span class="pt">Repo de origem clonado e atualizado</span><span class="en">Source repo cloned and up to date</span></b><span><span class="pt">Ao lado da pasta do site novo: o scout acha sozinho e não pergunta</span><span class="en">Next to the new site's folder: scout finds it and doesn't ask</span></span></li>
+          <li><b><code>gh auth login</code></b><span><span class="pt">Com permissão de escrita na org onde o repo vai nascer</span><span class="en">With write access to the org where the repo will live</span></span></li>
+          <li><b><span class="pt">Login no control plane</span><span class="en">Logged in to the control plane</span></b><span><span class="pt">No Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → login com o Studio. O agente <code>deployer</code> cria o site, liga o repo e acompanha o deploy, sem clique no Cloudflare</span><span class="en">In Claude Code: <code>/mcp</code> → <code>deco-control-plane</code> → log in with Studio. The <code>deployer</code> agent creates the site, wires the repo and follows the deploy, with no Cloudflare click</span></span></li>
+          <li><b><code>parity cms login &lt;account&gt;</code></b><span><span class="pt">Se a fase de conteúdo vai escrever no CMS da VTEX</span><span class="en">If the content phase writes to the VTEX CMS</span></span></li>
+          <li><b><code>NUVEMSHOP_ADMIN_TOKEN</code> · <code>NUVEMSHOP_STORE_ID</code></b><span><span class="pt">Só num replatform pra Nuvemshop: a fase <code>catalog</code> escreve na loja nova com eles. Fica no ambiente, nunca no chat</span><span class="en">Only on a replatform to Nuvemshop: the <code>catalog</code> phase writes to the new store with them. In the environment, never in the chat</span></span></li>
+          <li><b><code>bunx decocms auth login</code></b><span><span class="pt">Só se quiser o board no deco Studio. O parity lê essa sessão sozinho; com mais de uma org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span><span class="en">Only if you want the board in deco Studio. parity reads that session itself; with more than one org, <code>PARITY_STUDIO_ORG=&lt;slug&gt;</code></span></span></li>
+          <li><b><code>permissions.allow</code></b><span><span class="pt">Pra rodar a noite toda sem prompt: <code>parity</code>, <code>git</code>, <code>gh pr</code>, o package manager e os gates do target</span><span class="en">To run overnight without prompts: <code>parity</code>, <code>git</code>, <code>gh pr</code>, the package manager and the target's gates</span></span></li>
+          <li><b><code>AGENTS.md</code> <span class="pt">no site novo</span><span class="en">in the new site</span></b><span><span class="pt">O scout lê as convenções e os gates de lá e repassa a quem porta e corrige</span><span class="en">Scout reads conventions and gates from it and hands them to porter and fixer</span></span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="grid two" style="margin-top:20px">
+      <div class="callout bad" style="margin:0">
+        <span class="pt"><b>Só você decide: <code>live-only</code>.</b> Sem repo de origem, o agente reconstrói tudo de screenshots e medidas. Custa nomes de classe inventados, espaçamento chutado e umas 3–5x mais rodadas de fix. Por isso ele só segue assim se <b>você</b> escrever <code>live-only</code>. Repo não encontrado não conta como resposta.</span>
+        <span class="en"><b>Only you decide: <code>live-only</code>.</b> With no source repo, the agent rebuilds everything from screenshots and measurements, at the cost of invented class names, guessed spacing and roughly 3–5x the fix rounds. So it only proceeds that way if <b>you</b> type <code>live-only</code>. A repo that wasn't found is not an answer.</span>
+      </div>
+      <div class="callout bad" style="margin:0">
+        <span class="pt"><b>Só você decide: <code>as-is</code> / <code>upgrade</code>.</b> Quando um componente parece diferente de propósito, o agente para e pergunta se fica como está, vira upgrade (com site de referência) ou é defeito. Se um agente marcasse isso sozinho, um gap real sumiria da lista.</span>
+        <span class="en"><b>Only you decide: <code>as-is</code> / <code>upgrade</code>.</b> When a component looks deliberately different, the agent stops and asks whether it stays, becomes an upgrade (with a reference site) or is a defect. An agent that set this itself would make a real gap disappear.</span>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ───────────────────────── 5 · architecture ───────────────────────── -->
+<section class="paper" id="arquitetura">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">04 · Arquitetura</span><span class="en">04 · Architecture</span></div>
+    <h2 class="sec"><span class="pt">Do plugin até a CLI. <span class="accent">Quem orquestra não executa.</span></span><span class="en">From plugin to CLI. <span class="accent">The orchestrator dispatches; it never works.</span></span></h2>
+    <p class="lede"><span class="pt">O orquestrador não tria, não porta e não corrige no próprio contexto: ele despacha. Todo comando de shell vai pelo <code>runner</code> (Haiku), o que mantém o contexto principal enxuto e o trabalho repetitivo barato.</span><span class="en">The orchestrator never triages, ports or fixes in its own context: it dispatches. Every shell command goes through <code>runner</code> (Haiku), which keeps the main context lean and the repetitive work cheap.</span></p>
+
+    <div class="stack rv">
+      <div class="layer">
+        <div class="who"><small><span class="pt">Você</span><span class="en">You</span></small>Slash command</div>
+        <div><div class="what"><span class="pt">Chat no Claude Code, no idioma que você falar. Tudo o que vira artefato (commit, PR, issue) sai em inglês.</span><span class="en">Chat in Claude Code, in your language. Everything that becomes an artifact (commit, PR, issue) is English.</span></div>
+          <div class="chips"><span>/parity:migrate</span><span>/parity:status</span><span>/parity:validate</span><span>/parity:resume</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer hi">
+        <div class="who"><small>skill</small><span class="pt">Orquestrador</span><span class="en">Orchestrator</span></div>
+        <div><div class="what"><span class="pt">Roteador de fases. Carrega uma referência por vez e passa os paths extras no prompt de cada agente. Lê e escreve <code>migration.json</code>.</span><span class="en">The phase router. Loads one reference per turn and passes extra paths in each agent's prompt. Reads and writes <code>migration.json</code>.</span></div>
+          <div class="chips"><span>skills/migration-orchestrator/SKILL.md</span><span>phases/*.md</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer">
+        <div class="who"><small><span class="pt">19 subagentes</span><span class="en">19 subagents</span></small><span class="pt">Especialistas</span><span class="en">Specialists</span></div>
+        <div><div class="what"><span class="pt">Um arquivo por agente em <code>agents/*.md</code>. Sonnet onde um falso negativo custa caro; Haiku no <code>runner</code>. Toda resposta termina numa linha <code>PARITY_RESULT: {json}</code>, que o orquestrador lê.</span><span class="en">One file per agent in <code>agents/*.md</code>. Sonnet where a false negative is expensive; Haiku for <code>runner</code>. Every reply ends in a <code>PARITY_RESULT: {json}</code> line the orchestrator reads.</span></div>
+          <div class="chips"><span>scout</span><span>porter</span><span>builder</span><span>cms-writer</span><span>catalog-migrator</span><span>deployer</span><span>spa-strategist</span><span>triager</span><span>fixer</span><span>fallbacker</span><span>reviewer</span><span>qa</span><span>security</span><span>sweeper</span><span>card-reviewer</span><span>parity-specialist</span><span>perf-optimizer</span><span>reconciler</span><span>briefer</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer hi">
+        <div class="who"><small>Haiku</small>runner</div>
+        <div><div class="what"><span class="pt">Roda <b>todo</b> comando: <code>parity</code>, <code>git</code>, <code>gh</code>, <code>bun</code>. Durante uma migração, um hook <code>PreToolUse</code> nega bash na thread principal.</span><span class="en">Runs <b>every</b> command: <code>parity</code>, <code>git</code>, <code>gh</code>, <code>bun</code>. During a migration a <code>PreToolUse</code> hook denies main-thread bash.</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer">
+        <div class="who"><small>@decocms/parity</small><span class="pt">A CLI</span><span class="en">The CLI</span></div>
+        <div><div class="what"><span class="pt">Mede, captura, planeja e reporta. Não depende do plugin: dá pra rodar à mão ou no CI.</span><span class="en">Measures, captures, plans, reports. Independent of the plugin: run it by hand or in CI.</span></div>
+          <div class="chips"><span>capture</span><span>plan</span><span>run</span><span>section</span><span>heatmap</span><span>vitals</span><span>benchmark</span><span>report</span><span>cms</span><span>catalog</span><span>cockpit</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer">
+        <div class="who"><small>MCP · OAuth</small><span class="pt">Serviços deco</span><span class="en">deco services</span></div>
+        <div><div class="what"><span class="pt">O <code>deployer</code> fala com o control plane pelo MCP que vem no plugin (<code>.mcp.json</code>), com login do Studio. O board do Studio vai pela CLI, usando a sessão do <code>decocms auth login</code>. Nenhum token colado no chat.</span><span class="en">The <code>deployer</code> talks to the control plane through the MCP server the plugin ships (<code>.mcp.json</code>), logged in with Studio. The Studio board goes through the CLI, using the <code>decocms auth login</code> session. No token pasted into the chat.</span></div>
+          <div class="chips"><span>deco-control-plane · SITE_CREATE</span><span>DEPLOYMENT_LIST</span><span>Studio · TASK_BOARD_*</span></div></div>
+      </div>
+      <div class="down"></div>
+      <div class="layer">
+        <div class="who"><small><span class="pt">No repo do site novo</span><span class="en">In the new site's repo</span></small><span class="pt">Artefatos</span><span class="en">Artifacts</span></div>
+        <div><div class="what"><span class="pt">Só o plano é versionado. O resto é estado local, relatório ou feed.</span><span class="en">Only the plan is committed. The rest is local state, reports or feeds.</span></div>
+          <div class="chips"><span>.parity/migration-plan.json</span><span>.parity/migration.json</span><span>.parity/events.jsonl</span><span>.parity/catalog/&lt;run&gt;/</span><span>parity-output/runs/*/report.json</span></div></div>
+      </div>
+    </div>
+
+    <div class="sub"><span class="pt">Hooks: o que roda sem ninguém pedir</span><span class="en">Hooks: what runs without being asked</span></div>
+    <div class="grid">
+      <div class="card"><h4><span class="ic" data-i="Flag01"></span>SessionStart</h4><p><span class="pt">Briefing com os comandos e a regra "despacha, não executa". Avisa se há migração pausada.</span><span class="en">Briefing with the commands and the "dispatch, never work" rule. Flags a paused migration.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Terminal"></span>PreToolUse · Bash</h4><p><span class="pt"><code>require-runner.mjs</code>: nega bash na thread principal se houver migração ativa. Subagentes passam.</span><span class="en"><code>require-runner.mjs</code>: denies main-thread bash during an active migration. Subagents pass.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="BarChart01"></span>PostToolUse · Bash</h4><p><span class="pt">Cada <code>parity …</code> ou <code>git commit</code> de um subagente vira evento em <code>events.jsonl</code>, que alimenta o cockpit.</span><span class="en">Each <code>parity …</code> or <code>git commit</code> from a subagent becomes an event in <code>events.jsonl</code>, which feeds the cockpit.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Hourglass01"></span>StopFailure</h4><p><span class="pt">Bateu limite de uso? Grava <code>paused.json</code> e manda <code>/parity:resume</code> sozinho quando liberar (desiste depois de 8h).</span><span class="en">Hit a usage limit? Writes <code>paused.json</code> and sends <code>/parity:resume</code> once it clears (gives up after 8h).</span></p></div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ───────────────────────── 6 · the CLI ───────────────────────── -->
+<section id="cli">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">05 · A CLI por dentro</span><span class="en">05 · Inside the CLI</span></div>
+    <h2 class="sec"><span class="pt">Duas metades: <span class="accent">o que construir, e se ficou igual.</span></span><span class="en">Two halves: <span class="accent">what to build, and whether it matches.</span></span></h2>
+    <p class="lede"><span class="pt">Exemplos rodados contra o template público <a href="https://storefront-tanstack.deco-cx.workers.dev/">storefront-tanstack</a>, com o mesmo site nos dois lados (o heatmap mostra também um candidato quebrado).</span><span class="en">Examples run against the public <a href="https://storefront-tanstack.deco-cx.workers.dev/">storefront-tanstack</a> template, with the same site on both sides (the heatmap also shows a broken candidate).</span></p>
+
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="t-build"><span class="pt">O que construir: capture → plan</span><span class="en">What to build: capture → plan</span></button>
+      <button role="tab" aria-selected="false" data-tab="t-match"><span class="pt">Se ficou igual: run → heatmap</span><span class="en">Whether it matches: run → heatmap</span></button>
+    </div>
+    <div class="tabpanel" role="tabpanel" id="t-build">
+    <div class="grid two" style="margin-bottom:26px">
+      <div class="card">
+        <h4><span class="ic" data-i="Download01"></span>parity capture</h4>
+        <p><span class="pt">Captura uma loja no ar: tema (cores, tipografia e espaçamento em tokens Tailwind), assets, páginas classificadas pelo sitemap e, por componente, HTML, estilos computados, screenshot, dicas de interação e seletores e2e. Com <code>--source</code>, reconcilia com o repo de origem. Sai um <code>migration-plan.json</code>.</span><span class="en">Captures a live store: theme (colors, type, spacing as Tailwind tokens), assets, sitemap-classified pages and, per component, HTML, computed styles, screenshot, interaction hints and e2e selectors. With <code>--source</code>, reconciles against the source repo. Writes <code>migration-plan.json</code>.</span></p>
+      </div>
+      <div class="card">
+        <h4><span class="ic" data-i="LayersThree01"></span>parity plan</h4>
+        <p><span class="pt">A espinha da migração: <code>status</code>, <code>page &lt;path&gt;</code> (worksheet com um comando rodável por componente), <code>board</code> (kanban por página, espelhável no deco Studio), <code>set-status</code>, <code>verify</code>. O plano carrega decisões que nenhum rerun reproduz, então regenerar faz <b>merge</b>, nunca sobrescreve.</span><span class="en">The migration's spine: <code>status</code>, <code>page &lt;path&gt;</code> (a worksheet with a runnable command per component), <code>board</code> (per-page kanban, mirrorable into deco Studio), <code>set-status</code>, <code>verify</code>. The plan carries decisions no rerun can reproduce, so regenerating <b>merges</b>, never overwrites.</span></p>
+      </div>
+    </div>
+    <div class="shots">
+      <figure><div class="shot fade"><img src="img/case-capture.webp" alt="parity capture report of portaldavinci.com.br: theme tokens and screenshots" loading="lazy"></div>
+        <figcaption><span class="pt"><code>parity capture</code>: tema extraído da página no ar e screenshots por viewport.</span><span class="en"><code>parity capture</code>: theme extracted from the live page, screenshots per viewport.</span></figcaption></figure>
+      <figure><div class="shot fade"><img src="img/case-capture-components.webp" alt="parity capture report of portaldavinci.com.br: detected components" loading="lazy"></div>
+        <figcaption><span class="pt">11 componentes detectados, separados em globais e por página.</span><span class="en">11 detected components, split into globals and per page.</span></figcaption></figure>
+    </div>
+<pre><code><span class="p">$</span> parity plan board --dir .parity
+
+Board — https://storefront-tanstack.deco-cx.workers.dev
+2 sampled page(s) — the capture's sample, not every URL on the site.
+
+shell (global — blocks every page): minicart-toggle, header, footer, minicart-drawer
+
+backlog (2)
+  / (home)
+    blocked by: product-card, search-drawer, announcement-bar-item, category-grid-item, menu-item
+  category-auto (plp)
+    blocked by: product-list</code></pre>
+
+    </div>
+    <div class="tabpanel" role="tabpanel" id="t-match" hidden>
+    <div class="grid two" style="margin-bottom:26px">
+      <div class="card">
+        <h4><span class="ic" data-i="BarChart01"></span>parity run</h4>
+        <p><span class="pt">A comparação: 45 checks em 8 módulos, um relatório HTML ranqueado por LLM e um score de 0 a 100 (<code>100·e^(−densidade/35)</code>, travado em 79 por qualquer crítico). Um check que só consegue ver um dos lados vira <code>inconclusive</code>, nunca chuta.</span><span class="en">The comparison: 45 checks across 8 modules, an LLM-ranked HTML report and a 0–100 score (<code>100·e^(−density/35)</code>, capped at 79 by any critical). A check that can only see one side says <code>inconclusive</code>; it never guesses.</span></p>
+      </div>
+      <div class="card">
+        <h4><span class="ic" data-i="Eye"></span>parity section · heatmap</h4>
+        <p><span class="pt"><code>section</code> compara um componente dos dois lados: estilos computados, de onde vem cada regra CSS e diff numérico de caixas (<code>--box-tree</code>). <code>heatmap</code> é o gate de tolerância zero: <code>identical</code>, <code>differs</code> ou <code>inconclusive</code>, em todo viewport.</span><span class="en"><code>section</code> compares one component on both sides: computed styles, where each CSS rule comes from, and a numeric box diff (<code>--box-tree</code>). <code>heatmap</code> is the zero-tolerance gate: <code>identical</code>, <code>differs</code> or <code>inconclusive</code>, every viewport.</span></p>
+      </div>
+    </div>
+    <div class="shots wide">
+      <figure><div class="shot fade"><img src="img/case-report.webp" alt="parity run report of the Portal da Vinci migration: score 100 after review, raw 79, 72 accepted" loading="lazy"></div>
+        <figcaption><span class="pt"><code>parity run</code> no fim da migração do Portal da Vinci: 100 depois da revisão, com o score bruto (79) ao lado e 72 diferenças aceitas, cada uma com o motivo escrito (melhorias intencionais e falsos positivos conferidos no navegador).</span><span class="en"><code>parity run</code> at the end of the Portal da Vinci migration: 100 after review, with the raw score (79) beside it and 72 differences accepted, each with a written reason (intentional upgrades and false positives checked in a browser).</span></figcaption></figure>
+    </div>
+
+    <div class="triptych">
+      <div class="tcol"><span><span class="pt">Referência (prod)</span><span class="en">Reference (prod)</span></span><div class="shot fade"><img src="img/demo-prod.webp" alt="prod screenshot" loading="lazy"></div></div>
+      <div class="tcol"><span><span class="pt">Site novo (cand)</span><span class="en">New site (cand)</span></span><div class="shot fade"><img src="img/demo-cand.webp" alt="cand screenshot with three regressions" loading="lazy"></div></div>
+      <div class="tcol"><span class="red"><span class="pt">Diferença</span><span class="en">Difference</span></span><div class="shot fade"><img src="img/demo-diff.webp" alt="pixel diff: three regions" loading="lazy"></div></div>
+    </div>
+<pre class="findings"><code><span class="p">$</span> parity heatmap --prod &lt;prod&gt; --cand &lt;cand&gt;
+<span class="t">✗ differs</span> — 22435 differing pixels in 3 region(s)
+  offset   button "Grab Yours Now!" sits 18px further down than prod (rect.offsetY: 572 → 590)
+  color    span "Skate into Adventure!": color: rgb(248, 249, 253) → rgb(253, 230, 138)
+  spacing  span "Discover Our Featured Picks": padding-left: 0px → 24px (+24px)</code></pre>
+    <p class="legend"><span class="sw" style="background:var(--bad)"></span><span class="pt">pixel que não bate. Aqui o candidato tem 3 regressões injetadas por CSS para demonstração; o diff é real. Cada região vira elemento + propriedade + px, cruzando o heatmap com a árvore de caixas, e é isso que o <code>fixer</code> recebe. Tolerância zero: um pixel diferente reprova. Antes de culpar o candidato, captura o prod duas vezes, pra medir o ruído do próprio site. Com o mesmo site dos dois lados, dá <b>✓ identical, 0 pixels</b>.</span><span class="en">pixel that doesn't match. Here the candidate has 3 regressions injected with CSS for the demo; the diff is real. Each region becomes element + property + px by joining the heatmap to the box tree, and that is what the <code>fixer</code> receives. Zero tolerance: one differing pixel fails. It captures prod twice first, so a page that isn't identical to itself reports its own noise floor instead of blaming the candidate. With the same site on both sides it reports <b>✓ identical, 0 pixels</b>.</span></p>
+    </div>
+    <div class="callout">
+      <span class="pt"><b>Tudo é dirigível por agente:</b> <code>report.json</code> por run, streams JSONL com <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;nome&gt; --json</code> e <code>parity prompt</code>, que monta um brief em Markdown pronto pra colar.</span>
+      <span class="en"><b>Everything is agent-drivable:</b> a <code>report.json</code> per run, JSONL streams with <code>--json</code>, <code>parity report &lt;run&gt; --section &lt;name&gt; --json</code>, and <code>parity prompt</code>, which builds a paste-ready Markdown brief.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 6 · content + catalog ───────────────────────── -->
+<section class="paper" id="conteudo">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">06 · Conteúdo e catálogo</span><span class="en">06 · Content and catalog</span></div>
+    <h2 class="sec"><span class="pt">O código é metade. <span class="accent">O conteúdo e os produtos vêm junto.</span></span><span class="en">Code is half of it. <span class="accent">Content and products come along.</span></span></h2>
+    <p class="lede"><span class="pt">Uma migração costumava terminar com o código no ar e alguém redigitando as páginas no Admin, ou recadastrando produto na plataforma nova. As duas ferramentas abaixo fecham essa última milha. Rodam dentro do parity (<code>parity cms</code>, <code>parity catalog</code>) e também sozinhas, como CLIs próprias.</span><span class="en">A migration used to end with the code live and someone retyping pages into the Admin, or re-entering products on the new platform. These two tools close that last mile. They run inside parity (<code>parity cms</code>, <code>parity catalog</code>) and on their own, as standalone CLIs.</span></p>
+
+    <h3 class="blk"><span class="pt">Conteúdo: deco → CMS do FastStore (VTEX Content Platform)</span><span class="en">Content: deco → FastStore's CMS (VTEX Content Platform)</span></h3>
+    <p><span class="pt">O conteúdo não está faltando, está na origem: os decofiles de um site deco guardam a ordem das seções <b>e</b> o que o lojista digitou. Migrar é tradução, não digitação. Na fase <code>content</code>, página por página, o agente <code>cms-writer</code> mapeia cada seção da origem para a entrada correspondente no CMS e grava numa branch. O site novo já sai com as páginas preenchidas, e você só revisa e publica.</span><span class="en">The content is not missing, it is in the source: a deco site's decofiles hold the section order <b>and</b> what the merchant typed. Migrating it is translation, not data entry. In the <code>content</code> phase, page by page, the <code>cms-writer</code> agent maps each source section onto its CMS entry and writes it to a branch. The new site ships with its pages filled, and you review and publish.</span></p>
+    <div class="flow">
+      <span class="st"><span class="pt">decofile da origem</span><span class="en">source decofile</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">mapa seção → entrada</span><span class="en">section → entry map</span></span><span class="ar">→</span>
+      <span class="st hi">cms export</span><span class="ar">→</span>
+      <span class="st hi"><span class="pt">push numa branch</span><span class="en">push to a branch</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">lê de volta e confere a página</span><span class="en">read back, check the page</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">você publica</span><span class="en">you publish</span></span>
+    </div>
+<pre><code><span class="p">$</span> parity cms login mystore                      <span class="c"># SSO no navegador, uma vez / browser SSO, once</span>
+<span class="p">$</span> parity cms doctor --repo .                    <span class="c"># seção no código mas não na conta? avisa antes / section in code but not on the account? says so first</span>
+<span class="p">$</span> parity cms export --branch main               <span class="c"># snapshot de tudo antes da 1ª escrita / snapshot before the first write</span>
+<span class="p">$</span> parity cms pull --content-type home --entry &lt;id&gt; --branch &lt;id&gt; --out home.json
+<span class="p">$</span> parity cms diff --file home.json
+  HeroSwiper (slides=12) → HeroSwiper (slides=13)
+<span class="p">$</span> parity cms push --file home.json --yes        <span class="c"># commit na branch + backup + dica de restore</span>
+<span class="p">$</span> parity cms status --branch &lt;id&gt;             <span class="c"># o que o merge muda / what merging changes</span></code></pre>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h4><span class="ic" data-i="GitBranch01"></span><span class="pt">Conteúdo é git</span><span class="en">Content is git</span></h4><p><span class="pt">Salvar é um commit numa branch, com o hash da versão lida. Se alguém editou no meio, o commit falha em vez de passar por cima. <code>main</code> é recusada.</span><span class="en">Saving is a commit on a branch, carrying the hash it was read at. A concurrent edit makes the commit fail instead of winning. <code>main</code> is refused.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="RefreshCcw02"></span><span class="pt">Volta atrás de verdade</span><span class="en">A real rollback</span></h4><p><span class="pt">Dry run por padrão, backup antes de cada escrita, <code>export</code> de tudo antes da primeira e <code>restore</code> a partir do histórico da própria plataforma.</span><span class="en">Dry run by default, a backup before every write, an <code>export</code> of everything before the first, and <code>restore</code> from the platform's own history.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Flag01"></span><span class="pt">Não falha em silêncio</span><span class="en">Never fails silently</span></h4><p><span class="pt">Conteúdo numa seção cujo schema não subiu "funciona" e não renderiza nada. O <code>doctor</code> e o <code>push</code> recusam antes; store id errado, que responde vazio em vez de erro, também.</span><span class="en">Content in a section whose schema was never uploaded "works" and renders nothing. <code>doctor</code> and <code>push</code> refuse first; so does a wrong store id, which answers empty instead of erroring.</span></p></div>
+    </div>
+
+    <h3 class="blk" style="margin-top:44px"><span class="ic" data-i="Package"></span><span class="pt">Catálogo: quando o backend muda (ex.: VTEX → Nuvemshop)</span><span class="en">Catalog: when the backend changes (e.g. VTEX → Nuvemshop)</span></h3>
+    <p><span class="pt">Origem e destino são módulos independentes que só se encontram num modelo canônico; o par sai do comando. Também roda sozinho como <code>catalog</code> (<code>@decocms/catalog</code>), sem o resto do parity.</span><span class="en">Source and target are independent modules that only meet in a canonical model; the pair comes from the command. It also runs on its own as <code>catalog</code> (<code>@decocms/catalog</code>), without the rest of parity.</span></p>
+<pre><code><span class="p">$</span> parity catalog import --run poc \
+    --from vtex --from-url https://www.example-store.com --from-scope all --from-per-category 20 \
+    --to nuvemshop --to-store &lt;id&gt;                <span class="c"># dry run: plano + divergências / plan + divergences</span>
+<span class="p">$</span> parity catalog load   --run poc --to nuvemshop --to-store &lt;id&gt; --yes
+<span class="p">$</span> parity catalog verify --run poc --to nuvemshop --to-store &lt;id&gt; --storefront https://cand.example
+<span class="p">$</span> parity catalog assets banners --from vtex --from-url https://www.example-store.com \
+    --to deco-tanstack --storefront https://cand.example</code></pre>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h4><span class="ic" data-i="RefreshCcw02"></span><span class="pt">Idempotente</span><span class="en">Idempotent</span></h4><p><span class="pt">Rodar de novo converge em vez de duplicar: sem mudança, o plano sai todo <code>skip</code>; só preço ou estoque mudou, grava só as variantes.</span><span class="en">Running again converges instead of duplicating: unchanged, the plan is all <code>skip</code>; price or stock only, it writes just the variants.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Hourglass01"></span><span class="pt">Retomável</span><span class="en">Resumable</span></h4><p><span class="pt">Cada escrita vai pro manifest. Caiu no meio? <code>--resume</code> continua; <code>rollback --yes</code> apaga só o que aquela run criou.</span><span class="en">Every write lands in the manifest. Crashed halfway? <code>--resume</code> continues; <code>rollback --yes</code> deletes only what that run created.</span></p></div>
+      <div class="card"><h4><span class="ic" data-i="Package"></span><span class="pt">Plugável</span><span class="en">Pluggable</span></h4><p><span class="pt">Destino novo = uma pasta em <code>targets/</code>. Um teste reprova o build se um módulo importar outro.</span><span class="en">A new target is one folder under <code>targets/</code>. A test fails the build when one module imports another.</span></p></div>
+    </div>
+    <p class="legend"><span class="pt">Também leva o que fica em volta do produto para o site novo: <code>parity catalog assets banners|videos|swatches</code>. Na migração, a fase <code>catalog</code> roda em paralelo ao porting, e o plano passa por você antes de qualquer escrita na loja.</span><span class="en">It also carries what sits around the product to the new site: <code>parity catalog assets banners|videos|swatches</code>. In a migration the <code>catalog</code> phase runs alongside porting, and the plan goes past you before anything is written to the store.</span></p>
+  </div>
+</section>
+
+<!-- ───────────────────────── 7 · cockpit ───────────────────────── -->
+<section id="cockpit">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">07 · Cockpit</span><span class="en">07 · Cockpit</span> <span class="pill pill-warn" style="vertical-align:2px">beta</span></div>
+    <h2 class="sec"><span class="pt">QA clicando. <span class="accent">Aponte o que está errado e o agente corrige.</span></span><span class="en">QA by clicking. <span class="accent">Point at what's wrong; an agent fixes it.</span></span></h2>
+    <p class="lede"><span class="pt">Um painel React que acompanha a migração ao vivo: overview, board, páginas, atividade e tasks. Na aba de página, prod e cand ficam lado a lado. Você clica no elemento errado, escreve o que deveria mudar, e isso vira uma task com prompt, medidas e screenshots para um agente.</span><span class="en">A React panel that follows the migration live: overview, board, pages, activity and tasks. The page tab puts prod and cand side by side. Click the wrong element, write what should change, and it becomes a task with a prompt, measurements and screenshots for an agent.</span></p>
+
+    <div class="flow">
+      <span class="st"><span class="pt">Aba Page</span><span class="en">Page tab</span></span><span class="ar">→</span>
+      <span class="st hi">Annotate</span><span class="ar">→</span>
+      <span class="st"><span class="pt">clica no elemento</span><span class="en">click the element</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">acha o par do outro lado</span><span class="en">finds its counterpart</span></span><span class="ar">→</span>
+      <span class="st"><span class="pt">"o que deve mudar?"</span><span class="en">"what should change?"</span></span><span class="ar">→</span>
+      <span class="st hi">Fix with agents</span><span class="ar">→</span>
+      <span class="st"><span class="pt">aba Tasks: prompt, passos, PR</span><span class="en">Tasks tab: prompt, steps, PR</span></span>
+    </div>
+
+    <div class="shots wide">
+      <figure><div class="shot"><img src="img/case-cockpit-page.webp" alt="Cockpit page tab: portaldavinci.com.br and the new site side by side" loading="lazy"></div>
+        <figcaption><span class="pt">Aba Page: os componentes da página à esquerda, prod × cand navegáveis com scroll sincronizado, viewport ajustável.</span><span class="en">Page tab: the page's components on the left, prod × cand navigable with synced scroll, adjustable viewport.</span></figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><div class="shot"><img src="img/case-annotate.webp" alt="Annotate: a note card on the menu of the new site" loading="lazy"></div>
+        <figcaption><span class="pt">Annotate: clicou no menu do site novo do Portal da Vinci. O card mostra o seletor, que o par no prod foi casado <i>by content</i>, e a instrução pro agente.</span><span class="en">Annotate: clicked the menu on the new Portal da Vinci site. The card shows the selector, that the prod counterpart was matched <i>by content</i>, and the instruction for the agent.</span></figcaption></figure>
+      <figure><div class="shot"><img src="img/case-plan.webp" alt="Cockpit overview of the Portal da Vinci migration" loading="lazy"></div>
+        <figcaption><span class="pt">Overview: origem, páginas e a biblioteca de componentes do plano, com status editável.</span><span class="en">Overview: source, pages and the plan's component library, with editable status.</span></figcaption></figure>
+    </div>
+
+    <div class="grid two" style="margin-top:28px">
+      <div class="card">
+        <h4><span class="ic" data-i="CursorClick01"></span><span class="pt">O que a task carrega</span><span class="en">What a task carries</span></h4>
+        <ul>
+          <li><b><code>sizes.md</code></b>: <span class="pt">tabela medida prod × cand, com o arquivo e a regra CSS prováveis</span><span class="en">measured prod × cand table, with the likely source file and CSS rule</span></li>
+          <li><b>screenshots</b>: <span class="pt">do elemento, nos dois lados, no viewport que você estava olhando</span><span class="en">of the element, both sides, at the viewport you were looking at</span></li>
+          <li><b><code>prompt.md</code></b>: <span class="pt">reproduzir com <code>parity section --task</code> → fixer → preview → QA → PR</span><span class="en">reproduce with <code>parity section --task</code> → fixer → preview → QA → PR</span></li>
+          <li><b>worktree</b>: <span class="pt">cada task num git worktree próprio; Retry com nota retoma a mesma sessão</span><span class="en">each task in its own git worktree; Retry with a note resumes the same session</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4><span class="ic" data-i="Terminal"></span><span class="pt">Como subir</span><span class="en">How to run it</span></h4>
+<pre><code><span class="c"># painel :5599 + read API :7799 + eventos :7788</span>
+<span class="p">$</span> bash packages/cockpit/scripts/demo-real-up.sh \
+    &lt;repo-com-.parity&gt; &lt;PROD_URL&gt; [CAND_URL]
+
+<span class="c"># tasks + Fix with agents (:7800), outro terminal</span>
+<span class="p">$</span> parity cockpit --dir &lt;repo&gt;/.parity \
+    --output &lt;repo&gt;/parity-output \
+    --prod &lt;PROD_URL&gt; --cand &lt;CAND_URL&gt; \
+    --port 7800 --no-open</code></pre>
+      </div>
+    </div>
+
+    <div class="callout warn">
+      <span class="pt"><b>Ainda não está pronto.</b> Hoje roda só em modo dev (Vite) a partir do repo. "Fix with agents" executa o prompt na hora: dispara um <code>claude</code> headless que abre PR, e ainda não existe "só gerar o prompt". Notas salvas ficam no feed e ainda não viram task depois. O <code>docs/cockpit.md</code> descreve a versão antiga.</span>
+      <span class="en"><b>Not finished yet.</b> It runs in dev mode (Vite) from the repo only. "Fix with agents" runs the prompt immediately: it spawns a headless <code>claude</code> that opens a PR, and there's no "just generate the prompt" yet. Saved notes stay in the feed and don't become tasks later. <code>docs/cockpit.md</code> still describes the old version.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 8 · docs ───────────────────────── -->
+<section class="paper" id="docs">
+  <div class="wrap">
+    <div class="eyebrow"><span class="pt">08 · Pra ler depois</span><span class="en">08 · Further reading</span></div>
+    <h2 class="sec"><span class="pt">A referência mora no repo.</span><span class="en">The reference lives in the repo.</span></h2>
+    <div class="tw"><table style="margin-top:24px">
+      <thead><tr><th><span class="pt">Arquivo</span><span class="en">File</span></th><th><span class="pt">O que tem</span><span class="en">What's in it</span></th></tr></thead>
+      <tbody>
+        <tr><td><code>README.md</code></td><td><span class="pt">Visão geral, instalação, limites conhecidos</span><span class="en">Overview, install, known limits</span></td></tr>
+        <tr><td><code>skills/migration-orchestrator/SKILL.md</code></td><td><span class="pt">A máquina de fases e o schema do estado</span><span class="en">The phase machine and the state schema</span></td></tr>
+        <tr><td><code>packages/parity/docs/cli.md</code></td><td><span class="pt">Todo comando da CLI</span><span class="en">Every CLI command</span></td></tr>
+        <tr><td><code>packages/parity/docs/checks.md</code></td><td><span class="pt">Todo check, o que pega e o que ignora</span><span class="en">Every check, what it catches and what it ignores</span></td></tr>
+        <tr><td><code>packages/parity/docs/migrate.md</code></td><td><span class="pt">A captura e o contrato do plano</span><span class="en">Capture and the plan contract</span></td></tr>
+        <tr><td><code>packages/catalog/README.md</code></td><td><span class="pt">Migração de catálogo: módulos, fases, armadilhas de cada plataforma</span><span class="en">Catalog migration: modules, phases, each platform's traps</span></td></tr>
+        <tr><td><code>skills/catalog-migration/SKILL.md</code></td><td><span class="pt">O playbook do catálogo e as decisões que são suas</span><span class="en">The catalog playbook and the decisions that are yours</span></td></tr>
+        <tr><td><code>packages/parity/docs/reports.md</code></td><td><span class="pt">Como ler um relatório</span><span class="en">How to read a report</span></td></tr>
+        <tr><td><code>docs/cli-tour/</code></td><td><span class="pt">Os comandos rodados contra um site real (foto de 16/09/2026)</span><span class="en">The commands run against a real site (snapshot, 2026-09-16)</span></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<footer><div class="wrap">
+  <span>parity · plugin v0.35.4 · CLI v0.35.3 · <span class="pt">outubro de 2026</span><span class="en">October 2026</span></span>
+  <span><span class="pt">Exemplos: template público storefront-tanstack.</span><span class="en">Examples: the public storefront-tanstack template.</span></span>
+</div></footer>
+
+<script>
+// Untitled UI icons (MIT), inlined so the deck has no runtime dependency.
+const ICONS = {"BarChart01":["M18 20V10m-6 10V4M6 20v-6"],"Camera01":["M2 8.377c0-.35 0-.525.015-.673a3 3 0 0 1 2.69-2.69C4.851 5 5.035 5 5.404 5c.143 0 .214 0 .274-.004a2 2 0 0 0 1.735-1.25c.023-.056.044-.12.086-.246.042-.127.063-.19.086-.246a2 2 0 0 1 1.735-1.25C9.38 2 9.448 2 9.58 2h4.838c.133 0 .2 0 .26.004a2 2 0 0 1 1.735 1.25c.023.056.044.12.086.246.042.127.063.19.086.246a2 2 0 0 0 1.735 1.25c.06.004.131.004.273.004.37 0 .554 0 .702.015a3 3 0 0 1 2.69 2.69c.014.147.014.322.014.672V16.2c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311C19.72 21 18.88 21 17.2 21H6.8c-1.68 0-2.52 0-3.162-.327a3 3 0 0 1-1.311-1.311C2 18.72 2 17.88 2 16.2V8.377Z","M12 16.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"],"CheckCircle":["m7.5 12 3 3 6-6m5.5 3c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2s10 4.477 10 10Z"],"ClipboardCheck":["M16 4c.93 0 1.395 0 1.776.102a3 3 0 0 1 2.122 2.122C20 6.605 20 7.07 20 8v9.2c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311C17.72 22 16.88 22 15.2 22H8.8c-1.68 0-2.52 0-3.162-.327a3 3 0 0 1-1.311-1.311C4 19.72 4 18.88 4 17.2V8c0-.93 0-1.395.102-1.776a3 3 0 0 1 2.122-2.122C6.605 4 7.07 4 8 4m1 11 2 2 4.5-4.5M9.6 6h4.8c.56 0 .84 0 1.054-.109a1 1 0 0 0 .437-.437C16 5.24 16 4.96 16 4.4v-.8c0-.56 0-.84-.109-1.054a1 1 0 0 0-.437-.437C15.24 2 14.96 2 14.4 2H9.6c-.56 0-.84 0-1.054.109a1 1 0 0 0-.437.437C8 2.76 8 3.04 8 3.6v.8c0 .56 0 .84.109 1.054a1 1 0 0 0 .437.437C8.76 6 9.04 6 9.6 6Z"],"Code02":["m17 17 5-5-5-5M7 7l-5 5 5 5m7-14-4 18"],"Columns01":["M6.8 3h-.6c-1.12 0-1.68 0-2.108.218a2 2 0 0 0-.874.874C3 4.52 3 5.08 3 6.2v11.6c0 1.12 0 1.68.218 2.108a2 2 0 0 0 .874.874C4.52 21 5.08 21 6.2 21h.6c1.12 0 1.68 0 2.108-.218a2 2 0 0 0 .874-.874C10 19.48 10 18.92 10 17.8V6.2c0-1.12 0-1.68-.218-2.108a2 2 0 0 0-.874-.874C8.48 3 7.92 3 6.8 3Zm11 0h-.6c-1.12 0-1.68 0-2.108.218a2 2 0 0 0-.874.874C14 4.52 14 5.08 14 6.2v11.6c0 1.12 0 1.68.218 2.108a2 2 0 0 0 .874.874C15.52 21 16.08 21 17.2 21h.6c1.12 0 1.68 0 2.108-.218a2 2 0 0 0 .874-.874C21 19.48 21 18.92 21 17.8V6.2c0-1.12 0-1.68-.218-2.108a2 2 0 0 0-.874-.874C19.48 3 18.92 3 17.8 3Z"],"CursorClick01":["M9 3.5V2M5.06 5.06 4 4m1.06 9L4 14.06m9-9L14.06 4M3.5 9H2m13.864 7.19-2.491 4.627c-.285.529-.427.793-.598.86a.5.5 0 0 1-.451-.044c-.155-.099-.243-.386-.42-.96L8.445 9.445c-.144-.468-.216-.703-.158-.861a.5.5 0 0 1 .297-.297c.158-.058.393.014.861.158l11.228 3.459c.574.177.86.265.96.42a.5.5 0 0 1 .044.45c-.067.172-.331.314-.86.599l-4.627 2.492a1.08 1.08 0 0 0-.153.09.493.493 0 0 0-.082.082 1.08 1.08 0 0 0-.09.153Z"],"Download01":["M21 15v1.2c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311C18.72 21 17.88 21 16.2 21H7.8c-1.68 0-2.52 0-3.162-.327a3 3 0 0 1-1.311-1.311C3 18.72 3 17.88 3 16.2V15m14-5-5 5m0 0-5-5m5 5V3"],"Eye":["M2.42 12.713c-.136-.215-.204-.323-.242-.49a1.173 1.173 0 0 1 0-.446c.038-.167.106-.274.242-.49C3.546 9.505 6.895 5 12 5s8.455 4.505 9.58 6.287c.137.215.205.323.243.49.029.125.029.322 0 .446-.038.167-.106.274-.242.49C20.455 14.495 17.105 19 12 19c-5.106 0-8.455-4.505-9.58-6.287Z","M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"],"Flag01":["M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1v19"],"GitBranch01":["M3 3v10.2c0 1.68 0 2.52.327 3.162a3 3 0 0 0 1.311 1.311C5.28 18 6.12 18 7.8 18H15m0 0a3 3 0 1 0 6 0 3 3 0 0 0-6 0ZM3 8h12m0 0a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z"],"GitCommit":["M16 12a4 4 0 0 1-8 0m8 0a4 4 0 0 0-8 0m8 0h6M8 12H2"],"Hourglass01":["M12 12 7.727 8.44c-.635-.53-.952-.794-1.18-1.119a3 3 0 0 1-.444-.947C6 5.991 6 5.578 6 4.752V2m6 10 4.273-3.56c.635-.53.952-.794 1.18-1.119a3 3 0 0 0 .444-.947C18 5.991 18 5.578 18 4.752V2m-6 10-4.273 3.56c-.635.53-.952.794-1.18 1.119a3 3 0 0 0-.444.947C6 18.009 6 18.422 6 19.248V22m6-10 4.273 3.56c.635.53.952.794 1.18 1.119a3 3 0 0 1 .444.947c.103.383.103.796.103 1.622V22M4 2h16M4 22h16"],"LayersThree01":["m2 12 9.642 4.821c.131.066.197.099.266.111.06.012.123.012.184 0 .069-.012.135-.045.266-.11L22 12M2 17l9.642 4.821c.131.066.197.099.266.111.06.012.123.012.184 0 .069-.012.135-.045.266-.11L22 17M2 7l9.642-4.821c.131-.066.197-.098.266-.111a.5.5 0 0 1 .184 0c.069.013.135.045.266.11L22 7l-9.642 4.821a1.028 1.028 0 0 1-.266.111.501.501 0 0 1-.184 0c-.069-.012-.135-.045-.266-.11L2 7Z"],"Lightbulb02":["M10 17.659V20a2 2 0 1 0 4 0v-2.341M12 2v1m-9 9H2m3.5-6.5-.6-.6m13.6.6.6-.6M22 12h-1m-3 0a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"],"MessageQuestionCircle":["M10.5 9.002a2.248 2.248 0 0 1 4.369.75C14.869 11.25 12.62 12 12.62 12m.028 3h.01m-.16 5a8.5 8.5 0 1 0-8.056-5.783c.108.32.162.481.172.604a.899.899 0 0 1-.028.326c-.03.12-.098.245-.232.494l-1.636 3.027c-.233.432-.35.648-.324.815a.5.5 0 0 0 .234.35c.144.087.388.062.876.011l5.121-.529c.155-.016.233-.024.303-.021.07.002.12.009.187.024.069.016.155.05.329.116A8.478 8.478 0 0 0 12.5 20Z"],"Package":["M20.5 7.278 12 12m0 0L3.5 7.278M12 12v9.5m9-5.441V7.942c0-.343 0-.514-.05-.667a1 1 0 0 0-.215-.364c-.109-.119-.258-.202-.558-.368l-7.4-4.111c-.284-.158-.425-.237-.575-.267a1 1 0 0 0-.403 0c-.15.03-.292.11-.576.267l-7.4 4.11c-.3.167-.45.25-.558.369a1 1 0 0 0-.215.364C3 7.428 3 7.599 3 7.942v8.117c0 .342 0 .514.05.666a1 1 0 0 0 .215.364c.109.119.258.202.558.368l7.4 4.111c.284.158.425.237.576.268.133.027.27.027.402 0 .15-.031.292-.11.576-.268l7.4-4.11c.3-.167.45-.25.558-.369a.999.999 0 0 0 .215-.364c.05-.152.05-.324.05-.666ZM16.5 9.5l-9-5"],"RefreshCcw02":["M2 10s.121-.85 3.636-4.364A9 9 0 0 1 20.776 10M2 10V4m0 6h6m14 4s-.121.85-3.636 4.364A9 9 0 0 1 3.224 14M22 14v6m0-6h-6"],"Rocket01":["m13 11-9.5 9.5M14.018 3.538a22.613 22.613 0 0 1 3.483 2.855 22.61 22.61 0 0 1 2.876 3.515M9.255 7.896 6.38 6.938a1 1 0 0 0-.962.185L2.56 9.541a1 1 0 0 0 .3 1.701l2.708.998m6.113 6.112.997 2.708a1 1 0 0 0 1.702.3l2.417-2.857a1 1 0 0 0 .186-.962l-.959-2.875M19.348 2.27l-4.906.817a2.443 2.443 0 0 0-1.383.741L6.446 10.9a4.653 4.653 0 0 0 6.576 6.575l7.07-6.613c.391-.367.652-.853.74-1.382l.818-4.907a2 2 0 0 0-2.302-2.301Z"],"Route":["M11.5 5h.434c3.048 0 4.571 0 5.15.547a2 2 0 0 1 .586 1.845c-.156.781-1.4 1.66-3.888 3.42l-4.064 2.876c-2.488 1.76-3.732 2.639-3.888 3.42a2 2 0 0 0 .586 1.845c.579.547 2.102.547 5.15.547h.934M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm14 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"],"SearchLg":["m21 21-3.5-3.5m2.5-6a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z"],"Speedometer02":["M22 12c0 5.523-4.477 10-10 10S2 17.523 2 12m20 0c0-5.523-4.477-10-10-10m10 10h-2.5M2 12C2 6.477 6.477 2 12 2M2 12h2.5M12 2v2.5m7.078.5L13.5 10.5m5.578 8.578-.203-.203c-.692-.692-1.038-1.038-1.442-1.286a3.999 3.999 0 0 0-1.156-.479c-.46-.11-.95-.11-1.928-.11H9.651c-.978 0-1.468 0-1.928.11a4 4 0 0 0-1.156.48c-.404.247-.75.593-1.442 1.285l-.203.203M4.922 5l1.736 1.736M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"],"Terminal":["m4 17 6-6-6-6m8 14h8"],"Tool02":["m6 6 4.5 4.5M6 6H3L2 3l1-1 3 1v3Zm13.259-3.259-2.628 2.628c-.396.396-.594.594-.668.822a1 1 0 0 0 0 .618c.074.228.272.426.668.822l.238.238c.396.396.594.594.822.668a1 1 0 0 0 .618 0c.228-.074.426-.272.822-.668L21.59 5.41a5.5 5.5 0 0 1-6.16 7.485c-.485-.096-.729-.144-.876-.13a.836.836 0 0 0-.373.114c-.13.07-.261.201-.523.463L6.5 20.5a2.121 2.121 0 0 1-3-3l7.157-7.157c.262-.262.393-.393.463-.524a.836.836 0 0 0 .113-.372c.015-.148-.033-.39-.129-.877a5.5 5.5 0 0 1 8.155-5.83ZM12 15l5.5 5.5a2.121 2.121 0 0 0 3-3l-4.525-4.525a5.475 5.475 0 0 1-.934-.17c-.39-.107-.816-.03-1.101.255L12 15Z"],"Zap":["M13 2 4.093 12.688c-.348.418-.523.628-.525.804a.5.5 0 0 0 .185.397c.138.111.41.111.955.111H12l-1 8 8.907-10.688c.348-.418.523-.628.525-.804a.5.5 0 0 0-.185-.397c-.138-.111-.41-.111-.955-.111H12l1-8Z"]};
+document.querySelectorAll('[data-i]').forEach(el => {
+  const d = ICONS[el.dataset.i];
+  if (!d) return;
+  el.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d.map(p => '<path d="' + p + '"/>').join('') + '</svg>');
+});
+
+const btn = document.getElementById('lang');
+function setLang(l){
+  document.documentElement.lang = l;
+  btn.textContent = l === 'en' ? 'PT' : 'EN';
+  try { localStorage.setItem('parity-plugin-tour-lang', l); } catch (e) {}
+}
+btn.addEventListener('click', () => setLang(document.documentElement.lang === 'en' ? 'pt-BR' : 'en'));
+const q = new URLSearchParams(location.search).get('lang');
+setLang(q === 'en' || q === 'pt-BR' ? q : (localStorage.getItem('parity-plugin-tour-lang') || 'pt-BR'));
+
+// Copy buttons: copy only the commands — prompts ($, >) and comments stripped, line
+// continuations kept — so a paste runs as-is. A block with no prompt is copied whole.
+document.querySelectorAll('pre').forEach(pre => {
+  const b = document.createElement('button');
+  b.className = 'copy'; b.type = 'button';
+  const label = () => document.documentElement.lang === 'en' ? 'Copy' : 'Copiar';
+  b.textContent = label();
+  b.addEventListener('click', async () => {
+    const lines = pre.querySelector('code').innerText.split('\n');
+    const hasPrompt = lines.some(l => /^\s*[$>] /.test(l));
+    let out = [], cont = false;
+    for (const l of lines) {
+      if (/^\s*[$>] /.test(l)) { const c = l.replace(/^\s*[$>] /, '').replace(/\s+#.*$/, ''); out.push(c); cont = /\\$/.test(c); }
+      else if (cont) { out.push(l); cont = /\\$/.test(l); }
+      else if (!hasPrompt) out.push(l);
+    }
+    try { await navigator.clipboard.writeText(out.join('\n').trim()); b.textContent = '✓'; b.classList.add('ok'); }
+    catch (e) { b.textContent = '✗'; }
+    setTimeout(() => { b.textContent = label(); b.classList.remove('ok'); }, 1400);
+  });
+  pre.appendChild(b);
+});
+document.getElementById('lang').addEventListener('click', () => document.querySelectorAll('.copy').forEach(b => b.textContent = document.documentElement.lang === 'en' ? 'Copy' : 'Copiar'));
+
+// Phase detail. Keyed by the stop's <b> label; each entry is [pt, en] pairs for
+// what it runs, when it exits, and what to watch. Sourced from
+// skills/migration-orchestrator/phases/*.md, so keep them in step with those files.
+const PHASES = {
+  'discovery': {
+    run: ['<code>scout</code> lê a loja no ar e procura o repo de origem. Nada é escrito ainda.', '<code>scout</code> reads the live store and looks for the source repo. Nothing is written yet.'],
+    exit: ['Repo de origem confirmado e o SHA do corte gravado em <code>source.snapshot</code>.', 'Source repo confirmed and the cut SHA recorded in <code>source.snapshot</code>.'],
+    watch: ['Gate duro: sem repo confirmado não sai daqui. Seguir sem ele só com <code>live-only</code>, e quem escreve isso é você.', 'Hard gate: no confirmed repo, no exit. Going on without one takes <code>live-only</code>, and only you can write that.'],
+  },
+  'reconcile': {
+    run: ['<code>parity capture --url … [--source …]</code> → <code>parity plan merge</code> · <code>plan status</code> · <code>plan board</code>', '<code>parity capture --url … [--source …]</code> → <code>parity plan merge</code> · <code>plan status</code> · <code>plan board</code>'],
+    exit: ['O plano existe no caminho esperado, com uma linha por página e por componente.', 'The plan exists at the expected path, one row per page and per component.'],
+    watch: ['Regenerar faz merge, nunca sobrescreve: o plano carrega decisões que nenhum rerun reproduz.', 'Regenerating merges, never overwrites: the plan carries decisions no rerun can reproduce.'],
+  },
+  'repo-setup': {
+    run: ['<code>runner</code> cria o repo e copia o template do target (padrões de seção, schemas do CMS, scripts, gates).', '<code>runner</code> creates the repo and copies the target template (section patterns, CMS schemas, scripts, gates).'],
+    exit: ['Repo do site novo clonado, com o template no lugar.', 'New site repo cloned, template in place.'],
+    watch: ['Daqui em diante, porter e fixer seguem as convenções e os gates <b>do repo novo</b>, não as do parity.', 'From here on, porter and fixer follow <b>the new repo\'s</b> conventions and gates, not parity\'s.'],
+  },
+  'workflows': {
+    run: ['MCP do control plane, via <code>deployer</code>: <code>IDENTITY_GET</code> · <code>SITE_LIST</code> · <code>SITE_CREATE</code> · <code>DEPLOY_PREFLIGHT</code> · <code>DEPLOYMENT_LIST</code>', 'Control-plane MCP, via <code>deployer</code>: <code>IDENTITY_GET</code> · <code>SITE_LIST</code> · <code>SITE_CREATE</code> · <code>DEPLOY_PREFLIGHT</code> · <code>DEPLOYMENT_LIST</code>'],
+    exit: ['CI rodando, deploy a cada push e preview por PR.', 'CI running, deploy on push, a preview per PR.'],
+    watch: ['<code>SITE_CREATE</code> escreve em produção: ele mostra os argumentos e espera o seu sim.', '<code>SITE_CREATE</code> writes to production: it shows the arguments and waits for your yes.'],
+  },
+  'porting': {
+    run: ['<code>porter</code> em lotes · <code>plan set-status &lt;component&gt; done</code> · <code>plan set-provenance</code>', '<code>porter</code> in batches · <code>plan set-status &lt;component&gt; done</code> · <code>plan set-provenance</code>'],
+    exit: ['Nenhum componente <code>pending</code> no plano.', 'No component left <code>pending</code> in the plan.'],
+    watch: ['Globais primeiro: header, footer e minicart bloqueiam todas as páginas.', 'Globals first: header, footer and minicart block every page.'],
+  },
+  'build-green': {
+    run: ['<code>runner</code> roda o build do target; se falhar, entra o <code>builder</code>.', '<code>runner</code> runs the target build; on failure, <code>builder</code> steps in.'],
+    exit: ['Build com exit 0.', 'Build exits 0.'],
+    watch: ['No máximo 3 tentativas. Depois disso, ele para e te chama.', 'At most 3 attempts. After that it stops and asks you.'],
+  },
+  'content · nav': {
+    run: ['<code>parity cms export</code> · <code>cms branch create</code> · <code>cms push</code>; <code>spa-strategist</code> decide a navegação por rota.', '<code>parity cms export</code> · <code>cms branch create</code> · <code>cms push</code>; <code>spa-strategist</code> picks navigation per route.'],
+    exit: ['Conteúdo da página publicado numa branch do CMS; cada rota com <code>&lt;Link&gt;</code> SPA ou reload.', 'Page content published on a CMS branch; every route on SPA <code>&lt;Link&gt;</code> or reload.'],
+    watch: ['Roda por página, dentro do loop: um campo de conteúdo perdido em silêncio só aparece no QA.', 'Runs per page, inside the loop: a silently dropped content field only shows up at QA.'],
+  },
+  'triage': {
+    run: ['<code>triager</code> lê o relatório do <code>parity run</code> e abre issues no GitHub para o estágio atual.', '<code>triager</code> reads the <code>parity run</code> report and opens GitHub issues for the current stage.'],
+    exit: ['Issues abertas para o que o estágio cobre; o resto vai para <code>deferred</code>, dito em voz alta.', 'Issues open for what the stage covers; the rest goes to <code>deferred</code>, out loud.'],
+    watch: ['Sem nada no estágio, ele diz e pergunta se avança, em vez de inventar trabalho.', 'With nothing in the stage, it says so and asks whether to advance instead of inventing work.'],
+  },
+  'fix': {
+    run: ['Loop de página: <code>plan page &lt;path&gt;</code> · <code>parity heatmap</code> · <code>parity section --box-tree</code> · <code>parity states</code> · <code>plan verify</code>', 'Page loop: <code>plan page &lt;path&gt;</code> · <code>parity heatmap</code> · <code>parity section --box-tree</code> · <code>parity states</code> · <code>plan verify</code>'],
+    exit: ['PR mergeado depois do review do código e do QA de pixel.', 'PR merged after code review and pixel QA.'],
+    watch: ['<code>as-is</code> e <code>upgrade</code> são decisões suas. Um agente que marca isso sozinho faz um gap real sumir.', '<code>as-is</code> and <code>upgrade</code> are your calls. An agent marking them itself makes a real gap disappear.'],
+  },
+  'parity': {
+    run: ['<code>parity run</code> · <code>parity section</code> · <code>parity e2e</code>; o <code>parity-specialist</code> escolhe qual.', '<code>parity run</code> · <code>parity section</code> · <code>parity e2e</code>; <code>parity-specialist</code> picks which.'],
+    exit: ['Score ≥ meta (97): segue em frente.', 'Score ≥ target (97): moves on.'],
+    watch: ['Abaixo da meta, volta para o triage até acabar o <code>budget.fixRounds</code>. Aí pergunta: mais rodadas ou aceita.', 'Below target it loops back to triage until <code>budget.fixRounds</code> runs out. Then it asks: more rounds, or accept.'],
+  },
+  'performance': {
+    run: ['<code>parity vitals</code> (Lighthouse) e a checagem de onde cada coisa renderiza; <code>perf-optimizer</code> aplica um transform por commit.', '<code>parity vitals</code> (Lighthouse) plus the render-location check; <code>perf-optimizer</code> applies one transform per commit.'],
+    exit: ['Nada acima do ruído (~200ms ou ~50KB) e nenhum achado de render-location.', 'Nothing over the noise floor (~200ms or ~50KB) and no render-location finding.'],
+    watch: ['Só roda no estágio <code>polish</code>. Lighthouse não vê trabalho de servidor, por isso a segunda perna é obrigatória.', 'Runs only in the <code>polish</code> stage. Lighthouse is blind to server work, so the second leg is mandatory.'],
+  },
+  'benchmark': {
+    run: ['<code>parity benchmark</code>: navegação real nos dois sites.', '<code>parity benchmark</code>: real navigation on both sites.'],
+    exit: ['Nenhuma regressão de navegação contra o prod.', 'No navigation regression against prod.'],
+    watch: ['Uma regressão volta para <code>performance</code>.', 'A regression loops back to <code>performance</code>.'],
+  },
+  'source-drift': {
+    run: ['<code>git log &lt;snapshot&gt;..@{upstream}</code> no repo de origem; <code>reconciler</code> porta o que mudou.', '<code>git log &lt;snapshot&gt;..@{upstream}</code> on the source repo; <code>reconciler</code> ports what changed.'],
+    exit: ['<code>source.reconciledTo</code> avançado até o HEAD da origem.', '<code>source.reconciledTo</code> advanced to the source HEAD.'],
+    watch: ['<code>source.snapshot</code> nunca é sobrescrito: só o <code>reconciledTo</code> anda. Antes de portar, mostra a lista de commits.', '<code>source.snapshot</code> is never overwritten: only <code>reconciledTo</code> moves. It shows you the commit list before porting.'],
+  },
+  'done': {
+    run: ['Nada novo: confere o estado final.', 'Nothing new: it checks the final state.'],
+    exit: ['Score na meta em todas as páginas do plano.', 'Score at target on every page in the plan.'],
+    watch: ['Tudo que foi adiado aparece listado. Nada some sem aviso.', 'Everything deferred is listed. Nothing disappears silently.'],
+  },
+};
+const L = () => document.documentElement.lang === 'en' ? 1 : 0;
+function renderPhase(step){
+  const panel = step.closest('.track').nextElementSibling;
+  const name = step.querySelector('b').textContent;
+  const d = PHASES[name];
+  if (!d) return;
+  const was = step.classList.contains('on');
+  document.querySelectorAll('#fluxo .step.on').forEach(x => x.classList.remove('on'));
+  document.querySelectorAll('#fluxo .pdetail.open').forEach(x => x.classList.remove('open'));
+  if (was) return;
+  const k = L() ? ['Runs', 'Exits when', 'Watch'] : ['Roda', 'Sai quando', 'Cuidado'];
+  panel.innerHTML = `<h5>${name}</h5><div class="cols">` +
+    ['run', 'exit', 'watch'].map((f, i) => `<div><div class="k">${k[i]}</div><div class="v">${d[f][L()]}</div></div>`).join('') + '</div>';
+  step.classList.add('on'); panel.classList.add('open');
+}
+document.querySelectorAll('#fluxo .step').forEach(st => {
+  st.addEventListener('click', () => renderPhase(st));
+  st.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); renderPhase(st); } });
+});
+// Re-render an open panel when the language flips.
+document.getElementById('lang').addEventListener('click', () => {
+  const on = document.querySelector('#fluxo .step.on');
+  if (on) { on.classList.remove('on'); renderPhase(on); }
+});
+
+// CLI tabs.
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('.tabpanel').forEach(p => p.hidden = p.id !== b.dataset.tab);
+}));
+
+// Scrollspy for the side rail and the top nav, plus the reading-progress bar.
+const sections = [...document.querySelectorAll('section[id]')];
+const rail = document.getElementById('siderail');
+const progress = document.getElementById('progress');
+function spy(){
+  const y = scrollY + innerHeight * .35;
+  let cur = sections[0];
+  for (const sec of sections) if (sec.offsetTop <= y) cur = sec;
+  document.querySelectorAll('.siderail a, .navlinks a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + cur.id));
+  rail.classList.toggle('dark', cur.classList.contains('forest'));
+  const max = document.documentElement.scrollHeight - innerHeight;
+  progress.style.width = (max > 0 ? scrollY / max * 100 : 0) + '%';
+}
+addEventListener('scroll', spy, { passive: true }); addEventListener('resize', spy); spy();
+
+const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+}), { threshold: .15 });
+document.querySelectorAll('.rv').forEach(el => io ? io.observe(el) : el.classList.add('in'));
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
 
@@ -35,7 +35,10 @@ export function createRunDir(outputDir: string, runId: string): RunPaths {
 }
 
 export function getRunPaths(outputDir: string, runId: string): RunPaths {
-  const runDir = join(outputDir, "runs", runId);
+  return runPathsFor(join(outputDir, "runs", runId));
+}
+
+export function runPathsFor(runDir: string): RunPaths {
   return {
     runDir,
     reportJson: join(runDir, "report.json"),
@@ -84,9 +87,13 @@ export function writeRunReportHtml(runDir: string, html: string): string {
 }
 
 export function loadRun(outputDir: string, runId: string): Run {
-  const reportJson = join(outputDir, "runs", runId, "report.json");
+  return loadRunDir(join(outputDir, "runs", runId), runId);
+}
+
+export function loadRunDir(runDir: string, label = runDir): Run {
+  const reportJson = join(runDir, "report.json");
   if (!existsSync(reportJson)) {
-    throw new Error(`Run not found: ${runId}`);
+    throw new Error(`Run not found: ${label}`);
   }
   const raw = JSON.parse(readFileSync(reportJson, "utf8"));
   return Run.parse(raw);
@@ -109,6 +116,14 @@ function sameModuleSet(a: string[], b: string[]): boolean {
   if (setA.size !== setB.size) return false;
   for (const m of setA) if (!setB.has(m)) return false;
   return true;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
 }
 
 export function findPreviousRun(
@@ -155,13 +170,6 @@ export function findComparableRuns(
   },
   limit: number,
 ): Array<{ id: string; timestamp: string; score: number; reportPath: string }> {
-  const hostOf = (url: string): string => {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return url;
-    }
-  };
   const prodHost = hostOf(opts.prodUrl);
   const candHost = hostOf(opts.candUrl);
   const out: Array<{ id: string; timestamp: string; score: number; reportPath: string }> = [];
@@ -222,4 +230,41 @@ export function listRuns(
     })
     .sort((a, b) => b.id.localeCompare(a.id));
   return entries;
+}
+
+/**
+ * `parity run --keep-runs <n>`: delete all but the `keep` newest runs of this prod/cand host pair.
+ * A full run is ~250 MB of screenshots and nothing ever cleaned them up.
+ *
+ * Scoped to the host pair because `runs/` is shared with other migrations and with single-site
+ * commands (`audit`, `e2e`), and `--keep-runs 10` on one store should not reach into another's
+ * history. Any command that compared the same two hosts (`journey`, `vitals`) counts toward the
+ * pair. A dir without a readable report.json is left alone — it may be a run still in progress.
+ * `protect` (the current run, runs a baseline was cut from) survives regardless of age. Returns the
+ * pruned ids so the caller can say what it did.
+ */
+export function pruneRuns(
+  outputDir: string,
+  opts: { prodUrl: string; candUrl: string; keep: number; protect: Set<string> },
+): string[] {
+  const prodHost = hostOf(opts.prodUrl);
+  const candHost = hostOf(opts.candUrl);
+  const samePair = listRuns(outputDir).filter((entry) => {
+    try {
+      const raw = JSON.parse(readFileSync(entry.reportPath, "utf8")) as {
+        prodUrl?: string;
+        candUrl?: string;
+      };
+      return hostOf(raw.prodUrl ?? "") === prodHost && hostOf(raw.candUrl ?? "") === candHost;
+    } catch {
+      return false;
+    }
+  });
+  const pruned: string[] = [];
+  for (const entry of samePair.slice(opts.keep)) {
+    if (opts.protect.has(entry.id)) continue;
+    rmSync(dirname(entry.reportPath), { recursive: true, force: true });
+    pruned.push(entry.id);
+  }
+  return pruned;
 }

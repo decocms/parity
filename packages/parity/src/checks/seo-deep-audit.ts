@@ -19,6 +19,8 @@ import type {
 } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STAGING_NOTE, isCandOnStagingHost } from "./lib/staging.ts";
+import { TOLERANCES } from "./tolerances.ts";
 
 const SEVERITY_ORDER: Record<Severity, number> = {
   critical: 0,
@@ -61,12 +63,14 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
     candBaseUrl: originOf(sample.cand.url),
   };
 
+  const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
+
   // Per-page sub-checks + collect structured page snapshot
   const pageSnapshots: SeoPageMeta[] = [];
   for (const pair of pairs) {
     const pageIssues: Issue[] = [];
-    pageIssues.push(...checkMetaRobots(pair));
-    pageIssues.push(...checkXRobotsHeader(pair));
+    const robotsIssues = [...checkMetaRobots(pair), ...checkXRobotsHeader(pair)];
+    pageIssues.push(...(staging ? robotsIssues.map(asStagingExpected) : robotsIssues));
     pageIssues.push(...checkCanonical(pair));
     pageIssues.push(...checkHreflang(pair));
     pageIssues.push(...checkJsonLd(pair));
@@ -124,6 +128,21 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
     summary: `${issues.length} divergência(s) de SEO em ${pairs.length} página(s)`,
     issues,
     data: { pages: pairs.length, seo },
+  };
+}
+
+/**
+ * On a staging host the robots directive is the host's, not the migration's: it cannot be judged
+ * until the domain points there. Kept visible as inconclusive (severity dropped — the verdict counts
+ * severities of inconclusive issues too) rather than dropped, so the re-check is not forgotten.
+ */
+function asStagingExpected(issue: Issue): Issue {
+  return {
+    ...issue,
+    severity: "low",
+    inconclusive: true,
+    summary: `${issue.summary.replace(/ — página sairá do Google$/, "")} — esperado em host de staging`,
+    details: `${issue.details ?? ""}\n\n${STAGING_NOTE}`.trim(),
   };
 }
 
@@ -479,7 +498,7 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
   if (prodUrls.length === 0) return out;
 
   const diff = diffSitemap(prodUrls, candUrls);
-  if (diff.countPct < -0.05) {
+  if (diff.countPct < TOLERANCES.network.sitemapCountDrop.value) {
     out.push({
       id: "seo:sitemap-url-count",
       severity: "medium",

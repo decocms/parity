@@ -1,0 +1,269 @@
+# `parity sweep` — the monthly QA sweep
+
+The pre-go-live and monthly question is not "does the purchase journey pass?" (that is
+`parity e2e` / `parity journey`) but "is there anything broken on this store, including the
+parts a happy-path test never touches?" — and the answer has to land where the team works, as
+tasks with enough detail to be picked up without re-investigating.
+
+`parity sweep` does that for ONE live site. Reference for flags is in [`cli.md`](./cli.md#parity-sweep--monthly-qa-sweep-of-one-site); this page is the operating guide.
+
+## One QA, two modes
+
+There is one QA in parity: findings in the `Issue` shape, the `sweeper` agent to confirm and
+extend them, the `card-reviewer` gate, and cards on the deco Studio board with evidence and a
+regression spec. It runs in two modes:
+
+| Mode | Findings come from | Filed with | Who fixes |
+| --- | --- | --- | --- |
+| **Monthly sweep** (`/parity:sweep`) | `parity sweep` + `sweeper` on the live store | `parity sweep file` (adds the summary card and the month trend) | the board's Super Agent |
+| **Migration** (`/parity:migrate`) | the `triager`, a failed pixel gate, and a final sweep of the candidate before go-live | `parity qa file` (no summary card); the final sweep uses `parity sweep file` | the plugin's `fixer` behind its gates, or — orchestrator-only mode — the board's Super Agent |
+
+`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes]`
+files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card-review.json` next
+to the file applies, duplicates are grouped, evidence is uploaded, regression specs are embedded,
+and a finding with an open card updates it instead of opening another. Dry run unless `--yes`;
+`--json` includes each card's body, which is what `card-reviewer` reads. The migration's final
+sweep leaves the site with its `tests/qa` suite and the first sweep the monthly trend compares
+against.
+
+## What runs, in order
+
+| Part | What | Needs |
+| --- | --- | --- |
+| Flows | `homepage, plp, pdp, purchase-journey, search, cart-interactions, spa-navigation` — the `e2e` set | nothing |
+| `login` → `account-area` | log in, then visit `/account`, `/account/orders`, `/account/profile`, `/account/addresses`, `/minha-conta…` + `sweep.accountPaths`; reload keeps the session; logout ends it | `PARITY_LOGIN_EMAIL` + `PARITY_LOGIN_PASSWORD`; `login.enabled` not `false` |
+| `adversarial` | ~20 break-it probes (below) | nothing; cart probes need a seedable cart |
+| `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
+| Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
+| Checks | every parity check in single-site mode + `sweep-flows` | nothing |
+| Menu | every header/nav link (after hydration) on desktop, plus what the mobile drawer adds; each opened in a real page (max 40), screenshotted, product cards read. Facts only: 4xx/5xx or error screen → high; "not found" page served 200 (soft 404) → high; listing with filters/sort but no product → high; redirect to home → medium. Whether the page is the RIGHT one for its label ("Ofertas" shows discounts, "Vestidos" shows dresses) is judged by the `sweeper` agent from `<run>/menu-links.json` | nothing; the judgement needs the agent |
+| Drawers | open minicart, search and menu on the home (desktop, real scrollbars, own browser); a scroll lock that widens the page → `overlay-layout-shift` (medium) with the `scrollbar-gutter: stable` fix. Same measurement as `parity overlay` | Linux — macOS draws overlay scrollbars, so locally every drawer reads inconclusive |
+| Accessibility | axe-core WCAG 2.0/2.1 A+AA on the home, the first menu listing with products and its first product; one issue per rule across pages (critical → high, serious → medium, else low) with axe's rule link and example selectors | nothing |
+| Floors | milestones every sweep must reach: add to cart, choose a variant, search with results, reach checkout (+ select Pix with `checkout`, logged-in area with `account-area`). One not reached → "não alcançado" in the terminal and on the summary card — a run that never filled a cart reports no cart bugs, which is not a clean cart | nothing |
+| Regression suite | `--specs <repo checkout>`: installs the repo's own Chromium build, then runs the store's `tests/qa` Playwright suite (`-c tests/qa/playwright.config.ts`, `BASE_URL=--url`). A test that fails again → `regression-spec` high; a test that never reached the site (browser missing, launch crash, unresolved import) → one inconclusive "setup" line, never a regression; a suite that ran nothing (missing install, all skipped, crash) → inconclusive, never a pass | an installed checkout with `@playwright/test` |
+| Trend | `new / recurring / resolved` vs the newest earlier sweep of the same host | a previous sweep in `--output` |
+| Board | cards on the deco Studio task board | `bunx decocms auth login` + `PARITY_STUDIO_ORG`, or `PARITY_STUDIO_URL` + `_TOKEN` |
+
+### Adversarial probes
+
+| Probe | Bug when |
+| --- | --- |
+| `search-xss` (`<img onerror=alert>`), `search-long` (500 chars), `search-unicode`, `search-whitespace` | 5xx / error page / runtime error; XSS: the payload executes or lands unescaped in the DOM (critical) |
+| `plp-page-overflow` (`?page=9999`), `plp-page-negative`, `plp-page-nan`, `pdp-sku-invalid`, `pdp-nonexistent`, `path-null-byte`, `checkout-direct` | 5xx / error page / runtime error; overflow + invalid SKU also fail on a blank 200 |
+| `cart-qty-zero`, `cart-qty-negative`, `cart-qty-huge` | runtime error, negative total (critical), quantity ≤ 0 accepted |
+| `double-click-add-to-cart` | runtime error / error page |
+| `cart-survives-back-forward` | cart empty after history navigation |
+| `newsletter-invalid-email` | success message for an invalid address (low) |
+| `cep-invalid` | runtime error |
+
+Adding a probe = adding an object to `PROBES` in `src/engine/flows/adversarial.ts`. It returns a
+`ProbeOutcome` (`ok` / `bug` + severity + reproduction / `inconclusive`); nothing else to register.
+
+### Video: how animations get validated
+
+A screenshot cannot show a drawer that jumps instead of sliding, a carousel that stutters or a
+modal that never fades in. In sweep mode the flows' browser context records every page
+(`<run>/videos/<flow>-<viewport>-<n>.webm`, Playwright `recordVideo`) and the animation freeze
+the comparison commands apply is **off** (`keepMotion`), so the recording shows the store's real
+motion. Each finding from a sweep flow carries its flow's video as `video` evidence; on the card
+it is listed under *Evidência* (a link when `--artifacts-url` is set).
+
+Reviewing motion is the `sweeper` agent's job (and a person's): extract frames around the moment
+(`ffmpeg -ss <t> -t 2 -i adversarial-desktop-1.webm -vf fps=10 frames/%03d.png` — Playwright
+ships ffmpeg under `~/Library/Caches/ms-playwright/ffmpeg-*/`) and look for the transition
+skipping, content shifting under the overlay, or the end state never arriving. The crawl is not
+recorded; `parity states` remains the deterministic prod-vs-cand motion diff.
+
+### Runtime errors: baseline, not finding
+
+Real stores throw on every page load (the first store this ran against threw
+`readCookieClient is not defined` and React #418 everywhere). `audit-console` reports those once
+per page. A probe therefore records what the site throws on a benign visit (home, a plain search)
+as its **baseline** and only flags runtime errors it caused — otherwise every probe on such a
+store is a false "bug".
+
+### Three verdicts, on purpose
+
+`inconclusive` means the probe could not run — the input was not found, the page never settled,
+the store has no such page. It is **not** a site bug and is never filed as one. It is counted and
+listed ("não verificado") in the terminal, in `report.json` (`flowChecks[sweep-flows].summary`)
+and on the summary card, because a sweep that could not look at the checkout must say so. A sweep
+where every probe was inconclusive is a `warn`, not a pass.
+
+This is the answer to selector discovery being imperfect on real stores: a miss reads as a miss.
+When the "não verificado" list names the same probe across several sites, that is a default
+selector to add, not a bug to file.
+
+## Setup per site
+
+Everything non-secret lives in `.parityrc.json` (committed to the store repo):
+
+```jsonc
+{
+  "cep": "01310-100",
+  "login": { "enabled": true },
+  "coupon": { "validCode": "QA10", "invalidCode": "NAO-EXISTE" },
+  "sweep": { "maxPages": 150, "sample": { "pdp": 10, "plp": 5 }, "accountPaths": ["/account/wishlist"] },
+  "checkout": {
+    "enabled": true,
+    "placeOrder": false,
+    "address": { "postalCode": "01310-100", "street": "Av. Paulista", "number": "1000", "neighborhood": "Bela Vista", "city": "São Paulo", "state": "SP" }
+  }
+}
+```
+
+Secrets only in the environment:
+
+| Variable | Used by |
+| --- | --- |
+| `PARITY_LOGIN_EMAIL`, `PARITY_LOGIN_PASSWORD` | login, account-area, checkout (identification) |
+| `PARITY_CHECKOUT_NAME`, `PARITY_CHECKOUT_DOCUMENT`, `PARITY_CHECKOUT_PHONE` | checkout profile step, only when the VTEX checkout asks |
+| `PARITY_STUDIO_URL`, `PARITY_STUDIO_TOKEN`, `PARITY_STUDIO_ORG` | the board (or the `decocms auth login` session) |
+| `PARITY_STUDIO_PROJECT` | the Studio project (`vir_…`, from the project URL) the cards belong to. Without it cards land on the org board and the project's Board tab stays empty |
+
+**Use a dedicated test account** (e.g. a `teste+<store>@…` mailbox) with a saved address. The
+sweep logs in with it monthly, fills the checkout with it and, with `--allow-order`, places Pix
+orders in its name. Never point it at a real customer.
+
+## Placing the Pix order
+
+`checkout.placeOrder: true` in the config AND `--allow-order` on the command are both required.
+Submitting creates a real order in the account's OMS: unpaid Pix, it expires, but it is there with
+the test account's data every month, and someone in the operation will see it. Agree on that with
+the store before turning it on; keep the default (stop with Pix selected, screenshot) otherwise.
+
+## Cards on the board
+
+- One card per finding at or above `--min-severity` (default `medium`), status `triage`. The same
+  defect on several pages (a template-wide 404, a missing canonical, page weight) is one card with
+  no page in the title and the affected pages listed in the body.
+- Title: `[QA] [<page>] <check>: <summary>`, without the `(×N)` count — the dedup key. `<page>`
+  is always a path, whichever way the check spelled it (`/men::desktop`, `desktop:https://…/men`,
+  an absolute URL).
+- The dry run renders the Library image URLs the filing will embed (without uploading), so a
+  card's length is checked as it will really be filed.
+- `[capture-timeout]` / `[browser-disconnected]` console lines are parity's capture giving up, not
+  the site: they are `inconclusive` and never become cards. Body ≤ 1200 chars: severity,
+  category, absolute URL, viewport, expected/actual, numbered reproduction, screenshots, fix hint,
+  run id. Screenshots and videos are uploaded to the org Library (`PUT_PRESIGNED_URL`,
+  `_fs/org/parity-sweep/<host>/<runId>/…`) and render inline for org members; `--artifacts-url`
+  is the fallback when the endpoint names no org.
+- Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.
+  Already closed → new card `… (regressão <mês>)`.
+- One summary card per host-month: `[QA] Sweep <host> <YYYY-MM>` — totals, crawl coverage,
+  flows, trend, cards opened, "não verificado".
+- Refused when `triage` has an automation (each card would start an agent run) unless
+  `--allow-automation`. Dry run without `--yes`.
+
+Run → review → file is three steps on purpose (review = the `sweeper`, then the `card-reviewer`):
+
+```sh
+parity sweep --url https://store.example --json            # 1. run
+# 2. (plugin) the `sweeper` agent reproduces findings, drops false positives, explores → sweeper-issues.json
+# 2b. (plugin) the `card-reviewer` agent reads the dry-run cards against skills/board-task-writing
+#     → card-review.json (rewrites; held cards with a reason, listed on the summary card)
+parity sweep file --run <runId> --board studio --yes       # 3. file (merges both files)
+```
+
+`/parity:sweep <url>` in Claude Code does all three.
+
+## Scheduling (control plane)
+
+```sh
+parity sweep schedule --url https://store.example --org acme --cron "0 6 1 * *" --json
+```
+
+prints the `JOB_CREATE` payload: a `cronjob` with a `k8s-job` target running
+`ghcr.io/decocms/parity` (`packages/parity/Dockerfile`, published by the `docker` job in
+`publish.yml` with the same version as npm) with args `sweep --url … --board studio --yes --json`,
+secrets by reference (`secretRefs: ["parity-sweep-<host>"]`). `/parity:sweep schedule` calls
+`JOB_SCHEDULE_PREVIEW` then `JOB_CREATE` on the `deco-control-plane` MCP.
+
+Platform-side requirements, verified 2026-10-16 against a tenant identity:
+
+| Requirement | Status |
+| --- | --- |
+| `jobs` feature enabled for the org | **off** for tenants (`FEATURES_GET` → `jobs: false`) — ask the control-plane team |
+| image prefix `ghcr.io/decocms/` allowed (`allowed image prefixes` setting) | super-admin setting |
+| cluster Secret `parity-sweep-<host>` with `PARITY_LOGIN_*`, `PARITY_STUDIO_*` mounted via `secretRefs` | `secretRefs` is super-admin only |
+
+Until those land, the same command runs on any machine or CI runner with a browser. The
+`@decocms/qa` journey (`E2E_RUN --schedule`) already runs as a monthly deterministic smoke on the
+platform — it is the smoke, not the sweep.
+
+## Local run
+
+```sh
+cd <store repo>            # where .parityrc.json lives
+export PARITY_LOGIN_EMAIL=… PARITY_LOGIN_PASSWORD=…
+bunx decocms auth login     # once; PARITY_STUDIO_ORG=<org>
+parity sweep --url https://store.example --viewports desktop --max-pages 60 --board studio
+parity sweep file --board studio --yes   # when the dry run looks right
+```
+
+A full sweep (two viewports, 150 pages, all flows) takes 20–60 minutes; the watchdog is derived
+from the flows plus ~8s per crawl page (`--timeout <min>` overrides).
+
+## Docker
+
+```sh
+docker build -t ghcr.io/decocms/parity:local packages/parity
+docker run --rm -e PARITY_LOGIN_EMAIL -e PARITY_LOGIN_PASSWORD -e PARITY_STUDIO_URL -e PARITY_STUDIO_TOKEN \
+  -v "$PWD/.parityrc.json:/work/.parityrc.json:ro" -v "$PWD/parity-output:/work/parity-output" \
+  ghcr.io/decocms/parity:local sweep --url https://store.example --board studio --yes
+```
+
+## Regression tests: every fix leaves one in the store's repo
+
+The sweeper writes a Playwright test for each bug it confirms (`<run>/specs/<slug>.spec.ts`), one
+that fails on the site today. The card carries the whole test under "Teste de regressão", and the
+board's agent commits it next to the fix, in `tests/qa/` of the **client's repository**:
+read-only (no order, no account change), no credentials, `baseURL` only, a `test.skip` when the
+catalog no longer has the product, its own `tests/qa/playwright.config.ts`, and no change to the
+repo's `test` script or CI unless the client's team asks. `parity sweep --specs <checkout>` then
+runs that suite every month, so a bug that comes back is a `high` "Regressão" card.
+
+Validated on storefront-tanstack (card #29, variant photo): the test fails on production (bug
+present) and passes on the fix's PR preview. A first version of it skipped every time — its
+"product still offered?" guard ran before hydration — and the run correctly came out
+`inconclusive` ("no test ran") instead of green.
+
+## `parity stress` — the sweeper's tool for "what if I click it ten times?"
+
+```
+parity stress --url <page> --text "Add to cart" --times 10 --json
+```
+
+Clicks one element N times through the mouse and reports requests, duplicates (same method + URL +
+body), failed requests, console errors, whether the control disabled itself, and an optional final
+screenshot. It judges nothing: the sweeper decides whether ten requests were intended and checks
+the outcome (reload the cart), repeating 3–5 times because races are intermittent. On
+storefront-tanstack, rapid clicks on "Add to cart" sometimes fire two identical adds: the cart holds
+2 while the badge shows 1.
+
+## Cadence: the agent monthly, the regression suite on every change
+
+| When | What runs | Who judges |
+|---|---|---|
+| Monthly | `/parity:sweep`: the CLI gathers evidence, the `sweeper` navigates as a shopper and tries to break things (`parity stress`), the `card-reviewer` gates the cards | the agents |
+| Daily / every deploy | `parity sweep regress --url <site> --specs <checkout> --json` — only the store's `tests/qa`, no crawl, no LLM; exit 0 passed, 1 regression, 2 nothing ran | the tests; on exit 1 or 2 the agent audits the output (reproduces, confirms, files) |
+
+The suite is cheap enough to run on every PR preview; the agent is what finds the bugs worth a
+test in the first place.
+
+## `parity rerender` — what one interaction repaints
+
+```
+parity rerender --url <pdp> --text "Adult" --sheet rerender.png --json
+```
+
+Clicks one element and reports remounted sections (tagged before the click; a new element after
+= unmounted and rebuilt), sections only updated, skeletons that appeared, white flashes in the
+screencast (white coverage jumping ≥20 points over the frame before the click), the requests fired,
+the main visible image before and after (painted: centre in the viewport and on top — a carousel
+can reorder its slides while still showing the old one), and the settle time; `--sheet` writes
+the key frames. On storefront-tanstack, choosing a size
+remounted Header, Footer, Newsletter, the shelf and the product section, showed 8 skeletons and
+blanked the page (98% white) behind a spinner and a placeholder header with another template's
+logo — a full route navigation for a selection that changes one price. The sweeper judges which
+regions should have changed for the action.

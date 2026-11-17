@@ -1,6 +1,7 @@
 import { diffOpportunities, opportunitySeverity } from "../diff/lighthouse.ts";
 import type { CheckResult, Issue, LhOpportunity } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 
 /**
  * Lighthouse opportunities as issues. Issue #264.
@@ -32,9 +33,12 @@ export function lighthouseOpportunities(ctx: CheckContext): CheckResult {
 
   const deltas = diffOpportunities(ctx.prodPages, ctx.candPages);
   const reportable = deltas.filter((d) => opportunitySeverity(d.cand.savingsMs) !== "low");
+  // Every audit here is an estimated saving of time or bytes on cand — minification, unused JS,
+  // render-blocking, text compression, cache policy are all properties of the dev build.
+  const devServer = isCandDevServer(ctx.candPages, ctx.candIsProduction);
   const issues: Issue[] = reportable.map((d) => {
     const sev = opportunitySeverity(d.cand.savingsMs);
-    return {
+    const issue: Issue = {
       id: `lh:${d.cand.id}`,
       // A regression the migration introduced outranks the same waste prod already had.
       severity: d.regression && sev === "medium" ? "high" : sev,
@@ -45,6 +49,7 @@ export function lighthouseOpportunities(ctx: CheckContext): CheckResult {
       }`,
       details: buildDetails(d.cand, d.prod, d.regression),
     };
+    return devServer ? asDevServerInconclusive(issue) : issue;
   });
 
   const dropped = deltas.length - reportable.length;
@@ -61,7 +66,7 @@ export function lighthouseOpportunities(ctx: CheckContext): CheckResult {
 
   return {
     name,
-    status: issues.length > 0 ? "fail" : "pass",
+    status: issues.some((i) => !i.inconclusive) ? "fail" : issues.length > 0 ? "warn" : "pass",
     severity: "medium",
     durationMs: Date.now() - start,
     summary: summaryParts.join(", "),

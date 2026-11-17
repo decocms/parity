@@ -9,11 +9,11 @@ A migration is not one undifferentiated pile of work. `state.stage` scopes what
 `triage` reports and what gets imported from the target's backlog, so the run
 works on the CURRENT goal instead of everything at once.
 
-**`pages` is the default.** Confirm it rather than asking open-ended — show the
-table and say which one you are about to use, so a different answer is one word
-away:
+**`pages` is the default.** `[ask:contract]` The stage is a contract item: `discovery`
+shows it with its default, so a different answer is one word away, and nothing here
+asks again:
 
-> Working in the `pages` stage: closing one page at a time, starting with `/`.
+> Scope: stage `pages`, closing one page at a time, starting with `/`.
 > Say `components` if the target is a fresh scaffold with nothing built, or
 > `polish` if every page is already closed.
 
@@ -23,7 +23,8 @@ run has been complained about in. A closed page is something you can show
 someone. `components` exists for the from-zero scaffold, where there is no page
 to close yet, and `--stage` overrides in either direction.
 
-Never silently default to something the user did not see. The stage decides what
+Never silently default to something the user did not see — the contract message is
+where they see it. The stage decides what
 work is even allowed to surface, so an invisible default is how the wrong queue
 shows up with nobody knowing why.
 
@@ -90,8 +91,14 @@ already closed.
    you want to UNDERSTAND a delta — `parity section` explains, `parity heatmap`
    decides. And a `qa` verdict of `inconclusive` is not a pass: it means nothing
    was measured, so the row stays open.
-4. A `fail` becomes an issue. Title MUST carry the page (see `issue-loop`) — dedup
-   is by title, so two pages sharing a component would collide otherwise.
+4. A `fail` becomes a card, through the same filing as `triage`
+   (`phases/triage-fix.md`): pass the `qa` reply to `triager` as `qa_findings`
+   with `page`, `issues_path: <target.dir>/.parity/qa/pages-<page-slug>.json`, then
+   `card-reviewer` on the `parity qa file --json` dry run, then `parity qa file
+   --yes`. Its `page` MUST be set (rubric: "Migration findings" in
+   `skills/board-task-writing/SKILL.md`) — the board dedups by title, so two pages
+   sharing a component would collide otherwise. Who fixes it follows
+   `state.qa.fixMode`.
 4b. **Whenever the USER points at a defect the tooling did not surface**, record
    it before fixing it: `parity plan touch <page> --dir <target.dir>/.parity`.
    That counter is the one number that says whether this loop is converging —
@@ -104,8 +111,8 @@ already closed.
    - the worksheet returns `ready: true` (nothing left to build or validate);
    - every component on the page has a recorded `verified` verdict;
    - `parity section --box-tree` on the page's own root selector is clean, or its
-     remaining deltas were explicitly accepted (an `as-is` decision by the user,
-     with the numbers in the note — "close enough" without the numbers is how a
+     remaining deltas were explicitly accepted (an `as-is` decision — the user's, or
+     a recorded delegated one — with the numbers in the note — "close enough" without the numbers is how a
      page reopens two rounds later);
    - `parity states` on the page's interactive components reports no LOST hover
      effect and no `missing-transition`. Layout parity with dead hovers reads as
@@ -122,22 +129,36 @@ already closed.
 7. Refresh the board (`parity plan board`, with `--board studio` when that is the
    destination) so the closed page moves lane and the client sees it. Then next
    page — **one page at a time**: do not open work on the next until this one
-   closes or the user explicitly deprioritizes it.
+   closes or the user explicitly deprioritizes it (`[ask:contract]`: only a contract
+   change or a `/parity:decide` answer deprioritizes; a page that cannot close is
+   parked, with its blocker, and the next page starts).
 
 **Cap.** Same 5-issues-per-round ceiling as `fix`. What does not fit stays on the
 worksheet, which is derived from the plan and regenerates — it is not a queue that
 can go stale.
 
-**Never mark `as-is` or `upgrade` yourself.** Both mean "stop opening work for
-this", and only the user gets to say that. When a component looks deliberately
-different or deliberately better, **propose it and wait**:
+**Never mark `as-is` or `upgrade` on your own authority.** Both mean "stop opening
+work for this", and only the user gets to say that — in the chat, in a
+`/parity:decide` answer, or once, in advance, as the contract's decision policy.
+`[ask:judgement]` When a component looks deliberately different or deliberately
+better:
+
+- `autonomy.decisions: "delegated"` → `onDoubt: conservative` applies: file it as a
+  defect and keep matching prod. Only when it survives its cycles (2 review/QA
+  cycles, or the round budget) and the numbers are in hand, settle it `as-is`, with
+  the numbers in `--note`, logged `delegated: true` and shown under **Delegated
+  decisions** in the round file and the final report. `upgrade` needs a reference
+  site the user or the source named (`parity plan set-reference`); with none, it is
+  not available to a delegate: park it.
+- `autonomy.decisions: "owner"` → file it as a defect for now, **park** the question
+  and carry on:
 
 > `product-shelf` on `/` does not match prod. It looks like a deliberate
-> replacement rather than a defect. Should I mark it `upgrade` (and against which
-> reference site?), `as-is`, or file it as a defect?
+> replacement rather than a defect. Mark it `upgrade` (against which reference
+> site?), `as-is`, or keep it a defect? Applied meanwhile: defect.
 
-An agent that files these on its own is exactly how a real gap disappears from
-view.
+An agent that files these without either grant is exactly how a real gap disappears
+from view; with the grant, the log is what keeps it visible.
 
 **PR mode** (set at `discovery`, `budget.stackPrs`):
 - **merge** (default) — independent PRs off `main`, merged one at a time; the
@@ -145,4 +166,4 @@ view.
 - **stack** — fixes chained (each PR based on the previous), nothing merged; the
   top PR's preview shows every fix together. `fix → stack-review → done`. Choose
   this when the user asks to stack fixes / get one preview with all fixes / not
-  auto-merge.
+  auto-merge (`[ask:contract]`: chosen in the contract message, never mid-run).

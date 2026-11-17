@@ -18,6 +18,7 @@
 
 import type { BoxNode } from "../engine/box-tree.ts";
 import { canonicalLabel, type LabelAliases } from "../migrate/aliases.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 
 export interface BoxDelta {
   /** Structural path of the node, e.g. `header>div[0]>a[2]`. */
@@ -544,7 +545,7 @@ export function diffBoxTrees(
   cand: BoxNode[],
   opts: DiffBoxTreesOptions = {},
 ): BoxTreeDiff {
-  const tolerancePx = opts.tolerancePx ?? 1;
+  const tolerancePx = opts.tolerancePx ?? TOLERANCES.geometry.boxTreeTolerancePx.value;
   const maxDeltas = opts.maxDeltas ?? 200;
   const { pairs, onlyInProd, onlyInCand } = alignBoxTrees(prod, cand, opts.aliases);
 

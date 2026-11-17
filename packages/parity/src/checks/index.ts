@@ -1,3 +1,4 @@
+import type { CaptureResult } from "../commands/heatmap.ts";
 import type {
   CheckResult,
   FlowCapture,
@@ -7,45 +8,90 @@ import type {
   ParityRc,
   Viewport,
 } from "../types/schema.ts";
-import { analyticsBeaconParity } from "./analytics-beacon-parity.ts";
-import { bannerAspectRatio } from "./banner-aspect-ratio.ts";
+import { analyticsBeaconParity as analyticsBeaconParityRaw } from "./analytics-beacon-parity.ts";
+import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
 import { cacheCoverage } from "./cache-coverage.ts";
 import { cartInteractionsFlow } from "./cart-interactions-flow.ts";
 import { cartRevealModeDivergence } from "./cart-reveal-mode.ts";
-import { consoleErrorsBaseline } from "./console-errors.ts";
-import { contentStructureParity } from "./content-structure.ts";
-import { cookieCepModalCls } from "./cookie-cep-modal-cls.ts";
-import { faviconParity } from "./favicon-parity.ts";
-import { fontParity } from "./font-parity.ts";
-import { footerLinksHealth } from "./footer-links-health.ts";
-import { htmlStructuralDiff } from "./html-structural.ts";
+import { clickBlockerParity as clickBlockerParityRaw } from "./click-blocker-parity.ts";
+import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-errors.ts";
+import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
+import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
+import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
+import { fontParity as fontParityRaw } from "./font-parity.ts";
+import { footerLinksHealth as footerLinksHealthRaw } from "./footer-links-health.ts";
+import { htmlStructuralDiff as htmlStructuralDiffRaw } from "./html-structural.ts";
 import { httpStatusParity } from "./http-status.ts";
-import { imageLoadingHealth } from "./image-health.ts";
-import { lazySectionPresence } from "./lazy-sections.ts";
+import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
+import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
+import { withHealthyCand } from "./lib/cand-degraded.ts";
+import { withCapturedPairs } from "./lib/captured.ts";
+import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
+import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
 import { loginFlow } from "./login-flow.ts";
-import { metaSeoParity } from "./meta-seo.ts";
-import { navLinksHealth } from "./nav-links-health.ts";
-import { networkSummaryDelta } from "./network-summary.ts";
-import { notFoundParity } from "./not-found-parity.ts";
-import { ssrNoJs } from "./ssr-no-js.ts";
-import { pdpBreadcrumbs } from "./pdp-breadcrumbs.ts";
-import { pdpGalleryRelated } from "./pdp-gallery-related.ts";
-import { pictureMissingDims } from "./picture-missing-dims.ts";
+import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
+import { navLinksHealth as navLinksHealthRaw } from "./nav-links-health.ts";
+import { withSameVariant } from "./lib/variant-guard.ts";
+import { networkSummaryDelta as networkSummaryDeltaRaw } from "./network-summary.ts";
+import { notFoundParity as notFoundParityRaw } from "./not-found-parity.ts";
+import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
+import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
+import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
-import { redirectsParity } from "./redirects-parity.ts";
+import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
 import { searchAutocomplete } from "./search-autocomplete.ts";
 import { searchNoResults } from "./search-no-results.ts";
 import { searchPresence } from "./search-presence.ts";
 import { searchResults } from "./search-results.ts";
-import { sectionOrderParity } from "./section-order-parity.ts";
-import { seoDeepAudit } from "./seo-deep-audit.ts";
+import { sectionOrderParity as sectionOrderParityRaw } from "./section-order-parity.ts";
+import { seoDeepAudit as seoDeepAuditRaw } from "./seo-deep-audit.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
-import { thirdPartyScriptsParity } from "./third-party-scripts-parity.ts";
+import { ssrNoJs } from "./ssr-no-js.ts";
+import { sweepFlows } from "./sweep-flows.ts";
+import { thirdPartyScriptsParity as thirdPartyScriptsParityRaw } from "./third-party-scripts-parity.ts";
 import { visualRegressionKeyframes } from "./visual-regression.ts";
-import { webVitalsMobile } from "./web-vitals.ts";
+import { webVitalsMobile as webVitalsMobileRaw } from "./web-vitals.ts";
+
+// Every check that reads `PageCapture.html` goes through the snapshot guard (see
+// lib/html-snapshot.ts): an unread snapshot is inconclusive, never a page with no links. Left out
+// on purpose: visual-regression (judges screenshots; HTML only labels sections).
+const bannerAspectRatio = withHtmlSnapshot(bannerAspectRatioRaw);
+const contentStructureParity = withHtmlSnapshot(contentStructureParityRaw);
+const cookieCepModalCls = withHtmlSnapshot(cookieCepModalClsRaw);
+const faviconParity = withHtmlSnapshot(faviconParityRaw);
+const fontParity = withHtmlSnapshot(fontParityRaw);
+const footerLinksHealth = withHtmlSnapshot(footerLinksHealthRaw);
+// Stack-sensitive checks also go through the variant guard (lib/variant-guard.ts): when a side
+// was served two builds in one run (an A/B between Fresh and TanStack), a pair served by different
+// stacks is inconclusive here, not a "+3 scripts" or vitals finding.
+const htmlStructuralDiff = withSameVariant(withHtmlSnapshot(htmlStructuralDiffRaw));
+const networkSummaryDelta = withCapturedPairs(withSameVariant(networkSummaryDeltaRaw));
+const webVitalsMobile = withCapturedPairs(withSameVariant(webVitalsMobileRaw));
+// Pair-diffing checks with no HTML guard above go through the capture guard (lib/captured.ts): a
+// pair whose side never answered (status 0) is inconclusive, not a diff against an empty page. The
+// HTML checks already withhold such a pair via their empty snapshot.
+const analyticsBeaconParity = withCapturedPairs(analyticsBeaconParityRaw);
+const consoleErrorsBaseline = withCapturedPairs(consoleErrorsBaselineRaw);
+const redirectsParity = withCapturedPairs(redirectsParityRaw);
+const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
+// A never-answered side has no probe, and "no probe" is already inconclusive in the check; the
+// guard adds the shared not-captured wording and caveat instead of a second phrasing.
+const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
+// Same reasoning: a never-answered side has no probe, and the guard gives the shared wording.
+const firstViewportSsr = withCapturedPairs(firstViewportSsrRaw);
+const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
+const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
+const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
+const navLinksHealth = withHtmlSnapshot(navLinksHealthRaw);
+const notFoundParity = withHtmlSnapshot(notFoundParityRaw);
+const pdpBreadcrumbs = withHtmlSnapshot(pdpBreadcrumbsRaw);
+const pdpGalleryRelated = withHtmlSnapshot(pdpGalleryRelatedRaw);
+const pictureMissingDims = withHtmlSnapshot(pictureMissingDimsRaw);
+const sectionOrderParity = withHtmlSnapshot(sectionOrderParityRaw);
+const seoDeepAudit = withHtmlSnapshot(seoDeepAuditRaw);
 
 export interface CheckContext {
   /** Page captures from prod side, across all flows/viewports */
@@ -61,16 +107,18 @@ export interface CheckContext {
   /** Output dir for diff artifacts (e.g. heatmap PNGs). Per-run. */
   outDir: string;
   /**
-   * Workspace-level cache dir (cross-run). Used by visual-regression to
-   * persist verdicts between `parity run` invocations so re-runs skip the
-   * LLM call for screenshot pairs that already passed. When undefined,
-   * caching is disabled (default for tests; populated by `run` command).
+   * Heatmap probes of the run's visual pass, keyed by `PageCapture.screenshotPath`
+   * (see `probeFullPage`). Undefined when the visual pass did not run — the
+   * visual check reads that as `skipped`, never as a clean comparison.
    */
-  cacheDir?: string;
-  /** When true, ignore any existing cache entries and re-judge from scratch. */
-  noCache?: boolean;
+  visualProbes?: Map<string, CaptureResult>;
   /** Viewports under test */
   viewports: Viewport[];
+  /**
+   * `--cand-is-production`: cand is the final domain, so staging leniency (see
+   * `lib/staging.ts`) is off and noindex on cand is critical again.
+   */
+  candIsProduction?: boolean;
 }
 
 export type Check = (ctx: CheckContext) => Promise<CheckResult> | CheckResult;
@@ -98,6 +146,8 @@ export const ALL_CHECKS: Check[] = [
   cartInteractionsFlow,
   notFoundParity,
   cookieCepModalCls,
+  clickBlockerParity,
+  firstViewportSsr,
   pdpGalleryRelated,
   footerLinksHealth,
   loginFlow,
@@ -118,6 +168,8 @@ export const ALL_CHECKS: Check[] = [
   thirdPartyScriptsParity,
   analyticsBeaconParity,
   sectionOrderParity,
+  // parity sweep — account-area / adversarial / checkout probes
+  sweepFlows,
 ];
 
 /**
@@ -151,9 +203,12 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "cart-interactions-flow": cartInteractionsFlow,
   "not-found-parity": notFoundParity,
   "cookie-cep-modal-cls": cookieCepModalCls,
+  "click-blocker-parity": clickBlockerParity,
+  "first-viewport-ssr": firstViewportSsr,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
+  "sweep-flows": sweepFlows,
   "picture-missing-dims": pictureMissingDims,
   "plp-pagination": plpPagination,
   "pdp-breadcrumbs": pdpBreadcrumbs,
@@ -187,6 +242,7 @@ export const FLOW_DEPENDENT_CHECKS: ReadonlySet<string> = new Set([
   "login-flow",
   "spa-navigation-flow",
   "serverfn-hover-flood",
+  "sweep-flows",
 ]);
 
 /**
@@ -219,8 +275,10 @@ export function getCheckByName(name: string): Check | undefined {
  * each check completes — callers (e.g. `runCommand`'s shutdown path)
  * hold a reference to it so a SIGINT/timeout mid-pipeline still has
  * access to whatever checks finished before the interrupt. The push
- * happens in the per-check `.then()` so ordering reflects completion
- * order, not declaration order. Review feedback on PR #59.
+ * happens as each check completes (so a crash keeps what finished), and
+ * once the whole set is done the array is reordered IN PLACE to
+ * registration order: completion order varies with network timing, and
+ * `checks[]`, the issues derived from it and the JSONL stream must not.
  *
  * `checkFilter`, if provided (M3 module selection — `--only`/`--skip`),
  * narrows the check set to run: only checks whose registered name is in
@@ -231,35 +289,61 @@ export function getCheckByName(name: string): Check | undefined {
  * since a check's `CheckResult.name` is only known after it runs.
  * `undefined` (the default) preserves the full `ALL_CHECKS` behavior.
  */
+/**
+ * One check, with its own synchronous time. That part runs inside the call and blocks the event
+ * loop for every sibling, so it is measured here: `Date.now() - start` taken after an await also
+ * contains the synchronous work of every check registered after this one (they all start in the
+ * same tick). A check that took 1 ms read as 57 s, and the slowest-checks list pointed at the
+ * wrong check.
+ */
+export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
+  const t0 = performance.now();
+  const pending = withHealthyCand(check)(ctx);
+  const syncMs = Math.round(performance.now() - t0);
+  const r = await pending;
+  return { ...r, durationMs: r.durationMs || syncMs, syncMs };
+}
+
 export async function runAllChecks(
   ctx: CheckContext,
   outResults?: CheckResult[],
   checkFilter?: Set<string>,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = outResults ?? [];
+  // A filter arrives in the caller's order (a Set of names, CLI order); the result order must not.
   const checksToRun = checkFilter
     ? Array.from(checkFilter)
         .map((name) => getCheckByName(name))
         .filter((c): c is Check => c !== undefined)
+        .sort((a, b) => ALL_CHECKS.indexOf(a) - ALL_CHECKS.indexOf(b))
     : ALL_CHECKS;
+  const rank = new Map<CheckResult, number>();
+  const push = (r: CheckResult, i: number) => {
+    rank.set(r, i);
+    results.push(r);
+  };
   await Promise.all(
-    checksToRun.map(async (check) => {
+    checksToRun.map(async (check, i) => {
       const start = Date.now();
       try {
-        const r = await check(ctx);
-        results.push({ ...r, durationMs: r.durationMs || Date.now() - start });
+        push(await runCheckTimed(check, ctx), i);
       } catch (err) {
-        results.push({
-          name: check.name || "anonymous-check",
-          status: "fail",
-          severity: "medium",
-          durationMs: Date.now() - start,
-          summary: `check threw: ${(err as Error).message}`,
-          issues: [],
-        });
+        push(
+          {
+            name: check.name || "anonymous-check",
+            status: "fail",
+            severity: "medium",
+            durationMs: Date.now() - start,
+            summary: `check threw: ${(err as Error).message}`,
+            issues: [],
+          },
+          i,
+        );
       }
     }),
   );
+  // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
+  results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
   return results;
 }
 

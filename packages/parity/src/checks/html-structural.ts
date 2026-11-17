@@ -1,17 +1,110 @@
+import * as cheerio from "cheerio";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
+import { hostsOf, linkInventory, multisetDiff } from "../diff/inventory.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
+import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
+import { tagManagerAbsentOnCand, tagManagerVendorOrigins } from "./lib/tag-manager.ts";
+import { TOLERANCES } from "./tolerances.ts";
+
+const COUNT_TOLERANCE = TOLERANCES.imagesDom.domCountTolerance.value;
 
 export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
+  /** page key → per-tag vendor-origin deltas excluded from the count on a staging host. */
+  const vendorDeltas: Array<{ page: string; lines: string[] }> = [];
+  /** page key → tag-manager vendor scripts excluded from the count (container absent on cand). */
+  const tagManagerDeltas: Array<{ page: string; lines: string[] }> = [];
+
+  /** page key → count deltas not judged because the page appends content on scroll. */
+  const unboundedDeltas: Array<{ page: string; summary: string }> = [];
 
   for (const pair of pairs) {
     const prodSnap = snapshotDom(pair.prod.html ?? "");
     const candSnap = snapshotDom(pair.cand.html ?? "");
-    const diff = diffDom(prodSnap, candSnap, { countTolerance: 2 });
+    const diff = diffDom(prodSnap, candSnap, { countTolerance: COUNT_TOLERANCE });
+
+    // On a staging host, vendors licensed per domain (pixels, anti-fraud, checkout SDKs like
+    // Trinio's iframe) mount on prod and stay silent on cand, and each one drops its own
+    // <script>/<iframe> into the DOM. Counted raw, that is a `high` on every page that flips by
+    // itself on the domain switch. Count only what the site itself ships (inline, relative, or on
+    // either side's own domain); the vendor delta is reported once, inconclusive, with the origins.
+    if (staging) {
+      const site = new Set(
+        [pair.prod, pair.cand].map((p) => hostDomain(p.finalUrl || p.url)).filter(Boolean),
+      );
+      const lines: string[] = [];
+      for (const tag of ["scripts", "iframes"] as const) {
+        const prod = embeds(pair.prod.html ?? "", tag, site);
+        const cand = embeds(pair.cand.html ?? "", tag, site);
+        // Inline <script>s that prod has and a staging cand lacks are the tag manager's and the
+        // pixels' (`fbq` init, dataLayer pushes, custom HTML tags): prod carries dozens, the
+        // candidate without the container none, and they cannot be told from the site's own inline
+        // state. Counted, `scripts: 81→7` was a `high` on every page while the same pass said the
+        // third-party scripts were "not counted". Only the prod-side surplus is set aside; inline
+        // scripts cand has MORE of, and every script with a first-party `src`, still count.
+        const inlineLost = tag === "scripts" ? Math.max(0, prod.inline - cand.inline) : 0;
+        prod.firstParty -= inlineLost;
+        delete diff.countsDelta[tag];
+        const d = cand.firstParty - prod.firstParty;
+        if (Math.abs(d) > COUNT_TOLERANCE) {
+          diff.countsDelta[tag] = { prod: prod.firstParty, cand: cand.firstParty, delta: d };
+        }
+        const vendorLine = originDelta(prod.vendor, cand.vendor);
+        const inlineLine = inlineLost > 0 ? `(inline) ×${prod.inline}→${cand.inline}` : null;
+        const both = [vendorLine, inlineLine].filter(Boolean).join(", ");
+        if (both) lines.push(`${tag}: ${both}`);
+      }
+      if (lines.length > 0) vendorDeltas.push({ page: pair.key, lines });
+    } else if (tagManagerAbsentOnCand(pair.prod, pair.cand)) {
+      // Same cause as analytics-beacon:tag-manager-absent, third time: each tag the container never
+      // injected is one fewer <script>, so `scripts: 26→4` is mostly the container's absence. Take
+      // out only the scripts of analytics/marketing vendors the container loads (per origin, no
+      // more than cand lacks); inline scripts the container writes cannot be attributed and stay
+      // counted, so a large unexplained gap still fails. Listed once, below.
+      const vendors = tagManagerVendorOrigins(pair.prod);
+      const site = new Set(
+        [pair.prod, pair.cand].map((p) => hostDomain(p.finalUrl || p.url)).filter(Boolean),
+      );
+      const prod = embeds(pair.prod.html ?? "", "scripts", site);
+      const cand = embeds(pair.cand.html ?? "", "scripts", site);
+      const lines: string[] = [];
+      let lost = 0;
+      for (const [origin, n] of prod.vendor) {
+        const gone = Math.max(0, n - (cand.vendor.get(origin) ?? 0));
+        if (!vendors.has(origin) || gone === 0) continue;
+        lost += gone;
+        lines.push(`${origin} ×${n}→${cand.vendor.get(origin) ?? 0}`);
+      }
+      const tag = "scripts" as const; // computed key: same shape the staging branch deletes with
+      const scripts = diff.countsDelta[tag];
+      if (lost > 0 && scripts) {
+        const delta = scripts.delta + lost;
+        if (Math.abs(delta) > COUNT_TOLERANCE) {
+          diff.countsDelta[tag] = { prod: scripts.prod - lost, cand: scripts.cand, delta };
+        } else {
+          delete diff.countsDelta[tag];
+        }
+        tagManagerDeltas.push({ page: pair.key, lines });
+      }
+    }
+
+    // Counts on a page that appends content as it is scrolled measure how many batches the capture
+    // let land. Even with both sides stopped at the cap, one in-flight batch may or may not have
+    // landed at snapshot time, so the counts are never compared here: one note, inconclusive.
+    if (pairIsUnbounded(pair) && Object.keys(diff.countsDelta).length > 0) {
+      const summary = Object.entries(diff.countsDelta)
+        .map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`)
+        .join(", ");
+      unboundedDeltas.push({ page: pair.key, summary });
+      diff.countsDelta = {};
+    }
 
     // Split the count deltas: structural tags (h1/forms/buttons/…) are a
     // reliable regression signal, but `imgs` (and to a lesser degree `links`)
@@ -36,6 +129,15 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         page: pair.key,
         check: "html-structural-diff",
         summary: `Contagem de elementos divergente em ${pair.key}: ${summary}`,
+        ...(() => {
+          const details = [
+            staging
+              ? "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors."
+              : "",
+            structural.some(([k]) => k === "links") ? whichLinks(pair.prod, pair.cand) : "",
+          ].filter(Boolean);
+          return details.length ? { details: details.join("\n") } : {};
+        })(),
         evidence: [
           { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
           { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
@@ -77,6 +179,45 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     }
   }
 
+  if (vendorDeltas.length > 0) {
+    issues.push({
+      id: "html-structural:staging-vendors",
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: vendorDeltas[0]!.page,
+      check: "html-structural-diff",
+      summary: `Scripts/iframes de terceiros divergentes em ${vendorDeltas.length} página(s) — não contados (cand em host de staging)`,
+      details: `${vendorDeltas.map((v) => `${v.page}\n  ${v.lines.join("\n  ")}`).join("\n")}\n\n${STAGING_NOTE}`,
+    });
+  }
+
+  for (const u of unboundedDeltas) {
+    issues.push({
+      id: `html-structural:counts-unbounded:${u.page}`,
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: u.page,
+      check: "html-structural-diff",
+      summary: `Contagem de elementos não comparada em ${u.page}: a página acrescenta conteúdo ao rolar (${u.summary})`,
+      details: `${UNBOUNDED_NOTE}. Element counts are not a verdict here: re-check the page with the same number of items on both sides.`,
+    });
+  }
+
+  if (tagManagerDeltas.length > 0) {
+    issues.push({
+      id: "html-structural:tag-manager-scripts",
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: tagManagerDeltas[0]!.page,
+      check: "html-structural-diff",
+      summary: `Scripts de vendors do tag manager ausentes em ${tagManagerDeltas.length} página(s) — descontados da contagem (tag manager ausente no candidato)`,
+      details: `${tagManagerDeltas.map((v) => `${v.page}\n  ${v.lines.join("\n  ")}`).join("\n")}\n\nMesma causa de analytics-beacon:tag-manager-absent: o container não carregou no candidato, então as tags que ele injetaria não existem. Scripts inline escritos pelo container não são atribuídos e continuam na contagem.`,
+    });
+  }
+
   const hasBlocking = issues.some((i) => i.severity === "high" && !i.inconclusive);
   return {
     name: "html-structural-diff",
@@ -85,5 +226,95 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     summary: `${issues.length} divergência(s) estrutural(is) detectada(s)`,
     issues,
+    // Both inconclusive issues below are side notes on pages this check DID judge (render-strategy
+    // img counts, staging vendors it already excluded from the count) — not "could not judge".
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.map((p) => p.key),
+      issues,
+      informational: (i) =>
+        i.id.startsWith("html-structural:counts-informational:") ||
+        i.id === "html-structural:staging-vendors",
+    }),
   };
+}
+
+const WHICH_LINKS = 10;
+
+/**
+ * The count says `links: 216→190`; a fixer needs to know WHICH ones. Multiset diff of the
+ * normalised hrefs (own host, hash, trailing slash and tracking params removed), first
+ * 10 each way, so the report already answers it without a second tool (`parity probe
+ * --links` gives the full list, scoped).
+ */
+function whichLinks(
+  prod: { html?: string; finalUrl?: string; url: string },
+  cand: { html?: string; finalUrl?: string; url: string },
+): string {
+  const ownHosts = hostsOf(prod.finalUrl || prod.url, cand.finalUrl || cand.url);
+  const d = multisetDiff(
+    linkInventory(prod.html ?? "", { ownHosts }).items,
+    linkInventory(cand.html ?? "", { ownHosts }).items,
+  );
+  const fmt = (xs: typeof d.missingOnCand) =>
+    xs
+      .slice(0, WHICH_LINKS)
+      .map((x) => x.item)
+      .join(", ") + (xs.length > WHICH_LINKS ? `, … +${xs.length - WHICH_LINKS} more` : "");
+  const lines = [
+    d.missingOnCand.length ? `links only on prod (${d.missingOnCand.length}): ${fmt(d.missingOnCand)}` : "",
+    d.extraOnCand.length ? `links only on cand (${d.extraOnCand.length}): ${fmt(d.extraOnCand)}` : "",
+  ].filter(Boolean);
+  return lines.join("\n");
+}
+
+function hostDomain(url: string): string | null {
+  try {
+    return registrableDomain(new URL(url).hostname);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Split a page's <script>/<iframe> into what the site ships and what a vendor put there. Inline and
+ * `data:` scripts are the site's own (framework state, deco runtime). A src-less iframe is the
+ * opposite: sites render iframes with a src, vendors (pixels, consent, ads) inject blank ones to
+ * sandbox themselves — so it goes to the vendor bucket, keyed "(sem src)".
+ */
+function embeds(
+  html: string,
+  tag: "scripts" | "iframes",
+  site: Set<string | null>,
+): { firstParty: number; inline: number; vendor: Map<string, number> } {
+  const $ = cheerio.load(html);
+  let firstParty = 0;
+  let inline = 0;
+  const vendor = new Map<string, number>();
+  $(tag === "scripts" ? "script" : "iframe").each((_, el) => {
+    const src = ($(el).attr("src") ?? "").trim();
+    let origin: string | null;
+    if (!src || src === "about:blank") origin = tag === "scripts" ? null : "(sem src)";
+    else if (/^(data|blob|javascript):/i.test(src) || !/^(https?:)?\/\//i.test(src)) origin = null;
+    else {
+      const d = hostDomain(src.startsWith("//") ? `https:${src}` : src);
+      origin = d && !site.has(d) ? d : null;
+    }
+    if (origin == null) {
+      firstParty++;
+      if (tag === "scripts" && !src) inline++;
+    } else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
+  });
+  return { firstParty, inline, vendor };
+}
+
+/** `checkout.trinio.co ×1→0, criteo.com ×2→1` — only the origins whose counts differ. */
+function originDelta(prod: Map<string, number>, cand: Map<string, number>): string | null {
+  const parts: string[] = [];
+  for (const origin of new Set([...prod.keys(), ...cand.keys()])) {
+    const p = prod.get(origin) ?? 0;
+    const c = cand.get(origin) ?? 0;
+    if (p !== c) parts.push(`${origin} ×${p}→${c}`);
+  }
+  return parts.length > 0 ? parts.join(", ") : null;
 }

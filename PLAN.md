@@ -297,6 +297,14 @@ route itself lands in each target's template, not here.
 it: port → bench → deltas → fix → bench, until deltas are under budget. A human
 enters at page acceptance. This is what turns days per page into hours per store.
 
+**The reference is captured once, not every cycle.** In that loop prod does not move, yet each
+measure recaptured it: half the capture time, plus prod's own run-to-run noise in every
+comparison. `parity run --record` followed by `parity run --cand … --golden <dir>` captures prod
+once and measures only cand afterwards; prod-origin fetches by the checks come from the same
+recording, and a request it never saw is reported as stale rather than fetched. The recording's
+age is printed, and a week-old one warns. The fix loops that use `section`, `states`, `heatmap`
+and `bench` still recapture prod (`NEXT.md` §22).
+
 ### 4.2 · Assets that compound (P2)
 
 The only mechanism that makes the tenth migration cheaper than the first.
@@ -429,7 +437,7 @@ Content entry is the second-largest human cost after visual judgement.
   until the client opens the page), dispatches `cms-writer` one entry at a time,
   and verifies the page actually renders what was written. Writing to `main` is
   not available to it: promoting content is a human action in the Admin.
-- **The write path is its own package** — `@decocms/vtex-cms` (`packages/vtex-cms`,
+- **The write path is its own package** — `@decocms/vtex-cms` (the `decocms/vtex-cms` repo,
   mounted as `parity cms`), usable without parity or the VTEX toolbelt. Its
   branch, export/import and history commands are the Admin UI's own API calls,
   and because the platform validates almost nothing server-side, each repeats
@@ -530,6 +538,15 @@ diverge from. parity ships no kanban.
   as `content`, which silently dropped the whole `e2e` module — 0 criticals
   reported on a store that had 10. `catalog-only` is still unbuilt; add it only
   if a run needs it.
+- **Compared / passed counts and a tolerance table — shipped (first cut).** The report
+  could only list failures, so "142 of 147 pairs passed" was unsayable and an empty run read
+  like a clean one. Checks with an unambiguous unit now report `compared` / `passed` /
+  `inconclusive` / `unit`, summed per module one row per unit and rendered in the CLI, HTML
+  and PR comment (`—` when a check does not count, `nothing compared` when it counted zero);
+  the score and findings are untouched. Every pass/fail tolerance in `src/checks` and
+  `src/diff` moved into `src/checks/tolerances.ts` with a unit, a basis (`measured` / `spec`
+  / `assumed`) and a note. Still open: the remaining checks (`NEXT.md` #21), counts in the
+  deck.
 - Provenance on every issue: which check, which sample, which side, which
   artifact. Mostly true today. Make the report refuse a claim without a receipt.
 - ~~Replace the `runner` prose-with-a-JSON-tail contract~~ — **done.** Every
@@ -584,7 +601,7 @@ written to the plan:
 | Elapsed time per store | about a month | days |
 | Components reused from the library vs built | 0 | rising, store over store |
 | Compute cost per store | unmeasured | tracked, and the dominant cost line |
-| Score delta across two runs of unchanged code | unmeasured | <1 point |
+| Score delta across two runs of unchanged code | 0 for the same input replayed twice (`tests/determinism/`, enforced); two live captures of an unchanged site still unmeasured | <1 point |
 
 If Arc 1 does not move the first metric, the ordering in §4 is wrong.
 
@@ -606,6 +623,10 @@ be reconstructed afterwards:
 (3) and (4) are also the evaluation substrate for any agent that has to operate a
 storefront it did not build. Build the collection paths now; they cost little
 during a migration and cannot be backfilled.
+
+The collection path for (3) now exists: `parity run --record` saves a run's checked input,
+`parity replay` re-runs the checks on it with no browser, and `tests/corpus/corpus.test.ts` replays a
+reviewed corpus kept in a separate private repository. The corpus itself still has to be filled.
 
 ## 8. The landing page
 

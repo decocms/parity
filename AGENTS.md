@@ -30,7 +30,8 @@ which one you are changing.
 | Changing… | Goes in |
 | --- | --- |
 | Capture, checks, reports, the `parity` command surface | `packages/parity/` — obey `packages/parity/AGENTS.md`; a `feat` PR that changes the CLI surface must update `packages/parity/docs/` |
-| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | `packages/vtex-cms/` — its `README.md` is the reference; parity only mounts the command tree |
+| Reading/writing VTEX Content Platform entries (`parity cms` / `vtex-cms`) | **Not this repo** — the `decocms/vtex-cms` repo, published as `@decocms/vtex-cms`; its `README.md` is the reference. Parity depends on it from npm and only mounts the command tree (`packages/parity/src/cli.ts`) |
+| Moving a product catalog between commerce platforms (`parity catalog` / `catalog`) | `packages/catalog/` — sources and targets are independent modules joined by `src/model.ts`; a module never imports another (`tests/boundaries.test.ts`). Its `README.md` is the reference; parity only mounts the command tree |
 | How a migration is *orchestrated* (phases, agent roles, prompts, knowledge) | root `skills/` + `agents/` + `commands/` + `hooks/` |
 
 ## Map
@@ -50,13 +51,22 @@ packages/parity/src/
   learned/          learned-selectors lifecycle (origin, staleness, promotion)
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
 
-packages/vtex-cms/src/  VTEX Content Platform CLI (the only write path to a target CMS);
-                        standalone bin `vtex-cms`, mounted in parity as `parity cms`
+@decocms/vtex-cms       VTEX Content Platform CLI (the only write path to a target CMS);
+                        an npm dependency from the decocms/vtex-cms repo — standalone bin
+                        `vtex-cms`, mounted in parity as `parity cms`
+
+packages/catalog/src/   catalog migration CLI (the only write path to a target commerce catalog);
+  model.ts              the canonical catalog — the one contract between sources and targets
+  engine/               plan (hash diff), load (levels, manifest, resume), verify, rollback
+  sources/<name>/       platform → canonical (vtex)
+  targets/<name>/       canonical → platform writes (nuvemshop)
+  sinks/<name>/         storefront assets (deco-tanstack)
+                        standalone bin `catalog`, mounted in parity as `parity catalog`
 
 root/
   skills/migration-orchestrator/SKILL.md   the phase router — entry point, ~200 lines
   skills/migration-orchestrator/phases/*.md  one file per phase, loaded by path
-  skills/migration-discovery|parity-validation|issue-loop|stakeholder-report/
+  skills/migration-discovery|parity-validation|board-task-writing|stakeholder-report/
   skills/source-*/  · skills/target-*/     per-stack playbooks, loaded by explicit path
   skills/knowledge/**                      vendorized framework knowledge (see below)
   agents/*.md                              one subagent per file (front-matter: name, model, tools)
@@ -72,6 +82,9 @@ root/
   `bun install`, then `bun run build | check | test | lint | fmt` (each delegates
   with `--filter='./packages/*'`). Just the CLI:
   `bun run --filter=./packages/parity <script>`.
+- **To run parity against a local `vtex-cms` checkout**, `bun link` in that checkout,
+  then `bun link @decocms/vtex-cms` in `packages/parity`. Otherwise parity runs the
+  version pinned in `bun.lock`; `bun update @decocms/vtex-cms` moves it.
 - **The plugin layer has no build step.** Agents/skills/commands are Markdown +
   YAML front-matter, read by Claude Code directly. Validate by reading, plus
   `bun run check-refs`.
@@ -161,8 +174,18 @@ root/
   of its changes the target already has. A reconcile round advances
   `source.reconciledTo`, never `snapshot` — refreshing the cut on a resume
   silently discards everything between the real start and now.
-- `as-is` and `upgrade` are **user decisions**. An agent that sets them itself is
-  how a real gap disappears from view.
+- `as-is` and `upgrade` are **user decisions**, unless the user delegated them in the
+  run contract (`state.autonomy.decisions: "delegated"`, granted explicitly in the one
+  confirmation at the end of `discovery`, never assumed). A delegated decision is
+  **recorded, never silent**: a `decision` event and a `state.decisions` entry with
+  `delegated: true` and its reason, the plan row's `--note`, and its own heading in
+  the final report, so it can be reviewed and reversed. An agent that sets them with
+  no grant is how a real gap disappears from view.
+- **An autonomous run never ends a turn with a question.** After the contract is
+  confirmed, each former "ask the user" is contract-covered, a judgement call (decided
+  by the policy and logged, or parked) or a hard stop (parked in
+  `.parity/questions.jsonl`). The phase files tag these `[ask:contract]`,
+  `[ask:judgement]`, `[ask:hard-stop]`; a test fails on an untagged ask.
 - Deferred work is **said out loud**, never silently dropped. `stage` and the
   triager's `deferred` list exist for this.
 - Output artifacts (commits, PRs, issues, code comments) are **English**.

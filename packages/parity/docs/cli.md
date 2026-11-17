@@ -6,36 +6,50 @@
 | `parity pr` | CI/CD entry point: PR-preview vs prod, emits Markdown comment |
 | `parity audit` | Single-site absolute audit (console + vitals + SEO + images) |
 | `parity e2e` | Single-site functional end-to-end: all flows + all checks |
+| `parity sweep` | Monthly QA sweep of one site: bounded whole-site crawl + all flows + logged-in area + adversarial probes + checkout to Pix; trend vs the previous sweep; cards on the Studio board (`sweep file`); control-plane cron payload (`sweep schedule`) |
+| `parity qa file` | File any list of findings (`Issue[]`) as Studio board cards through the same core as `sweep file` (card review, grouping, evidence, regression specs, update instead of duplicate), without a summary card — a migration's triage and pixel-gate findings. See [`sweep.md`](./sweep.md#one-qa-two-modes) |
 | `parity journey` | CI-friendly: only the purchase journey, with JUnit / GitHub annotations |
 | `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
 | `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
 | `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. `parity cache-gap` is a deprecated alias |
-| `parity serve` | Local HTTP server with iframe proxy so side-by-side tab works for any site |
-| `parity report` | Reopen a saved run's HTML report. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
+| `parity loadtest` | Constant-arrival-rate HTTP load (no browser) over sitemap paths, rotating device UAs so every cache segment is warmed; latency, status mix and hit rate per segment / device / path kind ([below](#parity-loadtest--throughput-and-per-segment-warmup)) |
+| `parity serve` | **Deprecated.** Local HTTP server for a run directory; it existed for the report's Side-by-side tab, which moved to `parity cockpit`. Use `parity report <runId>` to open a report |
+| `parity report` | Open a saved run's HTML report (`<runId>` or the run directory), rendering `report.html` from `report.json` first if the run has none. With `--section <name>`: extract one tab to stdout. With `--deck`: render the presentation deck instead |
 | `parity baseline diff` | Compare a run against a saved baseline. `parity compare` is a deprecated alias |
 | `parity baseline` | Manage baselines (`set`, `list`, `diff`, `unset`) |
+| `parity accept` | Record findings the USER accepted as-is (`add`, `list`, `remove`) — out of the headline score, kept in `rawScore` ([below](#accepted-findings-parity-accept-481)) |
+| `parity replay` | Re-run the checks on a `--record` recording with no browser; `--expect` / `--update-expected` pin the outcome in `expected.json` ([below](#parity-replay--re-run-the-checks-on-a-recording)) |
 | `parity list` | List saved runs |
 | `parity list modules` | List the 8 selectable check modules (`--only`/`--skip` targets), with `--json` |
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
+| `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff) |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
+| `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task |
+| `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
+| `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
+| `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
+| `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
 | `parity plan page` | Per-page worksheet: what to build, what to validate, what is deliberately divergent, with a runnable `parity section` per checkable component (`--cand`, `--json`) |
-| `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
+| `parity plan board` | Per-page kanban: every sampled page in a derived lane (triage \| backlog \| building \| review \| done) plus what blocks it (`--cand`, `--json`; repeat `--dir` to merge scoped plans). `--board studio` mirrors one card per page into the deco Studio task board (`--repo`, `--fixes`) |
 | `parity plan notes` | Read the client's comments off the Studio cards (the input channel), or `--post` a confirmation back (`--page`, `--json`) |
 | `parity studio tasks` | List the Studio task board, most urgent first; done/archived/merged hidden unless `--all` (`--status`, `--repo`, `--type`, `--search`, `--limit`, `--json`) |
 | `parity studio show <task>` | One task in full — description, linked PRs, open comments. `<task>` is the board number (`#471`) or the id |
@@ -53,6 +67,7 @@
 | `parity cms import <dir>` | `push` every entry file in a directory onto a branch, skipping the unchanged ones — the way back from `export` |
 | `parity cms open` | Print (and at a terminal, open) the Admin URL for an entry on a branch |
 | `parity cms stores` · `status` · `log` · `locales` · `schema ls` | Read-only views of what the Admin shows: stores, what a branch would change on merge, an entry's history (`pull --version-id` fetches a past version for `restore`), locales, published schema versions |
+| `parity cms webops env ls\|get\|set\|rm` · `webops deploys ls\|show` · `webops redeploy` | The FastStore WebOps project's environment variables (credentials masked) builds with their step logs, and a production rebuild so new values take effect — writes are dry runs unless `--yes` |
 | `parity cms doctor` | Sections the repo declares vs. published on the account — catches the silent "commits fine, renders nothing" failure |
 | `parity cms ls` | List Content Platform entries, or branches with `--branches` |
 | `parity cms pull` | Write one entry to a local JSON file, in the authoring shape |
@@ -61,7 +76,7 @@
 | `parity cms rm` | Delete an entry — with `--branch`, marked for deletion on merge (reviewable); without, everywhere now |
 | `parity cms undo` | Deprecated — deletes rather than reverts; use `rm` or `restore` |
 
-`parity cms` is the standalone [`vtex-cms`](../../vtex-cms/README.md) CLI (`@decocms/vtex-cms`)
+`parity cms` is the standalone [`vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms) CLI (`@decocms/vtex-cms`)
 mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Missing selectors (#72)
@@ -93,17 +108,22 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 
 | caveat | Why it matters |
 | --- | --- |
-| `cand-dev-server` / `prod-dev-server` | A dev server has no minification and no edge cache — vitals, cache and bundle numbers are not comparable to production |
+| `cand-dev-server` / `prod-dev-server` | A dev server has no minification and no edge cache — vitals, cache and bundle numbers are not comparable to production. For cand, the cache, network-volume, vitals, Lighthouse-performance and CLS findings are filed `inconclusive` (kept, out of the score) when the captures also show the dev toolchain (`/@vite/client`, HMR, raw `/src/*.tsx`…) |
+| `cand-local-build` (info) | cand is on localhost but the captures show no dev toolchain: a production build served locally. Its findings are judged like any remote host's |
 | `paths-differ` | Paired pages live at different paths, so the visual module is comparing different content, not two renderings of the same thing |
-| `llm-disabled` | Visual diff and issue ranking were skipped — no visual findings does **not** mean visual parity |
+| `llm-disabled` | Top-issue ranking fell back to the deterministic merge. The visual module does not use an LLM and ran normally |
 | `checks-skipped` | A skipped check is not a passing check |
 | `partial-run` | The run was interrupted; what did not run did not pass |
+| `prod-mixed-variants` / `cand-mixed-variants` | That side was served more than one build in one run (an A/B split, e.g. Fresh vs TanStack) — see [Pinning an A/B variant](#pinning-an-ab-variant-on-parity-run---prod-cookie---prod-header) |
+| `prod-pages-not-captured` / `cand-pages-not-captured` | Those pages recorded no HTTP answer (status 0 — a timeout or refused connection, typically a cold dev server). The summary lists the paths. They were not measured: page-pair checks withheld them as inconclusive, so the score is optimistic by exactly those pages |
+| `cand-degraded` | A local candidate got worse DURING the run (a dev server whose loaders wedge after aborted requests answers with truncated pages). Priming records each URL's status, document bytes and time while the server is fresh; after the passes every primed URL is re-requested once, sequentially, and compared. Degraded = no answer / a 5xx priming did not see / a document under 25% of its primed size on one URL, or 5x-and-5s slower on at least two. The candidate captures that carry their own evidence (same comparison on the capture's document) are withheld from every check as `inconclusive` (`PageCapture.candDegraded`, recorded, so `parity replay` agrees); other captures are judged as usual. Local candidates only. `report.json.candHealth` has the baselines count and per-URL before/after |
+| `prod-ab-unpinned` (info) | Prod set an A/B cookie (`_deco_bucket`, `*abtest*`, …) and no prod pin was given: every page came from one build, but which one was luck |
 
 The field is absent when a run has none. Findings whose validity depends on one of these are
 marked `inconclusive`, which already keeps them out of the score (`engine/verdict.ts`) and off the
 blocking path — see the SSR / no-JS row in `docs/checks.md`.
 
-| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`skipped` in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
+| `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`as-is`/`upgrade`/`skipped`/`vanished` (`vanished` requires `--note`) in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
 | `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
 | `parity prompt` | Export issues as a Markdown prompt for any LLM |
 | `parity explain` | LLM deep-dive on a specific issue (needs API key) |
@@ -131,7 +151,9 @@ For an inconclusive run:
   indistinguishable from "evidence, all good".
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
-`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case.
+`partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
+a run whose `--pages` pairs were not measured as requested (#480, [below](#requested-pairs-are-verified-against-what-was-measured-issue-480)).
+Its checks judged other pages, so it has no result for the pages that were asked for.
 
 The same rule holds one level down, in the instruments: geometry that compared
 nothing reports [`INCONCLUSIVE`](#--box-tree--the-numeric-geometry-diff) instead
@@ -144,10 +166,10 @@ red one does, at every level.
 
 - `flows=purchase-journey, viewports=mobile,desktop`
 - `vitals-pages=10` — auto-sampled extra sitemap pages; see the noise/scoping note below
-- `visual-pages=5` (auto-zeroed when no LLM provider available, unless `--pages`/`--pages-file` was explicitly set — explicit page selection still gets the prod/cand screenshot + pixelmatch heatmap capture even without an LLM verdict)
+- `visual-pages=5` (heatmap engine — runs with or without an LLM provider)
 - `auto-selectors=ON` (if LLM available)
-- `learn=ON, cache=ON, visual-diff=ON`
-- `warmup=OFF, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
+- `learn=ON, visual-diff=ON`
+- `warmup=OFF, vitals warm=ON, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
   blocking-severity issue is present — no extra flag needed)
 
 ## Flag convention
@@ -162,7 +184,11 @@ red one does, at every level.
 | `--fail-on <severities>` | Comma-separated severities that flip the exit code to 1 (default: `critical`). Always active — no `--ci` flag needed to enable it. |
 | `--vitals-pages <n>` | Extra sitemap-sampled pages crawled for Vitals coverage, on top of `--flows`/`--pages` (default 10) — auto-sampled and can add significant unrelated noise to findings; pass `0` to scope the run to only the pages you explicitly requested |
 | `--timeout <minutes>` | Hard wall-clock budget for the whole run; writes a partial report on expiry |
-| `--llm-timeout <seconds>` | Per-call budget for the LLM aggregation pass |
+| `--html` | Also write `report.html`. Off by default: the run writes `report.json` only and prints `parity report <runDir>`, which renders the HTML from `report.json` when someone wants to look. `--open` implies it |
+| `--open` | Write `report.html` and open it when the run ends |
+| `--keep-runs <n>` | After a completed run, delete all but the `n` newest runs of the same prod/cand host pair under `--output` (default 10; `0` keeps everything). Never touches the current run, a run a baseline was cut from, other host pairs, or a dir without a readable `report.json`. Prints the ids it removed |
+| `--timings` | After the run, print where the capture time went: one line per capture (navigation, load, networkidle, settle, probes, scroll with its skeleton wait, post-scroll, screenshot, box tree, HTML), the stage totals summed across captures, the concurrency reached, the slowest flow steps and the slowest checks. The data is always recorded: `report.json` `timings.phases` (one line per phase, `cand-health` split out of `checks`), `timings.captures[]` (one row per capture with its stages), `flowCaptures[].pages[].timings` and `checks[].syncMs` (a check's own synchronous time; `durationMs` of a check that does not await also contains the work of every check started after it). See [Measuring where `parity run` spends its time](#measuring-where-parity-run-spends-its-time) |
+| `--llm-timeout <seconds>` | Deprecated, no effect — `topIssues` is ranked deterministically (see `report.json`), so there is no LLM aggregation call left to time out |
 | `--llm <provider>` | Force a provider: `anthropic`, `openrouter`, `claude-code`, or `none` (offline) |
 | `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax) |
 | `--llm-tier-default <tier>` | Default model tier (`haiku`/`sonnet`/`opus`) when a feature has no explicit override |
@@ -178,19 +204,92 @@ providers (`openrouter` uses its own slugs, overridable via
 | `sonnet` | `claude-sonnet-5` |
 | `opus` | `claude-opus-5` |
 
-| `--llm-premium` | Bump the reasoning-heavy features (`explain`/`issue-aggregation`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
+| `--llm-premium` | Bump the reasoning-heavy features (`explain`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
 | `--refresh-selectors` | Bypass the selector-discovery cache and re-run LLM discovery |
 | `--no-learn` | Skip learned-selectors promotion for this run |
-| `--no-cache` | Disable the visual-diff verdict cache |
-| `--clear-cache` | Wipe the visual-diff verdict cache before running |
+| `--no-cache` / `--clear-cache` | Deprecated, no effect: the visual verdict was LLM output worth caching; the heatmap verdict is deterministic, so there is nothing to cache |
 | `--no-visual-diff` | Skip the visual-diff capture/analysis pass entirely |
 | `--max-viewport-concurrency <n>` | How many viewports run in parallel (default 2) — lower this on resource-constrained machines if a full run stalls |
 | `--pages <list>` | Comma-separated paths for deterministic visual-diff coverage instead of sampled sitemap pages. Accepts `prod->cand` pairs — see below. **Scopes the visual-diff + vitals-extra-pages passes only** — see warning below |
 | `--pages-file <path>` | Same as `--pages`, read from a text file (one entry per line, `#` comments). Overrides `--pages` when both are set |
+| `--no-warm` | Don't warm each side's URL before measuring vitals. By default every vitals-measured page (flow pages, `--vitals-pages`, visual-diff captures) is loaded once on **both** sides first, in a throwaway page with the measurement's device and cookies (its own context, so the measured load still has a cold browser cache), so a cold edge/loader/deferred-section cache on whichever side hit the route first isn't reported as a `web-vitals-mobile` or `cookie-cep-modal-cls` regression. Adds roughly one page load per measured page. Ignored under `--bypass-cache`, which measures cold on purpose. `report.json` records it under `vitalsWarmup` (`enabled`, `skippedReason`, `loadsPerPage`, `pages`, `loads`, `failed`, `totalMs`) |
+| `--no-prime-cand` | Don't prime a local dev candidate. When `--cand` is a localhost URL (a Vite-style server that compiles each route and its client modules on first request), `parity run` requests each distinct candidate URL once, **one at a time**, in a real page, with a 90s per-URL cap and no measurement, before each capture pass: `/` before the flows, the extra-vitals pages before that pass, the visual-diff pages (explicit, golden or sitemap-sampled) before that pass. Each URL is primed once per run. Pages a flow discovers on its own (PLP/PDP links) are not primed. Never applies to prod or a non-local candidate. A URL that never answers is recorded and the run continues. Separate from `--no-warm` because it is cand-only, measures nothing, and still runs under `--bypass-cache` (a compile cache is not an HTTP cache). Its cost is its own `prime-cand` line in the timing summary; `report.json.candPrime` records `attempted`, `failedUrls`, `totalMs`, `retried`, `recovered`. Also, for a local candidate, a visual or extra-vitals capture that never answered (status 0 / navigation timeout) is retried **once**, sequentially, after the pass's parallel batch (`PageCapture.retried: true`); a 404/500, prod and remote candidates are never retried, and `--no-prime-cand` does not turn the retry off. If more than a quarter of the warm-up + priming loads (at least two) never answer, the run prints a warning and adds the `cand-cold` run caveat. A local candidate also gets fewer simultaneous captures (2 contexts in the extra-vitals and visual passes, prod keeps 4) and its link/SSR probes wait 60s instead of aborting at 8-15s: an aborted request is what wedges a dev server mid-run (see the `cand-degraded` caveat). `--no-prime-cand` turns off the degradation watch too, since its baseline is the priming |
 | `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
+| `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes, or a cand on a local dev host (`localhost`, `127.0.0.0/8`, `[::1]`, `*.localhost`) with a non-local prod, is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
+| `--record <dir>` | Save the exact input the checks ran on into `<dir>` (new or empty — refused otherwise, before any capture): captures with full page HTML, the resolved config, the visual pass's probes, every screenshot they reference, and the live `fetch` calls the checks made. Does not change the run's result or exit code; if saving fails it warns and the run continues. Layout and caveats in [reports.md](reports.md#--record-a-replayable-copy-of-what-the-checks-saw). **Contains full HTML and screenshots of both sites — never commit it** |
+| `--golden <dir>` | Use the **prod half** of a `--record` recording as the reference and capture only cand; `--prod` becomes optional (it defaults to the recording's). Validated before any browser work, exit 2 on each failure. Details, and what is and is not read from prod, in [`parity run --golden`](#parity-run---golden--capture-only-cand) |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
+| `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
+| `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
+
+### Pinning an A/B variant on `parity run` (`--prod-cookie`, `--prod-header`)
+
+A store mid-migration often A/B-tests its legacy build against the new one on
+the production domain — each fresh browser context is bucketed at random (for
+deco sites, a `_deco_bucket` cookie). `parity run` opens many fresh contexts
+(flows per viewport, vitals pages, visual pass), so without a pin prod is a
+different reference page by page: a Fresh prod page against a TanStack cand
+reports "+3 scripts", a vitals swing and a different checkout, none of which is
+the migration. Seen on oficina.com: prod set `_deco_bucket=worker:50`, one
+browser drew Fresh 8 times in a row while a parity run the same day drew
+TanStack.
+
+Every captured page records which build served it (`flowCaptures[].pages[].variant`:
+`stack` = `fresh` | `tanstack` | `unknown`, plus `signals` — `x-powered-by`,
+`x-deco-platform`, `__FRSH_STATE` / `/_frsh/js` / `island-*.js` for Fresh,
+`$_TSR` for TanStack, `/assets/*.js` (recorded, never decisive), and A/B cookie
+**names**). When one side was served more than one stack in a run:
+
+- `caveats` gets `prod-mixed-variants` — `prod served mixed variants: 4 pages
+  Fresh, 2 TanStack — pin with --prod-cookie/--prod-header`;
+- `html-structural-diff`, `network-summary-delta` and `web-vitals-mobile` do
+  not judge the pairs whose prod and cand stacks differ: each is an
+  `inconclusive` issue naming both stacks instead of a finding. Same-stack pairs
+  are still judged.
+
+A Fresh prod against a TanStack cand with **no** mixing is the normal migration
+and is judged as always — the guard only fires when a side is inconsistent with
+itself.
+
+To pin: ask the site owner for the bucket/fallback cookie or header that forces
+the build you want as the reference (parity cannot guess it — the value is the
+site's routing rule), then pass it on that side:
+
+```bash
+parity run --prod https://www.example.com --cand https://example.deco.site \
+  --prod-cookie '<bucket-cookie>=<value-that-forces-the-legacy-build>'
+# or, if the edge routes on a header:
+parity run --prod https://www.example.com --cand https://example.deco.site \
+  --prod-header '<Header-Name>: <value>'
+```
+
+Or once, in `.parityrc.json` (CLI flags are added after, and override a file
+entry of the same name):
+
+```json
+{ "pin": { "prod": { "cookies": ["<bucket-cookie>=<value>"], "headers": [] } } }
+```
+
+The pin reaches the flow contexts, the vitals-page and visual-pass contexts,
+the vitals warm-up's throwaway context, the pre-flight probe, `--warmup`, and
+the home fetch used for profile/platform detection. Not yet: the LLM selector
+discovery pass and the sitemap fetch. Cookies are host-only on the side's host,
+path `/`. Headers go to **every** origin the page loads (Playwright has no
+per-origin header, and request interception would disable the HTTP cache), so
+never pass a credential that way.
+
+Values are redacted: the run log prints `prod pinned: cookie <name>=***`, and
+`report.json.pinned` records only names (`{ prod: { cookies, headers }, cand: … }`).
+HAR files under `har/` record request headers as sent — treat a pinned run's
+HAR like any other artifact carrying session cookies.
+
+Debug artifacts are off by default — nothing in the report reads them — and opt in through env
+vars: `PARITY_HAR=1` records `har/<viewport>-<side>.har` per flow context, `PARITY_TRACE=1` a
+Playwright trace in `traces/`, and `PARITY_KEEP_ARTIFACTS=1` keeps the visual pass's
+`*-prod-repeat.png` noise-floor frames, which are otherwise deleted once the visual check has
+judged them.
 
 ### Comparing pages that live at different paths (`prod->cand`)
 
@@ -254,6 +353,32 @@ To scope which page(s) a flow actually visits:
 `parity run` prints a one-line warning when both `--pages`/`--pages-file` and
 a flows crawl are active in the same run, as a reminder of this split.
 
+### Requested pairs are verified against what was measured (issue #480)
+
+With `--pages`/`--pages-file`, every requested pair × viewport is checked
+against the URL each side actually ended on (the capture's `finalUrl`, after
+redirects). The result is written to `report.json.pagePairs` (`requested`,
+`measured`, `match`), printed as a table at the end of the run, and shown at
+the top of `report.html`. If any pair was not captured, or landed on a
+different page, the run's `verdict.status` is **`inconclusive`** (score 0, in
+report.json and the HTML alike). It lists requested vs measured and **exits 1**
+through the same gate as any inconclusive run. This overrides `.parityignore`
+acceptances (#481): acceptances decide how a measured divergence counts, and
+here the requested pages were not measured. So the run is inconclusive however
+many findings were accepted, `verdict.rawScore` is dropped, and the report lists
+the accepted count without a score. Without
+this check a pair that failed to capture left the report describing whatever
+the flows visited, such as the home page.
+
+Differences that are still the same page don't fail the check: a trailing
+slash, query-param order, query params the site adds on redirect, and
+host-only redirects (http→https, apex→www). A redirect to a different path, or
+one that drops a requested query param, fails it.
+
+Module selection (`--only`) no longer zeroes the visual-diff pass when
+`--pages`/`--pages-file` is set, because that pass is the only one that
+captures the requested pages.
+
 > **Noisy findings? Check `--vitals-pages`.** By default `parity run` auto-samples
 > 10 extra pages from the sitemap for Vitals coverage, beyond whatever
 > `--flows`/`--pages` you explicitly asked for. Those extra pages are a real
@@ -274,7 +399,7 @@ check-name → module direction.
 | --- | --- |
 | `e2e` | Functional flows: purchase journey, search, cart interactions, login, PDP gallery/breadcrumbs, PLP sorting, SPA navigation, server-fn hover flood |
 | `seo` | Meta/SEO parity, deep audit, 404 handling, footer links, pagination, HTTP status |
-| `visual` | Visual regression (LLM Vision), banner aspect ratio, cookie/CEP modal CLS |
+| `visual` | Visual regression (heatmap engine: pixel + box-tree diff, no LLM), banner aspect ratio, cookie/CEP modal CLS |
 | `vitals` | Web Vitals (mobile) |
 | `cache` | Cache-header coverage |
 | `console` | Console error baseline |
@@ -341,6 +466,17 @@ not shrink the flow set (`e2e` alone needs 7 flows, and every other module needs
 Narrowing is not silent either — if an explicit `--flows` leaves a selected module without the
 capture its checks read, the run says which flows were left out.
 
+### `--flows none` — capture no flow
+
+`--flows none` captures no flow at all (an empty `--flows` is still a typo, and `none,plp` keeps `plp`).
+The purchase journey was most of the collect phase (about 2 minutes of a run on a storefront, one
+long chain per viewport), and a loop that names its pages with `--pages` reads everything it judges
+from the visual pass. The checks that read a flow (the whole `e2e` module: purchase journey, cart,
+search, login, SPA navigation, server-function hover flood, sweep) report `skipped`, not `pass`
+(the same status they already had under `--flows homepage`), and the run carries a `flows-skipped`
+caveat so the report says so without anyone reading the command line. Run once **without** `none`
+before sign-off: a loop that never ran the checkout says nothing about the checkout.
+
 ### Adaptive scoring
 
 The verdict score reflects **only the modules that ran**. Run `--only e2e`
@@ -348,13 +484,58 @@ and the score is purely about the e2e checks; add `--only e2e,seo` and the
 composite blends both, weighted by how many page-pairs each module actually
 analyzed (a module that covered more ground counts for more). `report.json`
 carries the full breakdown under `moduleVerdicts` (one entry per module:
-`score`, `status`, severity counts, `checksRun`, `pagesAnalyzed`), and the
+`score`, `status`, severity counts, `checksRun`, `pagesAnalyzed`, and
+`uncappedScore` — the score before the cap at 79, which since score v3 binds
+only on a live critical finding or a check that failed without a finding, not
+on every FAIL), and the
 top-level `verdict.modulesRun` lists which modules contributed. The CLI
-summary prints a `modules: e2e 72 · seo 91 → composite 78` line, `parity pr`'s
+summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)` line per module that has counts, judgements summed over checks rather than distinct pages, and a `no counts yet: …` line for the rest; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
-shows a small score chip per module. Score trend (`previousRun`) only compares
+shows a **Why NN?** table — each module's weight and the points it takes off
+100, the failing checks next to the score, plus the cap when it is what sets the number (see
+[`reports.md`](./reports.md#why-the-score-is-what-it-is)). Score trend (`previousRun`) only compares
 against a prior run that scored the **same module set** — a `--only e2e` run
 is never diffed against a full run's composite.
+
+### Accepted findings: `parity accept` (#481)
+
+Once a migration's remaining gaps are mostly differences the user decided to keep — third-party
+trackers dropped on purpose, rewritten SEO copy, an image CDN swap — the score stops tracking
+remaining work. `parity accept` records each decision as a scoped entry in `.parityignore`'s
+`expectedDivergences` (the same list the visual check already reads, see
+[`config.md`](./config.md#expecteddivergences--decided-not-suppressed-296)):
+
+```bash
+parity accept add --check network --match hotjar.com --note "trackers dropped on purpose"
+parity accept add --check meta-seo-parity --page "/::desktop" --note "home title rewritten by SEO"
+parity accept list           # index · scope · note
+parity accept remove 3       # e.g. a stale one
+```
+
+- Scope = `--check <check|module>` and/or `--id <issueId>`, narrowed by `--page` and `--match`
+  (case-insensitive substring of the summary/details). **No `--page` means every page** — one
+  decision about a tracker should not need one rule per page. Set `--page` (or `--id`) to accept a
+  single occurrence; the same check on another page is still reported.
+- **A `critical` finding is only accepted by its exact `--id`.** A broad rule (`--check network`)
+  is written against today's findings but applies to every later run; a NEW critical that appears
+  under it stays counted, in top issues and in `--fail-on`. `parity accept add` warns about this
+  whenever the rule has no `--id`.
+- `--note` is required, and an unknown check/module name is refused.
+- **This is the user's call.** Agents and the orchestrator never run `parity accept` on their own;
+  accepting is how a real gap disappears from the score.
+
+On `parity run`, matched findings stay in the report, tagged `accepted as-is`, and are left out of
+the headline `verdict.score`, the severity counts, top issues and `--fail-on`. A check whose every
+finding was accepted counts as passing for the headline. `verdict.rawScore` keeps the score with
+them counted, and `report.json.acceptedFindings` carries `{ count, bySeverity, stale }`. The CLI prints
+`score 92/100 · raw 71 · 14 accepted (0 critical, 3 high, 9 medium, 2 low)`, so a total never hides
+what kind of findings were accepted; the HTML dashboard shows the same line under the
+verdict.
+
+An acceptance that matched nothing is listed as **stale** (CLI and HTML) — the difference is gone,
+so remove the entry rather than keep it. It is only judged stale when its scope ran: under
+`--only seo`, a `network` acceptance is not evaluated. Other commands (`vitals`, `cache`) do not
+apply acceptances.
 
 ## Site profile: `--profile` (commerce vs content)
 
@@ -389,14 +570,58 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
 
 ## Visual Diff tab
 
-When `--visual-pages > 0` AND an LLM provider is configured, the report's **Visual Diff** tab shows per page:
+`parity run`'s visual module runs on the **`parity heatmap` engine** — no LLM.
+For each sampled page × viewport (`--visual-pages`, `--pages`) the visual pass
+photographs both sides full-page at `deviceScaleFactor: 1`, takes a second frame
+of prod ~600ms later, and reads both box trees off the same open page. Then:
 
-- prod screenshot · cand screenshot · pixelmatch heatmap, side-by-side
-- list of Deco sections present in prod but missing in cand (auto-detected from `data-section`)
-- semantic differences identified by Claude Vision (region, type, severity, description)
-- one-click "Export visual prompt" — Markdown ready to paste into Claude / ChatGPT to generate the fix
+1. Pixels prod could not reproduce across its own two frames (a carousel that
+   advanced, a marquee) are masked out of both sides.
+2. What is left is diffed at zero tolerance.
+3. Each differing region is named from the box-tree delta under it — element,
+   property, px:
+   `[offset] button "Grab Yours Now!" sits 18px further down than prod (rect.offsetY: 572px → 590px)`.
+   A moved element leaves two regions (where prod has it, where cand put it);
+   both resolve to the same claim and are filed once.
 
-The visual prompt focuses *only* on visual diffs, references the screenshot paths, and includes migration-specific guidance (register section in `setup.ts`, loader shape drift, useDevice hydration, etc).
+Per page the verdict is `pass` (pixel-identical), `diffs`, or `failed` —
+**not compared**: different page sizes, fonts still loading, prod moving over
+more than 20% of its frame, a side the pass never captured. `failed` never counts
+as a pass; a pass that ran but compared nothing reports `visual:nothing-compared`,
+and a run without the pass reports the check as `skipped`.
+
+Not compared is not all "could not tell". **Same width, different height is a
+measured difference**, filed as a real finding, `visual:height:<page>` — `page
+height differs: prod 2171 px, cand 2169 px (Δ -2 px, -0.1%)` — with severity
+scaled to the page's own height: low under 50 px *and* 2% (a margin, rounding),
+high from 10% (a block of content missing or extra), medium between; no critical
+tier. The pixel diff is still skipped for that pair and the page stays `failed`
+(`notComparedKind: "height-differs"`, the reason unchanged), so nothing below the
+first height difference is compared until the heights match. Where both box trees
+are in hand the finding names the first sections (by `data-section`) whose height
+differs; the cause is then found with `parity section --box-tree` per section.
+Different widths, a side the pass never captured and the other reasons stay
+*inconclusive* low issues. Because height findings carry weight, a candidate
+missing half a page no longer scores like one that matches.
+
+The run summary splits the pages the same way:
+`visual: ✖ parityOk=DIFFS · 10 pages · 2 diffs · 2 pass · 6 not compared (height differs: 4, not captured: 1, other: 1)`.
+The HTML report's Visual Diff badges and the visual prompt carry the same split.
+
+Issue severity, per region: `horizontal-overflow` is high; `image-source`
+(the two sides serve images from different hosts) is low; anything else is
+high at ≥ 50,000 differing pixels, medium at ≥ 2,500, low below. Two or more
+items of one list (`…ul[0]>li[N]`) shifted horizontally by the same px are a
+carousel track resting at a different position, not N defects: kept, low.
+
+The **Visual Diff** tab shows per page: prod · cand · diff image, the
+element/property/px list, sections present in prod's DOM but missing in cand,
+and a copy-ready `parity heatmap` command to re-verify one page. Its "LLM prompt
+(visual)" card is the same findings in `parity heatmap`'s report shape, for an
+agent to fix from. `report.json` keeps the old shape — `visualDiff.results[]`
+gains `engine: "heatmap"`, `findings[]`, `diffPixels`, `noiseFloorPixels`,
+`maskedCoverage` and `reason`; `differences[]` stays empty on heatmap pages, and
+reports written before this still render their LLM `differences`.
 
 ### `--box-tree` — the numeric geometry diff
 
@@ -728,6 +953,270 @@ numbers rather than in a log line above them:
 `parity bench` records the same in `bench-<component>-<viewport>.json` under
 `settle`.
 
+## `parity gate` — did this change break a page that was fine?
+
+A fixer can edit for 40 minutes and a full `parity run` (5-8 minutes, flows, 40+ checks) then
+shows the round broke a listing at one viewport, made a page 500 px shorter, left a drawer
+unclickable. Each of those costs a whole extra round. `parity gate` is the cheap question to ask
+before each commit: **did this change break a page that was fine at the last accepted state?**
+
+```bash
+# once, on a state known to be good (refuses if any page cannot be loaded)
+parity gate --cand http://localhost:3000 --dir <target>/.parity --pages /,/c/shoes,/p/known-product --update-baseline
+# before every commit
+parity gate --cand http://localhost:3000 --dir <target>/.parity --only /c/shoes
+# after a commit that deliberately changed a page for the better
+parity gate --cand http://localhost:3000 --dir <target>/.parity --only /c/shoes --update-baseline
+```
+
+It is a regression gate against a baseline **of the candidate itself**, not a parity verdict
+against prod (that stays `parity run`). Flags: `--cand <url>` (required), `--pages` /
+`--pages-file` (else `--golden`'s pages, else the pages the baseline already tracks),
+`--viewports` (default `mobile,desktop`), `--dir` (default `.parity`; the baseline is
+`<dir>/gate-baseline.json`), `--only <paths>` (restrict to the pages a change touched; with a
+baseline-derived list it names the pages exactly, so a brand-new route is gated as "new"),
+`--golden <dir>` (a `--record` recording: its pages, and prod's page height so that a change
+toward prod is an improvement), `--update-baseline`, `--json`.
+
+**What it captures** per page x viewport, with one browser and strictly sequential navigations
+(a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
+console errors classified by `diff/console.ts` (section crash, hydration, uncaught exception),
+page height after the fixed-depth scroll, the rendered controls in the first viewport, the click probe and first-viewport probe, and the
+count of interactive elements (`INTERACTIVE_SELECTOR`, the click probe's own list). It reuses
+`capturePage` with `lean: true`, which **skips** every vitals read, the repeated vitals runs and
+(with `skipScreenshot`) the screenshot, carousel pin and skeleton wait, and runs the depth-limited,
+no-skeleton-wait scroll (`scrollFullPage(..., quick)`). Versus `run` it also has no flows, no pixel diff, no
+network/cache modules, and no prod capture.
+
+**Rules, against the baseline entry of the same `page::viewport` key.**
+
+| Regressed (blocks) | Quiet (never blocks) |
+| --- | --- |
+| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; a third-party error; an app `console.error`; a 404/CSP/request-failed line |
+| a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
+| page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
+| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3) | more elements |
+| server HTML below `htmlCollapseRatio` (50%) of the baseline | |
+| a first-viewport section that was server-rendered is now deferred | |
+| a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
+| rendered links and buttons in the first viewport dropped by `viewportDropRel` (30%) and at least `viewportDropMin` (5): a header or hero still in the DOM but hidden | |
+
+**How deep it measures.** The scroll goes to a fixed depth, `TOLERANCES.scrollGrowth.gateDepthViewports`
+(4 viewport heights from the top), then reads the document height, the interactive element count and
+the rendered controls of the first viewport, and stops. It does not wait for skeleton placeholders
+(a page can keep one that never clears), and does not go to the bottom, so a page that appends
+products on scroll is never asked for more: the reading is the same whatever the feed would append and
+however fast it answers. A walk "until the height stops rising" read the same listing at 15 102,
+28 498 and 41 564 px on an unchanged build; over the fixed depth five captures agree. Consequence: a
+regression BELOW that depth (a footer, a lower shelf) is not seen by the gate; `parity run` walks the
+whole page. A page shorter than the depth that appends on scroll before reaching it is still bounded by
+`gateCapEvents`. The baseline records the depth (`scroll.depth`) and how the scroll ended; height and
+element count are compared only when both sides were read over the same depth. A baseline recorded
+before this (no depth), or one where the scroll was not recorded, makes those two rules `inconclusive`
+(named in the reason), never `regressed` and never counted as compared; re-record it with
+`--update-baseline`. Status, errors, HTML size, first-viewport and click-blocker rules always apply.
+
+**Timing.** About 3 s per page x viewport on a production-built storefront (navigation + load +
+800 ms settle + ~1.5 s of scroll), plus ~2 s of priming for a local candidate: 8 cells in under 30 s,
+not minutes. A dev server compiles routes on first request, which priming absorbs but is not free.
+
+Tolerances are in `src/commands/gate-tolerances.ts`, all `assumed`, not flags: a verdict that
+moves with a flag cannot be compared between runs. A page with **no baseline entry** is judged
+only on absolute signals (2xx, no section crash), reported as `new (no baseline)`, and counted in
+the summary so a first run cannot be read as a pass. A page the gate cannot judge (candidate
+cold, priming never answered, document collapsed against its priming load, server found degraded
+after the passes, or a remote candidate that never answered) is `inconclusive`: never
+"regressed" and never "pass". The candidate-health code is the one `parity run` uses.
+
+**Output.** One line per page x viewport (`REGRESSED  /c/shoes [mobile]  new section-crash:
+ProductShelf`), then a summary, e.g. `8 compared, 7 unchanged, 1 regressed`. `--json` prints one
+object: `exit`, `summary`, `counts` (`compared`, `unchanged`, `improved`, `regressed`, `new`,
+`inconclusive`), `cells[]` (`key`, `page`, `viewport`, `verdict`, `reason`, `reasons`,
+`baselined`, `judgedOn` - the rules that actually had both sides - and `ms`), `degraded`,
+`timing`. Errors are `{ exit: 2, error: { code, message } }`.
+
+**Exit codes.** 0 no regression **and** at least one page compared against a baseline; 1 at
+least one regression; 2 could not judge: no baseline (`nothing compared: no baseline`), no
+pages, a cold/degraded candidate, every page inconclusive, or some page inconclusive with no
+regression (treat it as unverified). `--update-baseline` exits 0 after writing (it merges: keys
+not re-measured stay) and 2 without writing when any page is unjudgeable; a page recorded while
+already broken is named in the output.
+
+**Measured** (static fixture, 4 pages x 2 viewports, warm): about 3.4 s per page x viewport,
+28 s in total, 6 s for one page at both viewports. Dominated by the autoscroll and settle, not
+the probes. A long listing page costs more: the scroll is ~250 ms per viewport-height.
+
+**What it cannot see.** It judges a page as it loads. A drawer that opens but ignores clicks, a
+cart that does not add, a menu that does not expand: anything behind an interaction is invisible
+to it. Those are `parity run`'s flows and `parity states`.
+
+## `parity timeline` — where did the time and tokens go?
+
+A migration used to be tuned from numbers read off agent completion notices one by one.
+During an active migration the `emit-agent-lifecycle` plugin hook records every agent's start
+and stop in `.parity/events.jsonl`, and `parity timeline` turns that log into a report.
+
+```bash
+parity timeline --dir <target>/.parity                 # text report
+parity timeline --dir <target>/.parity --json          # same data
+parity timeline --since 6h                             # or an ISO time
+parity timeline --round 2                              # events of one round (events carrying `round`)
+parity timeline --transcripts ~/.claude/projects/<project> --prices prices.json
+```
+
+Exit 0 printed, 2 `nothing recorded` (missing or empty log, or a filter that leaves nothing).
+Totals print how many events they come from.
+
+| Event | Fields |
+| --- | --- |
+| `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
+| `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
+| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit` |
+
+Pairing and its limits. Claude Code documents `PreToolUse`/`PostToolUse` on the `Agent` tool and
+`SubagentStop`. A foreground agent's stop reuses the start's `tool_use_id`. A background agent
+returns `status: "async_launched"` with an `agentId`; its `SubagentStop` knows only `agent_id`, so
+the timeline joins them through that id. The docs do not state that the two ids are the same value;
+if they differ in some version, that agent is listed as "still running or never reported" rather than
+guessed. Agents that never reach `SubagentStop` (session killed) land in the same list.
+
+Tokens come from the transcripts, not the hook, and `totalTokens` in the Agent tool result covers the
+last request only (the docs say so): on a measured run it was 92k against 1.2M actually processed.
+Each message id is counted once (a transcript repeats a message per content block). The transcript
+path in `agent-start` is stored with `~` for the home dir. A run whose transcript is missing is
+`not measured`, not 0; the orchestrator's own usage is the main transcript inside the log's window.
+The per-tool figures are an ESTIMATE of what entered the context (result text length / 4), not billed
+tokens. Cost is printed only with `--prices` (currency per million tokens, per model).
+
+Not reported: rework (the log has no per-commit file lists), findings closed per token, machine load
+over time. See `NEXT.md`.
+
+## `parity capacity` — may one more agent start?
+
+The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
+Each fixer runs a dev server and a headless Chromium, and its gates run a test suite
+and a build; on a 10-core / 16 GB laptop with swap 90% used, three of them pushed the
+1-minute load to 11.8 and made everything slower, not faster. `parity capacity` is the
+admission check: run it before starting EACH additional agent and start one only when
+it says so.
+
+```bash
+parity capacity --json --dir <target.dir>            # before each dispatch
+parity capacity --json --max 3 --running 2           # the state's budget.maxParallel as the ceiling
+```
+
+`slots = max(0, min(max, memSlots, cpuSlots, swapCap, diskSlots))`:
+
+| Term | Formula | Default |
+| --- | --- | --- |
+| `memSlots` | `floor((availableGB - reserveGB) / perAgentGB)` | 1.5 GB per agent, 2 GB reserve |
+| `cpuSlots` | `floor((cores - load1 - reserveCores) / perAgentCores)` | 2 cores per agent, 0 reserve |
+| `swapCap` | `swapCap` when swap used / total is above the threshold, else no cap (`null`) | above 0.75 -> 2 |
+| `diskSlots` | `floor((freeDiskGB - reserveDiskGB) / perAgentDiskGB)` | 1 GB per agent, 3 GB reserve |
+| `max` | `--max` | 5 |
+
+Every default is `assumed` (see `src/commands/capacity-tolerances.ts`), calibrated on
+one measured machine, so each has a flag: `--max`, `--per-agent-gb`, `--reserve-gb`,
+`--per-agent-cores`, `--reserve-cores`, `--swap-threshold`, `--swap-cap`,
+`--per-agent-disk-gb`, `--reserve-disk-gb`. Other flags: `--dir` (volume whose free disk is
+measured, default cwd), `--running <n>`, `--json`.
+
+`--running` is **echoed back and never subtracted**: the 1-minute load and the available
+memory already include the agents that are running, so subtracting them would count them
+twice. `slots` means "how many more may start now"; re-measure before each start.
+
+**Where each number comes from.** Cores: `os.availableParallelism()`. Load: `os.loadavg()[0]`
+(unknown on Windows, where it is always zero). Available memory: macOS `vm_stat`
+(free + file-backed + purgeable pages, at the page size in its header: 16384 on Apple
+silicon), because `os.freemem()` counts only free pages and read 2.0 GB on a machine with 5.3 GB
+genuinely available; Linux `MemAvailable` from `/proc/meminfo`, further capped by the cgroup
+v2 `memory.max - memory.current` when set (a container's `/proc/meminfo` shows the host);
+Windows `os.freemem()`. Swap: macOS `sysctl vm.swapusage`, Linux `SwapTotal`/`SwapFree`
+(zero total = no swap, not a cap; Windows: unknown). Disk: `fs.statfsSync(--dir)`.
+
+**An input that cannot be read is `null`, named in `unknown`, and contributes a cap of 1,
+never headroom.** `limitedBy` is then `"unknown"`.
+
+**Exit codes:** `0` admit (`slots >= 1`, every input read), `1` no headroom (`slots` is 0;
+a known "no" wins over an unknown input), `2` the answer rests on an input that could not
+be read (`slots` is at most 1: run one agent at a time) or a flag was not a valid number.
+In `--json` a bad flag prints `{ "error": { "code": "bad_flag", "message" } }`.
+
+```json
+{
+  "slots": 2,
+  "admit": true,
+  "limitedBy": "memory",
+  "inputs": { "cores": 10, "load1": 3.93, "availableGB": 5.31, "swapUsedGB": 1.98, "swapTotalGB": 3, "freeDiskGB": 12.3 },
+  "terms": { "memSlots": 2, "cpuSlots": 3, "swapCap": null, "diskSlots": 9 },
+  "unknown": [],
+  "running": 1,
+  "advice": "room for 2 more agent(s) now (limited by memory); re-check before each start"
+}
+```
+
+`limitedBy` is `memory | cpu | swap | disk | max | unknown`; on a tie the first of
+swap, memory, cpu, disk wins, except that `unknown` beats a known term. `terms` are the raw
+values, so `cpuSlots` can be negative (load above the core count) while `slots` stays at 0.
+`running` appears only when `--running` was passed.
+
+## `parity drift` — what did the source ship since the cut?
+
+The store keeps shipping while a migration is ported. `parity drift` answers
+"how far has the source moved" deterministically, so agents read JSON instead of
+re-deriving a `git log` incantation.
+
+```bash
+parity drift --json                       # source + base from .parity/migration.json
+parity drift --source ../store --base 3f9c2ab --no-fetch
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--source <path>` | Local clone of the source repo. Default: `source.repo` in the state file |
+| `--base <sha>` | Commit to measure from. Default: `source.reconciledTo.sha`, else `source.snapshot.sha`. Must be a hex SHA |
+| `--state <path>` | State file (default `.parity/migration.json` in the cwd). Read-only: the command never writes it |
+| `--head <ref>` | Ref to measure to (default `@{upstream}`) |
+| `--no-fetch` | Skip the quiet `git fetch` that runs first |
+| `--json` | One-line JSON instead of text |
+
+Flags override the file. `.deco/` is excluded (published CMS content has its own sync).
+
+**Exit codes:** `0` no drift (git ran and the range was empty), `1` drift present,
+`2` could not tell: no state and no flags, no source repo or `source.kind` is
+`live-only`, not a git repo, base not found / not an ancestor of head, no upstream,
+fetch failed. A git failure is never reported as `0`. In `--json` an exit 2 prints
+`{ "error": { "code", "message" } }`.
+
+```json
+{
+  "source": "/work/store-source",
+  "base": "3f9c2ab0d1e4",
+  "baseFrom": "snapshot",
+  "head": { "ref": "@{upstream}", "sha": "9a1b7c4e5d2f" },
+  "commits": 2,
+  "commitList": [
+    { "sha": "9a1b7c4e5d2f", "subject": "fix: hero spacing", "author": "Ada", "date": "2026-05-02T10:00:00+00:00" },
+    { "sha": "5e8d2c1a7b90", "subject": "feat: rename hero section", "author": "Bob", "date": "2026-05-01T16:30:00+00:00" }
+  ],
+  "files": [
+    { "path": "sections/Banner.tsx", "oldPath": "sections/Hero.tsx", "status": "R", "group": "sections" },
+    { "path": "src/components/Card.tsx", "status": "M", "group": "src/components" }
+  ],
+  "groups": [{ "group": "sections", "files": 1 }, { "group": "src/components", "files": 1 }],
+  "excluded": [":!.deco"],
+  "fetched": true
+}
+```
+
+`group` is the top-level directory, or the first two segments under `src/`,
+`packages/` and `apps/`; root files are `(root)`. `files` is the net
+`base..head` tree diff (renames detected, new path in `path`); `commitList` is the
+commit log of the same range, so a change reverted inside the range appears in
+`commits` but not in `files`. Paths containing tabs, newlines or quotes come back
+C-quoted from git and are not unquoted.
+
 ## `parity variance` — is the score trustworthy?
 
 The score is the product's central claim, so its worst failure is moving when
@@ -1035,9 +1524,12 @@ Notes:
   with `0s` declares the property and never animates it, which is most of a
   Tailwind site; counting it would report a lost transition on every such
   element.
-- Hovering is sequential and capped (`--max-states`, default 12). Hover is
-  stateful — the previous one has to be released before the next read means
-  anything — and a mega-nav has hundreds of links sharing one hover rule.
+- Hovering is sequential and capped (`--max-states`, default 12, per component
+  or per card). Hover is stateful — the previous one has to be released before
+  the next read means anything — and a mega-nav has hundreds of links sharing
+  one hover rule. The cap is never silent: when it cuts anything the output says
+  `CAPPED — prod: hovered 12 of 79 interactive elements; raise with
+  --max-states N`, and `--json` carries the same lines in `caps`.
 - **`--hover-settle` (default 250ms) matters more than it looks.** A pure CSS
   transition needs no wait: its end state is already in the computed style on
   the first frame. Anything gated on a JS timer needs the whole timer. A real
@@ -1093,6 +1585,44 @@ Notes:
   amount of correct behaviour makes `li[0]>a[0]` match `li[0]>button[0]`.
   Without it, five working hovers reported as lost and eight as added, with
   zero changed.
+
+### Different markup per side, and repeated components (product cards)
+
+When no single selector names the component on both sides, give each side its
+own: `--prod-selector` and `--cand-selector` (`--selector` is the shorthand for
+both). Each must resolve to **one visible element**, or to **product cards**:
+
+```bash
+parity states \
+  --prod https://www.example.com/category \
+  --cand http://localhost:3000/category \
+  --prod-selector 'a.product-link' \
+  --cand-selector 'div.card'
+```
+
+- **One visible element** — the component, compared as always.
+- **Several visible elements, some of them product cards** — card mode. The
+  non-cards are dropped (a header menu `li` caught by `ul li:first-child` is
+  never compared with a card), the first `--max-cards` (default 4) are measured
+  one by one, and prod's cards pair with cand's by product name (image `alt`,
+  link `aria-label`/`title`) when the name is unique on both sides, then by
+  position — every card on a grid shares one hover rule, so card #2 against
+  card #2 compares the same effect even when the products differ. Leftover cards
+  are listed as `UNPAIRED cards` and not compared; `compared 4 of 24 product
+  cards; raise with --max-cards N` says what the cap cut.
+- **Several visible elements, none a card** — exit 2, listing the first matches
+  with a text snippet. Taking the first match is how a header menu item got
+  reported as the product card's hover.
+
+A **product card** is an element with an image, a link (its own, an
+ancestor's — `a > div.card` — or a descendant's) and a price (`R$ 79,90`,
+`$12`, `12,90 €`) in its text. Class names are not consulted: a port's card is
+`div.card` as often as `article.product-card`, and a header menu item has a link
+and often an icon but never a price. A matched element that holds another
+matched card is the grid, not a card.
+
+An empty pairing — one side resolved to a non-card element and the other to
+cards, or no card on one side — is `INCONCLUSIVE` and exits 1, never a pass.
 
 ### Three confounders, and what the command does about each
 
@@ -1151,6 +1681,231 @@ component directly.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
   finding — so it can gate a loop.
 
+## `parity overlay` — does opening a drawer move the page?
+
+A drawer, sheet or modal that locks scroll with `overflow: hidden` removes the
+scrollbar; the page widens by its width and every centered element jumps on open
+and back on close. `heatmap`, `section` and `states` all measure with overlays
+closed, so none of them sees it.
+
+```bash
+parity overlay \
+  --url https://www.example.com http://localhost:3000 \
+  --trigger '[aria-label="Open menu"]' '[data-minicart-trigger]' \
+  --close '.drawer-overlay'
+```
+
+Per URL and trigger, on a fresh load: read the `<html>` box width and the x of
+`--anchor` (default `header a`) at rest, click the trigger, wait for the overlay
+to open, read again, close it (`--close` selector, default Escape), read again.
+Any delta over 0.5px is an `overlay-layout-shift`, printed with the phase, the
+metric and the px. Fix: have the scroll lock set `scrollbar-gutter: stable` on
+`html` while it is active, or pad the lock by the scrollbar width. Not a permanent
+global gutter: that reserves ~15px even where the scrollbar is overlay or hidden,
+so every page at rest is narrower than prod.
+
+| Result | Exit | Meaning |
+| --- | --- | --- |
+| clean | 0 | Every trigger opened and closed, nothing moved. |
+| `overlay-layout-shift` | 1 | At least one trigger moved the layout. |
+| inconclusive | 2 | A trigger matched no visible element, nothing opened, the overlay never closed, or there was no scrollbar at rest to remove. |
+
+- "Opened" defaults to an increase in visible `dialog[open]` / `[role=dialog]` /
+  `[aria-modal=true]`, checked daisyUI `.drawer-toggle`, `aria-expanded="true"`,
+  or a scroll lock on `html`/`body`. Pass `--open <selector>` when the overlay
+  shows none of those.
+- Width is the `<html>` box, not `clientWidth`: once the root is locked,
+  Chromium counts a `scrollbar-gutter: stable` gutter as client area, so
+  `clientWidth` grows by 15px on exactly the page that is fixed.
+- Runs with scrollbars visible (Playwright hides them in headless by default,
+  and `heatmap`/`section` hide them on purpose). `--viewport mobile` has overlay
+  scrollbars and comes back inconclusive; use `desktop` (the default).
+- `--url` takes several pages; each is judged on its own, so passing prod and
+  cand shows whether the shift is inherited or introduced by the port.
+
+## `parity check content-freshness` — served CMS content vs main (#484)
+
+"The candidate shows old content" used to be answered by running
+`sync:kv --set-live` by hand, which is a live deploy and the control plane's
+job. This measures the lag instead, and changes nothing:
+
+```bash
+parity check content-freshness --cand https://my-site.deco-cx.workers.dev \
+  --repo ../my-site --ref origin/main      # --repo defaults to ., --ref to origin/main
+```
+
+- **Main side:** every `.deco/blocks/*.json` at `--ref`, read with `git ls-tree`
+  / `git cat-file`. The checkout is never switched; `git fetch` first if the
+  ref should be current. Filenames decode the way the blocks build decodes
+  them, and two files that are the same block under different encodings
+  (`%20` / `%2520`) count as one.
+- **Served side:** `GET <cand>/.decofile`, the admin route `@decocms/blocks`
+  wires on tanstack and Next.js sites. It returns the decofile the answering
+  isolate holds (after fast-deploy KV hydration), and its ETag is the revision
+  hash, printed as `revision`.
+
+| Status | Exit | Meaning |
+|---|---|---|
+| `fresh` | 0 | Every block on main is served, with the same content (JSON-equal, so key order and whitespace do not count) |
+| `stale` | 1 | Lists `on main, not served` and `served with different content` |
+| `inconclusive` | 2 | Nothing was compared, and `reason` says why: `/.decofile` answered non-2xx (route not wired, behind auth), returned HTML or non-JSON, the request failed, or `--ref` has no `.deco/blocks`. Never reported as fresh |
+
+`served, not on main` is listed but does not make the result stale: the build
+adds synthetic blocks of its own (CSV redirects), and a Studio edit not yet
+committed lands there too. `--json` prints the full result on one line.
+
+## `parity replay` — re-run the checks on a recording
+
+```bash
+parity run --prod ... --cand ... --record ./rec      # once, with a browser
+parity replay ./rec                                   # any time after, no browser
+parity replay ./rec --update-expected                 # write ./rec/expected.json
+parity replay ./rec --expect                          # compare with ./rec/expected.json
+```
+
+Loads a recording made by `parity run --record`, serves the checks' `fetch` calls from
+`fetch.json`, runs exactly the checks the recording says were executed, and scores them with the
+same code `parity run` uses. Nothing is captured and no browser is launched, so a change to a
+check or to the scoring can be tried on real captured pages in seconds. The recording's pages are
+the pages it was captured with; `--pages` scoping is not part of a replay.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | Structured output (meta, outcome, verdict, `missingFiles`, `unrecordedFetches`, and the diff with `--expect`); human text goes to stderr |
+| `--out <dir>` | Keep artifacts (the visual check's diff PNGs) here. Default: a temp dir removed afterwards |
+| `--expect` | Compare with `<dir>/expected.json` (see [reports.md](reports.md#parity-replay-and-the-corpus-suite)) |
+| `--update-expected` | (Re)write `<dir>/expected.json` from this replay; an existing file's `notes` are kept. Exclusive with `--expect` |
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The replay ran (and, with `--expect`, matched) |
+| `1` | With `--expect`: the outcome differs. Prints checks whose status changed, issue ids added, issue ids removed, and a changed verdict status |
+| `2` | Nothing could be judged: not a recording, unsupported `formatVersion`, no `fetch.json`, no page pairs and no flows, no check ran or every check was skipped, an **incomplete** recording (a check made a request the recording lacks; `--json` has `"incomplete": true`; also refused by `--update-expected` and, under `--expect`, 2 rather than 1), `--expect` without an `expected.json`, or an unreadable `expected.json` when updating. Never reported as a pass |
+
+A request a check makes that the recording never saw is not served an empty 200: the fetch throws
+`UnrecordedFetchError`, and the replay records it even when the check catches the error and
+carries on (some checks then report `pass` on data they never got). Any such request makes the
+replay incomplete: exit 2, the requests listed, nothing written. The recording predates a request
+the checks now make and must be re-recorded. A referenced file that was missing at record time is
+reported as a count.
+
+## `parity run --golden` — capture only cand
+
+```bash
+parity run --prod ... --cand ... --record ./golden     # once: both sides, with a browser
+parity run --cand ... --golden ./golden                # every cycle after: cand only
+```
+
+In a port → measure → fix loop prod has not changed, yet every run recaptures it, which costs
+capture time and injects prod's own run-to-run noise into the comparison. `--golden` reads prod's
+half of a recording instead. Prod is never contacted: no pre-flight, no site-profile or platform
+probe, no selector discovery, no sitemap sampling, no warm-up, and the visual and extra-vitals
+passes capture cand only.
+
+**Validated before any browser work (exit 2, every problem listed):**
+
+- `<dir>` is not a loadable recording (the same errors as `parity replay`);
+- `--prod` is given and its origin is not the recording's `prodUrl`;
+- a requested `--viewports` value is not in the recording;
+- the recording was made with `--only`/`--skip` and does not cover the checks this run executes
+  (its fetch log only holds those checks' prod requests);
+- the recording holds no prod pages and no prod flows (nothing to compare against is never a pass);
+- `--pages`/`--pages-file` names a prod path the recording has no visual-pass capture of (the
+  paths are listed). Pages are **not** discovered from prod's sitemap: cand is captured at exactly
+  the recording's page keys (a pinned `prod->cand` pair keeps its cand path), so every cand capture
+  has a prod counterpart.
+
+**Where prod's inputs come from.** Pages, flows and the visual probes (including the prod
+noise-floor frame) are the recording's, copied into the run's `screenshots/` so the report links
+resolve and nothing the run deletes is the golden's. The resolved `rc` (selectors discovered on
+prod, URL hints, profile, CEP) is the recording's; `.parityignore` is read fresh, so an acceptance
+added since takes effect. The platform is the recording's `platform` (recordings made before it
+existed re-detect it from the recorded home page). Cand's flows pick their own PDP/PLP and search
+term from `rc`; nothing is passed from a prod capture to a cand capture.
+
+**Fetches during checks.** Seven checks fetch live on both sides. With `--golden`, a request to the
+recording's prod origin is answered **only** from its `fetch.json`; every other origin goes to the
+network. A prod request the recording never saw is not made live and not answered empty: it throws
+as in `parity replay`, and the run lists it as `golden is stale for: …`, writes it to
+`report.json` `golden.staleRequests`, and exits **2** (a failing verdict still exits 1 first). Re-
+record the golden to clear it.
+
+**Age.** The summary always prints how old the golden is and warns past 7 days
+(`GOLDEN_STALE_AFTER_DAYS` in `src/engine/golden.ts` — a guess, not a measured threshold; a golden
+of a rarely edited site stays useful longer). The recording is never written to. `--golden` with
+`--record <new dir>` is allowed and records the merged context (a golden of a golden).
+
+Not covered: `parity section`, `states`, `heatmap`, `bench` have their own capture functions and
+ignore `--golden`. Without `--golden` nothing changes.
+
+### Measuring where `parity run` spends its time
+
+`parity run --timings` prints the breakdown below; the same numbers are in `report.json`. Measured
+on one storefront (4 pages x mobile and desktop, candidate a local production build, prod from a
+recording, `--golden`), one run, before the skeleton-wait change:
+
+| Phase | Wall-clock | What it is |
+| --- | --- | --- |
+| `collect` | 2m40s (36%) | the purchase journey, one chain per viewport; the desktop chain (home 51 s, listing 45 s, product 25 s, add-to-cart 13 s) is the long pole, mobile finished at 59 s |
+| `visual-diff` | 3m39s (48%) | 8 captures over 2 workers (a local candidate gets 2 contexts) |
+| `checks` | 18 s to 1m17s across runs (7-15%) | the slowest in its own time: visual-regression-keyframes 9 s, seo-deep-audit 2 s |
+| `prime-cand` | 5 s | one sequential load per URL |
+
+Summed over the captures (they overlap, so this is effort, not wall-clock), the stages were:
+
+| Stage | Summed | Share |
+| --- | --- | --- |
+| scroll: waiting for skeleton placeholders between steps | 208 s | 38% |
+| scroll: the steps themselves (400 ms per step, bottom, top) | 151 s | 28% |
+| settle (2 s in a flow, 4 s in the visual pass) | 40 s | 7% |
+| `networkidle` (6 s cap, hit on every page that never goes idle) | 38 s | 7% |
+| vitals warm-up (one throwaway load per page) | 35 s | 6% |
+| post-scroll (3 s `networkidle` cap + 0.8 s) | 22 s | 4% |
+| final skeleton wait before the screenshot | 20 s | 4% |
+| screenshot, load, goto, carousel pin, HTML | 32 s | 6% |
+
+The skeleton wait was the cost: the autoscroll waited up to 1.5 s per step for any placeholder in
+the document, and the page holds a few that never clear (an image overlay), so every step of every
+capture paid the whole cap (a home page: 16 steps, 26 s). It now waits for placeholders that are
+rendered and in the viewport, gives up on a kind (tag + class) that has used the cap more often than
+one of its elements was seen to clear, spends at most 20 s per page, and ends the wait before the
+screenshot once nothing is in flight and the page has not changed for 1.5 s. A placeholder that is
+resolving (a request in flight, or the page still changing) is still waited for in full. After the
+change the same pages spend 0-5 s there, and the run took 268-296 s (median 287) against 372-447 s
+(median 404) before, three runs each, same flags.
+
+**What did not change, on purpose.** The scroll step wait, the settle, `networkidle` and the vitals
+warm-up decide what a capture looks like, and shortening them would change screenshots and vitals;
+they are the next costs (see `NEXT.md`). Pages that append content on scroll are still cut at a fixed
+number of growth events or at the 45 s scroll budget, whichever comes first, and with the placeholder
+waits gone the walk gets further in that budget: a listing that used to be cut at 28 000 px now
+reaches the growth cap. **A golden recorded before this change holds the old, time-cut height**, so
+that pair is now reported as not compared (`appends content as it is scrolled`) instead of as a
+small height difference between two captures that stopped at the same wall-clock. Re-record the
+golden once after upgrading.
+
+### The migration fix loop: what to run, and what each flag costs
+
+```bash
+parity run --cand <candUrl> --golden <dir> --pages <the pages this round touches> \
+           --flows none --vitals-pages 0
+```
+
+Run the full command (no `--flows none`, no `--pages`) once before sign-off.
+
+| Flag | What it saves | What it costs you |
+| --- | --- | --- |
+| `--golden <dir>` | prod is not captured: no second browser side, no pre-flight, no sitemap sampling, and prod's own run-to-run noise leaves the comparison (measured earlier on the same storefront: 393-543 s without it, 317-396 s with) | prod is as it was when recorded: re-record when it moves (the summary prints the golden's age) |
+| `--pages <list>` | only the listed pages are captured and compared, on top of the golden's own: each page costs roughly 15-55 s of capture per viewport on a local candidate (2 workers) | pages not listed are not judged this round |
+| `--flows none` | the whole collect phase: 2m03s of a 5-minute run | the `e2e` checks (14) report `skipped` and the report says `flows-skipped`; the checkout is not exercised |
+| `--vitals-pages 0` | the sampled extra-vitals pass | none for a fix loop; vitals belong to the performance phase |
+| `--viewports mobile` (or desktop) | half of every pass | the other viewport is not judged: use it when the round only touches one |
+
+Measured, same storefront, 4 pages x 2 viewports: the full run with `--golden` took a median 287 s
+(268-296, three runs); the loop command took a median 177 s (164-193, six runs; what is left is the
+capture of the listing pages, about 45 s each, over two workers). The findings of a loop run are the
+full run's with the flow-only ones removed: the pages only a flow visits, and the `e2e` family.
+
 ## `parity heatmap` — the zero-tolerance gate
 
 `parity section` explains a difference. `parity heatmap` decides whether there
@@ -1169,6 +1924,10 @@ parity heatmap \
   --selector '.vtex-store-components-3-x-container' \
   --cand-selector '[data-fs-product-shelf]' \
   --json
+
+# A page behind a login: one Playwright storageState per side
+parity heatmap --prod https://www.example.com/account --cand http://localhost:3000/account \
+  --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
 **Three verdicts, and the third one matters most.**
@@ -1184,6 +1943,44 @@ matches trivially on both sides, and a green verdict from comparing almost
 nothing is the failure this command refuses), and a full-page capture that hit
 Chromium's ~16384px screenshot ceiling — both sides clip identically, so the
 pixel count cannot show that the lower half of the page was never photographed.
+
+**Capture normalisation (#464, #467).** Every capture context freezes CSS
+animations and transitions (`0s` duration and delay) — before #467 that style
+was injected before the document had a root element and silently never applied,
+so in-flight motion could still differ between the two sides. `states`, `bench`
+and the `migrate` theme/interaction scrape opt out, because motion is what they
+read, and so do the vitals-only captures (`parity vitals --no-lighthouse` and
+`parity run`'s extra vitals pages): a frozen slide-in banner never shifts layout,
+so CLS read under the freeze is lower than what users and Lighthouse see (#190).
+Their extra `--runs` samples each get a fresh context too — a page on the
+first context reused its HTTP cache and sockets, so a cacheable document came
+back with a ~1ms TTFB and the median described a repeat visit. A document that
+still comes from the browser cache is kept but labelled `ttfbCached: true` in
+the vitals JSON. Both `heatmap` and `section` also hide scrollbars
+(including the 15px a `scrollbar-gutter: stable` candidate reserves, which
+otherwise made the boxes 1425 vs 1440 wide and the verdict `inconclusive`),
+accept a visible cookie-consent banner so it cannot overlap the region, and pin
+autoplay carousels a second time *after* the scroll and skeleton wait — a 5s
+autoplay moves several times during that ~35s window, so the first pin alone left
+prod and cand on different slides. A selector that matches several elements stays
+`inconclusive` on purpose: picking one for you is the guess this command refuses.
+
+**Horizontal overflow (#464).** Each side records `horizontalOverflow`
+(`scrollWidth - clientWidth` of the document, plus the `widest` element whose
+right edge passes the viewport the most — elements clipped by an `overflow`
+ancestor, like a carousel track, and `position: fixed` ones are skipped). It is
+`null` when the page fits and absent when the read failed. A candidate that
+overflows **more than prod** is `differs` with a single `horizontal-overflow`
+finding naming that element, decided before the pixels: the overflow shifts
+every position, so the pixel diff would only be offset noise. Equal overflow on
+both sides and prod-only overflow are not a candidate defect — the pixel verdict
+stands, and the human-readable output notes the overflow. A failed read is
+`inconclusive`, never a fall-through to the pixels: an unmeasured **cand** always
+(content past the right edge can sit outside a full-page frame, so clean pixels
+prove nothing about it), and an unmeasured **prod** when cand overflows (no
+baseline to call it a regression against). A cand measured as fitting makes an
+unmeasured prod harmless. Hidden scrollbars do not blind the read:
+`scrollbar-width: none` removes the bar, not the scroll range.
 
 A run goes `inconclusive` when any of these is true, and each is a case that
 used to read as success:
@@ -1244,7 +2041,8 @@ The context is pinned to `deviceScaleFactor: 1`, so box-tree rects (CSS pixels)
 and heatmap coordinates (buffer pixels) are the same unit and can be joined
 directly. The command reports a typed finding — `offset`,
 `typography`, `color`, `spacing`, `size`, `image-source`, `missing`, `extra`, or
-`unattributed` when the box tree cannot say:
+`unattributed` when the box tree cannot say (plus the page-level
+`horizontal-overflow` above):
 
 ```
 ✗ 1920x1080   1234 differing pixels in 2 region(s)
@@ -1300,6 +2098,101 @@ Writes (under `./parity-output/sections/`):
 
 If `ANTHROPIC_API_KEY` is set, the LLM is invoked automatically and prints a one-paragraph diagnosis to stdout (uses Claude Vision on the screenshots). Pass `--no-llm` to stay offline.
 
+### Pages behind a login (`--prod-storage-state` / `--cand-storage-state`)
+
+An anonymous context is redirected to `/login` on both sides, so "my account"
+would be compared as two login pages. Save a Playwright `storageState` per side
+(`context.storageState({ path })` after logging in) and pass it:
+
+```bash
+parity section --all \
+  --prod https://www.example.com/account --cand http://localhost:3000/account \
+  --selector main \
+  --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
+```
+
+`parity heatmap` takes the same two flags. `parity capture` reads one site, so it
+takes one: `--storage-state <file>` (see `docs/migrate.md`). Keep the files out
+of git — they hold session cookies.
+
+### Prod runs an A/B test (`parity ab-detect`, `--prod-cookie`, #487)
+
+When a fresh capture and the user's browser land in different buckets, both
+"see prod" and disagree. Settle it before another fix cycle:
+
+```bash
+parity ab-detect --url https://www.example.com/masculino --selector '.product-card' --sessions 5
+#  prod is A/B-testing .product-card: variants seen = [A (sessions 1,3,4; cookie:_abtest=A), B (sessions 2,5; cookie:_abtest=B)] (signals: …)
+```
+
+Each session is a new browser context. The selector's box tree (paths, tags,
+layout styles — not text, rects, `transform` or `opacity`, which change per
+request or per carousel tick) is hashed; sessions with the same hash are one
+variant. Alongside, it records experiment signals: cookies, localStorage /
+sessionStorage keys and response headers whose name looks like an experiment
+(`ab`, `abtest`, `split`, `optimize`, `experiment`, `variant`, …; the bare
+`ab` must stand alone, so `tab`/`label` do not count), `data-variant` / `ab-*`
+/ `*variant*` attributes and classes under the selector, and A/B SDK globals
+(`optimizely`, `VWO`, `_vis_opt_queue`, `google_optimize`, `ABTasty`,
+`Kameleoon`). Per variant it lists the signals that set it apart — those are
+what to pin.
+
+- `no A/B detected` (exit 0): at least two sessions loaded, every one rendered
+  the same structure, and no experiment signal differs between them.
+- `prod is A/B-testing …` (exit 1, verdict `ab-detected`): its own finding, not
+  a candidate defect.
+- `possible A/B …: structure matches but signals differ: …` (exit 1, verdict
+  `possible`): same fingerprint in every session, different buckets. This is a
+  test that only changes behaviour (hover, slide vs fade) over identical
+  markup — the fingerprint is taken after load and cannot see it. Pin the
+  bucket the user sees and compare under it.
+- `inconclusive` (exit 2): fewer than two sessions rendered the target.
+
+Then compare under one variant. `--prod-cookie name=value` (repeatable) on
+`parity heatmap` and `parity section` sets the cookie on the prod host, path
+`/`, before navigation:
+
+```bash
+parity heatmap --prod https://www.example.com/masculino --cand http://localhost:3000/masculino \
+  --selector '.product-card' --prod-cookie _abtest=B
+```
+
+A test bucketed in localStorage is pinned with `--prod-storage-state` instead:
+save a storageState whose `origins[].localStorage` holds the key/value
+`ab-detect` printed. `parity capture` has no cookie flag; use its
+`--storage-state`.
+
+Record which variant the migration follows on the component row, so the next
+run and the next agent compare against the same one:
+
+```bash
+parity plan set-reference ProductCard --note "prod A/B: following variant B (_abtest=B), chosen by the client"
+```
+
+Without `--url` the reference stays prod; the note is what carries the pin.
+
+### Parallel migrations on one repo (scopes)
+
+Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
+separate plan with no new flag: `parity plan merge <capture-out>/<host> --dir
+.parity/account` next to the shared `.parity/`. Set `scope` in `migration.json`
+(`{ "include": [...], "exclude": [...] }`) and the `reviewer` blocks edits
+outside it.
+
+One board over every scope — repeat `--dir`:
+
+```bash
+parity plan board --dir .parity --dir .parity/account
+```
+
+Each card is tagged with the run dir it came from (`[.parity/account] /account`),
+and `shell` / `no page` entries are prefixed the same way. A component two scopes
+record differently (one owner ported the shared Header, the other's plan still
+says pending) is listed under **conflicts** with every scope's row — the board
+does not pick one. `--json` carries the same `conflicts` array. `--board studio`
+pushes one `--dir` at a time, because card ids are written back into a single
+plan.
+
 ### When the ported component has a different selector (`--cand-selector`)
 
 A ported component rarely keeps the source's selector: VTEX IO class names
@@ -1352,6 +2245,82 @@ parity e2e --url https://www.example.com --timeout 10   # explicit 10-minute cei
 
 > `parity run` requires both `--prod` and `--cand` (it's a prod↔cand diff). Running it with a single site (`--prod X --cand X`) is wasteful and produces a degenerate self-comparison — omit `--prod` and the CLI will point you at `parity e2e` instead.
 
+## `parity sweep` — monthly QA sweep of one site
+
+`parity e2e` asks "do the flows work?". `parity sweep` asks "is there anything broken on this
+store?" — the pre-go-live / monthly question — and files what it finds where the team works.
+One command, four parts:
+
+1. **Crawl.** Bounded walk of the whole site from the home + sitemap: `--max-pages` (default 150),
+   `--max-depth` (3), and per-kind samples (`sweep.sample`, default 10 PDPs / 5 PLPs — a catalog
+   is one template repeated). Every visited page gets the per-page checks (status, console,
+   images, SEO). What the caps left out is counted and reported, so coverage reads as bounded,
+   never as complete.
+2. **Flows.** All of `e2e`'s, plus three sweep flows: `login` → `account-area` (account pages
+   load with the session, survive a reload, logout ends it), `adversarial` (hostile search terms
+   incl. an XSS payload, `?page=9999|-1|abc`, `?skuId=abc`, `%00`, `/checkout` with an empty
+   cart, quantity 0 / -1 / 9999, double-click add-to-cart, back/forward with a full cart, invalid
+   newsletter email, invalid CEP), and `checkout` (VTEX checkout: email → profile → address →
+   shipping → **Pix selected, stop**). Flow selection follows the config: `login`/`account-area`
+   run only with `PARITY_LOGIN_EMAIL`/`PASSWORD`, `checkout` only with `checkout.enabled`.
+3. **Verdicts.** Every probe ends `ok`, `bug` or `inconclusive`. `inconclusive` = the probe could
+   not run (selector not found, page never settled) — it is listed under "não verificado", never
+   filed as a defect. A sweep where every probe was inconclusive is a `warn`, not a pass.
+4. **Trend.** `report.json` gets `mode: "sweep"`, `crawl`, and `trend` against the newest
+   earlier sweep of the same host: `new` / `recurring` / `resolved`, with `recurring: true` on the
+   issues that survived the month.
+
+```sh
+parity sweep --url https://store.example                      # report only
+parity sweep --url https://store.example --board studio       # + dry-run of the cards
+parity sweep --url https://store.example --board studio --yes # + create/update the cards
+parity sweep file --run <runId> --board studio --yes          # file an earlier run (merges sweeper-issues.json)
+parity sweep schedule --url https://store.example --org acme  # print the control-plane JOB_CREATE payload
+```
+
+**Video, not just screenshots.** In sweep mode every flow page is recorded
+(`<run>/videos/<flow>-<viewport>-<n>.webm`) and the animation freeze that keeps `parity run`'s
+pixel diff stable is OFF — the point is to see the drawer slide, the modal fade, the carousel
+move. Each sweep finding carries its flow's recording as `video` evidence; the `sweeper` agent
+reviews motion from it (frame extraction), and a person can just watch it. The crawl is not
+recorded (150 pages of video for status/console checks would be noise). Runtime errors the store
+throws on a plain page load are a baseline, not a finding: a probe only reports errors it caused.
+
+**Cards.** One per finding ≥ `--min-severity` (default `medium`), status `triage`, title
+`[QA] [<page>] <check>: <summary>` (dedup boundary, as in the issue loop), body ≤ 1200 chars with
+severity, URL, viewport, expected/actual, numbered reproduction, screenshots and videos (links
+when `--artifacts-url` is set), fix hint and run id. The same defect seen on several captures or
+viewports (the home is captured once per flow) is one card, not nine. A finding that already has an open card gets its
+description refreshed plus a `[parity] ainda reproduz no sweep <mês>` comment; one whose card was
+closed gets a new card suffixed `(regressão <mês>)`. Plus one summary card per host-month
+(`[QA] Sweep <host> <YYYY-MM>`) with totals, crawl coverage, flows, trend, the cards opened and
+the "não verificado" list. Refuses to file when the board's `triage` column has an automation
+(each card would start an agent run) unless `--allow-automation`.
+
+**Placing the Pix order.** Off by default. `checkout.placeOrder: true` in `.parityrc.json` AND
+`--allow-order` on the command line are both required — it creates a real (unpaid, expiring)
+order in the account's OMS every run, and a config file alone must not be able to do that.
+
+**Agent pass.** `/parity:sweep` (plugin) runs the CLI, then the `sweeper` agent reproduces each
+finding in a real browser, drops false positives, rewrites reproductions as tickets and explores
+what the probes did not; it writes `<run>/sweeper-issues.json`, which `sweep file` merges
+(`dropped` ids removed, agent issues winning on id).
+
+**Findings that are not a sweep.** `parity qa file --issues <file.json> --url <site> [--repo
+owner/name] [--min-severity S] [--json] [--yes]` files an `Issue[]` (or `{issues}`) through the
+same card core, applying `card-review.json` found next to the file; no summary card, dry run
+unless `--yes`. A migration files its triage and pixel-gate findings this way — see
+[`sweep.md`](./sweep.md#one-qa-two-modes).
+
+**Scheduling.** `sweep schedule` prints the `JOB_CREATE` payload for a monthly k8s cron job on
+the deco control plane running the `ghcr.io/decocms/parity` image (`packages/parity/Dockerfile`);
+`/parity:sweep schedule` makes the MCP call. Needs the `jobs` feature on the org, the image prefix
+allowed, and a cluster Secret with the credentials — see `docs/sweep.md`.
+
+Exit codes as `e2e`. Env: `PARITY_LOGIN_EMAIL`/`PASSWORD`, optional `PARITY_CHECKOUT_NAME` /
+`PARITY_CHECKOUT_DOCUMENT` / `PARITY_CHECKOUT_PHONE` (only when the VTEX checkout asks),
+`PARITY_STUDIO_*` for the board.
+
 ## `parity benchmark` — User Navigation Benchmark
 
 A client-facing before/after story for a Fresh→TanStack migration. It simulates a
@@ -1381,7 +2350,50 @@ load on **both** sites (from the prod home's nav), and each side is measured on
 **home-load → click to page A → click to page B** with the same warm-context /
 median / Lighthouse scaffolding. This is exactly the click→content timing that a
 Speculation-Rules / hover-prefetch setup improves. The commerce journey above is
-unchanged.
+unchanged. Before each content hop the anchor is revealed (untimed): the mobile
+hamburger is opened and dropdown triggers are **clicked** (deco dropdowns open on
+click, not hover) until the target link is visible, so the hop is a real hover →
+click instead of a cold `goto`. Nav items that own a submenu are dropdown toggles,
+not pages, and are skipped during discovery. `--pages /a,/b,...` replaces the nav
+scrape with your own candidates (the migration orchestrator passes the plan's closed
+pages); they are still validated on both sites and the first two that load are used.
+
+**Content steps end at content-ready, not `networkidle` (#259).** A prefetched page is
+readable long before its trackers go idle, so waiting for `networkidle` hid most of
+the prefetch gain. Each content step (home load and both hops) is timed to the first
+moment the main content (`main`/`[role=main]`, else `body`) is visible in the viewport,
+its largest image (≥120px, the LCP-ish element) has decoded — or, with no image, it
+shows real text — no spinner / skeleton / `aria-busy` / indeterminate progressbar is
+visible, and, for a hop, its text differs from the page the click left (a SPA updates
+the URL before it swaps the content). Both sides use the same check, polled every
+50 ms, capped at 8 s (12 s for the home load); a step that never gets there is
+`ok: false`, as below.
+
+**Content-journey numbers from before this change are not comparable.** `home-load`
+and both content hops used to stop at `networkidle`; they now stop at content-ready, so
+they read lower even when nothing on the site changed. Compare runs made on the same
+version only.
+
+**Prefetch is checked, not assumed (#259).** Every link-click hop (PDP entry, shelf
+hop, content hops) records whether the browser issued a `Sec-Purpose: prefetch` (or
+`prefetch;prerender`) request for the target between the **start of the current
+document and the click**, as `prefetched` on the step in `report.json`. The request
+listener is attached when the browser context is created, so a prefetch fired at page
+load by an `eagerness: eager`/`immediate` rule counts as well as a hover-triggered
+one. `prefetched: false` means that whole window was observed and no prefetch
+happened: the report says so under the bars ("Sem prefetch / No prefetch") and the
+CLI summary tags it `sem prefetch: prod|cand`, so it is never read as a
+prefetch-enabled number. `prefetched: "unknown"` means the window was not fully
+observed (document start unreadable, listener attached late); nothing is printed for
+it, because "no prefetch" would then be a claim nobody checked. A phase is `true`
+only when every measured pass was; any `"unknown"` pass makes it `"unknown"`.
+
+On **mobile** viewports the click is a press → 500 ms hold → release (clock starts at
+the release), because Chromium's `eagerness: moderate` triggers on pointerdown there,
+not on hover. When the time comes from a `goto` instead of a click — no visible link,
+or a click that did not navigate within 6 s (a dropdown toggle, an intercepted click)
+— the step note says "medido via goto … sem hover/prefetch" and `prefetched` is left
+out, instead of passing the goto off as a click time.
 
 | Flag | What it does |
 | --- | --- |
@@ -1390,8 +2402,10 @@ unchanged.
 | `--warmup-runs <n>` | Warmup passes before measuring (default 2) |
 | `--measured-runs <n>` | Measured passes per side, reported as the median (default 3) |
 | `--paginations <n>` | How many times to scroll/paginate the PLP (default 3) |
+| `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
 | `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
+| `--pages <paths>` | Content journey: comma-separated candidate pages (e.g. `/blog,/sobre`) instead of scraping the home nav; the first two that load on both sites are measured. Implies `--journey content` when `--journey` is omitted |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
 | `--no-auto-selectors` | Skip LLM selector discovery (defaults + learned only) |
 | `--lang <pt\|en>` | Default report language (the toggle switches live) |
@@ -1401,7 +2415,7 @@ Broken steps (a route the candidate doesn't have, pagination that didn't advance
 flagged red and listed in a warning banner instead of being reported as a fake win.
 
 **A step that hit its readiness cap is marked, not measured (#408).** Each step's
-readiness signal (the product image rendering, or `load`+`networkidle` on the content
+readiness signal (the product image rendering, or content-ready on the content
 journey) either fires before the cap or it doesn't — there's no in-between. A step
 that never got the signal is recorded `ok: false` with a note explaining it hit the
 cap, exactly like an error page or a missing route; a phase aggregated across several
@@ -1411,3 +2425,108 @@ at least one such step, the report's hero number reads **"inconclusivo"** instea
 bare "N× faster" — the per-step times are still shown (with the failing ones red and
 the warning banner underneath), but the headline claim is withheld until every step on
 both sides actually measured something.
+
+**One run is not a regression detector (#274).** Prod, which does not change between
+runs, has been measured drifting ~2x from one run to the next (network, CDN, machine
+load) — and the median of `--measured-runs` drifts with it, since the cause outlasts the
+run. So:
+
+- Every step carries `spread: { minMs, maxMs, samples }` in `report.json` (the range of
+  its measured passes; per-pass sums for `pagination`). The CLI summary prints it as
+  `prod 7.30s (7.14s–11.96s)` and the HTML report shows it under each bar.
+- When the prod↔cand difference of a step is no larger than either side's own range,
+  the step is greyed out in the HTML and the CLI prints `~ prod variou 4.82s entre
+  passes; a diferença de 520ms está dentro desse ruído — não é resultado`. Failed steps
+  and steps with fewer than 2 passes are not judged; with `--measured-runs 1` the
+  summary says no difference can be told apart from noise.
+- prod and cand are measured **concurrently** in the same run (not all-prod-then-all-cand),
+  so drift during the run hits both sides alike. To measure your own change, put both
+  versions in one run — `--prod <cand-before> --cand <cand-after>` — instead of comparing
+  the numbers of two separate runs.
+
+## `parity loadtest` — throughput and per-segment warmup
+
+Does the site hold N req/s, and did the load warm **every** cache segment? Plain
+`fetch` at a constant arrival rate — no browser, so it reaches the whole sitemap
+where `cache`/`vitals`/`benchmark` only go deep on a few pages (issue #353).
+
+```bash
+parity loadtest --url https://cand.example.com --rps 20 --duration 600
+parity loadtest --url https://cand.example.com --paths paths.txt --rps 10 --duration 60 --devices mobile,desktop --json
+```
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--url <url>` | required | Base URL |
+| `--paths-from sitemap` | `sitemap` | Paths from the sitemap (auth pages skipped — they BYPASS by design) |
+| `--paths <list-or-file>` | | Comma list or one path per line; overrides the sitemap |
+| `--limit <n>` | `0` (all) | Cap distinct paths |
+| `--rps <n>` | `10` | Requests per second, hard cap **100** |
+| `--duration <s>` | `60` | Seconds, hard cap **900** |
+| `--devices <list>` | `mobile,desktop` | UAs rotated per request (the same UAs the browser commands use) |
+| `--json` | | Full result on stdout |
+
+**Why rotate devices.** A device-segmented edge cache keeps one entry per
+`x-cache-segment` (`desktop|r=all`, `mobile|r=all`). A generator sending one UA
+warms one segment: a desktop-only run reported a fast p50 while the mobile half —
+most real traffic — stayed cold. Devices rotate fastest, so `paths × devices`
+requests touch every pair once; `coverage` says what share was reached.
+
+**What it reports** — overall and grouped `bySegment` (keyed by the worker's
+`x-cache-segment`, `<device>:unreported` when absent), `byDevice` and `byKind`:
+requests, status mix (`error` = no response), p50/p95/p99 latency, and hit rate
+from `x-cache` (falling back to `cf-cache-status`). `hitRate: null` means no
+response carried a readable cache header — not 0%. Redirects are not followed, so
+a redirect loop shows up as its 3xx.
+
+**Client limits are reported, not hidden.** `sentRps` is what was actually
+offered. When more than 512 requests are in flight, further slots are dropped
+rather than queued, and dispatches more than 250ms late are counted; either sets
+`clientLimited: true` with `clientLimitedWhy`. In that case `sentRps` is this
+machine's ceiling, not the site's.
+
+**Exit codes:** `0` ok · `1` any 5xx or network error · `2` refused (cap
+exceeded, unknown device, **no paths** — nothing measured is never a pass) or every
+request failed · `3` client-limited.
+
+Not yet: a section in the HTML report, and reuse as the warmup stage for
+`benchmark`/`vitals`.
+
+
+## `parity probe` — one question, one page, seconds
+
+Fix agents measuring a page used to write a throwaway browser script each time (launch, two
+viewports, prod vs candidate, scroll, sleeps, JSON): more than 37 in one migration, with a 27 s
+median per run. `probe` is the harness they kept rewriting: `capturePage` with `lean` (the gate's
+fixed-depth scroll, no screenshot, no vitals, CSS animations frozen in the context as `heatmap`
+does) plus a few in-page reads on the page it leaves open, both sides and both viewports in one
+call. It is not a verdict (`run`), a regression gate (`gate`) or a pixel diff (`heatmap`).
+
+| Question | Flags |
+| --- | --- |
+| Where does each section start, how tall, per side? | `--sections` (name, top, height, placeholder; pairing, per-section delta, page height) |
+| WHICH links / images / text differ? | `--links` / `--images` / `--text`, scoped with `--within <css>` (multiset diff of normalised hrefs; own host, hash, trailing slash and tracking params removed; reordering is not a difference) |
+| Does this console message appear, is it new on cand? | `--console [--match <regex>]` (errors + warnings, classified) |
+| Which requests matched? | `--requests --match <regex>` (counts by status, first ones, diff by host+path) |
+| Where is this element, what is its style? | `--select <css>` or `--text-anchor <visible text>`, `--ancestors <n>`, `--screenshot <path>` |
+| Does this click work? | `--click <css>` or `--click text:<visible text>`: what `elementFromPoint` hits, then a real click; URL change, dialog opened, overlay share, new console errors |
+
+Sides: `--cand`, `--prod`, or `--golden <dir>` for prod. A recording holds each page's post-scroll
+HTML, console and network, so `--links --images --text --console --requests` read prod from it and the
+production site is not hit; the output says `from: golden` and when it was recorded. A recording holds no
+geometry: `--sections`, `--select`, `--text-anchor` and `--click` need `--prod` live (exit 2 otherwise).
+With `--golden` the scroll defaults to `full`, because the recording was walked to the end and a
+shallower cand would list everything below as missing. `--scroll none|depth:<n>|full` overrides (default:
+the gate's depth, 4 viewports).
+
+Honesty: every mode prints what it read (`read: {prod, cand}`). A selector or `--within` that matches
+nothing, a side that did not answer, zero items on both sides, and an empty diff on a page that appends on
+scroll are `inconclusive`, never `match`; a diff on such a page is reported with a `caveat`. `--allow-missing`
+turns "matched nothing" into a finding. One side only reads (`compared: false`).
+Exit 0 read and nothing differs, 1 differs, 2 could not read or compare.
+
+Timings, measured against a local production build with a recording as prod (one storefront, both
+viewports): cand alone at the gate's depth ~4 s per call; links/images/text/console with prod from the
+recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--scroll full` (a feed: the
+`--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
+A cold dev server answers its first request late: warm it first (probe does not prime).

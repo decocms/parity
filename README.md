@@ -7,8 +7,9 @@ that measures a migration, and the Claude Code plugin that runs one.
 | Path | What it is |
 | --- | --- |
 | [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
-| [`packages/vtex-cms`](./packages/vtex-cms) | **`@decocms/vtex-cms`** — read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Published to npm. |
-| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 11 skills, 16 subagents, 7 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
+| [`packages/catalog`](./packages/catalog) | **`@decocms/catalog`** — move a product catalog between commerce platforms (VTEX → Nuvemshop): independent source/target modules, idempotent plan, resumable load, rollback. Standalone bin `catalog`; also mounted as `parity catalog`. Published to npm. |
+| [`@decocms/vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms) | Read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Lives in its own repo (`decocms/vtex-cms`); parity depends on it from npm. |
+| root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 13 skills, 20 subagents, 9 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
 
 ---
 
@@ -56,7 +57,7 @@ production on real storefronts, with per-migration write-ups in
 
 **Validation** answers *"is the candidate the same as production?"* — `parity run`
 compares two URLs and reports UI, functional, SEO, visual, console, network,
-cache and Web Vitals deltas with an LLM-ranked HTML report and a 0–100 score.
+cache and Web Vitals deltas with a ranked HTML report and a 0–100 score.
 
 **Migration** answers *"what do I have to build?"* — `parity capture` captures a
 live storefront (theme, assets, pages, components, VTEX block tree with real CMS
@@ -85,7 +86,7 @@ The four that carry the weight:
 
 | Command | What it does |
 | --- | --- |
-| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 by any critical. |
+| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 only by a live critical finding or a check that failed without a finding (score v3). |
 | `parity capture --url X [--source <dir>]` | Phased capture: theme + brand assets + icons → sitemap classification → per-component HTML/computed-styles/screenshot/Tailwind/interaction-hints/e2e-selectors. Resumable per host. Writes `migration-plan.json`. |
 | `parity plan …` | The migration's spine: `status`, `page <path>` (per-page worksheet), `board` (per-page kanban, mirrorable into deco Studio), `set-status`, `verify`, `set-reference`, `notes`, `merge`. |
 | `parity section --prod X --cand Y --selector S` | One component, both sides, with computed styles + CSS source attribution. The instrument behind every "why does this look different". |
@@ -104,11 +105,11 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 [`checks.md`](./packages/parity/docs/checks.md) (every check),
 [`migrate.md`](./packages/parity/docs/migrate.md) (capture + the plan contract),
 [`reports.md`](./packages/parity/docs/reports.md),
-[`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`packages/vtex-cms/README.md`](./packages/vtex-cms/README.md).
+[`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`@decocms/vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms). The catalog CLI: [`packages/catalog/README.md`](./packages/catalog/README.md).
 
 ## The plugin surface
 
-Seven slash commands, one orchestrator, fifteen specialists.
+Eight slash commands, one orchestrator, fifteen specialists.
 
 | Command | What it does |
 | --- | --- |
@@ -116,9 +117,12 @@ Seven slash commands, one orchestrator, fifteen specialists.
 | `/parity:status` | Current phase, score, component + page counts |
 | `/parity:validate` | Run parity on demand and report the score |
 | `/parity:resume` | Resume from the last saved `.parity/migration.json` |
+| `/parity:decide` | Answer a question an autonomous run parked (`.parity/questions.jsonl`), or list them |
 | `/parity:report` | Stakeholder report — deck or executive one-pager |
 | `/parity:cache-gap` | Probe the candidate worker's edge-cache gaps |
+| `/parity:sweep` | Monthly QA sweep of a live store: crawl, flows, logged-in area, break-it probes, checkout to Pix → detailed cards on the Studio board; `schedule` creates the control-plane cron job |
 | `/parity:reconcile` | Bring source changes made since the migration cut into the target |
+| `/parity:catalog` | Move the product catalog to a new commerce backend (POC plan → approved load → verify → delta sync), plus storefront assets |
 
 **The phase machine** (`skills/migration-orchestrator/SKILL.md`, the entry point):
 
@@ -143,10 +147,12 @@ fix, when budget.stackPrs → stack-review → done   (nothing merged; user land
 | `fixer` | Sonnet | Resolves ONE GitHub issue → commit + PR |
 | `reviewer` | Sonnet | Approves or blocks a PR before merge |
 | `qa` | Sonnet | Pixel-identical gate on a PR's preview deploy — fails closed |
+| `security` | Sonnet | Third gate on sensitive diffs (auth, account, cart, checkout, server fns) — fails closed |
 | `reconciler` | Sonnet | Ports ONE source change made after the cut, without undoing hand-fixes |
 | `fallbacker` | Sonnet | Sizes a `LoadingFallback` to prod's real measured rect |
 | `perf-optimizer` | Sonnet | Applies the transform catalog to Lighthouse opportunities |
 | `cms-writer` | Sonnet | The only agent that writes to the target's CMS |
+| `catalog-migrator` | Sonnet | The only agent that writes to a target commerce catalog (`parity catalog`); stops at the dry run until the plan is approved |
 | `deployer` | Sonnet | Hosts a `tanstack-deco` site on the deco control plane (`SITE_CREATE` over MCP), after the user approves |
 | `parity-specialist` | Sonnet | Read-only — picks the right parity command |
 

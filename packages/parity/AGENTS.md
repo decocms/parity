@@ -25,12 +25,15 @@ Do **not** run parity for:
 | "is everything still working?"               | `parity run --preset smoke` then `--preset full` if smoke is clean |
 | "compare these two URLs in CI"               | `parity journey --prod ... --cand ... --junit ... --github`        |
 | "find sections missing in the migration"     | `parity run --visual-pages 5` then read `report.json` `.visualDiff` |
+| "did my change just break a page that was fine?" (before each commit) | `parity gate --cand ... --dir <target>/.parity --only <pages>` (baseline once with `--update-baseline`; exit 1 = do not commit, 2 = could not judge; see `docs/cli.md`) |
 | "did web vitals regress?"                    | `parity vitals --prod ... --cand ... --limit 20`                   |
 | "is the new site missing cache?"             | `parity cache --cand ... --limit 30`                               |
+| "which links / images / text differ on this page?" · "where does each section start, how tall?" · "does this console message / request appear?" · "where is this element?" · "does this click work?" | `parity probe --cand ... [--golden <dir>] --page <path> --links \| --images \| --text \| --sections \| --console --match <re> \| --requests --match <re> \| --select <css> \| --text-anchor <text> \| --click <css>` — one page, both viewports, compact JSON, seconds; use it instead of a throwaway browser script (exit 2 = could not compare, never a pass) |
 | "I want an LLM prompt with all the issues"   | `parity prompt <runId>` (writes Markdown to stdout)                |
 | "explain this specific issue"                | `parity explain <runId> <issueId>` (needs `ANTHROPIC_API_KEY`)     |
 | "does THIS single site actually work?"       | `parity e2e --url ... --flows ...` (no comparison — pre-launch / partner audit) |
 | "exercise search / cart / login on a site"   | `parity e2e --url ... --flows=search,cart-interactions,login`      |
+| "monthly QA / pre-go-live: find anything broken and open tasks" | `parity sweep --url ... --board studio --yes` (crawl + flows + logged-in area + break-it probes + checkout to Pix → cards on the Studio board; see `docs/sweep.md`) |
 | "migrate a live storefront to a new stack"    | `parity capture --url ... --target faststore` (phased capture → agent-ready bundle; see `docs/migrate.md`) |
 
 ### `parity run` vs `parity e2e` — decision tree
@@ -49,19 +52,21 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
 
 ```ts
 {
-  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 2, pagesAnalyzed, critical, high, medium, low },
-  // score v2 = 100·e^(-penaltyDensity/35), penaltyDensity = Σ severity weights ÷ pagesAnalyzed.
-  // Any FAIL verdict (critical issue or failed check) caps it at 79. It's a progress meter: it RISES as issues get fixed.
+  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 3, pagesAnalyzed, critical, high, medium, low },
+  // score = 100·e^(-penaltyDensity/35), penaltyDensity = Σ severity weights ÷ pagesAnalyzed.
+  // v3: capped at 79 only by a live critical finding or a check that failed with no finding (it threw).
+  // A FAIL from high findings keeps status "fail" but the score stays the formula — "91 · FAIL" is valid;
+  // read status for the gate, score for progress. It's a progress meter: it RISES as issues get fixed.
   previousRun?: { id, timestamp, score, scoreDelta },  // trend vs last comparable run (same hosts + scoreVersion)
-  topIssues: Issue[],       // LLM-ranked, deduplicated; usually 5-10 items
+  topIssues: Issue[],       // one per root cause (issue group), by severity then pages hit; ≤10, real ids + evidence
   issues: Issue[],          // all raw issues from every check
   checks: CheckResult[],    // one per check; .data has structured details
   visualDiff: {
     pagesChecked, pagesWithDiffs, pagesPassed, pagesFailed,
     parityOk: boolean,         // ⭐ binary signal — see below
-    pagesFromCache: number,    // how many verdicts came from cross-run cache
-    llmCallsUsed: number,
-    results: VisualDiffPage[]  // per page: prod/cand screenshots, sections, LLM diffs, cachedAt?
+    pagesFromCache: number,    // always 0 now (legacy: LLM verdict cache)
+    llmCallsUsed: number,      // always 0 now (legacy: LLM vision calls)
+    results: VisualDiffPage[]  // per page: prod/cand/diff images, sections, findings[] (element + property + px), reason
   },
   flowCaptures: FlowCapture[]   // per-flow page captures with vitals + network
 }
@@ -90,16 +95,18 @@ if (run.verdict.critical === 0 && run.verdict.high === 0) {
 }
 ```
 
-`visualDiff.parityOk` is `true` iff every page in `results` has `verdict === "pass"`. The check itself accounts for the budget-cap edge case: pages where the LLM was skipped AND pctDiff was meaningfully high are surfaced as `"diffs"` rather than silently falling through to `"pass"`. Trust this flag for "is parity OK?" automation.
+`visualDiff.parityOk` is `true` iff at least one page was compared and every page in `results` has `verdict === "pass"` (pixel-identical after masking prod's own motion). `"failed"` means the page was **not compared** (different heights, fonts loading, too much motion) — never treat it as a pass. Trust this flag for "is parity OK?" automation.
+
+The visual module runs on the `parity heatmap` engine — deterministic, no LLM. Each `findings[]` entry names the element, the property and both values (`rect.offsetY: 572px → 590px`), so fix the property it names rather than eyeballing screenshots; re-verify one page with `parity heatmap --prod <url> --cand <url> --viewports <vp>`.
 
 ## Driving fixes from the output
 
 The most useful flow for an AI agent is:
 
 1. Run `parity run --preset full` → wait → read `report.json`
-2. For each `topIssue` with severity ≥ high, open the file(s) referenced in `suggestedFix`
-3. For visual diffs: read `visualDiff.results[].sectionsOnlyInProd` — these are Deco sections present in prod's DOM but missing in cand. Most likely cause: not registered in `src/setup.ts → registerSections()`.
-4. For console errors: read `issues[].evidence[]` for HAR paths; the failed request is usually the root cause.
+2. For each `topIssue` with severity ≥ high, open its `evidence[]` and follow `suggestedFix` when the check set one; `parity explain <runId> <issueId>` for an LLM deep-dive on one issue
+3. For visual diffs: read `visualDiff.results[].findings` (element + property + px) and `.sectionsOnlyInProd` — the latter are Deco sections present in prod's DOM but missing in cand. Most likely cause: not registered in `src/setup.ts → registerSections()`.
+4. For console errors: read `issues[].details` and the matching `flowCaptures[].network` rows; the failed request is usually the root cause. (HARs are not recorded by default — `PARITY_HAR=1` writes `har/<viewport>-<side>.har` for a human to open.)
 5. Re-run `parity journey` (cheaper) after each fix to confirm.
 
 **Important:** prod is the source of truth. Never modify prod-side code to make tests pass — always fix cand.
@@ -108,21 +115,20 @@ The most useful flow for an AI agent is:
 
 If neither `ANTHROPIC_API_KEY` nor `OPENROUTER_API_KEY` is set:
 
-- `topIssues` will fall back to deterministic severity-sorted merge (still useful)
-- `visualDiff.results[].differences` will be empty (only pixelmatch heatmap survives)
-- `sectionsOnlyInProd` is still populated (uses DOM, not vision)
+- `topIssues` is unaffected — it is ranked deterministically from the issue groups, never by an LLM
+- the visual module is unaffected — it never used an LLM (heatmap engine)
 - Selector discovery is skipped; defaults from `.parityrc.json` or platform heuristics kick in
 
-The CLI never fails just because the LLM is unavailable. Issues will still be reported, just less polished.
+The CLI never fails just because the LLM is unavailable.
 
 ## Cost-conscious usage
 
-A `--preset full` run with visual diff ≈ 6-24 Claude calls × ~$0.01-0.02 each. Cheap, but in tight loops:
+The visual module costs no LLM calls. In tight loops:
 
 - Use `--preset smoke` first (no LLM, ~30s) to validate the URLs respond
 - Use `--no-visual-diff` if you only care about functional checks
-- Use `parity journey` (no aggregation step) for the tightest CI loop
-- **The cross-run cache** (`parity-output/cache/verdicts.json`) automatically skips the LLM call on pages whose screenshots haven't changed since the last verdict. Re-runs after a partial fix typically only spend LLM calls on the pages that actually changed.
+- Use `parity journey` (one flow, no visual pass) for the tightest CI loop
+- Use `parity heatmap` on the one page you just fixed instead of a whole run
 
 ## Picking which pages to verify
 
@@ -142,24 +148,25 @@ These flags override sitemap sampling entirely. Every listed path gets captured 
 
 ## Cache flags
 
-- Default: cache is **on**. Persists at `<output>/cache/verdicts.json` between runs.
-- `--no-cache` — ignore existing cache entries; force fresh LLM judgment on every page.
-- `--clear-cache` — wipe the cache file before the run starts (use after a prompt change or when verdicts feel stale).
-
-The cache key is `sha256(prod_screenshot_bytes + cand_screenshot_bytes + LLM_PROMPT_VERSION)`. Any byte change in either screenshot invalidates the entry naturally. The `LLM_PROMPT_VERSION` constant (in `src/llm/visual-semantic-diff.ts`) bumps the entire cache atomically when the prompt or tool schema changes — no need to wipe by hand.
+`--no-cache` / `--clear-cache` are accepted and do nothing: they controlled the LLM visual verdict cache, and the heatmap verdict is deterministic, so there is nothing left to cache.
 
 Hard caps already in place:
 
-- 12 max Claude Vision calls per `run` (visual diff)
 - 8 max selector recovery calls per run
 - 120s timeout per Vision call, 60s per text call
 
 ## Gotchas
 
 - **First run is slower** — Playwright downloads Chromium (~150MB). After that, ~30s for smoke, ~5min for full.
-- **Sites with X-Frame-Options block the side-by-side iframe tab.** Use `parity serve <runId>` which proxies through.
+- **Live prod × cand side by side lives in `parity cockpit --prod <url> --cand <url>`**, not the HTML report; its proxy strips X-Frame-Options so any site renders.
 - **Cookies are isolated per run** — no shared session between prod and cand. If a flow needs auth, you'll need to handle that in `.parityrc.json` or extend the flow.
-- **Visual diff catches missing sections** mostly via DOM (`data-section`); if the migrated site doesn't emit that attribute, the LLM still sees the screenshots but loses the section-name context.
+- **Visual diff catches missing sections** via DOM (`data-section`); if the migrated site doesn't emit that attribute, the heatmap still shows the region but the section name is lost.
+- **A page whose height differs between prod and cand is `failed` (not compared) *and* a real `visual:height:<page>` finding** — the pixel diff would only cover the intersection, but the height difference itself is measured and scored (low under 50 px and 2%, high from 10% of prod's height). Fix the height first (the finding names the first sections whose height differs; `parity section --box-tree` finds why), or compare the section with `parity heatmap --selector`. Different widths or a side that was never captured stay inconclusive; `visualDiff.results[].notComparedKind` and the summary line (`6 not compared (height differs: 4, not captured: 1, other: 1)`) say which.
+- **A page that appends content on scroll (infinite scroll) is captured to a fixed budget, and its total height is not compared.** The autoscroll stops after a fixed number of growth events (6; 3 in `gate`), recorded as `PageCapture.scrollGrowth`; a pair with an unbounded side gets no `visual:height` finding and its element, srcset and request-volume counts are inconclusive (see `docs/reports.md`). Batch count depends on timing, so a height or count on such a page is not evidence about the migration. A "load more" BUTTON that needs a click is not covered.
+- **A page that was never captured (status 0) is not a status divergence.** `http-status-parity` files one inconclusive `http-status:not-captured:<page>` finding, the run gets a `cand-pages-not-captured` (or `prod-…`) caveat listing the paths, and the check is `warn`. A real 404/500 stays critical. Re-run against a warm server before reading the score.
+- **`[hydration]` console errors are React's own hydration messages only.** A section that threw and was caught by an error boundary is `[section-crash]` (same severity); its `file:line` positions come from the candidate's build at capture time and may be stale against the working tree.
+- **`Issue.page` is the `path::viewport` key**, never a URL; the URL is in `details`.
+- **A local dev candidate (`--cand http://localhost:…`) is cold on its first request to each route.** A run started right after the server came up, or after adding routes, can time out on pages the server would answer in milliseconds once requested. `parity run` primes the candidate's pages one at a time and retries a never-answered capture once; if it still prints "warm-up/priming loads never answered" or a `cand-cold` caveat, the server was not ready: request the routes yourself (or wait) and re-run, and do not read the "status divergente: cand=0" findings as defects. A server can also go bad DURING the run (a dev server's loader de-duplication wedges after aborted requests): `parity run` re-requests the primed URLs after the passes and, when they or several captures show a collapsed document / no answer / a new 5xx, adds a `cand-degraded` caveat and marks the captures with their own evidence `candDegraded`; `runAllChecks` withholds those pairs from every check (`withHealthyCand`) as inconclusive. Do not read pages missing sections or a "section crashed" console error from such a run as defects: restart the server and re-run. A check's own fetch probes against a local URL must not use a short timeout (use `probeTimeoutMs`): the abort is what wedges it. Flows' own PLP/PDP navigations are not primed (so cannot be judged degraded). `--no-prime-cand` turns priming off.
 - **`parity run` doesn't apply schema changes from old runs** — if you change `src/types/schema.ts`, old `report.json` files won't parse. Delete `parity-output/` or re-run.
 
 ## Files agents should and should not write

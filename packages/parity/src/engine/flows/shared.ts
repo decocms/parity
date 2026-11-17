@@ -1,16 +1,26 @@
 import type { BrowserContext, Locator, Page } from "playwright";
+import type { Platform } from "../../learned/platform.ts";
+import type { LearnedSelectors } from "../../learned/repo.ts";
+import { pickCategoryLink } from "../../llm/pick-plp.ts";
+import { suggestRecovery } from "../../llm/recover-step.ts";
+import { captureKey } from "../../checks/lib/pairing.ts";
+import type {
+  FlowName,
+  PageCapture,
+  ParityRc,
+  Side,
+  StepCapture,
+  Viewport,
+} from "../../types/schema.ts";
+import { releaseAnimations, stabilizeCarousels } from "../carousel-stabilizer.ts";
+import { capturePage, mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
+import { acceptCookieBanner } from "../cookie-banner.ts";
 import {
   buildStructuredError,
   isInteractiveMode,
   promptForSelector,
 } from "../interactive-selector-prompt.ts";
-import type { Platform } from "../../learned/platform.ts";
-import type { LearnedSelectors } from "../../learned/repo.ts";
-import { pickCategoryLink } from "../../llm/pick-plp.ts";
-import { suggestRecovery } from "../../llm/recover-step.ts";
-import type { PageCapture, ParityRc, Side, StepCapture, Viewport } from "../../types/schema.ts";
-import { stabilizeCarousels } from "../carousel-stabilizer.ts";
-import { mergeInpSnapshot, readVitalsSnapshot } from "../collect.ts";
+import { openMenu } from "../menu-links.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
 
@@ -56,6 +66,9 @@ export async function screenshotStable(
       ...(isJpeg && opts.quality != null ? { quality: opts.quality } : {}),
     })
     .catch(() => undefined);
+  // The flow keeps driving this page — a drawer frozen mid-slide for the
+  // screenshot must still finish opening for the next step to click into it.
+  await releaseAnimations(page);
 }
 
 export type StepProgressEvent =
@@ -98,6 +111,23 @@ export interface FlowContext {
    * a no-op so we never mask a real markup regression (issue #12).
    */
   acceptProdQuirks?: boolean;
+  /**
+   * `parity sweep`: where the login flow saves the Playwright storage state after a successful
+   * login. The sweep's own flows don't need it (they share the context), but the `sweeper` agent
+   * drives a separate browser and would otherwise have to log in again — with a second
+   * invalid-credential attempt against the same account.
+   */
+  storageStatePath?: string;
+  /**
+   * `parity sweep --allow-order`: lets the checkout flow submit the order. Off, the flow stops at
+   * the payment step with Pix selected. A config file cannot set this — see `ParityRc.checkout`.
+   */
+  allowOrder?: boolean;
+  /**
+   * Take a viewport screenshot before each purchase-journey action (`screenshotBeforePath`). Only
+   * `parity journey` renders them, so everything else leaves this off and skips the cost.
+   */
+  beforeShots?: boolean;
 }
 
 const DEBUG_PARITY = process.env.DEBUG_PARITY === "1" || process.env.DEBUG_PARITY === "true";
@@ -158,6 +188,110 @@ export function screenshotPath(ctx: FlowContext, label: string): string {
   return `${ctx.outDir}/${safe}-${ctx.viewport}-${ctx.side}.png`;
 }
 
+/**
+ * Full captures taken by the dedicated `homepage` / `plp` / `pdp` flows, per
+ * browser context. A context is one side × viewport for the whole flow
+ * sequence (`run`, `e2e`), so this answers "did this run already capture this
+ * page, on this side, at this viewport?" without threading state through every
+ * command.
+ *
+ * Why it exists: purchase-journey walks home → PLP → PDP, and with
+ * `--flows homepage,plp,pdp,purchase-journey` it re-ran a full `capturePage`
+ * (scroll-to-load, full-page PNG, vitals, HTML) on pages those flows had just
+ * captured — 150–186 s of a 190–230 s journey on oficina. Being pushed last,
+ * that second copy was also the one every last-wins check (`pairCaptures`)
+ * judged. The journey now only navigates there, and checks read the dedicated
+ * flow's capture.
+ *
+ * Only a usable capture is reused: a page that answered and whose HTML was
+ * read. A failed or empty dedicated capture leaves the journey to capture the
+ * page itself, exactly as before, so the reuse never trades a real capture for
+ * nothing.
+ */
+const DEDICATED_FLOWS: ReadonlySet<FlowName> = new Set<FlowName>(["homepage", "plp", "pdp"]);
+const dedicatedCaptures = new WeakMap<BrowserContext, Map<string, PageCapture>>();
+
+export function rememberDedicatedCaptures(
+  flow: FlowName,
+  ctx: BrowserContext,
+  pages: PageCapture[],
+): void {
+  if (!DEDICATED_FLOWS.has(flow)) return;
+  let byKey = dedicatedCaptures.get(ctx);
+  if (!byKey) {
+    byKey = new Map();
+    dedicatedCaptures.set(ctx, byKey);
+  }
+  for (const p of pages) {
+    if (p.pairKey || p.status < 200 || p.status >= 400 || !p.html) continue;
+    // Last wins, like `pairCaptures`: what is stored here is what the checks read.
+    byKey.set(captureKey(p), p);
+  }
+}
+
+export interface PageVisit {
+  /** The capture the checks read for this page — the dedicated flow's when `reused`. */
+  cap: PageCapture;
+  /** `cap` belongs to a dedicated flow: the caller must not push it into its pages again. */
+  reused: boolean;
+  status: number;
+  finalUrl: string;
+  durationMs: number;
+  screenshotPath: string;
+}
+
+/**
+ * Bring `page` to `url` for a journey step. When a dedicated flow already
+ * captured this page in this context, do the light version — navigate, wait
+ * for load + networkidle, viewport screenshot as step evidence — and hand back
+ * the dedicated capture. Otherwise run the full `capturePage`, as the journey
+ * always did: a journey-only run keeps its full captures.
+ */
+export async function captureOrVisit(
+  page: Page,
+  ctx: FlowContext,
+  url: string,
+  label: string,
+): Promise<PageVisit> {
+  const shot = screenshotPath(ctx, label);
+  const prior = dedicatedCaptures
+    .get(ctx.ctx)
+    ?.get(captureKey({ url, viewport: ctx.viewport } as PageCapture));
+  if (!prior) {
+    const cap = await capturePage(page, {
+      url,
+      side: ctx.side,
+      viewport: ctx.viewport,
+      screenshotPath: shot,
+    });
+    return {
+      cap,
+      reused: false,
+      status: cap.status,
+      finalUrl: cap.finalUrl,
+      durationMs: cap.durationMs,
+      screenshotPath: cap.screenshotPath,
+    };
+  }
+  const start = Date.now();
+  // capturePage's waits up to its settle; the scroll, full-page shot, vitals
+  // and HTML read are what the dedicated capture already holds.
+  const response = await page
+    .goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+    .catch(() => null);
+  await page.waitForLoadState("load", { timeout: 12_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+  await screenshotStable(page, { path: shot });
+  return {
+    cap: prior,
+    reused: true,
+    status: response?.status() ?? 0,
+    finalUrl: page.url(),
+    durationMs: Date.now() - start,
+    screenshotPath: shot,
+  };
+}
+
 export interface FlowResult {
   pages: PageCapture[];
   steps: StepCapture[];
@@ -181,12 +315,39 @@ export function makeSkipStep(
   };
 }
 
+/**
+ * Links under the footer are institutional (/sobre, /prime, /trocas), never the
+ * category the journey needs — but they are visible, so a learned or LLM-picked
+ * `footer a[...]` selector once won `categoryLink` and sent step 2 to /sobre.
+ * Excluding by ancestry (not by selector text) also covers a learned selector
+ * that does not say "footer".
+ */
+export const NOT_A_CATEGORY_SCOPE = "footer, [role='contentinfo']";
+
+const MOBILE_DRAWER_LINKS = ["[role='dialog'] a[href]", "aside a[href]", "nav a[href]"];
+
 export async function findCategoryUrl(
   page: Page,
   ctx: FlowContext,
 ): Promise<{ url: string; selector: string } | null> {
-  const selectors = selFor(ctx, "categoryLink");
-  const candidates = await collectCandidateLinks(page, selectors, 12);
+  let selectors = selFor(ctx, "categoryLink");
+  if (ctx.viewport === "mobile") {
+    // Mobile headers hide the category nav behind a hamburger; what stays
+    // visible is login/cart, which the picker then took for a category (#478).
+    // The opened drawer is often portalled outside <header>, so widen the
+    // search to it — pickCategoryLink drops account/cart links either way.
+    if (await openMenu(page)) selectors = [...selectors, ...MOBILE_DRAWER_LINKS];
+  }
+  const collect = (sels: string[]) =>
+    collectCandidateLinks(page, sels, 12, { excludeWithin: NOT_A_CATEGORY_SCOPE });
+  let candidates = await collect(selectors);
+  // Desktop headers can hide categories behind a hamburger too (oficina: the
+  // header holds only logo, search, account and cart). With the footer ruled
+  // out, opening the menu is the only path left to a category — taken only
+  // when nothing else matched, so headers with a visible nav are untouched.
+  if (candidates.length === 0 && ctx.viewport !== "mobile" && (await openMenu(page))) {
+    candidates = await collect([...selectors, ...MOBILE_DRAWER_LINKS]);
+  }
   if (candidates.length === 0) return null;
   const picked = await pickCategoryLink(candidates.map((c) => ({ text: c.text, href: c.href })));
   if (!picked) return null;
@@ -201,28 +362,53 @@ export async function findProductUrl(
   return await firstVisibleHref(page, selFor(ctx, "productCard"));
 }
 
+/**
+ * A path that reads as a product page: VTEX/deco `…/p`, `/products/…`
+ * (Shopify), `/produto/…`. Not exhaustive on purpose — it only ranks
+ * candidates, it never rejects one.
+ */
+export function looksLikeProductPath(url: string): boolean {
+  try {
+    return /\/p\/?$|\/products?\/|\/produto\//i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** How many visible matches per selector are read when ranking product links. */
+const MAX_PRODUCT_LINKS = 30;
+
 async function firstVisibleHref(
   page: Page,
   selectors: string[],
 ): Promise<{ url: string; selector: string } | null> {
+  // A loose selector (LLM discovery proposed `a[href*="/p"]` on oficina) also
+  // matches menu links like `/roupas/polos`, and the first visible one was a
+  // PLP that step 3 then measured as a PDP. Prefer a match whose path looks
+  // like a product, from any selector; with none, keep the old answer — the
+  // first visible match of the highest-priority selector.
+  let fallback: { url: string; selector: string } | null = null;
   for (const sel of selectors) {
     try {
-      const el = page.locator(sel).first();
-      if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        const href = await el.getAttribute("href");
-        if (href) {
-          try {
-            return { url: new URL(href, page.url()).toString(), selector: sel };
-          } catch {
-            return null;
-          }
+      const visible = page.locator(sel).filter({ visible: true });
+      const n = Math.min(await visible.count(), MAX_PRODUCT_LINKS);
+      for (let i = 0; i < n; i++) {
+        const href = await visible.nth(i).getAttribute("href").catch(() => null);
+        if (!href) continue;
+        let url: string;
+        try {
+          url = new URL(href, page.url()).toString();
+        } catch {
+          continue;
         }
+        if (looksLikeProductPath(url)) return { url, selector: sel };
+        fallback ??= { url, selector: sel };
       }
     } catch {
       /* try next selector */
     }
   }
-  return null;
+  return fallback;
 }
 
 export async function firstVisible(page: Page, selectors: string[]): Promise<string | null> {
@@ -245,10 +431,21 @@ export async function firstVisibleLocator(
 ): Promise<{ locator: Locator; selector: string } | null> {
   for (const sel of selectors) {
     try {
-      const el = page.locator(sel).first();
-      if (await el.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        return { locator: el, selector: sel };
+      // The first DOM match is often a hidden twin — the desktop trigger on mobile (`hidden
+      // sm:flex`) or a modal-backdrop label — and `.first().isVisible()` then rejects a selector
+      // whose visible match sits right behind it.
+      const visible = page.locator(sel).filter({ visible: true });
+      const n = Math.min(await visible.count(), MAX_VISIBLE_TWINS);
+      // "Visible" to Playwright only means a non-empty box. A deco PDP renders
+      // add-to-cart twice — a sticky-bar copy translated to y=-48 and the real
+      // one — and both are "visible"; clicking the first added nothing. Prefer
+      // the twin that is actually on screen, falling back to the first visible
+      // one so nothing that matched before stops matching. Priority ACROSS
+      // selectors is unchanged: only twins of the same selector are reordered.
+      for (let i = 0; i < n; i++) {
+        if (await isOnScreen(visible.nth(i))) return { locator: visible.nth(i), selector: sel };
       }
+      if (n > 0) return { locator: visible.first(), selector: sel };
     } catch {
       /* try next */
     }
@@ -256,11 +453,44 @@ export async function firstVisibleLocator(
   return null;
 }
 
+/** How many visible twins of one selector are probed for an on-screen one. */
+const MAX_VISIBLE_TWINS = 5;
+
+/** True when a client rect overlaps the viewport by at least one pixel. */
+export function rectIntersectsViewport(
+  r: { top: number; left: number; bottom: number; right: number; width: number; height: number },
+  vw: number,
+  vh: number,
+): boolean {
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+}
+
+async function isOnScreen(el: Locator): Promise<boolean> {
+  // Scroll first: a below-the-fold buy button is the normal case on mobile and
+  // must still win. What scrolling cannot fix is a twin parked off-screen by a
+  // transform — that one stays outside and loses to its on-screen sibling.
+  await el.scrollIntoViewIfNeeded({ timeout: 1_000 }).catch(() => undefined);
+  const box = await el.evaluate(readViewportBox).catch(() => null);
+  return box ? rectIntersectsViewport(box.r, box.vw, box.vh) : false;
+}
+
+/** Element rect + viewport size. Self-contained: runs inside the page. */
+export function readViewportBox(e: Element) {
+  const r = e.getBoundingClientRect();
+  return {
+    r: { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height },
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+  };
+}
+
 export async function collectCandidateLinks(
   page: Page,
   selectors: string[],
   limit = 12,
+  opts: { excludeWithin?: string } = {},
 ): Promise<{ text: string; href: string; selector: string }[]> {
+  const { excludeWithin } = opts;
   const out: { text: string; href: string; selector: string }[] = [];
   const seenHrefs = new Set<string>();
   for (const sel of selectors) {
@@ -271,6 +501,12 @@ export async function collectCandidateLinks(
       for (let i = 0; i < count && out.length < limit; i++) {
         const el = elements.nth(i);
         if (!(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
+        if (
+          excludeWithin &&
+          (await el.evaluate((e, s) => !!e.closest(s), excludeWithin).catch(() => false))
+        ) {
+          continue;
+        }
         const href = await el.getAttribute("href").catch(() => null);
         if (!href) continue;
         let abs = href;
@@ -395,10 +631,11 @@ export async function clickAndMaybeWait(
   page: Page,
   locator: Locator,
   _label: string,
+  act: () => Promise<unknown> = () => locator.click({ timeout: 2_000 }),
 ): Promise<void> {
   await Promise.allSettled([
     page.waitForNavigation({ timeout: 5_000, waitUntil: "domcontentloaded" }),
-    locator.click({ timeout: 2_000 }),
+    act(),
   ]);
   // Brief settle period for SPAs that update via History API without
   // firing a full navigation but still need a tick to re-render.
@@ -480,7 +717,7 @@ export async function findElement(
   if (opts.key) {
     const supplied = await resolveMissingSelector(page, opts.key, opts.intent, tried);
     if (supplied) {
-      const el = page.locator(supplied).first();
+      const el = page.locator(supplied).filter({ visible: true }).first();
       if (await el.isVisible({ timeout: 2_000 }).catch(() => false)) {
         return { locator: el, selector: supplied, recoveredByLlm: false };
       }
@@ -545,7 +782,7 @@ export async function attemptRecovery(
   });
   if (!suggestion) return null;
   try {
-    const el = page.locator(suggestion.selector).first();
+    const el = page.locator(suggestion.selector).filter({ visible: true }).first();
     if (await el.isVisible({ timeout: 2_000 }).catch(() => false)) {
       return { locator: el, selector: suggestion.selector };
     }
@@ -631,7 +868,7 @@ export async function attemptStepAction(args: {
   const llmAction = suggestion.action ?? action;
   const llmValue = suggestion.value ?? value;
   try {
-    const el = page.locator(suggestion.selector).first();
+    const el = page.locator(suggestion.selector).filter({ visible: true }).first();
     if (!(await el.isVisible({ timeout: 2_000 }).catch(() => false))) {
       return { performed: false, selector: "", action: llmAction, recoveredByLlm: false };
     }
@@ -1096,6 +1333,23 @@ function describe(b: BlockerInfo): string {
 const OVERLAY_PROBE_CAP_MS = 80;
 
 /**
+ * True when `el` floats over the page: it or an ancestor is `position: fixed`
+ * or a modal/dialog. Popups, toasts and consent banners are; an inline form in
+ * the page flow is not. The walk stops below <body>: an open drawer's scroll
+ * lock sets `position: fixed` on <body> itself (oficina), which would make
+ * every element on the page "float". Self-contained: runs inside the page.
+ */
+export function isFloating(el: Element): boolean {
+  for (let a: Element | null = el; a && a !== document.body; a = a.parentElement) {
+    if (a.matches("dialog[open], [role='dialog'], [role='alertdialog'], [aria-modal='true']")) {
+      return true;
+    }
+    if (getComputedStyle(a).position === "fixed") return true;
+  }
+  return false;
+}
+
+/**
  * Generic pre-interaction sweep: close any currently-visible overlay matching
  * the effective selector list (#145). Structural per-click interception is
  * handled separately by {@link dismissBlockingOverlay} (#146). Returns the
@@ -1110,6 +1364,18 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
   const sels = overlaySelectorsFor(ctx.rc);
   dlog(ctx, `  dismissOverlays: checking ${sels.length} selector(s)…`);
   const dismissals: OverlayDismissal[] = [];
+  // Every flow step that clears overlays routes through here (openMinicart,
+  // checkout, benchmark), so consent is accepted once in this place rather than
+  // per call site. It goes first because a consent banner is rarely named like
+  // the selectors below, and its button is usually text-only (#172).
+  if (await acceptCookieBanner(page).catch(() => false)) {
+    dismissals.push({
+      reason: "selector-match",
+      tag: "cookie-consent",
+      method: "close-button",
+      dismissed: true,
+    });
+  }
   for (const sel of sels) {
     try {
       const overlay = page.locator(sel).first();
@@ -1124,6 +1390,13 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
           false,
         ))
       )
+        continue;
+      // Only something floating over the page is an overlay. oficina's footer
+      // newsletter form (`group/newsletter`) matched `[class*='newsletter']`,
+      // and the Escape pressed to "dismiss" it closed the open cart drawer
+      // right before the checkout click. If the probe fails, keep the old
+      // behaviour and treat the match as an overlay.
+      if (!(await withCap(overlay.evaluate(isFloating).catch(() => true), OVERLAY_PROBE_CAP_MS, true)))
         continue;
       const closer = overlay.locator(CLOSE_BUTTON_SELECTOR).first();
       if (
@@ -1149,7 +1422,10 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
     }
   }
   if (dismissals.length > 0) {
-    dlog(ctx, `  dismissed ${dismissals.length} overlay(s) before interacting`);
+    dlog(
+      ctx,
+      `  dismissed ${dismissals.length} overlay(s) before interacting: ${dismissals.map((d) => `${d.tag} (${d.method})`).join(", ")}`,
+    );
     await page.waitForTimeout(500);
   }
   return dismissals;
