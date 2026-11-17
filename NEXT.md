@@ -842,3 +842,17 @@ Two calls belong to a person, not a queue: the name of the isolated-component co
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)
+
+## `parity timeline` — what is left open
+
+- **Rework** (commits touching a file the previous round touched, findings that reappear) is not
+  reported: `commit` events carry no file lists and findings are not logged per round. Needs the
+  commit hook to record changed paths, or a findings event from `parity run`.
+- **Findings closed per token** is not derivable for the same reason.
+- **Machine load over time** is only the `capacity` snapshot at each `agent-start`; no sampling.
+- **Tokens are read after the fact** from the transcripts the events point at, not by the hook:
+  whether the subagent transcript is flushed when `SubagentStop` fires is undocumented. A migration
+  whose transcripts were deleted shows "not measured". Per-tool sizes are an estimate.
+- Unconfirmed in the docs: that `PostToolUse.tool_response.agentId` equals `SubagentStop.agent_id`;
+  if it does not, background agents appear as unmatched.
+- The cockpit feed shows the new event types with its generic row; icons are not added.

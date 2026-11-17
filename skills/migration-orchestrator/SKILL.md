@@ -233,6 +233,11 @@ SSE). Two producers fill it:
   - `decision` when you accept a page or turn a client note into a plan change —
     `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
 
+  - **Agent timing and tokens, `measure`.** The `emit-agent-lifecycle` hook records
+    `agent-start` / `agent-stop` for every agent you dispatch, and `parity run` / `gate` record
+    `measure`. You never emit those by hand. `parity timeline --dir <target>/.parity` (through
+    `runner`) turns the log into a timing and token report; use it before tuning a round, not guesses.
+
 Emit deliberately — a transition the user would want to see on the board, not
 every internal step. Never let an emit block the migration (the command fails
 open by design).

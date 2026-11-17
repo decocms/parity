@@ -18,3 +18,5 @@ Also show **the capacity line**: `parity capacity --json --dir <target.dir> --ma
 <budget.maxParallel, default 5>` through `runner`, reporting `slots`, `limitedBy` and
 `advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",
 not an error).
+
+For where the time and tokens went, point at `parity timeline --dir <target.dir>/.parity` (through `runner`); do not summarise the event log yourself.

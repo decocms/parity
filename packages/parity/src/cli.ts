@@ -22,6 +22,7 @@ import { cssModulesCommand } from "./commands/css-modules.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { timelineCommand } from "./commands/timeline.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
@@ -982,6 +983,21 @@ program
   .action(async (runId, opts) => {
     deprecatedNotice("serve", "report <runId> (or `parity cockpit`)");
     process.exit(await serveCommand(runId, opts));
+  });
+
+program
+  .command("timeline")
+  .description(
+    "Where did a migration's time and tokens go. Reads <dir>/events.jsonl (agent-start/agent-stop, measure, phase-change, paused/resumed, score) and prints wall-clock per phase and round, per agent type (count, total, median, share of wall-clock), the longest runs, concurrency (0/1/2/3+ agents running), measurement time, pauses, score against elapsed time, and token use by agent, kind, phase, round and tool, read from the Claude Code transcripts the events point at. An agent-start with no stop is listed as still running or never reported, never counted as zero; a run whose transcript cannot be read is `not measured`, never 0. Exits 0, or 2 with `nothing recorded` on a missing or empty log.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
+  .option("--since <iso|duration>", "Only events at or after this time (ISO timestamp, or 90m / 6h / 2d back from now)")
+  .option("--round <n>", "Only the events of one round (events carrying a numeric `round`)")
+  .option("--transcripts <dir>", "A Claude Code project dir (~/.claude/projects/<project>) to search for transcripts when the events do not point at them")
+  .option("--prices <file>", "JSON {model: {input, output, cacheRead, cacheCreation}} in currency per million tokens; cost is printed only when given")
+  .option("--json", "Emit the report as JSON", false)
+  .action((opts) => {
+    process.exit(timelineCommand(opts));
   });
 
 program

@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+### Added
+
+* **`parity timeline`: where a migration's time and tokens went.** Reads `<dir>/events.jsonl` and
+  prints wall-clock per phase and round; per agent type the count, total, median and share of
+  wall-clock, with the five longest runs; concurrency (time with 0, 1, 2, 3+ agents running);
+  `parity run` / `gate` measurement time; pauses and token switches; score against elapsed time;
+  and token use by agent type and run, kind (fresh input, cache read, cache creation, output), phase,
+  round and tool, read from the Claude Code transcripts the events point at. `--json`, `--since`,
+  `--round`, `--transcripts`, `--prices` (cost only when given). A start with no stop is listed as
+  "still running or never reported", a run whose transcript cannot be read is "not measured" (never 0),
+  and an empty or missing log exits 2 with "nothing recorded".
+* **Agent lifecycle events (plugin hook `emit-agent-lifecycle`).** `agent-start`, `agent-backgrounded`
+  and `agent-stop` are appended to `.parity/events.jsonl` during an active migration, from
+  `PreToolUse`/`PostToolUse`/`PostToolUseFailure` on the Agent tool and `SubagentStop`. Only a short
+  redacted task description is recorded, never the prompt. `parity run` and `parity gate` also append
+  a `measure` event when `.parity/` already exists (they never create it).
 * **Opt-in account-token failover for usage limits (plugin hooks).** With `PARITY_CLAUDE_TOKEN_DIR`
   set to a directory of two or more token files (one per label, `active` symlink), a usage-limit
   `StopFailure` marks the running label limited in `<dir>/.limits.json` (labels and reset times only,
