@@ -6,6 +6,16 @@ Not a registered skill — no always-on cost.
 ### parity
 Load skill `skills/parity-validation/SKILL.md`.
 `parity-specialist` picks the right command, `runner` executes it.
+**Measure with the cheap loop, sign off with the full run.** A fix round re-measures only what it
+touched, so the command `parity-specialist` hands to `runner` for rounds 1..N is the loop form:
+`parity run --cand <candUrl> --golden <dir> --pages <the plan's pages this round changed>
+--flows none --vitals-pages 0` (`<dir>` is a `--record` of production, made once at the start with
+a full `parity run --prod … --cand … --record <dir>`; re-record it if its age warning prints).
+On a 4-page storefront that is about 175 s against 290 s for the full run with `--golden` and 400 s
+or more without it. Two consequences: the `e2e` checks come back `skipped` (the report says
+`flows-skipped`), so a loop score says nothing about the checkout; and the last measurement before
+`benchmark` is the full run, with flows, which is the one that decides whether `score >=
+parity.target`. Never record the loop's score as the sign-off score.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.

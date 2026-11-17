@@ -19,6 +19,8 @@
  * the shutdown banner; this PR records their durations.
  */
 
+import type { CaptureTimings, Side, Viewport } from "../types/schema.ts";
+
 export interface PhaseTiming {
   /** Phase label, e.g. "vitals-pages". */
   phase: string;
@@ -31,6 +33,15 @@ export interface RunTimings {
   totalMs: number;
   /** Ordered list of phases in execution order. */
   phases: PhaseTiming[];
+  /** Per-capture breakdown (see `Run.timings.captures`). */
+  captures?: Array<{
+    pass: string;
+    side: Side;
+    viewport: Viewport;
+    path: string;
+    durationMs: number;
+    timings?: CaptureTimings;
+  }>;
 }
 
 /**

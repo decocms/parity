@@ -1094,6 +1094,23 @@ export const Run = z.object({
     .object({
       totalMs: z.number(),
       phases: z.array(z.object({ phase: z.string(), durationMs: z.number() })),
+      /**
+       * One row per page capture of the run (flows, extra-vitals and visual passes, both sides that
+       * were captured live), with its stage timings: what `parity run --timings` prints, kept for
+       * whoever reads the report later. Absent on reports from before it existed.
+       */
+      captures: z
+        .array(
+          z.object({
+            pass: z.string(),
+            side: Side,
+            viewport: Viewport,
+            path: z.string(),
+            durationMs: z.number(),
+            timings: CaptureTimings.optional(),
+          }),
+        )
+        .optional(),
     })
     .optional(),
   /**

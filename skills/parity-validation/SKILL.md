@@ -46,6 +46,22 @@ Never guess flags and never run bash from the orchestrator directly — the
 Full command surface (run vs e2e, section, benchmark, vitals, cache, audit) with
 flags and when to use each: `skills/knowledge/parity/commands.md`.
 
+## The loop command, and the sign-off command
+
+`parity run` is run every fix round, and an agent waits on it. Use the cheap form in the loop and
+the full form once before sign-off:
+
+| When | Command | Why |
+|---|---|---|
+| each fix round | `parity run --cand <candUrl> --golden <dir> --pages <paths this round touched> --flows none --vitals-pages 0` | prod comes from the recording (no second side, no prod noise), only the touched pages are captured, no flow runs: about 175 s on a 4-page storefront against 290 s with `--golden` alone and 400 s+ without it |
+| before sign-off | `parity run --prod <prodUrl> --cand <candUrl>` (or `--golden <dir>` if the recording is fresh) with the plan's pages, **with** flows | the loop's `e2e` checks are `skipped` (`flows-skipped` caveat): a loop never exercised the checkout, so its score cannot be the sign-off score |
+
+`<dir>` is `parity run --prod <prodUrl> --cand <candUrl> --record <dir>`, made once at the start of
+the migration (it holds full page HTML and screenshots of both sides: never commit it) and made
+again when its age warning prints or prod has shipped. `parity run --timings` prints where a run's
+time went when one is slower than this. Flags, costs and what each one gives up:
+`packages/parity/docs/cli.md`, "The migration fix loop".
+
 ## Reading the score
 
 ```

@@ -93,3 +93,25 @@ describe("PageCapture.timings is additive", () => {
     expect(PageCapture.parse({ ...base, timings }).timings).toEqual(timings);
   });
 });
+
+describe("Run.timings.captures is additive", () => {
+  it("the old shape (phases only) and the new one (with per-capture rows) both parse", async () => {
+    const { Run } = await import("../../src/types/schema.ts");
+    const shape = Run.shape.timings.unwrap();
+    const old = { totalMs: 10, phases: [{ phase: "collect", durationMs: 10 }] };
+    expect(shape.safeParse(old).success).toBe(true);
+    const row = {
+      pass: "visual",
+      side: "cand",
+      viewport: "mobile",
+      path: "/a?x=1",
+      durationMs: 5,
+      timings: { stages: { goto: 1 } },
+    };
+    expect(shape.parse({ ...old, captures: [row] }).captures).toEqual([row]);
+    // A capture that never went through capturePage has no stages: still a valid row.
+    expect(shape.safeParse({ ...old, captures: [{ ...row, timings: undefined }] }).success).toBe(
+      true,
+    );
+  });
+});

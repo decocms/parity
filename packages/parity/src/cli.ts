@@ -130,7 +130,7 @@ program
   )
   .option(
     "--flows <list>",
-    "Comma-separated flows: homepage,plp,pdp,purchase-journey",
+    "Comma-separated flows: homepage,plp,pdp,purchase-journey, or `none` to capture no flow (a fix loop that names its pages with --pages; the checks that read a flow report skipped, never pass, and the report carries a flows-skipped caveat). Run once WITHOUT `none` before sign-off.",
     "purchase-journey",
   )
   .option("--viewports <list>", "Comma-separated viewports: mobile,desktop", "mobile,desktop")

@@ -1993,6 +1993,21 @@ async function runCommandInner(
     // bottleneck. Review feedback on PR #60.
     if (primeAcc.totalMs > 0) timings.push("prime-cand", primeAcc.totalMs);
     const runTimings = timings.finalize();
+    runTimings.captures = allPageCaptures.map((p) => ({
+      pass: p.pass ?? "flow",
+      side: p.side,
+      viewport: p.viewport,
+      path: (() => {
+        try {
+          const u = new URL(p.url);
+          return u.pathname + u.search;
+        } catch {
+          return p.url;
+        }
+      })(),
+      durationMs: p.durationMs,
+      ...(p.timings ? { timings: p.timings } : {}),
+    }));
 
     meta.pages = verdict.pagesAnalyzed;
     meta.viewports = viewports.length;
