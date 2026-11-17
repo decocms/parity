@@ -361,6 +361,24 @@ centres, so prod and cand pair by index). Each point records the `elementFromPoi
 `capturePage` never dismisses consent, and each flow navigates fresh through it. Recordings
 (`--record`) carry it unchanged, so `parity replay` and `--golden` re-judge it without a browser.
 
+## Scroll growth: `PageCapture.scrollGrowth`
+
+Additive and optional. Present on a page the capture autoscrolled (`scrollToLoad`), absent on
+reports and recordings from before it existed and on pages that were not scrolled. Absence is
+"not measured", never "bounded and stable": checks that read it treat an absent record as no
+evidence either way and judge the page as they always did.
+
+`{ grew, initialHeight, finalHeight, steps, growthEvents, interactiveAtStop?, stoppedBy }`.
+`grew` is true when the document kept growing in response to the scroll: `growthEvents` counts
+ticks that scrolled to the bottom of the document as last measured AND saw the height rise by at
+least `TOLERANCES.scrollGrowth.minGrowthViewportShare` (half a viewport), and `grew` is
+`growthEvents >= flagAfterEvents` (3). A few px of settling, one late section, and shelves landing
+mid-page are not events. `stoppedBy`: `cap` (the growth-event budget ended the scroll: 6 in a
+full capture, 3 in `parity gate`), `end` (the height stopped rising) or `budget` (the time budget
+ran out; timing-dependent). `finalHeight` and `interactiveAtStop` are read at the moment the
+scroll stopped, before an in-flight batch lands. `checks/lib/unbounded.ts` is the one place the
+checks read it. Recordings (`--record`) carry it, so `parity replay` and `--golden` judge the same.
+
 ## First-viewport probe: `PageCapture.firstViewport`
 
 Additive and optional. Present on a captured page when the probe ran; absent on reports and

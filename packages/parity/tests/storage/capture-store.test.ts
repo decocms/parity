@@ -84,6 +84,14 @@ function build(src: string) {
       harPath: "/nowhere/x.har",
       clickProbe: makeClickProbe(3, () => overlayPoint({ selector: "div#layer" })),
       firstViewport: fvProbe([section(), hero()]),
+      scrollGrowth: {
+        grew: true,
+        initialHeight: 900,
+        finalHeight: 9100,
+        steps: 18,
+        growthEvents: 6,
+        stoppedBy: "cap",
+      },
     },
     candOver: {
       screenshotPath: png(src, "a-cand.png"),
@@ -163,13 +171,22 @@ describe("save → load", () => {
       ctx.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe,
     );
     expect(back.prodPages.find((p) => p.url.endsWith("/a"))?.clickProbe?.points).toHaveLength(25);
+    // `scrollGrowth` survives too (an unknown key would be stripped and an unbounded page would
+    // replay as bounded); a capture recorded without it replays without it, never as `grew: false`.
+    const growth = (c: typeof back, side: "prodPages" | "candPages") =>
+      c[side].find((p) => p.url.endsWith("/a"))?.scrollGrowth;
+    expect(growth(back, "prodPages")).toEqual(growth(ctx, "prodPages"));
+    expect(growth(back, "prodPages")?.stoppedBy).toBe("cap");
+    expect(growth(back, "candPages")).toBeUndefined();
     // Same for the first-viewport summary, including a null `server` (no counterpart in the HTML).
     for (const side of ["prodPages", "candPages"] as const) {
       const fv = (c: typeof back) => c[side].find((p) => p.url.endsWith("/a"))?.firstViewport;
       expect(fv(back)).toEqual(fv(ctx));
       expect(fv(back)?.sections).toHaveLength(2);
     }
-    expect(back.candPages.find((p) => p.url.endsWith("/a"))?.firstViewport?.sections[0]?.server).toEqual({
+    expect(
+      back.candPages.find((p) => p.url.endsWith("/a"))?.firstViewport?.sections[0]?.server,
+    ).toEqual({
       text: 0,
       links: 0,
       images: 0,

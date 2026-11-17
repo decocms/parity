@@ -25,6 +25,7 @@ import type { CheckContext } from "./index.ts";
 import { isUncaptured } from "./lib/captured.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 /**
@@ -347,14 +348,20 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       !candProbe ||
       !prod.side.screenshot ||
       !cand.side.screenshot;
+    // A height that is the number of batches the scroll let land is not a measurement of the page.
+    // Recorded as `other` (not `height-differs`, which counts as measured) with the reason below.
+    // Pixel/box-tree comparison with EQUAL heights is still judged: that is a common region read.
+    const appendsOnScroll = heightDiffers && pairIsUnbounded(pair);
     const notComparedKind: VisualDiffPage["notComparedKind"] | undefined =
       r.verdict !== "inconclusive"
         ? undefined
-        : heightDiffers
-          ? "height-differs"
-          : sideMissing
-            ? "not-captured"
-            : "other";
+        : appendsOnScroll
+          ? "other"
+          : heightDiffers
+            ? "height-differs"
+            : sideMissing
+              ? "not-captured"
+              : "other";
 
     const prodSections = pair.prod.html ? snapshotDom(pair.prod.html).decoSectionsRendered : [];
     const candSections = pair.cand.html ? snapshotDom(pair.cand.html).decoSectionsRendered : [];
@@ -396,7 +403,9 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     const verdict = allNoise ? "pass" : VERDICT[r.verdict];
     const reason = allNoise
       ? `${r.diffPixels} differing px, all imperceptible: sub-pixel offsets or regions under ${MIN_REGION_PIXELS}px`
-      : r.reason;
+      : appendsOnScroll
+        ? `${r.reason ?? "heights differ"} — ${UNBOUNDED_NOTE}`
+        : r.reason;
 
     results.push({
       pageKey: pair.key,
@@ -433,7 +442,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         : []),
     ];
 
-    if (heightDiffers && ph != null && ch != null) {
+    if (heightDiffers && !appendsOnScroll && ph != null && ch != null) {
       const dpr = prod.side.devicePixelRatio || 1;
       const prodH = Math.round(ph / dpr);
       const candH = Math.round(ch / dpr);
@@ -470,7 +479,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         page: pair.key,
         check: "visual-regression-keyframes",
         inconclusive: true,
-        summary: `Visual not compared on ${pair.key}: ${r.reason ?? "no reason given"}`,
+        summary: `Visual not compared on ${pair.key}: ${reason ?? "no reason given"}`,
         details:
           "The heatmap engine could not hold the two captures to a comparison, so this page has no visual verdict. That is not a pass — re-run, or check it alone with `parity heatmap`.",
         evidence,

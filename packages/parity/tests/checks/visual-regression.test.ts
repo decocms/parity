@@ -74,14 +74,21 @@ function probe(
   };
 }
 
-function pages(prodShot: string, candShot: string, html?: { prod?: string; cand?: string }) {
+function pages(
+  prodShot: string,
+  candShot: string,
+  html?: { prod?: string; cand?: string },
+  scroll?: { prod?: PageCapture["scrollGrowth"]; cand?: PageCapture["scrollGrowth"] },
+) {
   const prod: PageCapture = makePageCapture({
+    scrollGrowth: scroll?.prod,
     url: "https://x.com/",
     side: "prod",
     screenshotPath: prodShot,
     html: html?.prod ?? "",
   });
   const cand: PageCapture = makePageCapture({
+    scrollGrowth: scroll?.cand,
     url: "https://x.com/",
     side: "cand",
     screenshotPath: candShot,
@@ -585,7 +592,12 @@ describe("page height differs (same width)", () => {
   afterEach(() => dir.cleanup());
 
   /** prod is 1000 px tall; cand is `candW`×`candH`. Returns the check result. */
-  async function run(candH: number, candW = W, boxTrees = false) {
+  async function run(
+    candH: number,
+    candW = W,
+    boxTrees = false,
+    scroll?: Parameters<typeof pages>[3],
+  ) {
     const p = makePng(join(dir.path, "p.png"));
     const pr = makePng(join(dir.path, "p-repeat.png"));
     const c = makePng(join(dir.path, "c.png"), [], candW, candH);
@@ -595,7 +607,7 @@ describe("page height differs (same width)", () => {
     return visualRegressionKeyframes(
       makeContext({
         outDir: dir.path,
-        ...pages(p, c, { prod: html, cand: html }),
+        ...pages(p, c, { prod: html, cand: html }, scroll),
         visualProbes: new Map([
           [p, probe(p, { repeat: pr, boxTree: boxTrees ? sec(600) : undefined })],
           [c, probe(c, { boxTree: boxTrees ? sec(100) : undefined })],
@@ -688,6 +700,45 @@ describe("page height differs (same width)", () => {
     expect(r.issues.some((i) => i.id.startsWith("visual:height:"))).toBe(false);
     expect(r.issues.every((i) => i.inconclusive)).toBe(true);
     expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "other" });
+  });
+
+  const grew = (stoppedBy: "end" | "cap" | "budget") => ({
+    grew: true,
+    initialHeight: 900,
+    finalHeight: 9000,
+    steps: 20,
+    growthEvents: 3,
+    stoppedBy,
+  });
+
+  it.each([
+    ["both stopped at the cap", grew("cap"), grew("cap")],
+    ["stopped differently", grew("cap"), grew("end")],
+    ["only cand appends on scroll", undefined, grew("budget")],
+  ])("a page that appends on scroll never gets a height finding (%s)", async (_n, prod, cand) => {
+    const r = await run(450, W, true, { prod, cand });
+    expect(r.issues.some((i) => i.id.startsWith("visual:height:"))).toBe(false);
+    const inc = r.issues.find((i) => i.id.startsWith("visual:inconclusive:"));
+    expect(inc?.inconclusive).toBe(true);
+    expect(inc?.severity).toBe("low");
+    expect(inc?.summary).toMatch(/appends content as it is scrolled/);
+    expect(r.status).not.toBe("fail");
+    expect(page(r)).toMatchObject({ verdict: "failed", notComparedKind: "other" });
+    // Not judged: the empty verdict is not a pass and not a "compared".
+    expect([r.compared, r.passed, r.inconclusive]).toEqual([0, 0, 1]);
+    expect((r.data?.visualDiff as { parityOk: boolean }).parityOk).toBe(false);
+  });
+
+  it("false positive: a recorded scroll that did not grow keeps the height finding", async () => {
+    const calm = { ...grew("end"), grew: false, growthEvents: 1 };
+    const r = await run(450, W, false, { prod: calm, cand: calm });
+    expect(r.issues.find((i) => i.id.startsWith("visual:height:"))?.severity).toBe("high");
+  });
+
+  it("an unbounded pair with EQUAL heights is still pixel-compared", async () => {
+    const r = await run(H, W, false, { prod: grew("cap"), cand: grew("cap") });
+    expect(r.issues).toEqual([]);
+    expect(page(r)).toMatchObject({ verdict: "pass" });
   });
 
   it("false positive: equal sizes still go to the pixel comparison", async () => {

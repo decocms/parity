@@ -816,6 +816,15 @@ What is actually left, most useful first:
    **§19 — sweep follow-ups**: platform `jobs` feature for the cron job, artifact upload for card
    evidence, a non-VTEX checkout driver.
 6. **16e** — the heatmap mask ceiling, once more than one site has been measured.
+7. **Unbounded pages, what the first fix leaves out.** `scrollGrowth` bounds pages that append
+   on SCROLL. Not covered: "load more" BUTTONS that need a click (the scroll never triggers
+   them, so the page reads as bounded and the two sides can still differ by what was clicked);
+   virtualised lists that REMOVE nodes as they leave the viewport (counts then depend on the
+   final scroll position, not on batches); the other count-based checks (`lazy-section-presence`,
+   `content-structure`, `plp-pagination`) which still read an unbounded snapshot as-is; and the
+   visual comparison of the common region when heights differ (today the pair is inconclusive
+   instead of cropped to the shorter side). The cap values (`TOLERANCES.scrollGrowth`) are
+   `assumed`: measure them on a few real listings before moving them.
 
 Two calls belong to a person, not a queue: the name of the isolated-component command
 (`PLAN.md` §9.5) and whether `heatmap`'s noise number and `parity variance` become one concept.

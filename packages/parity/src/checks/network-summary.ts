@@ -4,6 +4,7 @@ import type { CheckContext } from "./index.ts";
 import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 export function networkSummaryDelta(ctx: CheckContext): CheckResult {
@@ -36,7 +37,20 @@ export function networkSummaryDelta(ctx: CheckContext): CheckResult {
           `URLs apenas em cand (${diff.urls.onlyCand.length} primeiras 5): ${diff.urls.onlyCand.slice(0, 5).join(", ")}`,
         ].join("\n"),
       };
-      issues.push(devServer ? asDevServerInconclusive(volume) : volume);
+      // Request count and bytes grow with every batch the scroll triggered: on a page that appends
+      // on scroll they measure the batch count, so the delta is a note and not a verdict.
+      issues.push(
+        pairIsUnbounded(pair)
+          ? {
+              ...volume,
+              severity: "low",
+              inconclusive: true,
+              details: `${UNBOUNDED_NOTE}.\n${volume.details}`,
+            }
+          : devServer
+            ? asDevServerInconclusive(volume)
+            : volume,
+      );
     }
 
     // Critical endpoint disappearance

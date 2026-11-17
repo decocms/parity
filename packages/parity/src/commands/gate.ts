@@ -75,6 +75,20 @@ export interface GateEntry {
   deferredSections: string[] | null;
   /** Share (0-1) of click-probe points an overlay blocks. Null = no probe. */
   blockedShare: number | null;
+  /**
+   * How the autoscroll ended (`PageCapture.scrollGrowth`), with the height read at the moment it
+   * stopped. Null = not measured (older baseline, no scroll): read as "not known to append".
+   */
+  scroll: GateScroll | null;
+}
+
+interface GateScroll {
+  grew: boolean;
+  stoppedBy: "end" | "cap" | "budget";
+  /** Document height when the scroll stopped, before any in-flight batch landed. */
+  stopHeight: number;
+  /** Interactive elements at that moment. Null = not recorded (then the count is not comparable). */
+  stopInteractive: number | null;
 }
 
 export interface GateObservation {
@@ -117,6 +131,15 @@ const EntrySchema = z.object({
   ssrSections: z.array(z.string()).nullable().default(null),
   deferredSections: z.array(z.string()).nullable().default(null),
   blockedShare: z.number().nullable().default(null),
+  scroll: z
+    .object({
+      grew: z.boolean(),
+      stoppedBy: z.enum(["end", "cap", "budget"]),
+      stopHeight: z.number(),
+      stopInteractive: z.number().nullable().default(null),
+    })
+    .nullable()
+    .default(null),
 });
 
 const BaselineSchema = z.object({
@@ -275,6 +298,14 @@ export function observe(
       ssrSections: names(view?.filter((s) => !isDeferred(s)) ?? null),
       deferredSections: names(view?.filter(isDeferred) ?? null),
       blockedShare: pts.length > 0 ? pts.filter(isBlocked).length / pts.length : null,
+      scroll: cap.scrollGrowth
+        ? {
+            grew: cap.scrollGrowth.grew,
+            stoppedBy: cap.scrollGrowth.stoppedBy,
+            stopHeight: cap.scrollGrowth.finalHeight,
+            stopInteractive: cap.scrollGrowth.interactiveAtStop ?? null,
+          }
+        : null,
     },
   };
 }
@@ -330,10 +361,28 @@ function judgeEntry(
   cur: GateEntry,
   b: GateEntry,
   prodHeight: number | undefined,
-): { bad: string[]; good: string[]; judgedOn: string[] } {
+): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[] } {
   const bad: string[] = [];
   const good: string[] = [];
   const on: string[] = [];
+  const skipped: string[] = [];
+  // A page that appends content as it is scrolled has no height or element count of its own: both
+  // are the number of batches the capture let land. They are comparable only when both captures
+  // were stopped by the same cap, and then the height is the one read at the stop. Anything else
+  // (one side stopped by `end` or `budget`, an older baseline that never recorded how it ended)
+  // is two different pages, so these two rules say nothing: not `regressed`, and not a pass either.
+  const unbounded = b.scroll?.grew === true || cur.scroll?.grew === true;
+  const samePoint =
+    b.scroll?.grew === true &&
+    cur.scroll?.grew === true &&
+    b.scroll.stoppedBy === "cap" &&
+    cur.scroll.stoppedBy === "cap";
+  // Both read at the moment the scroll stopped, so an in-flight batch landing after it (which the
+  // post-scroll `gateProbe` sees) cannot move them.
+  const heightOf = (e: GateEntry): number | null =>
+    unbounded && e.scroll ? e.scroll.stopHeight : e.pageHeight;
+  const interactiveOf = (e: GateEntry): number | null =>
+    unbounded ? (e.scroll?.stopInteractive ?? null) : e.interactive;
 
   if (b.status !== null && cur.status !== null) {
     on.push("status");
@@ -380,32 +429,41 @@ function judgeEntry(
     if (won.length) good.push(`first-viewport section ${won.join(", ")} now server-rendered`);
   }
 
-  if (b.interactive && cur.interactive !== null) {
+  const bi = interactiveOf(b);
+  const ci = interactiveOf(cur);
+  if (unbounded && (!samePoint || bi === null || ci === null)) {
+    skipped.push("interactive");
+  } else if (bi && ci !== null) {
     on.push("interactive");
-    const drop = b.interactive - cur.interactive;
-    if (drop >= T.interactiveDropMin.value && drop / b.interactive >= T.interactiveDropRel.value) {
-      bad.push(`interactive elements ${b.interactive} -> ${cur.interactive}`);
+    const drop = bi - ci;
+    if (drop >= T.interactiveDropMin.value && drop / bi >= T.interactiveDropRel.value) {
+      bad.push(`interactive elements ${bi} -> ${ci}`);
     }
   }
 
-  if (b.pageHeight && cur.pageHeight !== null) {
+  const bh = heightOf(b);
+  const ch = heightOf(cur);
+  if (unbounded && !samePoint) skipped.push("height");
+  else if (bh && ch !== null) {
     on.push("height");
-    const delta = cur.pageHeight - b.pageHeight;
-    if (
-      Math.abs(delta) >= T.heightMinPx.value &&
-      Math.abs(delta) / b.pageHeight > T.heightRel.value
-    ) {
-      const text = `page height ${Math.round(b.pageHeight)} -> ${Math.round(cur.pageHeight)} px (${delta > 0 ? "+" : ""}${Math.round(delta)})`;
+    const delta = ch - bh;
+    if (Math.abs(delta) >= T.heightMinPx.value && Math.abs(delta) / bh > T.heightRel.value) {
+      const text = `page height ${Math.round(bh)} -> ${Math.round(ch)} px (${delta > 0 ? "+" : ""}${Math.round(delta)})`;
       // With prod's height, direction matters: closing the gap is the migration working. Without
       // it a change either way is only "different from what was accepted", and says so.
-      if (prodHeight === undefined) bad.push(text);
-      else if (Math.abs(cur.pageHeight - prodHeight) > Math.abs(b.pageHeight - prodHeight))
-        bad.push(`${text}, away from prod's ${Math.round(prodHeight)}`);
-      else good.push(`${text}, toward prod's ${Math.round(prodHeight)}`);
+      // Prod's golden height is a full-page screenshot's: not the bounded region measured here.
+      const prod = unbounded ? undefined : prodHeight;
+      if (prod === undefined) bad.push(text);
+      else if (Math.abs(ch - prod) > Math.abs(bh - prod))
+        bad.push(`${text}, away from prod's ${Math.round(prod)}`);
+      else good.push(`${text}, toward prod's ${Math.round(prod)}`);
     }
   }
-  return { bad, good, judgedOn: on };
+  return { bad, good, judgedOn: on, skipped };
 }
+
+const describeScroll = (s: GateScroll | null): string =>
+  s ? (s.grew ? `grew, stopped by ${s.stoppedBy}` : "did not grow") : "scroll not recorded";
 
 const kb = (n: number): string => `${Math.round(n / 1024)} KB`;
 
@@ -454,7 +512,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
             judgedOn: ["status", "section-crash"],
           };
     }
-    const { bad, good, judgedOn } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
+    const { bad, good, judgedOn, skipped } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
     if (bad.length)
       return {
         ...cell,
@@ -473,6 +531,17 @@ export function judgeGate(input: GateJudgeInput): GateReport {
         baselined: true,
         judgedOn,
       };
+    if (skipped.length) {
+      const reason = `${skipped.join(" and ")} not judged: the page appends content on scroll and the two captures did not stop at the same point (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`;
+      return {
+        ...cell,
+        verdict: "inconclusive",
+        reason,
+        reasons: [reason],
+        baselined: true,
+        judgedOn,
+      };
+    }
     return {
       ...cell,
       verdict: "unchanged",
@@ -485,7 +554,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
 
   const n = (v: GateVerdict) => cells.filter((c) => c.verdict === v).length;
   const counts: GateCounts = {
-    compared: cells.filter((c) => c.baselined).length,
+    compared: cells.filter((c) => c.baselined && c.verdict !== "inconclusive").length,
     unchanged: n("unchanged"),
     improved: n("improved"),
     regressed: n("regressed"),
