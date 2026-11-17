@@ -101,26 +101,54 @@ async function inViewport(
   return box.y + box.height > 0 && box.y < vp.height && box.x + box.width > 0 && box.x < vp.width;
 }
 
+// Controls that open something else (or leave the page): never worth a speculative click.
+const NOT_A_SEARCH_TRIGGER =
+  /cart|carrinho|bag|sacola|login|entrar|conta|account|wishlist|favorit|close|fechar/i;
+
 /**
- * Click the header's icon-only buttons (svg/img, no text) one by one until `input` is on screen.
- * Bounded (6 tries); each miss is closed with Escape. Returns what opened it, or null.
+ * Click the header's icon-only `<button>`s one by one until `input` is on screen. Bounded (6
+ * tries), and a speculative click must never leave a side effect: links, form submits and
+ * cart/account/wishlist/close controls are skipped, each miss is closed with Escape, and a click
+ * that changes the URL is undone (go back) and ends the scan with `navigated` set — the caller then
+ * reports the step as not judged rather than typing somewhere unknown.
  */
-async function revealByIconScan(
+export async function revealByIconScan(
   page: Page,
   input: Parameters<typeof inViewport>[1],
-): Promise<string | null> {
+): Promise<{ clicked: string | null; navigated: boolean }> {
   const buttons = page.locator("header button:visible").filter({ has: page.locator("svg, img") });
   const n = Math.min(await buttons.count().catch(() => 0), 6);
   for (let i = 0; i < n; i++) {
     const b = buttons.nth(i);
-    const text = ((await b.innerText().catch(() => "")) ?? "").trim();
-    if (text.length > 1) continue;
+    const d = await b
+      .evaluate((el) => ({
+        text: (el as HTMLElement).innerText ?? "",
+        name: `${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""} ${el.className?.toString() ?? ""} ${el.id}`,
+        submit: (el as HTMLButtonElement).type === "submit" && !!el.closest("form"),
+        inLink: !!el.closest("a[href]"),
+      }))
+      .catch(() => null);
+    if (
+      !d ||
+      d.text.trim().length > 1 ||
+      d.submit ||
+      d.inLink ||
+      NOT_A_SEARCH_TRIGGER.test(d.name)
+    ) {
+      continue;
+    }
+    const before = page.url();
     await b.click({ timeout: 1_500 }).catch(() => undefined);
     await page.waitForTimeout(900);
-    if (await inViewport(page, input)) return `header icon button #${i}`;
+    if (page.url() !== before) {
+      await page.goBack({ timeout: 5_000 }).catch(() => undefined);
+      return { clicked: `header button #${i}`, navigated: true };
+    }
+    if (await inViewport(page, input))
+      return { clicked: `header icon button #${i}`, navigated: false };
     await page.keyboard.press("Escape").catch(() => undefined);
   }
-  return null;
+  return { clicked: null, navigated: false };
 }
 
 /** Item texts of the first visible suggestions container (capped: this is evidence, not a dump). */
@@ -253,6 +281,8 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     // off-screen until the header icon opens it. Typing into it fires nothing, so both the
     // autocomplete and its backend call go unseen: such an input still needs its trigger.
     const firstHit = inputHit;
+    let iconScanNavigated: string | null = null;
+    let iconTrigger: string | null = null;
     if (!inputHit || !(await inViewport(page, inputHit.locator))) {
       const triggerHit = await findElement(page, ctx, {
         key: "searchTrigger",
@@ -285,7 +315,15 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
       // Unlabelled icon triggers match no selector (and an `aria-label*=search` hit may be the
       // drawer's own submit button): try the header's icon-only buttons until the input shows.
       if (inputHit && !(await inViewport(page, inputHit.locator))) {
-        usedTrigger = (await revealByIconScan(page, inputHit.locator)) ?? usedTrigger;
+        const scan = await revealByIconScan(page, inputHit.locator);
+        usedTrigger = scan.clicked ?? usedTrigger;
+        iconTrigger = scan.clicked;
+        // A click that navigated was undone: the search was never opened, so nothing below may be
+        // judged (typing into the unknown page would read as a missing autocomplete).
+        if (scan.navigated) {
+          inputHit = null;
+          iconScanNavigated = scan.clicked;
+        }
       }
     }
     if (!inputHit) {
@@ -296,7 +334,12 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
           ctx,
           "search input not detected (incluindo recovery LLM)",
         ),
-        actionDescription: "Não encontramos input de busca — flow skipado.",
+        ...(iconScanNavigated
+          ? { detail: { iconTrigger: iconScanNavigated, navigated: true } }
+          : {}),
+        actionDescription: iconScanNavigated
+          ? `Clique em \`${iconScanNavigated}\` navegou; desfeito. Busca não aberta — não julgada.`
+          : "Não encontramos input de busca — flow skipado.",
       });
       reportEnd(2, "open-search", "skipped", Date.now() - t2, "search input not detected");
       // Try one more thing: navigate directly to /search?q=<term> for step 4.
@@ -319,6 +362,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         screenshotPath: screenshotPath(ctx, "search-2-open"),
         selectorKey: "searchInput",
         usedSelector: inputHit.selector,
+        ...(iconTrigger ? { detail: { iconTrigger } } : {}),
         recoveredByLlm: triggerRecoveredByLlm || inputRecoveredByLlm || undefined,
         actionDescription: usedTrigger
           ? `Clicou trigger \`${usedTrigger}\` e revelou input \`${inputHit.selector}\`${recoverNote ? ` (${recoverNote})` : ""}`
