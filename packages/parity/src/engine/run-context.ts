@@ -46,10 +46,22 @@ export interface DetectRunCaveatsInput {
   warmLoads?: { total: number; failed: number };
   /** The run's watch on a local candidate (engine/cand-health.ts); absent when nothing was watched. */
   candHealth?: CandHealthReport;
+  /** `--flows none`: no flow was captured, so the checks that read one reported `skipped`. */
+  flowsSkipped?: boolean;
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
   const out: RunCaveat[] = [];
+
+  if (input.flowsSkipped) {
+    out.push({
+      id: "flows-skipped",
+      level: "info",
+      summary: "No flow was captured (--flows none)",
+      detail:
+        "The purchase journey, search, cart and the other functional flows did not run, so their checks are reported as skipped, not passed. The pages named by --pages were still captured and compared. Run once without --flows none (or with --flows purchase-journey) before treating the migration as signed off.",
+    });
+  }
 
   // Localhost alone is not a dev server: a production build served locally is a legitimate
   // measurement and its cache/volume/vitals findings are live. Only when the captures POSITIVELY
@@ -142,7 +154,9 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       summary: `${mismatched.length} página(s) comparadas em caminhos diferentes`,
       detail: `Os dois lados não estão no mesmo conteúdo (${mismatched
         .slice(0, 3)
-        .join(", ")}${mismatched.length > 3 ? "…" : ""}). O módulo visual vai apontar diferenças que são de produto, não de migração — leia estrutura e hierarquia, não conteúdo.`,
+        .join(
+          ", ",
+        )}${mismatched.length > 3 ? "…" : ""}). O módulo visual vai apontar diferenças que são de produto, não de migração — leia estrutura e hierarquia, não conteúdo.`,
     });
   }
 

@@ -189,7 +189,7 @@ export interface ProfiledCapture {
  */
 export function formatCaptureProfile(
   captures: ProfiledCapture[],
-  checks: Array<{ name: string; durationMs?: number | null }> = [],
+  checks: Array<{ name: string; durationMs?: number | null; syncMs?: number }> = [],
   flows: Array<{
     flow: string;
     side: string;
@@ -252,13 +252,20 @@ export function formatCaptureProfile(
       );
     }
   }
+  // The check's own synchronous time when known: `durationMs` of a check that does not await
+  // is measured from a tick it shares with every other check, so it includes their work.
+  const own = (c: { durationMs?: number | null; syncMs?: number }) => c.syncMs ?? c.durationMs ?? 0;
   const slow = checks
-    .filter((c) => (c.durationMs ?? 0) > 0)
-    .sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0))
+    .filter((c) => own(c) > 0)
+    .sort((a, b) => own(b) - own(a))
     .slice(0, 5);
   if (slow.length > 0) {
-    lines.push("", "    slowest checks");
-    for (const c of slow) lines.push(`    ${c.name.padEnd(34)} ${sec(c.durationMs ?? 0)}`);
+    lines.push("", "    slowest checks (own synchronous time, then wall-clock)");
+    for (const c of slow) {
+      lines.push(
+        `    ${c.name.padEnd(34)} ${sec(own(c)).padStart(6)}  wall ${sec(c.durationMs ?? 0)}`,
+      );
+    }
   }
   return lines.join("\n");
 }

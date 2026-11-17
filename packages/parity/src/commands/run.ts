@@ -368,6 +368,23 @@ const PRESETS: Record<NonNullable<RunOptions["preset"]>, PresetDefaults> = {
  *
  * Exported for unit testing; not meant to be called outside `runCommand`.
  */
+/**
+ * `--flows none`: capture no flow at all. A migration fix loop that names its pages (`--pages`)
+ * gets everything it judges from the visual pass, and the purchase journey alone was most of the
+ * collect phase. `none` is explicit on purpose: an empty `--flows` is a typo, and a typo must not
+ * silently drop the checkout from a run that was meant to cover it. The checks that read a flow
+ * report `skipped` when it was not captured (they already did, for `--flows homepage`), and the
+ * run carries a `flows-skipped` caveat so the report says so without anyone reading the command.
+ */
+export function parseFlowsOption(raw: string): { flows: FlowName[]; none: boolean } {
+  const names = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (names.length === 1 && names[0]!.toLowerCase() === "none") return { flows: [], none: true };
+  return { flows: names as FlowName[], none: false };
+}
+
 export function resolveScopedFlows(args: {
   /** Parsed `--flows`/`--flow`. Empty when the user did not set it. */
   explicitFlows: FlowName[];
@@ -726,13 +743,17 @@ async function runCommandInner(
   const userSetFlows = rawOpts.flows !== undefined && rawOpts.flows !== FLOWS_COMMANDER_DEFAULT;
 
   let flows: FlowName[];
-  if (hasSelection) {
-    const explicitFlows = userSetFlows
-      ? (opts.flows
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean) as FlowName[])
-      : [];
+  const parsedFlows = parseFlowsOption(opts.flows);
+  const flowsSkipped = userSetFlows && parsedFlows.none;
+  if (flowsSkipped) {
+    flows = [];
+    console.log(
+      chalk.dim(
+        "  flows: none (--flows none) — no flow is captured; checks that read a flow report skipped",
+      ),
+    );
+  } else if (hasSelection) {
+    const explicitFlows = userSetFlows ? parsedFlows.flows : [];
     const scoped = resolveScopedFlows({ explicitFlows, selectionFlows: selection.flows });
     flows = scoped.flows;
     console.log(
@@ -762,7 +783,7 @@ async function runCommandInner(
 
   // Content profile: PLP/PDP don't exist — scope flows to the homepage (plus
   // any content route the user asked for explicitly), never plp/pdp (#255).
-  if (isContentProfile) {
+  if (isContentProfile && !flowsSkipped) {
     const before = flows.join(",");
     flows = flows.filter((f) => f !== "plp" && f !== "pdp");
     if (!flows.includes("homepage")) flows.unshift("homepage");
@@ -947,7 +968,7 @@ async function runCommandInner(
   console.log(chalk.dim(`  cand: ${opts.cand}`));
   console.log(
     chalk.dim(
-      `  profile: ${profile} · flows: ${flows.join(", ")} · viewports: ${viewports.join(", ")}${rc.cep ? ` · CEP: ${rc.cep}` : ""}\n`,
+      `  profile: ${profile} · flows: ${flows.join(", ") || "none"} · viewports: ${viewports.join(", ")}${rc.cep ? ` · CEP: ${rc.cep}` : ""}\n`,
     ),
   );
 
@@ -1666,6 +1687,7 @@ async function runCommandInner(
                 if (retrying.has(task)) cap.retried = true;
                 allPageCaptures.push(cap);
                 if (existsSync(screenshotPath)) {
+                  const probeStart = Date.now();
                   visualProbes.set(
                     screenshotPath,
                     await probeFullPage(
@@ -1676,6 +1698,8 @@ async function runCommandInner(
                       task.side === "prod" ? screenshotPath.replace(/\.png$/, "-repeat.png") : null,
                     ),
                   );
+                  // The box tree / heatmap read is part of this capture's cost, after capturePage.
+                  if (cap.timings) cap.timings.stages.boxTree = Date.now() - probeStart;
                 }
               } finally {
                 await page.close().catch(() => undefined);
@@ -2028,6 +2052,7 @@ async function runCommandInner(
           prodPinned: !isEmptyPin(pins.prod),
           warmLoads: warmLoadsNow(),
           candHealth,
+          flowsSkipped,
         }),
       ),
       candHealth,

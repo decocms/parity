@@ -289,6 +289,21 @@ export function getCheckByName(name: string): Check | undefined {
  * since a check's `CheckResult.name` is only known after it runs.
  * `undefined` (the default) preserves the full `ALL_CHECKS` behavior.
  */
+/**
+ * One check, with its own synchronous time. That part runs inside the call and blocks the event
+ * loop for every sibling, so it is measured here: `Date.now() - start` taken after an await also
+ * contains the synchronous work of every check registered after this one (they all start in the
+ * same tick). A check that took 1 ms read as 57 s, and the slowest-checks list pointed at the
+ * wrong check.
+ */
+export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
+  const t0 = performance.now();
+  const pending = withHealthyCand(check)(ctx);
+  const syncMs = Math.round(performance.now() - t0);
+  const r = await pending;
+  return { ...r, durationMs: r.durationMs || syncMs, syncMs };
+}
+
 export async function runAllChecks(
   ctx: CheckContext,
   outResults?: CheckResult[],
@@ -311,8 +326,7 @@ export async function runAllChecks(
     checksToRun.map(async (check, i) => {
       const start = Date.now();
       try {
-        const r = await withHealthyCand(check)(ctx);
-        push({ ...r, durationMs: r.durationMs || Date.now() - start }, i);
+        push(await runCheckTimed(check, ctx), i);
       } catch (err) {
         push(
           {
