@@ -167,6 +167,102 @@ export function buildFlowBreakdown(
   return Array.from(byFlow.values());
 }
 
+/** The slice of a `PageCapture` the profile reads (kept structural so tests need no full capture). */
+export interface ProfiledCapture {
+  url: string;
+  side: string;
+  viewport: string;
+  pass?: string;
+  durationMs: number;
+  timings?: {
+    stages: Record<string, number>;
+    scroll?: { steps: number; skeletonWaitMs: number; skeletonCapHits: number };
+    concurrentAtStart?: number;
+  };
+}
+
+/**
+ * `parity run --timings`: where the capture time went, per capture and summed per stage. Stage sums
+ * are CPU-seconds of waiting across captures that overlap (sides, viewports, pool workers), so they
+ * add up to more than the pass's wall-clock; the per-capture rows are the real durations. A capture
+ * without `timings` (recordings from before they existed) shows its duration and nothing else.
+ */
+export function formatCaptureProfile(
+  captures: ProfiledCapture[],
+  checks: Array<{ name: string; durationMs?: number | null }> = [],
+  flows: Array<{
+    flow: string;
+    side: string;
+    viewport: string;
+    steps?: Array<{ name: string; status: string; durationMs: number }>;
+  }> = [],
+): string {
+  if (captures.length === 0) return "    (no captures to profile)";
+  const lines: string[] = ["    capture profile (per capture; sides/viewports overlap)"];
+  const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  const stageTotals = new Map<string, number>();
+  let peak = 0;
+  for (const c of captures) {
+    const path = (() => {
+      try {
+        const u = new URL(c.url);
+        return u.pathname + u.search;
+      } catch {
+        return c.url;
+      }
+    })();
+    const t = c.timings;
+    const stages = t
+      ? Object.entries(t.stages)
+          .filter(([, ms]) => ms >= 100)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, ms]) => `${k} ${sec(ms)}`)
+          .join(" · ")
+      : "";
+    for (const [k, ms] of Object.entries(t?.stages ?? {}))
+      stageTotals.set(k, (stageTotals.get(k) ?? 0) + ms);
+    peak = Math.max(peak, t?.concurrentAtStart ?? 0);
+    const sk = t?.scroll
+      ? ` | scroll ${t.scroll.steps} steps, skeleton wait ${sec(t.scroll.skeletonWaitMs)} (${t.scroll.skeletonCapHits} at cap)`
+      : "";
+    lines.push(
+      `    ${(c.pass ?? "flow").padEnd(6)} ${c.viewport.padEnd(7)} ${c.side.padEnd(4)} ${sec(c.durationMs).padStart(6)}  ${path.slice(0, 48)}${stages ? `  [${stages}]` : ""}${sk}`,
+    );
+  }
+  if (stageTotals.size > 0) {
+    const total = [...stageTotals.values()].reduce((a, b) => a + b, 0);
+    lines.push("", "    stage totals (summed across captures)");
+    for (const [k, ms] of [...stageTotals].sort((a, b) => b[1] - a[1])) {
+      lines.push(`    ${k.padEnd(14)} ${sec(ms).padStart(7)}  ${Math.round((ms / total) * 100)}%`);
+    }
+  }
+  if (peak > 0) lines.push("", `    peak captures in flight at a capture's start: ${peak}`);
+  const steps = flows
+    .flatMap((f) =>
+      (f.steps ?? []).map((st) => ({ ...st, where: `${f.flow} ${f.viewport}/${f.side}` })),
+    )
+    .filter((st) => st.durationMs >= 2_000)
+    .sort((a, b) => b.durationMs - a.durationMs)
+    .slice(0, 10);
+  if (steps.length > 0) {
+    lines.push("", "    slowest flow steps (2s and over)");
+    for (const st of steps) {
+      lines.push(
+        `    ${st.where.padEnd(34)} ${st.name.padEnd(24)} ${st.status.padEnd(7)} ${sec(st.durationMs)}`,
+      );
+    }
+  }
+  const slow = checks
+    .filter((c) => (c.durationMs ?? 0) > 0)
+    .sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0))
+    .slice(0, 5);
+  if (slow.length > 0) {
+    lines.push("", "    slowest checks");
+    for (const c of slow) lines.push(`    ${c.name.padEnd(34)} ${sec(c.durationMs ?? 0)}`);
+  }
+  return lines.join("\n");
+}
+
 function formatMs(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
   if (totalSec < 60) return `${totalSec}s`;

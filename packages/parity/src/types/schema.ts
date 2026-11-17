@@ -249,6 +249,33 @@ export const ScrollGrowth = z.object({
 });
 export type ScrollGrowth = z.infer<typeof ScrollGrowth>;
 
+/**
+ * Where one capture's wall-clock went (`parity run --timings`; always recorded, it is a handful of
+ * numbers). Additive: absent on recordings made before it existed, and on captures that did not go
+ * through `capturePage`. Nothing judges on it.
+ */
+export const CaptureTimings = z.object({
+  /** Milliseconds per capture stage (goto, load, networkidle, settle, probes, scroll, postScroll, carousel, skeletonWait, screenshot, html, flush). */
+  stages: z.record(z.string(), z.number()),
+  /** The autoscroll's own account of itself; absent when the page was not scrolled. */
+  scroll: z
+    .object({
+      steps: z.number(),
+      durationMs: z.number(),
+      /** Total time the loop waited for skeleton placeholders between steps. */
+      skeletonWaitMs: z.number(),
+      /** Steps that waited at all / steps that waited the whole cap and still saw a placeholder. */
+      skeletonWaitSteps: z.number(),
+      skeletonCapHits: z.number(),
+      /** Placeholders the adaptive wait stopped waiting for (it had already waited as long as the final wait would). */
+      skeletonGaveUp: z.number().optional(),
+    })
+    .optional(),
+  /** Captures in flight (this one included) when it started: the concurrency actually achieved. */
+  concurrentAtStart: z.number().optional(),
+});
+export type CaptureTimings = z.infer<typeof CaptureTimings>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -357,6 +384,8 @@ export const PageCapture = z.object({
     .optional(),
   /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
   scrollGrowth: ScrollGrowth.optional(),
+  /** See `CaptureTimings`. */
+  timings: CaptureTimings.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 

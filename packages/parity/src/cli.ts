@@ -141,14 +141,24 @@ program
     collectCookie,
     [],
   )
-  .option("--cand-cookie <name=value>", "Same as --prod-cookie, for the candidate side", collectCookie, [])
+  .option(
+    "--cand-cookie <name=value>",
+    "Same as --prod-cookie, for the candidate side",
+    collectCookie,
+    [],
+  )
   .option(
     "--prod-header <Name: value>",
     "Request header sent on every prod request (all origins — no credentials); repeatable. The header twin of --prod-cookie. Values are redacted in logs and report.json.",
     collectHeader,
     [],
   )
-  .option("--cand-header <Name: value>", "Same as --prod-header, for the candidate side", collectHeader, [])
+  .option(
+    "--cand-header <Name: value>",
+    "Same as --prod-header, for the candidate side",
+    collectHeader,
+    [],
+  )
   .option(
     "--add-to-cart-timeout <ms>",
     "How long (ms) the add-to-cart step polls for a success signal before failing. Default 3000. Raise/lower to match your site's success-toast lifetime (issue #143).",
@@ -241,6 +251,11 @@ program
   .option(
     "--llm-timeout <seconds>",
     "Deprecated, no effect: topIssues is ranked deterministically now, there is no LLM aggregation call to time out.",
+  )
+  .option(
+    "--timings",
+    "After the run, print where the capture time went: per capture (navigation, load, settle, probes, scroll with its skeleton wait, screenshot, HTML), summed per stage, the slowest checks, and the concurrency reached. The data is always in report.json (pages[].timings, timings.phases); this only prints it.",
+    false,
   )
   .option(
     "--keep-runs <n>",
@@ -557,7 +572,11 @@ program
   .option("--json", "Emit structured JSON", false)
   .option("--out <dir>", "Keep artifacts (diff PNGs) here instead of a temp dir removed afterwards")
   .option("--expect", "Compare the outcome with <dir>/expected.json", false)
-  .option("--update-expected", "Write <dir>/expected.json from this replay (keeps its notes)", false)
+  .option(
+    "--update-expected",
+    "Write <dir>/expected.json from this replay (keeps its notes)",
+    false,
+  )
   .action(async (dir, opts) => {
     process.exit(await replayCommand(dir, opts));
   });
@@ -991,10 +1010,19 @@ program
     "Where did a migration's time and tokens go. Reads <dir>/events.jsonl (agent-start/agent-stop, measure, phase-change, paused/resumed, score) and prints wall-clock per phase and round, per agent type (count, total, median, share of wall-clock), the longest runs, concurrency (0/1/2/3+ agents running), measurement time, pauses, score against elapsed time, and token use by agent, kind, phase, round and tool, read from the Claude Code transcripts the events point at. An agent-start with no stop is listed as still running or never reported, never counted as zero; a run whose transcript cannot be read is `not measured`, never 0. Exits 0, or 2 with `nothing recorded` on a missing or empty log.",
   )
   .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
-  .option("--since <iso|duration>", "Only events at or after this time (ISO timestamp, or 90m / 6h / 2d back from now)")
+  .option(
+    "--since <iso|duration>",
+    "Only events at or after this time (ISO timestamp, or 90m / 6h / 2d back from now)",
+  )
   .option("--round <n>", "Only the events of one round (events carrying a numeric `round`)")
-  .option("--transcripts <dir>", "A Claude Code project dir (~/.claude/projects/<project>) to search for transcripts when the events do not point at them")
-  .option("--prices <file>", "JSON {model: {input, output, cacheRead, cacheCreation}} in currency per million tokens; cost is printed only when given")
+  .option(
+    "--transcripts <dir>",
+    "A Claude Code project dir (~/.claude/projects/<project>) to search for transcripts when the events do not point at them",
+  )
+  .option(
+    "--prices <file>",
+    "JSON {model: {input, output, cacheRead, cacheCreation}} in currency per million tokens; cost is printed only when given",
+  )
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timelineCommand(opts));
@@ -1861,7 +1889,10 @@ program
   .description(
     "How far has the SOURCE repo moved since the migration was cut (or last reconciled)? Reads source.repo and reconciledTo.sha ?? snapshot.sha from .parity/migration.json (flags override), fetches, and reports the commits and changed files since, grouped by path, with `.deco/` excluded. Read-only: never writes the state file. Exits 0 no drift, 1 drift, 2 could not tell (no base, not a git repo, unknown base, no upstream, fetch failed) -- never 0 on a git failure.",
   )
-  .option("--source <path>", "Local clone of the source repo (default: source.repo from the state file)")
+  .option(
+    "--source <path>",
+    "Local clone of the source repo (default: source.repo from the state file)",
+  )
   .option("--base <sha>", "Commit to measure from (default: reconciledTo.sha, else snapshot.sha)")
   .option("--state <path>", "Migration state file", ".parity/migration.json")
   .option("--head <ref>", "Ref to measure to", "@{upstream}")
@@ -1892,7 +1923,10 @@ program
   .option("--reserve-gb <n>", "Memory never handed to agents, GB (default 2)")
   .option("--per-agent-cores <n>", "Cores one agent keeps busy (default 2)")
   .option("--reserve-cores <n>", "Cores never handed to agents (default 0)")
-  .option("--swap-threshold <ratio>", "Swap used/total above which the swap cap applies (default 0.75)")
+  .option(
+    "--swap-threshold <ratio>",
+    "Swap used/total above which the swap cap applies (default 0.75)",
+  )
   .option("--swap-cap <n>", "Slots allowed while swap is above the threshold (default 2)")
   .option("--per-agent-disk-gb <n>", "Disk one agent needs, GB (default 1)")
   .option("--reserve-disk-gb <n>", "Disk never handed to agents, GB (default 3)")
@@ -1907,13 +1941,23 @@ program
     "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable.",
   )
   .requiredOption("--cand <url>", "Candidate base URL")
-  .option("--pages <list>", "Comma-separated paths (default: --golden's pages, else the baseline's)")
+  .option(
+    "--pages <list>",
+    "Comma-separated paths (default: --golden's pages, else the baseline's)",
+  )
   .option("--pages-file <path>", "File of paths, one per line")
-  .option("--golden <dir>", "A --record recording: its pages, and prod's page height so a change toward prod is an improvement")
+  .option(
+    "--golden <dir>",
+    "A --record recording: its pages, and prod's page height so a change toward prod is an improvement",
+  )
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--dir <path>", "Directory holding gate-baseline.json (the target's .parity)", ".parity")
   .option("--only <list>", "Restrict to these paths (the pages a change touched)")
-  .option("--update-baseline", "Accept the current state as the baseline (merges; refuses if any page is unjudgeable)", false)
+  .option(
+    "--update-baseline",
+    "Accept the current state as the baseline (merges; refuses if any page is unjudgeable)",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of text", false)
   .action(async (opts) => {
     process.exit(await gateCommand(opts));

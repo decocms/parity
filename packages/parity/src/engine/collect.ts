@@ -5,6 +5,7 @@ import type {
   FirstViewportProbe,
   NetworkEntry,
   PageCapture,
+  CaptureTimings,
   ScrollGrowth,
   Side,
   Viewport,
@@ -764,6 +765,8 @@ export interface ScrollFullPageResult {
   durationMs: number;
   /** Absent when the browser-side loop did not report heights (never a claim of "bounded"). */
   growth?: ScrollGrowth;
+  /** Time the loop spent waiting for skeleton placeholders between steps (`parity run --timings`). */
+  skeleton?: { waitMs: number; waitSteps: number; capHits: number; stepWaits: number[] };
 }
 
 /**
@@ -856,6 +859,11 @@ export async function scrollFullPage(
       let initialHeight = 0;
       let growth = 0;
       let stoppedBy: "end" | "cap" | "depth" | "budget" = "budget";
+      // Where the skeleton wait went, so `parity run --timings` can say whether it earned its cost.
+      const stepWaits: number[] = [];
+      let skWaitMs = 0;
+      let skWaitSteps = 0;
+      let skCapHits = 0;
 
       while (budget - (Date.now() - innerStart) > 2000) {
         window.scrollTo(0, y);
@@ -867,13 +875,21 @@ export async function scrollFullPage(
         // screenshot, and the match is document-wide, so one placeholder that never clears
         // costs the whole cap on every step).
         const stepWaitStart = Date.now();
+        let stepSkeletons = document.querySelectorAll(SK).length;
         while (
-          document.querySelectorAll(SK).length > 0 &&
+          stepSkeletons > 0 &&
           Date.now() - stepWaitStart < w.skeletonCap &&
           budget - (Date.now() - innerStart) > 1000
         ) {
           await new Promise<void>((r) => setTimeout(r, 200));
+          stepSkeletons = document.querySelectorAll(SK).length;
         }
+        const stepWaited = Date.now() - stepWaitStart;
+        stepWaits.push(stepWaited);
+        if (stepWaited > 0) skWaitMs += stepWaited;
+        if (stepWaited > 0) skWaitSteps++;
+        // Still there after the whole cap: the placeholder did not clear in that step.
+        if (stepSkeletons > 0 && w.skeletonCap > 0 && stepWaited >= w.skeletonCap) skCapHits++;
 
         const height = document.documentElement.scrollHeight;
         const viewport = window.innerHeight;
@@ -941,6 +957,10 @@ export async function scrollFullPage(
         initialHeight,
         interactiveAtStop,
         stoppedBy,
+        skWaitMs,
+        skWaitSteps,
+        skCapHits,
+        stepWaits: stepWaits.slice(0, 200),
       };
     },
     { budget: budgetMs, w: W, g: G },
@@ -951,6 +971,12 @@ export async function scrollFullPage(
     finalHeight: result.finalHeight,
     stableAtEnd: result.stableAtEnd,
     durationMs: Date.now() - start,
+    skeleton: {
+      waitMs: result.skWaitMs,
+      waitSteps: result.skWaitSteps,
+      capHits: result.skCapHits,
+      stepWaits: result.stepWaits,
+    },
     ...(Array.isArray(result.reads)
       ? {
           growth: summarizeScrollGrowth({
@@ -1063,12 +1089,28 @@ export async function snapshotHtml(page: Page, firstCapMs: number): Promise<stri
   return readHtml(page, 5_000);
 }
 
+/** Captures between `capturePage` entry and exit right now, across every context of the process. */
+let capturesInFlight = 0;
+
 export async function capturePage(page: Page, opts: CaptureOptions): Promise<PageCapture> {
+  const warmStart = Date.now();
   // Before `start`: warming is its own bounded cost and must not eat the
   // capture's budget, nor show up in `durationMs`. No-op unless the run
   // turned warming on for this context (see vitals-warm.ts).
   await warmBeforeCapture(page.context(), opts.url, opts.viewport);
   const start = Date.now();
+  const tm: Record<string, number> = { warm: start - warmStart };
+  const concurrentAtStart = ++capturesInFlight;
+  let scrollTimings: CaptureTimings["scroll"];
+  /** Run `fn`, add its wall-clock to stage `name`. A stage hit twice (the two vitals reads) sums. */
+  const stage = async <R>(name: string, fn: () => Promise<R>): Promise<R> => {
+    const t = Date.now();
+    try {
+      return await fn();
+    } finally {
+      tm[name] = (tm[name] ?? 0) + (Date.now() - t);
+    }
+  };
   const state = attachCollectors(page);
   /** Hard total cap so a single bad page can never hang the whole crawl. */
   // Extra `runs` (issue #179) each cost a full lightweight navigation on top
@@ -1120,6 +1162,11 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     ...(firstViewport ? { firstViewport } : {}),
     ...(gateProbe ? { gateProbe } : {}),
     ...(scrollGrowth ? { scrollGrowth } : {}),
+    timings: {
+      stages: { ...tm },
+      ...(scrollTimings ? { scroll: scrollTimings } : {}),
+      concurrentAtStart,
+    },
     ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
@@ -1205,10 +1252,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   const inner = async (): Promise<PageCapture> => {
     try {
       dlog(opts.side, opts.viewport, `    capturePage: goto(${opts.url}) start`);
-      response = await page.goto(opts.url, {
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(opts.timeoutMs ?? 30_000, remaining()),
-      });
+      response = await stage("goto", () =>
+        page.goto(opts.url, {
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(opts.timeoutMs ?? 30_000, remaining()),
+        }),
+      );
       dlog(
         opts.side,
         opts.viewport,
@@ -1224,41 +1273,53 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // Issue #55: skip networkidle entirely for dev servers (HMR/SSE keep the
         // network busy forever).
         if (!opts.noNetworkIdle) {
-          await page
-            .waitForLoadState("networkidle", { timeout: Math.min(4_000, remaining()) })
-            .catch(() => undefined);
+          await stage("networkidle", () =>
+            page
+              .waitForLoadState("networkidle", { timeout: Math.min(4_000, remaining()) })
+              .catch(() => undefined),
+          );
         }
-        await page.waitForTimeout(Math.min(opts.settleMs ?? 1_200, remaining()));
+        await stage("settle", () =>
+          page.waitForTimeout(Math.min(opts.settleMs ?? 1_200, remaining())),
+        );
         // Fast path never scrolls, so this is the only read — same scope
         // as the non-fast path's pre-scroll read.
-        vitals = await readVitals();
-        clickProbe = await readClickProbeCapped();
-        firstViewport = await readFirstViewportCapped();
+        await stage("probes", async () => {
+          vitals = await readVitals();
+          clickProbe = await readClickProbeCapped();
+          firstViewport = await readFirstViewportCapped();
+        });
       } else {
         dlog(
           opts.side,
           opts.viewport,
           `    capturePage: waitForLoadState('load') (cap=${Math.min(12_000, remaining())}ms)`,
         );
-        await page
-          .waitForLoadState("load", { timeout: Math.min(12_000, remaining()) })
-          .catch(() => undefined);
+        await stage("load", () =>
+          page
+            .waitForLoadState("load", { timeout: Math.min(12_000, remaining()) })
+            .catch(() => undefined),
+        );
         if (!opts.noNetworkIdle) {
           dlog(
             opts.side,
             opts.viewport,
             `    capturePage: waitForLoadState('networkidle') (cap=${Math.min(6_000, remaining())}ms)`,
           );
-          await page
-            .waitForLoadState("networkidle", { timeout: Math.min(6_000, remaining()) })
-            .catch(() => undefined);
+          await stage("networkidle", () =>
+            page
+              .waitForLoadState("networkidle", { timeout: Math.min(6_000, remaining()) })
+              .catch(() => undefined),
+          );
         }
         dlog(
           opts.side,
           opts.viewport,
           `    capturePage: settle (cap=${Math.min(opts.settleMs ?? 2_000, remaining())}ms)`,
         );
-        await page.waitForTimeout(Math.min(opts.settleMs ?? 2_000, remaining()));
+        await stage("settle", () =>
+          page.waitForTimeout(Math.min(opts.settleMs ?? 2_000, remaining())),
+        );
 
         // Read LCP/CLS BEFORE the forced full-page autoscroll. Reading
         // after scrollFullPage() (the old behavior) let below-the-fold
@@ -1266,11 +1327,13 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         // real above-the-fold LCP candidate and count its layout shifts
         // toward CLS — neither of which a real first-paint or Lighthouse's
         // fixed-viewport, non-scrolling trace would ever see. Issue #185.
-        vitals = await readVitals();
-        // Same point of the capture on both sides: settled, scrolled to the top, and before the
-        // autoscroll below, which would move the viewport and any scroll-triggered overlay.
-        clickProbe = await readClickProbeCapped();
-        firstViewport = await readFirstViewportCapped();
+        await stage("probes", async () => {
+          vitals = await readVitals();
+          // Same point of the capture on both sides: settled, scrolled to the top, and before the
+          // autoscroll below, which would move the viewport and any scroll-triggered overlay.
+          clickProbe = await readClickProbeCapped();
+          firstViewport = await readFirstViewportCapped();
+        });
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {
@@ -1285,24 +1348,33 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
             opts.viewport,
             `    capturePage: scrollFullPage start (budget=${scrollBudget}ms, remaining=${remaining()}ms)`,
           );
-          const scrollResult = await Promise.race([
-            scrollFullPage(page, scrollBudget, opts.lean).catch((err) => {
-              // Don't swallow — a syntax/reference error inside the browser-
-              // side evaluate would otherwise look indistinguishable from a
-              // legitimate timeout, and that exact bug bit us once already.
-              dlog(
-                opts.side,
-                opts.viewport,
-                `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
-              );
-              return undefined;
-            }),
-            new Promise<undefined>((resolve) =>
-              setTimeout(() => resolve(undefined), scrollBudget + 2_000),
-            ),
-          ]);
+          const scrollResult = await stage("scroll", () =>
+            Promise.race([
+              scrollFullPage(page, scrollBudget, opts.lean).catch((err) => {
+                // Don't swallow — a syntax/reference error inside the browser-
+                // side evaluate would otherwise look indistinguishable from a
+                // legitimate timeout, and that exact bug bit us once already.
+                dlog(
+                  opts.side,
+                  opts.viewport,
+                  `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
+                );
+                return undefined;
+              }),
+              new Promise<undefined>((resolve) =>
+                setTimeout(() => resolve(undefined), scrollBudget + 2_000),
+              ),
+            ]),
+          );
           if (scrollResult) {
             scrollGrowth = scrollResult.growth;
+            scrollTimings = {
+              steps: scrollResult.steps,
+              durationMs: scrollResult.durationMs,
+              skeletonWaitMs: scrollResult.skeleton?.waitMs ?? 0,
+              skeletonWaitSteps: scrollResult.skeleton?.waitSteps ?? 0,
+              skeletonCapHits: scrollResult.skeleton?.capHits ?? 0,
+            };
             dlog(
               opts.side,
               opts.viewport,
@@ -1324,17 +1396,21 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
               opts.viewport,
               `    capturePage: post-scroll networkidle (cap=${Math.min(3_000, remaining())}ms)`,
             );
-            await page
-              .waitForLoadState("networkidle", { timeout: Math.min(3_000, remaining()) })
-              .catch(() => undefined);
+            await stage("postScroll", () =>
+              page
+                .waitForLoadState("networkidle", { timeout: Math.min(3_000, remaining()) })
+                .catch(() => undefined),
+            );
           }
-          await page.waitForTimeout(Math.min(opts.lean ? 200 : 800, remaining()));
+          await stage("postScroll", () =>
+            page.waitForTimeout(Math.min(opts.lean ? 200 : 800, remaining())),
+          );
 
           // Second, distinct read: full-page LCP/CLS including whatever
           // the forced scroll dragged into view. Useful as "field-like"
           // CLS (real users do scroll), but kept out of `vitals` so it's
           // never silently diffed 1:1 against Lighthouse. Issue #185.
-          vitalsFullPage = await readVitals();
+          vitalsFullPage = await stage("probes", readVitals);
         }
       }
     } catch (err) {
@@ -1376,10 +1452,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       // 3s cap — if the page's JS queue is wedged, we'd rather take a
       // possibly-mis-framed shot than burn the capture budget here.
       // (cubic review feedback on #32: previous unbounded await could hang.)
-      await Promise.race([
-        stabilizeCarousels(page).catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, Math.min(3_000, remaining()))),
-      ]);
+      await stage("carousel", () =>
+        Promise.race([
+          stabilizeCarousels(page).catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, Math.min(3_000, remaining()))),
+        ]),
+      );
       // Final safety net: wait for any lingering skeleton placeholders to
       // resolve before the screenshot fires. Budget reduced from 10s to 5s
       // since the adaptive scrollFullPage already does inter-step skeleton
@@ -1393,10 +1471,12 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           opts.viewport,
           `    capturePage: waitForSkeletons (cap=${skeletonBudget}ms)`,
         );
-        await Promise.race([
-          waitForSkeletonsToResolve(page, skeletonBudget).catch(() => undefined),
-          new Promise<void>((resolve) => setTimeout(resolve, skeletonBudget)),
-        ]);
+        await stage("skeletonFinal", () =>
+          Promise.race([
+            waitForSkeletonsToResolve(page, skeletonBudget).catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, skeletonBudget)),
+          ]),
+        );
       }
       // Log the final skeleton count right before the screenshot so we can
       // diagnose "page wasn't ready" issues without having to re-run.
@@ -1417,12 +1497,14 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         opts.viewport,
         `    capturePage: screenshot start (cap=${Math.min(15_000, remaining())}ms)`,
       );
-      await Promise.race([
-        page
-          .screenshot({ path: opts.screenshotPath, fullPage: true, animations: "disabled" })
-          .catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, remaining()))),
-      ]);
+      await stage("screenshot", () =>
+        Promise.race([
+          page
+            .screenshot({ path: opts.screenshotPath, fullPage: true, animations: "disabled" })
+            .catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, remaining()))),
+        ]),
+      );
       dlog(opts.side, opts.viewport, "    capturePage: screenshot done");
     }
 
@@ -1431,7 +1513,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       opts.viewport,
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
-    html = await snapshotHtml(page, Math.min(5_000, remaining()));
+    html = await stage("html", () => snapshotHtml(page, Math.min(5_000, remaining())));
     // Fingerprinting is evidence, never a reason to lose the capture: any throw → no cookie signal.
     cookieNames = await Promise.resolve()
       .then(() => page.context().cookies(page.url()))
@@ -1443,7 +1525,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       opts.viewport,
       `    capturePage: flushCollectors (cap=${Math.min(3_000, remaining())}ms)`,
     );
-    await flushCollectors(state, Math.min(3_000, remaining()));
+    await stage("flush", () => flushCollectors(state, Math.min(3_000, remaining())));
 
     const extraRuns = Math.max(0, (opts.runs ?? 1) - 1);
     if (extraRuns > 0 && vitals) {
@@ -1514,6 +1596,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }),
   ]);
   clearTimeout(outerTimer);
+  capturesInFlight--;
   browser?.off("disconnected", handleBrowserDisconnect);
   page.off("crash", handlePageCrash);
   return result;

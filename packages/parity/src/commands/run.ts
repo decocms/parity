@@ -123,7 +123,12 @@ import {
   primeCandUrls,
 } from "../engine/cand-prime.ts";
 import { parsePageList, validatePageEntry } from "../util/pages.ts";
-import { TimingRegistry, buildFlowBreakdown, formatTimingsSummary } from "../util/timing.ts";
+import {
+  TimingRegistry,
+  buildFlowBreakdown,
+  formatCaptureProfile,
+  formatTimingsSummary,
+} from "../util/timing.ts";
 
 export interface RunOptions {
   prod: string;
@@ -229,6 +234,8 @@ export interface RunOptions {
    * only cand. `--prod` becomes optional (defaults to the recording's). See engine/golden.ts.
    */
   golden?: string;
+  /** Print the capture profile after the run (`PageCapture.timings`, always recorded). */
+  timings?: boolean;
   /** Keep this many newest runs of the same prod/cand pair; older ones are deleted. 0 = keep all. */
   keepRuns?: number;
   /**
@@ -369,7 +376,9 @@ export function resolveScopedFlows(args: {
 }): { flows: FlowName[]; starved: FlowName[] } {
   const needed = Array.from(args.selectionFlows);
   const flows =
-    args.explicitFlows.length > 0 ? Array.from(new Set(args.explicitFlows)) : Array.from(new Set(needed));
+    args.explicitFlows.length > 0
+      ? Array.from(new Set(args.explicitFlows))
+      : Array.from(new Set(needed));
   const starved = needed.filter((f) => !flows.includes(f));
   return { flows, starved };
 }
@@ -567,8 +576,9 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
       checks?: Array<{ name?: string; status?: string }>;
     };
     return (raw.checks ?? [])
-      .filter((c): c is { name: string; status: CheckResult["status"] } =>
-        typeof c.name === "string" && typeof c.status === "string",
+      .filter(
+        (c): c is { name: string; status: CheckResult["status"] } =>
+          typeof c.name === "string" && typeof c.status === "string",
       )
       .map((c) => ({ name: c.name, status: c.status }));
   } catch {
@@ -581,7 +591,12 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
   const meta: { pages?: number; viewports?: number; score?: number } = {};
   const exit = await runCommandInner(rawOpts, meta);
   // `run` has no --dir: the migration's `.parity` in the cwd, only if it exists.
-  emitMeasure(resolve(".parity"), { command: "run", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  emitMeasure(resolve(".parity"), {
+    command: "run",
+    seconds: (Date.now() - startedAt) / 1000,
+    ...meta,
+    exit,
+  });
   return exit;
 }
 
@@ -637,7 +652,8 @@ async function runCommandInner(
     return 2;
   }
   for (const side of ["prod", "cand"] as const) {
-    if (!isEmptyPin(pins[side])) console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
+    if (!isEmptyPin(pins[side]))
+      console.log(chalk.dim(`  ${side} pinned: ${describePin(pins[side])}`));
   }
   const pinContext = (side: Side) => ({ cookies: pins[side].cookies, headers: pins[side].headers });
   if (opts.pt) setLlmLanguage("pt");
@@ -684,7 +700,9 @@ async function runCommandInner(
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
-    profile = earlyProdHtml ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml }) : "commerce";
+    profile = earlyProdHtml
+      ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml })
+      : "commerce";
   }
   const isContentProfile = profile === "content";
   let moduleDropReason: string | undefined;
@@ -803,10 +821,16 @@ async function runCommandInner(
     }
     const age = goldenAge(goldenRec.meta.recordedAt);
     const line = `  prod: from golden ${opts.golden} (recorded ${goldenRec.meta.recordedAt}, ${age.text}) — prod is not captured by this run`;
-    console.log(age.warn ? chalk.yellow(`${line}; older than a week, prod may have moved`) : chalk.dim(line));
+    console.log(
+      age.warn ? chalk.yellow(`${line}; older than a week, prod may have moved`) : chalk.dim(line),
+    );
     for (const w of goldenPlan.warnings) console.log(chalk.yellow(`  ! ${w}`));
     if (goldenRec.missingFiles.length > 0) {
-      console.log(chalk.yellow(`  ! ${goldenRec.missingFiles.length} file(s) the golden references were missing when it was saved`));
+      console.log(
+        chalk.yellow(
+          `  ! ${goldenRec.missingFiles.length} file(s) the golden references were missing when it was saved`,
+        ),
+      );
     }
   }
 
@@ -839,7 +863,13 @@ async function runCommandInner(
   // doomed run. We send the UA of the first viewport so the warm-up hits the
   // same device-segmented cache bucket the measurement loop will read from.
   const primaryViewport = viewports[0] ?? "mobile";
-  const preflight = await preflightCheck(opts.prod, opts.cand, primaryViewport, pins, Boolean(goldenRec));
+  const preflight = await preflightCheck(
+    opts.prod,
+    opts.cand,
+    primaryViewport,
+    pins,
+    Boolean(goldenRec),
+  );
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
     for (const err of preflight.errors) console.error(chalk.red(`    - ${err}`));
@@ -855,7 +885,8 @@ async function runCommandInner(
   // second GET); re-fetch only if profile was set explicitly via --profile.
   const prodHomeHtml = goldenRec
     ? null
-    : (earlyProdHtml ?? (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod))));
+    : (earlyProdHtml ??
+      (await fetchHomeHtml(opts.prod, primaryViewport, pinFetchHeaders(pins.prod))));
   if (goldenRec) platform = goldenPlatform(goldenRec);
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
@@ -1083,11 +1114,17 @@ async function runCommandInner(
     console.log(
       chalk.dim(`  priming cand: ${urls.length} URL(s), one at a time (--no-prime-cand to skip)`),
     );
-    const r = await primeCandUrls(browser, urls, primed, {
-      viewport: viewports[0]!,
-      cookies: pins.cand.cookies,
-      headers: pins.cand.headers,
-    }, candBaselines);
+    const r = await primeCandUrls(
+      browser,
+      urls,
+      primed,
+      {
+        viewport: viewports[0]!,
+        cookies: pins.cand.cookies,
+        headers: pins.cand.headers,
+      },
+      candBaselines,
+    );
     primeAcc.attempted += r.attempted;
     primeAcc.failed.push(...r.failed);
     primeAcc.totalMs += r.totalMs;
@@ -1189,10 +1226,10 @@ async function runCommandInner(
       side: Side,
     ): Promise<{ captures: FlowCapture[]; pages: PageCapture[] }> => {
       const baseUrl = side === "prod" ? opts.prod : opts.cand;
-    // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
-    // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
-    // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
-    const harEnabled = process.env.PARITY_HAR === "1";
+      // Same reasoning for the HAR: ~18 MB per viewport × side (a fifth of a run dir), held in
+      // Chromium for the whole flow sequence, and no check or report reads it — issue evidence is
+      // screenshots. `PARITY_HAR=1` brings it back for a human debugging a request waterfall.
+      const harEnabled = process.env.PARITY_HAR === "1";
       const harPath = harEnabled ? join(paths.harDir, `${viewport}-${side}.har`) : undefined;
       const tracePath = traceEnabled ? join(paths.tracesDir, `${viewport}-${side}.zip`) : null;
       const ctx = await newContext(browser!, {
@@ -1733,12 +1770,17 @@ async function runCommandInner(
     // `parity replay` reaches the same verdict. Nothing is watched without priming baselines.
     let candHealth: ReturnType<typeof buildCandHealthReport> | undefined;
     if (primeEnabled && candBaselines.size > 0) {
+      const healthStart = performance.now();
       const recheck = judgeRecheck(
         candBaselines,
         await recheckCand([...candBaselines.keys()], { headers: pinFetchHeaders(pins.cand) }),
       );
       const marking = markDegradedCaptures(checkCtx.candPages, candBaselines, recheck);
       candHealth = buildCandHealthReport(candBaselines, recheck, marking);
+      // Its own line, not part of `checks`: one sequential re-request of every primed URL.
+      const healthMs = performance.now() - healthStart;
+      timings.push("cand-health", healthMs);
+      phaseStart += healthMs;
       if (marking.degraded) {
         console.log(
           chalk.yellow(
@@ -1784,7 +1826,9 @@ async function runCommandInner(
       checks = result;
       try {
         saveFetchLog(opts.record, log);
-        console.log(chalk.dim(`  recording saved: ${opts.record} (contains full page HTML — do not commit)`));
+        console.log(
+          chalk.dim(`  recording saved: ${opts.record} (contains full page HTML — do not commit)`),
+        );
       } catch (err) {
         console.error(chalk.yellow(`  --record: fetch log not saved (${(err as Error).message})`));
       }
@@ -2022,15 +2066,20 @@ async function runCommandInner(
     if (run.golden) {
       const age = goldenAge(run.golden.recordedAt);
       const say = age.warn ? chalk.yellow : chalk.dim;
-      console.log(say(`     prod from golden ${run.golden.dir} (${age.text}); prod was not recaptured`));
+      console.log(
+        say(`     prod from golden ${run.golden.dir} (${age.text}); prod was not recaptured`),
+      );
     }
     console.log(`\n${formatTimingsSummary(runTimings, buildFlowBreakdown(allFlowCaptures))}`);
+    if (opts.timings) {
+      console.log(`\n${formatCaptureProfile(allPageCaptures, checks, allFlowCaptures)}`);
+    }
 
     if (pagePairs) {
       console.log(`\n  Page pairs (requested → measured):\n${formatPagePairTable(pagePairs)}`);
       const missed = pagePairs.filter((p) => !p.match).length;
       if (missed > 0) {
-    pruneOldRuns(opts, runId);
+        pruneOldRuns(opts, runId);
         // No early return: the verdict is already `inconclusive`, so the
         // fail-on gate below exits 1 the same way it does for #350.
         console.log(
@@ -2700,7 +2749,9 @@ function printSummary(
     }
     const uncounted = run.moduleVerdicts.filter((mv) => !mv.counts || mv.counts.length === 0);
     if (uncounted.length > 0) {
-      console.log(`     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`);
+      console.log(
+        `     ${chalk.dim(`no counts yet: ${uncounted.map((mv) => mv.module).join(", ")}`)}`,
+      );
     }
   }
   if (run.visualDiff) {
