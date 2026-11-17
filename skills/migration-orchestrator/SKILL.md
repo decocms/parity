@@ -28,7 +28,7 @@ and "via X" below all mean exactly one thing:
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
-`perf-optimizer`, `fallbacker`, `cms-writer`, `catalog-migrator`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
+`perf-optimizer`, `fallbacker`, `hunter`, `cms-writer`, `catalog-migrator`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
@@ -157,7 +157,7 @@ State it in the user's language, in the chat; persist it in English:
   "onDoubt": "conservative",   // the rule applied when delegated: the most conservative option that still advances the work
   "hardStops": ["create-repo", "deploy", "publish-cms-production", "domain", "delete", "missing-credential"],
   "authorized": [],            // hard stops the user approved by name inside the contract
-  "contract": { "doneWhen": "…", "measuredAt": "…", "outOfBounds": [] },
+  "contract": { "doneWhen": "…", "measuredAt": "…", "outOfBounds": [], "huntMinutes": 30 },  // huntMinutes optional: the round-closing hunter's budget, default 30, 0 = off
   "contextRestart": { "mode": "round", "contextTokens": 150000 }  // optional, defaulted: "round" | "context" | "off" (see "Context restart")
 }
 ```

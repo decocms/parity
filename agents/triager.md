@@ -22,6 +22,11 @@ never by opening images (a heatmap PNG read twice). Reading code is the fixer's 
 area; for "which links / sections differ" use the report's findings and `parity probe`. Measured:
 one triage run read 58 files, consumed 4.4M tokens with its context growing from 15k to 212k, and
 the fixers then re-read the same components.
+Optionally `hunt_path` and `known_path` (the `hunter`'s round draft and memory): its
+drafts are findings you did not make but own the ordering of. Keep their `hunt:` ids
+verbatim (the board updates by id), include them in your severity order, and do not
+file a finding of your own whose fingerprint (`route|area|control|symptom|viewport`,
+see `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`) matches an item in `known_path`; name it in `deferred` instead.
 Optionally `qa_findings`: a failed `qa` verdict from the page loop. Then skip the
 survey and turn each finding into one Issue (`check` = the component, the verdict's
 diff images as `evidence: [{kind: "screenshot", path}]`, its `parity heatmap`

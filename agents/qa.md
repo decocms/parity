@@ -209,6 +209,18 @@ or
 
 `PARITY_RESULT: {"approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": ["<file:line — what to change>"]}`
 
+**On approval, add a `verification` object** (omit it on `differs`/`inconclusive`). It is the
+record the `hunter` reads to test only what you did not (`${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`, "Verification
+records"), and the card closes pointing at it:
+
+`"verification": {"pr": 31, "commit": "<head sha>", "pages": ["/path"], "viewports": ["desktop", "mobile"], "entry": ["click", "direct-url"], "commands": [{"cmd": "parity probe --cand $CAND --prod $PROD --page '/path' --links --within '<css>'", "expect": "exit 0", "kind": "probe"}], "before": "<result on the base, one line>", "after": "<result on the PR, one line>", "evidence": ["<diff image or screenshot paths>"]}`
+
+`pages`/`viewports` are what you actually measured, not what the card asked for. `entry`
+says how the state was reached: `click` (the control was used) vs `direct-url` (the URL
+was loaded), because a fix verified by one entry can still be broken through the other.
+Each `commands[].cmd` must be re-runnable as written (`$CAND`/`$PROD` for the two bases);
+with no re-runnable command, say `"commands": []` rather than prose.
+
 `verdict` is `parity heatmap`'s aggregate, verbatim — except `vanished`, which
 only step 2's re-check can produce. Fill the rest like this,
 so two runs of the same situation produce the same object:

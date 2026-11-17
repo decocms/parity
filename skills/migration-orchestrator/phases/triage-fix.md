@@ -32,6 +32,12 @@ GitHub issues:
    needs no filing.
 3. Name the held cards and the triager's `deferred` list in the round summary.
 
+When the previous round ran the `hunter` (`parity.md`, "hunt"), also pass
+`hunt_path` (`.parity/qa/hunt-round-<n>.json`) and `known_path` (`.parity/hunt/known.json`):
+the triager treats the hunt's drafts as its own, keeps their `hunt:` ids unchanged, orders
+them with its other findings by severity and buy-path reach, and files nothing that
+matches an item there (by `fingerprint`) a second time.
+
 When `stage: pages`, also pass `page` (`state.currentPage`) and that page's
 component list from the worksheet. Anything outside the page goes to the
 triager's `deferred` list — same mechanism the stage filter already uses. Do not

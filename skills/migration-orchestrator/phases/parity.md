@@ -18,15 +18,22 @@ or more without it. Two consequences: the `e2e` checks come back `skipped` (the 
 parity.target`. Never record the loop's score as the sign-off score.
 **The per-fix loop may stay `--flows none`; the round's closing measurement may not.** The command
 `parity-specialist` hands to `runner` once the round's fixes are merged is the same loop form with
-`--flows plp,pdp` instead of `--flows none` (a listing page and a product page, each pressed in a
-real browser), and the page set of every round includes at least one listing page when the site has
-any. Why: with `--flows none` nothing is clicked, so a filter trigger that does nothing and a sort
-that changes the URL but not the order pass every round (one migration shipped both, and its
-listing page was not among the loop's pages). `--flows plp,pdp` needs the production recording to
-hold those flows: make it with `--record <dir> --flows purchase-journey,plp,pdp`.
+`--flows plp,pdp,search` instead of `--flows none` (a listing page, a product page and the header
+search, each pressed in a real browser), and the page set of every round includes at least one
+listing page when the site has any. Why: with `--flows none` nothing is clicked, so a filter trigger
+that does nothing and a sort that changes the URL but not the order pass every round (one migration
+shipped both, and its listing page was not among the loop's pages); the same pilot shipped a dead
+search autocomplete through five rounds because no closing run typed into the search. The flows
+need the production recording to hold them: make it with
+`--record <dir> --flows purchase-journey,plp,pdp,search`. A recording made before `search` joined
+the list does not hold it, and the closing run then reads `inconclusive` (a requested flow judged
+nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.
+- **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
+  run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
+  join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
 - If `round < budget.fixRounds` → go back to `triage`, and **write the handover**
   as the last step of the round (after `phase` is `triage` and its `phase-change`
   event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
@@ -43,6 +50,38 @@ Update `parity.lastScore`.
   "reversible":true`) and advance to `benchmark`. Under `decisions: "owner"` do the
   same and park the question "raise the budget or accept `<score>`?" (`applied`:
   advanced). Raising `budget.fixRounds` later and resuming re-enters `triage`.
+
+### hunt — the round-closing hunter
+
+Parity measures what it is told to measure; the `hunter` clicks through both sites and
+compares the resulting states, with memory across rounds in `.parity/hunt/`. It runs
+once per round, after the closing measurement, in every phase that closes a round. It
+never fixes; you dispatch it and file what it drafts, nothing more.
+
+1. Dispatch `hunter` with `target_dir`, `prod_url`, `cand_url` (the candidate the closing
+   measurement used), `round`, `budget` = `autonomy.contract.huntMinutes` (default 30;
+   `0` skips this step and says so in the round file), `report_path` (the closing
+   `report.json`), `merged_prs` (this round's, each with the files it touched, from
+   `gh pr view <n> --json files` through `runner`) and `repo` (`target.repo`). Never pass
+   `mode`: the hunter derives it from `known.json` and `coverage.json`.
+2. Read its `PARITY_RESULT`. `verdict: "inconclusive"` or `"partial"` goes in the round
+   file as it is, never as "no findings"; so do `capped`, `possibleDuplicates` and `gaps`.
+3. Its `issues_path` (`.parity/qa/hunt-round-<n>.json`) is consumed like the triager's
+   drafts: `card-reviewer` on the `parity qa file --issues <issues_path> --url <cand_url>
+   --repo <target.repo> --min-severity low --json` dry run, then via `runner` the same
+   command with `--yes`. Ids start with `hunt:`; a reopen carries the original card's id,
+   so the board updates one card. For each `reopen[]` entry, move the card back with
+   `parity studio move <task> <column> --comment "<hunter evidence>"` via `runner`.
+4. `looksFixed[]` and `possibleDuplicates` go to the next `triage` as input: a
+   `looksFixed` card is verified by `qa` before it is closed, never closed on the
+   hunter's word. A `contradicts[]` entry against an `as-is` decision is
+   `[ask:judgement]` parked in `.parity/questions.jsonl`; the decision stays in force
+   until the owner changes it.
+5. Its `gaps[]` (until `parity gap` exists) are listed in the round file for the user's
+   backlog; do not file them yourself.
+
+When `qa` approves a PR it returns `verification`; write it onto that card's item in
+`.parity/hunt/known.json` (`runner`, `jq`) so the next hunt tests only the coverage gap.
 
 ### performance
 **Runs only when `stage === "polish"`** — perf is explicitly deferred in the
