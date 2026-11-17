@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { paneState } from "./lib/pane.mjs";
+import { paneState, parseCursor } from "./lib/pane.mjs";
 import { spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { emit } from "./lib/state.mjs";
 
@@ -72,9 +72,13 @@ const release = () => {
 process.on("exit", release);
 
 const tmux = (...args) => spawnSync(TMUX, args, { encoding: "utf8", timeout: 10_000 });
+// The cursor is part of the screen: it is what tells an empty prompt from one
+// with typed text (see lib/pane.mjs).
 const screen = () => {
   const r = tmux("capture-pane", "-p", "-t", a.pane);
-  return r.status === 0 ? r.stdout : null;
+  if (r.status !== 0) return null;
+  const c = tmux("display-message", "-p", "-t", a.pane, "#{cursor_x} #{cursor_y}");
+  return { text: r.stdout, cursor: c.status === 0 ? parseCursor(c.stdout) : undefined };
 };
 // Idle must hold on two consecutive polls: right after a Stop the UI can flash
 // an empty prompt before the next render.
@@ -85,7 +89,7 @@ async function untilIdle() {
     await sleep(POLL_MS);
     const s = screen();
     if (s === null) return "pane-gone";
-    const st = paneState(s);
+    const st = paneState(s.text, s.cursor);
     if (st === "dialog") return "dialog-open";
     idle = st === "idle" ? idle + 1 : 0;
     if (idle >= 2) return "idle";

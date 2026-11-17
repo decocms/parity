@@ -11,7 +11,10 @@
 // finished when `state.round` moved past the round of the last restart, the
 // phase is back at `triage`, and nothing is in flight.
 
-export const DEFAULT_CONTEXT_TOKENS = 150000; // a guess; tune it with `parity timeline`'s orchestrator context block
+// A guess; tune it with `parity timeline`'s orchestrator context block. For scale: a
+// brand-new session with this plugin loaded already enters its first turn at ~46k
+// (measured, Claude Code 2.1.326), so that is the floor a restart returns to.
+export const DEFAULT_CONTEXT_TOKENS = 150000;
 export const MODES = ["round", "context", "off"];
 export const HANDOVER = "rounds/handover.md";
 // Events that make an already written handover out of date.

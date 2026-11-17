@@ -151,14 +151,42 @@ describe("decideRestart — table", () => {
   });
 });
 
-describe("paneState and context reading", () => {
-  it("idle needs an empty prompt; busy, dialogs and typed text are never idle", () => {
-    expect(paneState("done\n╭────╮\n│ >  │\n╰────╯\n  ? for shortcuts")).toBe("idle");
-    expect(paneState("working…\n✻ Thinking (12s · esc to interrupt)\n│ >  │")).toBe("busy");
+// Real `tmux capture-pane` screens from Claude Code 2.1.326 (a scratch repo,
+// copied verbatim apart from an account usage banner), with the cursor tmux
+// reported for each. The detector is calibrated on these, not on guesses.
+const pane = (n: string) =>
+  readFileSync(resolve(__dirname, "fixtures", "panes", `${n}.txt`), "utf8");
+const REAL: Array<[string, { x: number; y: number } | undefined, string]> = [
+  ["idle-placeholder", { x: 2, y: 47 }, "idle"], // fresh session: dim placeholder text after the prompt
+  ["idle-after-turn", { x: 2, y: 47 }, "idle"],
+  ["busy", { x: 2, y: 47 }, "busy"], // same empty prompt, a Stop hook running, "esc to interrupt"
+  ["typed", { x: 12, y: 47 }, "unknown"], // "half typed" in the input, never typed over
+  ["slash-menu", { x: 7, y: 47 }, "unknown"], // "/help" typed, the suggestion menu open
+  ["help-dialog", { x: 9, y: 30 }, "dialog"],
+  ["usage-dialog", { x: 31, y: 3 }, "unknown"], // no prompt on screen: not idle
+  ["trust-dialog", undefined, "dialog"],
+  ["security-dialog", undefined, "dialog"],
+  ["theme-dialog", undefined, "unknown"],
+];
+
+describe("paneState against real Claude Code screens", () => {
+  it.each(REAL)("%s", (name, cursor, want) => {
+    expect(paneState(pane(name), cursor)).toBe(want);
+  });
+  it("the fixtures are there (floor) and every non-idle screen is refused", () => {
+    expect(REAL.length).toBeGreaterThanOrEqual(10);
+    const idle = REAL.filter(([, , w]) => w === "idle").length;
+    expect(idle).toBe(2);
+    // without a cursor the detector cannot tell an empty prompt from typed text
+    expect(paneState(pane("idle-placeholder"))).toBe("unknown");
+  });
+  it("synthetic: a permission dialog is a dialog", () => {
     expect(paneState("Do you want to proceed?\n❯ 1. Yes\n  2. No")).toBe("dialog");
-    expect(paneState("╭────╮\n│ > half typed │\n╰────╯")).toBe("unknown");
     expect(paneState("")).toBe("unknown");
   });
+});
+
+describe("context reading", () => {
   it("context = input side of the last assistant message with usage; null otherwise", () => {
     const line = (o: object) => JSON.stringify(o);
     const text = [
@@ -268,7 +296,7 @@ describe("the Stop hook, end to end with fake binaries", () => {
     const tmux = bin(
       dir,
       "tmux-fake",
-      `if [ "$1" = capture-pane ]; then printf '%s\\n' '╭──╮' '│ >  │' '╰──╯'; else echo "$@" >> "${log}"; fi`,
+      `if [ "$1" = capture-pane ]; then printf '%s\\n' '' '' '────────────────' '❯ ' '────────────────' '  ⏵⏵ accept edits on (shift+tab to cycle)'; elif [ "$1" = display-message ]; then echo "2 3"; else echo "$@" >> "${log}"; fi`,
     );
     fire(dir, {
       PARITY_TMUX_BIN: tmux,
@@ -292,7 +320,7 @@ describe("the Stop hook, end to end with fake binaries", () => {
     const tmux = bin(
       dir,
       "tmux-fake",
-      `if [ "$1" = capture-pane ]; then printf '%s\\n' 'Do you want to proceed?' '❯ 1. Yes'; else echo "$@" >> "${log}"; fi`,
+      `if [ "$1" = capture-pane ]; then printf '%s\\n' 'Do you want to proceed?' '❯ 1. Yes'; elif [ "$1" = display-message ]; then echo "2 1"; else echo "$@" >> "${log}"; fi`,
     );
     fire(dir, {
       PARITY_TMUX_BIN: tmux,
