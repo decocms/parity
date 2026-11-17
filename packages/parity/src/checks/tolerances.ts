@@ -158,6 +158,33 @@ export const TOLERANCES = {
     },
   },
 
+  firstViewportSsr: {
+    minViewportShare: {
+      value: 0.05,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section counts as 'in the first viewport' for first-viewport-ssr only when it covers at least this share of the viewport area (a full-width band about 65 px tall on a 900 px viewport). Below it the section merely pokes in: a cart count, a thin promo strip, a sliver of the next block. Bottom-anchored fixed layers (consent bar, chat bubble) are dropped by the probe itself.",
+    },
+    deferredBelow: {
+      value: 0.5,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section is deferred when the mean, over the content kinds it has in the final DOM (text, links, images, form fields), of min(1, server count / final count) is at or below this. A skeleton keeps a logo or a wrapper link and loses the rest, so a single well-covered kind must not clear it (that is why it is a mean, not a max); a section the client merely adds to (a few more links after hydration, extra carousel slides) stays well above it. Not calibrated against real storefronts.",
+    },
+    contentMinChars: {
+      value: 20,
+      unit: "chars",
+      basis: "assumed",
+      note: "Text counts as a content kind of a section only when its final DOM holds at least this many characters; a cart '3' or a 'Menu' label is not content. Links, images and form fields count from 1. A section with no content kind at or above the floor is not judgeable (it is empty in the final render too, which is another check's question).",
+    },
+    maxSections: {
+      value: 40,
+      unit: "count",
+      basis: "assumed",
+      note: "Sections recorded per page, first-viewport ones first. Bounds the size of a recording; below-the-fold sections are only kept so the other side's counterpart can be found.",
+    },
+  },
+
   geometry: {
     subpixelPx: {
       value: 1,

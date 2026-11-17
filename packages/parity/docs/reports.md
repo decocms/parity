@@ -361,6 +361,23 @@ centres, so prod and cand pair by index). Each point records the `elementFromPoi
 `capturePage` never dismisses consent, and each flow navigates fresh through it. Recordings
 (`--record`) carry it unchanged, so `parity replay` and `--golden` re-judge it without a browser.
 
+## First-viewport probe: `PageCapture.firstViewport`
+
+Additive and optional. Present on a captured page when the probe ran; absent on reports and
+recordings from before it existed, when the navigation response body could not be read (or belonged
+to another document, e.g. after a client-side redirect), and when the probe threw.
+`first-viewport-ssr` reads absence as "cannot judge" (inconclusive), never as "server-rendered".
+
+`{ viewportWidth, viewportHeight, serverChars, sections[] }`. Each section (outermost
+`data-manifest-key` element, else a landmark; at most `TOLERANCES.firstViewportSsr.maxSections`,
+in-viewport ones first) records `name`, `keys` (identity for pairing across sides), `landmark`,
+`share` (0-1 of the viewport area it covers in the final render, 0 below the fold), `final` and
+`server`: `{ text, links, images, inputs }` counted by the same in-page function on the final DOM
+and on the raw navigation HTML (parsed with `DOMParser`, so nothing runs). `server` is `null` when
+the server HTML has no counterpart for the section. Script, style, noscript and template content is
+never counted. The raw HTML is not stored; a recording carries the few-KB summary, so `parity
+replay` and `--golden` re-judge it without a browser.
+
 ## Local dev candidate: `candPrime` and `PageCapture.retried`
 
 Both are additive and optional. `report.json.candPrime` exists only when `parity run` primed a
