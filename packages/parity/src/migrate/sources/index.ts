@@ -7,9 +7,10 @@ import { decoFresh } from "./deco-fresh.ts";
 import { liveOnly } from "./live-only.ts";
 import type { Source } from "./types.ts";
 import { vtexIo } from "./vtex-io.ts";
+import { wake } from "./wake.ts";
 
 /** Order matters: `detectSource` returns the first whose `detect` matches. */
-const SOURCES: Source[] = [decoFresh, vtexIo];
+const SOURCES: Source[] = [decoFresh, vtexIo, wake];
 
 const SOURCE_BY_KIND: Record<string, Source> = Object.fromEntries(
   [...SOURCES, liveOnly].map((s) => [s.kind, s]),

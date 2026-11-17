@@ -4,7 +4,7 @@
  * `detectPlatform` (which returns a single commerce `Platform`): it separates
  *
  *  - the FRONTEND we migrate FROM (`deco-fresh` / `vtex-io` / `faststore` /
- *    `salesforce-commerce`), which decides the orchestrator's path, from
+ *    `salesforce-commerce` / `wake`), which decides the orchestrator's path, from
  *  - the commerce BACKEND, which the ported components keep calling, and
  *  - `htmx` — the signal that decides whether a deco-fresh port needs an
  *    `hx-*` / `useScript` → React refactor pass (deco's HTMX plugin) on top of
@@ -20,6 +20,11 @@
  *  - vtex-io:    `__RUNTIME__` + `render-runtime` (Store Framework)
  *  - faststore:  `data-fs-`
  *  - salesforce: `demandware` / `cquotient` / `dw_`+`cqcid` cookies
+ *  - wake:       the storefront SDK (`static.fbits.net/storefront-sdk`) or the
+ *                theme asset bundler (`<store>.fbitsstatic.net/sf/bundle/`) —
+ *                both only exist on a page Wake rendered from a Scriban theme.
+ *                `fbitsstatic.net` alone is product images, which a headless
+ *                store on Wake commerce serves too, so it marks commerce only.
  *  - commerce vtex often coexists with a deco frontend (`vtexassets`).
  */
 
@@ -28,9 +33,10 @@ export type Frontend =
   | "vtex-io"
   | "faststore"
   | "salesforce-commerce"
+  | "wake"
   | "unknown";
 
-export type Commerce = "vtex" | "shopify" | "salesforce-commerce" | "unknown";
+export type Commerce = "vtex" | "shopify" | "salesforce-commerce" | "wake" | "unknown";
 
 export interface StackSignals {
   /** What the storefront is built with — drives the migration path. */
@@ -72,6 +78,7 @@ function detectCommerce(html: string, cookies: string): Commerce {
     return "salesforce-commerce";
   if (/vtexassets|__RUNTIME__|myvtex|vtexcommercestable/i.test(html)) return "vtex";
   if (/cdn\.shopify\.com|Shopify\./.test(html)) return "shopify";
+  if (/fbitsstatic\.net|static\.fbits\.net/i.test(html)) return "wake";
   return "unknown";
 }
 
@@ -96,6 +103,18 @@ export function classifyLiveStack(html: string, cookies = ""): StackSignals {
   if (has(/__RUNTIME__/, html) && has(/render-runtime/i, html)) {
     evidence.push("__RUNTIME__ + render-runtime");
     return { frontend: "vtex-io", htmx: false, commerce: commerce === "unknown" ? "vtex" : commerce, evidence };
+  }
+
+  // Wake Scriban theme. Checked before deco: a deco page never loads Wake's
+  // theme bundler or storefront SDK, while a Wake theme can carry deco
+  // markers (an editor bridge, copy that mentions deco.cx).
+  const wakeMarkers = [
+    /static\.fbits\.net\/storefront-sdk/i.test(html) ? "storefront-sdk" : "",
+    /fbitsstatic\.net\/sf\/bundle\//i.test(html) ? "sf/bundle" : "",
+  ].filter(Boolean);
+  if (wakeMarkers.length > 0) {
+    evidence.push(...wakeMarkers);
+    return { frontend: "wake", htmx: false, commerce: "wake", evidence };
   }
 
   // Deco on Fresh — the frontend we most often migrate. Custom domains land here.

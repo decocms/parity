@@ -252,7 +252,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     // which file defines each component, what it imports, the verbatim `Props`
     // block (which on deco IS the CMS schema), where the real token config
     // lives, and what the CMS has published per page.
-    sourceProject = readSourceProject(opts.source, sourceInventory.components);
+    sourceProject = (source.readProject ?? readSourceProject)(opts.source, sourceInventory.components);
     for (const note of sourceProject.notes) console.log(chalk.dim(`  ${note}`));
   } else if (!opts.noSourceHunt) {
     sourceHunt = findSourceCandidates({

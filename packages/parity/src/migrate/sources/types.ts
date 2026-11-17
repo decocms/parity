@@ -10,6 +10,8 @@
  * VTEX-IO runtime scrape only runs when the source actually is VTEX IO.
  */
 
+import type { SourceProject } from "./project.ts";
+
 /** A component discovered by reading the source repo (not the live DOM). */
 export interface SourceComponent {
   /** Stable id — the source's own name (export, section key, block id). */
@@ -47,6 +49,16 @@ export interface Source {
   detect(repoDir: string): boolean;
   /** Read the component inventory from the source tree. */
   inventory(repoDir: string): SourceInventory;
+  /**
+   * Read per-component detail, tokens and published content. Optional: the
+   * default (`readSourceProject`) reads TypeScript `Props` exports, ES imports
+   * and deco decofiles, which is right for deco and harmless elsewhere. A
+   * source whose schema and imports have another shape supplies its own.
+   */
+  readProject?(
+    repoDir: string,
+    components: Array<{ name: string; file: string | null }>,
+  ): SourceProject;
   /** Short pointer appended to the migration prompt (source-side gotchas). */
   playbook: string;
 }

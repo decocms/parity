@@ -86,6 +86,30 @@ describe("classifyLiveStack", () => {
     expect(s.htmx).toBe(false);
   });
 
+  it("wake theme → wake (storefront SDK + theme bundler), commerce wake", () => {
+    const html = `<script src="https://acme.fbitsstatic.net/sf/bundle/?type=js&paths=navbar&theme=main"></script>
+      <script src="https://static.fbits.net/storefront-sdk/latest/storefront-sdk-full.min.js"></script>`;
+    const s = classifyLiveStack(html);
+    expect(s.frontend).toBe("wake");
+    expect(s.commerce).toBe("wake");
+    expect(s.evidence).toEqual(["storefront-sdk", "sf/bundle"]);
+    expect(describeStack(s)).toBe("wake");
+  });
+
+  // A headless store on Wake commerce serves product images from fbitsstatic
+  // too. Reading that as a Wake theme sends the migration down the wrong path.
+  it("does not mistake a headless store's Wake product images for a Wake theme", () => {
+    const html = `<meta name="generator" content="deco.cx">
+      <img src="https://acme.fbitsstatic.net/img/p/shirt-1.jpg">`;
+    const s = classifyLiveStack(html);
+    expect(s.frontend).toBe("deco-fresh");
+    expect(s.commerce).toBe("wake");
+
+    const bare = classifyLiveStack(`<img src="https://acme.fbitsstatic.net/img/p/shirt-1.jpg">`);
+    expect(bare.frontend).toBe("unknown");
+    expect(bare.commerce).toBe("wake");
+  });
+
   it("does not mistake a deco frontend (vtex commerce) for vtex-io", () => {
     // vtexassets present but NO render-runtime → frontend stays deco-fresh.
     const html = `<meta name="generator" content="deco.cx">

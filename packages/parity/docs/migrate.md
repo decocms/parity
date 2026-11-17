@@ -230,7 +230,7 @@ phase whose artifact already exists. Pass `--refresh` to redo every phase.
 | `--components <list>` | all detected | Role allowlist (exact role or `<name>-*`) |
 | `--target <name>` | none | Appends a target playbook to the prompt (e.g. `faststore`) |
 | `--source <dir>` | none | Path to the source repo. Reads the component inventory from CODE and prepends the source playbook to the prompt |
-| `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `live-only` |
+| `--source-kind <kind>` | auto-detect | Force the source: `deco-fresh` \| `vtex-io` \| `wake` \| `live-only` |
 | `--no-source-hunt` | hunt on | Skip the on-disk sweep for a source repo when `--source` is omitted (see below) |
 | `--viewport <viewport>` | `mobile` | `mobile` \| `desktop` \| `tablet` |
 | `--viewports <list>` | `--viewport` | Viewports for theme + site screenshots; the first is the primary for component capture |
@@ -281,12 +281,14 @@ Phase 1 classifies **what the site is built with** — the verdict that drives a
 migration's path — and logs it (`stack: deco-fresh + htmx, commerce: vtex`). It's
 stored in `assets.json` and on the bundle (`bundle.stack`):
 
-- `frontend`: `deco-fresh` | `vtex-io` | `faststore` | `salesforce-commerce` | `unknown`
+- `frontend`: `deco-fresh` | `vtex-io` | `faststore` | `salesforce-commerce` | `wake` | `unknown`
   — a deco frontend on a **custom domain** is detected from markup, not the URL.
 - `htmx`: deco-fresh only — `true` when the HTMX plugin is in use (`hx-*` attrs /
   `htmx.org`), the signal that a port needs an extra `hx-*` → React refactor pass.
 - `commerce`: the backend the ported components keep calling (`vtex` can sit
-  behind a `deco-fresh` frontend).
+  behind a `deco-fresh` frontend). `wake` comes from `fbitsstatic.net`, which a
+  headless store on Wake serves too; only Wake's storefront SDK or theme bundler
+  makes the FRONTEND `wake`.
 
 Markers are calibrated against real stores; see `src/migrate/sources/classify.ts`.
 
@@ -356,8 +358,9 @@ emit.
 `--source <dir>` points at the original repo (the input mirror of `--target`).
 The source is sniffed on disk — `deco-fresh` (a `deno.json` importing `@deco/deco`
 + `fresh.gen.ts`), `vtex-io` (a `manifest.json` with a `store` builder /
-`vtex.store*` dep), or `live-only` (the fallback when `--source` is omitted or
-nothing matches). Override with `--source-kind`. When a source repo is present,
+`vtex.store*` dep), `wake` (Wake's theme layout: `Configs/settings.json` next to
+`Pages/`, `Components/` and `Queries/`), or `live-only` (the fallback when
+`--source` is omitted or nothing matches). Override with `--source-kind`. When a source repo is present,
 the component inventory comes from **code** (exhaustive, exact names) instead of
 DOM heuristics, and the source's **playbook** (framework gotchas) is prepended to
 `MIGRATION_PROMPT.md` ahead of the target playbook.
@@ -365,7 +368,7 @@ DOM heuristics, and the source's **playbook** (framework gotchas) is prepended t
 **`--source` is worth chasing before you settle for a capture.** When the live HTML
 fingerprints as a known frontend (`classifyLiveStack`: `_frsh`/`island-*.js`/
 `/live/invoke` → deco-fresh, `__RUNTIME__` + `render-runtime` → vtex-io, `data-fs-`
-→ faststore) but no `--source` was passed, the run prints a red warning: the code
+→ faststore, `storefront-sdk` / `sf/bundle` → wake) but no `--source` was passed, the run prints a red warning: the code
 exists somewhere, and porting from it gives you the real class strings and
 breakpoints instead of spacing reverse-engineered from computed styles. The warning
 is advisory — the capture still completes — but a live-only plan costs 3-5x the fix
@@ -411,6 +414,29 @@ Two details that matter:
   content and run to megabytes; the keys are what a porter needs so the
   translated schema has somewhere to put them. The values move separately, via
   `parity cms`.
+
+**On a `wake` source** the same fields have Wake's shapes. A Scriban theme has
+no `Props` export and no ES imports, so the source supplies its own reader
+(`Source.readProject`):
+
+- **Rows** are the site-editor components (`components_registry` in
+  `Configs/settings.json`, scope as declared), every component a `Pages/`
+  template calls, and every `Snippets/` partial. A partial reached only through
+  another component is an `import`, not a row. The site-editor dispatcher
+  (`site_editor`, `site_editor_components`) is not listed: the target's CMS
+  replaces it.
+- **`imports`** are the components a template calls. Wake resolves
+  `{{ spot p: x }}` to `Components/**/spot.html` by basename; a name with no
+  file (`{{ title }}`) is a variable and is dropped. On a basename collision
+  the shallowest path wins, so an e-mail partial in `Components/emails/` cannot
+  take the storefront header's row.
+- **`propsBlock`** is the registry entry's `props`, as JSON.
+- **`pages[]`** comes from `layout` in `Configs/settings.json`: `home` → `/`,
+  `global` → `*`, anything else → `/<key>`. It is the theme's development copy;
+  the site-editor boilerplate renders the copy saved in the Wake admin, so take
+  values from the live capture.
+- The notes name the checkout/account/login templates. They are Wake-hosted
+  flows, and proxying them or rebuilding them is the user's call.
 
 It is a separate artifact rather than plan fields because the plan is committed
 and has to stay small (a real 20-component plan is ~8 KB). The plan carries the

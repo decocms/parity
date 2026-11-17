@@ -21,11 +21,11 @@ import { join } from "node:path";
  */
 
 /** Cap per extracted `Props` block. A schema past this is a smell, not a schema. */
-const MAX_PROPS_CHARS = 4_000;
+export const MAX_PROPS_CHARS = 4_000;
 /** Cap on recorded pages, so a 1200-decofile repo does not produce a 20MB artifact. */
-const MAX_PAGES = 60;
+export const MAX_PAGES = 60;
 /** Cap on sections recorded per page. */
-const MAX_SECTIONS_PER_PAGE = 40;
+export const MAX_SECTIONS_PER_PAGE = 40;
 
 export interface SourceComponentDetail {
   /** Repo-relative path of the file that defines it. */
@@ -180,7 +180,7 @@ const TOKEN_CANDIDATES = [
   "styles/configs/color.json",
 ];
 
-function findTokenFiles(repoDir: string): string[] {
+export function findTokenFiles(repoDir: string): string[] {
   return TOKEN_CANDIDATES.filter((f) => existsSync(join(repoDir, f)));
 }
 

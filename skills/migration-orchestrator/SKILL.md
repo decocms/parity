@@ -511,7 +511,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "phase": "discovery",           // current phase
   "round": 0,                     // triage→fix→parity iteration count
   "source": {
-    "kind": "vtex-io",            // deco-fresh | vtex-io | live-only — what the REPO is
+    "kind": "vtex-io",            // deco-fresh | vtex-io | wake | live-only — what the REPO is
     "repo": null,                 // local path to source repo, found or cloned
     "repoUrl": null,              // git URL, when cloned or supplied by the user
     "liveKind": null,             // frontend fingerprinted from prod HTML (deco-fresh | vtex-io | faststore | …) — proof a repo exists
