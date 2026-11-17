@@ -75,6 +75,7 @@ import {
   sweepFileCommand,
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
+import { capacityCommand } from "./commands/capacity.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
@@ -1860,6 +1861,27 @@ program
         json: opts.json,
       }),
     );
+  });
+
+program
+  .command("capacity")
+  .description(
+    "May one more heavy agent (dev server + headless Chromium + a gate run) start on this machine now, and how many more? Measures cores, 1-minute load, available memory, swap and free disk, then slots = min(--max, memory, cpu, swap, disk) floored at 0. The load already includes running agents, so --running is echoed, never subtracted: re-run before each start. Read-only. Exits 0 admit, 1 no headroom, 2 could not measure enough to decide (an unreadable input caps at 1, never counts as headroom).",
+  )
+  .option("--dir <path>", "Directory whose volume's free disk is measured", ".")
+  .option("--running <n>", "Agents the caller already has running (echoed back; not subtracted)")
+  .option("--max <n>", "Ceiling on parallel agents (default 5)")
+  .option("--per-agent-gb <n>", "Memory one agent needs, GB (default 1.5)")
+  .option("--reserve-gb <n>", "Memory never handed to agents, GB (default 2)")
+  .option("--per-agent-cores <n>", "Cores one agent keeps busy (default 2)")
+  .option("--reserve-cores <n>", "Cores never handed to agents (default 0)")
+  .option("--swap-threshold <ratio>", "Swap used/total above which the swap cap applies (default 0.75)")
+  .option("--swap-cap <n>", "Slots allowed while swap is above the threshold (default 2)")
+  .option("--per-agent-disk-gb <n>", "Disk one agent needs, GB (default 1)")
+  .option("--reserve-disk-gb <n>", "Disk never handed to agents, GB (default 3)")
+  .option("--json", "Emit one-line JSON instead of text", false)
+  .action((opts) => {
+    process.exit(capacityCommand(opts));
   });
 
 program
