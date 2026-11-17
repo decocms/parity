@@ -167,6 +167,32 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
     expect(r.issues.length).toBe(0);
   });
 
+  it("a client-rendered side (0 product links) is inconclusive, never 'working on both sides'", async () => {
+    // Used to read `pass` + "PLP pagination working on both sides": prod's page 1/2/3 held no links,
+    // so every `> 0` guard skipped and nothing was compared on that side.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (new URL(url).hostname === "prod.example.com")
+          return new Response('<div id="root"></div>', { status: 200 });
+        const page = new URL(url).searchParams.get("page") ?? "1";
+        return new Response(`<a href="/p-${page}/p">x</a>`, { status: 200 });
+      }),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "https://prod.example.com/categoria")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/categoria")],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toContain("[prod] pagination not judged");
+    const i = r.issues.find((x) => x.id === "plp-pagination:prod:unjudged");
+    expect(i?.inconclusive).toBe(true);
+    expect(i?.page).toBe("/categoria::mobile");
+    expect(r.issues.some((x) => x.id.startsWith("plp-pagination:cand:"))).toBe(false);
+  });
+
   it("flags critical when page=2 shows the same products as page=1 (?page=N ignored)", async () => {
     vi.stubGlobal(
       "fetch",

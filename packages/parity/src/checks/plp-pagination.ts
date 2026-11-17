@@ -94,6 +94,11 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   }
 
   const data: Record<string, unknown> = {};
+  // Sides whose server HTML had no product links to compare (client-rendered listing, or no
+  // listing URL): not judged. The checks below only fire on `> 0` products, so a side with none
+  // used to fall through them all and the run said "working on both sides" about a side it never
+  // read (same flaw as plp-sorting, which had it on the sort order).
+  const unjudged: Partial<Record<"prod" | "cand", string>> = {};
 
   for (const [side, plp] of [
     ["prod", prodPlp],
@@ -120,6 +125,12 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     const page1 = await fetchPlpProducts(withoutPage(plp));
     const page2 = await fetchPlpProducts(withPage(plp, 2));
     const page3 = await fetchPlpProducts(withPage(plp, 3));
+    if (page1.productPaths.length === 0) {
+      unjudged[side] =
+        page1.status === 200
+          ? "no product links in the fetched HTML (listing is client-rendered)"
+          : `listing answered HTTP ${page1.status}`;
+    }
     data[`${side}_page_counts`] = {
       page1: { status: page1.status, products: page1.productPaths.length },
       page2: { status: page2.status, products: page2.productPaths.length },
@@ -197,11 +208,26 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
-  const status: CheckResult["status"] = issues.some((i) => i.severity === "critical")
-    ? "fail"
-    : issues.length > 0
-      ? "fail"
-      : "pass";
+  // A side with no links is judged only if it still raised a finding (its page=N was a non-200).
+  for (const side of ["prod", "cand"] as const) {
+    const why = unjudged[side];
+    if (!why || issues.some((i) => i.id.startsWith(`plp-pagination:${side}:`))) continue;
+    issues.push({
+      id: `plp-pagination:${side}:unjudged`,
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      check: "plp-pagination",
+      page: urlPageKey((side === "prod" ? prodPlp : candPlp) as string, PROBE_VIEWPORT),
+      summary: `[${side}] pagination not judged: ${why} — the ?page=N probe had nothing to compare`,
+      details:
+        'Pagination is judged from the product links in the server HTML of page 1, 2 and 3. Without them on a side, "no overlap" and "counts match" prove nothing.',
+    });
+  }
+  const live = issues.filter((i) => !i.inconclusive);
+  const notJudged = issues.filter((i) => i.id.endsWith(":unjudged"));
+  const status: CheckResult["status"] =
+    live.length > 0 ? "fail" : notJudged.length > 0 ? "skipped" : "pass";
 
   return {
     name: "plp-pagination",
@@ -209,9 +235,11 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     severity: "high",
     durationMs: Date.now() - start,
     summary:
-      issues.length === 0
-        ? "PLP pagination working on both sides (tested page=2 + page=3)"
-        : `${issues.length} pagination issue(s) — see details`,
+      live.length > 0
+        ? `${live.length} pagination issue(s) — see details`
+        : notJudged.length > 0
+          ? `nothing compared: ${notJudged.map((i) => i.summary).join("; ")}`
+          : "PLP pagination working on both sides (tested page=2 + page=3)",
     issues,
     data,
   };

@@ -250,6 +250,81 @@ export const TOLERANCES = {
     },
   },
 
+  fixedStyle: {
+    minWidthPx: {
+      value: 300,
+      unit: "px",
+      basis: "assumed",
+      note: "A position: fixed|sticky element is recorded by the fixed-elements probe when it is at least this wide, or at least minWidthShare of the viewport. A header/footer bar, a promo strip or a drawer is wide; a chat bubble, a back-to-top button or a badge is not, and their styling is not what this check is for.",
+    },
+    minWidthShare: {
+      value: 0.25,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Same floor as a share of the viewport width, so a mobile viewport (390 px, where 300 px is most of it) and a desktop one both keep the bars and drop the bubbles.",
+    },
+    maxElements: {
+      value: 12,
+      unit: "count",
+      basis: "assumed",
+      note: "Fixed/sticky elements recorded per page, largest first, outermost only (a fixed child of a fixed wrapper is the wrapper's business). Bounds the recording; a page with more is rare and the rest are small.",
+    },
+    rectTolPx: {
+      value: 8,
+      unit: "px",
+      basis: "assumed",
+      note: "Two fixed elements are the same one across sides when each rect edge (x, y, width, height) is within the larger of this and rectTolRatio of that dimension. The rects of the motivating pair were identical; this absorbs a scrollbar or a few px of padding without pairing a different bar.",
+    },
+    rectTolRatio: {
+      value: 0.03,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Relative part of the rect tolerance, so a 1200 px bar may differ by 36 px and a 50 px one by 8.",
+    },
+    alphaMedium: {
+      value: 0.3,
+      unit: "alpha (0-1)",
+      basis: "assumed",
+      note: "Background alpha differing by more than this is translucent vs opaque, a visible change of what shows through (the motivating pair: 0.08 vs 1). medium. Origin: a floating header wrapper that was rgba(255,255,255,0.08) with a backdrop blur on production and rgb(255,255,255) on the candidate, invisible at load on both sides, so no pixel check saw it.",
+    },
+    alphaLow: {
+      value: 0.05,
+      unit: "alpha (0-1)",
+      basis: "assumed",
+      note: "Background alpha differing by more than this and up to alphaMedium is a lower finding; at or below it is serialisation noise (0.5 vs 0.502 after a colour-space round trip).",
+    },
+    channelLow: {
+      value: 0.1,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Largest sRGB channel difference (0-1) at which two parsed colours of the same box are reported (low). Below it is rounding between rgb(), oklab() and oklch() serialisations of one colour.",
+    },
+    channelMedium: {
+      value: 0.5,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A channel difference this large is a different colour (white vs black), not a shade: medium. Between channelLow and this stays low, because palette drift is the visual checks' question.",
+    },
+    blurPx: {
+      value: 1,
+      unit: "px",
+      basis: "assumed",
+      note: "Both sides blur the backdrop and the radii differ by more than this (4px vs 8px): low. Presence vs absence of backdrop-filter is medium whatever the radius.",
+    },
+    borderPx: {
+      value: 1,
+      unit: "px",
+      basis: "assumed",
+      note: "Bottom border widths differing by more than this are reported (low); a border present on one side only is reported at any width at or above 1 px.",
+    },
+    visibleOpacity: {
+      value: 0.05,
+      unit: "alpha (0-1)",
+      basis: "assumed",
+      note: "An element at or below this opacity (or visibility hidden) is 'not visible at load'. Visible on one side and not the other is a low finding: a reveal-on-scroll bar and an always-on bar differ in behaviour.",
+    },
+  },
+
   geometry: {
     subpixelPx: {
       value: 1,

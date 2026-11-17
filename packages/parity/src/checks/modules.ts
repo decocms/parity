@@ -90,12 +90,13 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   visual: {
     name: "visual",
     description:
-      "Visual regression — heatmap pixel + box-tree diff of sampled pages, banner aspect ratio, cookie/CEP modal layout shift, overlays that swallow clicks on cand only",
+      "Visual regression — heatmap pixel + box-tree diff of sampled pages, banner aspect ratio, cookie/CEP modal layout shift, overlays that swallow clicks on cand only, fixed/sticky bars styled differently at load",
     checks: [
       "visual-regression-keyframes",
       "banner-aspect-ratio",
       "cookie-cep-modal-cls",
       "click-blocker-parity",
+      "fixed-style-parity",
     ],
     flows: ["homepage", "plp", "pdp"],
     needsVisualPass: true,
