@@ -30,7 +30,7 @@ export type { FlowContext, StepActionResult, StepProgressEvent } from "./shared.
  */
 export const FLOW_DEADLINE_MS: Record<FlowName, number> = {
   homepage: 90_000,
-  plp: 240_000, // +3 interactive pagination steps (detect/paginate/verify) on top of home+PLP capture
+  plp: 300_000, // +3 interactive pagination steps (detect/paginate/verify) + open-filters (<=20s net) + apply-sort (<=25s net, plus two listing reloads) on top of home+PLP capture
   pdp: 240_000,
   "purchase-journey": 420_000, // 9 steps × ~30s + LLM recovery + variant heuristic scroll
   search: 300_000, // 6 steps (home + autocomplete + results + no-results + empty)

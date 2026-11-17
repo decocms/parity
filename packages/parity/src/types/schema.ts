@@ -1266,6 +1266,8 @@ export const ParityRc = z.object({
       // PLP pagination flow
       paginationNext: z.string().optional(),
       loadMoreButton: z.string().optional(),
+      // PLP listing controls (open-filters step)
+      plpFilterTrigger: z.string().optional(),
     })
     .default({}),
   skipSteps: z.array(z.string()).default([]),

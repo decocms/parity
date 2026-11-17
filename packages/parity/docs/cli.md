@@ -477,6 +477,31 @@ search, login, SPA navigation, server-function hover flood, sweep) report `skipp
 caveat so the report says so without anyone reading the command line. Run once **without** `none`
 before sign-off: a loop that never ran the checkout says nothing about the checkout.
 
+### The `plp` flow's steps
+
+The flow lands on one listing page per side and viewport (`plpUrlHint` in `.parityrc.json` pins
+which) and records, in this order, steps that checks pair **by name** (a name is never reused or
+renamed):
+
+| # | Step | What it records |
+| --- | --- | --- |
+| 1 | `detect-pagination-mode` | next-page link, load-more button, infinite scroll, or none |
+| 2 | `paginate` | the pagination action and the product count before and after |
+| 3 | `verify-pagination` | whether the action did what its mode promises |
+| 4 | `hover-preload-budget` | server-function requests fired by hovering 8 product cards |
+| 5 | `open-filters` | the filter trigger (found by `plpFilterTrigger` / learned selector first, else by accessible name: filtrar, filtros, filter(s), refinar), what received the click, whether a dialog, a fixed panel (at least a quarter of the viewport, newly mounted) or a facet list opened, facet count, URL change, new console errors. Facets already visible (a sidebar) are recorded as `alreadyVisible`, never as a failure. It closes the panel again |
+| 6 | `apply-sort` | a `<select>` or a custom list whose options read like sort options (found by vocabulary: a trigger labelled with the current value counts); the first 8 product identifiers (path, DOM order) and their prices before and after, URL and label before and after, whether the document was reloaded, how the wait ended. It picks a price sort when there is one (never the current option) so the effect is verifiable |
+
+Steps 5 and 6 start from a re-loaded listing (the pagination steps leave a page-link listing on
+`?page=2`) after a hydration grace, because a control pressed before hydration looks dead on any
+client-rendered site. Budgets: the restore is one `goto`, at most 3 s of network idle and 0.8 s of
+grace; `open-filters` has a 20 s net (about 6 s typical, a dead trigger is pressed a second time
+after a 1.5 s look); `apply-sort` waits at most 6 s for the list to change (then one bounded idle
+window of 1.5 s) inside a 25 s net. A step that cannot run is `skipped` with the reason in `note`
+and `detail.reason`; it never throws the flow away. Measured on a real storefront pair: about 6 s
+for `open-filters` and 3-11 s for `apply-sort` per side and viewport (sides and viewports run in
+parallel), on top of the flow's capture.
+
 ### Adaptive scoring
 
 The verdict score reflects **only the modules that ran**. Run `--only e2e`
@@ -1891,13 +1916,21 @@ parity run --cand <candUrl> --golden <dir> --pages <the pages this round touches
            --flows none --vitals-pages 0
 ```
 
+A round's closing measurement is the same command with `--flows plp,pdp` in place of `--flows none`,
+and the round's `--pages` holds at least one listing page when the site has any. The per-fix loop
+clicks nothing, so a filter trigger that does nothing and a sort that changes the URL but not the
+order are invisible to it; the `plp` flow presses both (`open-filters`, `apply-sort`, read by the
+`plp-controls` check). The recording the round compares against must hold those flows
+(`--record <dir> --flows purchase-journey,plp,pdp`); against one without a prod `plp` capture the
+check judges cand alone, by absolute criteria.
+
 Run the full command (no `--flows none`, no `--pages`) once before sign-off.
 
 | Flag | What it saves | What it costs you |
 | --- | --- | --- |
 | `--golden <dir>` | prod is not captured: no second browser side, no pre-flight, no sitemap sampling, and prod's own run-to-run noise leaves the comparison (measured earlier on the same storefront: 393-543 s without it, 317-396 s with) | prod is as it was when recorded: re-record when it moves (the summary prints the golden's age) |
 | `--pages <list>` | only the listed pages are captured and compared, on top of the golden's own: each page costs roughly 15-55 s of capture per viewport on a local candidate (2 workers) | pages not listed are not judged this round |
-| `--flows none` | the whole collect phase: 2m03s of a 5-minute run | the `e2e` checks (14) report `skipped` and the report says `flows-skipped`; the checkout is not exercised |
+| `--flows none` | the whole collect phase: 2m03s of a 5-minute run | the `e2e` checks (15) report `skipped` and the report says `flows-skipped`; the checkout is not exercised |
 | `--vitals-pages 0` | the sampled extra-vitals pass | none for a fix loop; vitals belong to the performance phase |
 | `--viewports mobile` (or desktop) | half of every pass | the other viewport is not judged: use it when the round only touches one |
 

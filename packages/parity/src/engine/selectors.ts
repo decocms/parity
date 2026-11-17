@@ -437,6 +437,10 @@ export const DEFAULT_SELECTORS = {
     "button:has-text('Load more')",
     "a:has-text('Carregar mais')",
   ],
+  // ── PLP listing controls ───────────────────────────────────────────────
+  // Deliberately short: the `open-filters` step finds the trigger by accessible name (filtrar,
+  // filtros, filter, refinar) when none of these match, which covers markup no selector list will.
+  plpFilterTrigger: ["[data-filter-trigger]", "[data-testid='filter-button']"],
 } as const;
 
 export type SelectorKey = keyof typeof DEFAULT_SELECTORS;

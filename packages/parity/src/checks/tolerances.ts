@@ -576,4 +576,36 @@ export const TOLERANCES = {
       note: "Added to the warm band so sub-100ms jitter does not split an all-warm set.",
     },
   },
+  plpControls: {
+    panelMinShare: {
+      value: 0.25,
+      unit: "ratio (0-1) of the viewport",
+      basis: "assumed",
+      note: "A fixed or absolute element that newly covers at least this share of the viewport after the filter click counts as an opened panel. Below it, a toast, a chat bubble or a sticky bar appearing by coincidence would read as 'the filters opened'. Not calibrated against real drawers (they are usually a full-height side sheet, well above it).",
+    },
+    facetsVisibleMin: {
+      value: 3,
+      unit: "count",
+      basis: "assumed",
+      note: "Visible checkbox/radio facet inputs at or above this, before any click, mean the filters are already on the page (a desktop sidebar): recorded as 'already visible', never as a dead trigger.",
+    },
+    firstN: {
+      value: 8,
+      unit: "count",
+      basis: "assumed",
+      note: "Product identifiers recorded before and after a sort. Large enough that a price sort replaces most of them on any real catalogue, small enough to stay on the first screens.",
+    },
+    minPricedItems: {
+      value: 4,
+      unit: "count",
+      basis: "assumed",
+      note: "Fewer visible prices than this and the price order is not judged (inconclusive): three numbers are in order by chance too often to be a signal.",
+    },
+    priceInversionsAllowed: {
+      value: 1,
+      unit: "count of adjacent pairs",
+      basis: "assumed",
+      note: "Adjacent pairs out of order that a price sort may show before it is called not monotonic. One is allowed because the price read from a card is the first non-struck, non-instalment figure and a promotional or Pix price can sit outside the sort key.",
+    },
+  },
 } satisfies Record<string, Record<string, Tolerance>>;

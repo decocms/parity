@@ -37,6 +37,7 @@ import { notFoundParity as notFoundParityRaw } from "./not-found-parity.ts";
 import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
 import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
+import { plpControls } from "./plp-controls.ts";
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
@@ -155,6 +156,7 @@ export const ALL_CHECKS: Check[] = [
   plpPagination,
   pdpBreadcrumbs,
   plpSorting,
+  plpControls,
   spaNavigationFlow,
   serverFnHoverFlood,
   // Portal-davinci run gaps
@@ -213,6 +215,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "plp-pagination": plpPagination,
   "pdp-breadcrumbs": pdpBreadcrumbs,
   "plp-sorting": plpSorting,
+  "plp-controls": plpControls,
   "spa-navigation-flow": spaNavigationFlow,
   "serverfn-hover-flood": serverFnHoverFlood,
   "favicon-parity": faviconParity,
@@ -242,6 +245,7 @@ export const FLOW_DEPENDENT_CHECKS: ReadonlySet<string> = new Set([
   "login-flow",
   "spa-navigation-flow",
   "serverfn-hover-flood",
+  "plp-controls",
   "sweep-flows",
 ]);
 
