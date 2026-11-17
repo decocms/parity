@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fixedStyleParity } from "../../src/checks/fixed-style-parity.ts";
 import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
 import { MODULES, moduleOfCheck } from "../../src/checks/modules.ts";
-import type { FixedElementsProbe } from "../../src/types/schema.ts";
+import type { FixedElement, FixedElementsProbe, PageCapture } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makeFixedElement as el, makeFixedProbe as probe } from "../helpers/make-fixed-element.ts";
 import { makePairedPages } from "../helpers/make-page-capture.ts";
@@ -244,5 +244,67 @@ describe("fixed-style-parity", () => {
   it("a clean pair counts N of N", () => {
     const r = run(probe(el()), probe(el()));
     expect(r).toMatchObject({ status: "pass", compared: 1, passed: 1, inconclusive: 0 });
+  });
+
+  describe("site-wide escalation", () => {
+    const runPages = (n: number, defectOn: number, prod: FixedElement, cand: FixedElement) => {
+      const pp: PageCapture[] = [];
+      const cp: PageCapture[] = [];
+      for (let i = 0; i < n; i++) {
+        const same = i >= defectOn;
+        const { prod: p, cand: c } = makePairedPages({
+          url: `https://example.com/page-${i}`,
+          prodOver: { fixedElements: probe(prod) },
+          candOver: { fixedElements: probe(same ? prod : cand) },
+        });
+        pp.push(p);
+        cp.push(c);
+      }
+      return fixedStyleParity(makeContext({ prodPages: pp, candPages: cp }));
+    };
+    const prodHeader = el({
+      backgroundColor: "rgba(255, 255, 255, 0.08)",
+      backdropFilter: "blur(6px)",
+    });
+    const candHeader = el({ backgroundColor: "rgb(255, 255, 255)", backdropFilter: "none" });
+
+    it("the same medium defect on 4 of 4 pages is high, with one rootCause and a site-wide summary", () => {
+      const r = runPages(4, 4, prodHeader, candHeader);
+      expect(r.issues).toHaveLength(4);
+      for (const i of r.issues) {
+        expect(i.severity).toBe("high");
+        expect(i.summary).toContain("site-wide: on 4 of 4 pages");
+      }
+      expect(new Set(r.issues.map((i) => i.rootCause)).size).toBe(1);
+      expect(r.issues[0]?.rootCause).toMatch(/^fixed-style:/);
+      expect(r.status).toBe("fail");
+      expect(r.summary).toContain("site-wide");
+    });
+
+    it("the same defect on 1 of 4 pages stays medium", () => {
+      const r = runPages(4, 1, prodHeader, candHeader);
+      expect(r.issues).toHaveLength(1);
+      expect(r.issues[0]?.severity).toBe("medium");
+      expect(r.issues[0]?.rootCause).toBeUndefined();
+      expect(r.summary).not.toContain("site-wide");
+    });
+
+    it("drawer backdrops blur 4px -> 8px (low) on every page stay low", () => {
+      const backdrop = (blur: string) =>
+        el({
+          rect: { x: 0, y: 0, width: 1200, height: 800 },
+          opacity: 0,
+          backgroundColor: "rgba(0, 0, 0, 0.5)",
+          backdropFilter: blur,
+          landmark: { tag: "div", role: "", label: "" },
+        });
+      const r = runPages(4, 4, backdrop("blur(4px)"), backdrop("blur(8px)"));
+      expect(r.issues).toHaveLength(4);
+      for (const i of r.issues) {
+        expect(i.severity).toBe("low");
+        expect(i.rootCause).toBeUndefined();
+      }
+      expect(r.status).toBe("warn");
+    });
   });
 });

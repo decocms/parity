@@ -28,6 +28,11 @@ const T = TOLERANCES.fixedStyle;
  *    (translucent vs opaque), or two colours a channel distance of `channelMedium` apart: medium.
  *  - Smaller: blur radius, alpha under `alphaMedium`, colour shade, bottom border, box-shadow or
  *    background-image presence, visible-at-load vs hidden: low.
+ *  - Site-wide escalation: a `medium` finding that repeats (same bar, same differing properties) on
+ *    at least `siteWideMinPages` pages AND `siteWideRatio` of that viewport's judged page pairs is
+ *    raised to `high` and shares a `rootCause`. A style defect on a bar present on every page is seen
+ *    by every visitor; left per-page at medium, `rankTopIssues` (severity first) buries it under
+ *    single-page highs. `low` findings (a drawer backdrop's blur radius) are never escalated.
  *  - z-index, top/bottom, pointer-events are recorded for the message and NEVER judged on their own:
  *    stacking order only means something against siblings that are not recorded, and `z-50` vs
  *    `z-[100]` is an ordinary difference between stacks with no visible effect. A rect difference
@@ -52,6 +57,7 @@ export function fixedStyleParity(ctx: CheckContext): CheckResult {
   const judged: string[] = [];
   const unjudged: string[] = [];
   let withBars = 0;
+  const sigs = new Map<Issue, { sig: string; vp: string }>();
 
   for (const pair of pairs) {
     const prod = pair.prod.fixedElements;
@@ -82,8 +88,12 @@ export function fixedStyleParity(ctx: CheckContext): CheckResult {
       continue;
     }
     judged.push(pair.key);
-    issues.push(...judgeMatched(pair, matched));
+    for (const j of judgeMatched(pair, matched)) {
+      sigs.set(j.issue, { sig: j.sig, vp: pair.viewport });
+      issues.push(j.issue);
+    }
   }
+  const siteWide = escalateSiteWide(issues, sigs, pairs, judged);
 
   const live = issues.filter((i) => !i.inconclusive);
   const compared = judged.length;
@@ -107,7 +117,7 @@ export function fixedStyleParity(ctx: CheckContext): CheckResult {
         }`
       : `${compared} page pair(s) compared, ${live.length} fixed-element style finding(s)${
           unjudged.length ? `, ${unjudged.length} not judged` : ""
-        }`;
+        }${siteWide.map((w) => `; site-wide: ${w}`).join("")}`;
 
   return {
     name: "fixed-style-parity",
@@ -119,6 +129,45 @@ export function fixedStyleParity(ctx: CheckContext): CheckResult {
     ...unitCounts({ unit: "page-pair", judged, unjudged, issues }),
     data: { pairs: pairs.length, compared, notJudged: unjudged.length },
   };
+}
+
+/**
+ * Raises a repeated `medium` to `high`. Grouped per viewport because the bar's size differs between
+ * them and so does the denominator (a page can be judged on desktop and not on mobile). Returns one
+ * "<bar> on N of M pages" note per escalated group for the summary.
+ */
+function escalateSiteWide(
+  issues: Issue[],
+  sigs: Map<Issue, { sig: string; vp: string }>,
+  pairs: PagePair[],
+  judged: string[],
+): string[] {
+  const judgedSet = new Set(judged);
+  const total = new Map<string, number>();
+  for (const p of pairs)
+    if (judgedSet.has(p.key)) total.set(p.viewport, (total.get(p.viewport) ?? 0) + 1);
+
+  const groups = new Map<string, Issue[]>();
+  for (const i of issues) {
+    const s = sigs.get(i);
+    if (!s || i.severity !== "medium") continue;
+    const k = `${s.vp}|${s.sig}`;
+    groups.set(k, [...(groups.get(k) ?? []), i]);
+  }
+  const notes: string[] = [];
+  for (const [k, g] of groups) {
+    const vp = k.slice(0, k.indexOf("|"));
+    const pages = new Set(g.map((i) => i.page)).size;
+    const m = total.get(vp) ?? 0;
+    if (pages < T.siteWideMinPages.value || pages < T.siteWideRatio.value * m) continue;
+    for (const i of g) {
+      i.severity = "high";
+      i.rootCause = `fixed-style:${sigs.get(i)?.sig}`;
+      i.summary += ` (site-wide: on ${pages} of ${m} pages)`;
+    }
+    notes.push(`[${vp}] on ${pages} of ${m} pages`);
+  }
+  return notes;
 }
 
 function inconclusive(pair: PagePair, why: string): Issue {
@@ -312,7 +361,10 @@ export function describeFixed(e: FixedElement): string {
  * stacks several identical backdrops (one per drawer) and a real pair reported the same
  * `blur 4px -> 8px` four times per page; four copies of one cause are one finding.
  */
-function judgeMatched(pair: PagePair, matched: [FixedElement, FixedElement][]): Issue[] {
+function judgeMatched(
+  pair: PagePair,
+  matched: [FixedElement, FixedElement][],
+): { issue: Issue; sig: string }[] {
   const groups = new Map<string, { p: FixedElement; c: FixedElement; diffs: Diff[]; n: number }>();
   for (const [p, c] of matched) {
     const diffs = diffElements(p, c);
@@ -323,7 +375,16 @@ function judgeMatched(pair: PagePair, matched: [FixedElement, FixedElement][]): 
     else groups.set(key, { p, c, diffs, n: 1 });
   }
   const seen = new Map<string, number>();
-  return [...groups.values()].map((g) => toIssue(pair, g.p, g.c, g.diffs, g.n, seen));
+  // The signature carries no size, page or viewport, so desktop and mobile of one bar share a
+  // `rootCause` and fold into one row; only the label and the differing properties name it.
+  return [...groups.values()].map((g) => ({
+    issue: toIssue(pair, g.p, g.c, g.diffs, g.n, seen),
+    sig: `${slug(g.p.landmark.label || g.p.landmark.role || g.p.landmark.tag) || "element"}:${g.diffs
+      .filter((d) => d.sev === "medium")
+      .map((d) => d.prop)
+      .sort()
+      .join("+")}`,
+  }));
 }
 
 function toIssue(

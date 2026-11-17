@@ -323,6 +323,18 @@ export const TOLERANCES = {
       basis: "assumed",
       note: "An element at or below this opacity (or visibility hidden) is 'not visible at load'. Visible on one side and not the other is a low finding: a reveal-on-scroll bar and an always-on bar differ in behaviour.",
     },
+    siteWideMinPages: {
+      value: 3,
+      unit: "count",
+      basis: "assumed",
+      note: "A medium finding on the same bar with the same differing properties on at least this many pages (and siteWideRatio of the viewport's judged pages) is a site-wide defect, raised to high. Two pages can be a template pair; three is a bar every visitor sees.",
+    },
+    siteWideRatio: {
+      value: 0.6,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "Share of the viewport's judged page pairs the finding must appear on to count as site-wide. Origin: a floating header that was translucent with a backdrop blur on production and opaque on the candidate on every page pair, reported as one medium per page and ranked under single-page highs.",
+    },
   },
 
   geometry: {
