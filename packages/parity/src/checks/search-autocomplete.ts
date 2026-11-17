@@ -72,7 +72,7 @@ export function searchAutocomplete(ctx: CheckContext): CheckResult {
         severity: "high",
         category: "functional",
         check: "search-autocomplete",
-        summary: `[${viewport}] Autocomplete não reage à query: prod troca a lista ao digitar, cand continua mostrando os mesmos itens (${candCount})`,
+        summary: `[${viewport}] Autocomplete não reage à query: prod troca a lista ao digitar, cand continua mostrando os mesmos ${candStep?.searchValidation?.panelAfter?.length ?? candCount} itens`,
         evidence: buildPairEvidence(prodStep, candStep),
       });
     } else if (prodCount > 0 && candCount > 0 && prodReacts !== false && candReacts !== false) {
