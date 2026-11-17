@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+### Added
+
+* **`parity timeline`: where a migration's time and tokens went.** Reads `<dir>/events.jsonl` and
+  prints wall-clock per phase and round; per agent type the count, total, median and share of
+  wall-clock, with the five longest runs; concurrency (time with 0, 1, 2, 3+ agents running);
+  `parity run` / `gate` measurement time; pauses and token switches; score against elapsed time;
+  and token use by agent type and run, kind (fresh input, cache read, cache creation, output), phase,
+  round and tool, read from the Claude Code transcripts the events point at. `--json`, `--since`,
+  `--round`, `--transcripts`, `--prices` (cost only when given). A start with no stop is listed as
+  "still running or never reported", a run whose transcript cannot be read is "not measured" (never 0),
+  and an empty or missing log exits 2 with "nothing recorded".
+* **Agent lifecycle events (plugin hook `emit-agent-lifecycle`).** `agent-start`, `agent-backgrounded`
+  and `agent-stop` are appended to `.parity/events.jsonl` during an active migration, from
+  `PreToolUse`/`PostToolUse`/`PostToolUseFailure` on the Agent tool and `SubagentStop`. Only a short
+  redacted task description is recorded, never the prompt. `parity run` and `parity gate` also append
+  a `measure` event when `.parity/` already exists (they never create it).
+* **Opt-in account-token failover for usage limits (plugin hooks).** With `PARITY_CLAUDE_TOKEN_DIR`
+  set to a directory of two or more token files (one per label, `active` symlink), a usage-limit
+  `StopFailure` marks the running label limited in `<dir>/.limits.json` (labels and reset times only,
+  mode 600), repoints `active` atomically to the next unlimited label in name order and resumes the
+  session at once with that token in the child's environment, emitting `token-switched`
+  (`{from, to, limitedUntil}`). A limited label is not reused before its reset, at most one switch
+  per label per hour, and when every label is limited the resumer waits for the earliest reset.
+  Without a pool nothing changes. Not used for Conductor cloud resumes.
 * **`parity gate`: a fast pre-commit regression gate.** Loads each page x viewport once (one browser,
   sequential, primed like `run`) and compares status, server HTML size, new section-crash / hydration /
   uncaught errors, page height after the scroll, interactive element count, server-rendered

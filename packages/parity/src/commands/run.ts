@@ -25,6 +25,7 @@ import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
+import { emitMeasure } from "../measure-event.ts";
 import { SCORE_VERSION, computeVerdict } from "../engine/verdict.ts";
 import { scoreChecks } from "../engine/score-run.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
@@ -576,6 +577,18 @@ function readRunChecks(reportPath: string): Array<{ name: string; status: CheckR
 }
 
 export async function runCommand(rawOpts: RunOptions): Promise<number> {
+  const startedAt = Date.now();
+  const meta: { pages?: number; viewports?: number; score?: number } = {};
+  const exit = await runCommandInner(rawOpts, meta);
+  // `run` has no --dir: the migration's `.parity` in the cwd, only if it exists.
+  emitMeasure(resolve(".parity"), { command: "run", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  return exit;
+}
+
+async function runCommandInner(
+  rawOpts: RunOptions,
+  meta: { pages?: number; viewports?: number; score?: number },
+): Promise<number> {
   // Before the single-site check below: with a golden, `--prod` is optional (the recording knows it).
   const goldenLoaded = rawOpts.golden ? loadGolden(rawOpts.golden) : undefined;
   if (goldenLoaded && "error" in goldenLoaded) {
@@ -1913,6 +1926,9 @@ export async function runCommand(rawOpts: RunOptions): Promise<number> {
     if (primeAcc.totalMs > 0) timings.push("prime-cand", primeAcc.totalMs);
     const runTimings = timings.finalize();
 
+    meta.pages = verdict.pagesAnalyzed;
+    meta.viewports = viewports.length;
+    meta.score = verdict.score;
     const run: Run = {
       schemaVersion: "0.1",
       id: runId,

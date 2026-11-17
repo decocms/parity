@@ -1,0 +1,236 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { computeTimeline, parseEvents } from "../../src/timeline/compute.ts";
+
+const root = resolve(__dirname, "..", "..", "..", "..");
+const script = resolve(root, "hooks", "emit-agent-lifecycle.mjs");
+
+function migration(phase = "porting") {
+  const dir = mkdtempSync(join(tmpdir(), "parity-life-"));
+  mkdirSync(join(dir, ".parity"));
+  writeFileSync(
+    join(dir, ".parity", "migration.json"),
+    JSON.stringify({ phase, currentPage: "/cart" }),
+  );
+  return dir;
+}
+function fire(dir: string, payload: unknown, raw?: string, env: Record<string, string> = {}) {
+  execFileSync("node", [script], {
+    input: raw ?? JSON.stringify(payload),
+    cwd: dir,
+    env: { ...process.env, ...env },
+  });
+}
+const events = (dir: string) => {
+  const f = join(dir, ".parity", "events.jsonl");
+  return existsSync(f)
+    ? readFileSync(f, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
+};
+const pre = (dir: string, input: Record<string, unknown> = {}) => ({
+  hook_event_name: "PreToolUse",
+  tool_name: "Agent",
+  tool_use_id: "toolu_1",
+  cwd: dir,
+  session_id: "s1",
+  transcript_path: "/Users/x/.claude/projects/p/s1.jsonl",
+  tool_input: {
+    subagent_type: "parity:porter",
+    description: "Port the hero",
+    prompt: "SECRET-FREE long prompt",
+    model: "sonnet",
+    ...input,
+  },
+});
+
+describe("emit-agent-lifecycle hook", () => {
+  it("records agent-start with task, page, phase and model, not the prompt", () => {
+    const dir = migration();
+    fire(dir, pre(dir));
+    const [e] = events(dir);
+    expect(e).toMatchObject({
+      type: "agent-start",
+      agent: "parity:porter",
+      id: "toolu_1",
+      task: "Port the hero",
+      page: "/cart",
+      phase: "porting",
+      model: "sonnet",
+    });
+    expect(JSON.stringify(e)).not.toContain("long prompt");
+  });
+
+  it("uses the first 120 characters of the prompt when there is no description, truncated", () => {
+    const dir = migration();
+    fire(dir, pre(dir, { description: undefined, prompt: "word ".repeat(100) }));
+    expect(events(dir)[0].task.length).toBe(120);
+  });
+
+  it("never writes a secret-shaped string from a prompt to the event file", () => {
+    const dir = migration();
+    const secrets = [
+      "sk-ant-api03-abcdefghijklmnop1234",
+      "ghp_abcdefghijklmnopqrstuvwx1234",
+      "AIzaSyA-abcdefghijklmnopqrstuvwxyz0123",
+      "Bearer abcdef1234567890xyz",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkw.abc123",
+      "QWxhZGRpbjpvcGVuIHNlc2FtZTEyMzQ1Njc4OTBhYmNkZWY=",
+      "password=hunter2hunter2",
+    ];
+    for (const s of secrets)
+      fire(dir, pre(dir, { description: undefined, prompt: `deploy with ${s} now` }));
+    const raw = readFileSync(join(dir, ".parity", "events.jsonl"), "utf8");
+    expect(raw.split("\n").filter(Boolean)).toHaveLength(secrets.length);
+    for (const s of secrets) expect(raw).not.toContain(s.replace(/^password=/, ""));
+    expect(raw).toContain("[redacted]");
+    // a description is redacted too
+    fire(dir, pre(dir, { description: "use sk-abcdefghijklmnop12345" }));
+    expect(readFileSync(join(dir, ".parity", "events.jsonl"), "utf8")).not.toContain(
+      "sk-abcdefghijklmnop12345",
+    );
+  });
+
+  it("records a foreground stop with PARITY_RESULT, duration, tool uses", () => {
+    const dir = migration();
+    fire(dir, {
+      hook_event_name: "PostToolUse",
+      tool_name: "Agent",
+      tool_use_id: "toolu_1",
+      cwd: dir,
+      tool_input: { subagent_type: "porter" },
+      tool_response: {
+        status: "completed",
+        agentId: "a1",
+        totalDurationMs: 48211,
+        totalToolUseCount: 7,
+        totalTokens: 12450,
+        content: [
+          {
+            type: "text",
+            text: `done\nPARITY_RESULT: {"ok": true, "signal": "${"x".repeat(300)}"}`,
+          },
+        ],
+      },
+    });
+    const [e] = events(dir);
+    expect(e).toMatchObject({
+      type: "agent-stop",
+      agent: "porter",
+      id: "toolu_1",
+      agentId: "a1",
+      ok: true,
+      durationMs: 48211,
+      toolUses: 7,
+      lastRequestTokens: 12450,
+    });
+    expect(e.signal.length).toBe(160);
+  });
+
+  it("records background launch, then pairs the SubagentStop through agentId", () => {
+    const dir = migration();
+    fire(dir, pre(dir));
+    fire(dir, {
+      hook_event_name: "PostToolUse",
+      tool_name: "Agent",
+      tool_use_id: "toolu_1",
+      cwd: dir,
+      tool_input: { subagent_type: "porter" },
+      tool_response: { status: "async_launched", agentId: "bg1" },
+    });
+    fire(dir, {
+      hook_event_name: "SubagentStop",
+      agent_id: "bg1",
+      agent_type: "porter",
+      cwd: dir,
+      agent_transcript_path: "/Users/x/.claude/projects/p/s1/subagents/agent-bg1.jsonl",
+      last_assistant_message: 'ok\nPARITY_RESULT: {"approved": false}',
+    });
+    const ev = events(dir);
+    expect(ev.map((e) => e.type)).toEqual(["agent-start", "agent-backgrounded", "agent-stop"]);
+    const t = computeTimeline(parseEvents(ev.map((e) => JSON.stringify(e)).join("\n")).events);
+    expect(t.agents.total).toBe(1);
+    expect(t.agents.finished).toBe(1);
+    expect(t.agents.unmatched).toEqual([]);
+  });
+
+  it("records a failed agent call as ok:false", () => {
+    const dir = migration();
+    fire(dir, {
+      hook_event_name: "PostToolUseFailure",
+      tool_name: "Agent",
+      tool_use_id: "toolu_1",
+      cwd: dir,
+      tool_input: { subagent_type: "porter" },
+      error: "boom",
+    });
+    expect(events(dir)[0]).toMatchObject({ type: "agent-stop", ok: false, signal: "boom" });
+  });
+
+  it("includes capacity when `parity capacity` is on PATH", () => {
+    const dir = migration();
+    const bin = mkdtempSync(join(tmpdir(), "bin-"));
+    writeFileSync(
+      join(bin, "parity"),
+      `#!/bin/sh\necho '{"slots":2,"limitedBy":"cpu","inputs":{"load1":3.5,"availableGB":8}}'\n`,
+    );
+    chmodSync(join(bin, "parity"), 0o755);
+    fire(dir, pre(dir), undefined, { PATH: `${bin}:${process.env.PATH}` });
+    expect(events(dir)[0].capacity).toEqual({
+      slots: 2,
+      limitedBy: "cpu",
+      load1: 3.5,
+      availableGB: 8,
+    });
+  });
+
+  it("ignores internal agents (empty agent_type) and other tools", () => {
+    const dir = migration();
+    fire(dir, { hook_event_name: "SubagentStop", agent_type: "", agent_id: "x", cwd: dir });
+    fire(dir, { ...pre(dir), tool_name: "Bash" });
+    expect(events(dir)).toEqual([]);
+  });
+
+  it("is inactive outside a migration and when the migration is done", () => {
+    const plain = mkdtempSync(join(tmpdir(), "plain-"));
+    fire(plain, pre(plain));
+    expect(existsSync(join(plain, ".parity"))).toBe(false);
+    const finished = migration("done");
+    fire(finished, pre(finished));
+    expect(events(finished)).toEqual([]);
+  });
+
+  it("fails open on malformed input and ignores unknown fields", () => {
+    const dir = migration();
+    expect(() => fire(dir, null, "not json{")).not.toThrow();
+    expect(() => fire(dir, null, "")).not.toThrow();
+    expect(() =>
+      fire(dir, { ...pre(dir), tool_response: "weird", surprise: { a: 1 } }),
+    ).not.toThrow();
+    expect(events(dir)).toHaveLength(1);
+  });
+});
+
+describe("hooks.json wiring", () => {
+  const hooks = JSON.parse(readFileSync(resolve(root, "hooks", "hooks.json"), "utf8")).hooks;
+  it("wires the lifecycle script to the Agent tool events and SubagentStop", () => {
+    for (const ev of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+      const m = (hooks[ev] ?? []).find((h: { matcher?: string }) => h.matcher === "Agent|Task");
+      expect(m?.hooks[0].command, ev).toContain("emit-agent-lifecycle.mjs");
+    }
+    expect(hooks.SubagentStop?.[0]?.hooks[0].command).toContain("emit-agent-lifecycle.mjs");
+    expect(existsSync(script)).toBe(true);
+  });
+});

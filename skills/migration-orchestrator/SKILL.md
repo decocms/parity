@@ -233,6 +233,11 @@ SSE). Two producers fill it:
   - `decision` when you accept a page or turn a client note into a plan change —
     `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
 
+  - **Agent timing and tokens, `measure`.** The `emit-agent-lifecycle` hook records
+    `agent-start` / `agent-stop` for every agent you dispatch, and `parity run` / `gate` record
+    `measure`. You never emit those by hand. `parity timeline --dir <target>/.parity` (through
+    `runner`) turns the log into a timing and token report; use it before tuning a round, not guesses.
+
 Emit deliberately — a transition the user would want to see on the board, not
 every internal step. Never let an emit block the migration (the command fails
 open by design).
@@ -246,6 +251,16 @@ limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
 `resume-gave-up` after 8h or 12 pauses in a day. You do nothing: resuming is
 just `/parity:resume`, so keep `migration.json` and the plan current, as you
 already must.
+
+**Optional: account-token failover.** If `PARITY_CLAUDE_TOKEN_DIR` points at a
+directory of two or more long-lived OAuth token files (one file per label, plus
+an `active` symlink), a usage limit on the running account marks that label
+limited in `.limits.json` (labels and times only) and the run resumes at once on
+the next unlimited label, emitting `token-switched {from, to, limitedUntil}`. Unset,
+or fewer than two tokens, changes nothing. It applies to the `claude` resume path
+only, not Conductor cloud workspaces, and the variable must be in the environment
+of the Claude Code process itself (the hook inherits it). Using several accounts
+this way must be allowed by each account's plan terms: that is the operator's call.
 
 The limit kills the subagents too, mid-edit. The editing specialists commit
 `wip(<agent>): <task>` checkpoints on their branch for exactly this, and

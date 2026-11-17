@@ -40,3 +40,15 @@ export function emit(parityDir, type, data = {}) {
     /* an activity-log write must never break the hook that emitted it */
   }
 }
+
+// Whether the resumer will go back in through the Conductor API (cloud
+// workspaces) rather than `claude`. Shared so on-limit and the resumer agree:
+// the Conductor path never reads CLAUDE_CODE_OAUTH_TOKEN, so token failover
+// must stay out of its way.
+export function conductorApplies(env, conductorSessionId) {
+  return Boolean(
+    conductorSessionId &&
+      (env.CONDUCTOR_API_KEY || env.CONDUCTOR_API_TOKEN) &&
+      env.CONDUCTOR_IS_LOCAL !== "1",
+  );
+}

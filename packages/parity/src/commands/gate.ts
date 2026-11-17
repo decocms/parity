@@ -22,6 +22,7 @@ import { loadGolden } from "../engine/golden.ts";
 import { loadParityIgnore } from "../ignore/parser.ts";
 import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
+import { emitMeasure } from "../measure-event.ts";
 import { parsePageList } from "../util/pages.ts";
 import { GATE_TOLERANCES as T } from "./gate-tolerances.ts";
 import { resolveExplicitPages } from "./run.ts";
@@ -806,6 +807,18 @@ export async function gateCommand(
   flags: GateFlags,
   deps: GateDeps = { capture: captureGate },
 ): Promise<number> {
+  const startedAt = Date.now();
+  const meta: { pages?: number; viewports?: number } = {};
+  const exit = await gateCommandInner(flags, deps, meta);
+  emitMeasure(resolve(flags.dir ?? ".parity"), { command: "gate", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  return exit;
+}
+
+async function gateCommandInner(
+  flags: GateFlags,
+  deps: GateDeps,
+  meta: { pages?: number; viewports?: number },
+): Promise<number> {
   if (!flags.cand) return fail(flags, "no_cand", "--cand <url> is required");
   try {
     new URL(flags.cand);
@@ -870,6 +883,8 @@ export async function gateCommand(
     );
   }
   paths = [...new Set(paths)];
+  meta.pages = paths.length;
+  meta.viewports = viewports.length;
 
   const cap = await deps.capture(flags.cand, paths, viewports).catch((err: Error) => err);
   if (cap instanceof Error) return fail(flags, "capture_failed", cap.message);

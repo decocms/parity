@@ -826,7 +826,18 @@ What is actually left, most useful first:
    instead of cropped to the shorter side). The cap values (`TOLERANCES.scrollGrowth`) are
    `assumed`: measure them on a few real listings before moving them.
 
-8. **`parity gate`: what the fixed-depth read does not see.** The gate reads height, element count
+8. **Token failover, what the first cut leaves out.** (a) Unconfirmed in the docs: whether a
+   `--bg` session honours a `CLAUDE_CODE_OAUTH_TOKEN` exported by the dispatcher (the docs say
+   background sessions take credentials from the supervisor), so the failover resume is a plain
+   `claude --resume <id> -p` child, whose output goes to `.parity/resume.log`, not a `--bg` job
+   visible in `claude agents`. (b) Only unambiguous reset times are parsed (epoch after `|`, ISO);
+   "resets 3pm (tz)" falls back to a 5h window. (c) `.limits.json` is read-modify-write without a
+   lock. (d) The existing hook reads `error_type`/`error_message`, the docs name the fields
+   `error`/`last_assistant_message`; only the new code falls back to both, so `paused`/`gave-up`
+   events still carry an empty `errorType` on current Claude Code. (e) Nothing detects a revoked
+   or expired token file; the pool just keeps selecting it.
+
+9. **`parity gate`: what the fixed-depth read does not see.** The gate reads height, element count
    and first-viewport controls over the first `gateDepthViewports` (4) screens; a regression below
    that (a footer, a lower shelf, the 2nd batch of a feed) is not seen, and a page shorter than the
    depth that appends on scroll is still bounded only by the growth cap. Interaction regressions
@@ -843,3 +854,17 @@ Two calls belong to a person, not a queue: the name of the isolated-component co
 
 (#5 agent end-to-end dry-run: a real site was migrated successfully in a separate
 session — the flow is validated.)
+
+## `parity timeline` — what is left open
+
+- **Rework** (commits touching a file the previous round touched, findings that reappear) is not
+  reported: `commit` events carry no file lists and findings are not logged per round. Needs the
+  commit hook to record changed paths, or a findings event from `parity run`.
+- **Findings closed per token** is not derivable for the same reason.
+- **Machine load over time** is only the `capacity` snapshot at each `agent-start`; no sampling.
+- **Tokens are read after the fact** from the transcripts the events point at, not by the hook:
+  whether the subagent transcript is flushed when `SubagentStop` fires is undocumented. A migration
+  whose transcripts were deleted shows "not measured". Per-tool sizes are an estimate.
+- Unconfirmed in the docs: that `PostToolUse.tool_response.agentId` equals `SubagentStop.agent_id`;
+  if it does not, background agents appear as unmatched.
+- The cockpit feed shows the new event types with its generic row; icons are not added.
