@@ -2581,6 +2581,9 @@ call. It is not a verdict (`run`), a regression gate (`gate`) or a pixel diff (`
 | Which requests matched? | `--requests --match <regex>` (counts by status, first ones, diff by host+path) |
 | Where is this element, what is its style? | `--select <css>` or `--text-anchor <visible text>`, `--ancestors <n>`, `--screenshot <path>` |
 | Does this click work? | `--click <css>` or `--click text:<visible text>`: what `elementFromPoint` hits, then a real click; URL change, dialog opened, overlay share, new console errors |
+| Interact first, then read? | A sequence of steps run in **argument order**, identically on both sides, before the read: `--click <css>` / `--click text:<text>` (repeatable), `--click-text <text>`, `--click-role <role>:<name>` (Playwright `getByRole`: icon-only buttons by `aria-label`, no coordinates), `--type <css>=<text>` (types char by char, then waits for network idle and settles: autocomplete), `--select-option <css>=<value\|label>` (native `<select>`; a custom dropdown is a sequence of `--click`). Combine with any read, e.g. `--click '#buy' --click '.drawer .plus' --text --within '.drawer'`, or `--type 'input[name=q]=rel' --requests --match autocomplete` |
+| Does the ORDER differ? | `--ordered` with `--links` / `--text` / `--images` / `--select`: the multiset diff cannot see "same products, different order" (a sort that does not reorder). With it, `order` carries `firstDivergence` (index; the shorter length when one side is a prefix of the other), both sequences from there (capped by `--limit`) and the totals; `--select` reports `linksOrder` for the element's links |
+| Show me the page after the sequence? | `--shot <path>`: a viewport screenshot per side, `<path>-<side>-<viewport>.png`; the paths are in `viewports.<vp>.sides.<side>.shot` |
 
 Sides: `--cand`, `--prod`, or `--golden <dir>` for prod. A recording holds each page's post-scroll
 HTML, console and network, so `--links --images --text --console --requests` read prod from it and the
@@ -2589,6 +2592,15 @@ geometry: `--sections`, `--select`, `--text-anchor` and `--click` need `--prod` 
 With `--golden` the scroll defaults to `full`, because the recording was walked to the end and a
 shallower cand would list everything below as missing. `--scroll none|depth:<n>|full` overrides (default:
 the gate's depth, 4 viewports).
+
+Steps: `--click` alone is still the click question above; with any read flag, or repeated, it is a step.
+The reads (`--links`, `--text`, `--requests`, `--select`...) see the page AS THE SEQUENCE LEFT IT, and
+requests and console messages are those of the whole load plus the sequence. A navigation a step caused
+is recorded in `sides.<side>.steps.navigations` (`atStep`, `from`, `to`); `sequence` echoes the steps.
+If a step fails on one side (target not found within 5 s, not clickable...), that side is **not judged**:
+`sides.<side>.unreadable` names the step and the error, every read is `inconclusive`, and with nothing
+comparable the exit is 2: "could not compare", never a pass. A sequence needs `--prod` live (a recording
+holds no interactions). Steps only prepare the page: ask for at least one read.
 
 Honesty: every mode prints what it read (`read: {prod, cand}`). A selector or `--within` that matches
 nothing, a side that did not answer, zero items on both sides, and an empty diff on a page that appends on

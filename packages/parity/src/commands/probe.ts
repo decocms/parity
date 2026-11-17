@@ -1,5 +1,6 @@
 import { extname } from "node:path";
 import { appendsOnScroll } from "../checks/lib/unbounded.ts";
+import { hostsOf, imageInventory, linkInventory, textInventory } from "../diff/inventory.ts";
 import {
   type ClickReport,
   type ConsoleReport,
@@ -17,7 +18,6 @@ import {
   judgeSections,
   judgeSet,
 } from "../diff/probe.ts";
-import { hostsOf, imageInventory, linkInventory, textInventory } from "../diff/inventory.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { capturePage } from "../engine/collect.ts";
 import { acceptCookieBanner } from "../engine/cookie-banner.ts";
@@ -30,6 +30,13 @@ import {
   readElement,
   readSections,
 } from "../engine/probe-read.ts";
+import {
+  type ProbeStep,
+  type StepsRun,
+  describeStep,
+  runSteps,
+  validateSteps,
+} from "../engine/probe-steps.ts";
 import type { PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
 
@@ -72,6 +79,16 @@ export interface ProbeFlags {
   ancestors?: string;
   screenshot?: string;
   click?: string;
+  /**
+   * Interaction steps in argument order (`--click`, `--click-text`, `--click-role`, `--type`,
+   * `--select-option`), filled by the CLI's shared collector. Run before the read, same sequence
+   * on both sides.
+   */
+  steps?: ProbeStep[];
+  /** Compare the SEQUENCE of --links / --text / --images / --select links, not just the multiset. */
+  ordered?: boolean;
+  /** Save a viewport screenshot per side after the sequence: <path>-<side>-<viewport>.png. */
+  shot?: string;
   allowMissing?: boolean;
   dismissConsent?: boolean;
   limit?: string;
@@ -91,12 +108,20 @@ export interface SideRead {
   element?: ElementsRead;
   click?: ClickRead | null;
   screenshot?: string;
+  /** The interaction sequence, when one was asked for. */
+  steps?: StepsRun;
+  /** Screenshot taken after the sequence. */
+  shot?: string;
   ms: number;
 }
 
 /** A side that cannot be judged: it never answered, or answered with no document. */
 export function unreadable(s: SideRead | undefined): string | null {
   if (!s) return null;
+  // A side that did not get through the sequence is not in the state the read asks about: reading
+  // it anyway would report the pre-interaction page as if it were the post-interaction one.
+  if (s.steps?.failed)
+    return `step ${s.steps.failed.index} (${s.steps.failed.step}) failed: ${s.steps.failed.error}`;
   if (s.cap.status === 0) return "no response (status 0): cold or unreachable";
   if (!s.cap.html) return "the document came back empty";
   return null;
@@ -111,11 +136,13 @@ export interface Modes {
   requests: boolean;
   element: boolean;
   click: boolean;
+  /** An interaction sequence precedes the read. */
+  steps?: boolean;
 }
 
 /** Modes that need a layout: a recording stores the page's HTML and logs, not its geometry. */
 export const needsLive = (m: Modes): string[] =>
-  (["sections", "element", "click"] as const).filter((k) => m[k]);
+  (["sections", "element", "click", "steps"] as const).filter((k) => m[k]);
 
 export interface ViewportReport {
   sides: Partial<
@@ -128,6 +155,8 @@ export interface ViewportReport {
         pageHeight: number | null;
         ms: number;
         unreadable?: string;
+        steps?: StepsRun;
+        shot?: string;
       }
     >
   >;
@@ -152,6 +181,7 @@ export interface BuildInput {
   textMax: number;
   opts: ProbeOptions;
   unreadOk?: boolean;
+  ordered?: boolean;
 }
 
 /** All judgments for one viewport. Pure: the command only feeds it captures. */
@@ -179,7 +209,7 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
       prod && f(prod.cap.html ?? "", inv),
       cand && f(cand.cap.html ?? "", inv),
       opts,
-      { within: i.within, unbounded: hasBoth && unbounded },
+      { within: i.within, unbounded: hasBoth && unbounded, ordered: i.ordered },
     );
   };
   const blocked = (): string | null =>
@@ -207,6 +237,8 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
               from: r.from,
               pageHeight: r.sections?.pageHeight ?? r.cap.gateProbe?.pageHeight ?? null,
               ms: r.ms,
+              ...(r.steps ? { steps: r.steps } : {}),
+              ...(r.shot ? { shot: r.shot } : {}),
               ...(bad[s] ? { unreadable: bad[s] as string } : {}),
             },
           ];
@@ -249,7 +281,7 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
     const b = blocked();
     report.element = b
       ? inconclusive<ElementReport>(b, { found: { prod: null, cand: null } })
-      : judgeElement(prod?.element, cand?.element, opts, i.target);
+      : judgeElement(prod?.element, cand?.element, opts, i.target, i.ordered);
   }
   if (modes.click) {
     const b = blocked();
@@ -337,6 +369,7 @@ interface LiveArgs {
   modes: Modes;
   flags: ProbeFlags;
   ancestors: number;
+  steps: ProbeStep[];
 }
 
 async function liveSide(a: LiveArgs): Promise<SideRead> {
@@ -361,6 +394,25 @@ async function liveSide(a: LiveArgs): Promise<SideRead> {
     const out: SideRead = { from: "live", url: a.url, cap, ms: 0 };
     if (cap.status === 0 || !cap.html) return { ...out, ms: Date.now() - t0 };
     if (a.flags.dismissConsent) await acceptCookieBanner(page, { loose: true }).catch(() => false);
+    if (a.steps.length) {
+      out.steps = await runSteps(page, a.steps);
+      // The reads below look at `cap.html`, which was taken before the sequence: re-read it from
+      // the page as the steps left it. Console and network keep accumulating in the same arrays.
+      if (!out.steps.failed) {
+        cap.html = await page.content().catch(() => cap.html);
+        cap.finalUrl = page.url();
+      }
+    }
+    if (a.flags.shot) {
+      const path = shotPath(a.flags.shot, a.side, a.viewport);
+      await page.screenshot({ path, animations: "disabled", timeout: 10_000 }).then(
+        () => {
+          out.shot = path;
+        },
+        () => undefined,
+      );
+    }
+    if (out.steps?.failed) return { ...out, ms: Date.now() - t0 };
     if (a.modes.sections) out.sections = await readSections(page);
     const target = a.flags.select
       ? { sel: a.flags.select }
@@ -412,12 +464,30 @@ export interface ProbeDeps {
 }
 
 export async function probeCommand(
-  flags: ProbeFlags,
+  input: ProbeFlags,
   deps: ProbeDeps = { live: liveSide, launch: () => launchBrowser({ headless: true }) },
 ): Promise<number> {
   const started = Date.now();
-  const pretty = flags.pretty;
+  const pretty = input.pretty;
+  // `--click` alone is the click QUESTION (does it land, what blocks it); with anything else, or
+  // repeated, it is a step of the sequence that precedes the read.
+  const given: ProbeStep[] =
+    input.steps ?? (input.click ? [{ kind: "click", arg: input.click }] : []);
+  const otherModes = !!(
+    input.sections ||
+    input.links ||
+    input.images ||
+    input.text ||
+    input.console ||
+    input.requests ||
+    input.select ||
+    input.textAnchor
+  );
+  const legacyClick = given.length === 1 && given[0]?.kind === "click" && !otherModes;
+  const steps = legacyClick ? [] : given;
+  const flags: ProbeFlags = { ...input, click: legacyClick ? given[0]?.arg : undefined };
   const modes: Modes = {
+    steps: steps.length > 0,
     sections: !!flags.sections,
     links: !!flags.links,
     images: !!flags.images,
@@ -425,12 +495,12 @@ export async function probeCommand(
     console: !!flags.console,
     requests: !!flags.requests,
     element: !!(flags.select || flags.textAnchor),
-    click: !!flags.click,
+    click: legacyClick,
   };
-  if (!Object.values(modes).some(Boolean)) {
+  if (!Object.entries(modes).some(([k, v]) => k !== "steps" && v)) {
     return fail(
       "nothing_asked",
-      "ask for something: --sections, --links, --images, --text, --console, --requests, --select, --text-anchor or --click",
+      "ask for something: --sections, --links, --images, --text, --console, --requests, --select, --text-anchor or --click (steps such as --type / --select-option / --click-role only prepare the page: they need a read after them)",
       pretty,
     );
   }
@@ -438,6 +508,14 @@ export async function probeCommand(
     return fail(
       "bad_flags",
       "--select and --text-anchor are two ways to find ONE element: pass one",
+      pretty,
+    );
+  const badStep = validateSteps(steps);
+  if (badStep) return fail("bad_step", badStep, pretty);
+  if (flags.ordered && !(flags.links || flags.text || flags.images || modes.element))
+    return fail(
+      "bad_flags",
+      "--ordered compares a sequence: pass it with --links, --text, --images or --select",
       pretty,
     );
   if (modes.requests && !flags.match)
@@ -501,7 +579,7 @@ export async function probeCommand(
   const prodUrl = flags.prod ?? loaded?.meta.prodUrl;
   if (loaded && !prodFromGolden && !flags.prod) {
     const why = live.length
-      ? `${live.map((m) => ({ sections: "--sections", element: "--select/--text-anchor", click: "--click" })[m]).join(", ")} read geometry, which a recording does not hold`
+      ? `${live.map((m) => ({ sections: "--sections", element: "--select/--text-anchor", click: "--click", steps: "interaction steps" })[m]).join(", ")} read geometry, which a recording does not hold`
       : `the recording has no capture of ${page} at ${viewports.filter((v) => !recorded.has(v)).join(", ")}`;
     return fail("golden_cannot_answer", `${why}: pass --prod <url> for ONE live run`, pretty);
   }
@@ -530,7 +608,7 @@ export async function probeCommand(
       const done = await Promise.all(
         liveJobs.map(async (j) => ({
           key: `${j.side}:${j.viewport}`,
-          read: await deps.live({ browser, ...j, scroll, modes, flags, ancestors }).catch(
+          read: await deps.live({ browser, ...j, scroll, modes, flags, ancestors, steps }).catch(
             (err: Error): SideRead => ({
               from: "live",
               url: j.url,
@@ -569,6 +647,7 @@ export async function probeCommand(
       target,
       textMax,
       opts,
+      ordered: flags.ordered,
     });
     per[v] = r;
     all.push(...verdictsOf(r));
@@ -613,6 +692,8 @@ export async function probeCommand(
               }
             : {}),
         },
+        ...(steps.length ? { sequence: steps.map(describeStep) } : {}),
+        ...(flags.ordered ? { ordered: true } : {}),
         compared: !!flags.cand && !!prodUrl,
         viewports: per,
         summary: counts || "nothing was judged",

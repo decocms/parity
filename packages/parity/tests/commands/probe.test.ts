@@ -131,6 +131,58 @@ describe("probeCommand", () => {
     expect(r.json).toMatchObject({ ok: false, compared: true, page: "/", summary: "1 differs" });
     expect(r.json.viewports.mobile.links.missingOnCand[0].item).toBe("/b");
   });
+  const launch = { launch: async () => ({ close: async () => undefined }) as never };
+  it("--ordered reports a sort that does not reorder on cand", async () => {
+    const live = vi.fn(async (a: { side: "prod" | "cand" }) =>
+      side("live", a.side === "prod" ? "<a href='/b'>b</a><a href='/a'>a</a>" : "<a href='/a'>a</a><a href='/b'>b</a>"),
+    );
+    const r = await run(
+      { cand: "http://c.test", prod: "http://p.test", links: true, ordered: true, viewports: "mobile" },
+      { live: live as never, ...launch },
+    );
+    expect(r.exit).toBe(1);
+    expect(r.json.ordered).toBe(true);
+    expect(r.json.viewports.mobile.links.order.firstDivergence).toBe(0);
+  });
+  it("--ordered without a sequence-shaped read is refused", async () => {
+    const r = await run({ cand: "http://c.test", console: true, ordered: true });
+    expect(r.json.error.code).toBe("bad_flags");
+  });
+  it("a step that fails on one side makes that side not-judged: exit 2, the failing step named", async () => {
+    const live = vi.fn(async (a: { side: "prod" | "cand" }) => ({
+      ...side("live", "<a href='/a'>a</a>"),
+      steps: a.side === "cand"
+        ? { ran: 1, navigations: [], failed: { index: 2, step: "--click-role button:Menu", error: "Timeout 5000ms exceeded" } }
+        : { ran: 2, navigations: [] },
+    }));
+    const r = await run(
+      {
+        cand: "http://c.test",
+        prod: "http://p.test",
+        links: true,
+        viewports: "mobile",
+        steps: [{ kind: "click", arg: "#a" }, { kind: "click-role", arg: "button:Menu" }],
+      },
+      { live: live as never, ...launch },
+    );
+    expect(r.exit).toBe(2);
+    expect(r.json.sequence).toEqual(["--click #a", "--click-role button:Menu"]);
+    expect(r.json.viewports.mobile.links.verdict).toBe("inconclusive");
+    expect(r.json.viewports.mobile.sides.cand.unreadable).toMatch(/step 2 .*click-role.*failed/);
+    expect(live.mock.calls[0]?.[0]).toMatchObject({ steps: [{ kind: "click" }, { kind: "click-role" }] });
+  });
+  it("one --click alone stays the click question; with a read it becomes a step", async () => {
+    const live = vi.fn(async (_a: unknown) => side("live", "<a href='/a'>a</a>"));
+    const deps = { live: live as never, ...launch };
+    await run({ cand: "http://c.test", click: "#x", steps: [{ kind: "click", arg: "#x" }], viewports: "mobile" }, deps);
+    expect(live.mock.calls[0]?.[0]).toMatchObject({ steps: [], modes: { click: true } });
+    await run({ cand: "http://c.test", links: true, click: "#x", steps: [{ kind: "click", arg: "#x" }], viewports: "mobile" }, deps);
+    expect(live.mock.calls[1]?.[0]).toMatchObject({ steps: [{ kind: "click", arg: "#x" }], modes: { click: false } });
+  });
+  it("a malformed step exits 2 before any browser", async () => {
+    const r = await run({ cand: "http://c.test", links: true, steps: [{ kind: "type", arg: "nope" }] });
+    expect(r.json.error.code).toBe("bad_step");
+  });
   it("one side only reads and says it compared nothing", async () => {
     const live = vi.fn(async () => side("live", "<a href='/a'>a</a>"));
     const r = await run(

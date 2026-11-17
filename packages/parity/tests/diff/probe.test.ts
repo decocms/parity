@@ -7,6 +7,7 @@ import {
   judgeRequests,
   judgeSections,
   judgeSet,
+  orderDiff,
   pairSections,
 } from "../../src/diff/probe.ts";
 import { blockedShare } from "../../src/engine/probe-read.ts";
@@ -104,5 +105,40 @@ describe("click", () => {
     expect(blockedShare(undefined)).toBeNull();
     expect(blockedShare(makeClickProbe(0, () => contentPoint()))).toBe(0);
     expect(blockedShare(makeClickProbe(5, () => overlayPoint({ paints: true })))).toBeGreaterThan(0);
+  });
+});
+
+describe("--ordered", () => {
+  const ordered = { ordered: true };
+  it("same products in a different order: the multiset matches, the order differs", () => {
+    const prod = inv(["/a", "/b", "/c"]);
+    const cand = inv(["/a", "/c", "/b"]);
+    expect(judgeSet(prod, cand, O).verdict).toBe("match");
+    const r = judgeSet(prod, cand, O, ordered);
+    expect(r.verdict).toBe("differs");
+    expect(r.order).toEqual({ firstDivergence: 1, prod: ["/b", "/c"], cand: ["/c", "/b"], totals: { prod: 3, cand: 3 } });
+  });
+  it("false positive: the same order has no divergence and stays a match", () => {
+    const r = judgeSet(inv(["/a", "/b"]), inv(["/a", "/b"]), O, ordered);
+    expect(r.verdict).toBe("match");
+    expect(r.order).toBeUndefined();
+    expect(orderDiff(["/a"], ["/a"], 5)).toBeNull();
+  });
+  it("a prefix with extra trailing items diverges at the end of the shorter one", () => {
+    expect(orderDiff(["/a", "/b"], ["/a", "/b", "/c", "/d"], 5)).toEqual({
+      firstDivergence: 2,
+      prod: [],
+      cand: ["/c", "/d"],
+      totals: { prod: 2, cand: 4 },
+    });
+  });
+  it("caps both sequences at the limit but reports the true totals", () => {
+    const long = Array.from({ length: 50 }, (_, i) => `/p${i}`);
+    const r = orderDiff(long, ["/x", ...long.slice(1)], 3);
+    expect(r?.prod).toHaveLength(3);
+    expect(r?.totals).toEqual({ prod: 50, cand: 50 });
+  });
+  it("without --ordered a reorder is still invisible (the documented default)", () => {
+    expect(judgeSet(inv(["/a", "/b"]), inv(["/b", "/a"]), O).order).toBeUndefined();
   });
 });
