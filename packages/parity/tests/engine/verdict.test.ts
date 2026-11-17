@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runCheckTimed } from "../../src/checks/index.ts";
 import {
   FAIL_SCORE_CAP,
   SCORE_VERSION,
@@ -11,6 +12,7 @@ import {
   explainCompositeScore,
 } from "../../src/engine/verdict.ts";
 import type { CheckResult, Issue } from "../../src/types/schema.ts";
+import { makeContext } from "../helpers/make-context.ts";
 import { makeIssue } from "../helpers/make-run.ts";
 
 function makeCheck(over: Partial<CheckResult> = {}): CheckResult {
@@ -642,5 +644,33 @@ describe("verdict coverage — a run that judged too little is not a pass", () =
       makeCheck({ name: "plp-sorting", status: "skipped", compared: 0 }),
     ];
     expect(computeVerdict(checks, []).status).toBe("fail");
+  });
+
+  it("a counting check handed no units (compared 0, nothing withheld) is neutral, not a hole", () => {
+    const checks = [
+      ...judgedChecks(5),
+      makeCheck({ name: "web-vitals", status: "skipped", compared: 0, inconclusive: 0 }),
+    ];
+    const v = computeVerdict(checks, []);
+    expect(v.status).toBe("pass");
+    expect(v.notJudgedInScope).toEqual([]);
+  });
+});
+
+describe("runCheckTimed — pass over zero units is skipped", () => {
+  const ctx = makeContext();
+  it("files compared: 0 with nothing withheld as skipped", async () => {
+    const r = await runCheckTimed(
+      async () => makeCheck({ status: "pass", compared: 0, unit: "page-pair" }),
+      ctx,
+    );
+    expect(r.status).toBe("skipped");
+  });
+  it("leaves a real pass alone", async () => {
+    const r = await runCheckTimed(
+      async () => makeCheck({ status: "pass", compared: 2, passed: 2 }),
+      ctx,
+    );
+    expect(r.status).toBe("pass");
   });
 });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { plpSorting } from "../../src/checks/plp-sorting.ts";
 import type { FlowCapture } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 
 function htmlWithProducts(order: string[]): string {
@@ -56,6 +57,22 @@ describe("plpSorting", () => {
       "plp-sorting:prod:unjudged",
     ]);
     expect(r.issues.every((i) => i.inconclusive)).toBe(true);
+  });
+
+  it("a listing found only in --pages (no plp/purchase-journey flow requested) that cannot be read is out of scope: skipped without counts", async () => {
+    ({ restore } = mockFetch(() => ({ status: 500, body: "" })));
+    const pair = (side: "prod" | "cand", host: string) =>
+      makePageCapture({
+        side,
+        url: `https://${host}/categoria`,
+        finalUrl: `https://${host}/categoria`,
+        pairKey: "/categoria|mobile",
+      });
+    const r = await plpSorting(
+      makeContext({ prodPages: [pair("prod", "prod.com")], candPages: [pair("cand", "cand.com")] }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.compared).toBeUndefined();
   });
 
   it("flags divergence when prod's sort changes order but cand's doesn't", async () => {

@@ -1,14 +1,14 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { probeTimeoutMs } from "./lib/probe-timeout.ts";
-import { urlPageKey } from "./lib/pairing.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { urlPageKey } from "./lib/pairing.ts";
+import { sortRootCauseOf } from "./lib/plp-controls.ts";
 import {
   discoverSortQueries,
   extractOrderedProductHrefs,
   sortOrderChanged,
 } from "./lib/plp-sort-order.ts";
-import { sortRootCauseOf } from "./lib/plp-controls.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { resolvePlpUrl } from "./plp-pagination.ts";
 
 /**
@@ -78,6 +78,7 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
   const page = urlPageKey((candPlp ?? prodPlp) as string, "mobile");
   const common = { category: "functional" as const, check: "plp-sorting", page };
   const unjudged = (["prod", "cand"] as const).filter((s) => verdict[s].kind === "unjudged");
+  const sideNote0 = (s: "prod" | "cand"): string => `${s}: not judged`;
   for (const side of unjudged) {
     const v = verdict[side] as Extract<SideVerdict, { kind: "unjudged" }>;
     issues.push({
@@ -122,6 +123,24 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
   }
 
   const live = issues.filter((i) => !i.inconclusive);
+  // The PLP came from the home-page fallback, not from a flow the user asked for (`--flows none`
+  // is the per-fix loop), and neither side could be read: nobody requested a listing, so this is
+  // not an in-scope hole. Skipped WITHOUT counts, which is what `coverage()` reads as out of scope;
+  // the inconclusive issues stay in the report as the explanation.
+  const flowRequested = [...ctx.prodFlows, ...ctx.candFlows].some(
+    (f) => f.flow === "plp" || f.flow === "purchase-journey",
+  );
+  if (live.length === 0 && unjudged.length === 2 && !flowRequested) {
+    return {
+      name: "plp-sorting",
+      status: "skipped",
+      severity: "medium",
+      durationMs: Date.now() - start,
+      summary: `nothing compared: no plp/purchase-journey flow was requested and the discovered listing is not readable from server HTML (${unjudged.map(sideNote0).join("; ")})`,
+      issues,
+      data,
+    };
+  }
   const status: CheckResult["status"] =
     live.length > 0 ? "warn" : unjudged.length > 0 ? "skipped" : "pass";
   const sideNote = (s: "prod" | "cand"): string => {

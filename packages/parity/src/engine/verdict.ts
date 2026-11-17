@@ -164,16 +164,18 @@ export const MIN_JUDGED = 3;
  * A `skipped` check is two different things and only one is a hole. Out of scope (the flow or
  * module was not requested: `--flows none` skips every flow check with "não estava no escopo do
  * run") carries no counts at all. In scope but unjudgeable (plp-sorting reading a client-rendered
- * listing, first-viewport-ssr with no comparable pair) went through `unitCounts` and says
- * `compared: 0`. That structured signal — not the summary text — is what separates them, so the
- * per-fix loop (`--flows none`) keeps its flow skips neutral while the plp case counts against.
+ * listing) went through `unitCounts` with units it WITHHELD: `compared: 0, inconclusive > 0`. A
+ * check handed no units at all (no mobile pair under `--vitals-pages 0`, no listing in `--pages`,
+ * no fixed element) has `compared: 0, inconclusive: 0` — absent by request or by content, neutral
+ * here (it is not "judged" either; `runCheckTimed` files it as `skipped`, never `pass`). That
+ * structured signal, not the summary text, is what separates them.
  */
 export function coverage(checks: CheckResult[]): { judged: number; notJudgedInScope: string[] } {
   const notJudgedInScope = checks
-    .filter((c) => c.compared === 0 && c.status !== "fail")
+    .filter((c) => c.compared === 0 && (c.inconclusive ?? 0) > 0 && c.status !== "fail")
     .map((c) => c.name);
   const judged = checks.filter(
-    (c) => c.status !== "skipped" && !notJudgedInScope.includes(c.name),
+    (c) => c.status !== "skipped" && c.compared !== 0 && !notJudgedInScope.includes(c.name),
   ).length;
   return { judged, notJudgedInScope };
 }
