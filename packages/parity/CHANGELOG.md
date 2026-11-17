@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity run` notices a local candidate that degrades mid-run.** Priming records each URL's
+  status, document bytes and time; after the passes the same URLs are re-requested once, in order,
+  and compared (tolerances in `TOLERANCES.candHealth`). When the server is found degraded, a
+  `cand-degraded` run caveat names the URLs with before/after numbers, one summary line is printed,
+  `report.json.candHealth` records it, and every candidate capture that carries its own evidence
+  (`PageCapture.candDegraded`, also in recordings) is withheld from all checks as `inconclusive`
+  (`withHealthyCand`, applied in `runAllChecks`, so `parity replay` agrees). Captures without such
+  evidence are judged live, and a consistent 404/500 is never treated as degradation. A local
+  candidate also gets 2 simultaneous capture contexts in the extra-vitals and visual passes (prod
+  keeps 4), and the link/SSR probes of `nav-links-health`, `footer-links-health`, `ssr-no-js`,
+  `favicon-parity`, `plp-sorting` and `plp-pagination` wait 60s on a local URL instead of aborting
+  after 8-15s, since an aborted request is what wedges a dev server's loader de-duplication.
+
 * **`first-viewport-ssr` check (html module)** answers "is what the user sees in the first viewport
   already in the server response, or does it arrive later?". A deferred header (a skeleton in the
   server HTML that client JS fills in) passed `ssr-no-js` (the rest of the page carried the text)

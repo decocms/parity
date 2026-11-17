@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { urlPageKey } from "./lib/pairing.ts";
 import { extractOrderedProductHrefs, sortOrderChanged } from "./lib/plp-sort-order.ts";
 import { resolvePlpUrl } from "./plp-pagination.ts";
@@ -110,7 +111,7 @@ async function fetchOrderedHrefs(url: string): Promise<OrderedFetchResult> {
         "User-Agent":
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
     });
     if (res.status !== 200) return { status: res.status, hrefs: [] };
     const html = await res.text();

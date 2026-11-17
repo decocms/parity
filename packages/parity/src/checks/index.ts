@@ -24,6 +24,7 @@ import { htmlStructuralDiff as htmlStructuralDiffRaw } from "./html-structural.t
 import { httpStatusParity } from "./http-status.ts";
 import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
 import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
+import { withHealthyCand } from "./lib/cand-degraded.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
@@ -310,7 +311,7 @@ export async function runAllChecks(
     checksToRun.map(async (check, i) => {
       const start = Date.now();
       try {
-        const r = await check(ctx);
+        const r = await withHealthyCand(check)(ctx);
         push({ ...r, durationMs: r.durationMs || Date.now() - start }, i);
       } catch (err) {
         push(
