@@ -13,6 +13,7 @@ import { benchCommand } from "./commands/bench.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
+import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { compareCommand } from "./commands/compare.ts";
@@ -20,12 +21,13 @@ import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
+import { driftCommand } from "./commands/drift.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
-import { timelineCommand } from "./commands/timeline.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
+import { gateCommand } from "./commands/gate.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { htmlCommand } from "./commands/html.ts";
 import { iosCommand } from "./commands/ios.ts";
@@ -52,11 +54,12 @@ import {
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
+import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
+import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
-import { replayCommand } from "./commands/replay.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
@@ -76,12 +79,10 @@ import {
   sweepFileCommand,
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
-import { capacityCommand } from "./commands/capacity.ts";
-import { driftCommand } from "./commands/drift.ts";
-import { gateCommand } from "./commands/gate.ts";
-import { probeCommand } from "./commands/probe.ts";
+import { timelineCommand } from "./commands/timeline.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
+import { stepCollector } from "./engine/probe-steps.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
 import { getPackageVersion } from "./util/version.ts";
 
@@ -1964,6 +1965,11 @@ program
     process.exit(await gateCommand(opts));
   });
 
+// One list shared by every step option: commander keeps a separate value per option, which would
+// lose the order of `--click a --type b --click c`.
+const probeSteps = stepCollector();
+const probeStep = probeSteps.collect;
+
 program
   .command("probe")
   .description(
@@ -1986,10 +1992,54 @@ program
   .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
   .option("--text-anchor <text>", "Same as --select, finding the deepest element that contains this visible text")
   .option("--ancestors <n>", "With --select / --text-anchor: also the boxes of n ancestors")
-  .option("--screenshot <path>", "With --select / --text-anchor: screenshot of the element (<path>-<side>-<viewport>.png)")
-  .option("--click <css|text:...>", "Scroll the target into view, report what elementFromPoint hits at its centre, click it, wait a bounded settle, and report URL change, dialog opened, overlay, new console errors")
-  .option("--allow-missing", "A selector / scope that matches nothing is a finding (0 vs n), not 'could not compare'", false)
-  .option("--dismiss-consent", "Accept the cookie banner before the live reads (never done by default: a blocked click is a finding)", false)
+  .option(
+    "--screenshot <path>",
+    "With --select / --text-anchor: screenshot of the element (<path>-<side>-<viewport>.png)",
+  )
+  .option(
+    "--click <css|text:...>",
+    "Alone: scroll the target into view, report what elementFromPoint hits at its centre, click it, wait a bounded settle, and report URL change, dialog opened, overlay, new console errors. With any other read flag, or repeated: a STEP of the sequence that runs before the read",
+    probeStep("click"),
+  )
+  .option(
+    "--click-text <text>",
+    "Step: click the first element showing this visible text",
+    probeStep("click-text"),
+  )
+  .option(
+    "--click-role <role:name>",
+    "Step: click by ARIA role and accessible name (getByRole), e.g. 'button:Open menu': reaches icon-only controls without coordinates",
+    probeStep("click-role"),
+  )
+  .option(
+    "--type <css=text>",
+    "Step: type the text into the field character by character, then wait for the network to go idle and settle (autocomplete)",
+    probeStep("type"),
+  )
+  .option(
+    "--select-option <css=value|label>",
+    "Step: choose an option of a native <select> by value or label (a custom dropdown is a sequence of --click)",
+    probeStep("select-option"),
+  )
+  .option(
+    "--ordered",
+    "Compare the SEQUENCE for --links / --text / --images / --select links, not only the multiset: reports the first divergent index and both sequences from there (capped by --limit)",
+    false,
+  )
+  .option(
+    "--shot <path>",
+    "After the sequence, save a viewport screenshot per side: <path>-<side>-<viewport>.png (paths are in the JSON)",
+  )
+  .option(
+    "--allow-missing",
+    "A selector / scope that matches nothing is a finding (0 vs n), not 'could not compare'",
+    false,
+  )
+  .option(
+    "--dismiss-consent",
+    "Accept the cookie banner before the live reads (never done by default: a blocked click is a finding)",
+    false,
+  )
   .option("--limit <n>", "Entries listed per category (totals are always complete)", "20")
   .option("--text-max <n>", "Cut text blocks at this many characters", "120")
   .option("--pretty", "Indent the JSON", false)
@@ -2004,10 +2054,14 @@ Question -> flag (one example each; every call reads both viewports unless --vie
   Which requests matched, with what status?  probe --cand $C --golden $G --requests --match '/api/'
   Where is this element, what style?         probe --cand $C --prod $P --text-anchor 'Frete gratis' --ancestors 3
   Does this click work, what blocks it?      probe --cand $C --prod $P --click 'text:Add to cart'
+  Type, then read (autocomplete)?            probe --cand $C --prod $P --type 'input[name=q]=rel' --requests --match autocomplete
+  Choose an option, then read?               probe --cand $C --prod $P --select-option 'select.sort=price asc' --links --ordered
+  Chain steps in order, then read?           probe --cand $C --prod $P --click '#buy' --click-role 'button:Close' --text --within '.drawer'
+Steps run in argument order, the same on both sides; a step that fails makes that side inconclusive (exit 2), never a match.
 Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).`,
   )
   .action(async (opts) => {
-    process.exit(await probeCommand(opts));
+    process.exit(await probeCommand({ ...opts, steps: probeSteps.steps }));
   });
 
 program

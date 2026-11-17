@@ -43,6 +43,34 @@ export const DEFAULT_PROBE_OPTIONS: ProbeOptions = {
 
 const cut = <T>(xs: T[], n: number): T[] => xs.slice(0, n);
 
+/** Where two sequences stop agreeing, and the two sequences from there (capped). */
+export interface OrderDivergence {
+  /** Index of the first position that differs; the shorter length when one is a prefix of the other. */
+  firstDivergence: number;
+  prod: string[];
+  cand: string[];
+  totals: { prod: number; cand: number };
+}
+
+/**
+ * Sequence comparison for `--ordered`. The multiset diff cannot see "same products, different
+ * order" (a sort that does not reorder), so this is the position-by-position read. Null = the
+ * sequences are identical. A prefix with extra trailing items diverges AT the end of the shorter
+ * one: the extra items are the difference, not a reorder of the shared ones.
+ */
+export function orderDiff(prod: string[], cand: string[], limit: number): OrderDivergence | null {
+  const n = Math.min(prod.length, cand.length);
+  let i = 0;
+  while (i < n && prod[i] === cand[i]) i++;
+  if (i === prod.length && i === cand.length) return null;
+  return {
+    firstDivergence: i,
+    prod: prod.slice(i, i + limit),
+    cand: cand.slice(i, i + limit),
+    totals: { prod: prod.length, cand: cand.length },
+  };
+}
+
 // ---- link / image / text sets ------------------------------------------------------------------
 
 export interface SetReport {
@@ -60,13 +88,15 @@ export interface SetReport {
   reason?: string;
   /** A difference that is read, but over a page that appends on scroll: batches landed, not the migration. */
   caveat?: string;
+  /** With `--ordered`: the first position where the two sequences differ. Absent = same order. */
+  order?: OrderDivergence;
 }
 
 export function judgeSet(
   prod: Inventory | undefined,
   cand: Inventory | undefined,
   o: ProbeOptions,
-  ctx: { within?: string; unbounded?: boolean } = {},
+  ctx: { within?: string; unbounded?: boolean; ordered?: boolean } = {},
 ): SetReport {
   if (!prod && !cand) {
     return { verdict: "inconclusive", compared: false, read: { prod: null, cand: null }, reason: "no side was read" };
@@ -99,9 +129,11 @@ export function judgeSet(
   if (read.prod === 0 && read.cand === 0) {
     return { ...base, verdict: "inconclusive", reason: "zero items on both sides: nothing was compared" };
   }
-  if (!d.same) {
+  const order = ctx.ordered ? orderDiff(prod.items, cand.items, o.limit) : null;
+  if (!d.same || order) {
     return {
       ...base,
+      ...(order ? { order } : {}),
       verdict: "differs",
       ...(ctx.unbounded
         ? { caveat: "the page appends content as it is scrolled: how many batches landed differs per run, so read the differences, do not count them" }
@@ -349,6 +381,8 @@ export interface ElementReport {
   delta?: { x: number; y: number; w: number; h: number };
   styleDiff?: Record<string, [prod: string, cand: string]>;
   textSame?: boolean;
+  /** With `--ordered`: the first position where the element's links differ. */
+  linksOrder?: OrderDivergence;
   reason?: string;
 }
 
@@ -357,6 +391,7 @@ export function judgeElement(
   cand: ElementsRead | undefined,
   o: ProbeOptions,
   target: string,
+  ordered = false,
 ): ElementReport {
   const found = { prod: prod?.found ?? null, cand: cand?.found ?? null };
   const sides = { prod: prod?.first ?? null, cand: cand?.first ?? null };
@@ -387,8 +422,24 @@ export function judgeElement(
   }
   const moved = Object.values(delta).some((v) => Math.abs(v) > o.rectTolPx);
   const textSame = p.text === c.text;
-  const differs = prod.found !== cand.found || moved || Object.keys(styleDiff).length > 0 || !textSame || p.visible !== c.visible;
-  return { verdict: differs ? "differs" : "match", compared: true, found, ...sides, delta, styleDiff, textSame };
+  const linksOrder = ordered ? orderDiff(p.links, c.links, o.limit) : null;
+  const differs =
+    prod.found !== cand.found ||
+    moved ||
+    Object.keys(styleDiff).length > 0 ||
+    !textSame ||
+    p.visible !== c.visible ||
+    !!linksOrder;
+  return {
+    verdict: differs ? "differs" : "match",
+    compared: true,
+    found,
+    ...sides,
+    delta,
+    styleDiff,
+    textSame,
+    ...(linksOrder ? { linksOrder } : {}),
+  };
 }
 
 // ---- click ---------------------------------------------------------------------------------------
