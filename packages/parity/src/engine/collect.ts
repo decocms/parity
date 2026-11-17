@@ -958,7 +958,12 @@ export async function scrollFullPage(
           // Placeholders we were waiting for that are gone (or stopped matching) have cleared.
           tracked.forEach((sig, el) => {
             if (!el.isConnected || !el.matches(SK)) {
-              (sigStat[sig] = sigStat[sig] ?? { capped: 0, cleared: 0 }).cleared++;
+              let gone = sigStat[sig];
+              if (!gone) {
+                gone = { capped: 0, cleared: 0 };
+                sigStat[sig] = gone;
+              }
+              gone.cleared++;
               tracked.delete(el);
             }
           });
@@ -969,7 +974,7 @@ export async function scrollFullPage(
             const el = nodes[i] as Element;
             const rc = el.getBoundingClientRect();
             if (rc.width <= 0 || rc.height <= 0 || rc.bottom <= 0 || rc.top >= vh) continue;
-            const sig = el.tagName + "." + String(el.className).slice(0, 120);
+            const sig = `${el.tagName}.${String(el.className).slice(0, 120)}`;
             const st = sigStat[sig];
             if (st && st.capped >= w.giveUp && st.capped > st.cleared) continue;
             if (!tracked.has(el)) tracked.set(el, sig);
@@ -986,7 +991,12 @@ export async function scrollFullPage(
             // Used the whole step on these: one more strike for each kind.
             if (stepLive > 0) {
               for (const sig of new Set(liveSigs)) {
-                (sigStat[sig] = sigStat[sig] ?? { capped: 0, cleared: 0 }).capped++;
+                let strike = sigStat[sig];
+                if (!strike) {
+                  strike = { capped: 0, cleared: 0 };
+                  sigStat[sig] = strike;
+                }
+                strike.capped++;
               }
             }
             break;
