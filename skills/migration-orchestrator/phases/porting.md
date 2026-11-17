@@ -41,6 +41,13 @@ them:
    - Dispatch one batch per group of components whose write sets are pairwise
      disjoint. Anything touching a shared registration file goes **sequentially**,
      last, after the independent work has landed.
+   - Collision sets the groups; the machine sets how many start at once. Before
+     starting each porter beyond the first in a batch, run through `runner`
+     `parity capacity --json --dir <target.dir> --max <budget.maxParallel, default 5>`
+     and start it only when `admit` is true; when false, wait for a running porter to
+     finish and re-check; exit 2 means run one at a time and say which input
+     (`unknown`) could not be read. Each porter runs a dev server and a headless
+     Chromium, and the load average already counts the ones running.
    - In practice a batch of 6-8 independent sections is safe, and two components
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.

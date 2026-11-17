@@ -761,6 +761,23 @@ on purpose or for lack of data:
 
 ---
 
+## 27. `parity capacity` — what it assumes instead of measures
+
+- **Per-agent footprint is assumed.** 1.5 GB / 2 cores / 1 GB disk per agent come from one
+  laptop (3 agents tipping 16 GB into swap), not from sampling an agent's process tree. Measuring
+  the resident set of a real fixer (dev server + Chromium + gate) and replacing the `assumed` basis
+  in `src/commands/capacity-tolerances.ts` is the next step.
+- **Admission, not scheduling.** It answers "now"; two orchestrators checking in the same second can
+  both be admitted. Fine for one orchestrator re-measuring before each start.
+- **Containers.** Memory is capped by cgroup v2 `memory.max`/`memory.current`; cgroup v1 is not read.
+  Cores come from `os.availableParallelism()`, but `os.loadavg()` is the host's, so on a shared
+  host the load term over-counts other tenants (conservative, never optimistic).
+- **Not measured:** GPU and thermal throttling (a hot laptop is slower at the same load), memory
+  pressure beyond swap ratio (macOS `memory_pressure`), disk IO saturation, and Windows swap/load
+  (both read as unknown, so Windows always runs one at a time).
+- **Worktree hygiene is prose.** The orchestrator removes a fixer's worktree after merge/close via
+  `runner`; there is no `parity` command that lists stale worktrees and their size.
+
 ## Priority order for a follow-up PR
 
 **Audited 2026-09-29** — every item was checked against the code, not against its own label.

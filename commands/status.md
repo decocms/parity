@@ -13,3 +13,8 @@ counts (done / pending / total) from the `status` rows in the sibling
 `.parity/migration-plan.json`, `qa.fixMode`, and the last 3 open QA cards on the
 board (`parity studio tasks --repo <target.repo> --search "[QA]" --limit 3`).
 Route that call through `runner`.
+
+Also show **the capacity line**: `parity capacity --json --dir <target.dir> --max
+<budget.maxParallel, default 5>` through `runner`, reporting `slots`, `limitedBy` and
+`advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",
+not an error).

@@ -70,9 +70,23 @@ scratch, usually worse:
 Everything else is the `fixer`'s. The review + merge gates below are identical
 whichever specialist produced the branch.
 
+**Admission before every parallel agent.** "Up to 5 per round" is a ceiling, not a
+target. Before dispatching EACH additional `fixer` (or `fallbacker` / `perf-optimizer`)
+that would run alongside another, run through `runner`:
+`parity capacity --json --dir <target.dir> --max <budget.maxParallel, default 5> --running <n agents running>`,
+and dispatch only when `admit` is true (exit 0). When it is false (exit 1), do NOT queue
+blindly: wait for a running agent to finish, then re-check. Exit 2 means an input could
+not be read (`unknown` names it): run one agent at a time and tell the user which input
+could not be read. Re-measure before every start, never once per round: the load average
+already includes the agents that are running, so a snapshot cannot say "how many in
+total". Why: each fixer runs a dev server and a headless Chromium and its gates a test
+suite and a build; on a 10-core / 16 GB laptop with swap 90% used, three concurrent
+agents pushed the 1-minute load to 11.8 and everything got slower, not faster. The first
+agent of a round needs no check.
+
 **Merge mode (`budget.stackPrs: false`, default).** Independent PRs off `main`,
 merged one at a time. For each card this round filed or updated (up to 5 per
-round; get their numbers by matching the titles `parity qa file` printed against
+round, each admitted as above; get their numbers by matching the titles `parity qa file` printed against
 `parity studio tasks --repo <target.repo> --search "[QA]" --json`, via `runner`):
 1. Spawn `fixer` with the card (`card: {number, title, body}`) and
    `base_branch: <target default branch>` → it creates a commit + PR off `main`.
@@ -180,6 +194,11 @@ round; get their numbers by matching the titles `parity qa file` printed against
      — do NOT continue to `parity` against an unmerged fix (the dev server would
      still be running the unpatched code).
 5. After the merge, pull the target so the running dev server picks up the fix.
+   **Remove the fixer's worktree** (also when its PR was closed instead): through
+   `runner`, `git -C <target.dir> worktree remove <worktree path>`. Disk, not CPU, was the
+   silent limit once (19 worktrees of ~540 MB left 4.7 GB free), and a merged PR's
+   worktree is dead weight. Never add `--force`: git refuses a worktree with uncommitted
+   changes, so keep it, name it in the round summary and leave it to the user.
 6. **Close the card on evidence**, via `runner`:
    `parity studio move <card> done --comment "<pr url> — review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.
@@ -246,7 +265,9 @@ stop and say board mode needs it). Card authoring and monitoring details:
 `skills/board-task-writing/SKILL.md`, "Monitoring a run" — pass the path, do not
 load it here.
 
-For each filed card (same 5-per-round cap; specialist issues — `fallbacker`,
+For each filed card (same 5-per-round cap; the board's agents run in Studio, so assigning
+needs no admission check, but the local verification you run per card (steps 3-4) does: check
+capacity before starting each additional one; specialist issues — `fallbacker`,
 `perf-optimizer`, `image-source` — keep the routing above and are not assigned):
 1. **Assign:** `TASK_BOARD_ITEM_UPDATE` with `assigneeId: "super-agent"`. That
    queues a run. `TASK_BOARD_ITEM_RERUN` only works on a card already assigned

@@ -38,6 +38,7 @@
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
+| `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -936,6 +937,75 @@ numbers rather than in a log line above them:
 
 `parity bench` records the same in `bench-<component>-<viewport>.json` under
 `settle`.
+
+## `parity capacity` — may one more agent start?
+
+The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
+Each fixer runs a dev server and a headless Chromium, and its gates run a test suite
+and a build; on a 10-core / 16 GB laptop with swap 90% used, three of them pushed the
+1-minute load to 11.8 and made everything slower, not faster. `parity capacity` is the
+admission check: run it before starting EACH additional agent and start one only when
+it says so.
+
+```bash
+parity capacity --json --dir <target.dir>            # before each dispatch
+parity capacity --json --max 3 --running 2           # the state's budget.maxParallel as the ceiling
+```
+
+`slots = max(0, min(max, memSlots, cpuSlots, swapCap, diskSlots))`:
+
+| Term | Formula | Default |
+| --- | --- | --- |
+| `memSlots` | `floor((availableGB - reserveGB) / perAgentGB)` | 1.5 GB per agent, 2 GB reserve |
+| `cpuSlots` | `floor((cores - load1 - reserveCores) / perAgentCores)` | 2 cores per agent, 0 reserve |
+| `swapCap` | `swapCap` when swap used / total is above the threshold, else no cap (`null`) | above 0.75 -> 2 |
+| `diskSlots` | `floor((freeDiskGB - reserveDiskGB) / perAgentDiskGB)` | 1 GB per agent, 3 GB reserve |
+| `max` | `--max` | 5 |
+
+Every default is `assumed` (see `src/commands/capacity-tolerances.ts`), calibrated on
+one measured machine, so each has a flag: `--max`, `--per-agent-gb`, `--reserve-gb`,
+`--per-agent-cores`, `--reserve-cores`, `--swap-threshold`, `--swap-cap`,
+`--per-agent-disk-gb`, `--reserve-disk-gb`. Other flags: `--dir` (volume whose free disk is
+measured, default cwd), `--running <n>`, `--json`.
+
+`--running` is **echoed back and never subtracted**: the 1-minute load and the available
+memory already include the agents that are running, so subtracting them would count them
+twice. `slots` means "how many more may start now"; re-measure before each start.
+
+**Where each number comes from.** Cores: `os.availableParallelism()`. Load: `os.loadavg()[0]`
+(unknown on Windows, where it is always zero). Available memory: macOS `vm_stat`
+(free + file-backed + purgeable pages, at the page size in its header: 16384 on Apple
+silicon), because `os.freemem()` counts only free pages and read 2.0 GB on a machine with 5.3 GB
+genuinely available; Linux `MemAvailable` from `/proc/meminfo`, further capped by the cgroup
+v2 `memory.max - memory.current` when set (a container's `/proc/meminfo` shows the host);
+Windows `os.freemem()`. Swap: macOS `sysctl vm.swapusage`, Linux `SwapTotal`/`SwapFree`
+(zero total = no swap, not a cap; Windows: unknown). Disk: `fs.statfsSync(--dir)`.
+
+**An input that cannot be read is `null`, named in `unknown`, and contributes a cap of 1,
+never headroom.** `limitedBy` is then `"unknown"`.
+
+**Exit codes:** `0` admit (`slots >= 1`, every input read), `1` no headroom (`slots` is 0;
+a known "no" wins over an unknown input), `2` the answer rests on an input that could not
+be read (`slots` is at most 1: run one agent at a time) or a flag was not a valid number.
+In `--json` a bad flag prints `{ "error": { "code": "bad_flag", "message" } }`.
+
+```json
+{
+  "slots": 2,
+  "admit": true,
+  "limitedBy": "memory",
+  "inputs": { "cores": 10, "load1": 3.93, "availableGB": 5.31, "swapUsedGB": 1.98, "swapTotalGB": 3, "freeDiskGB": 12.3 },
+  "terms": { "memSlots": 2, "cpuSlots": 3, "swapCap": null, "diskSlots": 9 },
+  "unknown": [],
+  "running": 1,
+  "advice": "room for 2 more agent(s) now (limited by memory); re-check before each start"
+}
+```
+
+`limitedBy` is `memory | cpu | swap | disk | max | unknown`; on a tie the first of
+swap, memory, cpu, disk wins, except that `unknown` beats a known term. `terms` are the raw
+values, so `cpuSlots` can be negative (load above the core count) while `slots` stays at 0.
+`running` appears only when `--running` was passed.
 
 ## `parity drift` — what did the source ship since the cut?
 

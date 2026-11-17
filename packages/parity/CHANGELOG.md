@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `favicon-parity`, `plp-sorting` and `plp-pagination` wait 60s on a local URL instead of aborting
   after 8-15s, since an aborted request is what wedges a dev server's loader de-duplication.
 
+* **`parity capacity`** answers "may one more heavy agent start on this machine now, and how many
+  more?" so the orchestrator admits parallel fixers/porters by what the machine can carry instead
+  of a fixed 5. Measures cores, 1-minute load, available memory (macOS `vm_stat`, because
+  `os.freemem()` reads 2.0 GB where 5.3 GB is available; Linux `MemAvailable`, cgroup-capped),
+  swap and free disk, then `slots = min(max, memory, cpu, swap, disk)`. An unreadable input caps at
+  1 and is named, never read as headroom. Read-only; exit 0 admit, 1 no headroom, 2 could not
+  measure enough. The orchestrator checks it before each additional agent and removes a fixer's
+  worktree once its PR is merged or closed (disk was the binding constraint).
+
 * **`first-viewport-ssr` check (html module)** answers "is what the user sees in the first viewport
   already in the server response, or does it arrive later?". A deferred header (a skeleton in the
   server HTML that client JS fills in) passed `ssr-no-js` (the rest of the page carried the text)
