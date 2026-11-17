@@ -91,6 +91,42 @@ function searchUrlFor(baseUrl: string, term: string, path = "/search"): string {
   return u.toString();
 }
 
+/** Item texts of the first visible suggestions container (capped: this is evidence, not a dump). */
+async function readPanelItems(page: Page, selectors: string[]): Promise<string[]> {
+  for (const sel of selectors) {
+    const visible = await withCap(
+      page
+        .locator(sel)
+        .first()
+        .isVisible()
+        .catch(() => false),
+      1_500,
+      false,
+    );
+    if (!visible) continue;
+    const texts = await withCap(
+      page
+        .locator(`${sel} a, ${sel} li, ${sel} [role='option']`)
+        .allInnerTexts()
+        .catch(() => [] as string[]),
+      1_500,
+      [] as string[],
+    );
+    return texts
+      .map((t) => t.replace(/\s+/g, " ").trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 20);
+  }
+  return [];
+}
+
+/** The panel reacted to the query when it ends up with items it did not show before typing. */
+export function panelReacted(before: string[], after: string[]): boolean {
+  if (after.length === 0) return false;
+  const seen = new Set(before);
+  return after.some((t) => !seen.has(t));
+}
+
 export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
   const pages: PageCapture[] = [];
   const steps: StepCapture[] = [];
@@ -229,6 +265,19 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     const t3 = Date.now();
     let suggestionCount = 0;
     let autocompleteSelectorUsed: string | undefined;
+    // Read the panel on focus, before typing: a static "most searched" list is
+    // already there, and counting it afterwards made a dead autocomplete look alive.
+    const suggestionSelectors = selFor(ctx, "searchSuggestions");
+    let panelBefore: string[] = [];
+    if (inputHit) {
+      await withCap(
+        inputHit.locator.focus({ timeout: 2_000 }).catch(() => undefined),
+        2_500,
+        undefined,
+      );
+      await page.waitForTimeout(400);
+      panelBefore = await readPanelItems(page, suggestionSelectors);
+    }
     if (inputHit) {
       await withCap(
         inputHit.locator
@@ -238,7 +287,6 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         undefined,
       );
       // Wait for any suggestions container to appear; first to win.
-      const suggestionSelectors = selFor(ctx, "searchSuggestions");
       for (const sel of suggestionSelectors) {
         try {
           const loc = page.locator(sel).first();
@@ -268,6 +316,9 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         }
       }
     }
+    const panelAfter = autocompleteSelectorUsed
+      ? await readPanelItems(page, suggestionSelectors)
+      : [];
     const step3Status: StepCapture["status"] = inputHit
       ? "ok" // ok even without autocomplete — the check decides if absence is a regression
       : "skipped";
@@ -290,6 +341,16 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
         term: terms.withResults,
         mode: "autocomplete",
         suggestionCount,
+        ...(inputHit
+          ? {
+              panelBefore,
+              panelAfter,
+              panelReacted: panelReacted(panelBefore, panelAfter),
+              panelMatchesTerm: panelAfter.some((t) =>
+                t.toLowerCase().includes(terms.withResults.toLowerCase()),
+              ),
+            }
+          : {}),
       },
     });
     if (inputHit)
