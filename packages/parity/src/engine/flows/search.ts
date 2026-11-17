@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright";
 import { resolveSearchTerms } from "../../llm/resolve-search-terms.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { watchErrorBodies } from "../error-body.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import {
   findElement,
@@ -375,6 +376,9 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     // Step 3: type-and-autocomplete — type with delay, wait for suggestions
     reportStart(3, "type-and-autocomplete");
     const t3 = Date.now();
+    // The typing requests fire after capturePage flushed its collectors, so they never reach
+    // `PageCapture.network`: watch them here (serverfn-error-body reads `detail.errorBodies`).
+    const errorWatch = watchErrorBodies(page);
     let suggestionCount = 0;
     let autocompleteSelectorUsed: string | undefined;
     // Read the panel on focus, before typing: a static "most searched" list is
@@ -431,6 +435,8 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
     const panelAfter = inputHit
       ? await readPanelItems(page, suggestionSelectors, inputHit.locator)
       : [];
+    const errorBodies = await withCap(errorWatch.hits(), 2_000, []);
+    errorWatch.stop();
     const step3Status: StepCapture["status"] = inputHit
       ? "ok" // ok even without autocomplete — the check decides if absence is a regression
       : "skipped";
@@ -444,6 +450,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
       screenshotPath: screenshotPath(ctx, "search-3-autocomplete"),
       selectorKey: "searchSuggestions",
       usedSelector: autocompleteSelectorUsed,
+      detail: { errorBodies },
       actionDescription: inputHit
         ? `Digitou "${terms.withResults}" e ${
             autocompleteSelectorUsed ? `viu ${suggestionCount} sugestões` : "não viu autocomplete"

@@ -134,6 +134,13 @@ export const NetworkEntry = z.object({
   cacheControl: z.string().nullable(),
   serverTiming: z.string().nullable(),
   decoSection: z.string().nullable(),
+  /**
+   * A 2xx JSON response from an invoke/loader/api-like same-origin call whose body says "error":
+   * the scrubbed, truncated message (never the body). Absent = no error seen OR body not read.
+   */
+  bodyError: z.string().optional(),
+  /** Which call `bodyError` belongs to (invoke key, else pathname), so prod and cand pair up. */
+  invokeKey: z.string().optional(),
 });
 export type NetworkEntry = z.infer<typeof NetworkEntry>;
 

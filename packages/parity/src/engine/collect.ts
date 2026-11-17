@@ -20,6 +20,7 @@ import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { readFixedElements } from "./fixed-elements-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { errorBodyOf } from "./error-body.ts";
 import { readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { summarizeScrollGrowth } from "./scroll-growth.ts";
 import { fingerprintVariant } from "./variant.ts";
@@ -413,6 +414,11 @@ export function attachCollectors(page: Page): CollectorState {
     responseQueue.push(
       (async () => {
         const entry = await responseToEntry(resp);
+        const hit = await errorBodyOf(resp, pageOrigin(page));
+        if (hit) {
+          entry.bodyError = hit.message;
+          entry.invokeKey = hit.key;
+        }
         state.network.push(entry);
       })().catch(() => {
         /* ignore individual entry errors */
@@ -437,6 +443,14 @@ export async function flushCollectors(state: CollectorState, timeoutMs = 5_000):
   const flush = (state as CollectorState & { __flush?: () => Promise<void> }).__flush;
   if (!flush) return;
   await Promise.race([flush(), new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))]);
+}
+
+function pageOrigin(page: Page): string {
+  try {
+    return new URL(page.url()).origin;
+  } catch {
+    return "";
+  }
 }
 
 async function responseToEntry(resp: Response): Promise<NetworkEntry> {
