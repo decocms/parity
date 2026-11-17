@@ -8,7 +8,12 @@ turns and sessions get cut off mid-phase.
 1. Read `.parity/migration.json` from the current directory or any parent.
    - If none is found, tell the user there's nothing to resume and point them at
      `/parity:migrate`. Stop.
-2. Load `skills/migration-orchestrator/SKILL.md`.
+2. If `.parity/rounds/handover.md` exists, read it FIRST: it is what the previous
+   session (or a context restart, see `hooks/context-restart.mjs`) wrote for exactly
+   this moment — open PRs and gates, cards, parked questions, goldens, ports, next
+   actions. Where it disagrees with `.parity/migration.json` or the plan, the files
+   win. Then load `skills/migration-orchestrator/SKILL.md` (one skill reference per
+   turn; pass any further reference paths to the agents instead of loading them).
 3. **Recover interrupted work before dispatching anything new.** A limit kills
    the subagents with the main turn, and what they had not pushed sits in their
    worktrees. Dispatch `runner` with this `cmd` (signal: "every output line"):

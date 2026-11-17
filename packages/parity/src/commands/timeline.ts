@@ -183,6 +183,30 @@ export function renderTimeline(t: Timeline): string {
         `  ${p.page}: ${p.points >= 0 ? "+" : ""}${p.points} in ${p.minutes.toFixed(0)}m${p.minutesPerPoint === null ? " (no gain: no minutes-per-point)" : ` = ${p.minutesPerPoint.toFixed(1)} min/point`}`,
       );
   }
+  const oc = t.orchestratorContext;
+  L.push("", "Orchestrator context (main thread, input side entering each turn)");
+  if (!oc.measured) L.push(`  not measured: ${oc.reason}`);
+  else {
+    const row = (label: string, x: { first: number; last: number; max: number; turns: number }) =>
+      `  ${label.padEnd(14)} first ${k(x.first).padStart(8)}  last ${k(x.last).padStart(8)}  max ${k(x.max).padStart(8)}  ${x.turns} turn(s)`;
+    L.push(row("overall", oc.overall));
+    for (const r of oc.byRound)
+      L.push(row(r.round === "(no round)" ? r.round : `round ${r.round}`, r));
+    if (oc.compactions.derivable)
+      L.push(
+        `  compactions: ${oc.compactions.count} (at ${oc.compactions.list.map((c) => (c.contextTokens === null ? "?" : k(c.contextTokens))).join(", ")})`,
+      );
+    else L.push(`  compactions: ${oc.compactions.note}`);
+  }
+  if (oc.restarts.length) {
+    L.push(`  context restarts: ${oc.restarts.length}`);
+    for (const r of oc.restarts)
+      L.push(
+        `    ${iso(r.ts)}  round ${r.round ?? "?"}  context before ${r.contextTokens === null ? "unknown" : k(r.contextTokens)}  via ${r.via ?? "?"}`,
+      );
+  }
+  for (const s of oc.restartsSkipped)
+    L.push(`  restart skipped ${iso(s.ts)}  round ${s.round ?? "?"}: ${s.reason ?? "?"}`);
   const k2 = t.tokens;
   if (k2) {
     L.push(

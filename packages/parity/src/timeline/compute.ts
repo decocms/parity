@@ -177,6 +177,72 @@ const at = (spans: Array<{ from: number }>, t: number) => {
   return hit;
 };
 
+const inputSide = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
+
+/**
+ * The orchestrator's own context size entering each of its turns. Kept apart
+ * from the per-run `contextGrowth` table (subagents): the main thread is the one
+ * that re-reads everything every turn, and a restart is judged against it.
+ * Never zeros: no main transcript says so and carries no numbers.
+ */
+function orchestratorContext(
+  orch: TranscriptUsage | null | undefined,
+  events: MigrationEvent[],
+  roundOf: (t: number) => string,
+) {
+  const restarts = events
+    .filter((e) => e.type === "context-restart")
+    .map((e) => ({
+      ts: ms(e),
+      round: num(e.round),
+      contextTokens: num(e.contextTokens) ?? null,
+      via: str(e.via),
+      sessionBefore: str(e.sessionBefore),
+    }));
+  const skipped = events
+    .filter((e) => e.type === "context-restart-skipped")
+    .map((e) => ({ ts: ms(e), round: num(e.round), reason: str(e.reason) }));
+  if (!orch)
+    return {
+      measured: false as const,
+      reason:
+        orch === undefined
+          ? "no main transcript found: no agent event recorded one and --transcripts was not given"
+          : "main transcript missing, unreadable or empty in this window",
+      restarts,
+      restartsSkipped: skipped,
+    };
+  const stat = (xs: number[]) => ({
+    first: xs[0] as number,
+    last: xs.at(-1) as number,
+    max: Math.max(...xs),
+    turns: xs.length,
+  });
+  const by = new Map<string, number[]>();
+  for (const m of orch.messages) {
+    const k = roundOf(m.ts);
+    by.set(k, [...(by.get(k) ?? []), inputSide(m.tokens)]);
+  }
+  return {
+    measured: true as const,
+    overall: stat(orch.messages.map((m) => inputSide(m.tokens))),
+    byRound: [...by].map(([round, xs]) => ({ round, ...stat(xs) })),
+    compactions: orch.compactions.length
+      ? {
+          derivable: true as const,
+          count: orch.compactions.length,
+          list: orch.compactions.map((c) => ({ ts: c.ts, contextTokens: c.preTokens ?? null })),
+        }
+      : {
+          derivable: false as const,
+          count: null,
+          note: "not derivable: the main transcript has no compaction marker (that is not proof of none)",
+        },
+    restarts,
+    restartsSkipped: skipped,
+  };
+}
+
 const share = (a: number, b: number) => (b > 0 ? a / b : null);
 
 export function computeTimeline(
@@ -348,6 +414,7 @@ export function computeTimeline(
     window: { from: t0, to: t1, wallMs },
     phases,
     rounds,
+    orchestratorContext: orchestratorContext(usage.orchestrator, events, roundOf),
     agents: {
       byType,
       longest,

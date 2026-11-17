@@ -28,10 +28,11 @@
 // A plain child inherits its env, and the docs rank that variable above a
 // stored login. Nothing here writes or logs a token.
 
-import { spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { CLAUDE, spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
   decide,
@@ -46,7 +47,6 @@ import {
 const PROMPT = "/parity:resume";
 const PROBE_INTERVAL_MS = Number(process.env.PARITY_PROBE_INTERVAL_MS) || 10 * 60 * 1000;
 const DEADLINE_MS = 8 * 60 * 60 * 1000;
-const CLAUDE = process.env.PARITY_CLAUDE_BIN ?? "claude";
 const CONDUCTOR = process.env.PARITY_CONDUCTOR_BIN ?? "conductor";
 
 const pausedFile = process.argv[2];
@@ -127,26 +127,14 @@ if (conductorApplies(process.env, paused.conductorSessionId)) {
   if (run(CONDUCTOR, args, paused.cwd, process.env)) via = "conductor";
 }
 if (!via && pooled && current) {
-  // Detached, output to a log (never the env): this process is about to exit
-  // and the resumed run lasts as long as the migration does.
-  const args = ["--resume", paused.sessionId, "--permission-mode", "acceptEdits", "-p", PROMPT];
-  const log = openSync(join(parityDir, "resume.log"), "a");
-  try {
-    const child = spawn(CLAUDE, args, {
-      cwd: paused.cwd,
-      env,
-      detached: true,
-      stdio: ["ignore", log, log],
-    });
-    const ok = await new Promise((res) => {
-      child.once("spawn", () => res(true));
-      child.once("error", () => res(false));
-    });
-    child.unref();
-    if (ok) via = `claude -p (account ${current})`;
-  } finally {
-    closeSync(log);
-  }
+  const ok = await spawnClaudeLogged({
+    parityDir,
+    cwd: paused.cwd,
+    env,
+    prompt: PROMPT,
+    session: paused.sessionId,
+  });
+  if (ok) via = `claude -p (account ${current})`;
 }
 if (!via) {
   const args = ["--bg", "--resume", paused.sessionId, "--permission-mode", "acceptEdits", PROMPT];

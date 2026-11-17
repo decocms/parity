@@ -124,6 +124,14 @@ Eight slash commands, one orchestrator, fifteen specialists.
 | `/parity:reconcile` | Bring source changes made since the migration cut into the target |
 | `/parity:catalog` | Move the product catalog to a new commerce backend (POC plan → approved load → verify → delta sync), plus storefront assets |
 
+**Unattended runs.** An autonomous run (confirmed contract) keeps looping through a Stop hook,
+resumes by itself after a usage limit, and, at each round boundary, restarts the main thread
+with an empty context (`/clear` + `/parity:resume` in the same tmux pane, else a fresh headless
+`claude -p /parity:resume`) so the orchestrator stops re-reading its whole history every turn.
+It resumes from `.parity/` and `.parity/rounds/handover.md`; set
+`autonomy.contextRestart.mode` to `"context"` or `"off"` to change it. See
+`packages/parity/docs/cli.md` (`parity timeline` shows the orchestrator's context per round).
+
 **The phase machine** (`skills/migration-orchestrator/SKILL.md`, the entry point):
 
 ```

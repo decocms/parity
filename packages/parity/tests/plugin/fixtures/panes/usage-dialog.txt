@@ -1,0 +1,50 @@
+
+  ⎿  Error during compaction: summarization produced empty response
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Settings  Status   Config   Usage   Stats
+
+   Current session
+   ██▌                                                5% used
+   Resets 5:10pm (UTC)
+
+   Current week (all models)
+   █████████████████████████████████████████████▌     91% used
+   Resets Nov 19, 9am (UTC)
+
+   Other limits and usage credits aren't shown for this sign-in.
+   To see your usage, open https://claude.ai/settings/usage
+
+   What's contributing to your usage?
+   Approximate · sessions on this machine only
+
+   Last 24h · shares overlap
+
+   65%  Review the "parity" plugin
+   64%  See what fills your context · run /context
+   29%  Run /parity:migration-orchestrator on a cheaper model
+   13%  Check which model "parity:migration-orchestrator" subagents use
+
+   Skills                  % of usage
+   /parity:migration-orchestra…   29%
+   /parity:resume                 23%
+
+   Subagents               % of usage
+   parity:migration-orchestrat…   13%
+
+   Plugins                 % of usage
+   parity                         65%
+
+   f to fix 3 of 4 · d to day · w to week
+
+   Session
+
+   Estimated cost:         $0.0281
+   Total duration (API):   33s
+   Total duration (wall):  2m 5s
+   Total code changes:     0 lines added, 0 lines removed
+   Usage by model:
+   claude-haiku-5-5:       6.0k input, 4.1k output, 450.3k cache read, 31.1k cache write ($0.0132)
+   claude-haiku-4-5:       18 input, 912 output, 7.0k cache read, 7.7k cache write ($0.0149)
+   Prompt cache (main):    6 requests · 92% of input tokens from cache · no misses · warm (1h TTL, last activity 39s ago)
+
+                                                                                                                                                                                                      ↓
