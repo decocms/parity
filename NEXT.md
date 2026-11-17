@@ -826,6 +826,17 @@ What is actually left, most useful first:
    instead of cropped to the shorter side). The cap values (`TOLERANCES.scrollGrowth`) are
    `assumed`: measure them on a few real listings before moving them.
 
+8. **Token failover, what the first cut leaves out.** (a) Unconfirmed in the docs: whether a
+   `--bg` session honours a `CLAUDE_CODE_OAUTH_TOKEN` exported by the dispatcher (the docs say
+   background sessions take credentials from the supervisor), so the failover resume is a plain
+   `claude --resume <id> -p` child, whose output goes to `.parity/resume.log`, not a `--bg` job
+   visible in `claude agents`. (b) Only unambiguous reset times are parsed (epoch after `|`, ISO);
+   "resets 3pm (tz)" falls back to a 5h window. (c) `.limits.json` is read-modify-write without a
+   lock. (d) The existing hook reads `error_type`/`error_message`, the docs name the fields
+   `error`/`last_assistant_message`; only the new code falls back to both, so `paused`/`gave-up`
+   events still carry an empty `errorType` on current Claude Code. (e) Nothing detects a revoked
+   or expired token file; the pool just keeps selecting it.
+
 Two calls belong to a person, not a queue: the name of the isolated-component command
 (`PLAN.md` §9.5) and whether `heatmap`'s noise number and `parity variance` become one concept.
 

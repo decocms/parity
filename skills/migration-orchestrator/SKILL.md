@@ -247,6 +247,16 @@ limit clears, sends `/parity:resume` to the same session. It emits `resumed`, or
 just `/parity:resume`, so keep `migration.json` and the plan current, as you
 already must.
 
+**Optional: account-token failover.** If `PARITY_CLAUDE_TOKEN_DIR` points at a
+directory of two or more long-lived OAuth token files (one file per label, plus
+an `active` symlink), a usage limit on the running account marks that label
+limited in `.limits.json` (labels and times only) and the run resumes at once on
+the next unlimited label, emitting `token-switched {from, to, limitedUntil}`. Unset,
+or fewer than two tokens, changes nothing. It applies to the `claude` resume path
+only, not Conductor cloud workspaces, and the variable must be in the environment
+of the Claude Code process itself (the hook inherits it). Using several accounts
+this way must be allowed by each account's plan terms: that is the operator's call.
+
 The limit kills the subagents too, mid-edit. The editing specialists commit
 `wip(<agent>): <task>` checkpoints on their branch for exactly this, and
 `/parity:resume` step 3 has `runner` list every worktree with uncommitted or

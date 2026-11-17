@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Opt-in account-token failover for usage limits (plugin hooks).** With `PARITY_CLAUDE_TOKEN_DIR`
+  set to a directory of two or more token files (one per label, `active` symlink), a usage-limit
+  `StopFailure` marks the running label limited in `<dir>/.limits.json` (labels and reset times only,
+  mode 600), repoints `active` atomically to the next unlimited label in name order and resumes the
+  session at once with that token in the child's environment, emitting `token-switched`
+  (`{from, to, limitedUntil}`). A limited label is not reused before its reset, at most one switch
+  per label per hour, and when every label is limited the resumer waits for the earliest reset.
+  Without a pool nothing changes. Not used for Conductor cloud resumes.
 * **`parity gate`: a fast pre-commit regression gate.** Loads each page x viewport once (one browser,
   sequential, primed like `run`) and compares status, server HTML size, new section-crash / hydration /
   uncaught errors, page height after the scroll, interactive element count, server-rendered
