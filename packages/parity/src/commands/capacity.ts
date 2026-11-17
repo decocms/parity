@@ -44,7 +44,7 @@ export interface CapacityParams {
   maxParallel: number;
 }
 
-export const defaultParams = (): CapacityParams => ({
+const defaultParams = (): CapacityParams => ({
   perAgentGB: D.perAgentGB.value,
   reserveGB: D.reserveGB.value,
   perAgentCores: D.perAgentCores.value,
@@ -56,7 +56,7 @@ export const defaultParams = (): CapacityParams => ({
   maxParallel: D.maxParallel.value,
 });
 
-export type LimitedBy = "memory" | "cpu" | "swap" | "disk" | "max" | "unknown";
+type LimitedBy = "memory" | "cpu" | "swap" | "disk" | "max" | "unknown";
 
 export interface CapacityReport {
   slots: number;
@@ -237,7 +237,7 @@ export interface Probe {
   freemem(): number;
 }
 
-export const realProbe: Probe = {
+const realProbe: Probe = {
   platform: process.platform,
   readFile: (p) => {
     try {
