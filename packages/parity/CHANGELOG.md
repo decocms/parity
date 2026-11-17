@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity probe`: one question about one page, in seconds, instead of a throwaway browser script.**
+  `--sections` (section tops/heights per side, pairing, deltas), `--links` / `--images` / `--text`
+  (multiset diff naming WHICH differ, normalised, scopable with `--within`), `--console --match`,
+  `--requests --match`, `--select` / `--text-anchor` (box, computed style, ancestors, screenshot) and
+  `--click` (what `elementFromPoint` hits, then a real click: URL, dialog, overlay, new errors). Both
+  viewports per call; prod from `--golden` for everything a recording can answer. Every mode prints what
+  it read; nothing-matched, a silent side, zero items and an empty diff on an infinite page are exit 2,
+  never a pass. `html-structural-diff` now lists the first 10 links only on prod / only on cand in
+  `details`. The orchestrator's fixer/porter dispatch checklist now carries `cand_url`, `pages`,
+  `golden_dir` and the rule "measure with `probe`, verify with `gate`, never script a browser"; the
+  fixer, porter and qa say the same and report `probeGap` when `probe` could not answer; the triager
+  locates source files by name instead of reading them.
+
+### Added
+
+* **Autonomous migrations: confirm once, then run in a loop (plugin).** `discovery` now ends with a
+  single run contract (source, target, scope, definition of done, budgets, where the candidate is
+  measured, out of bounds, and who settles `as-is` / `upgrade`), persisted as `autonomy` in
+  `.parity/migration.json`. Once confirmed, the orchestrator never ends a turn with a question: every
+  former "ask the user" in the phase files is tagged `[ask:contract]`, `[ask:judgement]` (decided by
+  the policy and logged as `delegated`, or parked) or `[ask:hard-stop]` (parked). Parked questions
+  live in `.parity/questions.jsonl`; `/parity:decide` answers them; `/parity:status` lists them with
+  the delegated decisions taken. A new `Stop` hook (`hooks/autonomy-loop.mjs`) keeps the session
+  working while the contract is confirmed and work is left, with anti-spin rules: `stop_hook_active`,
+  three continuations with no progress event (then `stalled`), background agents, parked-only,
+  fix-round budget, usage-limit pause, and fail-open. Supervised mode and runs with no contract behave
+  as before. Agents report choices in `PARITY_RESULT.decisions` and return `blocked` instead of
+  asking. Round summaries are short and go to `.parity/rounds/<n>.md`; long waits are one blocking
+  `runner` command.
+
 ### Added
 
 * **`parity run --timings`: where a run's time went.** Prints one line per capture (navigation,

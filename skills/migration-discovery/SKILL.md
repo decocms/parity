@@ -15,7 +15,7 @@ The source repo is the highest-value artifact in the whole migration: it holds t
 real class strings, the real breakpoints, the real component tree. Reconstructing
 that from screenshots and computed styles costs 3-5x as many rounds and still only
 ever converges on "close". So chase it exactly as hard as the prod URL below, and
-end in the same place — **asking the user**.
+end in the same place — **asking the user, inside the run contract** (`[ask:contract]`: the ladder's questions are the source item of the one confirmation in `phases/discovery.md`, never separate prompts).
 
 0. **Fingerprint the live site FIRST** (next section). It tells you whether a repo
    exists at all, so "I did not find one" is never confused with "there is none".
@@ -40,10 +40,10 @@ end in the same place — **asking the user**.
    gh search repos <slug> --limit 10 --json fullName,description,updatedAt
    gh repo list deco-sites --limit 200 | grep -i <slug>
    ```
-   On a plausible hit, **confirm with the user in one message**, then shallow-clone
+   On a plausible hit, `[ask:contract]` **put it in the contract message**, then shallow-clone
    it read-only: `gh repo clone <owner/name> <tmp>/<slug>-source -- --depth 1`.
    Set `source.repo` to the clone path and `source.repoUrl` to the URL.
-5. **ASK THE USER.** This is the rung that gets skipped, and skipping it is how a
+5. **ASK THE USER** (`[ask:contract]`, in the contract message). This is the rung that gets skipped, and skipping it is how a
    whole session gets spent measuring pixels next to a repo that was one `cd` away:
 
    > I cannot find the source repo for `<host>`. The live HTML fingerprints as
@@ -78,7 +78,7 @@ in sync with it:
 
 **A framework fingerprint is proof that a source repo exists.** `unknown` is the
 only fingerprint compatible with a genuine live-only migration. Anything else means
-"we have not found it yet" — climb the ladder, then ask. Note a deco frontend on a
+"we have not found it yet" — climb the ladder, then ask (`[ask:contract]`). Note a deco frontend on a
 custom domain (no `.deco.site` host) is detected from the markup, not the URL: that
 is the common case for a real store, and the one most likely to be missed.
 
@@ -100,7 +100,7 @@ Ask `scout` with `task: "find-prod-url"`. Check in order:
    commented out.
 4. `README.md` → first `https://` URL that looks like the live store (has a real
    brand TLD: `.com`, `.com.ec`, `.com.br`, …), not a staging host.
-5. Ask the user: "What is the URL of the legacy live site being migrated?"
+5. `[ask:contract]` Ask, in the contract message: "What is the URL of the legacy live site being migrated?"
 
 Also flag **config smells** while here: if `discovery.config.js` locale/currency/
 country (e.g. `pt-BR`/`BRL`/`BRA`) disagree with the live host's TLD/market

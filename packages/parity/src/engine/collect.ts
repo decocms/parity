@@ -856,6 +856,11 @@ export async function scrollFullPage(
    * way, so it shows as height noise, which `heightRel` is sized for.
    */
   quick = false,
+  /**
+   * `parity probe`: viewport heights to scroll in the quick walk instead of the gate's fixed depth;
+   * 0 walks to the end of the page (still stopping at the growth cap). Ignored unless `quick`.
+   */
+  depthViewports?: number,
 ): Promise<ScrollFullPageResult> {
   const start = Date.now();
   const W = quick
@@ -886,7 +891,7 @@ export async function scrollFullPage(
       : TOLERANCES.scrollGrowth.captureCapEvents.value,
     interactive: INTERACTIVE_SELECTOR,
     // 0 = no depth limit (the full capture walks to the end of the page).
-    depth: quick ? TOLERANCES.scrollGrowth.gateDepthViewports.value : 0,
+    depth: quick ? (depthViewports ?? TOLERANCES.scrollGrowth.gateDepthViewports.value) : 0,
   };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
@@ -1181,6 +1186,8 @@ export interface CaptureOptions {
    * wait. Adds `gateProbe` (page height after the scroll, interactive element count). Default false.
    */
   lean?: boolean;
+  /** With `lean`: scroll depth in viewport heights (0 = to the end). Default: the gate's fixed depth. */
+  scrollDepthViewports?: number;
 }
 
 /** `page.content()` raced against `capMs`; "" when it throws (navigation, closed page) or loses. */
@@ -1491,17 +1498,19 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           );
           const scrollResult = await stage("scroll", () =>
             Promise.race([
-              scrollFullPage(page, scrollBudget, opts.lean).catch((err) => {
-                // Don't swallow — a syntax/reference error inside the browser-
-                // side evaluate would otherwise look indistinguishable from a
-                // legitimate timeout, and that exact bug bit us once already.
-                dlog(
-                  opts.side,
-                  opts.viewport,
-                  `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
-                );
-                return undefined;
-              }),
+              scrollFullPage(page, scrollBudget, opts.lean, opts.scrollDepthViewports).catch(
+                (err) => {
+                  // Don't swallow — a syntax/reference error inside the browser-
+                  // side evaluate would otherwise look indistinguishable from a
+                  // legitimate timeout, and that exact bug bit us once already.
+                  dlog(
+                    opts.side,
+                    opts.viewport,
+                    `    capturePage: scrollFullPage threw: ${(err as Error).message}`,
+                  );
+                  return undefined;
+                },
+              ),
               new Promise<undefined>((resolve) =>
                 setTimeout(() => resolve(undefined), scrollBudget + 2_000),
               ),

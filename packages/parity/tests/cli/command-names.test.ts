@@ -21,6 +21,7 @@ vi.mock("../../src/commands/compare.ts", () => ({ compareCommand: vi.fn(() => 0)
 vi.mock("../../src/commands/section.ts", () => ({ sectionCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/fix.ts", () => ({ fixCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/gate.ts", () => ({ gateCommand: vi.fn(async () => 0) }));
+vi.mock("../../src/commands/probe.ts", () => ({ probeCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/heatmap.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/commands/heatmap.ts")>()),
   heatmapCommand: vi.fn(async () => 0),
@@ -271,6 +272,33 @@ describe("parity gate is mounted (pre-commit regression gate)", () => {
         dir: ".parity",
         updateBaseline: false,
         json: false,
+      }),
+    );
+    exitSpy.mockRestore();
+  });
+});
+
+describe("parity probe is mounted", () => {
+  it("routes to probeCommand with the documented defaults and every flag spelled as documented", async () => {
+    vi.resetModules();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const { probeCommand } = await import("../../src/commands/probe.ts");
+    const { program } = await import("../../src/cli.ts");
+    await program.parseAsync(
+      ["probe", "--cand", "http://localhost:3000", "--links", "--console", "--match", "x", "--text-anchor", "Frete", "--allow-missing"],
+      { from: "user" },
+    );
+    expect(probeCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cand: "http://localhost:3000",
+        page: "/",
+        viewports: "mobile,desktop",
+        links: true,
+        console: true,
+        match: "x",
+        textAnchor: "Frete",
+        allowMissing: true,
+        sections: false,
       }),
     );
     exitSpy.mockRestore();

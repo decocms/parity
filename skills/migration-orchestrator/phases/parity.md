@@ -20,7 +20,12 @@ Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
 - If `score >= parity.target` → advance to `benchmark`.
 - If `round < budget.fixRounds` → go back to `triage`.
-- Else → ask the user whether to raise the round budget or accept the score.
+- Else → `[ask:judgement]` the round budget is spent. Conservative: do not raise it
+  and do not loop; record the score and what is still open, `parity event decision`
+  (`"surface":"fix-round budget","decision":"advance to benchmark at <score>","delegated":true,
+  "reversible":true`) and advance to `benchmark`. Under `decisions: "owner"` do the
+  same and park the question "raise the budget or accept `<score>`?" (`applied`:
+  advanced). Raising `budget.fixRounds` later and resuming re-enters `triage`.
 
 ### performance
 **Runs only when `stage === "polish"`** — perf is explicitly deferred in the
@@ -90,7 +95,7 @@ instead of whatever the scout scrapes off the home nav:
 - No qualifying page → omit the flag; the scout picks one and says which.
 
 Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list> | --plp <path>] 2>&1 | tail -60`
-Report the result to the user. If there are regressions, loop back to
+Put the result in the round file. If there are regressions, loop back to
 `performance` — that is where the transforms and the render-location/cache legs
 live; `triage`'s checks are static and will not see a timing regression.
 Otherwise → `qa-sweep`.

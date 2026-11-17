@@ -145,6 +145,35 @@ rejecting.
    `inconclusive` keeps it on the worksheet, which is right, because nothing
    was measured and there is no defect to send anyone after yet.
 
+## Measure with `parity probe`, not with your own script
+
+One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+(measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
+viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
+
+| Your question | Flag |
+| --- | --- |
+| Where does each section start, how tall is it, per side? | `--sections` |
+| WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Does this console message appear? | `--console --match '<regex>'` |
+| Which requests matched, with what status? | `--requests --match '<regex>'` |
+| Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+
+```
+parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
+```
+
+Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
+is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
+`parity probe --help` once.
+
+Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
+`probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
+in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
+never called a parity command; fix agents were 47% of the run's tokens.
+
 ## Rules
 
 - **Fail closed.** The `reviewer` approves when it cannot read a diff; you do the
@@ -162,7 +191,9 @@ rejecting.
   layer, not CSS; report it as a finding proposing `as-is` with that evidence,
   so the next round does not reopen it. Without the proof it stays a rejection.
 - **Never mark `as-is` or `upgrade`.** Both mean "stop opening work for this",
-  and only the user gets to say that. Propose it and wait.
+  and only the user gets to say that, or the run contract that delegates it. Propose it
+  in `findings` (with the evidence) and return `approved: false` or `inconclusive` for
+  the row; the orchestrator decides or parks it. Never wait for an answer.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.
 - Everything you write to a PR, an issue or a commit is **English**.
 
@@ -204,3 +235,14 @@ must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you.
+
+## Decisions, not questions
+
+Never end your reply with a question: in an autonomous run nobody is there to answer
+it. When a documented, reversible choice exists, make it and report it in your
+`PARITY_RESULT` as `"decisions": [{"what": "<choice>", "chose": "<option>", "why": "<reason>", "reversible": true}]`.
+When the choice is irreversible, outward-facing, or the playbooks say the user decides
+(`as-is`, `upgrade`, a design or content call), do not guess and do not wait: return it
+as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
+field this agent already has), finish whatever does not depend on it, and stop. The
+orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.

@@ -238,12 +238,14 @@ describe("on-limit with a token pool", () => {
       { mode: 0o600 },
     );
     fire(dir, { PARITY_CLAUDE_TOKEN_DIR: tokens, CLAUDE_CODE_OAUTH_TOKEN: T.primary });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(events(dir).some((e) => e.type === "token-switched")).toBe(false);
     expect(await done(dir)).toBe(true);
     const sw = events(dir).find((e) => e.type === "token-switched");
     expect(sw.to).toBe("secondary");
-    expect(Date.parse(sw.ts)).toBeGreaterThanOrEqual(resetAt - 50);
+    // The invariant, independent of how slow the machine is: a label is never
+    // chosen before its reset time. An earlier version asserted "no switch
+    // 300ms after fire()", but fire() is a blocking spawn that can itself
+    // outlast resetAt on a loaded runner, at which point switching is correct.
+    expect(Date.parse(sw.ts)).toBeGreaterThanOrEqual(resetAt);
   });
 
   it("does not treat an outage as an account limit", async () => {
@@ -279,6 +281,31 @@ describe("on-limit with a token pool", () => {
         JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8")).tokenLabel,
       ).toBeUndefined();
     }
+  });
+
+  it("records `paused` before the resumer can emit, and leaves no pid behind", async () => {
+    const dir = migrationDir();
+    // Preload that stalls the hook for 600ms right after it spawns the resumer
+    // (the resumer, probing every 10ms, finishes well inside that). Only the
+    // code before the spawn can then be ordered ahead of the resumer's events:
+    // this is the interleaving a loaded CI box produces by chance.
+    const stall = join(dir, "stall.cjs");
+    writeFileSync(
+      stall,
+      `const cp = require("node:child_process");
+const real = cp.spawn;
+cp.spawn = (...a) => { const c = real(...a); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); return c; };
+require("node:module").syncBuiltinESMExports();`,
+    );
+    fire(dir, { NODE_OPTIONS: `--require ${stall}` });
+    expect(await done(dir)).toBe(true);
+    expect(events(dir).map((e) => e.type)).toEqual(["paused", "resumed"]);
+    // the hook's late write must not re-add the pid the resumer already released
+    await waitFor(
+      () => !("pid" in JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8"))),
+    );
+    const paused = JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8"));
+    expect(paused.pid).toBeUndefined();
   });
 
   it("leaves the Conductor cloud path alone even with a pool", async () => {

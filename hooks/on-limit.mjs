@@ -17,10 +17,10 @@
 //   - MAX_ATTEMPTS pauses within 24h → give up and SAY so in events.jsonl.
 
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeMigration, conductorApplies, emit } from "./lib/state.mjs";
+import { activeMigration, conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
   currentLabel,
   DEFAULT_WINDOW_MS,
@@ -114,18 +114,22 @@ try {
     ...info,
     ...(tokenLabel ? { tokenLabel } : {}),
   };
-  const write = (data) => writeFileSync(pausedFile, `${JSON.stringify(data, null, 2)}\n`);
-  // Written before the spawn so the resumer never reads a stale marker; the
-  // pid is added after, since it only exists once the child does.
-  write(paused);
+  // Ordering is by construction, not by timing: `paused` is on disk and in
+  // events.jsonl BEFORE the resumer exists, so it cannot emit `token-switched`
+  // or `resumed` ahead of it (`parity timeline` pairs the two to get a pause
+  // duration; reversed, it goes negative). The write is atomic because the
+  // resumer reads this file the moment it starts. And the pid is NOT written
+  // back here: a second write after the spawn races the resumer's own
+  // release() and could resurrect a pid long after it resumed. The resumer
+  // records its own pid as its first act.
+  writeJsonAtomic(pausedFile, paused);
+  emit(parityDir, "paused", { ...info, phase: active.state.phase });
   const resumer = join(dirname(fileURLToPath(import.meta.url)), "resume-when-ready.mjs");
   const child = spawn(process.execPath, [resumer, pausedFile], {
     detached: true,
     stdio: "ignore",
   });
   child.unref();
-  write({ ...paused, pid: child.pid });
-  emit(parityDir, "paused", { ...info, phase: active.state.phase });
 } catch {
   /* fail open */
 }

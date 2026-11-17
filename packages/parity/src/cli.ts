@@ -79,6 +79,7 @@ import {
 import { capacityCommand } from "./commands/capacity.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { gateCommand } from "./commands/gate.ts";
+import { probeCommand } from "./commands/probe.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
@@ -1961,6 +1962,52 @@ program
   .option("--json", "Emit one-line JSON instead of text", false)
   .action(async (opts) => {
     process.exit(await gateCommand(opts));
+  });
+
+program
+  .command("probe")
+  .description(
+    "Read ONE page, fast, and print only what was asked (compact JSON): section tops and heights, which links / images / text differ (multiset diff, normalised hrefs), console messages matching a pattern, matching network responses, an element's box and computed style (by CSS selector or by its visible text), or whether a click lands and what it does. Use it INSTEAD of a throwaway browser script. It is `capturePage --lean` (the gate's fixed-depth scroll, animations frozen) plus in-page reads, on --cand and/or --prod, both viewports. --golden takes prod's side from a recording so prod is not hit in a fix loop (inventories, console and requests only: a recording holds no geometry). Every mode states how many items it read; a selector that matches nothing, a side that did not answer, zero items on both sides, or an empty diff on a page that appends on scroll is inconclusive, never a match. Exits 0 read and nothing differs, 1 something differs, 2 could not read or compare. With one side only nothing is compared (`compared: false`).",
+  )
+  .option("--cand <url>", "Candidate base URL")
+  .option("--prod <url>", "Production base URL (live)")
+  .option("--golden <dir>", "A --record recording: prod's side comes from it when every asked mode can be answered from it (not --sections / --select / --text-anchor / --click)")
+  .option("--page <path>", "Path (+ query) to read", "/")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's fixed depth; full with --golden, which was recorded scrolled to the end)")
+  .option("--sections", "Top-level sections per side: name, top, height, placeholder; pairing, per-section delta, page height", false)
+  .option("--links", "Normalised href inventory and the multiset diff (missing / extra on cand)", false)
+  .option("--images", "Distinct image sources and the diff", false)
+  .option("--text", "Leaf text blocks (HTML text, not layout-visible) and the diff", false)
+  .option("--within <selector>", "Scope --links / --images / --text to elements matching this CSS selector")
+  .option("--console", "Console errors and warnings per side, classified; which are new on cand", false)
+  .option("--requests", "Network responses matching --match: counts by status, first ones, the diff", false)
+  .option("--match <regex>", "Pattern for --console (message text) and --requests (URL); substring when not a valid regex")
+  .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
+  .option("--text-anchor <text>", "Same as --select, finding the deepest element that contains this visible text")
+  .option("--ancestors <n>", "With --select / --text-anchor: also the boxes of n ancestors")
+  .option("--screenshot <path>", "With --select / --text-anchor: screenshot of the element (<path>-<side>-<viewport>.png)")
+  .option("--click <css|text:...>", "Scroll the target into view, report what elementFromPoint hits at its centre, click it, wait a bounded settle, and report URL change, dialog opened, overlay, new console errors")
+  .option("--allow-missing", "A selector / scope that matches nothing is a finding (0 vs n), not 'could not compare'", false)
+  .option("--dismiss-consent", "Accept the cookie banner before the live reads (never done by default: a blocked click is a finding)", false)
+  .option("--limit <n>", "Entries listed per category (totals are always complete)", "20")
+  .option("--text-max <n>", "Cut text blocks at this many characters", "120")
+  .option("--pretty", "Indent the JSON", false)
+  .addHelpText(
+    "after",
+    `
+Question -> flag (one example each; every call reads both viewports unless --viewports says otherwise):
+  Where does each section start, how tall?   probe --cand $C --prod $P --sections
+  WHICH links differ (not how many)?         probe --cand $C --golden $G --links [--within 'header']
+  Which images / text blocks differ?         probe --cand $C --golden $G --images | --text
+  Does this console message appear?          probe --cand $C --golden $G --console --match 'hydrat|script tag'
+  Which requests matched, with what status?  probe --cand $C --golden $G --requests --match '/api/'
+  Where is this element, what style?         probe --cand $C --prod $P --text-anchor 'Frete gratis' --ancestors 3
+  Does this click work, what blocks it?      probe --cand $C --prod $P --click 'text:Add to cart'
+Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).`,
+  )
+  .action(async (opts) => {
+    process.exit(await probeCommand(opts));
   });
 
 program

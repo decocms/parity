@@ -908,3 +908,31 @@ wall-clock because they overlap):
 - **The 173 s "step"** in the original report is a flow's elapsed time, not one step: the failed
   add-to-cart itself took 13 s; the rest was the three full captures (home, listing, product) that
   precede it in the chain. Faster captures shorten it; no step-level timeout was changed.
+
+## Autonomous loop — what is left open
+
+- **Restart the orchestrator with a clean context.** Measured on a real run: the orchestrator's own
+  context was 65% of all tokens after 13 minutes, and an agent whose only job was waiting for a
+  process cost 140k tokens. This change shortens what it writes (round files, no pasted files, one
+  blocking wait) but its context still only grows. Next step: when it passes a threshold, end the turn
+  after writing the round file and let a fresh session continue through `/parity:resume`, which
+  already reads everything from state.
+- **`/parity:sweep`, `/parity:report` and `/parity:catalog`** still ask their own questions: they are
+  standalone commands, not the migration loop, and are not covered by the contract.
+- **Unconfirmed against the docs:** that the Stop hook's `decision: "block"` fires on every turn of a
+  `claude -p` session (the headless page says plugin hooks load unless `--bare`; the Stop page does not
+  mention `-p`), and whether `background_tasks` lists a background subagent from the Agent tool. The
+  hook falls back to the lifecycle events when the list is absent.
+- The parked-question file is written by `runner` with a heredoc, so a malformed line is possible;
+  `parity` has no `question` command yet. Readers count malformed lines and `/parity:status` shows
+  the count.
+- The cockpit renders `question-parked`, `question-answered`, `run-parked` and `stalled` with its
+  generic row.
+
+## `parity probe`: left out
+
+- Hover, typing and multi-step flows (one interaction only: `--click`); those stay with `states` / `run` flows.
+- Layout-visible text: `--text` reads HTML text blocks, so CSS-hidden text counts. `--select` reads the live DOM.
+- Geometry from a recording: sections, boxes and clicks need `--prod` live; the recording could store section tops/heights.
+- Cand priming/cold-start handling (the gate has it): a cold dev server answers late, warm it first.
+- `--golden` defaults to `--scroll full`, which walks a feed for ~20 s; a recorded depth would let both sides stop at the same place.

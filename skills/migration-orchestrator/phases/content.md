@@ -37,8 +37,11 @@ line rather than silently skipping.
 2. **Map source sections to target entries.** The ported component's schema was
    translated from the source `Props` (see the porter's precedence), so the
    fields correspond. Where they do not — a field that was split, renamed, or
-   dropped as `as-is` — that is a decision, so **state the mapping and ask**
-   before writing. A silently dropped content field is invisible until the
+   dropped as `as-is` — that is a decision, so **state the mapping** `[ask:judgement]`
+   before writing: put it in the round file; `delegated` → the conservative mapping
+   (keep the field, map it to the nearest equivalent, never drop it) is written and
+   logged as a delegated decision; `owner` → park it and do not write that entry.
+   A silently dropped content field is invisible until the
    client opens the page.
 
    Before the first write of the migration, have `runner` take a snapshot:
@@ -74,7 +77,8 @@ line rather than silently skipping.
   to every call. If there is none yet, have `runner` create it —
   `parity cms branch create "<site> migration" --yes` prints the id — and
   record it as `cms.branchId` in `.parity/migration.json` so a resume reuses
-  it. Never `main`: promoting content to the live site is a human
+  it. Never `main` (`[ask:hard-stop]`: publishing to production is parked as
+  `publish-cms-production`, never done and never asked inline): promoting content to the live site is a human
   action in the Admin, where whoever owns the content reviews the diff. A
   migration that publishes content itself has taken a decision that was not
   offered to it.
@@ -82,8 +86,9 @@ line rather than silently skipping.
 - **`blocked` replies.** The common one is authentication: the first
   `parity cms login` opens a browser for SSO no agent can complete. After it,
   sessions renew themselves, so a login block mid-migration means the renewal
-  failed — not just that a day passed. When `blocked` names a login state, **stop and ask the human to run
-  the command in the message**, then resume. Do not retry it, and do not accept
+  failed — not just that a day passed. When `blocked` names a login state, `[ask:hard-stop]` (credential) **park the command
+  in the message** for the human to run, leave the page `code`, and go on with other pages.
+  Do not retry it, and do not accept
   "I edited it in the Admin instead" — that is precisely the manual work this
   removes, and accepting it once means the next hundred pages are manual too.
 

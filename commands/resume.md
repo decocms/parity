@@ -28,13 +28,20 @@ turns and sessions get cut off mid-phase.
 4. Re-enter the phase machine at the **current** `phase` (the last one that was
    in progress) and carry on — no "resume from <phase>?" question, just continue.
    Unlike `/parity:migrate`, this assumes the user already committed to the run.
+   If `autonomy.confirmedAt` is set, the run contract holds: **do not ask it again**,
+   and do not end this turn with a question — this command also runs headless
+   (`claude --resume <id> -p /parity:resume`, from `hooks/resume-when-ready.mjs`),
+   where nobody can answer. Read `.parity/questions.jsonl`: answered questions
+   unblock their work (apply the answer first), open ones stay parked.
    **Exception — an oversized branch.** If the current branch or an open PR is
    over `budget.maxPrFiles` / `maxPrLines` (`gh pr view <n> --json
    additions,deletions,changedFiles`, or `git diff --shortstat <base>...HEAD`
    for work with no PR yet — ad-hoc porter/fixer dispatches before the resume
-   land here), do not keep committing onto it. Propose a split by page/topic,
-   ask the user to confirm, and record the units in `state.stack`.
-5. Report what phase you resumed at and the next action before doing it.
+   land here), do not keep committing onto it. `[ask:judgement]` Split it by
+   page/topic (the conservative unit: one PR per page), record the units in
+   `state.stack`, and log it as a decision; under `decisions: "owner"` park the
+   split and carry on with other work.
+5. Say, in one line, what phase you resumed at and the next action, and do it.
 
 ## Notes
 

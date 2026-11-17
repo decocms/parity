@@ -174,8 +174,18 @@ root/
   of its changes the target already has. A reconcile round advances
   `source.reconciledTo`, never `snapshot` — refreshing the cut on a resume
   silently discards everything between the real start and now.
-- `as-is` and `upgrade` are **user decisions**. An agent that sets them itself is
-  how a real gap disappears from view.
+- `as-is` and `upgrade` are **user decisions**, unless the user delegated them in the
+  run contract (`state.autonomy.decisions: "delegated"`, granted explicitly in the one
+  confirmation at the end of `discovery`, never assumed). A delegated decision is
+  **recorded, never silent**: a `decision` event and a `state.decisions` entry with
+  `delegated: true` and its reason, the plan row's `--note`, and its own heading in
+  the final report, so it can be reviewed and reversed. An agent that sets them with
+  no grant is how a real gap disappears from view.
+- **An autonomous run never ends a turn with a question.** After the contract is
+  confirmed, each former "ask the user" is contract-covered, a judgement call (decided
+  by the policy and logged, or parked) or a hard stop (parked in
+  `.parity/questions.jsonl`). The phase files tag these `[ask:contract]`,
+  `[ask:judgement]`, `[ask:hard-stop]`; a test fails on an untagged ask.
 - Deferred work is **said out loud**, never silently dropped. `stage` and the
   triager's `deferred` list exist for this.
 - Output artifacts (commits, PRs, issues, code comments) are **English**.
