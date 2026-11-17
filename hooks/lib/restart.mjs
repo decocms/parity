@@ -1,0 +1,125 @@
+// Decision logic of the context-restart step of the autonomy Stop hook, kept
+// pure so a test can feed it fixture states. All I/O lives in autonomy-loop.mjs.
+//
+// Why: the orchestrator's main thread re-reads its whole conversation every
+// turn. Measured on a long autonomous run it reached ~51M tokens per round while
+// every agent together cost less, and all migration state is already on disk, so
+// a session with an EMPTY context can carry on with `/parity:resume`. This turns
+// that hand-done restart into something that happens at a round boundary.
+//
+// The boundary is decided from files, never from the model's word: a round has
+// finished when `state.round` moved past the round of the last restart, the
+// phase is back at `triage`, and nothing is in flight.
+
+export const DEFAULT_CONTEXT_TOKENS = 150000; // a guess; tune it with `parity timeline`'s orchestrator context block
+export const MODES = ["round", "context", "off"];
+export const HANDOVER = "rounds/handover.md";
+// Events that make an already written handover out of date.
+export const HANDOVER_STALE_EVENTS = new Set(["commit", "phase-change", "score"]);
+
+/** Old state files have no `contextRestart`: every field defaults. Supervised runs never restart. */
+export function restartConfig(state) {
+  const a = state?.autonomy;
+  if (!(a && a.mode === "autonomous" && typeof a.confirmedAt === "string" && a.confirmedAt))
+    return { mode: "off", contextTokens: DEFAULT_CONTEXT_TOKENS };
+  const c = a.contextRestart && typeof a.contextRestart === "object" ? a.contextRestart : {};
+  return {
+    mode: MODES.includes(c.mode) ? c.mode : "round",
+    contextTokens:
+      Number.isFinite(c.contextTokens) && c.contextTokens > 0 ? c.contextTokens : DEFAULT_CONTEXT_TOKENS,
+  };
+}
+
+/**
+ * Agents of this session with an `agent-start` and no `agent-stop`. A foreground
+ * stop carries the start's `id`; a background one only `agentId`, joined through
+ * `agent-backgrounded`. A start from ANOTHER session (a killed earlier one that
+ * never reported) is not in flight here, or it would block restarts forever.
+ */
+export function agentsInFlight(events, sessionId) {
+  const open = new Map(); // id -> agentId|null
+  for (const e of events) {
+    if (e.type === "agent-start" && e.id) {
+      if (!sessionId || !e.session || e.session === sessionId) open.set(e.id, null);
+    } else if (e.type === "agent-backgrounded" && e.id && open.has(e.id)) {
+      open.set(e.id, e.agentId ?? null);
+    } else if (e.type === "agent-stop") {
+      if (e.id) open.delete(e.id);
+      if (e.agentId) for (const [id, a] of open) if (a === e.agentId) open.delete(id);
+    }
+  }
+  return open.size;
+}
+
+/** Newest commit/phase-change/score event, ms; 0 when there is none. */
+export function lastWorkEventMs(events) {
+  let t = 0;
+  for (const e of events) if (HANDOVER_STALE_EVENTS.has(e.type)) t = Math.max(t, Date.parse(e.ts) || 0);
+  return t;
+}
+
+/**
+ * @param {object} p
+ * @param {object} p.state
+ * @param {object[]} p.events
+ * @param {object|null} p.loop            previous loop.json
+ * @param {string} [p.sessionId]
+ * @param {boolean} p.resumerWaiting      a usage-limit resumer is alive (paused.json wins)
+ * @param {boolean} p.jobsLive            a detached job the hook can see is still running
+ * @param {number|null} p.handoverMtimeMs null = no handover file
+ * @param {number|null} p.contextNow      main thread context entering its last turn, null = unreadable
+ * @param {{tmux:boolean, headless:boolean}} p.env  which restart paths this environment offers
+ * @returns {{action:"none"|"block"|"restart"|"skip", reason:string, via?:string, loop?:object}}
+ */
+export function decideRestart({
+  state,
+  events,
+  loop,
+  sessionId,
+  resumerWaiting,
+  jobsLive,
+  handoverMtimeMs,
+  contextNow,
+  env,
+}) {
+  const cfg = restartConfig(state);
+  const round = state.round ?? 0;
+  const prev = loop ?? {};
+  const none = (reason) => ({ action: "none", reason });
+
+  if (cfg.mode === "off") return none("off");
+  if (resumerWaiting) return none("usage-limit-pause");
+  // At most one restart per round: the round recorded at the last restart.
+  if (round <= (prev.restartRound ?? 0)) return none("round-not-advanced");
+  // A round runs triage -> fix -> parity -> triage; round++ happens before the
+  // measurement, so only "back in triage" means the round is really finished.
+  if (state.phase !== "triage") return none("mid-round");
+  if (agentsInFlight(events, sessionId) > 0) return none("agents-running");
+  if (jobsLive) return none("job-running");
+  // Already gave up this round: stay quiet, the run continues as before.
+  if (prev.skippedRound === round) return none("skipped-this-round");
+
+  if (cfg.mode === "context") {
+    if (contextNow === null) return { action: "skip", reason: "context-unreadable", loop: { skippedRound: round } };
+    if (contextNow < cfg.contextTokens) return none("below-threshold");
+  }
+
+  const fresh = handoverMtimeMs !== null && handoverMtimeMs >= lastWorkEventMs(events);
+  if (!fresh) {
+    if (prev.handoverAskedRound !== round)
+      return { action: "block", reason: "handover-requested", loop: { handoverAskedRound: round } };
+    return {
+      action: "skip",
+      reason: handoverMtimeMs === null ? "handover-missing" : "handover-stale",
+      loop: { skippedRound: round },
+    };
+  }
+
+  const via = env.tmux ? "tmux" : env.headless ? "headless" : null;
+  if (!via)
+    return { action: "skip", reason: "no-tmux-and-no-claude-binary", loop: { skippedRound: round } };
+  return { action: "restart", reason: "round-boundary", via, loop: { restartRound: round } };
+}
+
+export const HANDOVER_INSTRUCTION = (round) =>
+  `parity context restart: round ${round} is finished and the run will continue in a session with an empty context, which only knows what is on disk. Before ending this turn, write .parity/rounds/handover.md through runner (a few lines, not a paste): round, merged PRs, open PRs and their gate state, open cards, parked questions, goldens and the measuring command in use, ports in use, and the next three actions. Stop any dev server or shell you no longer need. Then end the turn; do not summarise in chat.`;

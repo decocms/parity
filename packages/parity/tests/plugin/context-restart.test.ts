@@ -1,0 +1,344 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = resolve(__dirname, "..", "..", "..", "..");
+const hook = resolve(root, "hooks", "autonomy-loop.mjs");
+const lib = (f: string) => resolve(root, "hooks", "lib", f);
+const { decideRestart, agentsInFlight, restartConfig, DEFAULT_CONTEXT_TOKENS } = await import(
+  lib("restart.mjs")
+);
+const { paneState } = await import(lib("pane.mjs"));
+const { contextFromTranscriptText } = await import(lib("context.mjs"));
+
+const T = Date.parse("2026-03-01T10:00:00Z");
+const at = (min: number) => new Date(T + min * 60_000).toISOString();
+const state = (extra: Record<string, unknown> = {}, autonomy: Record<string, unknown> = {}) => ({
+  phase: "triage",
+  round: 2,
+  autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z", ...autonomy },
+  ...extra,
+});
+const base = {
+  state: state(),
+  events: [{ type: "commit", ts: at(0) }],
+  loop: { restartRound: 1 },
+  sessionId: "s1",
+  resumerWaiting: false,
+  jobsLive: false,
+  handoverMtimeMs: T + 60_000, // newer than the commit
+  contextNow: 200_000,
+  env: { tmux: true, headless: true },
+};
+const run = (p: Record<string, unknown> = {}) => decideRestart({ ...base, ...p });
+
+describe("decideRestart — table", () => {
+  const cases: Array<[string, Record<string, unknown>, string, string]> = [
+    ["round advanced + fresh handover → restart", {}, "restart", "round-boundary"],
+    [
+      "mid-round (round not advanced past last restart)",
+      { loop: { restartRound: 2 } },
+      "none",
+      "round-not-advanced",
+    ],
+    ["mid-round (phase is not triage)", { state: state({ phase: "fix" }) }, "none", "mid-round"],
+    [
+      "agents running",
+      { events: [{ type: "agent-start", id: "t1", session: "s1", ts: at(0) }] },
+      "none",
+      "agents-running",
+    ],
+    ["paused (usage-limit resumer alive)", { resumerWaiting: true }, "none", "usage-limit-pause"],
+    ["a live job", { jobsLive: true }, "none", "job-running"],
+    ["mode off", { state: state({}, { contextRestart: { mode: "off" } }) }, "none", "off"],
+    ["supervised run", { state: { ...state(), autonomy: { mode: "supervised" } } }, "none", "off"],
+    ["unconfirmed contract", { state: state({}, { confirmedAt: "" }) }, "none", "off"],
+    ["handover missing → block once", { handoverMtimeMs: null }, "block", "handover-requested"],
+    ["handover stale → block once", { handoverMtimeMs: T - 1 }, "block", "handover-requested"],
+    [
+      "handover still stale after asking → skip",
+      { handoverMtimeMs: T - 1, loop: { restartRound: 1, handoverAskedRound: 2 } },
+      "skip",
+      "handover-stale",
+    ],
+    [
+      "handover still missing after asking → skip",
+      { handoverMtimeMs: null, loop: { restartRound: 1, handoverAskedRound: 2 } },
+      "skip",
+      "handover-missing",
+    ],
+    [
+      "already skipped this round → quiet",
+      { loop: { restartRound: 1, skippedRound: 2 } },
+      "none",
+      "skipped-this-round",
+    ],
+    [
+      "no tmux, no claude binary → skip",
+      { env: { tmux: false, headless: false } },
+      "skip",
+      "no-tmux-and-no-claude-binary",
+    ],
+  ];
+  it.each(cases)("%s", (_n, over, action, reason) => {
+    expect(run(over)).toMatchObject({ action, reason });
+  });
+
+  it("the table is not empty (floor)", () => {
+    expect(cases.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("picks tmux over headless, headless when there is no tmux, and records the round", () => {
+    expect(run()).toMatchObject({ via: "tmux", loop: { restartRound: 2 } });
+    expect(run({ env: { tmux: false, headless: true } }).via).toBe("headless");
+  });
+
+  it("mode context: below the threshold nothing, above it a restart, unreadable context skips", () => {
+    const s = state({}, { contextRestart: { mode: "context", contextTokens: 150000 } });
+    expect(run({ state: s, contextNow: 100_000 })).toMatchObject({
+      action: "none",
+      reason: "below-threshold",
+    });
+    expect(run({ state: s, contextNow: 150_000 }).action).toBe("restart");
+    expect(run({ state: s, contextNow: null })).toMatchObject({
+      action: "skip",
+      reason: "context-unreadable",
+    });
+  });
+
+  it("single restart per round: once recorded, the same round never restarts again", () => {
+    const first = run();
+    expect(first.action).toBe("restart");
+    const again = run({ loop: { restartRound: first.loop.restartRound } });
+    expect(again.action).toBe("none");
+    // the next round may
+    expect(run({ state: state({ round: 3 }), loop: { restartRound: 2 } }).action).toBe("restart");
+  });
+
+  it("old state without contextRestart: autonomous defaults to round, supervised to off", () => {
+    expect(restartConfig(state())).toEqual({
+      mode: "round",
+      contextTokens: DEFAULT_CONTEXT_TOKENS,
+    });
+    expect(restartConfig({ phase: "triage" }).mode).toBe("off");
+    expect(
+      restartConfig(state({}, { contextRestart: { mode: "bogus", contextTokens: -1 } })),
+    ).toEqual({
+      mode: "round",
+      contextTokens: DEFAULT_CONTEXT_TOKENS,
+    });
+  });
+
+  it("a start of another session, or one that has stopped, is not in flight", () => {
+    const starts = [{ type: "agent-start", id: "t1", session: "other" }];
+    expect(agentsInFlight(starts, "s1")).toBe(0);
+    const bg = [
+      { type: "agent-start", id: "t1", session: "s1" },
+      { type: "agent-backgrounded", id: "t1", agentId: "a1" },
+    ];
+    expect(agentsInFlight(bg, "s1")).toBe(1);
+    expect(agentsInFlight([...bg, { type: "agent-stop", agentId: "a1" }], "s1")).toBe(0);
+  });
+});
+
+describe("paneState and context reading", () => {
+  it("idle needs an empty prompt; busy, dialogs and typed text are never idle", () => {
+    expect(paneState("done\n╭────╮\n│ >  │\n╰────╯\n  ? for shortcuts")).toBe("idle");
+    expect(paneState("working…\n✻ Thinking (12s · esc to interrupt)\n│ >  │")).toBe("busy");
+    expect(paneState("Do you want to proceed?\n❯ 1. Yes\n  2. No")).toBe("dialog");
+    expect(paneState("╭────╮\n│ > half typed │\n╰────╯")).toBe("unknown");
+    expect(paneState("")).toBe("unknown");
+  });
+  it("context = input side of the last assistant message with usage; null otherwise", () => {
+    const line = (o: object) => JSON.stringify(o);
+    const text = [
+      line({
+        type: "assistant",
+        message: {
+          usage: { input_tokens: 1, cache_read_input_tokens: 10, cache_creation_input_tokens: 100 },
+        },
+      }),
+      line({
+        type: "assistant",
+        message: {
+          usage: { input_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 200 },
+        },
+      }),
+      line({ type: "user", message: {} }),
+    ].join("\n");
+    expect(contextFromTranscriptText(text)).toBe(222);
+    expect(contextFromTranscriptText("garbage\n")).toBeNull();
+  });
+});
+
+describe("the Stop hook, end to end with fake binaries", () => {
+  function setup(
+    stateObj: unknown,
+    opts: { handover?: boolean | "stale"; events?: object[] } = {},
+  ) {
+    const dir = mkdtempSync(join(tmpdir(), "parity-ctx-"));
+    const pd = join(dir, ".parity");
+    mkdirSync(join(pd, "rounds"), { recursive: true });
+    writeFileSync(join(pd, "migration.json"), JSON.stringify(stateObj));
+    const ev = opts.events ?? [{ ts: new Date(Date.now() - 60_000).toISOString(), type: "commit" }];
+    writeFileSync(join(pd, "events.jsonl"), `${ev.map((e) => JSON.stringify(e)).join("\n")}\n`);
+    if (opts.handover) {
+      const h = join(pd, "rounds", "handover.md");
+      writeFileSync(h, "handover");
+      if (opts.handover === "stale") utimesSync(h, 1, 1);
+    }
+    writeFileSync(join(pd, "loop.json"), JSON.stringify({ restartRound: 1 }));
+    return { dir, pd };
+  }
+  const bin = (dir: string, name: string, body: string) => {
+    const f = join(dir, name);
+    writeFileSync(f, `#!/bin/sh\n${body}\n`);
+    chmodSync(f, 0o755);
+    return f;
+  };
+  const fire = (dir: string, env: Record<string, string>) =>
+    execFileSync("node", [hook], {
+      input: JSON.stringify({ hook_event_name: "Stop", cwd: dir, session_id: "s1" }),
+      cwd: dir,
+      env: {
+        PATH: process.env.PATH ?? "",
+        PARITY_RESTART_POLL_MS: "30",
+        PARITY_RESTART_PARENT_WAIT_MS: "100",
+        ...env,
+      },
+    }).toString();
+  const events = (pd: string) =>
+    readFileSync(join(pd, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+  const waitFor = async (cond: () => boolean) => {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(cond()).toBe(true);
+  };
+
+  it("stale handover: blocks once with the instruction, then skips with an event and keeps looping", () => {
+    const { dir, pd } = setup(state(), { handover: "stale" });
+    const env = { PARITY_CLAUDE_BIN: "/bin/echo" };
+    const first = JSON.parse(fire(dir, env));
+    expect(first.reason).toContain("handover.md");
+    const second = JSON.parse(fire(dir, env)); // loop as before: a normal continuation
+    expect(second.reason).toContain("autonomous loop");
+    expect(events(pd).filter((e) => e.type === "context-restart-skipped")).toEqual([
+      expect.objectContaining({ round: 2, reason: "handover-stale" }),
+    ]);
+    // and it stays quiet afterwards
+    fire(dir, env);
+    expect(events(pd).filter((e) => e.type === "context-restart-skipped")).toHaveLength(1);
+  });
+
+  it("headless: fresh session (no --resume) running /parity:resume, logged, one restart per round", async () => {
+    const { dir, pd } = setup(state(), { handover: true });
+    const claude = bin(dir, "claude-fake", `echo "$@" >> "${join(dir, "args.txt")}"`);
+    const out = fire(dir, { PARITY_CLAUDE_BIN: claude });
+    expect(out).toBe(""); // the turn ends; no block
+    await waitFor(() => events(pd).some((e) => e.type === "context-restart"));
+    expect(events(pd).find((e) => e.type === "context-restart")).toMatchObject({
+      round: 2,
+      via: "headless",
+      sessionBefore: "s1",
+    });
+    await waitFor(() => existsSync(join(dir, "args.txt")));
+    const args = readFileSync(join(dir, "args.txt"), "utf8");
+    expect(args).toContain("-p /parity:resume");
+    expect(args).not.toContain("--resume");
+    expect(JSON.parse(readFileSync(join(pd, "loop.json"), "utf8")).restartRound).toBe(2);
+    // same round again: no second restart
+    expect(fire(dir, { PARITY_CLAUDE_BIN: claude })).toContain("autonomous loop");
+  });
+
+  it("tmux: sends /clear then /parity:resume to the pane, literally, Enter separately, only when idle", async () => {
+    const { dir, pd } = setup(state(), { handover: true });
+    const log = join(dir, "tmux.log");
+    const tmux = bin(
+      dir,
+      "tmux-fake",
+      `if [ "$1" = capture-pane ]; then printf '%s\\n' '╭──╮' '│ >  │' '╰──╯'; else echo "$@" >> "${log}"; fi`,
+    );
+    fire(dir, {
+      PARITY_TMUX_BIN: tmux,
+      TMUX: "x,1,0",
+      TMUX_PANE: "%7",
+      PARITY_CLAUDE_BIN: "/bin/echo",
+    });
+    await waitFor(() => events(pd).some((e) => e.type === "context-restart"));
+    expect(events(pd).find((e) => e.type === "context-restart")?.via).toBe("tmux");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+      "send-keys -t %7 -l /clear",
+      "send-keys -t %7 Enter",
+      "send-keys -t %7 -l /parity:resume",
+      "send-keys -t %7 Enter",
+    ]);
+  });
+
+  it("tmux: a dialog on the pane is never typed into; the helper gives up with an event", async () => {
+    const { dir, pd } = setup(state(), { handover: true });
+    const log = join(dir, "tmux.log");
+    const tmux = bin(
+      dir,
+      "tmux-fake",
+      `if [ "$1" = capture-pane ]; then printf '%s\\n' 'Do you want to proceed?' '❯ 1. Yes'; else echo "$@" >> "${log}"; fi`,
+    );
+    fire(dir, {
+      PARITY_TMUX_BIN: tmux,
+      TMUX: "x,1,0",
+      TMUX_PANE: "%7",
+      PARITY_CLAUDE_BIN: "/bin/echo",
+    });
+    await waitFor(() => events(pd).some((e) => e.type === "context-restart-skipped"));
+    expect(events(pd).find((e) => e.type === "context-restart-skipped")).toMatchObject({
+      reason: "dialog-open",
+    });
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("neither tmux nor a claude binary: skip event, the loop continues as before", () => {
+    const { dir, pd } = setup(state(), { handover: true });
+    const out = JSON.parse(fire(dir, { PARITY_CLAUDE_BIN: "no-such-binary-xyz" }));
+    expect(out.reason).toContain("autonomous loop");
+    expect(events(pd).at(-1)).toMatchObject({
+      type: "context-restart-skipped",
+      reason: "no-tmux-and-no-claude-binary",
+    });
+  });
+
+  it("a paused run, a mid-round stop and mode off never restart", () => {
+    const paused = setup(state(), { handover: true });
+    writeFileSync(join(paused.pd, "paused.json"), JSON.stringify({ pid: process.pid }));
+    expect(fire(paused.dir, { PARITY_CLAUDE_BIN: "/bin/echo" })).toBe("");
+    for (const s of [state({ phase: "fix" }), state({}, { contextRestart: { mode: "off" } })]) {
+      const { dir, pd } = setup(s, { handover: true });
+      const out = fire(dir, { PARITY_CLAUDE_BIN: "/bin/echo" });
+      expect(out).toContain("autonomous loop");
+      expect(events(pd).some((e) => e.type.startsWith("context-restart"))).toBe(false);
+    }
+  });
+});
+
+describe("plugin text", () => {
+  const read = (...s: string[]) => readFileSync(resolve(root, ...s), "utf8");
+  it("resume reads the handover first; the round end writes it; the contract documents the field", () => {
+    expect(read("commands", "resume.md")).toContain(".parity/rounds/handover.md");
+    expect(read("skills", "migration-orchestrator", "phases", "parity.md")).toContain(
+      "handover.md",
+    );
+    const skill = read("skills", "migration-orchestrator", "SKILL.md");
+    expect(skill).toContain("contextRestart");
+    expect(skill).toContain("context-restart.mjs");
+  });
+});

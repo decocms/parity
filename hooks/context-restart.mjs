@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Detached helper, spawned by autonomy-loop.mjs at a round boundary. Outlives
+// the turn that spawned it and starts the run again with an EMPTY context.
+//
+//   tmux     the session lives in a tmux pane: once the pane shows an idle
+//            prompt, send `/clear`, then `/parity:resume`, to that same pane.
+//            The visible session, its flags and its permission mode survive.
+//   headless otherwise: a FRESH `claude -p /parity:resume` (no --resume),
+//            logging to .parity/resume.log like the usage-limit resumer.
+//
+// Never types into anything that is not a verified idle prompt; gives up with a
+// `context-restart-skipped` event instead. Single instance via a lock file.
+// argv[2] = JSON {parityDir, cwd, via, pane, round, contextTokens, sessionBefore, parentPid}
+
+import { spawnSync } from "node:child_process";
+import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { paneState } from "./lib/pane.mjs";
+import { spawnClaudeLogged } from "./lib/spawn-claude.mjs";
+import { emit } from "./lib/state.mjs";
+
+const PROMPT = "/parity:resume";
+const POLL_MS = Number(process.env.PARITY_RESTART_POLL_MS) || 1500;
+const WAIT_MS = Number(process.env.PARITY_RESTART_WAIT_MS) || 120_000;
+const TMUX = process.env.PARITY_TMUX_BIN ?? "tmux";
+const a = JSON.parse(process.argv[2]);
+const { parityDir, round } = a;
+const skip = (reason) => {
+  emit(parityDir, "context-restart-skipped", { round, reason });
+  process.exit(0);
+};
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Lock: O_EXCL create; a lock whose pid is gone is stale and replaced once.
+const lockFile = join(parityDir, "context-restart.lock");
+for (let attempt = 0; ; attempt++) {
+  try {
+    const fd = openSync(lockFile, "wx");
+    writeSync(fd, String(process.pid));
+    closeSync(fd);
+    break;
+  } catch {
+    let other = 0;
+    try {
+      other = Number(readFileSync(lockFile, "utf8"));
+    } catch {
+      /* raced with its release */
+    }
+    if (attempt > 0 || (other && alive(other))) process.exit(0);
+    try {
+      unlinkSync(lockFile);
+    } catch {
+      /* someone else did */
+    }
+  }
+}
+const release = () => {
+  try {
+    unlinkSync(lockFile);
+  } catch {
+    /* already gone */
+  }
+};
+process.on("exit", release);
+
+const tmux = (...args) => spawnSync(TMUX, args, { encoding: "utf8", timeout: 10_000 });
+const screen = () => {
+  const r = tmux("capture-pane", "-p", "-t", a.pane);
+  return r.status === 0 ? r.stdout : null;
+};
+// Idle must hold on two consecutive polls: right after a Stop the UI can flash
+// an empty prompt before the next render.
+async function untilIdle() {
+  const end = Date.now() + WAIT_MS;
+  let idle = 0;
+  while (Date.now() < end) {
+    await sleep(POLL_MS);
+    const s = screen();
+    if (s === null) return "pane-gone";
+    const st = paneState(s);
+    if (st === "dialog") return "dialog-open";
+    idle = st === "idle" ? idle + 1 : 0;
+    if (idle >= 2) return "idle";
+  }
+  return "pane-not-idle";
+}
+const send = (text) =>
+  tmux("send-keys", "-t", a.pane, "-l", text).status === 0 &&
+  (spawnSync("sleep", ["0.4"]), tmux("send-keys", "-t", a.pane, "Enter").status === 0);
+
+try {
+  if (a.via === "tmux") {
+    let st = await untilIdle();
+    if (st !== "idle") skip(st);
+    if (!send("/clear")) skip("send-failed");
+    // /clear starts a new conversation; the prompt must be idle again before
+    // the next command, and is re-verified rather than assumed.
+    await sleep(POLL_MS);
+    st = await untilIdle();
+    if (st !== "idle") skip(`after-clear:${st}`);
+    if (!send(PROMPT)) skip("send-failed");
+  } else {
+    // A headless parent exits when its turn ends; start the fresh session after
+    // it. An interactive parent never exits: after the grace period go anyway.
+    const end = Date.now() + (Number(process.env.PARITY_RESTART_PARENT_WAIT_MS) || 30_000);
+    while (a.parentPid && alive(a.parentPid) && Date.now() < end) await sleep(1000);
+    if (!(await spawnClaudeLogged({ parityDir, cwd: a.cwd, env: process.env, prompt: PROMPT })))
+      skip("spawn-failed");
+  }
+  emit(parityDir, "context-restart", {
+    round,
+    contextTokens: a.contextTokens,
+    via: a.via,
+    sessionBefore: a.sessionBefore,
+  });
+} catch (e) {
+  skip(`error:${String(e?.message ?? e).slice(0, 80)}`);
+}

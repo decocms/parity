@@ -1089,6 +1089,35 @@ path in `agent-start` is stored with `~` for the home dir. A run whose transcrip
 The per-tool figures are an ESTIMATE of what entered the context (result text length / 4), not billed
 tokens. Cost is printed only with `--prices` (currency per million tokens, per model).
 
+**Orchestrator context.** The "context entering each run" table covers subagents only. The
+orchestrator (main thread) has its own block, text and JSON (`orchestratorContext`): the input
+side (input + cache read + cache creation) entering each of its turns, de-duplicated by message
+id, as `first` / `last` / `max` / `turns` overall and per round, so a restart's effect is visible
+(`last` of one round high, `first` of the next low). Compactions are counted from
+`compact_boundary` markers in the main transcript with the size they compacted; a transcript
+without markers reports `not derivable`, because no marker is not proof of none. Context restarts
+(`context-restart`: `round`, `contextTokens` = context before, `via` = `tmux`|`headless`,
+`sessionBefore`) and `context-restart-skipped` (`round`, `reason`) are listed from the log. No
+main transcript found: the block says `not measured` and carries no numbers.
+
+### Context restart (autonomous runs)
+
+`state.autonomy.contextRestart = { mode: "round" | "context" | "off", contextTokens }` (optional;
+absent = `round` for a confirmed autonomous run, never for a supervised one; `contextTokens`
+defaults to 150000, a guess to tune with the block above). The `autonomy-loop.mjs` Stop hook
+restarts the session with an empty context at a round boundary: `state.round` past the round of
+the last restart (`.parity/loop.json` `restartRound`, so at most one restart per round), phase
+`triage`, no agent of the session without an `agent-stop`, no live detached job (`catalog.job.pid`
+or `.parity/*.pid`), no usage-limit pause (`paused.json` wins), and `.parity/rounds/handover.md`
+newer than the last `commit`/`phase-change`/`score` event. A missing or stale handover is asked for
+once (a `block`); if still missing at the next stop the hook emits `context-restart-skipped` and the
+run goes on as before. Restart paths, in order: tmux (`TMUX` and `TMUX_PANE` set: a detached helper
+waits for an idle prompt, sends `/clear` then `/parity:resume` to the same pane, never types into
+a dialog or over typed text, one instance via `.parity/context-restart.lock`), headless (a fresh
+`claude -p /parity:resume`, no `--resume`, log in `.parity/resume.log`), else skipped. Any error in
+this path means "behave as before" plus an event. Idle detection reads the pane text
+(`hooks/lib/pane.mjs`) and is a heuristic.
+
 Not reported: rework (the log has no per-commit file lists), findings closed per token, machine load
 over time. See `NEXT.md`.
 
