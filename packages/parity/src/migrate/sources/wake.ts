@@ -230,9 +230,13 @@ function inventory(repoDir: string): SourceInventory {
   const storefrontPages = pages.filter((p) => !HOSTED_FLOW_DIRS.includes(p.split("/")[0] ?? ""));
   const callers = new Map<string, number>();
   const calledFromPages = new Set<string>();
+  // A template that cannot be read contributes no calls, so the components only
+  // it reached would silently be missing rows. Recorded, like an unreadable
+  // component file, and noted below.
+  const unreadablePages: string[] = [];
   for (const page of pages) {
     const isStorefront = storefrontPages.includes(page);
-    for (const name of scribanCalls(readText(repoDir, `Pages/${page}`))) {
+    for (const name of scribanCalls(readText(repoDir, `Pages/${page}`, unreadablePages))) {
       if (!files.has(name) || SITE_EDITOR_PLUMBING.has(name)) continue;
       calledFromPages.add(name);
       if (isStorefront) callers.set(name, (callers.get(name) ?? 0) + 1);
@@ -285,6 +289,11 @@ function inventory(repoDir: string): SourceInventory {
     `${pages.length} page template(s) under Pages/, ${queries.length} Storefront API GraphQL quer(ies) under Queries/ — the target's Wake commerce loaders replace the queries; read them for which fields each page needs.`,
   ];
   if (settingsNote) notes.push(settingsNote);
+  if (unreadablePages.length > 0) {
+    notes.push(
+      `${unreadablePages.length} page template(s) could not be read; components only they call may be missing: ${unreadablePages.join("; ")}.`,
+    );
+  }
   if (registry.length > 0) {
     notes.push(
       `${registry.length} site-editor component(s) in Configs/settings.json components_registry — their \`props\` IS the CMS schema. Translate it, do not redesign it.`,

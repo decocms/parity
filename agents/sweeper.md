@@ -23,7 +23,7 @@ candidate"). Then you also receive:
 - `plan_path` — `.parity/migration-plan.json`. A component whose row is `as-is`, `upgrade`,
   `skipped` or `vanished` is a user decision: no finding about it differing from prod (an
   `upgrade` only against its `reference`). Rubric: "Migration findings" in
-  `skills/board-task-writing/SKILL.md`.
+  `${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md`.
 - `target_repo` — the migrated repo's checkout, read-only for you. Its `tests/qa/` is where your
   regression specs end up: write them to `<run_dir>/specs/` as always (the card embeds them), and
   whoever fixes the card (`fixer` or the board's Super Agent) commits the spec there with the fix.
@@ -39,7 +39,7 @@ agent with a browser and judgement can do:
    the click, the network blinked. A card that says "cart total went negative" and did not is
    worse than no card: it spends the client's trust. Reproduce every issue in `report.json` with
    `severity` critical, high or medium, in a fresh browser (Playwright MCP). Confirmed → keep it,
-   and rewrite it the way `skills/board-task-writing/SKILL.md` says a card must read — it becomes
+   and rewrite it the way `${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md` says a card must read — it becomes
    a task the board's agent works alone: `reproduction` as numbered steps a person can follow,
    `details` as expected/actual with the exact failing URL / request / value (pull the URL from
    the network tab when the finding is a bare console line), and a `suggestedFix` if you can see

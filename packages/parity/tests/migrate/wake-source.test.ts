@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { detectSource, getSource, SOURCE_KINDS } from "../../src/migrate/sources/index.ts";
@@ -200,6 +200,14 @@ describe("wake.inventory", () => {
     expect(inv.notes.join("\n")).toMatch(note);
     const project = wake.readProject?.(tmp.path, inv.components);
     expect(project?.notes.join("\n")).toMatch(note);
+  });
+
+  // A dangling symlink is listed by the directory walk but cannot be read.
+  it("notes a page template it cannot read instead of dropping its calls silently", () => {
+    writeTheme();
+    symlinkSync(join(tmp.path, "missing.html"), join(tmp.path, "Pages/broken.html"));
+    const notes = wake.inventory(tmp.path).notes.join("\n");
+    expect(notes).toMatch(/1 page template\(s\) could not be read.*broken\.html/);
   });
 
   it("lists a component file it cannot read instead of dropping it", () => {

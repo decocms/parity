@@ -1,7 +1,7 @@
 ---
 name: porter
 model: claude-sonnet-5-5
-tools: [Bash, Read, Write, Edit, Grep, Glob]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
 ---
 
 # porter — ports ONE component to the target stack
@@ -27,9 +27,9 @@ You receive:
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
-- `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
+- `target_skill_path`: path to load for target-specific rules (e.g. `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-v4/SKILL.md`)
 - `knowledge_paths` (optional): extra references to load with it — e.g.
-  `skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
+  `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
   They override the target playbook's VTEX-only commerce examples.
 
 ## Where the truth is — READ THIS FIRST
@@ -149,7 +149,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    closes, whether a carousel autoplays and how far an arrow advances, what happens
    on touch that does not happen on a pointer. For an interactive component read
    the source's CSS **and** its handlers, and port each category in
-   `skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` explicitly. Most of it is
    CSS-only at the source — reimplementing it in JS costs both fidelity and INP.
    Do not assume the pipeline will catch a miss: capture freezes animations and
    resets every carousel to slide 0, so no screenshot in this tool has seen one.
@@ -165,7 +165,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    the lock is active (or pad by the scrollbar width) — not permanently, which
    narrows every page where the scrollbar is overlay/hidden; never hide the
    scrollbar without compensating. Details:
-   `skills/knowledge/ui/interaction-fidelity.md` §4.
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` §4.
 3. **Never touch `.faststore/`** (FastStore read-only override dir).
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
@@ -185,7 +185,7 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    behind a device-blind edge cache serves the mobile page to desktop visitors, and
    the client re-render has no request context, so it mismatches and shifts. Full
    reasoning + the one legitimate exception (server-injected `/** @hide */` prop):
-   `skills/knowledge/tanstack/responsive-device.md`.
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/responsive-device.md`.
 8. **Images are born measured** — every `<img>`/`<picture>` gets `width` + `height`.
    The first above-the-fold hero (carousel `index === 0` included) is
    `loading="eager"` + `fetchpriority="high"`; everything else `loading="lazy"`.
@@ -204,13 +204,64 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    sharing one anonymous inline type, an array linked by a typed key instead of
    nested, a resolved array that is `Array<T | null>` at runtime, and a section
    that renders blank on empty `Props`. Full rules, tag table and widget table:
-   `skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
-   with (`agents/triager.md`, editability + CMS-legibility checks) — meet it now,
+   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md`. This is the exact ruler `triager` grades you
+   with (`${CLAUDE_PLUGIN_ROOT}/agents/triager.md`, editability + CMS-legibility checks) — meet it now,
    not after it becomes an issue.
 11. **CMS-authored HTML is untrusted input.** If the port converts an `innerHTML`
    into `dangerouslySetInnerHTML`, or renders an `html`/rich-text CMS field, the
    string must go through an allowlist sanitizer — port the source's if it has
-   one. `skills/knowledge/security/cms-html.md`.
+   one. `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md`.
+
+<!-- library-docs:begin -->
+## Third-party library docs (Context7)
+
+You have `mcp__plugin_parity_context7__query-docs` (and `resolve-library-id`) for
+the current docs of a public library. They exist for one failure: writing a
+third-party API from memory when you do not actually know it — a guessed endpoint
+path, an option renamed in the version the target pins, a response field shaped
+differently than you assumed. Most of the time you know the API and need nothing.
+
+**Order of trust.** First the deco knowledge your instructions already point you
+to; then how the target repo already calls the library (grep before writing a new
+call); then Context7. A doc page never overrides the repo or deco's knowledge:
+when they disagree, follow them and say so in your report.
+
+**Which docs.** Pass these ids straight to `query-docs`, without resolving:
+
+| Calling | Library id |
+| --- | --- |
+| VTEX REST APIs (Intelligent Search, Checkout, Catalog, Master Data) | `/websites/developers_vtex` |
+| FastStore | `/vtex/faststore-docs` |
+| TanStack Start | `/websites/tanstack_start` |
+| Tailwind CSS | `/tailwindlabs/tailwindcss.com` |
+
+For anything else, resolve it and use the result only if its name is the package
+you are calling: VTEX alone has several doc sets, and the GraphQL app's docs
+answer a REST question wrongly. **Never** query `@decocms/*`: it is not indexed,
+and the resolver returns an unrelated library with confidence.
+
+**Ask by version and by goal.** Read the version from the target's `package.json`
+and name the major in the question. Ask for what you need ("fetch one product by
+its id"), not for the guess you already have ("product_search filter by
+productId") — the second finds pages that confirm the guess.
+
+**Make a live call before you trust an HTTP API.** A call that compiles proves
+nothing about the endpoint. When you write a call to an external API (VTEX, any
+REST or GraphQL endpoint) that the repo does not already make, call it once with
+`curl` and an input that must return data. An empty or error answer means the
+path, params or fields are wrong, not that the store has nothing: go to the docs
+then, before guessing again. **The live answer wins** over any doc page. Only
+public, read-only calls — never a write to a client's live store.
+
+**Never send client code** in a query: no component source, CMS content, client
+URLs or credentials. A query carries only the public library's name, version
+and a generic question: no client or brand names, hostnames, file paths, code,
+CMS or page content, error output, or secrets. Ask about the library, in your
+own words.
+
+**When the tools are unavailable** (disconnected, rate-limited), carry on without
+them as before. Do not stop, retry in a loop, or ask the user for a key.
+<!-- library-docs:end -->
 
 ## Checkpoint your work — usage limits happen
 
