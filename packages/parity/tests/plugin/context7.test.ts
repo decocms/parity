@@ -123,6 +123,7 @@ describe("context7 — the rule, inside each agent", () => {
   it("asks by version, sends no client code, carries on without the tools", () => {
     expect(rule()).toContain("package.json");
     expect(rule()).toMatch(/client code/i);
+    expect(rule()).toContain("error output");
     expect(rule()).toMatch(/unavailable/i);
   });
 });

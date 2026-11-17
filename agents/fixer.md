@@ -197,7 +197,10 @@ then, before guessing again. **The live answer wins** over any doc page. Only
 public, read-only calls — never a write to a client's live store.
 
 **Never send client code** in a query: no component source, CMS content, client
-URLs or credentials. Ask about the library, in your own words.
+URLs or credentials. A query carries only the public library's name, version
+and a generic question: no client or brand names, hostnames, file paths, code,
+CMS or page content, error output, or secrets. Ask about the library, in your
+own words.
 
 **When the tools are unavailable** (disconnected, rate-limited), carry on without
 them as before. Do not stop, retry in a loop, or ask the user for a key.
