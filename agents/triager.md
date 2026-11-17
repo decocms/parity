@@ -54,7 +54,7 @@ Also skip by platform:
   same way on two sibling fields sharing one inline type, on an array linked by
   a typed key, on an array consumed without compacting, and on a section that
   renders blank with no content. Grade those against
-  `skills/knowledge/cms/props.md` wherever the target's schema lives.
+  `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md` wherever the target's schema lives.
 - Checks 16 and 17 read the same decofile model plus the migration's stubbed deco
   types — **skip both when `platform === "faststore-v4"`**. Checks 18 and 19 are
   platform-agnostic.
@@ -210,7 +210,7 @@ one call that makes a real gap invisible, and it is not yours to make.
       `/video/i` and which carries no `@format` and no widget type alias. It
       renders as a text box asking a merchant for a URL or a hex string. File
       `medium`, category `content`. `@hide`/`@ignore` on the prop exempts it.
-      Widget/format table: `skills/knowledge/cms/props.md`.
+      Widget/format table: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md`.
 
     The four checks below are schema *shape* problems that no screenshot or
     HTML diff can see. File them on **any** platform, against whatever the
@@ -257,14 +257,14 @@ one call that makes a real gap invisible, and it is not yours to make.
     desktop visitors) plus a hydration mismatch, and it never re-evaluates on resize
     or SPA nav. Issue `high`, `category: "runtime"`: replace with a CSS branch
     (`md:hidden` / `hidden md:flex`, `<picture>` + `<source media>`). Point at
-    `skills/knowledge/tanstack/responsive-device.md`; do not restate the fix.
+    `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/responsive-device.md`; do not restate the fix.
     A server-injected `/** @hide */` prop from `registerSectionLoaders` is the
     legitimate form — do NOT file against that.
 15. **N+1 in a loader** (any stage): grep `src/loaders/` and section loaders for an
     `await` on an API call inside `.map(`/`for (`/`forEach(` — one request per
     product before the first byte. Issue `high`, `category: "performance"`, naming
     the endpoint and the multiplier (24-item shelf = 24 calls). Point at
-    `skills/knowledge/perf/n-plus-1.md`, which has the "is this data already in the
+    `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/n-plus-1.md`, which has the "is this data already in the
     product object?" table — most of these delete rather than batch.
 
 16. **A conditional prop resolved on every request** (polish; deco/TanStack
@@ -278,7 +278,7 @@ one call that makes a real gap invisible, and it is not yours to make.
     result. Measured on a real PDP: a 404-fallback shelf backed by a full-text
     search cost 1703ms of the eager critical path of every product page. Issue
     `high`, `category: "performance"`, naming the prop and the loader it reaches.
-    Point at `skills/knowledge/perf/render-location.md`.
+    Point at `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/render-location.md`.
 17. **`asResolved` / `isDeferred` declared as no-ops** (polish; deco/TanStack
     target): grep `src/types/deco.ts` (or wherever the migration stubbed the deco
     types) for `asResolved` returning its argument and `isDeferred` returning
@@ -294,7 +294,7 @@ one call that makes a real gap invisible, and it is not yours to make.
     `_gl`) is a MISS on both. Find the site's denylist (a `blockedQs`-style list)
     and check it is used twice: once for the edge/CDN key and once to canonicalize
     loader props. Applied to neither, or to only one → issue `medium`,
-    `category: "performance"`. Point at `skills/knowledge/perf/edge-caching.md`.
+    `category: "performance"`. Point at `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/edge-caching.md`.
 19. **JSON-LD with a `@type` outside schema.org** (polish; any platform): grep the
     SEO sections for the objects pushed into `ld+json` and flag any `@type` that is
     not a real schema.org type — a plural invented for a list is the tell
@@ -312,7 +312,7 @@ one call that makes a real gap invisible, and it is not yours to make.
     `DISABLE_ANIMATIONS_CSS` into every capture and
     `engine/carousel-stabilizer.ts` resets every carousel to slide 0, so no
     screenshot has ever seen an animation or an autoplay. Read the ported
-    component against `skills/knowledge/ui/interaction-fidelity.md` and file
+    component against `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` and file
     what is structurally absent in cand. The ones worth a `medium` or better,
     because each is a complaint that arrives after sign-off:
     - **Overlay with no body scroll lock**, or a lock that is not
@@ -347,13 +347,13 @@ one call that makes a real gap invisible, and it is not yours to make.
     ends the block. If **prod sanitises and cand does not**, that is a
     regression the migration introduced and should be titled as one. File
     `high`, `category: "content"`, naming the sink's file:line and the field
-    that feeds it. Point at `skills/knowledge/security/cms-html.md`. A
+    that feeds it. Point at `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md`. A
     developer-authored constant is not a finding.
 
 ## Output
 
 Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the shared QA shape that
-`parity qa file` puts on the board (rubric: `skills/board-task-writing/SKILL.md`):
+`parity qa file` puts on the board (rubric: `${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md`):
 
 ```json
 { "id": "triage:<kind>:<page>:<component-slug>", "severity": "critical|high|medium|low",
