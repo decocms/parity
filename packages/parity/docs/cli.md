@@ -104,7 +104,8 @@ CLI summary and the HTML report show them next to the score rather than in a foo
 
 | caveat | Why it matters |
 | --- | --- |
-| `cand-dev-server` / `prod-dev-server` | A dev server has no minification and no edge cache — vitals, cache and bundle numbers are not comparable to production |
+| `cand-dev-server` / `prod-dev-server` | A dev server has no minification and no edge cache — vitals, cache and bundle numbers are not comparable to production. For cand, the cache, network-volume, vitals, Lighthouse-performance and CLS findings are filed `inconclusive` (kept, out of the score) when the captures also show the dev toolchain (`/@vite/client`, HMR, raw `/src/*.tsx`…) |
+| `cand-local-build` (info) | cand is on localhost but the captures show no dev toolchain: a production build served locally. Its findings are judged like any remote host's |
 | `paths-differ` | Paired pages live at different paths, so the visual module is comparing different content, not two renderings of the same thing |
 | `llm-disabled` | Top-issue ranking fell back to the deterministic merge. The visual module does not use an LLM and ran normally |
 | `checks-skipped` | A skipped check is not a passing check |

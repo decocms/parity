@@ -1,5 +1,6 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { captureKey } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -76,11 +77,16 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
     }
   }
 
-  const status: CheckResult["status"] = issues.some(
-    (i) => i.severity === "critical" || i.severity === "high",
+  // CLS on a dev server includes the flash of unstyled content while HMR-injected CSS lands, a
+  // shift a production build does not have; every finding here is a cand CLS read.
+  const reported = isCandDevServer(ctx.candPages, ctx.candIsProduction)
+    ? issues.map(asDevServerInconclusive)
+    : issues;
+  const status: CheckResult["status"] = reported.some(
+    (i) => !i.inconclusive && (i.severity === "critical" || i.severity === "high"),
   )
     ? "fail"
-    : issues.length > 0
+    : reported.length > 0
       ? "warn"
       : "pass";
 
@@ -89,8 +95,8 @@ export function cookieCepModalCls(ctx: CheckContext): CheckResult {
     status,
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${issues.length} issue(s)`,
-    issues,
+    summary: `${reported.length} issue(s)`,
+    issues: reported,
   };
 }
 
