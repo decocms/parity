@@ -854,7 +854,8 @@ export type SeoSummary = z.infer<typeof SeoSummary>;
 
 export const Verdict = z.object({
   /**
-   * `inconclusive` means the run measured nothing — zero checks executed, which is what a
+   * `inconclusive` means the run measured too little to say pass: zero checks executed, too few
+   * judged, or an in-scope check compared nothing (`notJudgedInScope`). Zero checks is what a
    * partial/timed-out run produces. It is deliberately neither `pass` (the old behaviour: an empty
    * issue list scored 100, so a run that collapsed in the launch phase reported a perfect result)
    * nor `fail` (which claims divergences were found). `score` is 0 in that state and carries no
@@ -878,6 +879,14 @@ export const Verdict = z.object({
   checksPassed: z.number(),
   checksFailed: z.number(),
   checksSkipped: z.number(),
+  /** Checks that actually judged something (pass/warn/fail with units compared). Additive. */
+  checksJudged: z.number().optional(),
+  /**
+   * In-scope checks that compared nothing ("nothing compared": a side unjudgeable, no comparable
+   * pair). Not the same as a skip for a flow/module nobody asked for. Any entry here, or fewer
+   * than `MIN_JUDGED` judged checks, keeps a run from reading `pass` (it is `inconclusive`).
+   */
+  notJudgedInScope: z.array(z.string()).optional(),
   /**
    * Module names (M3 module selection) that contributed to this verdict's
    * score — populated when the verdict came from `computeCompositeVerdict`

@@ -569,7 +569,7 @@ export function evaluateFailOnGate(
     return {
       exitCode: 1,
       message:
-        "\n  ✖ run inconclusivo — nenhum check executou ou as páginas pedidas não foram medidas; não há resultado para aprovar — exit 1",
+        "\n  ✖ run inconclusivo — nenhum check executou, poucos julgaram, algum check no escopo não comparou nada, ou as páginas pedidas não foram medidas; não há resultado para aprovar — exit 1",
     };
   }
   const blocking = allIssues.filter((i) => failOn.includes(i.severity));
@@ -2727,7 +2727,9 @@ function printSummary(
     // dangerous, since `100/100` got quoted as a result.
     const why = run.pagePairs?.some((p) => !p.match)
       ? "the requested --pages were not measured (table below)"
-      : "nothing was measured (0 checks ran)";
+      : verdict.checksRun > 0
+        ? `too little was judged (${verdict.checksJudged ?? 0} of ${verdict.checksRun} checks)`
+        : "nothing was measured (0 checks ran)";
     console.log(`  ${emoji}  parity INCONCLUSIVE · ${why}`);
   } else {
     // Raw beside the headline, not instead of it: the headline is remaining work, the raw number
@@ -2737,6 +2739,11 @@ function printSummary(
       : "";
     console.log(
       `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,
+    );
+  }
+  if (verdict.notJudgedInScope?.length) {
+    console.log(
+      `     ${chalk.yellow("⚠")} in scope but nothing compared: ${verdict.notJudgedInScope.join(", ")}`,
     );
   }
   for (const e of run.acceptedFindings?.stale ?? []) {

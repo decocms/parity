@@ -230,7 +230,7 @@ Console + vitals + SEO + images on ONE url, no comparison. Lighter than `e2e`
 ## Reading the result
 
 `parity-output/runs/<latest>/report.json`:
-- `verdict.score` (0–100), `verdict.status` (`pass|warn|fail`)
+- `verdict.score` (0–100), `verdict.status` (`pass|warn|fail|inconclusive`; inconclusive = too little judged, see `verdict.notJudgedInScope`)
 - `topIssues` (one per root cause, by severity then breadth; first 5 actionable), `visualDiff.parityOk` (bool)
 
 Score bands: <60 significant gaps · 60–79 drift · 80–94 fine-grained · 95–97

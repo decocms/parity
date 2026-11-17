@@ -148,6 +148,42 @@ function measuredNothing(checks: CheckResult[]): boolean {
   return checks.length === 0;
 }
 
+/**
+ * How many checks must have actually judged something (pass/warn/fail) before a run may read
+ * `pass`. A real `--flows plp` run reported "pass 100" with 2 of 15 checks judged: the other 13
+ * were `skipped` and a skip never touched status or score, so the score said "nothing found"
+ * about a run that had looked at almost nothing. Capped at the number of checks that ran
+ * (`coverage`), so a deliberately narrow run (`--only vitals`, one check) is held to what it asked
+ * for, not to a floor it could never reach.
+ */
+export const MIN_JUDGED = 3;
+
+/**
+ * What a run actually judged, from the checks alone.
+ *
+ * A `skipped` check is two different things and only one is a hole. Out of scope (the flow or
+ * module was not requested: `--flows none` skips every flow check with "não estava no escopo do
+ * run") carries no counts at all. In scope but unjudgeable (plp-sorting reading a client-rendered
+ * listing, first-viewport-ssr with no comparable pair) went through `unitCounts` and says
+ * `compared: 0`. That structured signal — not the summary text — is what separates them, so the
+ * per-fix loop (`--flows none`) keeps its flow skips neutral while the plp case counts against.
+ */
+export function coverage(checks: CheckResult[]): { judged: number; notJudgedInScope: string[] } {
+  const notJudgedInScope = checks
+    .filter((c) => c.compared === 0 && c.status !== "fail")
+    .map((c) => c.name);
+  const judged = checks.filter(
+    (c) => c.status !== "skipped" && !notJudgedInScope.includes(c.name),
+  ).length;
+  return { judged, notJudgedInScope };
+}
+
+function lacksCoverage(checks: CheckResult[], cov: ReturnType<typeof coverage>): boolean {
+  return (
+    cov.notJudgedInScope.length > 0 || cov.judged < Math.min(MIN_JUDGED, Math.max(1, checks.length))
+  );
+}
+
 export function computeVerdict(
   checks: CheckResult[],
   issues: Issue[],
@@ -164,13 +200,16 @@ export function computeVerdict(
   const pagesAnalyzed = opts?.pagesAnalyzed ?? derivePagesAnalyzed(checks, issues);
   let { score } = computeScore(issues, { pagesAnalyzed });
 
+  const cov = coverage(checks);
   const status: Verdict["status"] = measuredNothing(checks)
     ? "inconclusive"
     : counts.critical > 0 || checksFailed > 0
       ? "fail"
       : counts.high > 0 || checksWarn > 0
         ? "warn"
-        : "pass";
+        : lacksCoverage(checks, cov)
+          ? "inconclusive"
+          : "pass";
   if (capTriggers(checks, issues).length > 0) score = Math.min(score, FAIL_SCORE_CAP);
   if (status === "inconclusive") score = 0;
 
@@ -187,6 +226,8 @@ export function computeVerdict(
     checksPassed,
     checksFailed,
     checksSkipped,
+    checksJudged: cov.judged,
+    notJudgedInScope: cov.notJudgedInScope,
   };
 }
 
@@ -334,13 +375,18 @@ export function computeCompositeVerdict(
   const nothingMeasured = weightSum === 0 || measuredNothing(checks);
   let score = nothingMeasured ? 0 : Math.round(weightedScoreSum / weightSum);
 
+  const cov = coverage(checks);
   const status: Verdict["status"] = nothingMeasured
     ? "inconclusive"
     : counts.critical > 0 || checksFailed > 0 || moduleVerdicts.some((mv) => mv.status === "fail")
       ? "fail"
       : counts.high > 0 || checksWarn > 0 || moduleVerdicts.some((mv) => mv.status === "warn")
         ? "warn"
-        : "pass";
+        : lacksCoverage(checks, cov)
+          ? "inconclusive"
+          : "pass";
+  // Same convention as `measuredNothing`: an inconclusive verdict carries no score.
+  if (status === "inconclusive") score = 0;
   if (!nothingMeasured && capTriggers(checks, issues).length > 0) {
     score = Math.min(score, FAIL_SCORE_CAP);
   }
@@ -358,6 +404,8 @@ export function computeCompositeVerdict(
     checksPassed,
     checksFailed,
     checksSkipped,
+    checksJudged: cov.judged,
+    notJudgedInScope: cov.notJudgedInScope,
     modulesRun: moduleVerdicts.map((mv) => mv.module).sort(),
   };
 }

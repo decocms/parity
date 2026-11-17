@@ -132,9 +132,16 @@ function renderDashboard(run: Run): string {
       ${renderAcceptedFindings(run)}
       <div class="verdict-sub">${
         inconclusive
-          ? "Nothing was measured — 0 checks ran, so this run says nothing about parity."
+          ? v.checksRun > 0
+            ? `Too little was judged (${v.checksJudged ?? 0} of ${v.checksRun} checks) — this run does not show parity.`
+            : "Nothing was measured — 0 checks ran, so this run says nothing about parity."
           : `${blocking} blocking issue${blocking !== 1 ? "s" : ""} ${critical > 0 ? `(${critical} critical)` : ""}`
       }</div>
+      ${
+        v.notJudgedInScope?.length
+          ? `<div class="verdict-sub" style="color:var(--state-warn)">In scope but nothing compared: ${esc(v.notJudgedInScope.join(", "))}</div>`
+          : ""
+      }
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>
