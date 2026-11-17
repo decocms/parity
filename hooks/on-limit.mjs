@@ -20,7 +20,15 @@ import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeMigration, emit } from "./lib/state.mjs";
+import { activeMigration, conductorApplies, emit } from "./lib/state.mjs";
+import {
+  currentLabel,
+  DEFAULT_WINDOW_MS,
+  markLimited,
+  parseResetMs,
+  poolDir,
+  poolLabels,
+} from "./lib/token-pool.mjs";
 
 const MAX_ATTEMPTS = 12;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -68,6 +76,35 @@ if (attempts > MAX_ATTEMPTS) {
   done();
 }
 
+// Opt-in token failover (see lib/token-pool.mjs): only a usage limit says THIS
+// account is spent; an outage (server_error) is not per-account. The docs name
+// the fields `error` / `last_assistant_message`; the older names are kept as
+// fallbacks. Which label was running is recorded in paused.json so the resumer
+// never has to guess. Not applicable where the resumer goes through Conductor.
+let tokenLabel;
+try {
+  const dir = poolDir();
+  const labels = poolLabels(dir);
+  const kind = input.error ?? input.error_type;
+  if (
+    labels.length &&
+    kind === "rate_limit" &&
+    !conductorApplies(process.env, process.env.CONDUCTOR_SESSION_ID)
+  ) {
+    const label = currentLabel(dir, labels, process.env.CLAUDE_CODE_OAUTH_TOKEN);
+    if (label) {
+      const now = Date.now();
+      const text = [input.last_assistant_message, input.error_details, input.error_message].join(
+        " ",
+      );
+      markLimited(dir, label, parseResetMs(text, now) ?? now + DEFAULT_WINDOW_MS);
+      tokenLabel = label;
+    }
+  }
+} catch {
+  /* fail open: no pool behaviour, today's wait-and-probe */
+}
+
 try {
   const paused = {
     at: new Date().toISOString(),
@@ -75,6 +112,7 @@ try {
     conductorSessionId: process.env.CONDUCTOR_SESSION_ID,
     cwd: input.cwd || process.cwd(),
     ...info,
+    ...(tokenLabel ? { tokenLabel } : {}),
   };
   const write = (data) => writeFileSync(pausedFile, `${JSON.stringify(data, null, 2)}\n`);
   // Written before the spawn so the resumer never reads a stale marker; the
