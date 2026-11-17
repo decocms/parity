@@ -207,20 +207,26 @@ interface OrderedFetchResult {
 }
 
 async function fetchOrderedHrefs(url: string): Promise<OrderedFetchResult> {
-  try {
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-      },
-      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
-    });
-    if (res.status !== 200) return { status: res.status, hrefs: [], html: "" };
-    const html = await res.text();
-    return { status: 200, hrefs: extractOrderedProductHrefs(html), html };
-  } catch {
-    return { status: 0, hrefs: [], html: "" };
+  // One retry on a THROWN error (never on a status): a local candidate's server closes idle
+  // keep-alive sockets, and the first request on a stale one fails with ECONNRESET. Seen on the
+  // real pair, where it turned a listing that answers 200 into "fetch failed" for the whole check.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        },
+        signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
+      });
+      if (res.status !== 200) return { status: res.status, hrefs: [], html: "" };
+      const html = await res.text();
+      return { status: 200, hrefs: extractOrderedProductHrefs(html), html };
+    } catch {
+      /* retry once */
+    }
   }
+  return { status: 0, hrefs: [], html: "" };
 }
 
 function withQuery(url: string, queryStr: string): string {
