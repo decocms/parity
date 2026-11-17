@@ -5,17 +5,20 @@ import type {
   FirstViewportProbe,
   NetworkEntry,
   PageCapture,
+  ScrollGrowth,
   Side,
   Viewport,
   WebVitalStat,
   WebVitals,
   WebVitalsStats,
 } from "../types/schema.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { readFirstViewportProbe } from "./first-viewport-probe.ts";
+import { summarizeScrollGrowth } from "./scroll-growth.ts";
 import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
 
@@ -759,6 +762,8 @@ export interface ScrollFullPageResult {
   finalHeight: number;
   stableAtEnd: boolean;
   durationMs: number;
+  /** Absent when the browser-side loop did not report heights (never a claim of "bounded"). */
+  growth?: ScrollGrowth;
 }
 
 /**
@@ -786,6 +791,14 @@ export interface ScrollFullPageResult {
  *    (lets each shelf land its fetch before scrolling past)
  *  - Exits cleanly once the page is stable AND we've reached the bottom
  *  - Bounded by `budgetMs` so a misbehaved infinite-feed page can't hang
+ *
+ * **Pages that append on scroll** (infinite scroll) never reach "stable": every arrival of the
+ * bottom triggers the next batch. The loop counts growth events (height rising by whole rows
+ * while at the bottom, `TOLERANCES.scrollGrowth`) and stops at the cap, without scrolling on or
+ * waiting for more. The unit is events and not time on purpose: how many batches land in N
+ * seconds is the server's speed and the machine's load, so a time stop gives two sides (or two
+ * runs of one side) different pages, which is the non-determinism this exists to remove. Stopping
+ * after the same number of batches does not.
  */
 export async function scrollFullPage(
   page: Page,
@@ -804,6 +817,13 @@ export async function scrollFullPage(
   const W = quick
     ? { step: 250, stableN: 2, stable: 300, bottom: 300, top: 100 }
     : { step: 400, stableN: 3, stable: 500, bottom: 1500, top: 700 };
+  const G = {
+    share: TOLERANCES.scrollGrowth.minGrowthViewportShare.value,
+    cap: quick
+      ? TOLERANCES.scrollGrowth.gateCapEvents.value
+      : TOLERANCES.scrollGrowth.captureCapEvents.value,
+    interactive: INTERACTIVE_SELECTOR,
+  };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
   // helper when you declare named arrow functions (`const foo = () => ...`)
@@ -812,66 +832,125 @@ export async function scrollFullPage(
   // and `.catch` eats it silently. Bug history shows this exact failure
   // pattern took two debug rounds to isolate — avoid named arrow consts
   // here and inline the work directly.
-  const result = await page.evaluate(async (a: { budget: number; w: typeof W }) => {
-    const budget = a.budget;
-    const w = a.w;
-    // SKELETON_SELECTOR_INLINE — keep in sync with module-level SKELETON_SELECTOR
-    const SK =
-      "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
-    const innerStart = Date.now();
+  const result = await page.evaluate(
+    async (a: { budget: number; w: typeof W; g: typeof G }) => {
+      const budget = a.budget;
+      const w = a.w;
+      const g = a.g;
+      // SKELETON_SELECTOR_INLINE — keep in sync with module-level SKELETON_SELECTOR
+      const SK =
+        "[aria-busy='true'],[data-skeleton],[data-loading='true'],.skeleton,[class*='skeleton' i],[class*='Skeleton'],[class*='shimmer' i],.animate-pulse,.placeholder-shimmer,.react-loading-skeleton";
+      const innerStart = Date.now();
 
-    let y = 0;
-    let prevHeight = 0;
-    let stableTicks = 0;
-    let steps = 0;
-    const STABLE_THRESHOLD = w.stableN;
+      let y = 0;
+      let prevHeight = 0;
+      let stableTicks = 0;
+      let steps = 0;
+      const STABLE_THRESHOLD = w.stableN;
+      // One [height, was this tick's scroll position at the bottom of the previous tick's document]
+      // per tick, and the first height read at all (see ScrollGrowth).
+      const reads: Array<[number, boolean]> = [];
+      let lastHeight = 0;
+      let initialHeight = 0;
+      let growth = 0;
+      let stoppedBy: "end" | "cap" | "budget" = "budget";
 
-    while (budget - (Date.now() - innerStart) > 2000) {
-      window.scrollTo(0, y);
-      steps++;
-      await new Promise<void>((r) => setTimeout(r, w.step));
+      while (budget - (Date.now() - innerStart) > 2000) {
+        window.scrollTo(0, y);
+        steps++;
+        await new Promise<void>((r) => setTimeout(r, w.step));
 
-      // Inter-step skeleton wait — give this section's lazy fetch a chance
-      // to land BEFORE we scroll past. Cap per step at 1500ms.
-      const stepWaitStart = Date.now();
-      while (
-        document.querySelectorAll(SK).length > 0 &&
-        Date.now() - stepWaitStart < 1500 &&
-        budget - (Date.now() - innerStart) > 1000
-      ) {
-        await new Promise<void>((r) => setTimeout(r, 200));
-      }
-
-      const height = document.documentElement.scrollHeight;
-      const viewport = window.innerHeight;
-      if (y + viewport >= height - 50) {
-        if (height === prevHeight) {
-          stableTicks++;
-          if (stableTicks >= STABLE_THRESHOLD) break;
-        } else {
-          stableTicks = 0;
-          prevHeight = height;
+        // Inter-step skeleton wait — give this section's lazy fetch a chance
+        // to land BEFORE we scroll past. Cap per step at 1500ms.
+        const stepWaitStart = Date.now();
+        while (
+          document.querySelectorAll(SK).length > 0 &&
+          Date.now() - stepWaitStart < 1500 &&
+          budget - (Date.now() - innerStart) > 1000
+        ) {
+          await new Promise<void>((r) => setTimeout(r, 200));
         }
-        await new Promise<void>((r) => setTimeout(r, w.stable));
-      } else {
-        y = Math.min(y + Math.max(viewport * 0.8, 600), height);
+
+        const height = document.documentElement.scrollHeight;
+        const viewport = window.innerHeight;
+        if (!initialHeight) initialHeight = height;
+        // Growth only counts when this tick scrolled to the bottom of the document as last measured:
+        // that is content the SCROLL asked for. A shelf landing mid-page as it comes into view also
+        // raises the height, but it is not a feed; and the height is compared tick to tick, not only
+        // when `at the bottom` below is true, because a feed that answers faster than one step has
+        // already grown past the viewport by the time it is measured, so "at the bottom" is never
+        // observed and the loop would chase it until the budget ends.
+        const bottomBefore = lastHeight > 0 && y + viewport >= lastHeight - 50;
+        reads.push([height, bottomBefore]);
+        // Same rule as countGrowthEvents (engine/scroll-growth.ts), which cannot be imported here.
+        if (bottomBefore && height - lastHeight >= viewport * g.share) {
+          growth++;
+          if (growth >= g.cap) {
+            stoppedBy = "cap";
+            break;
+          }
+        }
+        lastHeight = height;
+        if (y + viewport >= height - 50) {
+          if (height === prevHeight) {
+            stableTicks++;
+            if (stableTicks >= STABLE_THRESHOLD) {
+              stoppedBy = "end";
+              break;
+            }
+          } else {
+            stableTicks = 0;
+            prevHeight = height;
+          }
+          await new Promise<void>((r) => setTimeout(r, w.stable));
+        } else {
+          y = Math.min(y + Math.max(viewport * 0.8, 600), height);
+        }
       }
-    }
 
-    const finalHeight = document.documentElement.scrollHeight;
-    window.scrollTo(0, finalHeight);
-    await new Promise<void>((r) => setTimeout(r, w.bottom));
-    window.scrollTo(0, 0);
-    await new Promise<void>((r) => setTimeout(r, w.top));
+      const finalHeight = document.documentElement.scrollHeight;
+      // Counted now, before the waits below let an in-flight batch land: the bounded snapshot.
+      const interactiveAtStop = document.querySelectorAll(g.interactive).length;
+      // At the cap the bottom is exactly where the next batch is triggered: do not go back to it.
+      if (stoppedBy !== "cap") {
+        window.scrollTo(0, finalHeight);
+        await new Promise<void>((r) => setTimeout(r, w.bottom));
+      }
+      window.scrollTo(0, 0);
+      await new Promise<void>((r) => setTimeout(r, w.top));
 
-    return { steps, finalHeight, stableAtEnd: stableTicks >= STABLE_THRESHOLD };
-  }, { budget: budgetMs, w: W });
+      return {
+        steps,
+        finalHeight,
+        stableAtEnd: stableTicks >= STABLE_THRESHOLD,
+        reads: reads.slice(0, 500),
+        viewportPx: window.innerHeight,
+        initialHeight,
+        interactiveAtStop,
+        stoppedBy,
+      };
+    },
+    { budget: budgetMs, w: W, g: G },
+  );
 
   return {
     steps: result.steps,
     finalHeight: result.finalHeight,
     stableAtEnd: result.stableAtEnd,
     durationMs: Date.now() - start,
+    ...(Array.isArray(result.reads)
+      ? {
+          growth: summarizeScrollGrowth({
+            reads: result.reads,
+            viewportPx: result.viewportPx,
+            initialHeight: result.initialHeight,
+            finalHeight: result.finalHeight,
+            steps: result.steps,
+            interactiveAtStop: result.interactiveAtStop,
+            stoppedBy: result.stoppedBy,
+          }),
+        }
+      : {}),
   };
 }
 
@@ -1026,6 +1105,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     ...(clickProbe ? { clickProbe } : {}),
     ...(firstViewport ? { firstViewport } : {}),
     ...(gateProbe ? { gateProbe } : {}),
+    ...(scrollGrowth ? { scrollGrowth } : {}),
     ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
   });
 
@@ -1040,6 +1120,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let clickProbe: ClickProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
   let gateProbe: PageCapture["gateProbe"];
+  let scrollGrowth: ScrollGrowth | undefined;
   let html = "";
 
   /**
@@ -1207,6 +1288,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
             ),
           ]);
           if (scrollResult) {
+            scrollGrowth = scrollResult.growth;
             dlog(
               opts.side,
               opts.viewport,

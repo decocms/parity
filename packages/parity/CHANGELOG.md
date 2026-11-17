@@ -111,6 +111,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Pages that append content on scroll no longer make two captures of the same page disagree.**
+  Infinite-scroll listings gave different heights, element counts, srcset tallies and request volumes
+  on every run (batches landing depends on timing), so `visual:height` (up to `high`),
+  `html-structural`, `image-loading-health`, `network-summary-delta` and `parity gate` reported
+  regressions on an unchanged candidate, and a listing at mobile cost 45 s while the scroll chased
+  a page that kept growing. The autoscroll now counts growth events (rises of at least half a
+  viewport while scrolled to the bottom), records `PageCapture.scrollGrowth`, and stops after a
+  fixed number of them (6; 3 in `gate`): events, not time, so both sides stop after the same number
+  of batches. A pair with an unbounded side gets no height finding and its count deltas are
+  inconclusive; `gate` compares the height and interactive count read at the stop only when both
+  captures stopped at the cap, else the cell is `inconclusive`. Older recordings and baselines
+  without the field are judged as before (gate: those two rules are not judged against an
+  unbounded capture).
+* **`html-structural-diff` no longer reports `scripts: 81→7` as `high` on a staging/local candidate
+  without the tag manager.** The inline `<script>`s prod has and the candidate lacks (written by the
+  tag manager and pixels) are set aside and listed in `html-structural:staging-vendors`, as the
+  third-party scripts already were; scripts with a first-party `src` and inline scripts the candidate
+  has more of still count. `--cand-is-production` is unchanged.
+
 * **A dev-server candidate no longer fails the run on numbers the dev server itself produces.**
   `cache-coverage` ("22 cacheable requests are not cached", hit rate down 54 points),
   `network-summary-delta` (request volume 7x prod) and `web-vitals-mobile` were filed live against

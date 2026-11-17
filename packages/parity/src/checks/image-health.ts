@@ -3,6 +3,7 @@ import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 export function imageLoadingHealth(ctx: CheckContext): CheckResult {
@@ -26,10 +27,31 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
       });
     }
 
+    // Both counts below are per-image tallies of the snapshot: on a page that appends content as it
+    // is scrolled they are the number of batches that landed. `failed` above is absolute (a
+    // request that failed is a failure at any batch count) and stays.
+    const unbounded = pairIsUnbounded(pair);
+    const altDelta = candSnap.imageStats.withoutAlt - prodSnap.imageStats.withoutAlt;
+    const srcsetLoss = prodSnap.imageStats.withSrcset - candSnap.imageStats.withSrcset;
     if (
-      candSnap.imageStats.withoutAlt - prodSnap.imageStats.withoutAlt >
-      TOLERANCES.imagesDom.imageAltIncrease.value
+      unbounded &&
+      (altDelta > TOLERANCES.imagesDom.imageAltIncrease.value ||
+        srcsetLoss > TOLERANCES.imagesDom.imageSrcsetLoss.value)
     ) {
+      issues.push({
+        id: `images:unbounded:${pair.key}`,
+        severity: "low",
+        category: "performance",
+        page: pair.key,
+        check: "image-loading-health",
+        inconclusive: true,
+        summary: `Contagens de imagem (alt/srcset) não comparadas em ${pair.key}: a página acrescenta conteúdo ao rolar (prod srcset=${prodSnap.imageStats.withSrcset}, cand srcset=${candSnap.imageStats.withSrcset})`,
+        details: `${UNBOUNDED_NOTE}.`,
+      });
+      continue;
+    }
+
+    if (altDelta > TOLERANCES.imagesDom.imageAltIncrease.value) {
       issues.push({
         id: `images:alt:${pair.key}`,
         severity: "low",
@@ -40,7 +62,6 @@ export function imageLoadingHealth(ctx: CheckContext): CheckResult {
       });
     }
 
-    const srcsetLoss = prodSnap.imageStats.withSrcset - candSnap.imageStats.withSrcset;
     if (srcsetLoss > TOLERANCES.imagesDom.imageSrcsetLoss.value) {
       issues.push({
         id: `images:srcset:${pair.key}`,

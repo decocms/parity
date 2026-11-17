@@ -986,6 +986,18 @@ network/cache modules, and no prod capture.
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
 
+**Pages that append content on scroll** (infinite scroll, load-more-on-scroll). The gate's scroll
+stops after `TOLERANCES.scrollGrowth.gateCapEvents` (3) growth events, i.e. three batches landing
+at the bottom, and does not scroll on or wait for more: a listing costs about what any other page
+costs, and both the baseline and the check stop after the same number of batches however fast the
+server answers. The baseline records how each scroll ended (`scroll.grew`, `stoppedBy`, and the
+height and interactive count read at the moment it stopped). Height and interactive-count rules on
+such a page compare those bounded readings, and only when BOTH captures stopped at the cap; when
+they stopped differently, or the baseline predates the field, those two rules are not judged and
+the cell is `inconclusive` (named in its reason), never `regressed` and never counted as compared.
+Status, errors, HTML size, first-viewport and click-blocker rules still apply. Re-record the
+baseline (`--update-baseline`) to start recording the scroll.
+
 Tolerances are in `src/commands/gate-tolerances.ts`, all `assumed`, not flags: a verdict that
 moves with a flag cannot be compared between runs. A page with **no baseline entry** is judged
 only on absolute signals (2xx, no section crash), reported as `new (no baseline)`, and counted in

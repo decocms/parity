@@ -30,6 +30,7 @@ const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
   ssrSections: ["Header", "Hero"],
   deferredSections: [],
   blockedShare: 0,
+  scroll: null,
   ...o,
 });
 const obs = (e: GateEntry | null, over: Partial<GateObservation> = {}): GateObservation => ({
@@ -230,6 +231,7 @@ describe("--update-baseline refusal and the baseline file", () => {
         ssrSections: null,
         deferredSections: null,
         blockedShare: null,
+        scroll: null,
       });
       // judged on what it has: status, errors, height. A 500px drop is still caught.
       const j = judgeGate({
@@ -532,5 +534,167 @@ describe("the baseline file is JSON a human can read", () => {
     } finally {
       d.cleanup();
     }
+  });
+});
+
+describe("judgeGate: pages that append content on scroll", () => {
+  const sc = (
+    stoppedBy: "end" | "cap" | "budget",
+    stopHeight = 9100,
+    stopInteractive: number | null = 400,
+    grew = true,
+  ) => ({ grew, stoppedBy, stopHeight, stopInteractive });
+  const cell = (cur: Partial<GateEntry>, base: Partial<GateEntry>) =>
+    judgeGate({
+      observations: [obs(entry(cur))],
+      baseline: baseline(entry(base)),
+    });
+
+  // The measured case: the same unchanged candidate, two runs, numbers that moved with the batch count.
+  const measured: Array<[string, Partial<GateEntry>, Partial<GateEntry>]> = [
+    [
+      "search mobile: page height 15102 -> 28498",
+      { pageHeight: 15102, interactive: 900, scroll: sc("cap") },
+      { pageHeight: 28498, interactive: 1700, scroll: sc("cap") },
+    ],
+    [
+      "listing mobile: interactive elements 876 -> 710",
+      { pageHeight: 9000, interactive: 876, scroll: sc("cap") },
+      { pageHeight: 9000, interactive: 710, scroll: sc("cap") },
+    ],
+    [
+      "listing desktop: 13833 -> 23079 px (an 'improvement')",
+      { pageHeight: 13833, interactive: 700, scroll: sc("cap") },
+      { pageHeight: 23079, interactive: 700, scroll: sc("cap") },
+    ],
+  ];
+  it.each(measured)(
+    "%s: both stopped at the cap, so the bounded snapshot is compared and is the same: unchanged",
+    (_n, base, cur) => {
+      const r = cell(cur, base);
+      expect(r.cells[0]).toMatchObject({ verdict: "unchanged" });
+      expect(r.cells[0]?.judgedOn).toEqual(expect.arrayContaining(["height", "interactive"]));
+      expect(r).toMatchObject({ exit: 0, counts: { regressed: 0, improved: 0 } });
+    },
+  );
+
+  it("search desktop: interactive 1204 -> 572 and height 13881 -> 4481 with a different stop is inconclusive, never regressed", () => {
+    const r = cell(
+      { pageHeight: 4481, interactive: 572, scroll: sc("end", 4481, 572) },
+      { pageHeight: 13881, interactive: 1204, scroll: sc("cap", 13881, 1204) },
+    );
+    expect(r.cells[0]?.verdict).toBe("inconclusive");
+    expect(r.cells[0]?.reason).toMatch(/interactive and height not judged/);
+    expect(r.cells[0]?.reason).toMatch(/baseline grew, stopped by cap, now grew, stopped by end/);
+    // A cell that compared only status/errors is not a compared cell, and the summary does not pass.
+    expect(r.counts).toMatchObject({ compared: 0, regressed: 0, inconclusive: 1 });
+    expect(r.exit).toBe(2);
+    expect(r.summary).toMatch(/^nothing compared: every page was inconclusive/);
+  });
+
+  it("the whole measured set: no cell is regressed, and the verdict does not print a pass", () => {
+    const obsAll = [
+      ...measured.map(([n, , cur], i) =>
+        obs(entry(cur), { key: gateKey(`/p${i}`, "mobile"), path: `/p${i}` }),
+      ),
+      obs(entry({ pageHeight: 4481, interactive: 572, scroll: sc("end", 4481, 572) }), {
+        key: gateKey("/s", "desktop"),
+        path: "/s",
+        viewport: "desktop",
+      }),
+    ];
+    const b: GateBaseline = {
+      formatVersion: 1,
+      entries: {
+        ...Object.fromEntries(
+          measured.map(([, base], i) => [gateKey(`/p${i}`, "mobile"), entry(base)]),
+        ),
+        [gateKey("/s", "desktop")]: entry({
+          pageHeight: 13881,
+          interactive: 1204,
+          scroll: sc("cap", 13881, 1204),
+        }),
+      },
+    };
+    const r = judgeGate({ observations: obsAll, baseline: b });
+    expect(r.counts).toMatchObject({ regressed: 0, improved: 0, unchanged: 3, inconclusive: 1 });
+    expect(r.counts.compared).toBe(3);
+    expect(r.exit).toBe(2);
+    expect(r.summary).toBe(
+      "3 compared, 3 unchanged, 0 regressed, 1 inconclusive: 1 page(s) could not be judged, treat them as unverified",
+    );
+  });
+
+  it("status, errors, first-viewport and click-blocker rules still apply on an unbounded page", () => {
+    const u = { scroll: sc("budget") };
+    const base = { scroll: sc("cap") };
+    expect(cell({ ...u, status: 500 }, base).cells[0]).toMatchObject({
+      verdict: "regressed",
+      reason: expect.stringMatching(/status 200 -> 500/),
+    });
+    expect(cell({ ...u, errors: [crash("Shelf")] }, base).cells[0]?.verdict).toBe("regressed");
+    expect(cell({ ...u, blockedShare: 0.8 }, base).cells[0]?.reason).toMatch(/overlay now blocks/);
+  });
+
+  it("a real drop at the same stop point is still a regression (bounded snapshots agree on height)", () => {
+    const r = cell(
+      { pageHeight: 9000, interactive: 300, scroll: sc("cap", 9100, 300) },
+      { pageHeight: 9000, interactive: 400, scroll: sc("cap", 9100, 400) },
+    );
+    expect(r.cells[0]).toMatchObject({ verdict: "regressed" });
+    expect(r.cells[0]?.reason).toBe("interactive elements 400 -> 300");
+    const h = cell({ scroll: sc("cap", 7000, 400) }, { scroll: sc("cap", 9100, 400) });
+    expect(h.cells[0]?.reason).toMatch(/page height 9100 -> 7000 px/);
+  });
+
+  it("an older baseline that never recorded the scroll is not a basis for height or count", () => {
+    const r = cell({ pageHeight: 28498, scroll: sc("cap") }, { pageHeight: 15102, scroll: null });
+    expect(r.cells[0]?.verdict).toBe("inconclusive");
+    expect(r.cells[0]?.reason).toMatch(/scroll not recorded/);
+  });
+
+  it("false positive: a bounded page (grew: false on both) is judged exactly as before", () => {
+    const calm = sc("end", 5000, 120, false);
+    expect(cell({ pageHeight: 4500, scroll: calm }, { scroll: calm }).cells[0]?.verdict).toBe(
+      "regressed",
+    );
+    expect(cell({ scroll: calm }, { scroll: calm }).cells[0]?.verdict).toBe("unchanged");
+  });
+
+  it("the scroll record survives the baseline file, and an older file reads as not recorded", () => {
+    const d = makeTmpDir();
+    try {
+      writeBaseline(
+        d.path,
+        "http://localhost:3000",
+        { "/::mobile": entry({ scroll: sc("cap") }) },
+        null,
+      );
+      const r = readBaseline(d.path);
+      expect("baseline" in r && r.baseline.entries["/::mobile"]?.scroll).toEqual(sc("cap"));
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("observe() carries the capture's scroll record into the entry", () => {
+    const o = observe(
+      "/",
+      "mobile",
+      makePageCapture({
+        side: "cand",
+        scrollGrowth: {
+          grew: true,
+          initialHeight: 900,
+          finalHeight: 9100,
+          steps: 10,
+          growthEvents: 3,
+          interactiveAtStop: 400,
+          stoppedBy: "cap",
+        },
+      }),
+      { candUrl: "http://localhost:3000" },
+    );
+    expect(o.entry?.scroll).toEqual(sc("cap"));
   });
 });

@@ -38,6 +38,33 @@ export interface Tolerance {
 }
 
 export const TOLERANCES = {
+  scrollGrowth: {
+    minGrowthViewportShare: {
+      value: 0.5,
+      unit: "viewport heights",
+      basis: "assumed",
+      note: "A rise of the document height, seen while the autoscroll is at the bottom, counts as one growth event only when it is at least this share of the viewport: a batch of cards appended by scroll is whole rows; lazy images and webfonts settling add a few px. Half a viewport is below one row of a listing at either viewport and far above a settle.",
+    },
+    flagAfterEvents: {
+      value: 3,
+      unit: "growth events",
+      basis: "assumed",
+      note: "A page is `grew` (appends content on scroll) at this many growth events. One late section is one event; a hero and a shelf landing late are two. Three in a row is a page that keeps extending as it is scrolled.",
+    },
+    captureCapEvents: {
+      value: 6,
+      unit: "growth events",
+      basis: "assumed",
+      note: "A full capture stops scrolling after this many growth events. The unit is events, not time or px: batches landing is what the page does in response to the scroll, so both sides stop after the same number of batches however fast either server answers. Six batches is far past the first screens of any listing while the screenshot stays inside Chromium's capture ceiling.",
+    },
+    gateCapEvents: {
+      value: 3,
+      unit: "growth events",
+      basis: "assumed",
+      note: "`parity gate` stops after this many growth events (equal to `flagAfterEvents`, so reaching it is what flags the page). The gate asks whether the page broke, not whether the 40th batch matches, and a listing then costs about what any other page costs.",
+    },
+  },
+
   visual: {
     highRegionPixels: {
       value: 50_000,

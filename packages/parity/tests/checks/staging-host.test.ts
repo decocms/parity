@@ -376,6 +376,52 @@ describe("html-structural-diff on a staging host", () => {
     expect(r.status).toBe("fail");
   });
 
+  describe("inline scripts a tag manager wrote (`scripts: 81→7`)", () => {
+    const LOCAL = "http://localhost:3000";
+    const injected = "<script>fbq('init')</script>".repeat(74);
+    const own = '<script src="/a.js"></script><script src="/b.js"></script>';
+    const live = (r: ReturnType<typeof htmlStructuralDiff>) =>
+      r.issues.filter((i) => i.id.startsWith("html-structural:counts:"));
+
+    it.each([
+      ["a local candidate", LOCAL],
+      ["a staging host", STAGING],
+    ])(
+      "same first-party scripts, inline vendor scripts absent on %s: no live `scripts` finding",
+      (_n, host) => {
+        const { prodPages, candPages } = pairWith(host, own + injected, own);
+        const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+        expect(live(r)).toEqual([]);
+        const note = r.issues.find((i) => i.id === "html-structural:staging-vendors");
+        expect(note?.inconclusive).toBe(true);
+        expect(note?.details).toContain("(inline) ×75→1");
+        expect(r.status).toBe("warn");
+      },
+    );
+
+    it("a first-party script (with a src) genuinely missing on cand is still live", () => {
+      const { prodPages, candPages } = pairWith(
+        LOCAL,
+        own + '<script src="/c.js"></script>'.repeat(5) + injected,
+        own,
+      );
+      const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+      expect(live(r)[0]?.summary).toMatch(/scripts: 9→4/);
+      expect(live(r)[0]?.severity).toBe("high");
+    });
+
+    it("inline scripts cand has MORE of are still counted", () => {
+      const { prodPages, candPages } = pairWith(LOCAL, own, own + "<script>x</script>".repeat(6));
+      expect(live(htmlStructuralDiff(makeContext({ prodPages, candPages }))).length).toBe(2);
+    });
+
+    it("--cand-is-production: unchanged behaviour, the raw count is a finding", () => {
+      const { prodPages, candPages } = pairWith(LOCAL, own + injected, own);
+      const r = htmlStructuralDiff(withFlag(makeContext({ prodPages, candPages })));
+      expect(live(r)[0]?.summary).toMatch(/scripts: 78→4/);
+    });
+  });
+
   it("false-positive guard: not staging → vendor deltas still count", () => {
     const { prodPages, candPages } = pairWith(PROD, prodVendors, "");
     const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));

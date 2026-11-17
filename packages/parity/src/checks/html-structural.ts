@@ -5,6 +5,7 @@ import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/staging.ts";
+import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { tagManagerAbsentOnCand, tagManagerVendorOrigins } from "./lib/tag-manager.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -19,6 +20,9 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   const vendorDeltas: Array<{ page: string; lines: string[] }> = [];
   /** page key → tag-manager vendor scripts excluded from the count (container absent on cand). */
   const tagManagerDeltas: Array<{ page: string; lines: string[] }> = [];
+
+  /** page key → count deltas not judged because the page appends content on scroll. */
+  const unboundedDeltas: Array<{ page: string; summary: string }> = [];
 
   for (const pair of pairs) {
     const prodSnap = snapshotDom(pair.prod.html ?? "");
@@ -38,13 +42,23 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
       for (const tag of ["scripts", "iframes"] as const) {
         const prod = embeds(pair.prod.html ?? "", tag, site);
         const cand = embeds(pair.cand.html ?? "", tag, site);
+        // Inline <script>s that prod has and a staging cand lacks are the tag manager's and the
+        // pixels' (`fbq` init, dataLayer pushes, custom HTML tags): prod carries dozens, the
+        // candidate without the container none, and they cannot be told from the site's own inline
+        // state. Counted, `scripts: 81→7` was a `high` on every page while the same pass said the
+        // third-party scripts were "not counted". Only the prod-side surplus is set aside; inline
+        // scripts cand has MORE of, and every script with a first-party `src`, still count.
+        const inlineLost = tag === "scripts" ? Math.max(0, prod.inline - cand.inline) : 0;
+        prod.firstParty -= inlineLost;
         delete diff.countsDelta[tag];
         const d = cand.firstParty - prod.firstParty;
         if (Math.abs(d) > COUNT_TOLERANCE) {
           diff.countsDelta[tag] = { prod: prod.firstParty, cand: cand.firstParty, delta: d };
         }
         const vendorLine = originDelta(prod.vendor, cand.vendor);
-        if (vendorLine) lines.push(`${tag}: ${vendorLine}`);
+        const inlineLine = inlineLost > 0 ? `(inline) ×${prod.inline}→${cand.inline}` : null;
+        const both = [vendorLine, inlineLine].filter(Boolean).join(", ");
+        if (both) lines.push(`${tag}: ${both}`);
       }
       if (lines.length > 0) vendorDeltas.push({ page: pair.key, lines });
     } else if (tagManagerAbsentOnCand(pair.prod, pair.cand)) {
@@ -78,6 +92,17 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         }
         tagManagerDeltas.push({ page: pair.key, lines });
       }
+    }
+
+    // Counts on a page that appends content as it is scrolled measure how many batches the capture
+    // let land. Even with both sides stopped at the cap, one in-flight batch may or may not have
+    // landed at snapshot time, so the counts are never compared here: one note, inconclusive.
+    if (pairIsUnbounded(pair) && Object.keys(diff.countsDelta).length > 0) {
+      const summary = Object.entries(diff.countsDelta)
+        .map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`)
+        .join(", ");
+      unboundedDeltas.push({ page: pair.key, summary });
+      diff.countsDelta = {};
     }
 
     // Split the count deltas: structural tags (h1/forms/buttons/…) are a
@@ -163,6 +188,19 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     });
   }
 
+  for (const u of unboundedDeltas) {
+    issues.push({
+      id: `html-structural:counts-unbounded:${u.page}`,
+      severity: "low",
+      inconclusive: true,
+      category: "functional",
+      page: u.page,
+      check: "html-structural-diff",
+      summary: `Contagem de elementos não comparada em ${u.page}: a página acrescenta conteúdo ao rolar (${u.summary})`,
+      details: `${UNBOUNDED_NOTE}. Element counts are not a verdict here: re-check the page with the same number of items on both sides.`,
+    });
+  }
+
   if (tagManagerDeltas.length > 0) {
     issues.push({
       id: "html-structural:tag-manager-scripts",
@@ -215,9 +253,10 @@ function embeds(
   html: string,
   tag: "scripts" | "iframes",
   site: Set<string | null>,
-): { firstParty: number; vendor: Map<string, number> } {
+): { firstParty: number; inline: number; vendor: Map<string, number> } {
   const $ = cheerio.load(html);
   let firstParty = 0;
+  let inline = 0;
   const vendor = new Map<string, number>();
   $(tag === "scripts" ? "script" : "iframe").each((_, el) => {
     const src = ($(el).attr("src") ?? "").trim();
@@ -228,10 +267,12 @@ function embeds(
       const d = hostDomain(src.startsWith("//") ? `https:${src}` : src);
       origin = d && !site.has(d) ? d : null;
     }
-    if (origin == null) firstParty++;
-    else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
+    if (origin == null) {
+      firstParty++;
+      if (tag === "scripts" && !src) inline++;
+    } else vendor.set(origin, (vendor.get(origin) ?? 0) + 1);
   });
-  return { firstParty, vendor };
+  return { firstParty, inline, vendor };
 }
 
 /** `checkout.trinio.co ×1→0, criteo.com ×2→1` — only the origins whose counts differ. */
