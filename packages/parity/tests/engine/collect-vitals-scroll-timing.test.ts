@@ -12,7 +12,7 @@ import type { WebVitals } from "../../src/types/schema.ts";
  *
  * This fake `page` never runs real browser JS (no jsdom/Chromium). It
  * intercepts every `page.evaluate(fn, arg)` call by argument *shape*:
- * a numeric second argument is `scrollFullPage`'s budget, so that call is
+ * the `{ budget, w }` second argument is `scrollFullPage`'s budget, so that call is
  * treated as "the forced scroll happened" and mutates a shared vitals
  * state to simulate a below-the-fold banner becoming the new LCP and a
  * shelf snapping into place (CLS). Any other `evaluate` call is treated as
@@ -34,8 +34,8 @@ function makeFakeCapture(): { page: EventEmitter & Record<string, unknown> } {
   page.content = async () => "<html></html>";
   page.context = () => ({ browser: () => browser });
   page.evaluate = async (_fn: unknown, arg?: unknown) => {
-    if (typeof arg === "number") {
-      // scrollFullPage's page.evaluate(asyncFn, budgetMs) call — simulate
+    if (typeof arg === "object" && arg !== null && "budget" in arg) {
+      // scrollFullPage's page.evaluate(asyncFn, { budget, w }) call — simulate
       // a below-the-fold hero/shelf loading in and shifting layout as a
       // result of the forced scroll, exactly the scenario in issue #185.
       vitalsState.cls = (vitalsState.cls ?? 0) + 0.3;

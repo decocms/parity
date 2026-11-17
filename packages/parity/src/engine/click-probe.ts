@@ -22,11 +22,17 @@ import type { ClickProbe } from "../types/schema.ts";
  * `.catch` (the same trap documented on `scrollFullPage`). A string cannot be rewritten. The
  * tests evaluate this exact text against a DOM, so what is tested is what ships.
  */
+/**
+ * What counts as an interactive element. One list for the click probe and for `parity gate`'s
+ * element count, so "how many things can the user act on" means the same in both.
+ */
+export const INTERACTIVE_SELECTOR =
+  "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=tab],[onclick]";
+
 export const CLICK_PROBE_SOURCE = `(function (cols, rows, minPaintAlpha) {
   var vw = window.innerWidth;
   var vh = window.innerHeight;
-  var INTERACTIVE =
-    'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=tab],[onclick]';
+  var INTERACTIVE = '${INTERACTIVE_SELECTOR}';
 
   function describe(el) {
     var s = el.tagName.toLowerCase();

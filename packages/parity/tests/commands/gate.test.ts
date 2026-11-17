@@ -1,0 +1,536 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  BASELINE_FILE,
+  type GateBaseline,
+  type GateEntry,
+  type GateObservation,
+  type ObserveContext,
+  gateCommand,
+  gateErrors,
+  gateKey,
+  judgeGate,
+  observe,
+  readBaseline,
+  updateRefusal,
+  writeBaseline,
+} from "../../src/commands/gate.ts";
+import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
+import { contentPoint, overlayPoint } from "../helpers/make-click-probe.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
+  status: 200,
+  htmlBytes: 100_000,
+  errors: [],
+  pageHeight: 5000,
+  interactive: 120,
+  ssrSections: ["Header", "Hero"],
+  deferredSections: [],
+  blockedShare: 0,
+  ...o,
+});
+const obs = (e: GateEntry | null, over: Partial<GateObservation> = {}): GateObservation => ({
+  key: gateKey("/", "mobile"),
+  path: "/",
+  viewport: "mobile",
+  entry: e,
+  ...(e ? {} : { unjudged: "cold" }),
+  ...over,
+});
+const baseline = (e: GateEntry = entry(), key = gateKey("/", "mobile")): GateBaseline => ({
+  formatVersion: 1,
+  entries: { [key]: e },
+});
+const judge = (
+  cur: Partial<GateEntry>,
+  base: Partial<GateEntry> = {},
+  golden?: Record<string, number>,
+) =>
+  judgeGate({
+    observations: [obs(entry(cur))],
+    baseline: baseline(entry(base)),
+    goldenHeights: golden,
+  });
+const crash = (section: string) => ({
+  cls: "section-crash" as const,
+  key: `section-crash:${section}`,
+  text: "",
+});
+
+describe("judgeGate: each regression kind blocks (exit 1)", () => {
+  it.each([
+    ["status 2xx -> 5xx", { status: 500 }, /status 200 -> 500/],
+    ["no answer where it answered", { status: 0 }, /no answer where the baseline answered 200/],
+    ["a new section crash", { errors: [crash("ProductShelf")] }, /new section-crash: ProductShelf/],
+    ["server HTML collapsed", { htmlBytes: 20_000 }, /server HTML 98 KB -> 20 KB/],
+    ["a page 500 px shorter", { pageHeight: 4500 }, /page height 5000 -> 4500 px \(-500\)/],
+    ["interactive elements dropped", { interactive: 90 }, /interactive elements 120 -> 90/],
+    [
+      "a server-rendered first-viewport section is now deferred",
+      { ssrSections: ["Header"], deferredSections: ["Hero"] },
+      /Hero was server-rendered, now deferred/,
+    ],
+    ["a click-blocking overlay appeared", { blockedShare: 0.6 }, /overlay now blocks 60%/],
+  ])("%s", (_n, cur, re) => {
+    const r = judge(cur);
+    expect(r.cells[0]).toMatchObject({ verdict: "regressed", baselined: true });
+    expect(r.cells[0]?.reason).toMatch(re);
+    expect(r).toMatchObject({ exit: 1, counts: { compared: 1, regressed: 1, unchanged: 0 } });
+    expect(r.summary).toBe("1 compared, 0 unchanged, 1 regressed");
+  });
+});
+
+describe("judgeGate: false positives stay quiet", () => {
+  it("height within tolerance (4%) and under the pixel floor", () => {
+    expect(judge({ pageHeight: 5200 }).cells[0]?.verdict).toBe("unchanged");
+    expect(judge({ pageHeight: 950 }, { pageHeight: 1000 }).cells[0]?.verdict).toBe("unchanged");
+  });
+  it("height moving toward prod with --golden is an improvement, away from it a regression", () => {
+    const g = { [gateKey("/", "mobile")]: 4000 };
+    expect(judge({ pageHeight: 4400 }, {}, g).cells[0]).toMatchObject({ verdict: "improved" });
+    expect(judge({ pageHeight: 4400 }, {}, g).cells[0]?.reason).toMatch(/toward prod's 4000/);
+    expect(judge({ pageHeight: 5600 }, {}, g).cells[0]?.reason).toMatch(/away from prod's 4000/);
+    expect(judge({ pageHeight: 5600 }, {}, g).exit).toBe(1);
+    // Taller without prod to say which way is better: only "different from accepted".
+    expect(judge({ pageHeight: 5600 }).cells[0]?.verdict).toBe("regressed");
+  });
+  it("an error the baseline already had is not new; its resolution is an improvement", () => {
+    const had = { errors: [crash("Shelf")] };
+    expect(judge(had, had).cells[0]?.verdict).toBe("unchanged");
+    expect(judge({}, had).cells[0]).toMatchObject({ verdict: "improved" });
+  });
+  it("more interactive elements, and a drop under the floor, are fine", () => {
+    expect(judge({ interactive: 400 }).cells[0]?.verdict).toBe("unchanged");
+    expect(judge({ interactive: 8 }, { interactive: 10 }).cells[0]?.verdict).toBe("unchanged");
+  });
+  it("a section that disappears from the first viewport is not 'now deferred'", () => {
+    expect(judge({ ssrSections: ["Header"], deferredSections: [] }).cells[0]?.verdict).toBe(
+      "unchanged",
+    );
+  });
+  it("a baseline that already had the overlay is not a new one", () => {
+    expect(judge({ blockedShare: 0.6 }, { blockedShare: 0.6 }).cells[0]?.verdict).toBe("unchanged");
+  });
+  it("a missing probe skips that rule, and judgedOn says so", () => {
+    const c = judge({
+      pageHeight: null,
+      interactive: null,
+      ssrSections: null,
+      deferredSections: null,
+      blockedShare: null,
+      htmlBytes: null,
+    }).cells[0];
+    expect(c?.judgedOn).toEqual(["status", "errors"]);
+  });
+});
+
+describe("judgeGate: no baseline, new pages, unjudgeable", () => {
+  it("a new page is judged only on absolute signals and said to have no baseline", () => {
+    const ok = judgeGate({
+      observations: [obs(entry())],
+      baseline: baseline(entry(), "/other::mobile"),
+    });
+    expect(ok.cells[0]).toMatchObject({ verdict: "new", baselined: false });
+    // ...and a first-run pass is not one:
+    expect(ok.exit).toBe(2);
+    expect(ok.summary).toMatch(/^nothing compared: no page has a baseline entry/);
+    const bad = judgeGate({
+      observations: [obs(entry({ status: 500 }))],
+      baseline: baseline(entry(), "/other::mobile"),
+    });
+    expect(bad.cells[0]?.verdict).toBe("regressed");
+    expect(bad.exit).toBe(1);
+    const sc = judgeGate({
+      observations: [obs(entry({ errors: [crash("X")] }))],
+      baseline: baseline(entry(), "/other::mobile"),
+    });
+    expect(sc.cells[0]?.reason).toMatch(/new page: section-crash X \(no baseline\)/);
+  });
+  it("no baseline at all -> exit 2 'nothing compared: no baseline'", () => {
+    const r = judgeGate({ observations: [obs(entry())], baseline: null });
+    expect(r.exit).toBe(2);
+    expect(r.summary).toMatch(/^nothing compared: no baseline/);
+  });
+  it("no pages -> exit 2", () => {
+    expect(judgeGate({ observations: [], baseline: baseline() })).toMatchObject({ exit: 2 });
+  });
+  it("a cold/degraded page is inconclusive, never regressed and never a pass", () => {
+    const r = judgeGate({ observations: [obs(null)], baseline: baseline() });
+    expect(r.cells[0]).toMatchObject({ verdict: "inconclusive", reason: "cold" });
+    expect(r.exit).toBe(2);
+    expect(r.summary).toMatch(/every page was inconclusive/);
+  });
+  it("one inconclusive among passes is exit 2; a regression still wins with exit 1", () => {
+    const two = [obs(entry()), obs(null, { key: gateKey("/b", "mobile"), path: "/b" })];
+    const b: GateBaseline = {
+      formatVersion: 1,
+      entries: { ...baseline().entries, [gateKey("/b", "mobile")]: entry() },
+    };
+    expect(judgeGate({ observations: two, baseline: b })).toMatchObject({
+      exit: 2,
+      counts: { compared: 1, unchanged: 1, inconclusive: 1 },
+    });
+    const withReg = [obs(entry({ status: 500 })), two[1] as GateObservation];
+    expect(judgeGate({ observations: withReg, baseline: b }).exit).toBe(1);
+  });
+  it("all unchanged, compared > 0 -> exit 0 with the count in the summary", () => {
+    const r = judge({});
+    expect(r).toMatchObject({ exit: 0, summary: "1 compared, 1 unchanged, 0 regressed" });
+  });
+});
+
+describe("--update-baseline refusal and the baseline file", () => {
+  it("refuses while any page is unjudgeable and names it", () => {
+    expect(updateRefusal([obs(entry()), obs(null, { key: "/b::mobile" })])).toEqual([
+      "/b::mobile: cold",
+    ]);
+    expect(updateRefusal([])).toEqual(["no pages were observed"]);
+    expect(updateRefusal([obs(entry())])).toEqual([]);
+  });
+  it("round-trips, and a second write merges instead of dropping untouched keys", () => {
+    const d = makeTmpDir();
+    try {
+      writeBaseline(d.path, "http://localhost:3000", { "/::mobile": entry() }, null);
+      const first = readBaseline(d.path);
+      expect("baseline" in first && first.baseline.entries["/::mobile"]).toEqual(entry());
+      writeBaseline(
+        d.path,
+        "http://localhost:3000",
+        { "/b::mobile": entry({ pageHeight: 10 }) },
+        "baseline" in first ? first.baseline : null,
+      );
+      const second = readBaseline(d.path);
+      expect("baseline" in second && Object.keys(second.baseline.entries).sort()).toEqual([
+        "/::mobile",
+        "/b::mobile",
+      ]);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("loads an older/partial file: missing fields become 'not measured', not values", () => {
+    const d = makeTmpDir();
+    try {
+      writeFileSync(
+        join(d.path, BASELINE_FILE),
+        JSON.stringify({
+          entries: { "/::mobile": { status: 200, pageHeight: 5000, legacyField: 1 } },
+        }),
+      );
+      const r = readBaseline(d.path);
+      expect("baseline" in r && r.baseline.entries["/::mobile"]).toEqual({
+        status: 200,
+        htmlBytes: null,
+        errors: [],
+        pageHeight: 5000,
+        interactive: null,
+        ssrSections: null,
+        deferredSections: null,
+        blockedShare: null,
+      });
+      // judged on what it has: status, errors, height. A 500px drop is still caught.
+      const j = judgeGate({
+        observations: [obs(entry({ pageHeight: 4400 }))],
+        baseline: "baseline" in r ? r.baseline : null,
+      });
+      expect(j.cells[0]).toMatchObject({
+        verdict: "regressed",
+        judgedOn: ["status", "errors", "height"],
+      });
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("missing is distinguished from unreadable and from a future format", () => {
+    const d = makeTmpDir();
+    try {
+      expect(readBaseline(d.path)).toEqual({ missing: true });
+      writeFileSync(join(d.path, BASELINE_FILE), "{ not json");
+      expect(readBaseline(d.path)).toHaveProperty("error");
+      writeFileSync(
+        join(d.path, BASELINE_FILE),
+        JSON.stringify({ formatVersion: 99, entries: {} }),
+      );
+      expect(readBaseline(d.path)).toMatchObject({
+        error: expect.stringMatching(/newer than this parity/),
+      });
+    } finally {
+      d.cleanup();
+    }
+  });
+});
+
+describe("gateErrors: the classifier's keys, third parties and noise", () => {
+  const E = (text: string, location?: string) => ({
+    type: "error" as const,
+    text,
+    ...(location ? { location } : {}),
+  });
+  const page = "https://shop.example.com/";
+  it("a section crash is keyed by the section, so a moved line number is the same defect", () => {
+    const a = gateErrors(
+      [E('Section "site/sections/Shelf.tsx" crashed: boom at X (a.js:10:5)')],
+      page,
+    );
+    const b = gateErrors(
+      [E('Section "site/sections/Shelf.tsx" crashed: boom at X (a.js:99:7)')],
+      page,
+    );
+    expect(a.map((e) => e.key)).toEqual(["section-crash:site/sections/Shelf.tsx"]);
+    expect(b[0]?.key).toBe(a[0]?.key);
+  });
+  it("hydration and uncaught exceptions block; an app's own console.error does not", () => {
+    const r = gateErrors(
+      [
+        E("Hydration failed because the server rendered HTML didn't match"),
+        E(
+          "Cannot read properties of undefined (reading 'x')",
+          "at render (https://shop.example.com/a.js:1:2)",
+        ),
+        E("Something the app logged"),
+        E("Failed to load resource: the server responded with a status of 404 ()"),
+      ],
+      page,
+    );
+    expect(r.map((e) => e.cls).sort()).toEqual(["hydration", "uncaught"]);
+  });
+  it("a third-party error, a measurement failure and an ignored pattern are dropped", () => {
+    expect(
+      gateErrors(
+        [
+          E("Cannot read properties of undefined", "at t (https://cdn.tracker.net/t.js:1:2)"),
+          E("[capture-timeout] capturePage exceeded 70000ms"),
+          E('Section "A" crashed: ignored-noise'),
+        ],
+        page,
+        ["ignored-noise"],
+      ),
+    ).toEqual([]);
+    // the same crash on the first-party host is kept:
+    expect(
+      gateErrors([E("Boom", "at t (https://static.example.com/t.js:1:2)")], page),
+    ).toHaveLength(1);
+  });
+});
+
+describe("observe: capture -> entry", () => {
+  const ctx: ObserveContext = { candUrl: "http://localhost:3000", primedOk: true };
+  const cap = (o = {}) =>
+    makePageCapture({
+      side: "cand",
+      url: "http://localhost:3000/",
+      finalUrl: "http://localhost:3000/",
+      gateProbe: { pageHeight: 5000, interactive: 120 },
+      firstViewport: probe([
+        section({ name: "Header" }),
+        deferred({ name: "Hero", keys: ["h"], landmark: null }),
+      ]),
+      clickProbe: {
+        viewportWidth: 1,
+        viewportHeight: 1,
+        points: [contentPoint(), overlayPoint({ coverage: 1 }), contentPoint(), contentPoint()],
+      },
+      network: [
+        {
+          url: "http://localhost:3000/",
+          method: "GET",
+          status: 200,
+          resourceType: "document",
+          bytes: 90_000,
+        } as never,
+      ],
+      ...o,
+    });
+  it("reads every signal off the capture", () => {
+    expect(observe("/", "mobile", cap(), ctx).entry).toMatchObject({
+      status: 200,
+      htmlBytes: 90_000,
+      pageHeight: 5000,
+      interactive: 120,
+      ssrSections: ["Header"],
+      deferredSections: ["Hero"],
+      blockedShare: 0.25,
+    });
+  });
+  it("cold candidate, failed prime, no capture, degraded capture -> unjudged", () => {
+    expect(observe("/", "mobile", cap(), { ...ctx, cold: "cold" }).unjudged).toBe("cold");
+    expect(observe("/", "mobile", undefined, { ...ctx, primeFailed: true }).unjudged).toMatch(
+      /priming load never answered/,
+    );
+    expect(observe("/", "mobile", undefined, ctx).unjudged).toBe("not captured");
+    expect(
+      observe("/", "mobile", cap({ candDegraded: "document 10 KB against 90 KB" }), ctx).unjudged,
+    ).toMatch(/candidate degraded/);
+  });
+  it("status 0 after a good prime is an entry (a regression); with no prime it is unjudged", () => {
+    expect(observe("/", "mobile", cap({ status: 0 }), ctx).entry?.status).toBe(0);
+    expect(
+      observe("/", "mobile", cap({ status: 0 }), { ...ctx, primedOk: false }).unjudged,
+    ).toMatch(/never answered/);
+  });
+  it("a probe that did not run leaves its signal null instead of a value", () => {
+    const e = observe(
+      "/",
+      "mobile",
+      cap({ gateProbe: undefined, firstViewport: undefined, clickProbe: undefined }),
+      ctx,
+    ).entry;
+    expect(e).toMatchObject({
+      pageHeight: null,
+      interactive: null,
+      ssrSections: null,
+      deferredSections: null,
+      blockedShare: null,
+    });
+  });
+});
+
+describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const run = async (flags: Parameters<typeof gateCommand>[0], observations: GateObservation[]) => {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((s) => void out.push(String(s)));
+    vi.spyOn(console, "error").mockImplementation((s) => void out.push(String(s)));
+    const capture = vi.fn(async () => ({
+      observations,
+      primeMs: 5,
+      captureMs: 10,
+      degraded: false,
+    }));
+    const code = await gateCommand(
+      { cand: "http://localhost:3000", json: true, ...flags },
+      { capture },
+    );
+    return { code, out, capture };
+  };
+
+  it("no baseline and no --update-baseline: exit 2 before any capture", async () => {
+    const d = makeTmpDir();
+    try {
+      const r = await run({ dir: d.path, pages: "/" }, [obs(entry())]);
+      expect(r.code).toBe(2);
+      expect(r.capture).not.toHaveBeenCalled();
+      expect(JSON.parse(r.out[0] as string)).toMatchObject({
+        exit: 2,
+        error: { code: "no_baseline" },
+      });
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("--update-baseline writes, then a clean gate exits 0, a broken one exits 1, with a stable JSON shape", async () => {
+    const d = makeTmpDir();
+    try {
+      expect(
+        (await run({ dir: d.path, pages: "/", updateBaseline: true }, [obs(entry())])).code,
+      ).toBe(0);
+      expect(existsSync(join(d.path, BASELINE_FILE))).toBe(true);
+      const ok = await run({ dir: d.path }, [obs(entry())]); // pages come from the baseline
+      expect(ok.capture).toHaveBeenCalledWith(
+        "http://localhost:3000",
+        ["/"],
+        ["mobile", "desktop"],
+      );
+      expect(ok.code).toBe(0);
+      const j = JSON.parse(ok.out[0] as string);
+      expect(Object.keys(j).sort()).toEqual([
+        "cells",
+        "counts",
+        "degraded",
+        "exit",
+        "summary",
+        "timing",
+      ]);
+      expect(j.cells[0]).toEqual({
+        key: "/::mobile",
+        page: "/",
+        viewport: "mobile",
+        verdict: "unchanged",
+        reason: "same as baseline",
+        reasons: [],
+        baselined: true,
+        judgedOn: expect.any(Array),
+      });
+      expect((await run({ dir: d.path }, [obs(entry({ status: 500 }))])).code).toBe(1);
+      expect((await run({ dir: d.path }, [obs(null)])).code).toBe(2);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("--update-baseline refuses (exit 2, nothing written) when a page is unjudgeable", async () => {
+    const d = makeTmpDir();
+    try {
+      const r = await run({ dir: d.path, pages: "/", updateBaseline: true }, [obs(null)]);
+      expect(r.code).toBe(2);
+      expect(JSON.parse(r.out[0] as string)).toMatchObject({
+        baselineWritten: false,
+        refused: ["/::mobile: cold"],
+      });
+      expect(existsSync(join(d.path, BASELINE_FILE))).toBe(false);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("--only restricts a --pages list; matching none is exit 2; a baseline-derived list takes --only as is", async () => {
+    const d = makeTmpDir();
+    try {
+      await run({ dir: d.path, pages: "/,/b", updateBaseline: true }, [obs(entry())]);
+      const a = await run({ dir: d.path, pages: "/,/b", only: "b" }, [obs(entry())]);
+      expect(a.capture).toHaveBeenCalledWith(expect.any(String), ["/b"], expect.any(Array));
+      expect((await run({ dir: d.path, pages: "/,/b", only: "/zzz" }, [])).code).toBe(2);
+      const c = await run({ dir: d.path, only: "/brand-new" }, [obs(entry())]);
+      expect(c.capture).toHaveBeenCalledWith(expect.any(String), ["/brand-new"], expect.any(Array));
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("rejects a bad viewport and a missing --cand with exit 2", async () => {
+    expect((await run({ viewports: "phone", pages: "/" }, [])).code).toBe(2);
+    expect((await run({ cand: "", pages: "/" }, [])).code).toBe(2);
+  });
+
+  it("human output: one line per page x viewport, then the summary line", async () => {
+    const d = makeTmpDir();
+    try {
+      await run({ dir: d.path, pages: "/", updateBaseline: true }, [obs(entry())]);
+      const lines: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((s) => void lines.push(String(s)));
+      const code = await gateCommand(
+        { cand: "http://localhost:3000", dir: d.path },
+        {
+          capture: async () => ({
+            observations: [obs(entry({ pageHeight: 4000 }))],
+            primeMs: 0,
+            captureMs: 0,
+            degraded: false,
+          }),
+        },
+      );
+      expect(code).toBe(1);
+      const text = lines.join("\n");
+      expect(text).toMatch(/REGRESSED.*\/ \[mobile\].*page height 5000 -> 4000/);
+      expect(text).toMatch(/1 compared, 0 unchanged, 1 regressed/);
+    } finally {
+      d.cleanup();
+    }
+  });
+});
+
+describe("the baseline file is JSON a human can read", () => {
+  it("is pretty-printed and carries the format version", () => {
+    const d = makeTmpDir();
+    try {
+      const f = writeBaseline(d.path, "http://x", { "/::mobile": entry() }, null);
+      expect(JSON.parse(readFileSync(f, "utf8")).formatVersion).toBe(1);
+    } finally {
+      d.cleanup();
+    }
+  });
+});

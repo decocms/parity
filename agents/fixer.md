@@ -10,6 +10,7 @@ You receive: `card` (`{number, title, body}` — a deco Studio board card filed 
 `parity qa file`; a GitHub issue still works as `issue_number`/`issue_title`/`issue_body`),
 `target_dir`,
 `conventions`, `build_cmd`, `branch_prefix` (e.g. "parity-fix"), and
+`cand_url` and `pages` (the candidate to gate against and the page paths this card touches),
 `base_branch` — the branch this fix must build on. Defaults to the repo's
 default branch (`main`); in **stack mode** the orchestrator passes the PREVIOUS
 fix's branch so the fixes chain. Below, `<n>` is the card number (or the issue
@@ -61,6 +62,28 @@ The card's `Como verificar` / regression test is the check you run before the PR
 
 End your reply with one prefixed line:
 `PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+
+## Before EVERY commit: `parity gate`
+
+```
+parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
+```
+
+Run it through your own shell. Exit 0 = nothing that was fine before is broken
+(and at least one page was compared). Exit 1 = **do not commit**: the output names the
+page, viewport and reason (a new section crash, a page 500 px shorter, a section that
+lost its server HTML, an overlay blocking clicks); fix it or revert the change, then
+re-run. Exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
+compared): restart or warm the candidate and re-run ONCE; if it is still 2, report the
+page as `unverified` in your reply instead of committing blind. When the commit
+deliberately changes a page for the better and the gate passed, accept it with
+`parity gate ... --update-baseline` so the next change is judged against the new state.
+
+Why: a fixer once edited for 40 minutes and the full run, minutes later, showed the round
+had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
+round. The gate is a few seconds per page and judges against the candidate's own last
+accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
+drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
 
 ## Rules
 

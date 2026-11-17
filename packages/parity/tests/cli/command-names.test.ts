@@ -20,6 +20,7 @@ vi.mock("../../src/commands/cache.ts", () => ({ cacheCommand: vi.fn(async () => 
 vi.mock("../../src/commands/compare.ts", () => ({ compareCommand: vi.fn(() => 0) }));
 vi.mock("../../src/commands/section.ts", () => ({ sectionCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/fix.ts", () => ({ fixCommand: vi.fn(async () => 0) }));
+vi.mock("../../src/commands/gate.ts", () => ({ gateCommand: vi.fn(async () => 0) }));
 vi.mock("../../src/commands/heatmap.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/commands/heatmap.ts")>()),
   heatmapCommand: vi.fn(async () => 0),
@@ -250,5 +251,28 @@ describe("heatmap is a standalone command", () => {
     const flags = (cmd?.options ?? []).map((o) => o.long);
     expect(flags.length, "heatmap declares options").toBeGreaterThan(5);
     expect(flags.join(" ")).not.toMatch(/threshold|tolerance|max-pct|min-region/);
+  });
+});
+
+describe("parity gate is mounted (pre-commit regression gate)", () => {
+  it("routes to gateCommand with the documented defaults", async () => {
+    vi.resetModules();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const { gateCommand } = await import("../../src/commands/gate.ts");
+    const { program } = await import("../../src/cli.ts");
+    await program.parseAsync(["gate", "--cand", "http://localhost:3000", "--only", "/a"], {
+      from: "user",
+    });
+    expect(gateCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cand: "http://localhost:3000",
+        only: "/a",
+        viewports: "mobile,desktop",
+        dir: ".parity",
+        updateBaseline: false,
+        json: false,
+      }),
+    );
+    exitSpy.mockRestore();
   });
 });

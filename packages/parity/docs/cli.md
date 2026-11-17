@@ -38,6 +38,7 @@
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
+| `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
@@ -937,6 +938,83 @@ numbers rather than in a log line above them:
 
 `parity bench` records the same in `bench-<component>-<viewport>.json` under
 `settle`.
+
+## `parity gate` — did this change break a page that was fine?
+
+A fixer can edit for 40 minutes and a full `parity run` (5-8 minutes, flows, 40+ checks) then
+shows the round broke a listing at one viewport, made a page 500 px shorter, left a drawer
+unclickable. Each of those costs a whole extra round. `parity gate` is the cheap question to ask
+before each commit: **did this change break a page that was fine at the last accepted state?**
+
+```bash
+# once, on a state known to be good (refuses if any page cannot be loaded)
+parity gate --cand http://localhost:3000 --dir <target>/.parity --pages /,/c/shoes,/p/known-product --update-baseline
+# before every commit
+parity gate --cand http://localhost:3000 --dir <target>/.parity --only /c/shoes
+# after a commit that deliberately changed a page for the better
+parity gate --cand http://localhost:3000 --dir <target>/.parity --only /c/shoes --update-baseline
+```
+
+It is a regression gate against a baseline **of the candidate itself**, not a parity verdict
+against prod (that stays `parity run`). Flags: `--cand <url>` (required), `--pages` /
+`--pages-file` (else `--golden`'s pages, else the pages the baseline already tracks),
+`--viewports` (default `mobile,desktop`), `--dir` (default `.parity`; the baseline is
+`<dir>/gate-baseline.json`), `--only <paths>` (restrict to the pages a change touched; with a
+baseline-derived list it names the pages exactly, so a brand-new route is gated as "new"),
+`--golden <dir>` (a `--record` recording: its pages, and prod's page height so that a change
+toward prod is an improvement), `--update-baseline`, `--json`.
+
+**What it captures** per page x viewport, with one browser and strictly sequential navigations
+(a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
+console errors classified by `diff/console.ts` (section crash, hydration, uncaught exception),
+page height after the standard autoscroll, the click probe and first-viewport probe, and the
+count of interactive elements (`INTERACTIVE_SELECTOR`, the click probe's own list). It reuses
+`capturePage` with `lean: true`, which **skips** every vitals read, the repeated vitals runs and
+(with `skipScreenshot`) the screenshot, carousel pin and skeleton wait, and shortens the scroll's
+waits (`scrollFullPage(..., quick)`). Versus `run` it also has no flows, no pixel diff, no
+network/cache modules, and no prod capture.
+
+**Rules, against the baseline entry of the same `page::viewport` key.**
+
+| Regressed (blocks) | Quiet (never blocks) |
+| --- | --- |
+| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; a third-party error; an app `console.error`; a 404/CSP/request-failed line |
+| a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
+| page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
+| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3) | more elements |
+| server HTML below `htmlCollapseRatio` (50%) of the baseline | |
+| a first-viewport section that was server-rendered is now deferred | |
+| a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
+
+Tolerances are in `src/commands/gate-tolerances.ts`, all `assumed`, not flags: a verdict that
+moves with a flag cannot be compared between runs. A page with **no baseline entry** is judged
+only on absolute signals (2xx, no section crash), reported as `new (no baseline)`, and counted in
+the summary so a first run cannot be read as a pass. A page the gate cannot judge (candidate
+cold, priming never answered, document collapsed against its priming load, server found degraded
+after the passes, or a remote candidate that never answered) is `inconclusive`: never
+"regressed" and never "pass". The candidate-health code is the one `parity run` uses.
+
+**Output.** One line per page x viewport (`REGRESSED  /c/shoes [mobile]  new section-crash:
+ProductShelf`), then a summary, e.g. `8 compared, 7 unchanged, 1 regressed`. `--json` prints one
+object: `exit`, `summary`, `counts` (`compared`, `unchanged`, `improved`, `regressed`, `new`,
+`inconclusive`), `cells[]` (`key`, `page`, `viewport`, `verdict`, `reason`, `reasons`,
+`baselined`, `judgedOn` - the rules that actually had both sides - and `ms`), `degraded`,
+`timing`. Errors are `{ exit: 2, error: { code, message } }`.
+
+**Exit codes.** 0 no regression **and** at least one page compared against a baseline; 1 at
+least one regression; 2 could not judge: no baseline (`nothing compared: no baseline`), no
+pages, a cold/degraded candidate, every page inconclusive, or some page inconclusive with no
+regression (treat it as unverified). `--update-baseline` exits 0 after writing (it merges: keys
+not re-measured stay) and 2 without writing when any page is unjudgeable; a page recorded while
+already broken is named in the output.
+
+**Measured** (static fixture, 4 pages x 2 viewports, warm): about 3.4 s per page x viewport,
+28 s in total, 6 s for one page at both viewports. Dominated by the autoscroll and settle, not
+the probes. A long listing page costs more: the scroll is ~250 ms per viewport-height.
+
+**What it cannot see.** It judges a page as it loads. A drawer that opens but ignores clicks, a
+cart that does not add, a menu that does not expand: anything behind an interaction is invisible
+to it. Those are `parity run`'s flows and `parity states`.
 
 ## `parity capacity` — may one more agent start?
 

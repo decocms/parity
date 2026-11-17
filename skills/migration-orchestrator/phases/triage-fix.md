@@ -84,6 +84,17 @@ suite and a build; on a 10-core / 16 GB laptop with swap 90% used, three concurr
 agents pushed the 1-minute load to 11.8 and everything got slower, not faster. The first
 agent of a round needs no check.
 
+**Gate baseline, once per round.** Before the FIRST `fixer` of a round (and before a
+`porter` batch in the port phase), through `runner`:
+`parity gate --cand <cand_url> --dir <target.dir>/.parity --pages <the card/component pages> --update-baseline`
+on the target's current accepted state. It refuses (exit 2, nothing written) when a page
+could not be loaded: warm or restart the candidate and re-run; never dispatch fixers
+without a baseline, they would get exit 2 on every commit. Pass each fixer `cand_url` and
+`pages` (the paths its card touches); it runs `parity gate --only <pages>` before every
+commit and stops on a regression. A fix PR whose gate passed and that intentionally moved a
+page re-baselines itself. Why: a regression found by the end-of-round `parity run` costs a
+whole extra round; the gate finds it before the commit, in seconds.
+
 **Merge mode (`budget.stackPrs: false`, default).** Independent PRs off `main`,
 merged one at a time. For each card this round filed or updated (up to 5 per
 round, each admitted as above; get their numbers by matching the titles `parity qa file` printed against

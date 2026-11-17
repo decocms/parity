@@ -25,6 +25,7 @@ You receive:
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
 - `target`: `{name, dir}` — the target repo and tech
+- `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
 - `target_skill_path`: path to load for target-specific rules (e.g. `skills/target-faststore-v4/SKILL.md`)
 - `knowledge_paths` (optional): extra references to load with it — e.g.
@@ -61,6 +62,28 @@ from one screenshot.
 **When `component.file` is null** (a `live-only` capture, or a component the DOM
 showed that no source file defines) tiers 4 and 5 are all you have. Say so in
 `notes` so nobody later mistakes a redraw for a translation.
+
+## Before EVERY commit: `parity gate`
+
+```
+parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
+```
+
+Run it through your own shell. Exit 0 = nothing that was fine before is broken
+(and at least one page was compared). Exit 1 = **do not commit**: the output names the
+page, viewport and reason (a new section crash, a page 500 px shorter, a section that
+lost its server HTML, an overlay blocking clicks); fix it or revert the change, then
+re-run. Exit 2 = it could not judge (candidate cold, down or degraded, or nothing was
+compared): restart or warm the candidate and re-run ONCE; if it is still 2, report the
+page as `unverified` in your reply instead of committing blind. When the commit
+deliberately changes a page for the better and the gate passed, accept it with
+`parity gate ... --update-baseline` so the next change is judged against the new state.
+
+Why: a fixer once edited for 40 minutes and the full run, minutes later, showed the round
+had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
+round. The gate is a few seconds per page and judges against the candidate's own last
+accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
+drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
 
 ## What you produce
 

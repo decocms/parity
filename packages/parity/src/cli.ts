@@ -77,6 +77,7 @@ import {
 } from "./commands/sweep.ts";
 import { capacityCommand } from "./commands/capacity.ts";
 import { driftCommand } from "./commands/drift.ts";
+import { gateCommand } from "./commands/gate.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
@@ -1882,6 +1883,24 @@ program
   .option("--json", "Emit one-line JSON instead of text", false)
   .action((opts) => {
     process.exit(capacityCommand(opts));
+  });
+
+program
+  .command("gate")
+  .description(
+    "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable.",
+  )
+  .requiredOption("--cand <url>", "Candidate base URL")
+  .option("--pages <list>", "Comma-separated paths (default: --golden's pages, else the baseline's)")
+  .option("--pages-file <path>", "File of paths, one per line")
+  .option("--golden <dir>", "A --record recording: its pages, and prod's page height so a change toward prod is an improvement")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--dir <path>", "Directory holding gate-baseline.json (the target's .parity)", ".parity")
+  .option("--only <list>", "Restrict to these paths (the pages a change touched)")
+  .option("--update-baseline", "Accept the current state as the baseline (merges; refuses if any page is unjudgeable)", false)
+  .option("--json", "Emit one-line JSON instead of text", false)
+  .action(async (opts) => {
+    process.exit(await gateCommand(opts));
   });
 
 program
