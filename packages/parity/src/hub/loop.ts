@@ -31,6 +31,7 @@ const LOOP_PHASES = new Set([
   "benchmark",
   "qa-sweep",
   "source-drift",
+  "go-live",
   "done",
 ]);
 const VERIFY_PHASES = new Set(["parity", "performance", "benchmark", "qa-sweep", "source-drift"]);
@@ -107,6 +108,7 @@ export interface LoopInput {
     cardsClosed?: number;
     cardsOpened?: number;
     hunt?: { found?: number };
+    sources?: Array<{ id: string; ran: boolean; found?: number }>;
   }>;
   setupSteps: Array<{ id: string; label: string; state: string }>;
 }
@@ -205,6 +207,13 @@ export function foldLoop(i: LoopInput): LoopView {
       }
     }
     if (sum?.score !== undefined) mark("measure");
+    // The unified loop's own record: `source-run` events, and the round-summary's `sources`. Both
+    // say what ran and what it found; a source the summary lists with `ran: false` is a known no.
+    const isSource = (id: unknown): id is SourceId => SOURCE_IDS.includes(id as SourceId);
+    for (const e of inWin) {
+      if (e.type === "source-run" && isSource(e.source)) mark(e.source);
+    }
+    for (const x of sum?.sources ?? []) if (isSource(x.id) && x.ran) mark(x.id);
     if (huntFile) mark("hunt");
     if (sweepFile) mark("qa-sweep");
 
@@ -213,6 +222,12 @@ export function foldLoop(i: LoopInput): LoopView {
       found.hunt = Array.isArray(huntFile.findings) ? huntFile.findings.length : undefined;
     else if (sum?.hunt?.found !== undefined) found.hunt = sum.hunt.found;
     if (sweepFile && Array.isArray(sweepFile.issues)) found["qa-sweep"] = sweepFile.issues.length;
+    // Explicit counts win over what the files imply: the orchestrator said it, the file only hints.
+    for (const x of sum?.sources ?? [])
+      if (isSource(x.id) && x.found !== undefined) found[x.id] = x.found;
+    for (const e of inWin)
+      if (e.type === "source-run" && isSource(e.source) && num(e.found) !== undefined)
+        found[e.source] = num(e.found);
 
     // The round's score: the summary, else the last score event inside its window.
     const winScore = [...inWin]

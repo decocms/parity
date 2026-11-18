@@ -15,7 +15,7 @@ Arguments:
 - `schedule <url> [--site <site> | --org <org>] [--cron <expr>]` — create the monthly control-plane job instead of running
 
 This is the same QA core a migration uses (`sweeper` → `card-reviewer` → board cards): a
-migration runs it on the candidate before go-live (`qa-sweep` in
+migration runs it on the candidate before go-live (the `qa-sweep` source in
 `skills/migration-orchestrator/phases/parity.md`), and files non-sweep findings (triage, the pixel
 gate) with `parity qa file --issues <file.json> --url <site>`.
 

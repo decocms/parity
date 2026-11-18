@@ -3,15 +3,14 @@ import { Button } from "@ui/components/button.tsx";
 import { type HubOverview, type Readiness, loadReadiness, raiseBudget } from "../lib/hub.ts";
 import { Section } from "./hub-parts.tsx";
 
-const AFTER = ["performance", "benchmark", "qa-sweep", "source-drift"];
 const DOT = { pass: "bg-success", fail: "bg-destructive", unknown: "bg-muted-foreground/50" } as const;
 const WORD = { pass: "ok", fail: "falha", unknown: "não medido" } as const;
 
 /** What really comes next, from the stepper: phases still ahead, never a fixed script. */
 function afterLine(hub: HubOverview) {
-  const cur = hub.phases.findIndex((p) => p.state === "current");
-  const ahead = hub.phases.filter((p, i) => i > cur && p.state === "upcoming" && AFTER.includes(p.id)).map((p) => p.label);
-  return `Depois: ${[...ahead, "go-live (decisão sua)"].join(" → ")}`;
+  const cur = hub.phases.find((p) => p.state === "current");
+  // The pre-go-live sources are not phases: they are part of the verification of the last rounds.
+  return `Depois: ${cur?.id === "go-live" ? "" : "as fontes pré go-live na verificação → "}go-live (decisão sua)`;
 }
 
 function BudgetDialog({ used, total, onClose, onDone }: { used: number; total: number; onClose: () => void; onDone: () => void }) {

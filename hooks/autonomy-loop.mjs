@@ -50,7 +50,7 @@ const isBudget = (i) => i.kind === "budget" && Number.isFinite(i.fixRounds);
 const budgetMessage = (i, state, parityDir) => {
   const used = state.budget?.used ?? state.round ?? 0;
   const from = state.budget?.fixRounds ?? null;
-  const how = `set \`budget.fixRounds\` to ${i.fixRounds} in .parity/migration.json through runner (jq), then \`parity event budget-change --dir ${parityDir} --data '{"from":${from},"to":${i.fixRounds},"by":"owner","via":${JSON.stringify(i.via ?? "hub")}}'\` and \`task-status\` \`done\` for [${i.id}]. If the run already advanced past the loop because the budget was spent (phase benchmark, qa-sweep, source-drift or go-live), set the phase back to \`triage\` for the next round (phase-change event).`;
+  const how = `set \`budget.fixRounds\` to ${i.fixRounds} in .parity/migration.json through runner (jq), then \`parity event budget-change --dir ${parityDir} --data '{"from":${from},"to":${i.fixRounds},"by":"owner","via":${JSON.stringify(i.via ?? "hub")}}'\` and \`task-status\` \`done\` for [${i.id}]. If the run already left the loop because the budget was spent (phase go-live), set the phase back to \`triage\` for the next round (phase-change event).`;
   return `owner BUDGET request [${i.id}]${i.reason ? ` (${JSON.stringify(i.reason)})` : ""}: fixRounds ${from} -> ${i.fixRounds}, ${used} used. ${
     i.fixRounds <= used
       ? `${i.fixRounds} is not above the ${used} rounds already used: refuse it. Record \`task-status\` \`dropped\` with that reason; change nothing.`

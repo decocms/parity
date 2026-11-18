@@ -84,6 +84,24 @@ describe("foldLoop", () => {
     expect(v.rounds[0]!.ran["qa-sweep"]).toBe(true);
   });
 
+  it("reads source-run events and the round-summary's sources: ran, and found even when 0", () => {
+    const withRuns = [
+      ...events,
+      ev("2026-01-01T00:50:00Z", "source-run", { round: 1, source: "benchmark", found: 0 }),
+      ev("2026-01-01T00:51:00Z", "source-run", { round: 1, source: "drift", found: 3 }),
+    ];
+    const v = foldLoop(
+      input(dir, {
+        events: withRuns,
+        summaries: [{ round: 1, sources: [{ id: "qa-sweep", ran: true, found: 5 }, { id: "performance", ran: false }] }],
+      }),
+    );
+    const r1 = v.rounds[0]!;
+    expect(r1.ran).toMatchObject({ benchmark: true, drift: true, "qa-sweep": true, performance: false });
+    expect(r1.found).toMatchObject({ benchmark: 0, drift: 3, "qa-sweep": 5 });
+    expect(r1.found.performance).toBeUndefined();
+  });
+
   it("the current step and source follow the phase; a live sub-agent names the source", () => {
     expect(foldLoop(input(dir, { state: { phase: "triage", round: 2 } })).current).toEqual({
       round: 2,

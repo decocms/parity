@@ -39,6 +39,12 @@ a later round only with a written reason: record `task-status deferred` (reason,
 target round or condition) and list it under **Deferred** in the round summary. A task taken
 now gets `task-status queued` (or `in-progress` once a fixer has it).
 
+**Every source's findings are inputs.** The previous round's verification (`phases/parity.md`,
+"Which sources run") hands over what each source found: `perf_regressions`, `perf_opportunities`,
+`perf_findings`, the benchmark's regressions, the qa-sweep's filed cards and failing regression specs,
+and `drift_findings` (ids `drift:…`). Pass them to the `triager` as inputs; they are cards of this
+round like the rest, there is no other route for them.
+
 When the previous round ran the `hunter` (`parity.md`, "hunt"), also pass
 `hunt_path` (`.parity/qa/hunt-round-<n>.json`) and `known_path` (`.parity/hunt/known.json`):
 the triager treats the hunt's drafts as its own, keeps their `hunt:` ids unchanged, orders
@@ -159,7 +165,7 @@ scratch, usually worse:
   the skeleton to it). Pass `{section: {name, file, manifestKey}}`, `prodUrl`,
   `candUrl`, `parity_cli`.
 - **A performance card** (`perf-regression`: filed in any round; `perf-optimization`:
-  only on the one pre-go-live round, see `phases/parity.md`, `performance`) → `perf-optimizer`
+  only on the one pre-go-live round, see `phases/parity.md`, "Source: perf optimization") → `perf-optimizer`
   (a Lighthouse audit id such as `render-blocking-resources`, `lcp-lazy-loaded`,
   `unused-javascript`, or a regression's measured signal), not a `fixer`. Verified by
   `benchmark` then the `reviewer`, then merged. A Lighthouse opportunity that is not a

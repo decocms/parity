@@ -271,7 +271,7 @@ procedure.
    > - Source: `<dir>` (`deco-fresh`, cut at `<sha7>`, `behind: N`, `dirty: false`) — or `live-only`
    > - Target repo: `<owner>/<slug>` private, created from `<template>` (authorised: `create-repo:<owner>/<slug>`)
    > - Scope: stage `pages`, starting at `/`; fixes merge into `main` after review + QA + security; fixer: `plugin`
-   > - Done = parity ≥ `<target>`, no benchmark regression, `qa-sweep` run, `source-drift` reconciled. I never run a deploy (a merge to `main` triggers the control plane's own build, as before).
+   > - Done = parity ≥ `<target>`, no benchmark regression, `qa-sweep` run, `source-drift` reconciled (the sources of the pre-go-live verification), readiness passing. I never run a deploy (a merge to `main` triggers the control plane's own build, as before).
    > - Budgets: `<fixRounds>` fix rounds, `<maxParallel>` agents at once, PRs ≤ `<files>` files / `<lines>` lines
    > - Measured at: candidate `<dev server | PR preview>`, prod `<prodUrl>`
    > - Out of bounds: deploys, publishing CMS content to production, domains, deleting anything, `<anything you name>`

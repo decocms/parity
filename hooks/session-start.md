@@ -48,4 +48,4 @@ contract" in the orchestrator skill.
 Migration state lives in `.parity/migration.json` in the TARGET repo being
 migrated — not in this repo. Phases: discovery → reconcile → repo-setup →
 template-bootstrap → workflows → (migrate-script | porting) → build-green →
-nav-strategy → triage → fix → parity → performance → benchmark → qa-sweep → source-drift → done.
+nav-strategy → [triage → fix → parity]× rounds → go-live → done (`parity` runs the finding sources: measurement, hunt, perf regression always; benchmark, perf optimization, qa-sweep, source-drift pre-go-live).

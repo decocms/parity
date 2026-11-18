@@ -27,7 +27,7 @@ drafts are findings you did not make but own the ordering of. Keep their `hunt:`
 verbatim (the board updates by id), include them in your severity order, and do not
 file a finding of your own whose fingerprint (`route|area|control|symptom|viewport`,
 see `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`) matches an item in `known_path`; name it in `deferred` instead.
-Optionally `perf_regressions`, `perf_opportunities`, `perf_findings`: the two perf sources
+Optionally `drift_findings` (source-drift: one card per manifest entry or commit, id `drift:<sourceHead:7>:<entry>`, route to `reconciler`/`porter`) and the benchmark's regressions (`perf_regressions`, kind `perf-regression`). Optionally `perf_regressions`, `perf_opportunities`, `perf_findings`: the two perf sources
 (`phases/parity.md`). **`perf_regressions`** are measured, non-`inconclusive` issues where
 cand is worse than prod beyond tolerance (vitals, a cache miss where prod caches, request or
 weight blow-up): file ONE card per regression, whatever the `stage` (a regression is a
@@ -436,7 +436,7 @@ Name the file you based it on.
 | --- | --- | --- | --- | --- |
 | `fixer` | `fixer` | the change (commit + PR) | agent, minutes | dispatched with the card |
 | `fallbacker` | `fallbacker` | a LoadingFallback sized to prod's measured rect | agent | dispatched with `{section}` |
-| `perf-optimizer` | `perf-optimizer` | a change aimed at a measured perf regression, or (pre-go-live round only) a named Lighthouse opportunity | agent | `performance`-phase specialist |
+| `perf-optimizer` | `perf-optimizer` | a change aimed at a measured perf regression, or (pre-go-live round only) a named Lighthouse opportunity | agent | perf source specialist |
 | `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data, not code |
 | `porter` | `porter` | a ported component (port phase) | agent | not used for fix cards |
 | `build` | none | the target builds and type-checks | seconds | `runner`: the target's build command |

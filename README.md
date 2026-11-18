@@ -137,7 +137,8 @@ It resumes from `.parity/` and `.parity/rounds/handover.md`; set
 ```
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → [migrate-script | porting] → build-green → nav-strategy → triage → fix → parity
-→ [loop to triage while score < target] → performance → benchmark → source-drift → done
+→ [rounds: triage → fix → parity; parity's finding sources feed the next triage]
+→ readiness passes or budget spent → go-live → done
 
 fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 ```
