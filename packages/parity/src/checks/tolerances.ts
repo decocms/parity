@@ -695,4 +695,44 @@ export const TOLERANCES = {
       note: "Adjacent pairs out of order that a price sort may show before it is called not monotonic. One is allowed because the price read from a card is the first non-struck, non-instalment figure and a promotional or Pix price can sit outside the sort key.",
     },
   },
+  linkTarget: {
+    dropRatio: {
+      value: 0.8,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A footer/nav target whose repeated-item count or main-content text shrinks by more than this on cand is a page that lost its content (a store locator with 18 of 4612 stores). Below it a drop is a different editorial cut, not a lost listing: banners and copy are rewritten in a migration, a listing is not.",
+    },
+    minProdItems: {
+      value: 10,
+      unit: "count",
+      basis: "assumed",
+      note: "Repeated items prod must show before the count is judged. A handful of repeated blocks is a layout (three benefit cards), not a listing, and going from 4 to 1 is design.",
+    },
+    minProdTextChars: {
+      value: 800,
+      unit: "chars",
+      basis: "assumed",
+      note: "Main-content text prod must carry before the size is judged. A short institutional page that loses a paragraph is the editorial cut above, not a defect.",
+    },
+    maxLinks: {
+      value: 12,
+      unit: "count",
+      basis: "assumed",
+      note: "Footer + nav targets fetched per side. Two GETs per link on every run; the first links of a footer are the ones with content (stores, help, brands).",
+    },
+  },
+  missingCta: {
+    maxPerPage: {
+      value: 15,
+      unit: "count",
+      basis: "assumed",
+      note: "Missing CTAs filed per page. Past this the page is a different template and one structural finding already says so; fifty named CTAs bury the report.",
+    },
+    minCandCtas: {
+      value: 1,
+      unit: "count",
+      basis: "assumed",
+      note: "A cand capture that lists fewer CTAs than this did not hydrate or is not the same page: the comparison is inconclusive, never fifty missing buttons.",
+    },
+  },
 } satisfies Record<string, Record<string, Tolerance>>;

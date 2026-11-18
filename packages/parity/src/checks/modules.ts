@@ -60,6 +60,9 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       // ran. Those flows are NOT in `flows` below on purpose: `parity run --only e2e` must never
       // fire break-it probes or a checkout at a production store it is merely comparing.
       "sweep-flows",
+      // Compares the `checkout` flow's panels across sides; skips when the flow did not run (it is
+      // not in `flows` below for the same reason as sweep-flows).
+      "checkout-panels",
     ],
     flows: [
       "purchase-journey",
@@ -83,6 +86,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "not-found-parity",
       "footer-links-health",
       "nav-links-health",
+      "link-target-content",
       "favicon-parity",
       "plp-pagination",
       "http-status-parity",
@@ -138,6 +142,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "first-viewport-ssr",
       "section-order-parity",
       "content-structure",
+      "missing-cta",
     ],
     flows: ["homepage", "plp", "pdp"],
   },

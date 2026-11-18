@@ -10,6 +10,7 @@ import type {
 } from "../types/schema.ts";
 import { analyticsBeaconParity as analyticsBeaconParityRaw } from "./analytics-beacon-parity.ts";
 import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
+import { checkoutPanels } from "./checkout-panels.ts";
 import { cacheCoverage } from "./cache-coverage.ts";
 import { cartInteractionsFlow } from "./cart-interactions-flow.ts";
 import { cartRevealModeDivergence } from "./cart-reveal-mode.ts";
@@ -29,7 +30,9 @@ import { withHealthyCand } from "./lib/cand-degraded.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
+import { linkTargetContent as linkTargetContentRaw } from "./link-target-content.ts";
 import { loginFlow } from "./login-flow.ts";
+import { missingCta as missingCtaRaw } from "./missing-cta.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
 import { navLinksHealth as navLinksHealthRaw } from "./nav-links-health.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
@@ -91,6 +94,11 @@ const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
 const navLinksHealth = withHtmlSnapshot(navLinksHealthRaw);
+// Both read the HTML of captured pages: link-target-content takes the footer/nav links from the
+// home snapshot, missing-cta lists the buttons of every paired page (and, like the structural diff,
+// is not judged across two stacks served in one run).
+const linkTargetContent = withHtmlSnapshot(linkTargetContentRaw);
+const missingCta = withSameVariant(withHtmlSnapshot(missingCtaRaw));
 const notFoundParity = withHtmlSnapshot(notFoundParityRaw);
 const pdpBreadcrumbs = withHtmlSnapshot(pdpBreadcrumbsRaw);
 const pdpGalleryRelated = withHtmlSnapshot(pdpGalleryRelatedRaw);
@@ -178,6 +186,10 @@ export const ALL_CHECKS: Check[] = [
   sectionOrderParity,
   // parity sweep — account-area / adversarial / checkout probes
   sweepFlows,
+  // Content, not presence: what a linked page holds, which buttons exist, what the checkout says
+  linkTargetContent,
+  missingCta,
+  checkoutPanels,
 ];
 
 /**
@@ -235,6 +247,9 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "third-party-scripts-parity": thirdPartyScriptsParity,
   "analytics-beacon-parity": analyticsBeaconParity,
   "section-order-parity": sectionOrderParity,
+  "link-target-content": linkTargetContent,
+  "missing-cta": missingCta,
+  "checkout-panels": checkoutPanels,
 };
 
 /**
@@ -255,6 +270,7 @@ export const FLOW_DEPENDENT_CHECKS: ReadonlySet<string> = new Set([
   "serverfn-hover-flood",
   "plp-controls",
   "sweep-flows",
+  "checkout-panels",
 ]);
 
 /**

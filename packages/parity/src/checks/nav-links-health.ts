@@ -86,7 +86,7 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
   };
 }
 
-function navLinks(page: PageCapture): NavLink[] {
+export function navLinks(page: PageCapture): NavLink[] {
   const out: NavLink[] = [];
   try {
     const $ = cheerio.load(page.html ?? "");

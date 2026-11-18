@@ -130,7 +130,7 @@ function pickHome(pages: PageCapture[]): PageCapture | undefined {
   });
 }
 
-function extractFooterLinks(
+export function extractFooterLinks(
   page: PageCapture,
   opts: { followExternal: boolean; maxLinks: number },
 ): string[] {

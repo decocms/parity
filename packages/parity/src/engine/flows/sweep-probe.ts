@@ -19,6 +19,7 @@
 
 import type { Page } from "playwright";
 import type { Issue, StepCapture } from "../../types/schema.ts";
+import type { PanelPair } from "./checkout-panels.ts";
 import type { FlowContext } from "./shared.ts";
 import { screenshotPath, screenshotStable } from "./shared.ts";
 
@@ -36,6 +37,8 @@ export interface ProbeOutcome {
   url?: string;
   /** Short hint for the fixer — what to look at first. */
   suggestedFix?: string;
+  /** Checkout steps: the visible label→value panels (`checkout-panels`). */
+  panels?: PanelPair[];
 }
 
 /** The `StepCapture.detail` shape the sweep check reads. */
@@ -48,6 +51,7 @@ export interface ProbeDetail {
   suggestedFix?: string;
   consoleErrors?: string[];
   pageErrors?: string[];
+  panels?: PanelPair[];
 }
 
 export function isProbeDetail(d: unknown): d is ProbeDetail {
@@ -149,6 +153,7 @@ export async function probeStep(args: ProbeStepArgs): Promise<StepCapture> {
     reproduction: outcome.reproduction,
     suggestedFix: outcome.suggestedFix,
     pageErrors: errors?.novel().slice(0, 5),
+    ...(outcome.panels ? { panels: outcome.panels } : {}),
   };
   ctx.onStep?.({
     phase: "end",
