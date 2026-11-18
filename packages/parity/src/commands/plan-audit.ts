@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import type { Browser } from "playwright";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
-import { launchBrowser } from "../engine/browser.ts";
+import { launchBrowser, newContext } from "../engine/browser.ts";
+import { scrollFullPage } from "../engine/collect.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import {
@@ -54,8 +55,12 @@ export interface AuditOptions {
   maxMinutes?: number;
   resume?: boolean;
   wait?: string;
-  /** Upper bound on prod pages scanned (plan + golden + sitemap sample) to find where edge-less components render (default 40). */
+  /** Upper bound on prod pages scanned (plan, golden, routes the run touched, sitemap sample) to find where edge-less components render (default 40). */
   scanPages?: number;
+  /** Read each page's rendered DOM (autoscroll) as well as its server HTML; `--no-render` turns it off (default on). */
+  render?: boolean;
+  /** Time budget for the scan, minutes (default 20). Pages not started by then are reported, not guessed. */
+  scanMinutes?: number;
   /** A `parity record` directory: its prod pages join the scan. */
   golden?: string;
   outDir?: string;
@@ -388,49 +393,171 @@ function spreadByKind(paths: string[]): string[] {
   return out;
 }
 
+const TIERS = ["plan", "golden", "events", "sweeps", "cards", "sitemap"] as const;
+export type ScanTier = (typeof TIERS)[number];
+
 /**
- * Which prod pages to read, at most `max`: plan pages first (the capture already vouched for them),
- * then golden-recording pages, then a sitemap sample. Each tier is interleaved by page kind.
+ * Which prod pages to read, at most `max`, in tier order: plan pages first (the capture already
+ * vouched for them), then golden-recording pages, then routes the run itself touched (events,
+ * sweep/CMS routes, card pages — campaign landings live here and nowhere in a sitemap sample), then
+ * a sitemap sample. Each tier is interleaved by page kind; `from` counts only the tiers given.
  * ponytail: a plan with more than `max` pages crowds out the other tiers; reserve a quota if that bites.
  */
 export function selectScanPages(
-  tiers: { plan: string[]; golden: string[]; sitemap: string[] },
+  tiers: Partial<Record<ScanTier, string[]>>,
   max: number,
-): { paths: string[]; from: { plan: number; golden: number; sitemap: number } } {
+): { paths: string[]; from: Partial<Record<ScanTier, number>> } {
   const seen = new Set<string>();
   const paths: string[] = [];
-  const from = { plan: 0, golden: 0, sitemap: 0 };
-  for (const t of ["plan", "golden", "sitemap"] as const) {
-    for (const p of spreadByKind(tiers[t])) {
+  const from: Partial<Record<ScanTier, number>> = {};
+  for (const t of TIERS) {
+    if (!tiers[t]) continue;
+    from[t] = 0;
+    for (const p of spreadByKind(tiers[t] as string[])) {
       if (paths.length >= max) break;
       if (seen.has(p)) continue;
       seen.add(p);
       paths.push(p);
-      from[t]++;
+      from[t] = (from[t] ?? 0) + 1;
     }
   }
   return { paths, from };
 }
 
+const NOT_A_ROUTE_ROOT = new Set([
+  "users", "home", "tmp", "usr", "var", "etc", "opt", "src", "node_modules", "packages", "live",
+  "deco", "api", "_serverfn", "_build", "assets", "static", "dev", "bin", "sections", "components",
+  "loaders", "apps", "arquivos", "files", "worktrees",
+]);
+const FILE_EXT = /\.(tsx?|jsx?|mjs|cjs|json|jsonl|md|css|png|jpe?g|webp|svg|ya?ml|lock|sh|html?|txt|log)$/i;
+
+/**
+ * Storefront routes named in free text (a round summary, an event's `page`, a card). Deliberately
+ * conservative: a token only counts when it starts a word (so `and/or`, `src/a/b` and URLs do not
+ * match) and is not a file path, a wildcard, or under a filesystem/framework root. A wrong
+ * guess costs one unreadable page in the scan budget, but a thousand of them would eat it.
+ */
+export function routesFromText(text: string): string[] {
+  const out: string[] = [];
+  const re = /(?<![\w/.:)\]\-])\/[\w\-.~%/]*(?:\?[\w\-.~%=&]+)?/g;
+  for (const m of text.matchAll(re)) {
+    const next = text[(m.index ?? 0) + m[0].length];
+    if (next === "*" || next === "{" || next === "<" || next === "[") continue;
+    const r = m[0].replace(/[.\-]+$/, "").replace(/\/+$/, "");
+    if (r.length < 2 || r.length > 120) continue;
+    const segs = r.split("?")[0]?.split("/").filter(Boolean) ?? [];
+    if (!segs.length || segs.length > 6) continue;
+    if (NOT_A_ROUTE_ROOT.has((segs[0] as string).toLowerCase()) || segs[0]?.startsWith(".")) continue;
+    if (segs.every((x) => /^\d+$/.test(x)) || FILE_EXT.test(r.split("?")[0] as string)) continue;
+    out.push(r);
+  }
+  return out;
+}
+
+const uniq = (xs: string[]) => [...new Set(xs)];
+const readText = (f: string): string => {
+  try {
+    return readFileSync(f, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Routes the run already touched, by where the run recorded them. Nothing here is a contract: each
+ * source is free text or loosely shaped JSON, so a missing file or an unparseable line is a
+ * smaller list, not an error. Events newest-first (a later round's route is likelier still live).
+ */
+export function collectTouchedRoutes(dir: string): { events: string[]; sweeps: string[]; cards: string[] } {
+  const events: string[] = [];
+  for (const line of readText(join(dir, "events.jsonl")).split("\n").reverse()) {
+    try {
+      const e = JSON.parse(line) as { page?: unknown; data?: { page?: unknown } };
+      const pg = e.page ?? e.data?.page;
+      if (typeof pg === "string") events.push(...routesFromText(pg));
+    } catch {
+      /* a torn line */
+    }
+  }
+  const sweeps: string[] = [];
+  const files = (d: string, ext: string) => {
+    try {
+      return readdirSync(join(dir, d)).filter((f) => f.endsWith(ext)).sort().map((f) => join(dir, d, f));
+    } catch {
+      return [];
+    }
+  };
+  for (const f of [...files("rounds", ".md"), ...files("qa", ".json"), ...files("qa", ".md"), join(dir, "cms-sweep-plan.json")]) {
+    // JSON quotes are not word characters, so `"path": "/x"` matches like prose does.
+    sweeps.push(...routesFromText(readText(f)));
+  }
+  let cards: string[] = [];
+  try {
+    const m = JSON.parse(readText(join(dir, "migration.json"))) as { queue?: unknown; currentPage?: unknown };
+    cards = routesFromText(JSON.stringify([m.queue ?? [], m.currentPage ?? ""]));
+  } catch {
+    /* no state file */
+  }
+  return { events: uniq(events), sweeps: uniq(sweeps), cards: uniq(cards) };
+}
+
 /** What one prod page held, so a later run does not fetch it again. */
 export interface PageIndexEntry {
   at: string;
+  /** Section keys (`data-manifest-key`, `data-section`) in the server HTML. */
   keys: Record<string, number>;
   /** Selector -> match count, for the selectors that were asked of this page. */
   sel: Record<string, number>;
+  /** The same two, read from the rendered DOM after the scroll. Absent = never rendered (or it failed). */
+  rkeys?: Record<string, number>;
+  rsel?: Record<string, number>;
 }
 export type PageIndex = Record<string, PageIndexEntry>;
 const INDEX_TTL_MS = 24 * 3600_000;
 
+function readDom(html: string, selectors: readonly string[]) {
+  const $ = cheerio.load(html);
+  const keys: Record<string, number> = {};
+  $("[data-manifest-key],[data-section]").each((_, el) => {
+    for (const a of ["data-manifest-key", "data-section"]) {
+      const k = $(el).attr(a);
+      if (k) keys[k] = (keys[k] ?? 0) + 1;
+    }
+  });
+  const sel: Record<string, number> = {};
+  for (const s of selectors) {
+    try {
+      sel[s] = $(s).length;
+    } catch {
+      sel[s] = 0;
+    }
+  }
+  return { keys, sel };
+}
+
+export interface DiscoverOptions {
+  /** The rendered DOM after the scroll; null = the page could not be rendered. Absent = server HTML only. */
+  renderHtml?: (path: string) => Promise<string | null>;
+  parallel?: number;
+  /** Epoch ms after which no further page is started. */
+  deadline?: number;
+}
+
 /**
- * Where components render, when the plan does not say. One fetch per prod page builds the index
- * for ALL components: a declared section type is found by its `data-manifest-key`, anything else by
+ * Where components render, when the plan does not say. One read per prod page builds the index for
+ * ALL components: a declared section type is found by its `data-manifest-key`, anything else by
  * its captured selector matching exactly once. Only edge-less components are looked up, and edges
  * are only ever ADDED to `page.components` — decisions on the plan are untouched, so the result
- * can be saved straight back. Reads server HTML only: a section a page fills in later is "not
- * found", which is an honest gap rather than a guess. `pages` is a count of plan pages or an
- * explicit path list; a path that is not a plan page comes back in `extraPages` instead of being
- * added to the plan (a sitemap sample is not a page to port). `index` is the cross-run cache.
+ * can be saved straight back.
+ *
+ * Each page is read twice when `renderHtml` is given: the server HTML (cheap) and the rendered DOM
+ * after the autoscroll. Deco defers sections the server never sends, so a server-only scan reports
+ * a component in use as "not seen"; a hit only the rendered read produced is `locatedRenderedOnly`.
+ * A page whose render fails is `unreadable`: it is never indexed as having no sections (that would
+ * read as "this component is not here"), and a retry is not served from the cache. `pages` is a
+ * count of plan pages or an explicit path list; a path that is not a plan page comes back in
+ * `extraPages` instead of being added to the plan (a sitemap sample is not a page to port).
+ * `index` is the cross-run cache.
  */
 export async function discoverEdges(
   plan: MigrationPlan,
@@ -438,70 +565,138 @@ export async function discoverEdges(
   pages: number | string[],
   index: PageIndex = {},
   now = Date.now(),
-): Promise<{ located: string[]; notFound: string[]; scanned: number; fromCache: number; extraPages: PlanPage[] }> {
+  opt: DiscoverOptions = {},
+): Promise<{
+  located: string[];
+  locatedServer: string[];
+  locatedRenderedOnly: string[];
+  notFound: string[];
+  scanned: number;
+  fromCache: number;
+  unreadable: string[];
+  notStarted: number;
+  extraPages: PlanPage[];
+}> {
   const placed = new Set(plan.pages.flatMap((p) => (p.components ?? []).map(norm)));
   const missing = plan.components.filter((c) => !placed.has(norm(c.name)) && locate(c));
-  const located = new Set<string>();
+  const server = new Set<string>();
+  const rendered = new Set<string>();
   const paths =
     typeof pages === "number"
       ? plan.pages.filter((p) => p.status !== "skipped").slice(0, pages).map((p) => p.path)
       : pages;
   const extraPages: PlanPage[] = [];
-  let scanned = 0;
-  let fromCache = 0;
   const selOf = (c: PlanComponent) => (c.liveType ? null : (c.selector ?? null));
-  for (const path of paths) {
-    let entry = index[path];
+  const sels = [...new Set(missing.map(selOf).filter((s): s is string => s !== null))];
+  const unreadable = new Set<string>();
+  const cached = new Set<string>();
+  const done = new Set<string>();
+  const started = new Set<string>();
+
+  // Read in parallel, aggregate in path order: the plan and the result must not depend on which
+  // page answered first.
+  await pool(paths, opt.parallel ?? 2, opt.deadline ?? Number.POSITIVE_INFINITY, async (path) => {
+    started.add(path);
+    const entry = index[path];
     const fresh =
       entry &&
       now - Date.parse(entry.at) < INDEX_TTL_MS &&
-      missing.every((c) => {
-        const s = selOf(c);
-        return s === null || s in entry!.sel;
-      });
-    if (!fresh) {
-      const html = await fetchHtml(path);
-      if (!html) continue;
-      const $ = cheerio.load(html);
-      const keys: Record<string, number> = {};
-      $("[data-manifest-key]").each((_, el) => {
-        const k = $(el).attr("data-manifest-key") ?? "";
-        keys[k] = (keys[k] ?? 0) + 1;
-      });
-      const sel: Record<string, number> = {};
-      for (const c of missing) {
-        const s = selOf(c);
-        if (s === null) continue;
-        try {
-          sel[s] = $(s).length;
-        } catch {
-          sel[s] = 0;
-        }
-      }
-      entry = { at: new Date(now).toISOString(), keys, sel };
-      index[path] = entry;
-    } else fromCache++;
+      (!opt.renderHtml || entry.rkeys) &&
+      sels.every((s) => s in entry.sel);
+    if (fresh) {
+      cached.add(path);
+      done.add(path);
+      return;
+    }
+    const html = await fetchHtml(path);
+    const rhtml = opt.renderHtml ? await opt.renderHtml(path).catch(() => null) : undefined;
+    if (rhtml === null) unreadable.add(path);
+    if (!html && !rhtml) return;
+    // ponytail: a server fetch that failed beside a render that worked leaves `keys` empty, so
+    // everything on the page reads as rendered-only; split the label if that ever misleads.
+    const s = readDom(html ?? "", sels);
+    const r = rhtml ? readDom(rhtml, sels) : null;
+    index[path] = {
+      at: new Date(now).toISOString(),
+      keys: s.keys,
+      sel: s.sel,
+      ...(r ? { rkeys: r.keys, rsel: r.sel } : {}),
+    };
+    done.add(path);
+  });
+
+  let scanned = 0;
+  for (const path of paths) {
+    const e = index[path];
+    if (!done.has(path) || !e) continue;
     scanned++;
-    const e = entry as PageIndexEntry;
     const page = plan.pages.find((p) => p.path === path);
     const target: PlanPage = page ?? { path, kind: classifyPath(path), components: [] };
     for (const c of missing) {
       const s = selOf(c);
-      const n = c.liveType ? (e.keys[c.liveType] ?? 0) : s ? (e.sel[s] ?? 0) : 0;
+      const inServer = c.liveType ? (e.keys[c.liveType] ?? 0) : s ? (e.sel[s] ?? 0) : 0;
+      const inRendered = c.liveType ? (e.rkeys?.[c.liveType] ?? 0) : s ? (e.rsel?.[s] ?? 0) : 0;
+      const n = Math.max(inServer, inRendered);
       if (n === 0) continue;
       target.components = [...(target.components ?? []), c.name];
       if (n > 1) target.instances = { ...target.instances, [c.name]: n };
-      located.add(c.name);
+      (inServer ? server : rendered).add(c.name);
     }
     if (!page && target.components?.length) extraPages.push(target);
   }
+  const locatedRenderedOnly = [...rendered].filter((n) => !server.has(n));
+  const located = new Set([...server, ...rendered]);
   return {
     located: [...located],
+    locatedServer: [...server],
+    locatedRenderedOnly,
     notFound: missing.filter((c) => !located.has(c.name)).map((c) => c.name),
     scanned,
-    fromCache,
+    fromCache: cached.size,
+    unreadable: [...unreadable],
+    notStarted: paths.length - started.size,
     extraPages,
   };
+}
+
+/** Folder prefix a component is grouped under in the summary: `Redesign` for `sections/Redesign/Header.tsx`. */
+export function folderOf(c: PlanComponent): string {
+  const f = (c.liveType ?? c.file ?? "").replace(/\\/g, "/");
+  const after = f.includes("sections/") ? f.slice(f.indexOf("sections/") + 9) : f.replace(/^(site|src)\//, "");
+  const segs = after.split("/");
+  return segs.length > 1 ? (segs[0] as string) : "(root)";
+}
+
+const groupByFolder = (plan: MigrationPlan, names: readonly string[]): Record<string, string[]> => {
+  const byName = new Map(plan.components.map((c) => [c.name, c]));
+  const out: Record<string, string[]> = {};
+  for (const n of names) {
+    const c = byName.get(n);
+    const k = c ? folderOf(c) : "(root)";
+    out[k] = [...(out[k] ?? []), n];
+  }
+  return out;
+};
+
+/**
+ * The page as a visitor sees it once the lazy sections have landed: the capture's own autoscroll
+ * (bounded by its growth cap), then the DOM. Desktop only. null on anything that is not a page that
+ * answered — a 4xx/5xx or a navigation error must reach the caller as "unreadable", never as a
+ * page with no sections.
+ */
+async function renderPage(browser: Browser, url: string): Promise<string | null> {
+  const ctx = await newContext(browser, { viewport: "desktop" });
+  const page = await ctx.newPage();
+  try {
+    const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+    if (!res || res.status() >= 400) return null;
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+    await scrollFullPage(page, 20_000).catch(() => undefined);
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+    return (await page.content().catch(() => "")) || null;
+  } finally {
+    await ctx.close().catch(() => undefined);
+  }
 }
 
 const RUN_FILE = "audit-run.json";
@@ -513,6 +708,8 @@ export async function planAuditCommand(
     compare?: Comparer;
     now?: () => Date;
     fetchHtml?: (path: string) => Promise<string | null>;
+    /** The rendered DOM of a prod page after the scroll; null = could not render. */
+    renderHtml?: (path: string) => Promise<string | null>;
   } = {},
 ): Promise<number> {
   const plan = loadPlan(opts.dir);
@@ -571,18 +768,28 @@ export async function planAuditCommand(
     }
   };
   const goldenLoaded = opts.golden ? loadGolden(opts.golden) : null;
-  const goldenPaths =
-    goldenLoaded && "rec" in goldenLoaded
-      ? goldenLoaded.rec.ctx.prodPages.flatMap((p) => toPath(p.url) ?? [])
-      : [];
+  const goldenPages = goldenLoaded && "rec" in goldenLoaded ? goldenLoaded.rec.ctx.prodPages : [];
+  const goldenPaths = goldenPages.flatMap((p) => toPath(p.url) ?? []);
+  // A recording's html is the DOM after the capture's own autoscroll, so a golden page needs no
+  // second render — only when it actually carries section markers (a recording may omit html).
+  const goldenDom = new Map<string, string>();
+  for (const p of goldenPages) {
+    const path = toPath(p.url);
+    if (path && p.html && /data-manifest-key|data-section/.test(p.html))
+      goldenDom.set(path, `${goldenDom.get(path) ?? ""}${p.html}`);
+  }
   const sitemapPaths = await (deps.sitemapPaths
     ? deps.sitemapPaths()
     : resolveSitemapUrls(opts.prod).then((us) => us.flatMap((u) => toPath(u) ?? []))
   ).catch(() => [] as string[]);
+  const touchedRoutes = collectTouchedRoutes(opts.dir);
   const scan = selectScanPages(
     {
       plan: plan.pages.filter((p) => p.status !== "skipped").map((p) => p.path),
       golden: goldenPaths,
+      events: touchedRoutes.events,
+      sweeps: touchedRoutes.sweeps,
+      cards: touchedRoutes.cards,
       sitemap: sitemapPaths,
     },
     opts.scanPages ?? 40,
@@ -594,7 +801,20 @@ export async function planAuditCommand(
   } catch {
     pageIndex = {};
   }
-  const discovery = await discoverEdges(plan, fetchHtml, scan.paths, pageIndex, now().getTime());
+  const compare = deps.compare ?? compareViewportSafely;
+  // One browser for the render scan and the comparisons. An injected comparer (tests) has no
+  // browser, and then only an injected renderer can render.
+  const browser = deps.compare ? null : await launchBrowser({ headless: true });
+  const render =
+    opts.render === false
+      ? undefined
+      : (deps.renderHtml ??
+        (browser ? (path: string) => renderPage(browser, new URL(path, opts.prod).toString()) : undefined));
+  const discovery = await discoverEdges(plan, fetchHtml, scan.paths, pageIndex, now().getTime(), {
+    renderHtml: render && (async (path) => goldenDom.get(path) ?? (await render(path))),
+    parallel: 2,
+    deadline: Date.now() + (opts.scanMinutes ?? 20) * 60_000,
+  });
   writeFileSync(indexFile, JSON.stringify(pageIndex), "utf8");
   if (discovery.located.length || derived.length) savePlan(opts.dir, plan);
 
@@ -620,6 +840,7 @@ export async function planAuditCommand(
   });
   const unauditable = unplaced.filter((u) => !parents.has(u.name));
   if (targets.length === 0) {
+    await browser?.close().catch(() => undefined);
     // An empty selection is not a clean audit.
     console.error(
       chalk.red(
@@ -629,9 +850,7 @@ export async function planAuditCommand(
     return 2;
   }
 
-  const compare = deps.compare ?? compareViewportSafely;
   const rows: AuditRow[] = [];
-  const browser = deps.compare ? null : await launchBrowser({ headless: true });
   const prodBase = (t: AuditTarget) => t.component.reference?.url || opts.prod;
   const deadline = opts.maxMinutes
     ? Date.now() + opts.maxMinutes * 60_000
@@ -683,7 +902,16 @@ export async function planAuditCommand(
     derivedKeys: derived.length,
     notLocatable: unauditable.filter((u) => u.why.startsWith("not-locatable")).length,
     located: discovery.located.length,
+    locatedServer: discovery.locatedServer.length,
+    locatedRenderedOnly: discovery.locatedRenderedOnly.length,
     notFoundOnAnyPage: discovery.notFound.length,
+    locatedByFolder: {
+      server: groupByFolder(plan, discovery.locatedServer),
+      renderedOnly: groupByFolder(plan, discovery.locatedRenderedOnly),
+    },
+    notSeenByFolder: groupByFolder(plan, discovery.notFound),
+    unreadablePages: discovery.unreadable,
+    scanNotStarted: discovery.notStarted,
     scannedPages: discovery.scanned,
     scanFrom: scan.from,
     scanCached: discovery.fromCache,
@@ -710,19 +938,47 @@ function printSummary(s: {
   located: number;
   notFoundOnAnyPage: number;
   scannedPages: number;
-  scanFrom: { plan: number; golden: number; sitemap: number };
+  scanFrom: Partial<Record<ScanTier, number>>;
   scanCached: number;
+  locatedServer: number;
+  locatedRenderedOnly: number;
+  locatedByFolder: { server: Record<string, string[]>; renderedOnly: Record<string, string[]> };
+  notSeenByFolder: Record<string, string[]>;
+  unreadablePages: string[];
+  scanNotStarted: number;
   rows: AuditRow[];
   top: AuditRow[];
 }): void {
   console.log(
     `\n${chalk.bold("plan audit")} — ${s.audited} audited: ${chalk.green(`${s.identical} identical`)}, ${chalk.red(`${s.differs} differs`)}, ${chalk.yellow(`${s.inconclusive} inconclusive`)}${s.unauditable.length ? chalk.gray(` (${s.unauditable.length} not locatable)`) : ""}${s.inherited ? chalk.gray(` (${s.inherited} inherited from a parent section)`) : ""}`,
   );
+  const chosen = Object.values(s.scanFrom).reduce((a, b) => a + (b ?? 0), 0);
+  const bySource = Object.entries(s.scanFrom)
+    .map(([k, v]) => `${v} ${k}`)
+    .join(", ");
   console.log(
     chalk.gray(
-      `  edge scan: ${s.scannedPages} prod page(s) read of ${s.scanFrom.plan + s.scanFrom.golden + s.scanFrom.sitemap} chosen (${s.scanFrom.plan} plan, ${s.scanFrom.golden} golden, ${s.scanFrom.sitemap} sitemap; ${s.scanCached} from cache), ${s.located} component(s) located, ${s.notFoundOnAnyPage} still unlocated after the scan`,
+      `  edge scan: ${s.scannedPages} prod page(s) read of ${chosen} chosen (${bySource}; ${s.scanCached} from cache), ${s.unreadablePages.length} unreadable${s.scanNotStarted ? `, ${s.scanNotStarted} not started (time budget)` : ""}`,
     ),
   );
+  console.log(
+    chalk.gray(
+      `  located ${s.located}: ${s.locatedServer} in the server HTML, ${s.locatedRenderedOnly} only after render; ${s.notFoundOnAnyPage} not seen on any readable page`,
+    ),
+  );
+  const folders = new Set([
+    ...Object.keys(s.locatedByFolder.server),
+    ...Object.keys(s.locatedByFolder.renderedOnly),
+    ...Object.keys(s.notSeenByFolder),
+  ]);
+  for (const f of [...folders].sort())
+    console.log(
+      chalk.gray(
+        `    ${f}: ${s.locatedByFolder.server[f]?.length ?? 0} server, ${s.locatedByFolder.renderedOnly[f]?.length ?? 0} rendered-only, ${s.notSeenByFolder[f]?.length ?? 0} not seen`,
+      ),
+    );
+  if (s.unreadablePages.length)
+    console.log(chalk.yellow(`  unreadable (render failed, not counted as absent): ${s.unreadablePages.join(" ")}`));
   for (const r of s.rows) {
     const mark = {
       identical: chalk.green("="),
