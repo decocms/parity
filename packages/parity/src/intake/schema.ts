@@ -1,0 +1,166 @@
+import { z } from "zod";
+import { listTargets } from "../migrate/targets/index.ts";
+
+/**
+ * `.parity/intake.json` — everything `discovery` would otherwise ask in chat,
+ * written up front by a UI wizard or the launcher.
+ *
+ * Two rules shape this file:
+ *  - Every field except `site.prodUrl` is optional AND has no default. Absence
+ *    means "not answered", and discovery asks exactly the absent items (see
+ *    `intakeGaps`). A default here would turn "nobody said" into "somebody
+ *    chose", which is how an unconfirmed `decisions: "delegated"` would slip in.
+ *  - The schema is the wizard's source of truth: `parity intake schema` emits it
+ *    as JSON Schema, so a field added here shows up in the UI without a second list.
+ */
+const INTAKE_VERSION = 1;
+
+const targetIds = listTargets().map((t) => t.id) as [string, ...string[]];
+
+const IntakeSchema = z.object({
+  version: z.literal(INTAKE_VERSION).optional().describe("Schema version; absent reads as 1."),
+  site: z.object({
+    prodUrl: z
+      .url()
+      .describe("The legacy live site being replaced (never the target's own staging)."),
+    brand: z.string().optional().describe("Brand / store name."),
+    client: z.string().optional().describe("Client or org that owns the site."),
+  }),
+  source: z
+    .object({
+      stack: z
+        .enum([
+          "deco-fresh",
+          "vtex-io",
+          "faststore",
+          "wake",
+          "salesforce-commerce",
+          "shopify",
+          "other",
+        ])
+        .optional()
+        .describe("What the live site is built with (a hint; discovery still fingerprints it)."),
+      repo: z.string().optional().describe("Source repo: git URL, owner/name, or a local path."),
+      dir: z
+        .string()
+        .optional()
+        .describe("Local checkout of the source (read-only). Written by the launcher."),
+      liveOnly: z
+        .boolean()
+        .optional()
+        .describe(
+          "true = there is no source repo and the user says so. Degraded mode: components are rebuilt from screenshots.",
+        ),
+    })
+    .optional(),
+  target: z
+    .object({
+      id: z.enum(targetIds).optional().describe("Registered output target."),
+      repo: z
+        .string()
+        .optional()
+        .describe("Target repo (git URL or owner/name). Absent: repo-setup creates it."),
+      dir: z.string().optional().describe("Local checkout of the target. Written by the launcher."),
+      commerce: z
+        .enum(["vtex", "nuvemshop"])
+        .optional()
+        .describe("Backend the NEW store runs on; differs from prod's on a replatform."),
+    })
+    .optional(),
+  scope: z
+    .object({
+      code: z.literal(true).optional().describe("Always true: the code is the migration."),
+      cmsContent: z
+        .boolean()
+        .optional()
+        .describe("Also migrate page content into the target's CMS."),
+      catalog: z
+        .boolean()
+        .optional()
+        .describe("Also move the product catalog (only meaningful on a backend change)."),
+      pages: z
+        .array(z.string())
+        .optional()
+        .describe("Priority pages, in order, e.g. ['/', '/cart']."),
+      stage: z.enum(["pages", "components", "polish"]).optional(),
+      prMode: z
+        .enum(["merge", "stack"])
+        .optional()
+        .describe("merge = auto-merge reviewed fixes; stack = one combined preview."),
+      fixMode: z.enum(["plugin", "board"]).optional().describe("Who fixes filed cards."),
+    })
+    .optional(),
+  budget: z
+    .object({
+      fixRounds: z.number().int().positive().optional(),
+      maxParallel: z.number().int().positive().optional(),
+      maxPrFiles: z.number().int().positive().nullable().optional(),
+      maxPrLines: z.number().int().positive().nullable().optional(),
+    })
+    .optional(),
+  board: z
+    .object({
+      destination: z.enum(["terminal", "studio"]).optional(),
+      org: z.string().optional().describe("Studio org slug, when the login has several."),
+    })
+    .optional(),
+  autonomy: z
+    .object({
+      mode: z.enum(["autonomous", "supervised"]).optional(),
+      decisions: z.enum(["delegated", "owner"]).optional().describe("Who settles as-is / upgrade."),
+      onDoubt: z.literal("conservative").optional(),
+      hardStops: z.array(z.string()).optional(),
+      authorized: z
+        .array(z.string())
+        .optional()
+        .describe("Hard stops pre-approved BY NAME, e.g. create-repo:owner/slug."),
+      huntMinutes: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe("Round-closing hunter budget; 0 = off."),
+      contextRestart: z
+        .object({
+          mode: z.enum(["round", "context", "off"]).optional(),
+          contextTokens: z.number().int().positive().optional(),
+        })
+        .optional(),
+      doneWhen: z.string().optional(),
+      measuredAt: z
+        .string()
+        .optional()
+        .describe("Where the candidate is measured: dev server | PR preview | a URL."),
+      outOfBounds: z.array(z.string()).optional(),
+      confirmedBy: z
+        .object({
+          who: z.string().min(1),
+          at: z.iso.datetime({ offset: true }),
+        })
+        .optional()
+        .describe(
+          "Written by the UI/launcher when a person confirmed the contract summary. Present = discovery sends no contract message; absent = discovery asks as before.",
+        ),
+    })
+    .optional(),
+  accounts: z
+    .object({
+      loginTest: z
+        .enum(["create", "env", "none"])
+        .optional()
+        .describe("create: sign up QA accounts; env: credentials in env; none: skip login flows."),
+    })
+    .optional(),
+  notes: z.string().optional(),
+});
+
+export type Intake = z.infer<typeof IntakeSchema>;
+
+/** Parse + validate; `errors` are `path: message` lines, empty when `intake` is set. */
+export function parseIntake(raw: unknown): { intake?: Intake; errors: string[] } {
+  const r = IntakeSchema.safeParse(raw);
+  if (r.success) return { intake: r.data, errors: [] };
+  return { errors: r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };
+}
+
+export const intakeJsonSchema = () => z.toJSONSchema(IntakeSchema);

@@ -17,6 +17,13 @@ import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
+import {
+  intakeDetectCommand,
+  intakeGapsCommand,
+  intakeSchemaCommand,
+  intakeTargetsCommand,
+  intakeValidateCommand,
+} from "./commands/intake.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
@@ -1074,6 +1081,43 @@ program
       .option("--json", "Emit JSON", false)
       .action((opts) => {
         process.exit(taskLsCommand(opts));
+      }),
+  );
+
+program
+  .command("intake")
+  .description(
+    "The migration intake (.parity/intake.json): everything `discovery` would ask, answered up front by a UI or a file. `validate` checks a file, `schema` prints its JSON Schema (for a wizard), `targets` lists the registered targets, `detect` fingerprints a prod URL, `gaps` says which contract items the intake leaves for discovery to ask.",
+  )
+  .addCommand(
+    new Command("validate")
+      .argument("<file>", "Path to an intake.json")
+      .option("--json", "Emit {ok, errors} as JSON", false)
+      .action((file, opts) => {
+        process.exit(intakeValidateCommand(file, opts));
+      }),
+  )
+  .addCommand(
+    new Command("schema").action(() => {
+      process.exit(intakeSchemaCommand());
+    }),
+  )
+  .addCommand(
+    new Command("targets").action(() => {
+      process.exit(intakeTargetsCommand());
+    }),
+  )
+  .addCommand(
+    new Command("gaps").argument("<file>", "Path to an intake.json").action((file) => {
+      process.exit(intakeGapsCommand(file));
+    }),
+  )
+  .addCommand(
+    new Command("detect")
+      .requiredOption("--url <prodUrl>", "The live site to fingerprint")
+      .option("--json", "Compact one-line JSON", false)
+      .action(async (opts) => {
+        process.exit(await intakeDetectCommand(opts));
       }),
   );
 

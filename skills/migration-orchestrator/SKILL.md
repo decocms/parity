@@ -149,6 +149,12 @@ question ("should I go on?"), and the session sits idle until a human answers. A
 session resumed headless after a usage limit (`hooks/resume-when-ready.mjs`) has
 nobody to answer at all, so an unattended run stalls silently.
 
+**The intake can be the confirmation.** `.parity/intake.json` (written by the UI
+wizard or `parity migrate new`) carries the same items; discovery asks only what it
+leaves open, and sends no contract message when it holds `autonomy.confirmedBy`
+(`phases/discovery.md`, "Read the intake first"). `confirmedAt` then comes from that
+record, never from an agent.
+
 **The one confirmation.** At the end of `discovery` (`phases/discovery.md`, "Run
 contract"), once the source ladder, the target and the inventory are known, send
 ONE message that carries everything the run will need a human for, each item with
@@ -599,7 +605,10 @@ single `discovery` confirmation, never defaulted to something the user did not s
   // Only on a backend change (target.commerce ≠ prod's). `parity catalog` run ids, the detached
   // load's log, and whether the full scope verified. Each run is its own rollback unit.
   "catalog": { "runs": [], "job": null, "verified": false },
-  "autonomy": { "mode": "supervised", "confirmedAt": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
+  "autonomy": { "mode": "supervised", "confirmedAt": null, "confirmedBy": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
+  "intake": null,                 // { path, confirmedBy } when `.parity/intake.json` seeded discovery (see phases/discovery.md "Read the intake first"); null = chat only
+  "provenance": {},               // { "<contract item>": "intake" | "chat" | "detected" | "default" } — where each answer came from, written with the field it explains
+  "accounts": { "loginTest": null },  // create | env | none — from the intake; null = not stated
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
   "decisions": [],                // [{date, surface, decision, why, delegated?, reversible?}] — owner decisions that deviate from (or knowingly keep) prod behaviour; delegated: true = taken under the run contract
   // Beside this file: events.jsonl (activity feed), questions.jsonl (parked questions), loop.json
