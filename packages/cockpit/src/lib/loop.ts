@@ -60,12 +60,13 @@ export const srcLabel = (id: string) => SOURCES[id as SourceId]?.label ?? id;
 /** The card's `from` as a label: a known source by its name, anything else as written. */
 export const fromLabel = (from?: string) => (from ? srcLabel(from) : undefined);
 
-export type RouteNode = { label: string; state: "done" | "cur" | "todo" };
+export type RouteNode = { label: string; agent: string; state: "done" | "cur" | "todo" };
 /** Route nodes for a card; null = no route was recorded (the UI says so, it does not invent one). */
 export function routeNodes(c: LoopCard): RouteNode[] | null {
   if (!c.route) return null;
   return c.route.map((s, i) => ({
     label: s.agent?.replace(/^parity:/, "") ?? s.step,
+    agent: s.agent ?? s.step,
     state: c.at > i || c.status === "done" ? "done" : c.at === i ? "cur" : "todo",
   }));
 }

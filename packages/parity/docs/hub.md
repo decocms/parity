@@ -276,6 +276,16 @@ The MCP App is the React cockpit built as one self-contained file (`packages/coc
 `tests/hub/app-bundle.test.ts`). It ships beside the browser app as `dist/cockpit/mcp.html`;
 without a build the resource falls back to the lite page.
 
+### Agent personas
+
+Every agent appears in the cockpit as a persona (`packages/cockpit/src/lib/personas.ts`: name, pt-BR
+role, colour) with an illustrated avatar: the board assignee, the card detail, "Agents now", each step of
+a card's route, the Activity tables and the loop tooltips. The faces are drawn once by
+`bun packages/cockpit/scripts/gen-avatars.ts` (DiceBear Notionists, CC0, see `NOTICE`) and committed;
+nothing is fetched or drawn at runtime. The MCP single-file build leaves the faces out (they would blow
+its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
+initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
+
 Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).

@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { foldStatuses } from "../lib/fold.ts";
 import { type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, useFresh } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
 import { NowAgents, QuestionCard, RoundCard, TONE } from "./hub-overview.tsx";
@@ -118,7 +119,7 @@ function Kpis({ hub, scores, comps, pagesBy, pagesTotal, nQuestions, onComponent
   const pRest = Math.max(0, pagesTotal - pDone - (pagesBy.code ?? 0));
   const pend = pendingTasks(hub.counts.tasks);
   const taskLine = Object.entries(hub.counts.tasks).filter(([k, v]) => v > 0 && k !== "done" && k !== "dropped").map(([k, v]) => `${v} ${k}`).join(" · ");
-  const names = [...new Set(hub.agents.map((a) => a.agent.replace(/^parity:/, "")))];
+  const names = [...new Set(hub.agents.map((a) => agentName(a.agent)))];
   return (
     <div className="col-span-12 grid grid-cols-4 gap-4 xl:grid-cols-8">
       <Tile label="Run state" ring={t.ring}>
@@ -353,7 +354,7 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
               {shown.map((e, i) => (
                 <tr key={`${e.ts}-${e.type}-${rows.length - i}`} className={`border-t border-border ${fresh.has(`${e.ts}-${e.type}`) ? "anim-row" : ""}`}>
                   <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(e.ts)}</td>
-                  <td className="truncate py-2 pr-3 text-xs">{str(e.agent ?? e.by).replace(/^parity:/, "") || "—"}</td>
+                  <td className="py-2 pr-3 text-xs">{(() => { const a = str(e.agent ?? e.by); return a ? <span className="flex items-center gap-2"><AgentAvatar agent={a} size="sm" /><span className="truncate">{agentName(a)}</span></span> : "—"; })()}</td>
                   <td className="py-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <Badge variant="outline" className="shrink-0 text-[10px]">{e.type}</Badge>

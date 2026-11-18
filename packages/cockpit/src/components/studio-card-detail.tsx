@@ -9,6 +9,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { type CardDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">not measured yet</span>;
@@ -52,8 +53,8 @@ function Header({ c }: { c: CardDetail }) {
         <div className="flex flex-wrap gap-2 text-xs">
           {c.activeAgents.map((a) => (
             <span key={`${a.agent}-${a.since}`} className="flex items-center gap-1.5">
-              <span className="grid size-5 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold uppercase text-primary">{a.agent.replace(/^parity:/, "").slice(0, 2)}</span>
-              {a.agent} working · since {ago(a.since)} ago
+              <AgentAvatar agent={a.agent} size="lg" />
+              {agentName(a.agent)} working · since {ago(a.since)} ago
             </span>
           ))}
         </div>

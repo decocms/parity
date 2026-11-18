@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { foldStatuses } from "../lib/fold.ts";
 import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText, tool } from "../lib/hub.ts";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
 
@@ -40,7 +41,8 @@ export function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
       {agents.map((a, i) => (
         <li key={`${a.agent}-${a.startedAt}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
           <StatusDot status="running" size="size-2" />
-          <b>{a.agent}</b>
+          <AgentAvatar agent={a.agent} now={a.component ?? a.task} />
+          <b>{agentName(a.agent)}</b>
           {a.component && <Badge variant="outline" className="font-mono text-[10px]">{a.component}</Badge>}
           {a.page && a.page.length <= 48 && <span className="font-mono text-xs text-muted-foreground">{a.page}</span>}
           <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground"><Elapsed since={a.startedAt} /></span>

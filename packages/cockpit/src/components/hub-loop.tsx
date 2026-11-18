@@ -5,6 +5,7 @@
  * run's own files; whatever the log does not carry reads "não registrado".
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { type LoopCard, type LoopRound, type LoopView, fromLabel, routeNodes, sourceState, sourceStatusText } from "../lib/loop.ts";
 import { LOOP_STEPS, NOT_RECORDED, PHASES, SOURCES, SOURCE_ORDER, type SourceId } from "../lib/loop-copy.ts";
 
@@ -102,10 +103,11 @@ export function CardsList({ cards, round }: { cards: LoopCard[]; round: number }
                 {nodes.map((n, i) => (
                   <div key={i} className="flex flex-1 items-start last:flex-none">
                     <div className="flex w-14 flex-col items-center gap-0.5">
-                      <span className={`relative size-3 rounded-full ${n.state === "done" ? "bg-(--loop-ok)" : n.state === "cur" ? "bg-brand" : "bg-border"}`}>
+                      <span className={`relative rounded-full ${n.state === "todo" ? "opacity-40 grayscale" : ""}`}>
+                        <AgentAvatar agent={n.agent} size="md" now={n.state === "cur" ? c.title : undefined} className={`ring-2 ${n.state === "done" ? "ring-(--loop-ok)" : n.state === "cur" ? "ring-brand" : "ring-border"}`} />
                         {n.state === "cur" && <span className="absolute -inset-1 animate-ping rounded-full border-2 border-brand" />}
                       </span>
-                      <span className={`whitespace-nowrap text-[10px] ${n.state === "cur" ? "font-semibold text-brand" : n.state === "done" ? "text-(--loop-ok)" : "text-muted-foreground"}`}>{n.label}</span>
+                      <span className={`whitespace-nowrap text-[10px] ${n.state === "cur" ? "font-semibold text-brand" : n.state === "done" ? "text-(--loop-ok)" : "text-muted-foreground"}`}>{agentName(n.agent)}</span>
                     </div>
                     {i < nodes.length - 1 && <span className={`mt-[5px] h-0.5 min-w-1.5 flex-1 ${n.state === "done" ? "bg-(--loop-ok)/60" : "bg-border"}`} />}
                   </div>

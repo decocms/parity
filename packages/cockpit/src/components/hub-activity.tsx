@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type HubEvent, tool } from "../lib/hub.ts";
+import { AgentAvatar, agentName as personaName } from "./agent-avatar.tsx";
 import { Empty, Section, useFresh } from "./hub-parts.tsx";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
@@ -63,12 +64,6 @@ export function activityRows(events: HubEvent[], noise: boolean): Row[] {
     } else out.push(row);
   }
   return out.reverse();
-}
-
-const COLORS = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5"];
-function Avatar({ name }: { name: string }) {
-  const h = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
-  return <span className={`grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold uppercase text-background ${name ? COLORS[h % COLORS.length] : "bg-muted"}`}>{name.slice(0, 2) || "—"}</span>;
 }
 
 const when = (ts: string) => {
@@ -175,7 +170,7 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
                   {shown.map((r) => (
                     <tr key={r.key} className={`border-t border-border align-top ${fresh.has(r.key) ? "anim-row" : ""}`}>
                       <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(r.ts)}</td>
-                      <td className="py-2 pr-3"><span className="flex items-center gap-2 text-xs"><Avatar name={r.agent} />{r.agent || "—"}</span></td>
+                      <td className="py-2 pr-3"><span className="flex items-center gap-2 text-xs">{r.agent ? <AgentAvatar agent={r.agent} now={r.component ?? r.page} /> : <span className="size-6" />}{r.agent ? personaName(r.agent) : "—"}</span></td>
                       <td className="py-2 pr-3"><Badge variant="outline" className="mr-1.5 text-[10px]">{r.type}</Badge><span className="break-words">{r.what}</span>{r.n > 1 && <span className="ml-1 text-xs text-muted-foreground">×{r.n}</span>}</td>
                       <td className="py-2 pr-3"><span className="flex flex-wrap gap-1">{r.component && <Badge variant="outline" className="font-mono text-[10px]">{r.component}</Badge>}{r.page && <span className="font-mono text-[11px] text-muted-foreground">{r.page}</span>}</span></td>
                       <td className="py-2 text-xs">{r.result ? <span className={r.result.ok ? "text-success" : "text-destructive"}>{r.result.text}</span> : <span className="text-muted-foreground">{r.type === "agent-start" ? "em andamento" : ""}</span>}</td>

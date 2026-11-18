@@ -1,0 +1,2 @@
+Agent avatars in packages/cockpit/src/assets/agents/*.svg are generated with the DiceBear
+"Notionists" style (https://www.dicebear.com/styles/notionists/), CC0 1.0, via scripts/gen-avatars.ts.
