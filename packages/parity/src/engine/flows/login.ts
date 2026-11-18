@@ -1,6 +1,7 @@
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
 import { type TestAccount, redact } from "../login/accounts.ts";
+import { openEmailPasswordForm } from "../login/io-form.ts";
 import { type LoginMode, detectLoginMode } from "../login/mode.ts";
 import { accessCodeLogin, resolveAccount, sessionValid } from "../login/session.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
@@ -85,7 +86,28 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
     }
     if (!enabled || !acct) {
       const reason = noAccountReason;
-      for (let i = 2; i <= 5; i++) {
+      // The login route can be judged without credentials: a form that opens on prod and a route
+      // that cannot open one on cand is a finding whether or not an account exists.
+      const probe = enabled ? await detectLoginMode(page, ctx.baseUrl).catch(() => null) : null;
+      const probed = !!probe && (probe.formOpen || probe.mode === "broken-proxy");
+      if (probed) {
+        steps.push({
+          step: 2,
+          name: "open-login",
+          side: ctx.side,
+          viewport: ctx.viewport,
+          status: probe.formOpen ? "ok" : "failed",
+          durationMs: 0,
+          url: page.url(),
+          screenshotPath: "",
+          note: reason,
+          actionDescription: probe.formOpen
+            ? "Form de login abre (sem enviar nada)"
+            : "A rota de login não abre um formulário",
+          loginValidation: { stage: "form-loaded", mode: probe.mode },
+        });
+      }
+      for (let i = probed ? 3 : 2; i <= 5; i++) {
         steps.push(
           makeSkipStep(
             i,
@@ -109,6 +131,13 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
       budget,
       stepName: "login-email-input",
     });
+    if (!emailHit && (await openEmailPasswordForm(page)))
+      emailHit = await findElement(page, ctx, {
+        key: "loginEmailInput",
+        intent: "Após escolher 'email e senha', encontrar o <input> de email do form de login.",
+        budget,
+        stepName: "login-email-after-option",
+      });
     if (!emailHit) {
       const triggerHit = await findElement(page, ctx, {
         key: "loginTrigger",
@@ -120,6 +149,7 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
       if (triggerHit) {
         await triggerHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
         await page.waitForTimeout(1_500);
+        await openEmailPasswordForm(page);
         emailHit = await findElement(page, ctx, {
           key: "loginEmailInput",
           intent: "Após clicar em 'Entrar', encontrar o <input> de email no form de login.",
@@ -134,6 +164,7 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
         .goto(new URL("/login", ctx.baseUrl).toString(), { timeout: 15_000 })
         .catch(() => undefined);
       await page.waitForTimeout(1_000);
+      await openEmailPasswordForm(page);
       emailHit = await findElement(page, ctx, {
         key: "loginEmailInput",
         intent: "Em /login, encontrar o <input> de email do formulário.",
@@ -201,54 +232,54 @@ export async function flowLogin(ctx: FlowContext): Promise<FlowResult> {
     reportStart(3, "submit-invalid");
     const t3 = Date.now();
     if (!skipInvalid) {
-    await emailHit!.locator
-      .fill(`invalid-${Date.now()}@parity-test.invalid`)
-      .catch(() => undefined);
-    await passwordHit!.locator.fill("wrong-password-on-purpose").catch(() => undefined);
-    const submitHit = await findElement(page, ctx, {
-      key: "loginSubmit",
-      intent:
-        "Encontrar o botão de submeter login ('Entrar', 'Login', 'Acessar') dentro do form de login.",
-      budget,
-      stepName: "login-submit",
-    });
-    if (submitHit) await submitHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
-    await page.waitForTimeout(2_000);
-    const errorHit = await findElement(page, ctx, {
-      key: "loginErrorMessage",
-      intent:
-        "Encontrar a mensagem de erro mostrada após login falho — geralmente em [role='alert'] ou perto do form.",
-      budget,
-      stepName: "login-error-message",
-    });
-    const errorMsg = errorHit
-      ? await withCap(
-          errorHit.locator.innerText().catch(() => ""),
-          1_500,
-          "",
-        )
-      : "";
-    const errorShown =
-      !!errorHit || /invalid|inv[aá]lid|incorret|n[aã]o (existe|cadastrad)/i.test(errorMsg);
-    steps.push({
-      step: 3,
-      name: "submit-invalid",
-      side: ctx.side,
-      viewport: ctx.viewport,
-      status: errorShown ? "ok" : "failed",
-      durationMs: Date.now() - t3,
-      url: page.url(),
-      screenshotPath: screenshotPath(ctx, "login-3-invalid"),
-      actionDescription: errorShown
-        ? `Erro de credencial inválida visível: "${safe(errorMsg).slice(0, 80)}"`
-        : "Submit de credencial inválida não mostrou erro",
-      loginValidation: {
-        stage: "error-shown",
-        errorMessage: safe(errorMsg).slice(0, 200) || undefined,
-      },
-    });
-    await screenshotStable(page, { path: screenshotPath(ctx, "login-3-invalid") });
-    reportEnd(3, "submit-invalid", errorShown ? "ok" : "failed", Date.now() - t3);
+      await emailHit!.locator
+        .fill(`invalid-${Date.now()}@parity-test.invalid`)
+        .catch(() => undefined);
+      await passwordHit!.locator.fill("wrong-password-on-purpose").catch(() => undefined);
+      const submitHit = await findElement(page, ctx, {
+        key: "loginSubmit",
+        intent:
+          "Encontrar o botão de submeter login ('Entrar', 'Login', 'Acessar') dentro do form de login.",
+        budget,
+        stepName: "login-submit",
+      });
+      if (submitHit) await submitHit.locator.click({ timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(2_000);
+      const errorHit = await findElement(page, ctx, {
+        key: "loginErrorMessage",
+        intent:
+          "Encontrar a mensagem de erro mostrada após login falho — geralmente em [role='alert'] ou perto do form.",
+        budget,
+        stepName: "login-error-message",
+      });
+      const errorMsg = errorHit
+        ? await withCap(
+            errorHit.locator.innerText().catch(() => ""),
+            1_500,
+            "",
+          )
+        : "";
+      const errorShown =
+        !!errorHit || /invalid|inv[aá]lid|incorret|n[aã]o (existe|cadastrad)/i.test(errorMsg);
+      steps.push({
+        step: 3,
+        name: "submit-invalid",
+        side: ctx.side,
+        viewport: ctx.viewport,
+        status: errorShown ? "ok" : "failed",
+        durationMs: Date.now() - t3,
+        url: page.url(),
+        screenshotPath: screenshotPath(ctx, "login-3-invalid"),
+        actionDescription: errorShown
+          ? `Erro de credencial inválida visível: "${safe(errorMsg).slice(0, 80)}"`
+          : "Submit de credencial inválida não mostrou erro",
+        loginValidation: {
+          stage: "error-shown",
+          errorMessage: safe(errorMsg).slice(0, 200) || undefined,
+        },
+      });
+      await screenshotStable(page, { path: screenshotPath(ctx, "login-3-invalid") });
+      reportEnd(3, "submit-invalid", errorShown ? "ok" : "failed", Date.now() - t3);
     }
 
     // Steps 2-3 clicked real elements (open-login trigger, submit-invalid)

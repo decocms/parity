@@ -556,7 +556,7 @@ export const StepCapture = z.object({
       stage: z.enum(["form-loaded", "submitted", "succeeded", "error-shown"]),
       errorMessage: z.string().optional(),
       /** Which login this side has (see engine/login/mode.ts). Set on `open-login`. */
-      mode: z.enum(["platform", "site-code", "none", "unknown"]).optional(),
+      mode: z.enum(["platform", "site-code", "none", "unknown", "broken-proxy"]).optional(),
       /** `/api/sessions` showed a profile after login. A boolean only: never the email. */
       sessionValid: z.boolean().optional(),
       /** Where the account came from. Never the account itself. */

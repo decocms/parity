@@ -35,9 +35,9 @@ describe("classifyLoginMode", () => {
     expect(classifyLoginMode(ev({ vtexidUi: true }))).toBe("platform");
   });
   it("final host is the platform's own: platform", () => {
-    expect(classifyLoginMode(ev({ finalUrl: "https://shop.vtexid.com.br/x", hasForm: false }))).toBe(
-      "platform",
-    );
+    expect(
+      classifyLoginMode(ev({ finalUrl: "https://shop.vtexid.com.br/x", hasForm: false })),
+    ).toBe("platform");
   });
   it("an unrelated SSO host is not evidence of the platform", () => {
     expect(
@@ -49,8 +49,16 @@ describe("classifyLoginMode", () => {
       "site-code",
     );
   });
-  it("the IO login app's bundles mean platform even when no form mounted yet", () => {
-    expect(classifyLoginMode(ev({ hasForm: false, platformAssets: true }))).toBe("platform");
+  it("the IO login app's bundles on a platform-served document: platform, even before the form mounts", () => {
+    expect(
+      classifyLoginMode(ev({ hasForm: false, platformAssets: true, platformServed: true })),
+    ).toBe("platform");
+  });
+  it("a storefront-served /login that only loads the IO bundles and mounts no form: broken-proxy, not platform", () => {
+    expect(classifyLoginMode(ev({ hasForm: false, platformAssets: true }))).toBe("broken-proxy");
+  });
+  it("bundles plus a form the storefront rendered itself is not a broken proxy", () => {
+    expect(classifyLoginMode(ev({ platformAssets: true }))).toBe("site-code");
   });
   it("404 entry with no form: none; no signal at all: unknown", () => {
     expect(classifyLoginMode(ev({ hasForm: false, entryMissing: true }))).toBe("none");

@@ -67,8 +67,7 @@ describe("loginFlow", () => {
   });
 });
 
-
-type M = "platform" | "site-code" | "unknown";
+type M = "platform" | "site-code" | "unknown" | "broken-proxy";
 function side(
   s: "prod" | "cand",
   mode: M,
@@ -86,9 +85,29 @@ function side(
   ]);
 }
 const run = (p: FlowCapture, c: FlowCapture, target?: string) =>
-  loginFlow(makeContext({ prodFlows: [p], candFlows: [c], rc: target ? { login: { target } } : {} }));
+  loginFlow(
+    makeContext({ prodFlows: [p], candFlows: [c], rc: target ? { login: { target } } : {} }),
+  );
 
 describe("loginFlow by mode pair", () => {
+  it("cand login route served by the storefront while prod's form opens: high, no credentials needed", () => {
+    const cand = side("cand", "broken-proxy", "skipped");
+    cand.steps![0]!.status = "failed";
+    const r = run(side("prod", "platform", "skipped"), cand);
+    expect(r.issues.map((i) => i.severity)).toEqual(["high"]);
+    expect(r.issues[0]!.summary).toContain("users cannot log in");
+  });
+
+  it("broken route on cand but prod's form did not open either: inconclusive, not a finding", () => {
+    const prod = side("prod", "unknown", "skipped");
+    prod.steps![0]!.status = "failed";
+    const cand = side("cand", "broken-proxy", "skipped");
+    cand.steps![0]!.status = "failed";
+    const r = run(prod, cand);
+    expect(r.issues).toEqual([]);
+    expect(r.status).toBe("skipped");
+  });
+
   it("platform/platform: smoke only, clean", () => {
     const r = run(side("prod", "platform", "ok"), side("cand", "platform", "ok"));
     expect(r.status).toBe("pass");
