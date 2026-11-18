@@ -57,4 +57,16 @@ export const GATE_TOLERANCES = {
     basis: "assumed",
     note: "A server document smaller than this share of the baseline's is a regression (a loader that now throws and renders its empty branch). Looser than candHealth.bytesCollapseRatio on purpose: that one says a SERVER is sick, this one says the CODE changed what it serves, and a changed page can legitimately shrink by a third.",
   },
+  weightRel: {
+    value: 0.1,
+    unit: "ratio (0-1) of the baseline's JS (or server HTML) bytes",
+    basis: "assumed",
+    note: "A page whose transferred JS or server HTML grew by at least this share, AND by weightMinBytes, is a regression. Both must hold: rebuilt chunks and a copy edit move the total by a percent or two, which the ratio alone would flag on a small page and the byte floor alone on a heavy one. A new dependency, a vendor tag or a section hydrated eagerly adds tens of KB, which is what this is for. Only judged on a remote candidate: a dev server serves unbundled, unminified JS.",
+  },
+  weightMinBytes: {
+    value: 20 * 1024,
+    unit: "bytes",
+    basis: "assumed",
+    note: "Growth under this is never reported, whatever the ratio: on a 100 KB page 10% is 10 KB, which one library patch bump or a longer product list produces. A change worth blocking a commit for costs a mobile visitor a visible fraction of a second.",
+  },
 } as const satisfies Record<string, GateTunable>;

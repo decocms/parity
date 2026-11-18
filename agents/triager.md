@@ -27,6 +27,18 @@ drafts are findings you did not make but own the ordering of. Keep their `hunt:`
 verbatim (the board updates by id), include them in your severity order, and do not
 file a finding of your own whose fingerprint (`route|area|control|symptom|viewport`,
 see `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`) matches an item in `known_path`; name it in `deferred` instead.
+Optionally `perf_regressions`, `perf_opportunities`, `perf_findings`: the two perf sources
+(`phases/parity.md`). **`perf_regressions`** are measured, non-`inconclusive` issues where
+cand is worse than prod beyond tolerance (vitals, a cache miss where prod caches, request or
+weight blow-up): file ONE card per regression, whatever the `stage` (a regression is a
+verification result, not polish), id `triage:perf-regression:<page>:<signal>`, kind
+`perf-regression`, `category: "performance"` (`network` for request/weight), the measured
+prod and cand values in `summary`; route `kind: "perf"`: `perf-optimizer` → `gate` → `benchmark` →
+`reviewer` → `merge`. A regression is filed even when it sits outside
+`page`/`page_components`: the stage never defers it. **`perf_opportunities` /
+`perf_findings`** exist only on the one pre-go-live round that enables optimization: file
+them as kind `perf-optimization`. Without those inputs, a Lighthouse opportunity that is not a
+regression is NOT filed: name it in `deferred` ("optimization, pre-go-live").
 Optionally `qa_findings`: a failed `qa` verdict from the page loop. Then skip the
 survey and turn each finding into one Issue (`check` = the component, the verdict's
 diff images as `evidence: [{kind: "screenshot", path}]`, its `parity heatmap`
@@ -42,6 +54,8 @@ mention it in one line as deferred and move on.
 | `components` | 1, 2, 3, 4, 5, 7, 11 | 6, 8, 9, 12, 13, 16, 17, 18, 19 (polish) |
 | `pages` | 1, 2, 3, 4, 5, 7, 10, 11 | 6, 8, 9, 12, 13, 16, 17, 18, 19 (polish) |
 | `polish` | ALL | — |
+
+Performance regressions (`perf_regressions`) are outside this table: they are filed in every stage.
 
 Also skip by platform:
 - Checks 5 and 8 read deco-fresh artifacts (`.deco/blocks/`,
@@ -370,7 +384,7 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
   "suggestedFix": "<smallest actionable change>" }
 ```
 
-- `<kind>` is your own finding kind (`build|runtime|visual|content|infra|performance`). It
+- `<kind>` is your own finding kind (`build|runtime|visual|content|infra|performance|perf-regression|perf-optimization`). It
   lives in the `id` because `category` is the board's enum: `visual` and `performance` map
   1:1, everything else is `functional`. The orchestrator routes by `<kind>` (a `content` finding
   is not a code fix).
@@ -405,7 +419,7 @@ Name the file you based it on.
 | --- | --- | --- | --- | --- |
 | `fixer` | `fixer` | the change (commit + PR) | agent, minutes | dispatched with the card |
 | `fallbacker` | `fallbacker` | a LoadingFallback sized to prod's measured rect | agent | dispatched with `{section}` |
-| `perf-optimizer` | `perf-optimizer` | a change aimed at a named Lighthouse opportunity | agent | `performance`-phase specialist |
+| `perf-optimizer` | `perf-optimizer` | a change aimed at a measured perf regression, or (pre-go-live round only) a named Lighthouse opportunity | agent | `performance`-phase specialist |
 | `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data, not code |
 | `porter` | `porter` | a ported component (port phase) | agent | not used for fix cards |
 | `build` | none | the target builds and type-checks | seconds | `runner`: the target's build command |

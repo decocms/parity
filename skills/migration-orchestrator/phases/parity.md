@@ -30,7 +30,19 @@ the list does not hold it, and the closing run then reads `inconclusive` (a requ
 nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
-- If `score >= parity.target` → advance to `benchmark`.
+- **Performance regressions, every round and every stage.** The closing measurement
+  carries a perf read: when cand is a deployed preview add `--vitals-pages 1` (the loop's
+  `--vitals-pages 0` leaves `web-vitals` nothing to judge). From its `report.json`, take the
+  non-`inconclusive` issues of `web-vitals` (vitals worse than prod beyond tolerance),
+  `cache-coverage` (a miss where prod caches) and `network-summary-delta` (request or weight
+  blow-up). Hand them to the next `triage` as `perf_regressions`; the `triager` files a card
+  for each in that round, whatever the stage, and `fix` routes it `perf-optimizer` →
+  `benchmark` → `reviewer` → merge. A localhost candidate's timing, cache headers and
+  request volume are not judged (`inconclusive`: dev server): say "perf not judged, dev
+  server" in the round file, never "no perf regressions". `parity gate` already blocks a
+  commit that grows a page's JS/HTML weight on a deployed candidate.
+- If `score >= parity.target` and the pre-go-live optimization source has not run (see
+  `performance` below) → run it; otherwise → advance to `benchmark`.
 - **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
   run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
   join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
@@ -44,6 +56,9 @@ Update `parity.lastScore`.
   facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
   round's `decision` events, the deferred list):
   `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
+  to say which perf source ran (regressions always; optimization only on its round, and
+  `skipped` with a `deferred` entry when the budget left no round to verify it).
   A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
   the handover below still exists for the next session.
 - **Before the handover, clear the background list.** List the background agents
@@ -110,15 +125,26 @@ never fixes; you dispatch it and file what it drafts, nothing more.
 When `qa` approves a PR it returns `verification`; write it onto that card's item in
 `.parity/hunt/known.json` (`runner`, `jq`) so the next hunt tests only the coverage gap.
 
-### performance
-**Runs only when `stage === "polish"`** — perf is explicitly deferred in the
-`components` and `pages` stages (see the stage table), and optimizing a site whose
-components are not built yet measures the wrong thing. In any other stage, say in
-one line that perf is deferred to the polish stage and advance to `benchmark`.
+### performance — the pre-go-live optimization source
 
-The score is already at target here, so this is the pass that turns Lighthouse
-opportunities into code — the work the `polish` stage promises and that nothing
-was doing.
+Two perf sources feed the loop, and only one of them waits:
+
+- **Regressions** (cand worse than prod beyond tolerance) are a verification source in
+  **every round, every stage**; they are read in `parity` above, not here.
+- **Optimization** (beat prod: Lighthouse opportunities, cache tuning, weight reduction that
+  is not a regression) is **this phase**. It runs once, **pre-go-live, inside the loop**:
+  never while the components or pages are still being built (it would measure the wrong
+  thing), and never after the last verification of the run.
+
+**When it runs.** At a round close, when `score >= parity.target` AND every plan page is
+closed (or the next round is the budget's last round, `round + 1 === budget.fixRounds`),
+and `state.perf.optimizeRound` is unset. It is the only thing that keeps the run from
+advancing to `benchmark`: set `state.perf.optimizeRound = round + 1`, emit `phase-change`
+to `performance`, run this phase, then go to `triage` for round `round + 1`. That round's
+cards go through the normal route and the closing measurement runs after them as always;
+when it comes back at target, `parity` advances to `benchmark`. If no round is left
+(`round >= budget.fixRounds`) do NOT optimize: nothing would verify it. Record the
+skipped source in the round summary and the final report (`deferred`), say so out loud.
 
 **Two legs, and the second one is not optional.** Lighthouse measures the browser,
 so it is blind to server-side work that is resolved and discarded: a conditional
@@ -128,7 +154,8 @@ with no audit id attached, which is why "nothing over the noise floor" must neve
 end this phase on its own.
 
 1. Via `runner`: `parity vitals --prod <prodUrl> --cand <candUrl> --json 2>&1 | tail -40`
-   (Lighthouse mode, ~40s/page — scope it to the pages that matter). Read
+   (Lighthouse mode, ~40s/page — scope it to the pages that matter; against a localhost
+   candidate the timing is not judged, so run it against a deployed preview). Read
    `opportunities` from `runs/<id>/vitals.json`, deduped and biggest-first.
 2. **The render-location leg, always.** Load
    `skills/knowledge/perf/render-location.md` and check the two signals it opens
@@ -140,22 +167,19 @@ end this phase on its own.
    keys, JSON-LD with a `@type` outside schema.org). None of these show up in
    `opportunities`.
 3. Nothing over the noise floor (no opportunity worth more than ~200ms or ~50KB)
-   AND no finding from leg 2 → skip to `benchmark`. Do not invent work to fill the
-   phase. But a clean Lighthouse pass alone is not a clean phase.
-4. Otherwise spawn `perf-optimizer` with `target_dir`, `conventions`, `build_cmd`,
-   `prodUrl`, `candUrl`, the `opportunities` array, and `findings` (leg 2's
-   `performance` issues). It matches each audit id to a transform from its catalog
-   and applies one per commit; it is told to skip what it cannot attribute to our
-   own code (third-party JS is parity, not waste).
-5. Read its `{applied, skipped, gates}`. Open ONE PR for the batch (perf
-   transforms are independent and individually small), then the same review +
-   merge gate as `fix`.
-6. Re-run `parity vitals` once after the merge to confirm the opportunities are
-   gone. A transform that did not move the metric gets reverted, not kept.
-   **For a leg-2 fix, `vitals` is the wrong instrument** — re-measure what the
-   finding was about: bytes-vs-wait on the affected route, or the cached entry
-   size via `/deco/invoke`. Both commands are in `render-location.md` and
-   `edge-caching.md`.
+   AND no finding from leg 2 → leave `state.perf.optimizeRound` set, say "nothing to
+   optimize" in the round summary and advance to `benchmark` (no extra round). Do not
+   invent work to fill the phase. But a clean Lighthouse pass alone is not a clean phase.
+4. Otherwise hand `opportunities` and leg 2's findings to the next `triage` (as
+   `perf_opportunities` and `perf_findings`); the `triager` files them as `perf-optimization`
+   cards, and `fix` dispatches `perf-optimizer` per card, with the same review + merge gate
+   as any card (route: `perf-optimizer` → `benchmark` → `reviewer` → merge). It matches each
+   audit id to a transform from its catalog and applies one per commit; it is told to skip
+   what it cannot attribute to our own code (third-party JS is parity, not waste).
+5. A transform that did not move the metric gets reverted, not kept. **For a leg-2 fix,
+   `vitals` is the wrong instrument** — re-measure what the finding was about:
+   bytes-vs-wait on the affected route, or the cached entry size via `/deco/invoke`. Both
+   commands are in `render-location.md` and `edge-caching.md`.
 
 **Before blaming the page, request the same URL several times.** A route that
 swings between 0.19 s and 3.6 s across requests is cold-start variance, not a
@@ -163,8 +187,9 @@ slow page, and no transform fixes it — see the cold-start section of
 `skills/knowledge/perf/edge-caching.md`. Reporting a per-page cost from a single
 sample is how this phase invents work.
 
-Cap it at one round. A second perf round belongs to a new run with a fresh
-`parity vitals`, not to a loop here.
+One optimization round per run. A second one belongs to a new run with a fresh
+`parity vitals`, not to a loop here. A timing regression found by `benchmark` is a
+regression, not optimization: it loops back here (below) and is not capped by this rule.
 
 ### benchmark
 Pin the pages from the plan (`<target.dir>/.parity/migration-plan.json`,
@@ -180,8 +205,11 @@ instead of whatever the scout scrapes off the home nav:
 Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list> | --plp <path>] 2>&1 | tail -60`
 Put the result in the round file. If there are regressions, loop back to
 `performance` — that is where the transforms and the render-location/cache legs
-live; `triage`'s checks are static and will not see a timing regression.
-Otherwise → `qa-sweep`.
+live; `triage`'s checks are static and will not see a timing regression. This is a
+regression, so it runs even if the optimization round already ran; its cards
+(`perf-regression`) go through `triage` → `fix` → `benchmark` again, once more at most
+(then `[ask:judgement]` park it as a deferred item in the final report: the conservative
+answer is to say it, not to loop). Otherwise → `qa-sweep`.
 
 ### qa-sweep — the shared QA on the candidate
 Parity says the candidate matches prod; it does not say nothing is broken where

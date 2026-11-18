@@ -552,7 +552,9 @@ file**, by explicit path, on entry to that phase.
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → transpile → [migrate-script | porting] → build-green → content → nav-strategy
 → triage → fix → parity
-→ [loop back to triage if score < target] → performance → benchmark → qa-sweep → source-drift → done
+→ [loop back to triage if score < target; perf regressions are filed in every round]
+→ [score >= target, pages closed: performance (optimization, once) → one more triage → fix → parity]
+→ benchmark (a timing regression loops back to performance) → qa-sweep → source-drift → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 
@@ -658,6 +660,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
+  "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, performance)
   "budget": { "fixRounds": 10, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.

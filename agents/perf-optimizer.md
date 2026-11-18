@@ -21,6 +21,11 @@ You receive:
     scoped to the page you're optimizing.
   - `parity benchmark` → `report.json` `sides[].vitals[page].opportunities`.
 - `prodUrl`, `candUrl` (to measure/verify)
+- `regression` (optional): a `perf-regression` card, the measured signal where cand is worse
+  than prod (`web-vitals`, `cache-coverage` or `network-summary-delta`) with both values. The
+  goal is to close that gap, not to beat prod: attribute it (the transform tables below,
+  `render-location.md`, `edge-caching.md`), fix the cause, and re-measure the same signal the
+  same way. A regression you cannot attribute to our code is reported, not papered over.
 - `findings` (optional): `performance`-category issue drafts from `triager`, each
   `{title, body, severity}`. These have NO Lighthouse audit id because Lighthouse
   cannot see them — server-side work that is resolved and discarded, a cached
