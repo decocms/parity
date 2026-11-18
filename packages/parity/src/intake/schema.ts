@@ -19,6 +19,12 @@ const targetIds = listTargets().map((t) => t.id) as [string, ...string[]];
 
 const IntakeSchema = z.object({
   version: z.literal(INTAKE_VERSION).optional().describe("Schema version; absent reads as 1."),
+  kind: z
+    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site"])
+    .optional()
+    .describe(
+      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own.",
+    ),
   site: z.object({
     prodUrl: z
       .url()
@@ -45,11 +51,11 @@ const IntakeSchema = z.object({
         .string()
         .optional()
         .describe("Local checkout of the source (read-only). Written by the launcher."),
-      liveOnly: z
-        .boolean()
+      codeAccess: z
+        .enum(["repo", "none"])
         .optional()
         .describe(
-          "true = there is no source repo and the user says so. Degraded mode: components are rebuilt from screenshots.",
+          "repo: we have the source code (give source.repo). none: we do not (typical for a hosted storefront such as VTEX IO); the live site is the source and discovery uses the live-capture path. The user's own statement, never inferred.",
         ),
     })
     .optional(),
@@ -152,6 +158,9 @@ const IntakeSchema = z.object({
     })
     .optional(),
   notes: z.string().optional(),
+}).refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
+  path: ["source", "repo"],
+  message: "source.repo only when there is code (codeAccess is none)",
 });
 
 export type Intake = z.infer<typeof IntakeSchema>;
