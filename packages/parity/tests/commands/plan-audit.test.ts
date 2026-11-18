@@ -8,6 +8,10 @@ import {
 import {
   type Comparer,
   applyDerivedLiveTypes,
+  collectTouchedRoutes,
+  type PageIndex,
+  folderOf,
+  routesFromText,
   deriveLiveType,
   discoverEdges,
   findParents,
@@ -24,6 +28,8 @@ import {
   loadPlan,
   savePlan,
 } from "../../src/migrate/plan.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const comp = (name: string, over: Partial<PlanComponent> = {}): PlanComponent => ({
@@ -395,5 +401,188 @@ describe("derived section keys", () => {
     expect(selectTargets(plan, { order: ["never-verified"] }).unauditable[0]?.why).toMatch(
       /^not-locatable/,
     );
+  });
+});
+
+describe("rendered scan", () => {
+  const tag = (k: string) => `<section data-manifest-key="${k}"></section>`;
+  const planWith = (...names: string[]) => {
+    const plan = mkPlan();
+    plan.components.push(...names.map((n) => comp(n, { liveType: `site/sections/Redesign/${n}.tsx` })));
+    return plan;
+  };
+
+  it("a section present only after the scroll is located as rendered-only", async () => {
+    const r = await discoverEdges(
+      planWith("Lazy", "Eager", "Nowhere"),
+      async () => tag("site/sections/Redesign/Eager.tsx"),
+      ["/lp"],
+      {},
+      Date.now(),
+      {
+        renderHtml: async () =>
+          tag("site/sections/Redesign/Eager.tsx") + tag("site/sections/Redesign/Lazy.tsx"),
+      },
+    );
+    expect(r.locatedServer).toEqual(["Eager"]);
+    expect(r.locatedRenderedOnly).toEqual(["Lazy"]);
+    expect(r.notFound).toContain("Nowhere");
+    expect(r.notFound).not.toContain("Lazy");
+    expect(r.extraPages[0]?.components).toEqual(expect.arrayContaining(["Eager", "Lazy"]));
+  });
+
+  it("without a renderer the same page leaves the deferred section unseen", async () => {
+    const r = await discoverEdges(planWith("Lazy"), async () => "<p></p>", ["/lp"]);
+    expect(r.notFound).toContain("Lazy");
+  });
+
+  it("a page that fails to render is unreadable, never indexed as empty, and retried", async () => {
+    const plan = planWith("Lazy");
+    const index: PageIndex = {};
+    let renders = 0;
+    const go = () =>
+      discoverEdges(structuredClone(plan), async () => "<p></p>", ["/boom"], index, Date.now(), {
+        renderHtml: async () => {
+          renders++;
+          return renders === 1 ? null : tag("site/sections/Redesign/Lazy.tsx");
+        },
+      });
+    const first = await go();
+    expect(first.unreadable).toEqual(["/boom"]);
+    // the server read still stands, but nothing says the rendered page held no sections
+    expect(index["/boom"]?.rkeys).toBeUndefined();
+    const second = await go();
+    expect(renders).toBe(2);
+    expect(second).toMatchObject({ unreadable: [], fromCache: 0, locatedRenderedOnly: ["Lazy"] });
+  });
+
+  it("a page unreadable on both sides is not scanned at all", async () => {
+    const r = await discoverEdges(planWith("Lazy"), async () => null, ["/x"], {}, Date.now(), {
+      renderHtml: async () => null,
+    });
+    expect(r).toMatchObject({ scanned: 0, unreadable: ["/x"], located: [] });
+  });
+
+  it("stops starting pages at the deadline and says how many were left", async () => {
+    const r = await discoverEdges(planWith("Lazy"), async () => "<p></p>", ["/a", "/b", "/c"], {}, Date.now(), {
+      deadline: Date.now() - 1,
+    });
+    expect(r).toMatchObject({ scanned: 0, notStarted: 3 });
+  });
+
+  it("a cache entry from a server-only run does not satisfy a rendered scan", async () => {
+    const index = {};
+    const plan = planWith("Lazy");
+    await discoverEdges(plan, async () => "<p></p>", ["/x"], index);
+    let rendered = 0;
+    await discoverEdges(plan, async () => "<p></p>", ["/x"], index, Date.now(), {
+      renderHtml: async () => {
+        rendered++;
+        return "<p></p>";
+      },
+    });
+    expect(rendered).toBe(1);
+  });
+
+  it("groups by the folder under sections/", () => {
+    expect(folderOf(comp("A", { liveType: "site/sections/Redesign/Product/A.tsx" }))).toBe("Redesign");
+    expect(folderOf(comp("B", { liveType: "site/sections/B.tsx" }))).toBe("(root)");
+    expect(folderOf(comp("C", { liveType: undefined, file: "src/components/ui/C.tsx" }))).toBe("components");
+  });
+});
+
+describe("routes the run touched", () => {
+  it("reads routes from prose and rejects paths that are not routes", () => {
+    const got = routesFromText(
+      "fixed /centenario and `/stone`, then /s?q=relogio. See src/sections/X.tsx, /Users/x/y, a/b, https://h.test/zzz, /ajuda/*, /.parity/rounds/1.md, /deco/invoke, 1/2",
+    );
+    expect(got).toEqual(["/centenario", "/stone", "/s?q=relogio"]);
+  });
+
+  it("collects events (newest first), round notes, qa/sweep json and the card queue", () => {
+    const dir = makeTmpDir("touched-");
+    try {
+      writeFileSync(
+        join(dir.path, "events.jsonl"),
+        [
+          JSON.stringify({ type: "phase-change", data: { page: "/old-lp, then /trend" } }),
+          "{ torn",
+          JSON.stringify({ page: "none — all closed" }),
+          JSON.stringify({ page: "/centenario" }),
+        ].join("\n"),
+      );
+      mkdirSync(join(dir.path, "rounds"));
+      writeFileSync(join(dir.path, "rounds", "4.md"), "**Merged:** #22 /centenario duplicate-path, /pulsetech fixed");
+      mkdirSync(join(dir.path, "qa"));
+      writeFileSync(join(dir.path, "qa", "sweep-r6.json"), JSON.stringify({ issues: [{ page: "/catalogo-coringa" }] }));
+      writeFileSync(
+        join(dir.path, "cms-sweep-plan.json"),
+        JSON.stringify({ groups: [{ routes: [{ path: "/relogio/feminino" }] }] }),
+      );
+      writeFileSync(join(dir.path, "migration.json"), JSON.stringify({ queue: [{ card: "home /black-friday shelf" }] }));
+      const r = collectTouchedRoutes(dir.path);
+      expect(r.events).toEqual(["/centenario", "/old-lp", "/trend"]);
+      expect(r.sweeps).toEqual(
+        expect.arrayContaining(["/centenario", "/pulsetech", "/catalogo-coringa", "/relogio/feminino"]),
+      );
+      expect(r.cards).toEqual(["/black-friday"]);
+    } finally {
+      dir.cleanup();
+    }
+  });
+
+  it("an empty run directory yields no routes, not an error", () => {
+    const dir = makeTmpDir("touched-empty-");
+    try {
+      expect(collectTouchedRoutes(dir.path)).toEqual({ events: [], sweeps: [], cards: [] });
+    } finally {
+      dir.cleanup();
+    }
+  });
+
+  it("tiers join the scan in order with per-source counts, deduped, within the bound", () => {
+    const r = selectScanPages(
+      { plan: ["/"], golden: ["/g"], events: ["/centenario", "/"], sweeps: ["/centenario", "/cms-a"], cards: [], sitemap: ["/s1", "/s2"] },
+      5,
+    );
+    expect(r.paths).toEqual(["/", "/g", "/centenario", "/cms-a", "/s1"]);
+    expect(r.from).toEqual({ plan: 1, golden: 1, events: 1, sweeps: 1, cards: 0, sitemap: 1 });
+  });
+
+  it("a touched route outside the plan and sitemap is scanned and its section located", async () => {
+    const tmp = makeTmpDir("plan-audit-touched-");
+    const log = console.log;
+    try {
+      const plan = mkPlan();
+      plan.components.push(comp("Campaign", { liveType: "site/sections/Redesign/Campaign.tsx" }));
+      savePlan(tmp.path, plan);
+      writeFileSync(join(tmp.path, "events.jsonl"), JSON.stringify({ page: "/centenario" }));
+      console.log = () => undefined;
+      let out = "";
+      console.log = (x: string) => {
+        out += x;
+      };
+      const rendered: string[] = [];
+      await planAuditCommand(
+        { prod: "https://prod.test", cand: "http://cand.test", dir: tmp.path, viewports: "desktop", only: ["Campaign"], json: true },
+        {
+          sitemapPaths: async () => [],
+          fetchHtml: async () => "<p></p>",
+          renderHtml: async (p) => {
+            rendered.push(p);
+            return p === "/centenario" ? '<i data-manifest-key="site/sections/Redesign/Campaign.tsx"></i>' : "<p></p>";
+          },
+          compare: async () => res({}),
+        },
+      );
+      expect(rendered).toContain("/centenario");
+      const j = JSON.parse(out);
+      expect(j).toMatchObject({ locatedRenderedOnly: 1, audited: 1 });
+      expect(j.scanFrom.events).toBe(1);
+      expect(j.locatedByFolder.renderedOnly).toEqual({ Redesign: ["Campaign"] });
+    } finally {
+      console.log = log;
+      tmp.cleanup();
+    }
   });
 });
