@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
 import type { DeferralReport } from "./deferred.ts";
+import { type ComponentMeasure, measureComponents, planRows } from "./progress.ts";
 import type { PlanDiscovery } from "./routes.ts";
 import type { SourceComponent, SourceInventory } from "./sources/types.ts";
 
@@ -718,6 +719,11 @@ export interface PlanProgress {
     settledByStatus: { done: string[]; skipped: string[]; vanished: string[] };
     /** Names still to build — `pending` + `partial` (partial flagged separately). */
     remaining: { name: string; status: ComponentStatus; scope: string; origin: ComponentOrigin }[];
+    /**
+     * The headline, over the components something located (see `progress.ts`), with ported vs
+     * measured told apart. `settled`/`remaining` above stay as the statuses people decided.
+     */
+    measure: ComponentMeasure;
   };
   pages: {
     total: number;
@@ -790,6 +796,7 @@ export function planProgress(plan: MigrationPlan): PlanProgress {
       settledByStatus,
       accepted,
       remaining,
+      measure: measureComponents(planRows(plan)),
     },
     pages: {
       total: plan.pages.length,

@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
-import { foldStatuses } from "../lib/fold.ts";
 import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText, tool } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
 
@@ -172,25 +172,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   questions: Question[];
   onRefresh: () => void;
 }) {
-  // Status overlay from `status` events, so the bars move between refreshes.
-  const comps = useMemo(() => {
-    const st = foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events);
-    const verified = new Map((plan?.components ?? []).map((c) => [c.name, c.verified]));
-    return library.map((c) => ({ name: c.name, status: st.get(c.name)?.status ?? c.status ?? "pending", verified: verified.get(c.name) ?? null }));
-  }, [library, events, plan]);
-  // Mutually exclusive, by precedence: verified > accepted > done > skipped > partial > remaining.
-  const seg = useMemo(() => {
-    const o = { verified: 0, accepted: 0, done: 0, skipped: 0, partial: 0, remaining: 0 };
-    for (const c of comps) {
-      if (c.verified === "pass" && c.status !== "as-is") o.verified++;
-      else if (c.status === "as-is" || c.status === "upgrade") o.accepted++;
-      else if (c.status === "done") o.done++;
-      else if (c.status === "skipped" || c.status === "vanished") o.skipped++;
-      else if (c.status === "partial") o.partial++;
-      else o.remaining++;
-    }
-    return o;
-  }, [comps]);
+  const m = useMemo(() => measureComponents(libraryRows(library, events)), [library, events]);
   const pagesBy = plan?.progress?.pages.byStatus ?? {};
   const pagesTotal = plan?.progress?.pages.total ?? 0;
 
@@ -218,18 +200,10 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
         {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>No round has closed yet.</Empty>}
       </Section>
 
-      <Section title="Components" right={`${comps.length} total`}>
-        <SplitBar
-          total={comps.length}
-          segments={[
-            { label: "verified", n: seg.verified, cls: "bg-success" },
-            { label: "done (not verified)", n: seg.done, cls: "bg-chart-1" },
-            { label: "accepted (as-is / upgrade)", n: seg.accepted, cls: "bg-warning" },
-            { label: "skipped / vanished", n: seg.skipped, cls: "bg-muted-foreground/40" },
-            { label: "partial", n: seg.partial, cls: "bg-chart-3" },
-            { label: "remaining", n: seg.remaining, cls: "bg-border" },
-          ]}
-        />
+      <Section title="Components" right={`${m.inUse} in use · ${m.total} total`}>
+        <div className="mb-2 text-2xl font-semibold tabular-nums">{headline(m)}</div>
+        <SplitBar total={m.inUse} segments={SEGMENTS.map((x) => ({ label: x.label, n: m.segments[x.key], cls: x.cls }))} />
+        {m.notSeen > 0 && <p className="mt-2 text-xs text-warning">{m.notSeen} não vistos em nenhuma página — revisar</p>}
       </Section>
       <Section title="Pages" right={`${pagesTotal} total`}>
         <SplitBar

@@ -185,10 +185,11 @@ function RunApp({ multi }: { multi: boolean }) {
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onComponents={() => { location.hash = "lens=components"; setScreen("board"); }} />}
+          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
           {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
           {screen === "board" && (
             <BoardScreen
+              hub={hub}
               plan={plan}
               library={library}
               events={events}

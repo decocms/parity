@@ -5,7 +5,7 @@ import { applyFilters, buildCards, emptyFilters, groupByLane, laneOf } from "../
 import { LANE_TO_STUDIO } from "../../src/board/studio.ts";
 
 const lib = (name: string, status: string, over: Partial<LibComponent> = {}): LibComponent => ({
-  name, scope: "page", status, disposition: "build", liveType: null, selector: null, pages: ["/"], ...over,
+  name, scope: "page", status, disposition: "build", liveType: null, selector: null, pages: ["/"], verdict: null, verifiedAt: null, inUse: true, ...over,
 });
 const task = (id: string, status: string, over: Partial<OwnerTask> = {}): OwnerTask => ({ id, ts: "2026-01-01T00:00:00Z", text: `task ${id}`, status, ...over });
 const ev = (ts: string, rest: Record<string, unknown>): HubEvent => ({ ts, type: "status", kind: "component", ...rest });

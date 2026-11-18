@@ -10,6 +10,7 @@ import {
   provenanceCounts,
   totalTouches,
 } from "../migrate/plan.ts";
+import { planRows } from "../migrate/progress.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 
 /**
@@ -167,6 +168,7 @@ export function cockpitApi(
     // The whole library, for the overview's coverage and the board's cards.
     case "/api/components": {
       const plan = withPlan(ctx);
+      const inUse = new Map((plan ? planRows(plan) : []).map((r) => [r.name, r.inUse]));
       return {
         status: 200,
         body: (plan?.components ?? []).map((c) => ({
@@ -178,6 +180,9 @@ export function cockpitApi(
           // What a click on the page is resolved against: the section type the page declares
           // (`data-section`), the captured selector, and where the component appears.
           liveType: c.liveType ?? null,
+          verdict: c.verified?.verdict ?? null,
+          verifiedAt: c.verified?.at ?? null,
+          inUse: inUse.get(c.name) ?? false,
           selector: c.reference?.selector ?? c.selector ?? null,
           pages: (plan?.pages ?? []).filter((p) => p.components?.includes(c.name)).map((p) => p.path),
         })),

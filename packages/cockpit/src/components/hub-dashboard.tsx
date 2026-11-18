@@ -5,8 +5,8 @@
  */
 import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
-import { foldStatuses } from "../lib/fold.ts";
-import { type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
+import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
+import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, useFresh } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
@@ -98,11 +98,11 @@ function Sparkline({ pts }: { pts: number[] }) {
   );
 }
 
-function Kpis({ hub, scores, comps, pagesBy, pagesTotal, nQuestions, onComponents }: {
-  onComponents?: () => void;
+function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onComponents }: {
+  onComponents?: (notSeen?: boolean) => void;
   hub: HubOverview;
   scores: RoundPoint[];
-  comps: Record<Bucket, number>;
+  measure: ComponentMeasure;
   pagesBy: Record<string, number>;
   pagesTotal: number;
   nQuestions: number;
@@ -114,7 +114,6 @@ function Kpis({ hub, scores, comps, pagesBy, pagesTotal, nQuestions, onComponent
   const step = hub.round?.steps.find((x) => x.state === "current")?.label ?? s?.phase;
   const last = scores.at(-1)?.score;
   const delta = scores.length > 1 ? last! - scores.at(-2)!.score : null;
-  const cTotal = comps.done + comps.accepted + comps.remaining;
   const pDone = (pagesBy.done ?? 0) + (pagesBy.skipped ?? 0);
   const pRest = Math.max(0, pagesTotal - pDone - (pagesBy.code ?? 0));
   const pend = pendingTasks(hub.counts.tasks);
@@ -142,10 +141,15 @@ function Kpis({ hub, scores, comps, pagesBy, pagesTotal, nQuestions, onComponent
         <Sub>{b?.fixRounds ? `fix budget ${b.used ?? 0} of ${b.fixRounds}` : "no budget set"}</Sub>
         {b?.fixRounds ? <MiniBar total={b.fixRounds} segs={[{ n: Math.min(b.used ?? 0, b.fixRounds), cls: "bg-primary", label: "rounds used" }]} /> : null}
       </Tile>
-      <Tile label="Components" onClick={onComponents}>
-        <Big><Num value={cTotal ? ((comps.done + comps.accepted) / cTotal) * 100 : 0} />%</Big>
-        <Sub>{comps.done} done · {comps.accepted} accepted · {comps.remaining} left</Sub>
-        <MiniBar total={cTotal} segs={[{ n: comps.done, cls: "bg-success", label: "done" }, { n: comps.accepted, cls: "bg-warning", label: "accepted" }, { n: comps.remaining, cls: "bg-border", label: "remaining" }]} />
+      <Tile label="Components" onClick={() => onComponents?.()}>
+        <Big>{measure.pct === null ? "—" : <><Num value={measure.pct} />%</>}</Big>
+        <Sub>{measure.segments.identical} identical · {measure.segments.unmeasured} ported, not measured · {measure.segments.differs} differs · of {measure.inUse} in use</Sub>
+        <MiniBar total={measure.inUse} segs={SEGMENTS.map((x) => ({ n: measure.segments[x.key], cls: x.cls, label: x.label }))} />
+        {measure.notSeen > 0 && (
+          <span role="link" tabIndex={0} className="text-xs text-warning hover:underline" onClick={(e) => { e.stopPropagation(); onComponents?.(true); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onComponents?.(true); } }}>
+            {measure.notSeen} não vistos em nenhuma página — revisar
+          </span>
+        )}
       </Tile>
       <Tile label="Pages">
         <Big><Num value={pagesTotal ? (pDone / pagesTotal) * 100 : 0} />%</Big>
@@ -237,11 +241,10 @@ const SERIES: Array<{ key: Bucket; label: string; fill: string }> = [
   { key: "remaining", label: "remaining", fill: "fill-muted-foreground/30" },
 ];
 
-function ComponentsChart({ series, total }: { series: ReturnType<typeof componentSeries>; total: number }) {
+function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof componentSeries>; total: number; measure: ComponentMeasure }) {
   if (series.moves < 2 || !total) {
-    // No history to draw: the current split is all we know.
-    const n = series.now;
-    return <SplitBar total={total} segments={[{ label: "done", n: n.done, cls: "bg-success" }, { label: "accepted", n: n.accepted, cls: "bg-warning" }, { label: "remaining", n: n.remaining, cls: "bg-border" }]} />;
+    // No history to draw: the shared measure is all we know.
+    return <SplitBar total={measure.inUse} segments={SEGMENTS.map((x) => ({ label: x.label, n: measure.segments[x.key], cls: x.cls }))} />;
   }
   const { pts } = series;
   const t0 = pts[0]!.t;
@@ -379,7 +382,7 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
 // ── screen ──────────────────────────────────────────────────────────────────────────────────────
 
 export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents }: {
-  onComponents?: () => void;
+  onComponents?: (notSeen?: boolean) => void;
   hub: HubOverview | null;
   plan: PlanOverview | null;
   library: LibComponent[];
@@ -387,10 +390,8 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
   questions: Question[];
   onRefresh: () => void;
 }) {
-  const comps = useMemo(() => {
-    const st = foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events);
-    return library.map((c) => ({ name: c.name, status: st.get(c.name)?.status ?? c.status ?? "pending" }));
-  }, [library, events]);
+  const comps = useMemo(() => libraryRows(library, events), [library, events]);
+  const measure = useMemo(() => measureComponents(comps), [comps]);
   const series = useMemo(() => componentSeries(comps, events), [comps, events]);
   const open = questions.filter((q) => q.status === "open");
 
@@ -409,7 +410,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
   const pagesTotal = plan?.progress?.pages.total ?? 0;
   return (
     <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
-      <Kpis hub={hub} scores={scores} comps={series.now} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
+      <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
 
       <div className="col-span-12 min-w-0">
         <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
@@ -431,8 +432,8 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
         <Section title="Score over rounds" right="dashed lines: a new golden, scores before it are not comparable">
           <ScoreChart pts={scores} />
         </Section>
-        <Section title="Components progress" right={`${comps.length} total`}>
-          <ComponentsChart series={series} total={comps.length} />
+        <Section title="Components by status over time" right={`${comps.length} total`}>
+          <ComponentsChart series={series} total={comps.length} measure={measure} />
         </Section>
       </div>
       <div className="col-span-4 min-w-0">

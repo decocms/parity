@@ -12,6 +12,7 @@ import {
   setComponentStatus,
   setPageStatus,
 } from "../migrate/plan.ts";
+import { measureComponents, planRows } from "../migrate/progress.ts";
 import { remoteRepo } from "./cockpit-settings.ts";
 
 /**
@@ -56,6 +57,8 @@ export function migrationOverview(planDir: string) {
   const targetRepo = state?.target?.repo ?? null;
   const sourceRepo = state?.source?.repo ?? null;
   const stack = Array.isArray(state?.stack) ? state.stack : [];
+  const rows = plan ? planRows(plan) : [];
+  const inUse = new Map(rows.map((r) => [r.name, r.inUse]));
   // The checkout's own remote is what the repo IS; migration.json is what it
   // was told (one named its Conductor workspace instead of the repo). Prefer
   // the remote; flag the disagreement.
@@ -93,16 +96,21 @@ export function migrationOverview(planDir: string) {
     // Status is what someone decided; `verified` is what was measured. Shown
     // apart: 17 rows "done" with nothing verified is a different migration
     // from 17 verified ones, and one number would hide which this is.
+    // A page's `status` is its page-level gate; `measure` is the component ruler on that page.
+    // Two numbers, never merged: a page can be done with most of its components unmeasured.
     pages: (plan?.pages ?? []).map((p) => ({
       path: p.path,
       kind: p.kind,
       status: p.status ?? "pending",
+      measure: measureComponents(rows.filter((r) => p.components?.includes(r.name))),
     })),
     components: (plan?.components ?? []).map((c) => ({
       name: c.name,
       scope: c.scope,
       status: c.status,
       verified: c.verified?.verdict ?? null,
+      verifiedAt: c.verified?.at ?? null,
+      inUse: inUse.get(c.name) ?? false,
       provenance: c.provenance ?? null,
     })),
     capturedAt: plan?.timestamp ?? null,

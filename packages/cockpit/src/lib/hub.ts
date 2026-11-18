@@ -6,7 +6,10 @@
  * route) and `POST /api/shot` — the hub has no other route that changes anything.
  */
 import { httpBase, source } from "./api.ts";
+import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
 import type { LoopView } from "./loop.ts";
+
+export type { ComponentMeasure };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -86,6 +89,7 @@ export interface HubOverview {
   stepSince: string | null;
   summaries: RoundSummary[];
   loop: LoopView | null;
+  components: ComponentMeasure | null;
 }
 
 export interface Progress {
@@ -96,6 +100,7 @@ export interface Progress {
     accepted: { asIs: string[]; upgrade: string[] };
     settledByStatus: { done: string[]; skipped: string[]; vanished: string[] };
     remaining: Array<{ name: string; status: string }>;
+    measure: ComponentMeasure;
   };
   pages: { total: number; byStatus: Record<string, number> };
 }
@@ -103,8 +108,9 @@ export interface PlanOverview {
   source: { prodUrl: string | null };
   target: { name: string | null };
   progress: Progress | null;
-  pages: Array<{ path: string; kind: string; status: string }>;
-  components: Array<{ name: string; scope: string; status: string; verified: "pass" | "fail" | "inconclusive" | null }>;
+  /** `status` is the page-level gate; `measure` is the component ruler on that page. */
+  pages: Array<{ path: string; kind: string; status: string; measure: ComponentMeasure }>;
+  components: Array<{ name: string; scope: string; status: string; verified: "pass" | "fail" | "inconclusive" | null; verifiedAt: string | null; inUse: boolean }>;
 }
 export interface LibComponent {
   name: string;
@@ -114,6 +120,9 @@ export interface LibComponent {
   liveType: string | null;
   selector: string | null;
   pages: string[];
+  verdict: string | null;
+  verifiedAt: string | null;
+  inUse: boolean;
 }
 export interface OwnerTask {
   id: string;

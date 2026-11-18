@@ -30,10 +30,16 @@ One server, two faces:
   allow-list is exactly those origins. Side by side picks its candidate from the same list;
   `--cand` is only an override. The agents on the step still show with component and page;
   one card per round from the orchestrator's `round-summary` event, or `rounds/<n>.md` when
-  there is none; score trend; Components and Pages bars split verified · done · accepted
-  (as-is / upgrade) · skipped · remaining), **Components** (a board by status; cards move on
+  there is none; score trend; the Components bar splits verified identical · ported, not measured · differs ·
+  accepted (as-is / upgrade) · skipped / vanished · not started, over the components **in use**
+  (located on a page, measured by an audit, named by the live page, or global); the rest are
+  counted beside it as "não vistos em nenhuma página — revisar" and never decided for the owner.
+  One computation (`src/migrate/progress.ts`) feeds the tile, the lens, the Pages screen and the MCP
+  tools (`RUN_OVERVIEW.components`, `PLAN_OVERVIEW`, `COMPONENTS.inUse`), so they cannot disagree), **Components** (a board by status; cards move on
   `status` events, the agent on a card is badged from `agent-start`'s `component`, filter by
-  page), **Pages** (settled share per page), **Side by side** (below), **Tasks** (owner tasks:
+  page), **Pages** (each card says "página: gate ok · componentes: 6 de 21 medidos idênticos" — the page's own
+  gate and the component measure are two rulers; click a card for the page's components, last
+  verdicts and a "ver lado a lado" button), **Side by side** (below), **Tasks** (owner tasks:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
 - **Desktop (>= 1024 px)** the Overview is a 12-column dashboard (KPI tiles; the run, what waits on
