@@ -85,6 +85,11 @@ export type StepProgressEvent =
 
 export interface FlowContext {
   baseUrl: string;
+  /**
+   * Host the test account is cached under. Prod and cand of a migration share the account backend,
+   * so one account serves both: this is prod's host, not cand's (`localhost:4311` is no account key).
+   */
+  accountHost?: string;
   side: Side;
   viewport: Viewport;
   rc: ParityRc;

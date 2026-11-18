@@ -166,7 +166,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
   if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
   if (flows.includes("login")) {
-    rc.login = { ...(rc.login ?? { enabled: false }), enabled: true };
+    rc.login = { ...rc.login, enabled: true };
   }
   const ignore = loadParityIgnore();
   const learned = loadLearned();

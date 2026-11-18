@@ -1274,6 +1274,7 @@ async function runCommandInner(
           setSpinnerLabel(`${prefix} ${flow}: starting…`);
           const cap = await runFlow(flow, {
             baseUrl,
+            accountHost: hostOf(opts.prod),
             side,
             viewport,
             rc,
