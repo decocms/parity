@@ -1978,6 +1978,8 @@ program
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
   .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
+  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: the wizard can draft but not launch. Must differ from --token.")
+  .option("--launch-root <dir>", "Where launched migrations are created (default ~/migrations)")
   .option("--prod <url>", "Production URL for the side-by-side panes (default: migration.json source.prodUrl)")
   .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
   .action(async (opts) => {
@@ -1991,6 +1993,8 @@ program
         token: opts.token,
         prod: opts.prod,
         cand: opts.cand,
+        adminToken: opts.adminToken,
+        launchRoot: opts.launchRoot,
       }),
     );
   });

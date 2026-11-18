@@ -2,7 +2,7 @@ import { networkInterfaces } from "node:os";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
-import { resolveSources } from "../server/hub-config.ts";
+import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
 
 /**
  * `parity hub` — the run on a phone. See src/server/hub.ts for why this is its
@@ -18,6 +18,8 @@ export interface HubCommandOptions {
   token?: string;
   prod?: string;
   cand?: string;
+  adminToken?: string;
+  launchRoot?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -46,6 +48,9 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       host,
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
+      adminToken: opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN,
+      launchRoot: opts.launchRoot,
+      configPath: opts.config ?? DEFAULT_CONFIG,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));

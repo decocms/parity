@@ -12,7 +12,7 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
  * A remote's `token` is a credential for ANOTHER hub; it lives in this file (mode 0600 is the
  * user's job) and is only ever sent to that hub by the server.
  */
-const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
+export const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
 
 const slug = (s: string) =>
   s

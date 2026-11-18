@@ -1,10 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirExists } from "../hub/data.ts";
+import { intakeGaps } from "../intake/gaps.ts";
+import { type LaunchOptions, type LaunchResult, launchMigration } from "../intake/launch.ts";
+import { parseIntake } from "../intake/schema.ts";
+import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { HUB_HTML } from "../hub/ui.ts";
 import { type JsonRpcResponse, type ToolDef, dispatch, fail, json, parseLine } from "../mcp/rpc.ts";
@@ -17,6 +22,7 @@ import {
   localMigration,
   remoteMigration,
 } from "./hub-migration.ts";
+import { intakeApi } from "./intake-routes.ts";
 import { readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
 
@@ -73,6 +79,17 @@ export interface HubOptions {
   prodUrl?: string;
   /** Candidate URL for the side-by-side panes. */
   candUrl?: string;
+  /** Secret for launching a migration (`POST /api/intake/launch`). Unset = launching is off; must differ from `token`. */
+  adminToken?: string;
+  /** Where launched migrations are created (default ~/migrations). */
+  launchRoot?: string;
+  /** Where "Save draft" writes intake files (default ~/.config/parity/drafts). */
+  draftsDir?: string;
+  /** A hub.json to append launched migrations to, so they survive a restart. */
+  configPath?: string;
+  /** Test seams: the launcher and the site directories. */
+  launcher?: (o: LaunchOptions) => Promise<LaunchResult>;
+  directories?: SiteDirectory[];
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
   uiDir?: string;
 }
@@ -164,7 +181,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   if (new Set(sources.map((s) => s.id)).size !== sources.length) throw new Error("migration ids must be unique");
   const list = sources.map((s) => toMigration(s, version));
   const byId = new Map(list.map((m) => [m.id, m]));
-  const only = list.length === 1 ? (list[0] as Migration) : null;
+  // Mutable: a launched migration joins the hub without a restart.
+  const only = () => (list.length === 1 ? (list[0] as Migration) : null);
   const uiDir = opts.uiDir ?? defaultUiDir();
 
   const serveApp = (res: ServerResponse, path: string): boolean => {
@@ -242,7 +260,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (!m) throw new Error(`no migration "${a.migration}"; one of: ${[...byId.keys()].join(", ")}`);
       return m;
     }
-    if (only) return only;
+    if (list.length === 1) return list[0] as Migration;
     throw new Error(`several migrations: pass \`migration\`, one of: ${[...byId.keys()].join(", ")}`);
   };
   const withMigration = (schema: Record<string, unknown>) => ({
@@ -266,7 +284,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         inputSchema: withMigration(t.inputSchema),
         handler: async (a) => {
           // The App's first call has no migration: with several, answer with the list to choose from.
-          if (t.name === "RUN_OVERVIEW" && !only && typeof a.migration !== "string") {
+          if (t.name === "RUN_OVERVIEW" && list.length !== 1 && typeof a.migration !== "string") {
             return json({ migrations: await cards() });
           }
           try {
@@ -295,6 +313,109 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       },
     ],
   };
+
+  // ---- the new-migration wizard ------------------------------------------------------------
+  // Reading, validating, detecting and saving a draft are for anyone with the hub token. LAUNCHING
+  // starts a Claude Code session on this machine with a repo clone: it needs a second secret
+  // (`x-parity-admin`, a header a cross-site page cannot send) and is off when none is configured.
+  const adminToken = opts.adminToken?.trim() || undefined;
+  if (adminToken && adminToken === token) {
+    throw new Error("the admin token must differ from the hub token, or it guards nothing");
+  }
+  const draftsDir = opts.draftsDir ?? join(homedir(), ".config", "parity", "drafts");
+  const fleet = fleetDirectoryFromEnv();
+  const directories: SiteDirectory[] = opts.directories ?? [...(fleet ? [fleet] : []), webDirectory()];
+  const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
+  const isAdmin = (req: IncomingMessage) =>
+    !!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken);
+
+  async function intake(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
+    const method = req.method ?? "GET";
+    let body: unknown;
+    if (method === "POST") {
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+    }
+    const route = `${method} ${path.slice("/api/intake/".length)}`;
+    const obj = (body ?? {}) as Record<string, unknown>;
+
+    if (route === "GET capabilities") {
+      return sendJson(res, 200, {
+        launch: Boolean(adminToken),
+        fleet: fleet
+          ? { enabled: true }
+          : { enabled: false, note: "set PARITY_FLEET_URL and PARITY_FLEET_TOKEN on the hub host to search the deco fleet" },
+        web: { enabled: true, note: "a guess from the brand name: www.<brand>.com.br and .com are probed" },
+      });
+    }
+    if (route === "GET sites") {
+      return sendJson(res, 200, { entries: await searchSites(directories, url.searchParams.get("q") ?? "") });
+    }
+    if (route === "POST gaps") {
+      const { intake: parsed, errors } = parseIntake(obj.intake ?? obj);
+      return parsed ? sendJson(res, 200, { gaps: intakeGaps(parsed) }) : sendJson(res, 400, { errors });
+    }
+    if (route === "POST draft") {
+      const { intake: parsed, errors } = parseIntake(obj.intake);
+      if (!parsed) return sendJson(res, 400, { errors });
+      const slug = String(obj.name ?? parsed.site.brand ?? new URL(parsed.site.prodUrl).hostname)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60);
+      if (!slug) return sendJson(res, 400, { error: "cannot derive a name for the draft" });
+      mkdirSync(draftsDir, { recursive: true });
+      const file = join(draftsDir, `${slug}.intake.json`);
+      writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`);
+      return sendJson(res, 200, { path: file });
+    }
+    if (route === "POST launch") {
+      if (!adminToken) {
+        return sendJson(res, 403, { error: "launching is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+      }
+      if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to launch (x-parity-admin)" });
+      const { intake: parsed, errors } = parseIntake(obj.intake);
+      if (!parsed) return sendJson(res, 400, { errors });
+      try {
+        const r = await launcher({
+          intake: parsed,
+          root: opts.launchRoot,
+          name: typeof obj.name === "string" && obj.name ? obj.name : undefined,
+          confirmAs: typeof obj.confirmAs === "string" && obj.confirmAs ? obj.confirmAs : undefined,
+        });
+        const id = r.plan.slug.slice(0, 40);
+        const dir = join(r.plan.targetDir, ".parity");
+        mkdirSync(dir, { recursive: true });
+        if (!byId.has(id)) {
+          const src: LocalSource = { id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl };
+          const m = toMigration(src, version);
+          list.push(m);
+          byId.set(id, m);
+          if (opts.configPath) {
+            let entries: unknown[] = [];
+            try {
+              entries = JSON.parse(readFileSync(opts.configPath, "utf8"));
+            } catch {
+              /* no file yet */
+            }
+            mkdirSync(dirname(opts.configPath), { recursive: true });
+            writeFileSync(opts.configPath, `${JSON.stringify([...entries, { id, name: src.name, dir, prodUrl: src.prodUrl }], null, 2)}\n`);
+          }
+        }
+        return sendJson(res, 200, { id, slug: r.plan.slug, session: r.plan.session, targetDir: r.plan.targetDir, migrate: r.migrate });
+      } catch (e) {
+        return sendJson(res, 409, { error: (e as Error).message });
+      }
+    }
+    const r = await intakeApi(method, path, url.searchParams, body);
+    return r ? sendJson(res, r.status, r.json) : sendJson(res, 404, { error: "not found" });
+  }
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://hub");
@@ -352,9 +473,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     // The list is the hub's own route, never scoped: the app asks for it from `/` and from `/m/<id>/`.
     if (path === "/api/migrations" && req.method === "GET") return sendJson(res, 200, await cards());
+    if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
 
     // Scope: `/m/<id>/rest`, or — when there is exactly one migration — the bare path.
-    let mig: Migration | null = only;
+    let mig: Migration | null = only();
     let rest = path;
     let scope = "";
     const m = /^\/m\/([^/]+)(\/.*)?$/.exec(path);
@@ -371,7 +493,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
     }
-    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, rest)) return;
+    // `/new` is a screen of the app, not a file.
+    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && rest === "/new" ? "/" : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
     return mig.route(req, res, rest, url, scope);
   };
