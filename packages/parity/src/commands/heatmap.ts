@@ -375,7 +375,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   return exitCodeFor(verdict);
 }
 
-interface CompareArgs {
+export interface CompareArgs {
   spec: ViewportSpec;
   prodUrl: string;
   candUrl: string;
@@ -438,7 +438,7 @@ async function compareViewport(
  * So a Chromium OOM on viewport 5 of 6 would discard four good results and
  * report a defect nobody measured. Every failure has to arrive as a verdict.
  */
-async function compareViewportSafely(
+export async function compareViewportSafely(
   browser: Browser,
   args: CompareArgs,
 ): Promise<HeatmapViewportResult> {

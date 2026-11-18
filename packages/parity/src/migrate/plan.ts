@@ -100,6 +100,16 @@ export interface ComponentVerification {
   verdict: VerificationVerdict;
   against: "prod" | "reference";
   note?: string;
+  /**
+   * What `parity plan audit` measured, so a verdict says WHERE it was read. All optional and
+   * additive: a hand-recorded `plan verify` carries none of it.
+   */
+  page?: string;
+  viewport?: string;
+  parityVersion?: string;
+  /** Largest pixel-diff percentage across the compared viewports. */
+  diffPct?: number | null;
+  evidence?: string[];
 }
 
 /**
@@ -1094,13 +1104,14 @@ export function setComponentVerified(
   verdict: VerificationVerdict,
   at: string,
   note?: string,
+  detail?: Omit<ComponentVerification, "at" | "verdict" | "against" | "note">,
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
   if (!component) return null;
   // What it was checked against follows from the row, so a caller cannot get the pair wrong.
   const against: ComponentVerification["against"] = component.reference?.url ? "reference" : "prod";
-  component.verified = { at, verdict, against, ...(note ? { note } : {}) };
+  component.verified = { at, verdict, against, ...(note ? { note } : {}), ...detail };
   return component;
 }
 

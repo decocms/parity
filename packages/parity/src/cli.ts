@@ -40,6 +40,7 @@ import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
 import { gateCommand } from "./commands/gate.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
+import { planAuditCommand } from "./commands/plan-audit.ts";
 import { htmlCommand } from "./commands/html.ts";
 import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
@@ -903,6 +904,30 @@ program
       )
       .action((name, verdict, opts) => {
         process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at }));
+      }),
+  )
+  .addCommand(
+    new Command("audit")
+      .description(
+        "Measure inventory components on prod and the candidate (the heatmap engine, scoped to each component's element, on a page where it appears) and record each verdict the way `plan verify` does. identical = pass, differs = fail, inconclusive = not found / hidden / different height / motion, never a guess. Components with no page edge are located by scanning prod pages and the edges are added to the plan. Exits 1 when anything differs, 2 when nothing could be compared.",
+      )
+      .requiredOption("--prod <url>", "Production base URL")
+      .requiredOption("--cand <url>", "Candidate base URL")
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .option("--limit <n>", "Audit at most N components", (v) => Number.parseInt(v, 10))
+      .option("--only <names>", "Comma-separated component names", (v) => v.split(","))
+      .option("--order <list>", "Bucket priority: never-verified,touched,rotation (rotation = oldest check first)")
+      .option("--touched <files...>", "Files or component names changed this round (the `touched` bucket)")
+      .option("--viewports <list>", "Comma-separated viewports", DEFAULT_VIEWPORTS)
+      .option("--parallel <n>", "Components in flight at once", (v) => Number.parseInt(v, 10), 2)
+      .option("--max-minutes <n>", "Stop starting components after N minutes", (v) => Number.parseFloat(v))
+      .option("--scan-pages <n>", "Prod pages scanned to find where components with no page edge render", (v) => Number.parseInt(v, 10), 12)
+      .option("--resume", "Skip components already audited by the last run", false)
+      .option("--wait <ms>", "Extra ms after networkidle", "2000")
+      .option("--out-dir <dir>", "Screenshots and heatmaps (default: <dir>/audit)")
+      .option("--json", "Emit one-line JSON", false)
+      .action(async (opts) => {
+        process.exit(await planAuditCommand(opts));
       }),
   );
 
