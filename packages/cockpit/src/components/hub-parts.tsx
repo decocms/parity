@@ -49,14 +49,31 @@ const stepCls: Record<string, string> = {
 
 /** Horizontal stepper that scrolls on a phone and keeps the current step in view. */
 export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>; nowrap?: boolean }) {
+  const rowRef = useRef<HTMLOListElement | null>(null);
+  const current = steps.find((s) => s.state === "current")?.id;
+  // Center the current step by scrolling the ROW only, and only when the step changes. Not
+  // `scrollIntoView`: it also scrolls the page vertically to reach the row, and an inline ref
+  // re-runs on every render — with the overview polling, the page jumped back up while reading.
+  useEffect(() => {
+    const row = rowRef.current;
+    const el = row?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!row || !el) return;
+    const r = row.getBoundingClientRect();
+    const e = el.getBoundingClientRect();
+    row.scrollLeft += e.left - r.left - (r.width - e.width) / 2;
+  }, [current]);
   return (
-    <ol ref={hscroll} className={`hscroll flex gap-1.5 ${nowrap ? "" : "md:flex-wrap"}`} aria-label="steps">
+    <ol
+      ref={(el) => {
+        rowRef.current = el;
+        hscroll(el);
+      }}
+      className={`hscroll flex gap-1.5 ${nowrap ? "" : "md:flex-wrap"}`}
+      aria-label="steps"
+    >
       {steps.map((s, i) => (
         <li
           key={s.id}
-          ref={(el) => {
-            if (el && s.state === "current") el.scrollIntoView({ inline: "center", block: "nearest" });
-          }}
           aria-current={s.state === "current" ? "step" : undefined}
           className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-300 ${stepCls[s.state]} ${s.state === "current" ? "chip-sweep" : ""}`}
         >
