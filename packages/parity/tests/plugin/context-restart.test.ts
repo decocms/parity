@@ -225,7 +225,11 @@ describe("the Stop hook, end to end with fake binaries", () => {
     const pd = join(dir, ".parity");
     mkdirSync(join(pd, "rounds"), { recursive: true });
     writeFileSync(join(pd, "migration.json"), JSON.stringify(stateObj));
-    const ev = opts.events ?? [{ ts: new Date(Date.now() - 60_000).toISOString(), type: "commit" }];
+    // The round already has its summary, so these tests reach the restart step; the summary ask has its own tests.
+    const ev = opts.events ?? [
+      { ts: new Date(Date.now() - 60_000).toISOString(), type: "commit" },
+      { ts: new Date(Date.now() - 59_000).toISOString(), type: "round-summary", round: 2 },
+    ];
     writeFileSync(join(pd, "events.jsonl"), `${ev.map((e) => JSON.stringify(e)).join("\n")}\n`);
     if (opts.handover) {
       const h = join(pd, "rounds", "handover.md");
@@ -261,6 +265,29 @@ describe("the Stop hook, end to end with fake binaries", () => {
     for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50));
     expect(cond()).toBe(true);
   };
+
+  it("round summary: asked once before the handover, then reported missing and the loop goes on", () => {
+    const { dir, pd } = setup(state(), {
+      handover: true,
+      events: [{ ts: new Date(Date.now() - 60_000).toISOString(), type: "commit" }],
+    });
+    const env = { PARITY_CLAUDE_BIN: "/bin/echo" };
+    const first = JSON.parse(fire(dir, env));
+    expect(first.reason).toContain("round-summary");
+    expect(JSON.parse(readFileSync(join(pd, "loop.json"), "utf8")).summaryAskedRound).toBe(2);
+    expect(fire(dir, env)).not.toContain("round-summary"); // still missing: say so, no second block
+    expect(events(pd).filter((e) => e.note === "round-summary-missing")).toHaveLength(1);
+    fire(dir, env);
+    expect(events(pd).filter((e) => e.note === "round-summary-missing")).toHaveLength(1);
+  });
+
+  it("round summary: no ask when this round already has one, or mid-round", () => {
+    const e = [{ ts: new Date(Date.now() - 60_000).toISOString(), type: "round-summary", round: 2 }];
+    const { dir } = setup(state(), { handover: true, events: e });
+    expect(fire(dir, { PARITY_CLAUDE_BIN: "/bin/echo" })).not.toContain("round-summary");
+    const mid = setup({ ...state(), phase: "fix" }, { events: [] });
+    expect(fire(mid.dir, {})).not.toContain("round-summary");
+  });
 
   it("stale handover: blocks once with the instruction, then skips with an event and keeps looping", () => {
     const { dir, pd } = setup(state(), { handover: "stale" });

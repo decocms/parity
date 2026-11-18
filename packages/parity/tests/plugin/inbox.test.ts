@@ -165,3 +165,32 @@ describe("Stop hook — owner inbox delivery", () => {
     });
   });
 });
+
+describe("Stop hook — owner budget requests", () => {
+  const budget = (pd: string, id: string, fixRounds: number) =>
+    appendFileSync(
+      join(pd, "inbox.jsonl"),
+      `${JSON.stringify({ id, ts: "x", text: `raise to ${fixRounds}`, kind: "budget", fixRounds, from: "owner", via: "hub" })}\n`,
+    );
+
+  it("tells the orchestrator to apply a raise, and a spent budget no longer ends the run", () => {
+    const { dir, pd } = setup(autonomous({ phase: "triage", round: 7, budget: { fixRounds: 6 } }));
+    expect(fire(dir)).toBe(""); // control: fix-round-budget stop
+    budget(pd, "b-001", 10);
+    const reason = JSON.parse(fire(dir)).reason as string;
+    expect(reason).toContain("BUDGET request [b-001]");
+    expect(reason).toContain("budget-change");
+    expect(reason).toContain('"to":10');
+    expect(reason).toContain("back to `triage`");
+    expect(received(pd).map((e) => e.task)).toEqual(["b-001"]);
+  });
+
+  it("refuses a request at or below the rounds used", () => {
+    const { dir, pd } = setup(autonomous({ phase: "triage", round: 7, budget: { fixRounds: 6 } }));
+    budget(pd, "b-001", 7);
+    const reason = JSON.parse(fire(dir)).reason as string;
+    expect(reason).toContain("refuse it");
+    expect(reason).not.toContain("Apply it");
+  });
+});
+

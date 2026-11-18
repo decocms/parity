@@ -59,7 +59,9 @@ Update `parity.lastScore`.
   Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
   to say which perf source ran (regressions always; optimization only on its round, and
   `skipped` with a `deferred` entry when the budget left no round to verify it).
-  A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
+  **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
+  event exists for the round just closed, and logs `round-summary-missing` if it still
+  does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
   the handover below still exists for the next session.
 - **Before the handover, clear the background list.** List the background agents
   (the footer / `/tasks`) and stop every one from an earlier round, plus the shells
@@ -78,7 +80,8 @@ Update `parity.lastScore`.
   session resumes from this file; if it is missing or older than the round's last
   commit/score the hook asks for it once, then gives up and the run goes on as it was.
 - Else → `[ask:judgement]` the round budget is spent. Conservative: do not raise it
-  and do not loop; record the score and what is still open, `parity event decision`
+  and do not loop (the budget is the owner's: you never raise it, delegated or not; an
+  owner `budget` request arrives through the inbox and is applied as SKILL.md says); record the score and what is still open, `parity event decision`
   (`"surface":"fix-round budget","decision":"advance to benchmark at <score>","delegated":true,
   "reversible":true`) and advance to `benchmark`. Under `decisions: "owner"` do the
   same and park the question "raise the budget or accept `<score>`?" (`applied`:
@@ -236,10 +239,28 @@ trend matches by host, so run this against the URL that goes live when it alread
 serves the candidate, and say so when it does not). Then the next phase
 (`source-drift`, then `done`).
 
-### Go-live
-Actions have been off since `repo-setup` (`target.actions: "disabled"`), so the
-scaffolded CI workflows have never run. When the site goes live, the checklist
-carries: **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions
--F enabled=true`, via `runner`). `[ask:hard-stop]` park it as a user decision, unless
-`autonomy.authorized` holds `enable-actions:<repo>`; then do it, citing the contract,
-and set `target.actions: "enabled"`. List it in the final report either way.
+### Go-live — the migration is proven finished, then the human cuts over
+Go-live is "parity shows the migration is finished, and everything that can be done
+before the human cutover is done". The orchestrator never does the cutover itself.
+
+1. **Readiness.** Via `runner`: `parity readiness --dir <target.dir>/.parity --json`
+   (exit 0 ready, 1 not ready, 2 could not judge; an exit 2 or an `unknown` item is
+   not a pass). For each failing/unknown item that is automatable, dispatch the work
+   through the normal route (`triage` → `fix`, or the phase that owns it): the final
+   full `parity run` with all flows (login/account, checkout test), `qa-sweep` if it
+   has not run, the site index finished and the legacy candidates listed for the owner,
+   `source-drift` reconciled, components in use re-audited. Re-run readiness after each
+   batch; loop until it passes or nothing automatable remains. Emit
+   `parity event go-live --data '{"ready":<bool>,"failing":["<item id>",...]}'` after each run.
+2. **Final report.** Generate it with the stakeholder-report skill (pass
+   `skills/stakeholder-report/SKILL.md` to the dispatched agent by path).
+3. **Human-only cutover.** Park each as `[ask:hard-stop]` in `.parity/questions.jsonl`,
+   with the exact command or place, never doing it yourself: the DNS / domain switch;
+   **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true`,
+   Actions have been off since `repo-setup`; if `autonomy.authorized` holds
+   `enable-actions:<repo>` do it, cite the contract and set `target.actions: "enabled"`);
+   production analytics ids; deploy/publish to the production CMS; and anything in
+   `autonomy.hardStops`. List them all in the final report.
+4. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
+   Otherwise stay in `go-live` and say which: "ready, waiting for the owner" or
+   "not ready: N items" (the failing ids).

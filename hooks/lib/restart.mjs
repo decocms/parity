@@ -129,3 +129,21 @@ export function decideRestart({
 
 export const HANDOVER_INSTRUCTION = (round) =>
   `parity context restart: round ${round} is finished and the run will continue in a session with an empty context, which only knows what is on disk. Before ending this turn, write .parity/rounds/handover.md through runner (a few lines, not a paste): round, merged PRs, open PRs and their gate state, open cards, parked questions, goldens and the measuring command in use, ports in use, and the next three actions. Stop any dev server or shell you no longer need. Then end the turn; do not summarise in chat.`;
+
+/**
+ * The round-summary step exists in parity.md but a live pilot emitted none: a step
+ * only the model remembers is skipped under context pressure. Same boundary as the
+ * restart (back in `triage`, round advanced), judged from the event log. Asked once
+ * per round; a second Stop with it still missing is reported, not blocked again.
+ * @returns {"none"|"ask"|"missing"}
+ */
+export function summaryDue({ state, events, loop }) {
+  const round = state.round ?? 0;
+  if (state.phase !== "triage" || round < 1) return "none";
+  if (events.some((e) => e.type === "round-summary" && e.round === round)) return "none";
+  if (loop?.summaryAskedRound !== round) return "ask";
+  return loop?.summaryMissingRound === round ? "none" : "missing";
+}
+
+export const SUMMARY_INSTRUCTION = (round) =>
+  `parity round summary: round ${round} is closed but no \`round-summary\` event was emitted for it. Before ending this turn, emit it through runner as phases/parity.md ("Round summary") describes: \`parity event round-summary --data '{"round":${round},"score":...,"prs":[...],"cardsClosed":...,"cardsOpened":...,"next":[...],"text":"3-6 plain sentences"}'\`, from the facts on disk (score events, merged PRs, hunt file, decisions, deferred). Omit a field you cannot know. Then carry on (the handover comes after it).`;
