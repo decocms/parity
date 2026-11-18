@@ -35,6 +35,7 @@ import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
+import { routeCheckCommand } from "./commands/route.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { extractCommand } from "./commands/extract.ts";
@@ -1190,6 +1191,23 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((component, opts) => {
         process.exit(cardLsCommand(component, opts));
+      }),
+  );
+
+program
+  .command("route")
+  .description(
+    "A card's route against the policy floor of phases/triage-fix.md. `check` reads what the change touches (diff file list + a content scan for auth/session/cart/checkout/server fn/cache/env/proxy, logic vs visual-only), compares it with the card's planned route and, with --pr, with state.gates[<pr>]. Exit 0 ok, 1 missing required steps (printed; the orchestrator adds them, never removes), 2 cannot judge (no route or no diff). Emits `route-check`.",
+  )
+  .addCommand(
+    new Command("check")
+      .requiredOption("--dir <dir>", "The target's .parity/")
+      .requiredOption("--card <id>", "Queue card id (or title)")
+      .option("--pr <n>", "PR number: reads `gh pr diff` and checks state.gates[<n>]")
+      .option("--diff-files <file>", "A unified diff or a file list; `-` reads stdin")
+      .option("--json", "Emit JSON", false)
+      .action((opts) => {
+        process.exit(routeCheckCommand(opts));
       }),
   );
 
