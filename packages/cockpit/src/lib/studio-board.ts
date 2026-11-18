@@ -16,7 +16,7 @@ export const LANES = ["triage", "todo", "in_progress", "in_review", "done"] as c
 export type Lane = (typeof LANES)[number];
 
 export const LANE_LABEL: Record<Lane, string> = {
-  triage: "Backlog",
+  triage: "Triage",
   todo: "To do",
   in_progress: "In progress",
   in_review: "In review",
