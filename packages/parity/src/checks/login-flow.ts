@@ -13,7 +13,7 @@ const STEP_LABELS: Record<string, string> = {
 
 const CRITICAL_STEPS = new Set(["submit-valid", "verify-account-area"]);
 
-type Mode = "platform" | "site-code" | "none" | "unknown";
+type Mode = "platform" | "site-code" | "none" | "unknown" | "broken-proxy";
 type Outcome = "in" | "out" | "unknown";
 
 function sideState(flow: FlowCapture | undefined): { mode: Mode; outcome: Outcome; why?: string } {
@@ -113,8 +113,36 @@ export function loginFlow(ctx: CheckContext): CheckResult {
     const p = sideState(prodFlow);
     const c = sideState(candFlow);
     const modes = `${p.mode} -> ${c.mode}`;
+    // Judged from the form alone, no credentials: prod's opens, cand's route never offers one.
+    if (c.mode === "broken-proxy" || p.mode === "broken-proxy") {
+      const bad = c.mode === "broken-proxy" ? "cand" : "prod";
+      const good = bad === "cand" ? prodFlow : candFlow;
+      if (
+        findStep(good, "open-login")?.status === "ok" &&
+        (bad === "cand" ? p : c).mode !== "broken-proxy"
+      ) {
+        issues.push({
+          id: `login:${viewport}:login-route-not-platform:${bad}`,
+          severity: "high",
+          category: "functional",
+          check: "login-flow",
+          summary: `[${viewport}] The login route is served by the storefront instead of the platform login on ${bad}; users cannot log in (${modes}) — the other side's form opens`,
+          evidence: buildPairEvidence(
+            findStep(prodFlow, "open-login"),
+            findStep(candFlow, "open-login"),
+          ),
+        });
+      } else {
+        inconclusive.push(
+          `[${viewport}] login route on ${bad} serves no form, but the other side's form did not open either (${modes})`,
+        );
+      }
+      continue;
+    }
     if (p.outcome === "unknown" && c.outcome === "unknown") {
-      inconclusive.push(`[${viewport}] neither side logged in (${modes}): ${c.why ?? p.why ?? "no account"}`);
+      inconclusive.push(
+        `[${viewport}] neither side logged in (${modes}): ${c.why ?? p.why ?? "no account"}`,
+      );
       continue;
     }
     if (p.outcome !== c.outcome) {

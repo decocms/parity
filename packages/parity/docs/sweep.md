@@ -279,8 +279,11 @@ the login, the code read from the inbox, the result cached. A store that asks fo
 from the auth API or a lockout message ends the attempt as `inconclusive` with the reason, and a lockout is
 remembered for an hour. Credentials never reach report.json, notes or stdout.
 
-Each side's login is classified (`platform`, `site-code`, `none`, `unknown`) without submitting anything, from the
-login entry's host, IO runtime markers and the IO login app's bundles. `login-flow` judges the pair:
+Each side's login is classified (`platform`, `site-code`, `none`, `unknown`, `broken-proxy`) without submitting
+anything, from the login entry's host, the document's `x-vtex-*` headers, IO runtime markers and the IO login app's
+bundles. The IO login opens on a choice of methods, so the flow first clicks its "email and password" option (pt-BR
+and en wording) to make the inputs exist. Bundles alone are not platform evidence: a `/login` the storefront serves
+itself that loads them and mounts no form is `broken-proxy`. `login-flow` judges the pair:
 
 | prod / cand | verdict |
 | --- | --- |
@@ -288,6 +291,8 @@ login entry's host, IO runtime markers and the IO login app's bundles. `login-fl
 | site-code / site-code | every step compared (wrong password, valid login, account area) |
 | site-code / platform, target keeps the platform login (`faststore*`) | info, smoke only |
 | site-code / platform, any other or unknown target | high: "login moved to the platform", needs a decision |
+| prod's form opens, cand's `/login` is `broken-proxy` (no credentials needed) | high: users cannot log in |
+| `broken-proxy`, prod's form did not open either | inconclusive |
 | one side logged in, the other could not | high |
 | neither could | inconclusive |
 

@@ -5,14 +5,17 @@
  *    reached through a proxy route). Nothing of it is migrated code, so there is little to compare.
  *  - `site-code`: the storefront's own code renders the form and calls the auth API. That IS the
  *    migrated code, so it gets compared in full.
+ *  - `broken-proxy`: the storefront serves `/login` itself (not the platform) and the page only
+ *    drags in the IO login bundles: no form ever mounts, so nobody can log in. Judged dry.
  *  - `none`: no login entry found. `unknown`: an entry exists but the evidence does not say.
  *
  * Classification is dry on purpose: it reads the login page and the requests it makes while loading,
  * and never submits anything. A submit would burn an attempt against a real account just to label it.
  */
 import type { Page } from "playwright";
+import { openEmailPasswordForm } from "./io-form.ts";
 
-export type LoginMode = "platform" | "site-code" | "none" | "unknown";
+export type LoginMode = "platform" | "site-code" | "none" | "unknown" | "broken-proxy";
 
 export interface LoginEvidence {
   /** The page the login entry led to (after redirects). */
@@ -33,6 +36,12 @@ export interface LoginEvidence {
    * behind a trigger. The vtexid API alone does not count: site-code logins call that too.
    */
   platformAssets?: boolean;
+  /**
+   * The login document itself came from the platform: `x-vtex-*` / `powered-by: vtex` response
+   * headers. Bundles alone prove nothing: a storefront-served page can load them and still have
+   * no login behind it.
+   */
+  platformServed?: boolean;
 }
 
 /** Pure, so every branch is a fixture. Order matters: host first (hardest signal), runtime second. */
@@ -49,7 +58,12 @@ export function classifyLoginMode(e: LoginEvidence): LoginMode {
   // Another host that is the platform's own (vtexid, myvtex, commerce-stable) is the platform's UI.
   // An unrelated host (an SSO provider) says nothing about who serves the form.
   if (offSite && /vtexid|myvtex|vtexcommercestable|vtex\.com/i.test(host)) return "platform";
-  if (e.platformAssets) return "platform";
+  if (e.platformAssets) {
+    if (e.platformServed || e.ioRuntime || e.vtexidUi) return "platform";
+    // Bundles requested, but the document is the storefront's and no form mounted: a login route
+    // the migration never proxied to the platform.
+    if (!e.hasForm) return "broken-proxy";
+  }
   if (!e.hasForm) return e.entryMissing ? "none" : "unknown";
   if (e.vtexidUi) return "platform";
   if (e.ioRuntime) return "platform";
@@ -77,10 +91,10 @@ export async function readLoginEvidence(
         iframes,
         io:
           // NOT bare `__RUNTIME__`: deco storefronts define it too (found on a TanStack candidate).
+          // NOT the bundle names either: a storefront page that merely loads the login app's
+          // assets would read as platform-served.
           "__RENDER_8_RUNTIME__" in w ||
-          /vtex\.render-runtime|\/_v\/segment|vtex-io|vtex\.react-vtexid/i.test(
-            html.slice(0, 400_000),
-          ),
+          /vtex\.render-runtime|\/_v\/segment|vtex-io/i.test(html.slice(0, 400_000)),
         bodyLen: (document.body?.innerText ?? "").trim().length,
       };
     })
@@ -105,7 +119,7 @@ const ENTRY_PATHS = ["/login", "/account", "/minha-conta"];
 export async function detectLoginMode(
   page: Page,
   baseUrl: string,
-): Promise<{ mode: LoginMode; url: string }> {
+): Promise<{ mode: LoginMode; url: string; formOpen: boolean }> {
   const siteHost = new URL(baseUrl).host;
   let last: LoginEvidence | null = null;
   let platformAssets = false;
@@ -119,26 +133,51 @@ export async function detectLoginMode(
     page.off("request", onReq);
   }
 
-  async function scan(): Promise<{ mode: LoginMode; url: string }> {
-  for (const path of ENTRY_PATHS) {
-    const res = await page
-      .goto(new URL(path, baseUrl).toString(), { timeout: 20_000, waitUntil: "domcontentloaded" })
-      .catch(() => null);
-    // A login UI that mounts late (IO login app, client-rendered form) needs more than one look.
-    let ev = await readLoginEvidence(page, siteHost, res?.status() ?? 0);
-    for (let i = 0; i < 4 && !ev.hasForm; i++) {
-      await page.waitForTimeout(1_500);
-      ev = await readLoginEvidence(page, siteHost, res?.status() ?? 0);
+  async function scan(): Promise<{ mode: LoginMode; url: string; formOpen: boolean }> {
+    let broken = false;
+    for (const path of ENTRY_PATHS) {
+      platformAssets = false;
+      const res = await page
+        .goto(new URL(path, baseUrl).toString(), { timeout: 20_000, waitUntil: "domcontentloaded" })
+        .catch(() => null);
+      const headers = res?.headers() ?? {};
+      const platformServed =
+        Object.keys(headers).some((h) => h.startsWith("x-vtex")) ||
+        /vtex/i.test(`${headers["powered-by"] ?? ""} ${headers["x-powered-by"] ?? ""}`);
+      const samePath = () => {
+        try {
+          return new URL(page.url()).pathname === path;
+        } catch {
+          return false;
+        }
+      };
+      const read = async () => {
+        const ev = await readLoginEvidence(page, siteHost, res?.status() ?? 0);
+        ev.platformAssets = platformAssets;
+        // The headers describe the document we asked for: a client-side redirect to another route
+        // (storefront /account -> storefront /login) leaves them describing a page we are no longer on.
+        ev.platformServed = platformServed && samePath();
+        return ev;
+      };
+      // A login UI that mounts late (IO login app, client-rendered form) needs more than one look,
+      // and the IO one needs its "email and password" option picked before it has inputs at all.
+      let ev = await read();
+      for (let i = 0; i < 4 && !ev.hasForm; i++) {
+        await page.waitForTimeout(1_500);
+        if (platformAssets || platformServed) await openEmailPasswordForm(page);
+        ev = await read();
+      }
+      last = ev;
+      const mode = classifyLoginMode(ev);
+      if (mode === "broken-proxy") broken = true;
+      else if (ev.hasForm || mode === "platform") {
+        return { mode, url: page.url(), formOpen: ev.hasForm };
+      }
     }
-    ev.platformAssets = platformAssets;
-    last = ev;
-    if (ev.hasForm || classifyLoginMode(ev) === "platform") {
-      return { mode: classifyLoginMode(ev), url: page.url() };
-    }
+    await page.goto(baseUrl, { timeout: 20_000 }).catch(() => undefined);
+    if (broken) return { mode: "broken-proxy", url: page.url(), formOpen: false };
+    // No entry path rendered a form. A store whose entry is a header trigger is `unknown`, not `none`:
+    // only an error on every entry path counts as no login.
+    return { mode: last?.entryMissing ? "none" : "unknown", url: page.url(), formOpen: false };
   }
-  await page.goto(baseUrl, { timeout: 20_000 }).catch(() => undefined);
-  // No entry path rendered a form. A store whose entry is a header trigger is `unknown`, not `none`:
-  // only an error on every entry path counts as no login.
-  return { mode: last?.entryMissing ? "none" : "unknown", url: page.url() };
-}
 }
