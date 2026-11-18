@@ -94,7 +94,7 @@ describe("Stop hook — owner inbox delivery", () => {
       'screenshot="/tmp/s.png"',
     ])
       expect(reason).toContain(k);
-    expect(reason).toContain('[t-002] "plain";'); // no context braces on an old-shape line
+    expect(reason).toContain('[t-002] "plain".'); // no context braces on an old-shape line
   });
 
   it("beats a background-work stop (a new task is new work) and keeps the loop judging on progress", () => {
