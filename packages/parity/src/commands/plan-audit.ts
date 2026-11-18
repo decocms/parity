@@ -425,11 +425,11 @@ export function selectScanPages(
 }
 
 const NOT_A_ROUTE_ROOT = new Set([
-  "users", "home", "tmp", "usr", "var", "etc", "opt", "src", "node_modules", "packages", "live",
+  "_v", ".well-known", "users", "home", "tmp", "usr", "var", "etc", "opt", "src", "node_modules", "packages", "live",
   "deco", "api", "_serverfn", "_build", "assets", "static", "dev", "bin", "sections", "components",
   "loaders", "apps", "arquivos", "files", "worktrees",
 ]);
-const FILE_EXT = /\.(tsx?|jsx?|mjs|cjs|json|jsonl|md|css|png|jpe?g|webp|svg|ya?ml|lock|sh|html?|txt|log)$/i;
+const FILE_EXT = /\.(tsx?|jsx?|mjs|cjs|json|jsonl|md|css|png|jpe?g|gif|avif|ico|webp|svg|ya?ml|lock|sh|html?|txt|log|csv|xml|pdf|map|woff2?|ttf|otf|eot)$/i;
 
 /**
  * Storefront routes named in free text (a round summary, an event's `page`, a card). Deliberately
