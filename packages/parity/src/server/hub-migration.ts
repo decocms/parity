@@ -1,0 +1,431 @@
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { eventsBackfill, hubOverview, roundText } from "../hub/data.ts";
+import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
+import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
+import { HUB_HTML } from "../hub/ui.ts";
+import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
+import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
+import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
+import { hostOf, readBody, send, sendJson } from "./hub-util.ts";
+import { proxyRequest } from "./proxy-server.ts";
+
+/**
+ * One migration the hub serves. `local` reads a `.parity/` on this machine; `remote` is another
+ * hub (another PC, a sandbox) reached over its own authenticated API — never by reading its
+ * files — with a token that stays on this server and is never sent to a browser.
+ *
+ * Both answer the same scoped routes (`/api/*`, `/events`, `/proxy`, `/hub-shots/*`), so the app
+ * cannot tell which it is looking at, and every write is the remote hub's own decision.
+ */
+export interface LocalSource {
+  id: string;
+  name?: string;
+  dir: string;
+  output?: string;
+  prodUrl?: string;
+  candUrl?: string;
+}
+export interface RemoteSource {
+  id: string;
+  name?: string;
+  url: string;
+  token?: string;
+}
+const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+export const isRemote = (s: LocalSource | RemoteSource): s is RemoteSource => "url" in s;
+
+export interface Migration {
+  id: string;
+  name: string;
+  kind: "local" | "remote";
+  /** Scoped routes: `path` is already relative to the migration (no `/m/<id>`). */
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string): Promise<void>;
+  /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
+  summary(): Promise<Record<string, unknown> | null>;
+  /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
+  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+}
+
+export function localMigration(opts: LocalSource, version: string): Migration {
+  const readState = (): { source?: { prodUrl?: string } } | null => {
+    try {
+      return JSON.parse(readFileSync(join(opts.dir, "migration.json"), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const output = opts.output ?? join(opts.dir, "parity-output");
+  const ctx = { planDir: opts.dir, output };
+  const prodUrl = opts.prodUrl ?? readState()?.source?.prodUrl;
+  const cockpitCtx: CockpitContext = {
+    planDir: opts.dir,
+    output,
+    benchDir: join(output, "bench"),
+    prodUrl,
+    candUrl: opts.candUrl,
+  };
+  // The ONLY hosts /proxy will fetch. Assets on other hosts load straight from the
+  // browser (the proxy injects `<base href>` and only reroutes the page's own origin).
+  const proxyHosts = new Set([hostOf(prodUrl), hostOf(opts.candUrl)].filter((h): h is string => !!h));
+  const rpcOpts = (via: "web" | "mcp") => ({
+    tools: hubTools(ctx, via),
+    serverInfo: { name: "parity-hub", version },
+    allowWrites: false,
+    protocolVersions: SUPPORTED_PROTOCOLS,
+    resources: [
+      {
+        uri: HUB_UI_URI,
+        name: "Parity hub",
+        description: "The run on one page: state, agents, events, questions, owner tasks.",
+        mimeType: HUB_UI_MIME,
+        text: () => HUB_HTML,
+        // No csp: the view needs no network, the host's default (everything off) is right.
+        _meta: { ui: { prefersBorder: false } },
+      },
+    ],
+  });
+
+
+  const route = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    url: URL,
+    scope: string,
+  ): Promise<void> => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      const r = readRoute(path, url.searchParams);
+      if (r) return sendJson(res, r.status, r.body);
+      if (path === "/api/plan/component/shot") {
+        const buf = componentShot(opts.dir, url.searchParams.get("name") ?? "");
+        if (!buf) return sendJson(res, 404, { error: "no captured screenshot" });
+        return void res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(buf);
+      }
+    }
+
+    // A saved shot, by the name `/api/shot` returned. Nothing else under hub-shots is reachable.
+    const shotName = /^\/hub-shots\/(s-[\w-]+\.png)$/.exec(path)?.[1];
+    if (shotName && (req.method === "GET" || req.method === "HEAD")) {
+      const f = join(opts.dir, "hub-shots", shotName);
+      if (!existsSync(f)) return sendJson(res, 404, { error: "no such shot" });
+      return void res
+        .writeHead(200, { "content-type": "image/png", "cache-control": "no-store" })
+        .end(readFileSync(f));
+    }
+
+    if (path === "/api/shot" && req.method === "POST") return shot(req, res);
+
+    // The compare panes. Fetches the prod and candidate hosts and nothing else, and never
+    // forwards the hub's own credentials (cookie, bearer) to them.
+    if (path === "/proxy") {
+      const target = url.searchParams.get("url");
+      if (!target) return send(res, 400, "missing ?url=", "text/plain");
+      req.headers.cookie = undefined;
+      req.headers.authorization = undefined;
+      return proxyRequest(req, res, target, {
+        forceMobile: url.searchParams.get("viewport") === "mobile",
+        allowHost: (h) => proxyHosts.has(h),
+        proxyBase: scope,
+      });
+    }
+
+    if (path.startsWith("/api/tool/") && req.method === "POST") {
+      // A non-simple content type forces a CORS preflight, which nothing here answers.
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let args: unknown = {};
+      try {
+        args = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const r = await dispatch(
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: decodeURIComponent(path.slice(10)),
+            arguments: args as Record<string, unknown>,
+          },
+        },
+        rpcOpts("web"),
+      );
+      if (r?.error) return sendJson(res, 404, { error: r.error.message });
+      return sendJson(res, 200, r?.result);
+    }
+
+    if (path.startsWith("/api/rounds/") && req.method === "GET") {
+      const t = roundText(opts.dir, decodeURIComponent(path.slice(12)));
+      return t === null
+        ? sendJson(res, 404, { error: "no such round file" })
+        : send(res, 200, t, "text/markdown");
+    }
+
+    // `/events` is the path the cockpit app subscribes to; `/api/stream` the lite page.
+    if ((path === "/api/stream" || path === "/events") && req.method === "GET") {
+      return stream(req, res);
+    }
+
+    sendJson(res, 404, { error: "not found" });
+  };
+
+  /** The cockpit app's read routes. Null = not a hub route (it 404s, writes included). */
+  function readRoute(path: string, params: URLSearchParams) {
+    switch (path) {
+      case "/api/context":
+        // Not cockpitApi's: that one tells the client the server's filesystem paths.
+        return {
+          status: 200,
+          body: {
+            prodUrl: prodUrl ?? null,
+            candUrl: opts.candUrl ?? null,
+            hasPlan: existsSync(join(opts.dir, "migration-plan.json")),
+          },
+        };
+      case "/api/overview": {
+        const o = migrationOverview(opts.dir);
+        return o
+          ? { status: 200, body: o }
+          : { status: 404, body: { error: "no migration.json or plan in this dir" } };
+      }
+      case "/api/hub":
+        return { status: 200, body: hubOverview(opts.dir, output) };
+      case "/api/events":
+        return { status: 200, body: eventsBackfill(opts.dir) };
+      case "/api/embeddable":
+        // Always the proxy: the panes must come through the allow-listed route.
+        return { status: 200, body: { embed: false } };
+      case "/api/plan/component": {
+        const c = componentDetail(opts.dir, params.get("name") ?? "");
+        return c
+          ? { status: 200, body: c }
+          : { status: 404, body: { error: `no component "${params.get("name")}"` } };
+      }
+      case "/api/state":
+      case "/api/plan":
+      case "/api/board":
+      case "/api/page":
+      case "/api/components":
+      case "/api/runs":
+      case "/api/run":
+      case "/api/bench":
+      case "/api/bench/result":
+        return cockpitApi(path, params, cockpitCtx);
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * The one write that is not an append to a file the loop reads: a screenshot of the spot, so an
+   * owner task can point at it. It drives a headless browser, so it takes only URLs on the proxy's
+   * allow-list, a bounded selector and a known viewport, and writes only `hub-shots/s-*.png`.
+   */
+  async function shot(req: IncomingMessage, res: ServerResponse) {
+    if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+      return sendJson(res, 415, { error: "content-type must be application/json" });
+    }
+    let body: Record<string, Record<string, unknown> | string | undefined>;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const side = (k: "prod" | "cand") => {
+      const v = body[k];
+      if (!v || typeof v !== "object" || typeof v.url !== "string") return null;
+      if (!proxyHosts.has(hostOf(v.url) ?? "")) return null;
+      const sel = typeof v.selector === "string" ? v.selector.slice(0, 500) : undefined;
+      return { url: v.url, selector: sel || undefined };
+    };
+    const prod = side("prod");
+    const cand = side("cand");
+    const viewport = SHOT_VIEWPORTS.find((v) => v === body.viewport) as ShotViewport | undefined;
+    if (!prod || !cand || !viewport) {
+      return sendJson(res, 400, { error: "need prod and cand urls on the configured hosts and a viewport" });
+    }
+    try {
+      const id = `s-${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+      const screenshot = await shootPair(opts.dir, id, { prod, cand }, viewport);
+      return sendJson(res, 200, { screenshot });
+    } catch (e) {
+      return sendJson(res, 502, { error: `could not take the screenshot: ${(e as Error).message}` });
+    }
+  }
+
+  function stream(req: IncomingMessage, res: ServerResponse) {
+    const file = join(opts.dir, "events.jsonl");
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    res.write(": hello\n\n");
+    const size = () => {
+      try {
+        return statSync(file).size;
+      } catch {
+        return 0;
+      }
+    };
+    let offset = size();
+    let carry = "";
+    const poll = setInterval(() => {
+      const now = size();
+      if (now < offset) {
+        offset = 0; // truncated or rotated
+        carry = "";
+      }
+      if (now === offset) return;
+      const fd = openSync(file, "r");
+      try {
+        const buf = Buffer.alloc(Math.min(now - offset, 1 << 20));
+        const n = readSync(fd, buf, 0, buf.length, offset);
+        offset += n;
+        const lines = (carry + buf.subarray(0, n).toString("utf8")).split("\n");
+        carry = lines.pop() ?? "";
+        for (const l of lines) if (l.trim()) res.write(`data: ${l}\n\n`);
+      } finally {
+        closeSync(fd);
+      }
+    }, 1000);
+    const beat = setInterval(() => res.write(": ping\n\n"), 15000);
+    req.on("close", () => {
+      clearInterval(poll);
+      clearInterval(beat);
+    });
+  }
+
+
+  return {
+    id: opts.id,
+    name: opts.name ?? opts.id,
+    kind: "local",
+    route,
+    summary: async () => ({ ...hubOverview(opts.dir, output), site: hostOf(prodUrl) }),
+    callTool: async (name, args) => {
+      const r = await dispatch(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        rpcOpts("mcp"),
+      );
+      if (r?.error) throw new Error(r.error.message);
+      return r?.result as ToolResult;
+    },
+  };
+}
+
+/** What a remote hub may be asked, by this hub, on a browser's behalf. Anything else is a 404 here. */
+const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|hub-shots\/s-[\w-]+\.png)$/;
+
+const TIMEOUT_MS = 6000;
+
+export function remoteMigration(src: RemoteSource): Migration {
+  const base = src.url.replace(/\/+$/, "");
+  const auth: Record<string, string> = src.token ? { authorization: `Bearer ${src.token}` } : {};
+  const get = async (path: string) => {
+    try {
+      const r = await fetch(`${base}${path}`, { headers: auth, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      return r.ok ? ((await r.json()) as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const route = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    url: URL,
+    scope: string,
+  ): Promise<void> => {
+    const method = req.method ?? "GET";
+    const read = (method === "GET" || method === "HEAD") && REMOTE_GET.test(path);
+    const write = method === "POST" && (path.startsWith("/api/tool/") || path === "/api/shot");
+    if (!read && !write) return sendJson(res, 404, { error: "not found" });
+    let body: string | undefined;
+    if (write) {
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      try {
+        body = await readBody(req);
+      } catch (e) {
+        return sendJson(res, 413, { error: (e as Error).message });
+      }
+    }
+    // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
+    // token is added here, on this side.
+    const headers: Record<string, string> = { ...auth };
+    if (write) headers["content-type"] = "application/json";
+    const ctl = new AbortController();
+    res.on("close", () => ctl.abort());
+    const live = path === "/events";
+    let up: Response;
+    try {
+      up = await fetch(`${base}${path}${url.search}`, {
+        method,
+        headers,
+        body,
+        signal: live ? ctl.signal : AbortSignal.any([ctl.signal, AbortSignal.timeout(60_000)]),
+      });
+    } catch (e) {
+      return sendJson(res, 502, { error: `${src.name ?? src.id} is unreachable: ${(e as Error).message}` });
+    }
+    const type = up.headers.get("content-type") ?? "application/octet-stream";
+    res.writeHead(up.status, {
+      "content-type": type,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      ...(live ? { connection: "keep-alive", "x-accel-buffering": "no" } : {}),
+    });
+    if (!up.body) return void res.end();
+    if (live) {
+      try {
+        for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk);
+      } catch {
+        /* client or upstream went away */
+      }
+      return void res.end();
+    }
+    let buf = Buffer.from(await up.arrayBuffer());
+    // The proxied page's shim calls `/proxy` on whatever origin served it: this one. Point it at the
+    // scoped route, or the page's own calls would 404 here.
+    if (path === "/proxy" && type.includes("text/html") && scope) {
+      buf = Buffer.from(buf.toString("utf8").replaceAll('"/proxy?url="', `"${scope}/proxy?url="`), "utf8");
+    }
+    res.end(buf);
+  };
+
+  return {
+    id: src.id,
+    name: src.name ?? src.id,
+    kind: "remote",
+    route,
+    summary: async () => {
+      const [hub, ctx] = await Promise.all([get("/api/hub"), get("/api/context")]);
+      if (!hub) return null;
+      return { ...hub, site: hostOf(typeof ctx?.prodUrl === "string" ? ctx.prodUrl : null) };
+    },
+    callTool: async (name, args) => {
+      try {
+        const r = await fetch(`${base}/api/tool/${encodeURIComponent(name)}`, {
+          method: "POST",
+          headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify(args),
+          signal: AbortSignal.timeout(TIMEOUT_MS * 2),
+        });
+        if (!r.ok) return fail(`${src.name ?? src.id}: HTTP ${r.status}`);
+        return (await r.json()) as ToolResult;
+      } catch (e) {
+        return fail(`${src.name ?? src.id} is unreachable: ${(e as Error).message}`);
+      }
+    },
+  };
+}

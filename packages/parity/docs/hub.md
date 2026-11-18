@@ -45,6 +45,38 @@ One server, two faces:
   `TASK_LIST`. `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the same
   page), so a host that renders MCP Apps shows it inline; others just get the JSON.
 
+## Several migrations
+
+```bash
+parity hub --dir technos=/work/technos/target/.parity --dir /work/store-b/target/.parity --token $T
+parity hub --config ~/.config/parity/hub.json --token $T     # also the default when no --dir is given
+```
+
+```json
+[
+  { "id": "technos", "name": "Technos", "dir": "/work/technos/target/.parity", "candUrl": "http://localhost:4311" },
+  { "id": "sandbox", "name": "Store B (sandbox)", "url": "https://hub.example.net", "token": "<that hub's token>" }
+]
+```
+
+`/` becomes a grid of migration cards, urgent first (stopped, then waiting on the owner, then
+unreachable, paused, waiting, running): site, a mini phase stepper, phase and round, fix
+budget, score and trend, run state with the reason, last event age, open questions, open owner
+tasks. A card opens `/m/<id>/`, the same screens scoped to that migration (`/m/<id>/api/…`,
+`/m/<id>/events`, `/m/<id>/proxy`, `/m/<id>/lite`). With one migration nothing changes: it is
+served at `/` and the home is skipped.
+
+A **remote** entry is another hub. This hub reads it only through its authenticated API
+(`/api/hub`, `/api/context`, `/events`, the scoped read routes) and forwards the two writes
+(`TASK_ADD`, `ANSWER_QUESTION`) and `/api/shot`; the remote decides what they do and keeps its
+own inbox. The remote's token stays in this process (and in the config file): browsers
+authenticate to THIS hub and never see it, and the cookie and `Origin` of the browser are not
+forwarded. An unreachable remote is a card, not a hole.
+
+MCP: `MIGRATIONS_LIST`, and every other tool takes `migration` (optional when the hub serves
+one; with several and no id the call fails naming the ids). `RUN_OVERVIEW` with no id returns
+the list, which is what the MCP App's first view shows.
+
 ## What it can change
 
 Two appends and one screenshot, nothing else:

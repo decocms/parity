@@ -5,6 +5,7 @@ import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
+import { HomeScreen } from "./components/hub-home.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
 import { SideBySide } from "./components/hub-side.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
@@ -13,12 +14,14 @@ import {
   type HubOverview,
   type LibComponent,
   type OwnerTask,
+  type MigrationCard,
   type PlanOverview,
   type Question,
   loadComponents,
   loadContext,
   loadEvents,
   loadHub,
+  loadMigrations,
   loadPlanOverview,
   loadQuestions,
   loadTasks,
@@ -34,7 +37,7 @@ const NAV = [
 ] as const;
 type Screen = (typeof NAV)[number]["id"];
 
-export function App() {
+function RunApp({ multi }: { multi: boolean }) {
   const [dark, setDark] = useState(true);
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
@@ -103,6 +106,9 @@ export function App() {
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
           <div className="flex items-center gap-2">
+            {multi && (
+              <a href="/" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title="All migrations">← all</a>
+            )}
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
             <Badge variant="outline" className={`gap-1.5 text-[10px] ${tone[0]}`}>
@@ -160,4 +166,22 @@ export function App() {
       </div>
     </TooltipProvider>
   );
+}
+
+
+/**
+ * `/` with several migrations is the home grid; `/m/<id>/` (and `/` with a single migration) is
+ * that migration's screens. Decided once, from the hub's own list, so the run screens never fetch
+ * an unscoped route that does not exist.
+ */
+export function App() {
+  const scoped = /^\/m\/[^/]+/.test(location.pathname);
+  const [list, setList] = useState<MigrationCard[] | null | "loading">("loading");
+  useEffect(() => {
+    void loadMigrations().then(setList);
+  }, []);
+  if (list === "loading") return null;
+  const multi = Array.isArray(list) && list.length > 1;
+  if (multi && !scoped) return <HomeScreen initial={list} />;
+  return <RunApp multi={multi && scoped} />;
 }

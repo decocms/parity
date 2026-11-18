@@ -203,6 +203,8 @@ export async function proxyRequest(
     /** Refuse targets (and redirect destinations) whose host fails this. The local cockpit
      *  proxies anything; a server on a LAN port must not (SSRF into the network behind it). */
     allowHost?: (host: string) => boolean;
+    /** Path prefix of the route this is served under (`/m/<id>`): the page's shim sends its calls back through it. */
+    proxyBase?: string;
   } = {},
 ): Promise<void> {
   let target: URL;
@@ -309,7 +311,7 @@ export async function proxyRequest(
   const contentType = upstream.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
     const buf = await upstream.text();
-    const baseTag = `<base href="${escapeAttr(target.toString())}">${originShim(target)}${
+    const baseTag = `<base href="${escapeAttr(target.toString())}">${originShim(target, opts.proxyBase ?? "")}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
     }`;
     let html = buf;
@@ -375,16 +377,17 @@ export async function proxyRequest(
  * password page. Same origin, so the browser allows it; the cost is that a
  * reload of the frame lands on the cockpit, which re-sets `src` anyway.
  */
-function originShim(target: URL): string {
+function originShim(target: URL, proxyBase = ""): string {
   const o = JSON.stringify(target.origin);
+  const pb = proxyBase.replace(/[^\w/-]/g, "");
   const here = JSON.stringify(target.pathname + target.search + target.hash);
   return `<script>(function(){var O=${o},L=location.origin,V=new URLSearchParams(location.search).get("viewport");
 try{history.replaceState(history.state,"",L+${here})}catch(e){}function x(u){try{return new URL(u,document.baseURI).origin!==L}catch(e){return false}}
 ["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(s,t,u){return u!=null&&x(u)?f.call(this,s,t):f.apply(this,arguments)}});
-function r(u){try{if(/^(data|blob):/.test(u))return u;var p=new URL(u,document.baseURI);if(p.origin===L&&p.pathname!=="/proxy")p=new URL(p.pathname+p.search,O);return p.origin===O?L+"/proxy?url="+encodeURIComponent(p.href):u}catch(e){return u}}
+function r(u){try{if(/^(data|blob):/.test(u))return u;var p=new URL(u,document.baseURI);if(p.origin===L&&p.pathname!=="${pb}/proxy")p=new URL(p.pathname+p.search,O);return p.origin===O?L+"${pb}/proxy?url="+encodeURIComponent(p.href):u}catch(e){return u}}
 var F=window.fetch;if(F)window.fetch=function(i,n){return F.call(this,typeof i==="string"||i instanceof URL?r(String(i)):i,n)};
 var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(String(u));return X.apply(this,arguments)};
-document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0])return;e.preventDefault();location.href="/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
+document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0])return;e.preventDefault();location.href="${pb}/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
 }
 
 /**

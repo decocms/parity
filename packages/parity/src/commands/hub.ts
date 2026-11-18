@@ -2,13 +2,16 @@ import { networkInterfaces } from "node:os";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
+import { resolveSources } from "../server/hub-config.ts";
 
 /**
  * `parity hub` — the run on a phone. See src/server/hub.ts for why this is its
  * own server and how it is authenticated; docs/hub.md for using it.
  */
 export interface HubCommandOptions {
-  dir: string;
+  /** One or more `--dir` (`path` or `name=path`). */
+  dir: string[];
+  config?: string;
   output?: string;
   host?: string;
   port?: string;
@@ -21,15 +24,28 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   const host = opts.host ?? "127.0.0.1";
   const token = opts.token ?? process.env.PARITY_HUB_TOKEN;
   let handle: Awaited<ReturnType<typeof startHub>>;
+  let sources: ReturnType<typeof resolveSources>;
   try {
+    sources = resolveSources({ dirs: opts.dir, config: opts.config });
+    // One migration keeps the flat shape (`--prod` / `--cand` / `--output` apply to it); several are
+    // scoped and carry their own URLs in the config.
+    const first = sources[0];
+    const migrations =
+      sources.length === 1 && first && "dir" in first
+        ? [
+            {
+              ...first,
+              prodUrl: opts.prod,
+              candUrl: opts.cand,
+              output: opts.output ? resolve(opts.output) : undefined,
+            },
+          ]
+        : sources;
     handle = await startHub({
-      dir: resolve(opts.dir),
-      output: opts.output ? resolve(opts.output) : undefined,
+      migrations,
       host,
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
-      prodUrl: opts.prod,
-      candUrl: opts.cand,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));
@@ -48,7 +64,9 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     }
   }
   console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
-  console.log(chalk.dim(`  dir    ${resolve(opts.dir)}`));
+  for (const s of sources) {
+    console.log(chalk.dim(`  ${s.id.padEnd(8)} ${"dir" in s ? s.dir : `${s.url} (remote)`}`));
+  }
   if (!isLoopback(host)) {
     console.log(
       chalk.yellow(

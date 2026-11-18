@@ -1,0 +1,79 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import type { LocalSource, RemoteSource } from "./hub-migration.ts";
+
+/**
+ * Which migrations a hub serves, from `--dir` flags and/or `~/.config/parity/hub.json`:
+ *
+ *   [{ "id": "technos", "name": "Technos", "dir": "/work/technos/target/.parity", "candUrl": "http://localhost:4311" },
+ *    { "id": "sandbox-2", "name": "Store B (sandbox)", "url": "https://hub.example.net", "token": "…" }]
+ *
+ * A remote's `token` is a credential for ANOTHER hub; it lives in this file (mode 0600 is the
+ * user's job) and is only ever sent to that hub by the server.
+ */
+const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "migration";
+
+export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new Error(`cannot read ${file}: ${(e as Error).message}`);
+  }
+  if (!Array.isArray(raw)) throw new Error(`${file} must be a JSON array of migrations`);
+  return raw.map((e, i) => {
+    const o = (e ?? {}) as Record<string, unknown>;
+    const str = (k: string) => (typeof o[k] === "string" && o[k] ? (o[k] as string) : undefined);
+    const id = str("id");
+    if (!id) throw new Error(`${file}: entry ${i} has no "id"`);
+    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token") };
+    if (!str("dir")) throw new Error(`${file}: "${id}" needs a "dir" (local) or a "url" (remote hub)`);
+    return {
+      id,
+      name: str("name"),
+      dir: resolve(str("dir") as string),
+      output: str("output"),
+      prodUrl: str("prodUrl"),
+      candUrl: str("candUrl"),
+    };
+  });
+}
+
+/**
+ * `--dir` values, each `path` or `name=path`. One bare path is THE migration (`default`, served
+ * unscoped); several get ids from the name, else from the repo directory above `.parity`.
+ */
+export function sourcesFromDirs(dirs: string[]): LocalSource[] {
+  const only = dirs.length === 1;
+  const seen = new Set<string>();
+  return dirs.map((d) => {
+    const eq = d.indexOf("=");
+    const named = eq > 0 && !d.slice(0, eq).includes("/");
+    const dir = resolve(named ? d.slice(eq + 1) : d);
+    const label = named ? d.slice(0, eq) : basename(dir) === ".parity" ? basename(dirname(dir)) : basename(dir);
+    let id = only && !named ? "default" : slug(label);
+    for (let n = 2; seen.has(id); n++) id = `${slug(label)}-${n}`;
+    seen.add(id);
+    return { id, name: named || !only ? label : undefined, dir };
+  });
+}
+
+/** Explicit `--config`, else the default file when no `--dir` was given, plus every `--dir`. */
+export function resolveSources(opts: { dirs: string[]; config?: string }): Array<LocalSource | RemoteSource> {
+  const out: Array<LocalSource | RemoteSource> = [];
+  const file = opts.config ?? (opts.dirs.length === 0 && existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
+  if (file) out.push(...loadHubConfig(file));
+  // Nothing asked for: the current directory's `.parity`, as before.
+  out.push(...sourcesFromDirs(opts.dirs.length || out.length ? opts.dirs : [".parity"]));
+  // Mixing sources must not leave a lone "default" among others.
+  if (out.length > 1) return out.map((s) => (s.id === "default" ? { ...s, id: "main" } : s));
+  return out;
+}

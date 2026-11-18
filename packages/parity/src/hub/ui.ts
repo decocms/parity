@@ -50,6 +50,9 @@ button{background:var(--acc);color:#04111f;border:0;border-radius:8px;padding:10
 </main><script>
 "use strict";
 var APP = window.parent !== window;
+// Served at /lite (one migration) or /m/<id>/lite; every call is relative to that scope.
+var BASE = location.pathname.replace(/\\/lite$/, "").replace(/\\/$/, "");
+var MIG = null; // inside a host with several migrations: the one chosen
 var $ = function (id) { return document.getElementById(id); };
 function h(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = String(text); return e; }
 function put(id) { var box = $(id); box.replaceChildren.apply(box, Array.prototype.slice.call(arguments, 1)); }
@@ -72,8 +75,8 @@ function call(name, args) {
     if (r.isError) throw new Error(text);
     return name === "ROUNDS" && args && args.name ? text : JSON.parse(text);
   };
-  if (APP) return rpc("tools/call", { name: name, arguments: args || {} }).then(done);
-  return fetch("/api/tool/" + name, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args || {}) })
+  if (APP) { var a2 = Object.assign({}, args || {}); if (MIG) a2.migration = MIG; return rpc("tools/call", { name: name, arguments: a2 }).then(done); }
+  return fetch(BASE + "/api/tool/" + name, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args || {}) })
     .then(function (r) { if (r.status === 401) { location.reload(); } return r.json(); }).then(done);
 }
 function fail(id, e) { put(id, h("div", "err", e.message)); }
@@ -94,6 +97,15 @@ function renderHead(o) {
   var cp = h("div", "t", (s.currentPage || "").slice(0, 160));
   var live = h("div", "t", "last event " + (rs.lastEventAt ? ago(rs.lastEventAt) : "never") + " · " + o.counts.openQuestions + " open question(s) · queue " + o.counts.queue);
   put("head", r1, r2, trail, v || h("span"), cp, live);
+}
+
+function chooser(list) {
+  put("head", h("div", "t", "Several migrations — pick one"), ...list.map(function (m) {
+    var b = h("button", "alt", m.name + " · " + (m.runState ? m.runState.status : "unreachable"));
+    b.style.margin = "6px 6px 0 0";
+    b.onclick = function () { if (APP) { MIG = m.id; refresh(); } else location.href = "/m/" + m.id + "/lite"; };
+    return b;
+  }));
 }
 
 function renderSteps(o) {
@@ -187,15 +199,23 @@ function renderRounds(list) {
 var busy = false;
 function refresh() {
   if (busy) return; busy = true;
-  Promise.all([
-    call("RUN_OVERVIEW").then(function (o) { renderHead(o); renderSteps(o); renderSummaries(o.summaries); renderAgents(o.agents, o.lostAgents); }, function (e) { fail("head", e); }),
-    call("TASK_LIST").then(renderTasks, function (e) { fail("tasks", e); }),
-    call("QUESTIONS").then(renderQuestions, function (e) { fail("questions", e); }),
-    call("EVENTS_TAIL", { limit: 40, all: $("all").checked }).then(renderEvents, function (e) { fail("events", e); }),
-    call("ROUNDS").then(renderRounds, function (e) { fail("rounds", e); }),
-    call("HUNT").then(renderHunt, function (e) { fail("hunt", e); }),
-    call("CARDS").then(renderCards, function (e) { fail("cards", e); })
-  ]).then(function () { busy = false; });
+  var done = function () { busy = false; };
+  call("RUN_OVERVIEW").then(function (o) {
+    if (o.migrations) { chooser(o.migrations); return done(); }
+    renderHead(o); renderSteps(o); renderSummaries(o.summaries); renderAgents(o.agents, o.lostAgents);
+    return Promise.all([
+      call("TASK_LIST").then(renderTasks, function (e) { fail("tasks", e); }),
+      call("QUESTIONS").then(renderQuestions, function (e) { fail("questions", e); }),
+      call("EVENTS_TAIL", { limit: 40, all: $("all").checked }).then(renderEvents, function (e) { fail("events", e); }),
+      call("ROUNDS").then(renderRounds, function (e) { fail("rounds", e); }),
+      call("HUNT").then(renderHunt, function (e) { fail("hunt", e); }),
+      call("CARDS").then(renderCards, function (e) { fail("cards", e); })
+    ]).then(done);
+  }, function (e) {
+    // /lite on a hub with several migrations has no migration of its own: offer them.
+    if (!APP && BASE === "") return fetch("/api/migrations").then(function (r) { return r.json(); }).then(chooser, function () { fail("head", e); }).then(done);
+    fail("head", e); done();
+  });
 }
 
 $("send").onclick = function () {
@@ -207,7 +227,7 @@ $("all").onchange = refresh;
 function start() {
   refresh();
   if (APP || !window.EventSource) { setInterval(refresh, 15000); return; }
-  var es = new EventSource("/api/stream"), t = null;
+  var es = new EventSource(BASE + "/api/stream"), t = null;
   es.onopen = function () { $("live").textContent = "● live"; };
   es.onerror = function () { $("live").textContent = "○ reconnecting"; };
   es.onmessage = function () { clearTimeout(t); t = setTimeout(refresh, 800); };
