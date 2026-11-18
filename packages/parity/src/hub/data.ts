@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import type { TaskContext } from "../task/inbox.ts";
@@ -461,7 +462,7 @@ export function cards(dir: string) {
         })),
       };
     });
-  return { queue: state?.queue ?? [], qa };
+  return { queue: parseQueue(state?.queue), qa };
 }
 
 // --- overview ------------------------------------------------------------
@@ -507,7 +508,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     agents: agents.running,
     lostAgents: agents.lost.length,
     counts: {
-      queue: Array.isArray(state?.queue) ? state.queue.length : 0,
+      queue: parseQueue(state?.queue).length,
       openQuestions: openQuestions(dir).length,
       tasks: byStatus,
     },

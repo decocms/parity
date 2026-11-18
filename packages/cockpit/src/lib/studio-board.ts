@@ -55,12 +55,16 @@ export interface BoardCard {
 }
 
 export interface HunterCard {
-  card?: string;
-  /** A queue card the run closed (when migration.json says so): it sits in Done. */
+  id?: string;
+  title?: string;
+  /** Normalized by the hub (parity/src/hub/queue.ts): `done` sits in Done. */
   status?: string;
   severity?: string;
+  pr?: string;
   from?: string;
 }
+
+const QUEUE_LANE: Record<string, Lane> = { done: "done", in_progress: "in_progress", in_review: "in_review", deferred: "triage" };
 
 export interface BoardInput {
   library: LibComponent[];
@@ -128,7 +132,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
   // Components view; 200 inventory rows in "To do" read as 200 tasks.
   const openFinding = (name: string) =>
     input.tasks.some((t) => t.component === name && t.status !== "done" && t.status !== "dropped") ||
-    (name.length >= 4 && input.hunter.some((h) => !CLOSED.has(String(h.status)) && h.card?.toLowerCase().includes(name.toLowerCase())));
+    (name.length >= 4 && input.hunter.some((h) => !CLOSED.has(String(h.status)) && h.title?.toLowerCase().includes(name.toLowerCase())));
   for (const c of input.library) {
     const s = status.get(c.name);
     const agents = active.get(c.name) ?? [];
@@ -169,12 +173,14 @@ export function buildCards(input: BoardInput): BoardCard[] {
   }
 
   input.hunter.forEach((h, i) => {
-    if (!h.card) return;
+    if (!h.title) return;
     cards.push({
-      id: `h:${i}:${h.card.slice(0, 40)}`,
+      id: `h:${h.id ?? i}:${h.title.slice(0, 40)}`,
       kind: "hunter",
-      title: h.card.slice(0, 160),
-      lane: CLOSED.has(String(h.status)) ? "done" : "triage",
+      title: h.title.slice(0, 160),
+      lane: QUEUE_LANE[String(h.status)] ?? "triage",
+      badge: h.pr ? "PR" : undefined,
+      badgeText: h.pr ? `#${h.pr}` : undefined,
       priority: SEVERITY[String(h.severity)] ?? "medium",
       tags: h.from ? [h.from] : [],
       agents: [],

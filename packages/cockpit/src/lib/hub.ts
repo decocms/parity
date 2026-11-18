@@ -333,9 +333,14 @@ export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path
 export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
   intakeCall<{ id: string; session: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
 
+/** A queue item as the hub's CARDS tool normalizes it (free-text CLOSED-prefixed items included). */
 export interface HunterQueueItem {
-  card?: string;
+  id?: string;
+  title?: string;
+  status?: "todo" | "in_progress" | "in_review" | "done" | "deferred";
   severity?: string;
+  pr?: string;
+  closedAt?: string;
   from?: string;
 }
 /** The work queue (owner and hunter cards) from `migration.json`, through the hub's CARDS tool. */

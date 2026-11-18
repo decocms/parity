@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
+import { parseQueue } from "./queue.ts";
 
 /**
  * Everything the board knows about ONE component, for its detail panel. A field with nothing behind
@@ -142,9 +143,9 @@ export function componentCard(dir: string, output: string, name: string, now = D
       if (mentions(i.summary, i.title)) related.push({ source: "qa", id: String(i.id ?? ""), severity: String(i.severity ?? ""), title: String(i.summary ?? i.title ?? ""), detail: file });
     }
   }
-  const queue = readJson<{ queue?: Array<Record<string, unknown>> }>(join(dir, "migration.json"))?.queue ?? [];
+  const queue = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue);
   for (const q of queue) {
-    if (mentions(q.card)) related.push({ source: "queue", severity: String(q.severity ?? ""), title: String(q.card).slice(0, 200), detail: String(q.from ?? "") });
+    if (mentions(q.title)) related.push({ source: "queue", id: q.id, severity: q.severity ?? "", title: q.title.slice(0, 200), detail: q.status });
   }
 
   const questions = readQuestions(dir)
