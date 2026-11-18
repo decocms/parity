@@ -1257,9 +1257,16 @@ program
     "--plan-dir <dir>",
     "With --deck: dir holding migration-plan.json. Adds the component heat map (grouped by page, plus global) and the block-by-block table. Without it those pages are omitted, not drawn empty. Issue #291.",
   )
+  .option(
+    "--brand <file>",
+    "With --deck: brand file (same shape as .parity/report-brand.json) whose fields override the resolved brand colours, fonts and logo.",
+  )
+  .option("--no-live-brand", "With --deck: do not fetch prod's home to fill missing brand fields")
   .action(async (runId, opts) => {
     process.exit(
       await reportCommand(runId, {
+        brand: opts.brand,
+        noLiveBrand: opts.liveBrand === false,
         output: opts.output,
         section: opts.section,
         json: opts.json,

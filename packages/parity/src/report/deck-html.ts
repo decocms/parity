@@ -16,6 +16,7 @@ import type {
   DeckTile,
   I18nText,
 } from "./deck-model.ts";
+import { type Brand, brandCss, brandLogoHtml } from "./brand.ts";
 import { DECK_CSS, DECK_JS } from "./deck-template.ts";
 
 export type DeckLang = "pt" | "en";
@@ -232,11 +233,12 @@ function blockPages(blocks: DeckBlocks, lang: DeckLang): string[] {
   ];
 }
 
-export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string {
+export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en", brand?: Brand): string {
   const pages: string[] = [];
 
   // 1 — cover
   pages.push(`<section class="page cover"><div class="page-inner">
+    ${brand ? brandLogoHtml(brand, "brand-logo", hostOf(model.prodUrl)) : ""}
     <div class="eyebrow">${L("Relatório de migração", "Migration report", lang)}</div>
     <h1 class="cover-h1">${esc(hostOf(model.candUrl))}<br/><span class="dim">${esc(
       hostOf(model.prodUrl),
@@ -354,15 +356,16 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en"): string 
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>parity deck — ${esc(model.runId)}</title>
-<style>${DECK_CSS}</style>
+<style>${DECK_CSS}${brand ? `\n.brand-logo{display:block;max-height:56px;max-width:220px;object-fit:contain;margin-bottom:28px}.nav .brand-logo{max-height:22px;margin:0}.powered{position:fixed;bottom:8px;right:14px;font-size:10px;color:var(--faint);z-index:50}\n${brandCss(brand)}` : ""}</style>
 </head><body>
 <div class="nav">
-  <b>parity · ${esc(hostOf(model.candUrl))}</b>
+  ${brand?.logo ? brandLogoHtml(brand, "brand-logo", hostOf(model.prodUrl)) : ""}<b>${brand ? "" : "parity · "}${esc(hostOf(model.candUrl))}</b>
   <span class="spacer"></span>
   <div class="dots"><!-- filled by DECK_JS, one per page --></div>
   <span class="counter"></span>
   <button class="lang-toggle" id="langToggle" type="button">${lang === "pt" ? "EN" : "PT"}</button>
 </div>
+${brand ? `<div class="powered">powered by deco · parity</div>` : ""}
 <main class="deck">${pages.join("")}</main>
 <script>${DECK_JS}</script>
 </body></html>`;
