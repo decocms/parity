@@ -167,13 +167,27 @@ logged stop is listed with a `suspect` flag after 6 hours.
 
 ## `/proxy` (side by side)
 
-Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`); any other
-host, and any redirect that lands on another host, is refused with 403. Assets on other hosts
-load straight from the browser — the proxy injects `<base href>` and reroutes only the page's
-own origin. The hub's cookie and bearer token are never forwarded upstream. The proxied page
-runs on the hub's origin (the panes read its DOM for element picking), so it can call the hub's
-own API: that is bounded by what the hub can do at all (read, append an inbox line, answer a
-question) and by the host allow-list.
+Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`, plus the
+candidate previews the hub has discovered); any other host, and any redirect that lands on
+another host, is refused with 403. `/proxy?url=` still works and is what the panes open; the
+page it returns is served **under the hub**, not at the site's address:
+
+- `<base href>` is `/p/<scheme>/<host>/<path>` (under `/m/<id>` when scoped), and root-relative
+  `href`/`src`/`srcset`, CSS `url(/…)` and `import("/…")` are rewritten to the same prefix. A
+  request to `/p/<scheme>/<host>/<path>` fetches that origin's path, allow-list applied.
+- Why for every origin, public or not: the hub usually runs on another machine than the browser,
+  so a candidate on `127.0.0.1:4325` is the *hub's* loopback and a base pointing at it makes the
+  browser fetch its assets from its own; and a public prod's scripts run on the hub's origin, so
+  their API calls would go cross-origin to prod and die on CORS and cookies. Under the prefix the
+  page's fetch/XHR, forms and cookies stay same-origin.
+- The site's `Set-Cookie` is relayed with `Path=<prefix>/` (prod's and the candidate's do not
+  collide), no `Domain`, no `Secure`, `SameSite=None` becomes `Lax`; those cookies go back
+  upstream. The hub's own cookie and bearer token are never forwarded.
+- A URL a client runtime builds at run time (`import("/_frsh/…")`) lands on the hub's root; the
+  hub sends it back under the prefix named by its `Referer` (307). Hosts outside the
+  allow-list (analytics, image CDNs) load straight from the browser.
+- The first document request (`/proxy`) carries no site cookies (they are scoped to the prefix);
+  later in-page navigations through `/p/` do, but are not `viewport=mobile`.
 
 ## Security
 

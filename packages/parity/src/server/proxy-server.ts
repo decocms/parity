@@ -205,6 +205,9 @@ export async function proxyRequest(
     allowHost?: (host: string) => boolean;
     /** Path prefix of the route this is served under (`/m/<id>`): the page's shim sends its calls back through it. */
     proxyBase?: string;
+    /** The page's subresources go through the hub under this path (`/m/<id>/p/<scheme>/<host>`):
+     *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`. */
+    assetPrefix?: string;
   } = {},
 ): Promise<void> {
   let target: URL;
@@ -251,6 +254,11 @@ export async function proxyRequest(
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
   }
   headers.host = target.host;
+  // Upstreams validate these on writes (CSRF checks); on reads they stay dropped.
+  if (opts.assetPrefix && req.method !== "GET" && req.method !== "HEAD") {
+    headers.origin = target.origin;
+    headers.referer = `${target.origin}/`;
+  }
 
   // Bodies are forwarded: the origin shim routes the page's own API calls
   // (GraphQL, session, cart — mostly POST) through here.
@@ -305,7 +313,7 @@ export async function proxyRequest(
   upstream.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
     if (STRIPPED_RESPONSE_HEADERS.has(lk)) return;
-    if (lk === "set-cookie") return; // avoid leaking cookies through proxy
+    if (lk === "set-cookie") return; // relayed below, and only under an asset prefix
     try {
       res.setHeader(key, value);
     } catch {
@@ -313,6 +321,21 @@ export async function proxyRequest(
     }
   });
   res.setHeader("cache-control", "no-store");
+  // The page runs on the hub's origin, so its cookies have to live there too: scoped to this origin's
+  // prefix (prod's and the candidate's must not collide), no Domain (it names the upstream), no Secure
+  // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax.
+  if (opts.assetPrefix) {
+    const cookies = upstream.headers.getSetCookie().map((c) =>
+      c
+        .split(";")
+        .map((a) => a.trim())
+        .filter((a) => !/^(domain|secure|path)\b/i.test(a))
+        .map((a) => (/^samesite=none$/i.test(a) ? "SameSite=Lax" : a))
+        .concat(`Path=${opts.assetPrefix}/`)
+        .join("; "),
+    );
+    if (cookies.length) res.setHeader("set-cookie", cookies);
+  }
 
   // If HTML, inject base tag so relative URLs resolve to the target origin
   // (not our proxy). When forceMobile is set, also inject (or override) the
@@ -321,10 +344,19 @@ export async function proxyRequest(
   const contentType = upstream.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
     const buf = await upstream.text();
-    const baseTag = `<base href="${escapeAttr(target.toString())}">${originShim(target, opts.proxyBase ?? "")}${
+    // A redirect may have moved the page; the base must be where it landed.
+    let landed = target;
+    try {
+      landed = new URL(upstream.url);
+    } catch {
+      /* keep the requested URL */
+    }
+    const pfx = opts.assetPrefix;
+    const baseHref = pfx ? pfx + landed.pathname + landed.search : target.toString();
+    const baseTag = `<base href="${escapeAttr(baseHref)}">${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
     }`;
-    let html = buf;
+    let html = pfx ? rewriteHtmlUrls(buf, pfx, landed) : buf;
     if (opts.forceMobile) {
       const viewportMeta = `<meta name="viewport" content="width=375, initial-scale=1">`;
       // Strip any existing viewport meta so ours wins; then inject our own.
@@ -341,6 +373,12 @@ export async function proxyRequest(
         ? html.replace(/<html([^>]*)>/i, `<html$1><head>${baseTag}</head>`)
         : `${baseTag}${html}`;
     res.end(out);
+    return;
+  }
+
+  // Under an asset prefix the page's stylesheets and modules carry root-relative URLs of their own.
+  if (opts.assetPrefix && /css|javascript|ecmascript/.test(contentType)) {
+    res.end(rewriteScriptish(await upstream.text(), opts.assetPrefix));
     return;
   }
 
@@ -387,17 +425,19 @@ export async function proxyRequest(
  * password page. Same origin, so the browser allows it; the cost is that a
  * reload of the frame lands on the cockpit, which re-sets `src` anyway.
  */
-function originShim(target: URL, proxyBase = ""): string {
+function originShim(target: URL, proxyBase = "", assetPrefix = ""): string {
   const o = JSON.stringify(target.origin);
   const pb = proxyBase.replace(/[^\w/-]/g, "");
-  const here = JSON.stringify(target.pathname + target.search + target.hash);
-  return `<script>(function(){var O=${o},L=location.origin,V=new URLSearchParams(location.search).get("viewport");
+  const here = JSON.stringify(assetPrefix + target.pathname + target.search + target.hash);
+  const P = JSON.stringify(assetPrefix).replace(/</g, "\\u003c");
+  return `<script>(function(){var O=${o},P=${P},L=location.origin,V=new URLSearchParams(location.search).get("viewport");
 try{history.replaceState(history.state,"",L+${here})}catch(e){}function x(u){try{return new URL(u,document.baseURI).origin!==L}catch(e){return false}}
 ["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(s,t,u){return u!=null&&x(u)?f.call(this,s,t):f.apply(this,arguments)}});
-function r(u){try{if(/^(data|blob):/.test(u))return u;var p=new URL(u,document.baseURI);if(p.origin===L&&p.pathname!=="${pb}/proxy")p=new URL(p.pathname+p.search,O);return p.origin===O?L+"${pb}/proxy?url="+encodeURIComponent(p.href):u}catch(e){return u}}
+function r(u){try{if(/^(data|blob):/.test(u))return u;var p=new URL(u,document.baseURI);if(P&&p.origin===L&&p.pathname.indexOf(P+"/")===0)return u;if(p.origin===L&&p.pathname!=="${pb}/proxy")p=new URL(p.pathname+p.search,O);return p.origin===O?(P?L+P+p.pathname+p.search:L+"${pb}/proxy?url="+encodeURIComponent(p.href)):u}catch(e){return u}}
 var F=window.fetch;if(F)window.fetch=function(i,n){return F.call(this,typeof i==="string"||i instanceof URL?r(String(i)):i,n)};
+if(P){var A=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(typeof v==="string"&&/^(xlink:)?(href|src)$/i.test(n)&&v.charAt(0)==="/"&&v.charAt(1)!=="/"&&v.indexOf(P+"/")!==0)v=P+v;return A.call(this,n,v)}}
 var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(String(u));return X.apply(this,arguments)};
-document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0])return;e.preventDefault();location.href="${pb}/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
+document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0]||h.split("#")[0]===location.href.split("#")[0])return;if(P){var q=new URL(h);if(q.origin===L&&q.pathname.indexOf(P+"/")===0)h=O+q.pathname.slice(P.length)+q.search+q.hash}e.preventDefault();location.href="${pb}/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
 }
 
 /**
@@ -409,6 +449,39 @@ document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==
 function scrollToShim(selector: string): string {
   const sel = JSON.stringify(selector).replace(/</g, "\\u003c");
   return `<script>addEventListener("load",function(){var S=${sel},t0=Date.now(),y=0;function f(){var e=null;try{e=document.querySelector(S)}catch(x){return}function b(ok,r){try{navigator.sendBeacon(location.origin+"/__parity/scrolled?ok="+ok+"&sel="+encodeURIComponent(S)+(r?"&rect="+[r.left,r.top,r.width,r.height,devicePixelRatio].map(Math.round).join(","):""))}catch(x){}}if(e){var r=e.getBoundingClientRect();scrollTo(0,scrollY+r.top-Math.max(0,(innerHeight-r.height)/2));e.style.outline="3px solid #A595FF";e.style.outlineOffset="-2px";setTimeout(function(){b(1,e.getBoundingClientRect())},300);return}if(Date.now()-t0>15000){scrollTo(0,0);b(0);return}y+=innerHeight*0.8;scrollTo(0,y);setTimeout(f,250)}setTimeout(f,500)})</script>`;
+}
+
+/**
+ * Why every allow-listed origin is fetched by the hub, public or not. The hub runs on another
+ * machine from the browser, so a candidate on `127.0.0.1:4325` is that machine's loopback and a
+ * `<base href>` at it makes the browser fetch every stylesheet and script from its own loopback.
+ * A public prod fails differently: its scripts run on the hub's origin, so their API calls go
+ * cross-origin to prod and die on CORS and cookies. Serving the page under a path prefix of the
+ * hub keeps relative, root-relative, fetch/XHR, forms and cookies same-origin for both.
+ */
+/** `/m/<id>/p/<scheme>/<host>` for a target the viewer cannot reach; the one place that spells it. */
+export const assetPrefixFor = (scope: string, u: URL) => `${scope}/p/${u.protocol.slice(0, -1)}/${u.host}`;
+
+/** Root-relative `url(/x)` and module specifiers `from "/x"` / `import("/x")` → under the prefix. */
+function rewriteScriptish(text: string, prefix: string): string {
+  return text
+    .replace(/(url\(\s*["']?)\/(?!\/)/g, `$1${prefix}/`)
+    .replace(/(\bfrom\s*|\bimport\s*\(?\s*)(["'])\/(?!\/)/g, `$1$2${prefix}/`);
+}
+
+const URL_ATTR = /(\s(?:href|src|poster|action|data-src|srcset|data-srcset|imagesrcset)\s*=\s*)(["'])(.*?)\2/gi;
+
+/** The same, for markup: attributes (incl. srcset lists), inline styles and the page's own origin spelled out. */
+function rewriteHtmlUrls(html: string, prefix: string, page: URL): string {
+  const port = page.port ? `:${page.port}` : "";
+  const self = new RegExp(`^${page.protocol}//(?:${page.hostname.replace(/\./g, "\\.")}|localhost|127\\.0\\.0\\.1)${port}(?=/|$)`, "i");
+  const one = (v: string) => (v.startsWith("//") ? v : v.startsWith("/") ? prefix + v : v.replace(self, prefix));
+  const out = html.replace(URL_ATTR, (_m, pre: string, q: string, v: string) => {
+    const list = /srcset$/i.test(pre.trim().replace(/\s*=$/, ""));
+    const next = list ? v.replace(/(^|,\s*)(\S+)/g, (_x, a: string, u: string) => a + one(u)) : one(v);
+    return `${pre}${q}${next}${q}`;
+  });
+  return rewriteScriptish(out, prefix);
 }
 
 function escapeAttr(s: string): string {
