@@ -10,7 +10,10 @@
  *  - a row the run or a person settled as `as-is` / `upgrade` / `skipped` / `vanished` is never
  *    touched: those are decisions, and "done" would erase the reason;
  *  - a component is `done` only with merge AND approval evidence (or a passing recorded
- *    verification, or its page closed); merge alone is `partial`.
+ *    verification, or its page closed); merge alone is `partial`;
+ *  - `proposeEvidenceMoves` (below) covers runs where a transpile script ported most code before
+ *    any card existed: ported = target file exists + build green; done = ported + on a closed
+ *    page + no open finding. Missing data is a reason to HOLD, never a pass.
  */
 import { type ComponentStatus, type MigrationPlan, type PageStatus, key } from "./plan.ts";
 
@@ -137,4 +140,97 @@ export function proposePlanMoves(
     moves.push({ kind: "component", name: c.name, from: c.status, to: t.to, why: t.why, ...(t.note ? { note: t.note } : {}) });
   }
   return [...pageMoves.values(), ...moves];
+}
+
+/** What `proposeEvidenceMoves` can see. `null` = that source could not be read, which is not "empty". */
+export interface EvidenceInputs {
+  /** Component key → repo-relative file in the target repo. null = no target repo to look in. */
+  targetFiles: Map<string, string> | null;
+  /** The orchestrator's `phase` from migration.json, plus phase-change events. */
+  state: ReconcileState & { phase?: string };
+  events: Ev[];
+  /** Issues of the latest closing report. null = no report found. */
+  issues: { id?: string; check?: string; summary?: string; details?: string; accepted?: unknown }[] | null;
+  /** migration.json `queue[]` entries (free prose or objects). */
+  queue: unknown[];
+  /** hunt/known.json items; null = file absent. */
+  known: { id?: string; title?: string; status?: string; files?: string[]; fingerprint?: string }[] | null;
+}
+export interface Held {
+  name: string;
+  why: string;
+}
+
+// Phases that can only be entered once `build-green` passed (SKILL.md phase order).
+const AFTER_BUILD = new Set([
+  "content", "nav-strategy", "triage", "fix", "parity", "performance", "benchmark",
+  "qa-sweep", "source-drift", "stack-review", "done",
+]);
+
+function mentions(text: string, c: { name: string; liveType?: string; selector?: string | null }): boolean {
+  const t = text.toLowerCase();
+  const word = (w: string) => new RegExp(`(^|[^a-z0-9])${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(t);
+  return word(c.name) || Boolean(c.liveType && word(c.liveType)) || Boolean(c.selector && t.includes(c.selector.toLowerCase()));
+}
+
+/**
+ * Evidence-based moves for rows no event spoke for. Returns what it moved AND what it held back
+ * with the reason, so the dry-run explains every row it left alone.
+ */
+export function proposeEvidenceMoves(
+  plan: MigrationPlan,
+  inp: EvidenceInputs,
+  skip: Set<string>,
+): { moves: ComponentMove[]; held: Held[] } {
+  const moves: ComponentMove[] = [];
+  const held: Held[] = [];
+  const buildGreen =
+    AFTER_BUILD.has(inp.state.phase ?? "") ||
+    inp.events.some((e) => e.type === "phase-change" && AFTER_BUILD.has(String(e.phase)));
+
+  const paths = plan.pages.map((p) => p.path);
+  const closed = new Set<string>(plan.pages.filter((p) => p.status === "done").map((p) => p.path));
+  for (const c of inp.state.pagesClosed ?? []) for (const p of closedPaths(c.page ?? "", paths)) closed.add(p);
+
+  const openQueue = inp.queue.filter(
+    (q) => !/\b(closed|settled|done|merged|dropped)\b/i.test(typeof q === "string" ? q : JSON.stringify(q)),
+  );
+
+  for (const c of plan.components) {
+    if (skip.has(key(c.name))) continue;
+    if (!["pending", "partial"].includes(c.status)) continue; // as-is/upgrade/skipped/vanished/done stay
+    const hold = (why: string) => held.push({ name: c.name, why });
+
+    if (!inp.targetFiles) { hold("target repo not given: ported not evaluable"); continue; }
+    const file = inp.targetFiles.get(key(c.name));
+    if (!file) { hold("no target file"); continue; }
+    if (!buildGreen) { hold(`target file ${file} exists, build not recorded green`); continue; }
+    if (c.status === "pending") {
+      moves.push({ kind: "component", name: c.name, from: "pending", to: "partial", why: `ported: ${file} exists, build green` });
+    }
+
+    const appears = plan.pages.filter((p) => (p.components ?? []).some((n) => key(n) === key(c.name)));
+    if (!appears.length) { hold("not measured: on no page"); continue; }
+    const page = appears.find((p) => closed.has(p.path));
+    if (!page) { hold("not on any closed page"); continue; }
+    if (c.verified?.verdict === "fail") { hold("recorded verification: fail"); continue; }
+    if (!inp.issues) { hold("not measured: no closing report to check findings against"); continue; }
+
+    const issue = inp.issues.find(
+      (i) => !i.accepted && mentions(`${i.summary ?? ""} ${i.details ?? ""}`, c),
+    );
+    if (issue) { hold(`open finding: ${issue.check ?? "?"} ${c.name}`); continue; }
+    if (openQueue.some((q) => mentions(typeof q === "string" ? q : JSON.stringify(q), c))) {
+      hold("open queue card naming it"); continue;
+    }
+    const k = (inp.known ?? []).find(
+      (i) => i.status === "open" && mentions(`${i.title ?? ""} ${i.fingerprint ?? ""} ${(i.files ?? []).join(" ")}`, c),
+    );
+    if (k) { hold(`open hunter item: ${k.id ?? k.title}`); continue; }
+
+    moves.push({ kind: "component", name: c.name, from: c.status, to: "done", why: `ported, on closed page ${page.path}, no open finding` });
+  }
+  // A pending row that reached `done` should show one move, not two.
+  const done = new Set(moves.filter((m) => m.to === "done").map((m) => m.name));
+  return { moves: moves.filter((m) => !(m.to === "partial" && done.has(m.name))), held };
 }

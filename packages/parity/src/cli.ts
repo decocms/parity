@@ -688,13 +688,21 @@ program
   .addCommand(
     new Command("reconcile")
       .description(
-        "Catch the plan up with the run: propose status moves from migration.json (closed pages), merged+approved PRs in events.jsonl, recorded verifications and decisions. Forward-only; never touches as-is/upgrade/skipped/vanished. Dry-run unless --apply; run it at every round close.",
+        "Catch the plan up with the run: propose status moves from migration.json (closed pages), the target repo's files + build phase (ported), the closing report/queue/hunter items (no open finding), merged+approved PRs in events.jsonl, recorded verifications and decisions. Forward-only; never touches as-is/upgrade/skipped/vanished. Dry-run unless --apply; run it at every round close.",
       )
       .option("--apply", "Write the moves (fires status events); default only prints them", false)
       .option("--dry-run", "Print the moves without writing (the default)", false)
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .option("--target-dir <path>", "Target repo: a component is ported only when its file exists there")
+      .option("--report <path>", "Closing report.json to check findings against (default: latest under <dir>/parity-output/runs)")
       .action((opts) => {
-        process.exit(planReconcileCommand(opts.dir, { apply: Boolean(opts.apply) && !opts.dryRun }));
+        process.exit(
+          planReconcileCommand(opts.dir, {
+            apply: Boolean(opts.apply) && !opts.dryRun,
+            targetDir: opts.targetDir,
+            report: opts.report,
+          }),
+        );
       }),
   )
   .addCommand(

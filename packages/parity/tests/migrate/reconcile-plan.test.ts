@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planReconcileCommand } from "../../src/commands/plan.ts";
 import { type MigrationPlan, loadPlan, savePlan } from "../../src/migrate/plan.ts";
-import { proposePlanMoves } from "../../src/migrate/reconcile-plan.ts";
+import { type EvidenceInputs, proposeEvidenceMoves, proposePlanMoves } from "../../src/migrate/reconcile-plan.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const comp = (name: string, status: string, extra = {}) =>
@@ -108,5 +108,88 @@ describe("parity plan reconcile", () => {
     const log = readFileSync(join(tmp.path, "events.jsonl"), "utf8");
     expect(log).toContain('"type":"status"');
     expect(log).toContain('"by":"reconcile"');
+  });
+});
+
+describe("proposeEvidenceMoves", () => {
+  const plan = () =>
+    ({
+      ...fixture(),
+      pages: [
+        { path: "/", kind: "home", status: "done", components: ["Ported", "Flagged", "Failed", "Queued", "Hunted", "Lonely", "Fine"] },
+        { path: "/p", kind: "pdp", status: "pending", components: ["Fine", "NoFile"] },
+      ],
+      components: [
+        comp("Ported", "pending"), comp("Flagged", "pending"), comp("Failed", "pending", { verified: { at: "t", verdict: "fail", against: "prod" } }),
+        comp("Queued", "pending"), comp("Hunted", "pending"), comp("Lonely", "pending"), comp("Fine", "pending"),
+        comp("NoFile", "pending"), comp("Decided", "as-is"), comp("Done", "done"),
+      ],
+    }) as MigrationPlan;
+  const names = ["Ported", "Flagged", "Failed", "Queued", "Hunted", "Lonely", "Fine", "Decided", "Done"];
+  const inputs = (over: Partial<EvidenceInputs> = {}): EvidenceInputs => ({
+    targetFiles: new Map(names.map((n) => [n.toLowerCase(), `src/sections/${n}.tsx`])),
+    state: { phase: "triage" },
+    events: [],
+    issues: [{ check: "fixed-style-parity", summary: "Flagged: header misaligned" }],
+    queue: ["R1-A Queued shelf broken (open)", "R0-B Ported CLOSED"],
+    known: [{ id: "k-1", status: "open", title: "Hunted arrows dead" }, { id: "k-2", status: "fixed", title: "Ported was bad" }],
+    ...over,
+  });
+  const run = (over?: Partial<EvidenceInputs>) => proposeEvidenceMoves(plan(), inputs(over), new Set());
+  const to = (r: ReturnType<typeof run>, n: string) => r.moves.find((m) => m.name === n)?.to;
+  const why = (r: ReturnType<typeof run>, n: string) => r.held.find((h) => h.name === n)?.why;
+
+  it("ported + closed page + no finding -> done; floor: it moved something", () => {
+    const r = run();
+    expect(r.moves.length).toBeGreaterThan(0);
+    expect(to(r, "Ported")).toBe("done");
+    expect(r.moves.filter((m) => m.name === "Ported")).toHaveLength(1);
+  });
+  it("holds with a labelled reason per blocker, but still marks ported -> partial", () => {
+    const r = run();
+    expect(why(r, "Flagged")).toMatch(/open finding: fixed-style-parity/);
+    expect(why(r, "Failed")).toMatch(/verification: fail/);
+    expect(why(r, "Queued")).toMatch(/queue card/);
+    expect(why(r, "Hunted")).toMatch(/hunter item: k-1/);
+    expect(to(r, "Flagged")).toBe("partial");
+    expect(to(r, "Fine")).toBe("done");
+    expect(why(r, "NoFile")).toBe("no target file");
+  });
+  it("false positive: no page appearance and no measurement -> partial, never done", () => {
+    const p = plan();
+    p.pages[0]!.components = [];
+    p.pages[1]!.components = [];
+    const r = proposeEvidenceMoves(p, inputs(), new Set());
+    expect(r.moves.length).toBeGreaterThan(0);
+    expect(r.moves.every((m) => m.to === "partial")).toBe(true);
+    expect(why(r, "Ported")).toMatch(/not measured/);
+  });
+  it("false positive: no closing report -> not done", () => {
+    const r = run({ issues: null });
+    expect(to(r, "Ported")).toBe("partial");
+    expect(why(r, "Ported")).toMatch(/no closing report/);
+  });
+  it("on a page that is not closed -> partial with that reason", () => {
+    const p = plan();
+    p.pages[0]!.status = "pending";
+    const r = proposeEvidenceMoves(p, inputs(), new Set());
+    expect(why(r, "Ported")).toBe("not on any closed page");
+  });
+  it("no target repo or build not green -> nothing moves", () => {
+    expect(run({ targetFiles: null }).moves).toEqual([]);
+    const r = run({ state: { phase: "porting" } });
+    expect(r.moves).toEqual([]);
+    expect(why(r, "Ported")).toMatch(/build not recorded green/);
+  });
+  it("build green is also read from a phase-change event", () => {
+    expect(to(run({ state: { phase: "porting" }, events: [{ type: "phase-change", phase: "content" }] }), "Ported")).toBe("done");
+  });
+  it("never touches as-is / done rows", () => {
+    const r = run();
+    expect(r.moves.find((m) => m.name === "Decided" || m.name === "Done")).toBeUndefined();
+    expect(r.held.find((h) => h.name === "Decided" || h.name === "Done")).toBeUndefined();
+  });
+  it("does not re-judge rows an event rule already moved", () => {
+    expect(proposeEvidenceMoves(plan(), inputs(), new Set(["ported"])).moves.find((m) => m.name === "Ported")).toBeUndefined();
   });
 });

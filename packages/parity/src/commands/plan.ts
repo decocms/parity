@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 /**
  * `parity plan set-status <name> <status>` — the orchestrator's API for
  * marking a component's porting progress in `migration-plan.json`, instead of
@@ -24,6 +24,7 @@ import {
   type PageColumn,
   type PageStatus,
   type ScopeConflict,
+  key,
   loadPlan,
   mergePlanDecisions,
   mergeScopedBoards,
@@ -41,7 +42,12 @@ import {
   setPageStatus,
   totalTouches,
 } from "../migrate/plan.ts";
-import { type ReconcileState, proposePlanMoves } from "../migrate/reconcile-plan.ts";
+import {
+  type EvidenceInputs,
+  type ReconcileState,
+  proposeEvidenceMoves,
+  proposePlanMoves,
+} from "../migrate/reconcile-plan.ts";
 
 const STATUSES: ComponentStatus[] = [
   "pending",
@@ -699,20 +705,47 @@ export function planTouchCommand(dir: string, page: string, opts: { json?: boole
   return 0;
 }
 
+/** Basename (or parent dir for `index.*`) → repo-relative path, for every code file under `src/`. */
+function indexTargetFiles(dir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const root = existsSync(join(dir, "src")) ? join(dir, "src") : dir;
+  const walk = (d: string) => {
+    for (const n of readdirSync(d)) {
+      if (n === "node_modules" || n.startsWith(".") || n === "dist") continue;
+      const abs = join(d, n);
+      if (statSync(abs).isDirectory()) walk(abs);
+      else if (/\.(tsx?|jsx?)$/.test(n)) {
+        const stem = basename(n, extname(n));
+        const k = key(stem === "index" ? basename(d) : stem);
+        if (!out.has(k)) out.set(k, abs.slice(dir.length + 1));
+      }
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /**
  * `parity plan reconcile` — catch the plan up with evidence the run left in `<dir>`
- * (`migration.json`, `events.jsonl`, the plan's own verifications). Prints the proposed moves;
- * `--apply` writes them through the same setters as `set-status`, so `status` events fire.
+ * (`migration.json`, `events.jsonl`, the plan's own verifications, the closing report, hunt/known.json
+ * and, with `--target-dir`, the target repo's files). Prints the proposed moves and why every other
+ * row was held; `--apply` writes the moves through the same setters as `set-status`.
  */
-export function planReconcileCommand(dir: string, opts: { apply?: boolean }): number {
+export function planReconcileCommand(
+  dir: string,
+  opts: { apply?: boolean; targetDir?: string; report?: string },
+): number {
   const plan = loadPlan(dir);
   if (!plan) {
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const readJson = (f: string) => {
-    const p = join(dir, f);
-    return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as ReconcileState) : {};
+  const readJson = <T = ReconcileState>(p: string, fallback: T): T => {
+    try {
+      return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as T) : fallback;
+    } catch {
+      return fallback;
+    }
   };
   const evFile = join(dir, "events.jsonl");
   const events = existsSync(evFile)
@@ -726,7 +759,45 @@ export function planReconcileCommand(dir: string, opts: { apply?: boolean }): nu
           }
         })
     : [];
-  const moves = proposePlanMoves(plan, readJson("migration.json"), events);
+  const state = readJson<ReconcileState & { phase?: string; queue?: unknown[] }>(join(dir, "migration.json"), {});
+  const moves = proposePlanMoves(plan, state, events);
+
+  // Evidence rules: each input that cannot be read stays null so the rule HOLDS instead of passing.
+  const tdir = opts.targetDir && existsSync(opts.targetDir) ? opts.targetDir : null;
+  const targetIdx = tdir ? indexTargetFiles(tdir) : null;
+  const targetFiles = targetIdx
+    ? new Map(
+        plan.components.flatMap((c) => {
+          const stem = c.file ? basename(c.file, extname(c.file)) : "";
+          const hit = c.file && targetIdx.get(key(stem === "index" ? basename(join(c.file, "..")) : stem));
+          return hit ? [[key(c.name), hit] as [string, string]] : [];
+        }),
+      )
+    : null;
+  let reportFile = opts.report;
+  if (!reportFile) {
+    const runs = join(dir, "parity-output", "runs");
+    const ids = existsSync(runs) ? readdirSync(runs).sort() : [];
+    const last = ids.map((i) => join(runs, i, "report.json")).filter((f) => existsSync(f)).pop();
+    reportFile = last;
+  }
+  const report = reportFile ? readJson<{ issues?: EvidenceInputs["issues"] } | null>(reportFile, null) : null;
+  const knownRaw = readJson<{ items?: EvidenceInputs["known"] } | null>(join(dir, "hunt", "known.json"), null);
+  const touched = new Set(moves.map((m) => key(m.name)));
+  const ev = proposeEvidenceMoves(
+    plan,
+    {
+      targetFiles,
+      state,
+      events,
+      issues: report ? (report.issues ?? []) : null,
+      queue: state.queue ?? [],
+      known: knownRaw ? (knownRaw.items ?? []) : null,
+    },
+    touched,
+  );
+  moves.push(...ev.moves);
+  for (const h of ev.held) console.log(`  held      ${h.name}: ${h.why}`);
   for (const m of moves) {
     console.log(`  ${m.kind === "page" ? "page     " : "component"} ${m.name}: ${m.from} → ${m.to}  (${m.why})`);
     if (!opts.apply) continue;
