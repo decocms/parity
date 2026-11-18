@@ -94,6 +94,9 @@ mounted under parity — same commands, same flags. Full reference lives there.
 - `card-thread {component, ts, kind: "comment"|"outcome"|"verdict"|"decision", text, agent?}` — one line appended to `.parity/cards/<component-slug>.jsonl` by `parity card log`. The file is append-only, one JSON object per line (`{ts, kind, text, agent?}`); slug = lowercased component, non-alphanumerics to `-`.
 - `round-summary {round, score?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent.
 
+- `ref-read {agent, path}` — a subagent read a file under `skills/` (the knowledge map, a playbook or a knowledge reference). `path` is relative to the plugin root. Written by the `emit-activity` hook on `PostToolUse(Read)`; this is how a run shows which references an agent actually used.
+- `doc-lookup {agent, library}` — a subagent called Context7 (`resolve-library-id` or `query-docs`). `library` is the public library name or id only, never the query text. Written by the same hook on the Context7 tools' `PostToolUse`.
+
 ### Missing selectors (#72)
 
 When a step cannot find its element — the default cascade, any `.parityrc.json` override and LLM

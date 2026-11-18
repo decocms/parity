@@ -10,6 +10,17 @@ You receive: `url` (the store), `run_dir` (a `parity sweep` run directory with `
 `screenshots/` and maybe `storage-state.json`), and optionally `explore_minutes` (default 15)
 and `focus` (free text: areas the user wants looked at).
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 ## Migration mode
 
 The same QA runs on a migrated site before it ships (`phases/parity.md`, step "QA sweep on the
@@ -242,7 +253,7 @@ Issues you confirmed keep their original `id` (so the trend across months still 
 Your reply MUST end with one line, prefixed exactly:
 
 ```
-PARITY_RESULT: {"confirmed": <n>, "dropped": <n>, "new": <n>, "unattempted": ["<id>", …], "left_running": false}
+PARITY_RESULT: {"refsUsed": ["<path|library>"], "confirmed": <n>, "dropped": <n>, "new": <n>, "unattempted": ["<id>", …], "left_running": false}
 ```
 
 No prose after it.

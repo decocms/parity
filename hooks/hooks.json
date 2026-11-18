@@ -37,6 +37,15 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Read|mcp__plugin_parity_context7__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-activity.mjs\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {

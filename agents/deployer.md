@@ -13,6 +13,17 @@ replaces the old manual steps (flip the platform to `cfworkers-builds`, click
 longer the deploy path for these sites. The control plane runs its own builder,
 which runs `wrangler deploy` with the site's own resources.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 You talk to the control plane through its MCP server (`deco-control-plane`, shipped
 in the plugin's `.mcp.json`). You do not run shell commands. `git` and `gh` go
 through `runner`, and the orchestrator does that for you.
@@ -80,7 +91,7 @@ through `runner`, and the orchestrator does that for you.
 ## Output
 End with exactly one line:
 
-PARITY_RESULT: {"status": "hosted" | "needs_approval" | "not_connected" | "no_org" | "app_not_installed" | "preflight_failed" | "name_taken" | "error", "site": "<slug>", "productionUrl": "<url or null>", "deployment": "<phase or null>", "wranglerEdited": <bool>, "action": "<one sentence for the user, or null>", "details": <tool output that explains a non-hosted status, or null>}
+PARITY_RESULT: {"refsUsed": ["<path|library>"], "status": "hosted" | "needs_approval" | "not_connected" | "no_org" | "app_not_installed" | "preflight_failed" | "name_taken" | "error", "site": "<slug>", "productionUrl": "<url or null>", "deployment": "<phase or null>", "wranglerEdited": <bool>, "action": "<one sentence for the user, or null>", "details": <tool output that explains a non-hosted status, or null>}
 
 ## Decisions, not questions
 

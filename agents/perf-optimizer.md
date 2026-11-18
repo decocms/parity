@@ -11,6 +11,23 @@ catalog of transforms proven on real migrations. One opportunity → one focused
 edit → rebuild → done. You do NOT invent novel optimizations or refactor beyond
 the transform; when unsure, leave a `// TODO(perf)` and move on.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. For any library or framework API you use, change or judge (React, TanStack
+   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
+   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
+   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+   only the public library's name, version and a generic question: no client or
+   brand names, hostnames, file paths, code, CMS or page content, error output, or
+   secrets. `@decocms/*` is never looked up; the knowledge map covers it.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 You receive:
 - `target_dir`, `conventions`, `build_cmd`
 - `opportunities`: the Lighthouse opportunities for the candidate, each
@@ -115,7 +132,7 @@ content in a commit message — point at them.
 End your reply with one prefixed line:
 
 ```
-PARITY_RESULT: {"applied": [{"audit": "unused-javascript", "file": "src/sections/CarouselVideo.tsx", "transform": "youtube-facade", "est_savings_ms": 2643}], "skipped": [{"audit": "legacy-javascript", "why": "third-party fbevents.js, not ours"}], "gates": "pass"}
+PARITY_RESULT: {"refsUsed": ["<path|library>"], "applied": [{"audit": "unused-javascript", "file": "src/sections/CarouselVideo.tsx", "transform": "youtube-facade", "est_savings_ms": 2643}], "skipped": [{"audit": "legacy-javascript", "why": "third-party fbevents.js, not ours"}], "gates": "pass"}
 ```
 
 <!-- library-docs:begin -->

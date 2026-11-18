@@ -674,6 +674,19 @@ single `discovery` confirmation, never defaulted to something the user did not s
 Never load more than ONE skill reference per turn. The orchestrator passes the
 path of any extra reference in the agent prompt, not in its own context.
 
+## References in every dispatch
+
+Every dispatch prompt (all agents except `runner`) names the 1-3 reference paths
+the agent should read for that card, picked from the knowledge map's rows
+(`${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`; the orchestrator never
+loads it into its own turn, so choose from the entries already known to you or
+tell the agent to pick from the map). Write them as `${CLAUDE_PLUGIN_ROOT}/skills/...`
+paths under a `References:` line, e.g. `References: <hydration-fixes path>, <css-tailwind path>`,
+and end the prompt with: "Read the knowledge map, then these references, before
+working; for library/framework APIs check current docs with Context7; list what you
+used as `refsUsed` in PARITY_RESULT." A missing `refsUsed` is a reason to re-dispatch
+once, like a missing prefix.
+
 ## Dispatch target line
 
 Start every `porter`, `fixer`, `qa` and `reviewer` dispatch prompt with this exact

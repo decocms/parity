@@ -1,0 +1,120 @@
+---
+name: knowledge-map
+description: The one index of every skill and knowledge file in this plugin, grouped by task. Load FIRST in any agent, before working, then load the 1-3 references that match your card. Not for the orchestrator itself (it passes these paths to agents instead).
+---
+
+# Knowledge map
+
+Start here, then read only the 1-3 files below that match your card. Paths are
+absolute from `${CLAUDE_PLUGIN_ROOT}` (a subagent's cwd is the target repo). A
+file may appear under more than one task. For third-party library APIs the map
+is not enough: check current docs through Context7 (see your agent's own rules).
+
+## Porting a component (any target)
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SKILL.md` — read when porting TO TanStack + Deco: section contract, Tailwind, commerce, what regenerates
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/jsx-migration.md` — read when Preact to React JSX: class, Fragment, forwardRef
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/react-hooks-patterns.md` — read when signals to React state, useEffect/useState
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/interaction-fidelity.md` — read when an interactive component: hover/focus, carousel, drawer, scroll lock
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/ui/preflight-ua-defaults.md` — read when source has no UA reset and the target uses Tailwind preflight
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/responsive-device.md` — read when mobile layout on desktop, useDevice/isMobile picks markup
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/typescript-fixes.md` — read when TS errors that do not break the build, gen.ts files
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/analytics/gtm-porting.md` — read when carrying tags, pixels or a cookie banner across
+
+## Fixing CSS / Tailwind v3 to v4
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/css-tailwind.md` — read when a style differs after the port, Tailwind v3 to v4, preflight
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/SKILL.md` — read when you have a symptom and do not know which known-issues file covers it
+
+## Hydration / SSR / async rendering
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/hydration-fixes.md` — read when hydration mismatch, `Text content does not match`, flash of white
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/async-ssr-hydration.md` — read when deferred sections, SSR/hydration known issues
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/htmx-islands.md` — read when leftover HTMX or islands from Fresh
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/head-priority-and-hydration.md` — read when a page that stopped hydrating, removing a tag from head
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/lazy-bundle-cache.md` — read when Lazy section cached per path, entry chunk holding async sections
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/render-location.md` — read when small HTML but slow TTFB, data resolved and never rendered
+
+## Navigation / router / search
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/navigation.md` — read when broken links, SPA navigation, `Link`, useNavigate
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/search.md` — read when Intelligent Search, autocomplete, search params
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/variant-selection.md` — read when variant change re-fetches, replaceState
+
+## Caching / edge / worker
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/edge-caching.md` — read when Cache-Control, staleTime, cache profiles, purge
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/cache.md` — read when cache known issues, contamination across users
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/worker-memory-kv.md` — read when worker memory limit, KV offload
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/matchers-ab-testing.md` — read when matchers, A/B tests, cache keys
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/on-demand.md` — read when cart/user call on every page load, per-user data in cached HTML
+
+## VTEX APIs / Intelligent Search / checkout / login
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/architecture.md` — read when the three-layer invoke architecture (apps / start / site)
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/apps-porting.md` — read when mapping VTEX IO blocks or deco-cx/apps to components
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/cart.md` — read when useCart, orderForm, expectedOrderFormSections
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/invoke.md` — read when server functions, createServerFn, CORS, invoke.gen.ts
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/generator.md` — read when the generate-invoke.ts script or invoke.gen.ts is stale
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/fetch-cache.md` — read when SWR cache for VTEX GETs, stale responses
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/problem.md` — read when VTEX calls hit the store directly from the browser (CORS root cause)
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/troubleshooting.md` — read when the cart forgets items, /checkout opens empty, auth cookies go missing
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/vtex-commerce.md` — read when VTEX/commerce known issues
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` — read when the commerce backend is Nuvemshop/Tiendanube
+
+## CMS / blocks / content
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md` — read when writing or grading a section's Props, editor form shapes
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md` — read when CMS HTML rendered with dangerouslySetInnerHTML, JSON-LD
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/cms-studio-decofile.md` — read when decofile and Studio known issues
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/seo.md` — read when SEO known issues: titles, canonical, JSON-LD
+
+## Performance / Web Vitals
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/payload-trim.md` — read when heavy HTML, large JSON in SSR, product payload
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/n-plus-1.md` — read when N+1 calls in loaders, batching
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/measuring-rollouts.md` — read when judging a rollout from field data: "did the migration make it faster?", a before/after table for a report
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/parity/bench-harness.md` — read when building the bench route for `parity bench` (one component in isolation)
+
+## Catalog
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/catalog-migration/SKILL.md` — read when moving a product catalog between platforms with `parity catalog`
+
+## QA / cards / reports
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md` — read when creating or rewriting a board card
+- `${CLAUDE_PLUGIN_ROOT}/skills/stakeholder-report/SKILL.md` — read when a deck, one-pager or before/after for a client
+- `${CLAUDE_PLUGIN_ROOT}/skills/stakeholder-report/assets/capture.md` — read when the capture recipe behind a report
+
+## Measuring with parity (CLI)
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/parity-validation/SKILL.md` — read when running parity run/section/benchmark, reading the score
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/parity/commands.md` — read when choosing a parity command and its flags
+
+## Orchestration and discovery
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/SKILL.md` — read when the phase router (orchestrator only)
+- `${CLAUDE_PLUGIN_ROOT}/skills/migration-discovery/SKILL.md` — read when finding prod URL, source stack, target conventions
+- `${CLAUDE_PLUGIN_ROOT}/skills/tools-reconcile-snapshot/SKILL.md` — read when porting source changes made after the migration cut
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` — read when the upstream index of the knowledge tree
+
+## Source stacks
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-deco-fresh/SKILL.md` — read when porting FROM Deco on Fresh/Deno
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-vtex-io/SKILL.md` — read when porting FROM VTEX IO Store Framework
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-faststore-v4/SKILL.md` — read when porting FROM FastStore v4, or only the live site exists
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/package-split-7x.md` — read when the @decocms/start 7.x package split
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/migrate-script-tooling.md` — read when the migrate script's build/tooling problems
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/native-app-companion.md` — read when the store has a React Native companion app
+
+## Target stacks
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SKILL.md` — read when TanStack Start + Deco (see Porting above)
+- `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-v4/SKILL.md` — read when VTEX FastStore v4 target: 3-point invariant, gates
+- `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-deco-file/SKILL.md` — read when FastStore on Next.js with decofiles
+- `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-deco-file/references/bootstrapping.md` — read when bootstrapping a faststore-deco-file repo
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/faststore/rendering-split.md` — read when FastStore: what renders SSR vs CSR, ISR
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/faststore/bundle-and-sections.md` — read when FastStore: registering sections, initial JS
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/faststore/graphql-extensions.md` — read when FastStore: missing API field, codegen errors
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/faststore/seo-metadata.md` — read when FastStore: generateMetadata, titles, sitemap
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/deploy-ci-secrets.md` — read when deploy, CI and secrets known issues

@@ -10,6 +10,17 @@ You receive `run_dir` (a `parity sweep` run, after the `sweeper` wrote
 `sweeper-issues.json`) and the command to dry-run the filing (normally
 `parity sweep file --run <runId> --output <dir> --json`, Studio env vars set).
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 **Migration mode.** For findings from a migration (the triager's drafts, a failed pixel gate,
 the sweeper on the candidate) you receive the issues file instead of a sweep run — write
 `card-review.json` next to it — and the dry run is `parity qa file --issues <file> --url
@@ -88,7 +99,7 @@ Then re-run the dry run and confirm the plan reads right.
 Your reply MUST end with one line, prefixed exactly:
 
 ```
-PARITY_RESULT: {"passed": <n>, "rewritten": <n>, "held": <n>}
+PARITY_RESULT: {"refsUsed": ["<path|library>"], "passed": <n>, "rewritten": <n>, "held": <n>}
 ```
 
 No prose after it.
