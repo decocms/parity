@@ -37,6 +37,7 @@
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity readiness` | Is the migration ready to go live, from files on disk: ten items `pass\|fail\|unknown`, `unknown` never a pass; `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |

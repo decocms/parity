@@ -91,6 +91,21 @@ export interface HubOverview {
   loop: LoopView | null;
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
+  /** The newest owner request to raise the round budget: `requested` until the run applies it. */
+  budgetRequest?: { fixRounds: number; ts: string; status: "requested" | "applied" } | null;
+}
+export interface ReadinessItem {
+  id: string;
+  label: string;
+  status: "pass" | "fail" | "unknown";
+  detail: string;
+  evidence?: string;
+  link?: string;
+}
+export interface Readiness {
+  ready: boolean;
+  checkedAt: string;
+  items: ReadinessItem[];
 }
 export interface SiteIndexSummary {
   scanned: number;
@@ -185,6 +200,22 @@ export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURICompone
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
 export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+export const loadReadiness = () => get<Readiness>("/api/readiness");
+
+/** Owner-only: the admin token (the one that launches) rides in a header a cross-site page cannot send. */
+export async function raiseBudget(admin: string, fixRounds: number, reason: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch(`${base()}/api/budget`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-parity-admin": admin },
+      body: JSON.stringify({ fixRounds, reason }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true } : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
 export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
 export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 

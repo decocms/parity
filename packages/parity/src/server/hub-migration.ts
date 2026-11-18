@@ -3,7 +3,9 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { componentCard } from "../hub/card.ts";
-import { eventsBackfill, hubOverview, roundText } from "../hub/data.ts";
+import { eventsBackfill, hubOverview, requestBudget, roundText } from "../hub/data.ts";
+import { readiness } from "../hub/readiness.ts";
+import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { hubAppHtml } from "../hub/app.ts";
@@ -45,7 +47,8 @@ export interface Migration {
   name: string;
   kind: "local" | "remote";
   /** Scoped routes: `path` is already relative to the migration (no `/m/<id>`). */
-  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string): Promise<void>;
+  /** `admin`: the request carried the admin token (see hub.ts). Only local migrations act on it. */
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean): Promise<void>;
   /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
   summary(): Promise<Record<string, unknown> | null>;
   /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
@@ -107,7 +110,26 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     path: string,
     url: URL,
     scope: string,
+    admin = false,
   ): Promise<void> => {
+    if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output }));
+    // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
+    // admin token (the one that launches), not the hub token every agent-facing surface holds.
+    if (path === "/api/budget" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to raise the budget (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
+      if (!r.ok) return sendJson(res, 400, { error: r.error });
+      return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
     if (req.method === "GET" || req.method === "HEAD") {
       const r = readRoute(path, url.searchParams);
       if (r) return sendJson(res, r.status, r.body);

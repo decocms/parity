@@ -168,3 +168,33 @@ describe("site directories", () => {
     expect((call.headers as Record<string, string>).authorization).toBe("Bearer t");
   });
 });
+
+describe("hub: raising the round budget", () => {
+  it("needs the admin token: the hub token alone is refused, and nothing is written", async () => {
+    const tmp = makeTmpDir("hub-budget-");
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ budget: { fixRounds: 10, used: 10 } }));
+    const h = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "alpha", dir }] });
+    const post = (admin?: string, body: unknown = { fixRounds: 14, reason: "r" }) =>
+      fetch(`${h.url}/api/budget`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
+        body: JSON.stringify(body),
+      });
+    try {
+      expect((await post()).status).toBe(403);
+      expect((await post("wrong")).status).toBe(403);
+      expect(existsSync(join(dir, "inbox.jsonl"))).toBe(false);
+      expect((await post(ADMIN, { fixRounds: 10 })).status).toBe(400);
+      const ok = await post(ADMIN);
+      expect(ok.status).toBe(200);
+      expect(JSON.parse(readFileSync(join(dir, "inbox.jsonl"), "utf8").trim())).toMatchObject({ kind: "budget", fixRounds: 14 });
+      const overview = await (await fetch(`${h.url}/api/readiness`, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
+      expect(overview.ready).toBe(false);
+    } finally {
+      await h.close();
+      tmp.cleanup();
+    }
+  });
+});

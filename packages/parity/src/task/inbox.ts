@@ -15,7 +15,10 @@ export interface InboxItem {
   from: string;
   via: string;
   /** "comment" = a note on a card for the agent working on it; absent = a task. */
-  kind?: "comment";
+  kind?: "comment" | "budget";
+  /** `kind: "budget"`: the new TOTAL of fix rounds the owner asks for. Written only by the hub's admin-gated route. */
+  fixRounds?: number;
+  reason?: string;
   /** Optional context a precise card can be made from (all additive; old lines lack them). */
   component?: string;
   page?: string;
@@ -59,6 +62,27 @@ export function appendTask(
     from: "owner",
     via,
     ...given,
+  };
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(item)}\n`);
+  return item;
+}
+
+/**
+ * The owner raising the fix-round budget. Only the hub's admin route calls this: it has no CLI verb
+ * and no MCP tool, so an agent cannot raise the limit that stops it. `text` is there because every
+ * inbox reader drops a line without one.
+ */
+export function appendBudgetRequest(dir: string, fixRounds: number, reason: string | undefined, via = "hub"): InboxItem {
+  const item: InboxItem = {
+    id: newTaskId(),
+    ts: new Date().toISOString(),
+    text: `Orçamento de rounds: aumentar para ${fixRounds}${reason ? ` — ${reason}` : ""}`,
+    from: "owner",
+    via,
+    kind: "budget",
+    fixRounds,
+    ...(reason ? { reason } : {}),
   };
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(item)}\n`);

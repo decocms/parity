@@ -74,6 +74,13 @@ function RunApp({ multi }: { multi: boolean }) {
   const [siteOpen, setSiteOpen] = useState(false);
   const [spin, setSpin] = useState(false);
 
+  const openLink = (link: string) => {
+    if (link.startsWith("card:")) location.hash = `card=${encodeURIComponent(link.slice(5))}`;
+    else if (link === "components") location.hash = "lens=components";
+    else if (link === "questions") return void document.getElementById("waiting-on-you")?.scrollIntoView();
+    else return;
+    setScreen("board");
+  };
   const refresh = useCallback(async () => {
     const [h, p, lib, t, q, pv] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews()]);
     setPreviews(pv?.previews ?? []);
@@ -185,8 +192,8 @@ function RunApp({ multi }: { multi: boolean }) {
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
-          {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
+          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
+          {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}
