@@ -198,6 +198,29 @@ try {
     }
   }
   if (result.stalled) emit(parityDir, "stalled", result.stalled);
+  // Once per round: a ghost agent that outlives the "stop them" instruction would
+  // otherwise log on every turn.
+  if (result.staleBackground && result.action === "continue") {
+    const round = result.loop.round ?? 0;
+    let cur = null;
+    try {
+      cur = readJson("loop.json");
+    } catch {
+      /* none */
+    }
+    if (cur?.lastStaleRound !== round) {
+      emit(parityDir, "stale-background", {
+        round,
+        names: result.staleBackground.map((s) => s.name),
+        ages: result.staleBackground.map((s) => Math.round(s.ageMs / 60000)),
+      });
+      try {
+        writeFileSync(join(parityDir, "loop.json"), `${JSON.stringify({ ...cur, lastStaleRound: round }, null, 2)}\n`);
+      } catch {
+        /* the event is out; worst case it repeats */
+      }
+    }
+  }
   if (blockMessage) process.stdout.write(JSON.stringify({ decision: "block", reason: blockMessage }));
 } catch {
   /* fail open */

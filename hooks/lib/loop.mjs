@@ -62,6 +62,35 @@ export function backgroundRunning(events, sessionId, now = Date.now()) {
   return [...open.values()].some((e) => liveAgent(e, sessionId, now));
 }
 
+// Claude Code's `background_tasks` entries carry no start time (id, type, status,
+// description, agent_type, ...), so a task's age comes from joining it to the
+// launch we logged: by agentId == task id, else by the dispatch description
+// (`agent-start.task` is the description cut to 120 chars). A task we cannot
+// date counts as fresh: guessing "stale" would end a wait that is real.
+// A subagent that finished its work but holds a shell (a dev server it started)
+// stays "running" for Claude Code indefinitely; that is what this separates out.
+const norm = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+export function backgroundAges(tasks, events, now = Date.now()) {
+  const ageOf = (t) => {
+    let ts;
+    for (const e of events) {
+      const hit =
+        (e.type === "agent-backgrounded" && t.id && e.agentId === t.id) ||
+        (e.type === "agent-start" && t.description && e.task && norm(e.task) === norm(t.description) && (!t.agent_type || e.agent === t.agent_type));
+      if (hit && Date.parse(e.ts)) ts = Math.max(ts ?? 0, Date.parse(e.ts));
+    }
+    return ts === undefined ? null : now - ts;
+  };
+  const fresh = [];
+  const stale = [];
+  for (const t of tasks) {
+    const ageMs = ageOf(t);
+    if (ageMs !== null && ageMs > AGENT_STALE_MS) stale.push({ name: t.description || t.agent_type || t.id, id: t.id, ageMs });
+    else fresh.push(t);
+  }
+  return { fresh, stale };
+}
+
 /**
  * @param {object} p
  * @param {object} p.state      parsed .parity/migration.json
@@ -100,9 +129,16 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
 
   // The agents still running will wake the session when they finish; spinning
   // here would only burn the context the wait is meant to save.
-  const bg = Array.isArray(input.background_tasks)
-    ? input.background_tasks.some((t) => !t.status || t.status === "running")
-    : backgroundRunning(events, input.session_id);
+  let stale = [];
+  let bg;
+  if (Array.isArray(input.background_tasks)) {
+    const split = backgroundAges(
+      input.background_tasks.filter((t) => !t.status || t.status === "running"),
+      events,
+    );
+    bg = split.fresh.length > 0;
+    stale = split.stale;
+  } else bg = backgroundRunning(events, input.session_id);
   if (bg || (Array.isArray(input.session_crons) && input.session_crons.length > 0)) {
     return stop("background-work", { ...next, noProgress: 0, continued: false });
   }
@@ -149,7 +185,13 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   if (prev.stalled && !progressed) return stop("stalled", next);
 
   const asked = /\?\s*$/.test(String(input.last_assistant_message ?? "").trim());
+  const staleNote = stale.length
+    ? `Background work from earlier is stale, not running: ${stale
+        .map((s) => `${s.name} (${s.id}, ${Math.round(s.ageMs / 3600_000)}h)`)
+        .join("; ")}. It has finished its job and is holding a shell or server. Stop each one now (TaskStop, through runner for shells) and carry on; do not wait for them.`
+    : "";
   const message = [
+    staleNote,
     `parity autonomous loop (contract confirmed ${state.autonomy.confirmedAt}, mode autonomous): the migration is not done (phase \`${now.phase}\`${now.page ? `, page \`${now.page}\`` : ""}, round ${now.round}).`,
     asked
       ? "Your last message ended with a question. Do not ask: decide by the contract's decision policy, record it, and go on."
@@ -166,5 +208,6 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
     reason: progressed ? "progress" : "continuing",
     message,
     loop: { ...next, noProgress, continued: true, stalled: false },
+    ...(stale.length ? { staleBackground: stale } : {}),
   };
 }
