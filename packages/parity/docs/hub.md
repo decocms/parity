@@ -138,6 +138,21 @@ Two appends, one screenshot and (behind the admin token) a launch, nothing else:
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
 
+| raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
+
+The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token
+every agent-facing surface holds gets 403), it has no CLI verb and no MCP tool, and it wakes an idle
+session like `parity task add`. The Overview shows "Round N de M" (last round highlighted) and the
+request as `requested` until `budget.fixRounds` reaches it, then `applied`.
+
+**Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
+`READINESS`) lists ten items read from disk, each `pass | fail | unknown`: score vs `parity.target`,
+open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
+(default 90% of in-use), site index complete with legacy candidates decided, qa-sweep with no open
+finding, no open perf regression, no parked question, drift report newer than the last measurement.
+`unknown` (never measured) is not a pass: `ready` needs every item `pass`. Exit 0 ready, 1 something
+fails, 2 nothing fails but an item could not be judged.
+
 It never starts a run, opens a PR or edits the plan; the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.
 

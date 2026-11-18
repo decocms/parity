@@ -1,0 +1,180 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { loadPlan } from "../migrate/plan.ts";
+import { measureComponents, planRows } from "../migrate/progress.ts";
+import { loadSiteIndex } from "../migrate/site-index.ts";
+import { listRuns } from "../storage/fs.ts";
+import { readJson, readQuestions } from "./data.ts";
+import { parseQueue } from "./queue.ts";
+
+/**
+ * Go-live readiness: every item is read from a file the run left on disk, never from an agent's
+ * word. Two rules the whole file hangs on:
+ * - `unknown` (never measured, nothing to read) is its own state and NEVER counts as a pass: a
+ *   store with no runs and an empty queue is "not ready", not "nothing wrong".
+ * - `ready` needs every item `pass`. Each item's detail carries the number it judged, so a pass
+ *   that compared nothing cannot print as one.
+ */
+export type ReadinessStatus = "pass" | "fail" | "unknown";
+export interface ReadinessItem {
+  id: string;
+  label: string;
+  status: ReadinessStatus;
+  detail: string;
+  /** A path the reader can open (report.json, a file in .parity). */
+  evidence?: string;
+  /** Where the cockpit sends the reader: `card:<id>`, `page:<path>`, `run:<id>`, `components`, `questions`. */
+  link?: string;
+}
+export interface Readiness {
+  ready: boolean;
+  checkedAt: string;
+  items: ReadinessItem[];
+}
+export interface ReadinessOptions {
+  output?: string;
+  /** Verified-identical share of in-use components required. Default 90. */
+  minIdentical?: number;
+  now?: Date;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
+type RawRun = Record<string, any>;
+const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
+const DECIDED = new Set(["as-is", "upgrade", "skipped", "vanished"]);
+const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
+
+function recentRuns(output: string, max = 20) {
+  const out: Array<{ id: string; path: string; r: RawRun }> = [];
+  for (const { id, reportPath } of listRuns(output)) {
+    const r = readJson<RawRun>(reportPath);
+    if (r) out.push({ id, path: reportPath, r });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Newest run in which `pick` finds a reading; a run that did not exercise the flow is skipped, not read as a pass. */
+function newestReading<T>(runs: ReturnType<typeof recentRuns>, pick: (r: RawRun) => T | null) {
+  for (const run of runs) {
+    const v = pick(run.r);
+    if (v) return { run, v };
+  }
+  return null;
+}
+
+function flowStep(r: RawRun, flow: string, step: string): { status: string; note?: string } | null {
+  for (const f of r.flowCaptures ?? []) {
+    if (f.flow !== flow || f.side !== "cand") continue;
+    const s = (f.steps ?? []).find((x: { name: string }) => x.name === step);
+    if (s && s.status !== "skipped") return s;
+  }
+  return null;
+}
+
+export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
+  const output = opts.output ?? join(dir, "parity-output");
+  const min = opts.minIdentical ?? 90;
+  // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+  const state = readJson<Record<string, any>>(join(dir, "migration.json"));
+  const queue = parseQueue(state?.queue);
+  const runs = recentRuns(output);
+  const full = runs.filter((x) => !x.r.partial);
+  const items: ReadinessItem[] = [];
+  const add = (i: ReadinessItem) => items.push(i);
+
+  // 1. score
+  const target = state?.parity?.target;
+  const last = full[0];
+  const verdict = last?.r.verdict;
+  if (typeof target !== "number") {
+    add({ id: "score", label: "Score na meta", status: "unknown", detail: "parity.target não está no estado da migração" });
+  } else if (!last || verdict?.status === "inconclusive") {
+    add({ id: "score", label: "Score na meta", status: "unknown", detail: last ? `a última medição (${last.id}) foi inconclusiva: não mediu o bastante` : "nenhuma medição de fechamento ainda", evidence: last?.path, link: last ? `run:${last.id}` : undefined });
+  } else {
+    add({ id: "score", label: "Score na meta", status: verdict.score >= target ? "pass" : "fail", detail: `${verdict.score} de meta ${target} (run ${last.id})`, evidence: last.path, link: `run:${last.id}` });
+  }
+
+  // 2. open high/critical cards
+  const hot = queue.filter((c) => OPEN.has(c.status) && (c.severity === "high" || c.severity === "critical"));
+  if (!state) add({ id: "cards", label: "Nenhum card alto/crítico aberto", status: "unknown", detail: "sem migration.json: nada a ler" });
+  else {
+    const first = hot[0];
+    add({ id: "cards", label: "Nenhum card alto/crítico aberto", status: hot.length ? "fail" : "pass", detail: hot.length ? `${hot.length} aberto(s): ${first?.title.slice(0, 90)}` : `0 abertos de ${queue.length} cards`, link: first ? `card:${first.id ?? first.component ?? first.title}` : undefined });
+  }
+
+  // 3. login and 4. checkout-to-Pix on cand
+  const flowItem = (id: string, label: string, flow: string, step: string, never: string) => {
+    const hit = newestReading(full, (r) => flowStep(r, flow, step));
+    if (!hit) return add({ id, label, status: "unknown", detail: never });
+    const ok = hit.v.status === "ok";
+    add({ id, label, status: ok ? "pass" : "fail", detail: `${step} ${ok ? "ok" : "falhou"} na candidata (run ${hit.run.id})${hit.v.note && !ok ? `: ${hit.v.note}` : ""}`, evidence: hit.run.path, link: `run:${hit.run.id}` });
+  };
+  flowItem("login", "Login funciona na candidata", "login", "verify-account-area", "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)");
+  flowItem("checkout", "Checkout até o Pix funciona", "checkout", "select-payment", "o teste de checkout nunca rodou (parity sweep, fluxo checkout)");
+
+  // 5. components verified identical
+  const plan = loadPlan(dir);
+  const m = plan ? measureComponents(planRows(plan)) : null;
+  if (!m || m.identicalPct === null) {
+    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: "unknown", detail: m ? "nenhum componente em uso: sem régua" : "sem plano de migração", link: "components" });
+  } else {
+    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: m.identicalPct >= min ? "pass" : "fail", detail: `${m.segments.identical} de ${m.inUse} em uso medidos idênticos (${m.identicalPct}%)`, link: "components" });
+  }
+
+  // 6. site index complete, legacy candidates decided
+  const idx = loadSiteIndex(dir);
+  if (!idx) add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components" });
+  else if (!idx.complete) {
+    add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: "fail", detail: `crawl incompleto: ${Object.keys(idx.pages).length} de ${idx.queue.length} páginas lidas`, link: "components" });
+  } else {
+    const status = new Map((plan?.components ?? []).map((c) => [c.name, c.status]));
+    const undecided = idx.legacyCandidates.filter((n) => !DECIDED.has(status.get(n) ?? ""));
+    add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
+  }
+
+  // 7. qa-sweep (a run with the sweep-only `adversarial` flow) and its open findings
+  const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial"));
+  const sweepOpen = queue.filter((c) => OPEN.has(c.status) && /sweep/i.test(`${c.id ?? ""} ${c.from ?? ""}`));
+  add(!sweep
+    ? { id: "qa-sweep", label: "qa-sweep rodou sem achado aberto", status: "unknown", detail: "nenhum sweep rodou ainda" }
+    : { id: "qa-sweep", label: "qa-sweep rodou sem achado aberto", status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
+
+  // 8. perf regressions: judged by the newest run that judged any perf check on a deployed cand
+  const perf = newestReading(full, (r) => {
+    const judged = (r.checks ?? []).filter((c: RawRun) => PERF_CHECKS.includes(c.name) && c.status !== "skipped");
+    return judged.length ? judged : null;
+  });
+  const perfCards = queue.filter((c) => OPEN.has(c.status) && c.kind === "perf");
+  if (!perf && !perfCards.length) add({ id: "perf", label: "Sem regressão de performance aberta", status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" });
+  else {
+    const live = (perf?.v ?? []).flatMap((c: RawRun) => (c.issues ?? []).filter((i: RawRun) => !i.inconclusive));
+    const n = live.length + perfCards.length;
+    add({ id: "perf", label: "Sem regressão de performance aberta", status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined });
+  }
+
+  // 9. parked questions
+  const open = readQuestions(dir).filter((q) => q.status === "open");
+  add({ id: "questions", label: "Nenhuma pergunta parada", status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
+
+  // 10. source drift reconciled since the last measurement
+  const reports = (() => {
+    try {
+      return readdirSync(dir).filter((f) => /^source-drift-.+\.md$/.test(f));
+    } catch {
+      return [];
+    }
+  })();
+  const newest = reports.map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
+  const lastRunAt = last && existsSync(last.path) ? statSync(last.path).mtimeMs : 0;
+  const drift = (status: ReadinessStatus, detail: string): ReadinessItem => ({ id: "drift", label: "Drift da origem reconciliado", status, detail, evidence: newest && join(dir, newest.f) });
+  if (state?.source?.kind === "live-only") add(drift("unknown", "origem live-only: não há repositório para medir drift"));
+  else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)"));
+  else add(drift(newest.t >= lastRunAt ? "pass" : "fail", newest.t >= lastRunAt ? `relatório ${newest.f} é posterior à última medição` : `${newest.f} é anterior à última medição: rever o drift`));
+
+  return { ready: items.every((i) => i.status === "pass"), checkedAt: (opts.now ?? new Date()).toISOString(), items };
+}
+
+/** 0 ready, 1 something fails, 2 nothing fails but some item could not be judged. */
+export const readinessExit = (r: Readiness): 0 | 1 | 2 =>
+  r.ready ? 0 : r.items.some((i) => i.status === "fail") ? 1 : 2;

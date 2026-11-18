@@ -494,7 +494,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // `/new` is a screen of the app, not a file.
     if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && rest === "/new" ? "/" : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
-    return mig.route(req, res, rest, url, scope);
+    return mig.route(req, res, rest, url, scope, isAdmin(req));
   };
 
   async function mcp(req: IncomingMessage, res: ServerResponse) {

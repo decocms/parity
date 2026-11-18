@@ -8,7 +8,7 @@ import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
-import type { TaskContext } from "../task/inbox.ts";
+import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { pairRuns, parseEvents } from "../timeline/compute.ts";
 
 /**
@@ -344,6 +344,30 @@ export function addTask(
   const entry = { id: newTaskId(), ts: new Date().toISOString(), text: t, from: "owner", via, ...given };
   appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(entry)}\n`);
   return { ok: true as const, id: entry.id };
+}
+
+/**
+ * Raise the fix-round budget: owner-only, reached solely through the hub's admin-gated route. The
+ * new total must exceed the current one, or "raise" would be a no-op or a cut. The orchestrator
+ * applies it; this only records the request and the event the cockpit shows it by.
+ */
+export function requestBudget(dir: string, fixRounds: unknown, reason: unknown, via = "hub") {
+  const cur = readJson<{ budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"))?.budget;
+  if (typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
+  if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
+    return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
+  }
+  const why = typeof reason === "string" ? reason.trim().slice(0, 500) : "";
+  const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
+  emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
+  return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+}
+
+/** The newest budget request and whether the run has taken it: `applied` once `budget.fixRounds` reaches it. */
+function budgetRequestStatus(events: MigrationEvent[], fixRounds: number | undefined) {
+  const e = [...events].reverse().find((x) => x.type === "budget-request");
+  if (!e || typeof e.fixRounds !== "number") return null;
+  return { fixRounds: e.fixRounds, ts: e.ts, status: typeof fixRounds === "number" && fixRounds >= e.fixRounds ? ("applied" as const) : ("requested" as const) };
 }
 
 /** Status comes from `task-status` events only; before the first one a task is `sent`. */
@@ -729,6 +753,7 @@ export function hubOverview(dir: string, output = join(dir, "parity-output"), no
     components: plan ? measureComponents(planRows(plan)) : null,
     // The background crawl: null = never started. Progress and the legacy candidates once complete.
     siteIndex: siteIndexSummary(dir),
+    budgetRequest: budgetRequestStatus(events, base.state?.budget?.fixRounds),
     phases,
     loop: foldLoop({
       dir,

@@ -31,6 +31,7 @@ import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
 import { driftCommand } from "./commands/drift.ts";
+import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
@@ -2110,6 +2111,21 @@ program
         candUrl: opts.candUrl,
         allowWrites: opts.allowWrites,
       }),
+    );
+  });
+
+program
+  .command("readiness")
+  .description(
+    "Is this migration ready to go live? Judged from files on disk, never from an agent's word: score vs parity.target, open high/critical cards, login and checkout-to-Pix on the candidate, components verified identical, site index and legacy decisions, qa-sweep, perf regressions, parked questions, source drift. An item never measured is `unknown`, which is not a pass. Exits 0 ready, 1 something fails, 2 nothing fails but an item could not be judged.",
+  )
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output)")
+  .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(
+      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json }),
     );
   });
 

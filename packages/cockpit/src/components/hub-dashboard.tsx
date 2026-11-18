@@ -4,6 +4,7 @@
  * beside the round summaries, then the activity table. The phone keeps `OverviewScreen`.
  */
 import { useMemo, useState } from "react";
+import { GoLive } from "./hub-golive.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
@@ -381,7 +382,8 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
 
 // ── screen ──────────────────────────────────────────────────────────────────────────────────────
 
-export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents }: {
+export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents, onOpen }: {
+  onOpen?: (link: string) => void;
   onComponents?: (notSeen?: boolean) => void;
   hub: HubOverview | null;
   plan: PlanOverview | null;
@@ -412,6 +414,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
     <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
       <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
 
+      <div className="col-span-12 min-w-0 space-y-6"><GoLive hub={hub} onRefresh={onRefresh} onOpen={onOpen} /></div>
       <div className="col-span-12 min-w-0">
         <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
           <LoopPanel loop={hub.loop} phase={s?.phase} />

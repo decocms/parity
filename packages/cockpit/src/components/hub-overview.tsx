@@ -5,6 +5,7 @@ import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
+import { GoLive } from "./hub-golive.tsx";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
   running: { label: "RUNNING", ring: "border-success/40", dot: "bg-success animate-pulse" },
@@ -164,7 +165,8 @@ function StatusCard({ hub }: { hub: HubOverview }) {
   );
 }
 
-export function OverviewScreen({ hub, plan, library, events, questions, onRefresh }: {
+export function OverviewScreen({ hub, plan, library, events, questions, onRefresh, onOpen }: {
+  onOpen?: (link: string) => void;
   hub: HubOverview | null;
   plan: PlanOverview | null;
   library: LibComponent[];
@@ -182,6 +184,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   return (
     <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4">
       <StatusCard hub={hub} />
+      <GoLive hub={hub} onRefresh={onRefresh} onOpen={onOpen} />
 
       <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
         <LoopPanel loop={hub.loop} phase={s?.phase} />

@@ -5,6 +5,7 @@ import { type ToolContext, createTools } from "../mcp/tools.ts";
 import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
 import { componentCard } from "./card.ts";
+import { readiness } from "./readiness.ts";
 import {
   addTask,
   cards,
@@ -77,6 +78,13 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
         const c = componentCard(dir, ctx.output, str(a, "name"));
         return c ? json(c) : fail(`no component "${str(a, "name")}"`);
       },
+    },
+    {
+      name: "READINESS",
+      description:
+        "Go-live readiness from files on disk: each item pass | fail | unknown (never measured, NOT a pass) with its detail and evidence. `ready` only when every item passes. Read-only; there is deliberately no tool that changes the round budget.",
+      inputSchema: NONE,
+      handler: () => json(readiness(dir, { output: ctx.output })),
     },
     {
       name: "HUB_CONTEXT",

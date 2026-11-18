@@ -83,6 +83,8 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "PLAN_OVERVIEW", args: {} };
     case "/api/components":
       return { name: "COMPONENTS", args: {} };
+    case "/api/readiness":
+      return { name: "READINESS", args: {} };
     case "/api/context":
       return { name: "HUB_CONTEXT", args: {} };
     case "/api/card":
