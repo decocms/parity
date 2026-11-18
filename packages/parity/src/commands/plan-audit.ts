@@ -3,7 +3,10 @@ import { join } from "node:path";
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import type { Browser } from "playwright";
+import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser } from "../engine/browser.ts";
+import { loadGolden } from "../engine/golden.ts";
+import { classifyPath } from "../engine/sitemap-discover.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -51,8 +54,10 @@ export interface AuditOptions {
   maxMinutes?: number;
   resume?: boolean;
   wait?: string;
-  /** Prod pages scanned to find where edge-less components render (default 12). */
+  /** Upper bound on prod pages scanned (plan + golden + sitemap sample) to find where edge-less components render (default 40). */
   scanPages?: number;
+  /** A `parity record` directory: its prod pages join the scan. */
+  golden?: string;
   outDir?: string;
   json?: boolean;
 }
@@ -156,14 +161,18 @@ export function locate(c: PlanComponent): { prod: string; cand: string } | null 
  * A page where the component appears once (the heatmap refuses more than one match), without a
  * query string (a `?page=2` state is less stable than the bare route), and the shortest.
  */
-export function pickPage(plan: MigrationPlan, c: PlanComponent): PlanPage | null {
+export function pickPage(
+  plan: MigrationPlan,
+  c: PlanComponent,
+  extra: readonly PlanPage[] = [],
+): PlanPage | null {
   const k = norm(c.name);
   const rank = (p: PlanPage): [number, number, number] => [
     Number(Object.entries(p.instances ?? {}).some(([n, v]) => norm(n) === k && v > 1)),
     Number(p.path.includes("?")),
     p.path.length,
   ];
-  const pages = plan.pages
+  const pages = [...plan.pages, ...extra]
     .filter((p) => p.status !== "skipped" && (p.components ?? []).some((n) => norm(n) === k))
     .sort((a, b) => {
       const [x, y] = [rank(a), rank(b)];
@@ -204,6 +213,8 @@ export function selectTargets(
     only?: string[];
     touched?: string[];
     skip?: ReadonlySet<string>;
+    /** Pages found by the scan that are not plan pages (sitemap samples). Never written to the plan. */
+    extraPages?: readonly PlanPage[];
   },
 ): Selection {
   const only = o.only?.length ? new Set(o.only.map(norm)) : null;
@@ -224,7 +235,7 @@ export function selectTargets(
       });
       continue;
     }
-    const page = pickPage(plan, c);
+    const page = pickPage(plan, c, o.extraPages);
     if (!page) {
       unauditable.push({
         name: c.name,
@@ -363,53 +374,133 @@ async function pool<T>(
   return started;
 }
 
+/** Round-robin across page kinds, so a 40-page budget is not 40 product pages. */
+function spreadByKind(paths: string[]): string[] {
+  const buckets = new Map<string, string[]>();
+  for (const p of paths) {
+    const k = classifyPath(p.split("?")[0] || "/");
+    buckets.set(k, [...(buckets.get(k) ?? []), p]);
+  }
+  const lists = [...buckets.values()];
+  const out: string[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++)
+    for (const l of lists) if (i < l.length) out.push(l[i] as string);
+  return out;
+}
+
+/**
+ * Which prod pages to read, at most `max`: plan pages first (the capture already vouched for them),
+ * then golden-recording pages, then a sitemap sample. Each tier is interleaved by page kind.
+ * ponytail: a plan with more than `max` pages crowds out the other tiers; reserve a quota if that bites.
+ */
+export function selectScanPages(
+  tiers: { plan: string[]; golden: string[]; sitemap: string[] },
+  max: number,
+): { paths: string[]; from: { plan: number; golden: number; sitemap: number } } {
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  const from = { plan: 0, golden: 0, sitemap: 0 };
+  for (const t of ["plan", "golden", "sitemap"] as const) {
+    for (const p of spreadByKind(tiers[t])) {
+      if (paths.length >= max) break;
+      if (seen.has(p)) continue;
+      seen.add(p);
+      paths.push(p);
+      from[t]++;
+    }
+  }
+  return { paths, from };
+}
+
+/** What one prod page held, so a later run does not fetch it again. */
+export interface PageIndexEntry {
+  at: string;
+  keys: Record<string, number>;
+  /** Selector -> match count, for the selectors that were asked of this page. */
+  sel: Record<string, number>;
+}
+export type PageIndex = Record<string, PageIndexEntry>;
+const INDEX_TTL_MS = 24 * 3600_000;
+
 /**
  * Where components render, when the plan does not say. One fetch per prod page builds the index
  * for ALL components: a declared section type is found by its `data-manifest-key`, anything else by
  * its captured selector matching exactly once. Only edge-less components are looked up, and edges
  * are only ever ADDED to `page.components` — decisions on the plan are untouched, so the result
  * can be saved straight back. Reads server HTML only: a section a page fills in later is "not
- * found", which is an honest gap rather than a guess.
+ * found", which is an honest gap rather than a guess. `pages` is a count of plan pages or an
+ * explicit path list; a path that is not a plan page comes back in `extraPages` instead of being
+ * added to the plan (a sitemap sample is not a page to port). `index` is the cross-run cache.
  */
 export async function discoverEdges(
   plan: MigrationPlan,
   fetchHtml: (path: string) => Promise<string | null>,
-  maxPages: number,
-): Promise<{ located: string[]; notFound: string[]; scanned: number }> {
+  pages: number | string[],
+  index: PageIndex = {},
+  now = Date.now(),
+): Promise<{ located: string[]; notFound: string[]; scanned: number; fromCache: number; extraPages: PlanPage[] }> {
   const placed = new Set(plan.pages.flatMap((p) => (p.components ?? []).map(norm)));
   const missing = plan.components.filter((c) => !placed.has(norm(c.name)) && locate(c));
   const located = new Set<string>();
+  const paths =
+    typeof pages === "number"
+      ? plan.pages.filter((p) => p.status !== "skipped").slice(0, pages).map((p) => p.path)
+      : pages;
+  const extraPages: PlanPage[] = [];
   let scanned = 0;
-  for (const page of plan.pages.filter((p) => p.status !== "skipped").slice(0, maxPages)) {
-    const html = await fetchHtml(page.path);
-    if (!html) continue;
-    scanned++;
-    const $ = cheerio.load(html);
-    const keys = new Map<string, number>();
-    $("[data-manifest-key]").each((_, el) => {
-      const k = $(el).attr("data-manifest-key") ?? "";
-      keys.set(k, (keys.get(k) ?? 0) + 1);
-    });
-    for (const c of missing) {
-      let n = 0;
-      if (c.liveType) n = keys.get(c.liveType) ?? 0;
-      else if (c.selector) {
+  let fromCache = 0;
+  const selOf = (c: PlanComponent) => (c.liveType ? null : (c.selector ?? null));
+  for (const path of paths) {
+    let entry = index[path];
+    const fresh =
+      entry &&
+      now - Date.parse(entry.at) < INDEX_TTL_MS &&
+      missing.every((c) => {
+        const s = selOf(c);
+        return s === null || s in entry!.sel;
+      });
+    if (!fresh) {
+      const html = await fetchHtml(path);
+      if (!html) continue;
+      const $ = cheerio.load(html);
+      const keys: Record<string, number> = {};
+      $("[data-manifest-key]").each((_, el) => {
+        const k = $(el).attr("data-manifest-key") ?? "";
+        keys[k] = (keys[k] ?? 0) + 1;
+      });
+      const sel: Record<string, number> = {};
+      for (const c of missing) {
+        const s = selOf(c);
+        if (s === null) continue;
         try {
-          n = $(c.selector).length;
+          sel[s] = $(s).length;
         } catch {
-          n = 0;
+          sel[s] = 0;
         }
       }
+      entry = { at: new Date(now).toISOString(), keys, sel };
+      index[path] = entry;
+    } else fromCache++;
+    scanned++;
+    const e = entry as PageIndexEntry;
+    const page = plan.pages.find((p) => p.path === path);
+    const target: PlanPage = page ?? { path, kind: classifyPath(path), components: [] };
+    for (const c of missing) {
+      const s = selOf(c);
+      const n = c.liveType ? (e.keys[c.liveType] ?? 0) : s ? (e.sel[s] ?? 0) : 0;
       if (n === 0) continue;
-      page.components = [...(page.components ?? []), c.name];
-      if (n > 1) page.instances = { ...page.instances, [c.name]: n };
+      target.components = [...(target.components ?? []), c.name];
+      if (n > 1) target.instances = { ...target.instances, [c.name]: n };
       located.add(c.name);
     }
+    if (!page && target.components?.length) extraPages.push(target);
   }
   return {
     located: [...located],
     notFound: missing.filter((c) => !located.has(c.name)).map((c) => c.name),
     scanned,
+    fromCache,
+    extraPages,
   };
 }
 
@@ -418,6 +509,7 @@ const RUN_FILE = "audit-run.json";
 export async function planAuditCommand(
   opts: AuditOptions,
   deps: {
+    sitemapPaths?: () => Promise<string[]>;
     compare?: Comparer;
     now?: () => Date;
     fetchHtml?: (path: string) => Promise<string | null>;
@@ -468,7 +560,42 @@ export async function planAuditCommand(
       }
     });
   const derived = applyDerivedLiveTypes(plan);
-  const discovery = await discoverEdges(plan, fetchHtml, opts.scanPages ?? 12);
+  // Scan set: plan pages + golden pages + a sitemap sample. Each source failing is a smaller scan
+  // (said in the summary), never a failed audit.
+  const toPath = (u: string) => {
+    try {
+      const x = new URL(u, opts.prod);
+      return x.pathname + x.search || "/";
+    } catch {
+      return null;
+    }
+  };
+  const goldenLoaded = opts.golden ? loadGolden(opts.golden) : null;
+  const goldenPaths =
+    goldenLoaded && "rec" in goldenLoaded
+      ? goldenLoaded.rec.ctx.prodPages.flatMap((p) => toPath(p.url) ?? [])
+      : [];
+  const sitemapPaths = await (deps.sitemapPaths
+    ? deps.sitemapPaths()
+    : resolveSitemapUrls(opts.prod).then((us) => us.flatMap((u) => toPath(u) ?? []))
+  ).catch(() => [] as string[]);
+  const scan = selectScanPages(
+    {
+      plan: plan.pages.filter((p) => p.status !== "skipped").map((p) => p.path),
+      golden: goldenPaths,
+      sitemap: sitemapPaths,
+    },
+    opts.scanPages ?? 40,
+  );
+  const indexFile = join(outDir, "page-index.json");
+  let pageIndex: PageIndex = {};
+  try {
+    if (existsSync(indexFile)) pageIndex = JSON.parse(readFileSync(indexFile, "utf8")) as PageIndex;
+  } catch {
+    pageIndex = {};
+  }
+  const discovery = await discoverEdges(plan, fetchHtml, scan.paths, pageIndex, now().getTime());
+  writeFileSync(indexFile, JSON.stringify(pageIndex), "utf8");
   if (discovery.located.length || derived.length) savePlan(opts.dir, plan);
 
   const projectFile = join(opts.dir, "source-project.json");
@@ -489,6 +616,7 @@ export async function planAuditCommand(
     only: opts.only,
     touched: opts.touched,
     skip,
+    extraPages: discovery.extraPages,
   });
   const unauditable = unplaced.filter((u) => !parents.has(u.name));
   if (targets.length === 0) {
@@ -557,6 +685,8 @@ export async function planAuditCommand(
     located: discovery.located.length,
     notFoundOnAnyPage: discovery.notFound.length,
     scannedPages: discovery.scanned,
+    scanFrom: scan.from,
+    scanCached: discovery.fromCache,
     audited: rows.length,
     unauditable,
     rows,
@@ -580,6 +710,8 @@ function printSummary(s: {
   located: number;
   notFoundOnAnyPage: number;
   scannedPages: number;
+  scanFrom: { plan: number; golden: number; sitemap: number };
+  scanCached: number;
   rows: AuditRow[];
   top: AuditRow[];
 }): void {
@@ -588,7 +720,7 @@ function printSummary(s: {
   );
   console.log(
     chalk.gray(
-      `  edge scan: ${s.scannedPages} prod page(s), ${s.located} component(s) located, ${s.notFoundOnAnyPage} not found on any scanned page`,
+      `  edge scan: ${s.scannedPages} prod page(s) read of ${s.scanFrom.plan + s.scanFrom.golden + s.scanFrom.sitemap} chosen (${s.scanFrom.plan} plan, ${s.scanFrom.golden} golden, ${s.scanFrom.sitemap} sitemap; ${s.scanCached} from cache), ${s.located} component(s) located, ${s.notFoundOnAnyPage} still unlocated after the scan`,
     ),
   );
   for (const r of s.rows) {

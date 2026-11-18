@@ -15,6 +15,7 @@ import {
   locate,
   pickPage,
   planAuditCommand,
+  selectScanPages,
   selectTargets,
 } from "../../src/commands/plan-audit.ts";
 import {
@@ -258,6 +259,58 @@ describe("discoverEdges", () => {
     const r = await discoverEdges(mkPlan(), async () => null, 10);
     expect(r.scanned).toBe(0);
     expect(r.located).toEqual([]);
+  });
+});
+
+describe("scan widening", () => {
+  const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `/${prefix}-${i}/p`);
+  it("is bounded, deduped, tiered, and mixes page kinds", () => {
+    const r = selectScanPages(
+      { plan: ["/", "/a"], golden: ["/a", "/g"], sitemap: [...many("prod", 100), ...many("cat", 100).map((p) => p.replace("/p", ""))] },
+      40,
+    );
+    expect(r.paths).toHaveLength(40);
+    expect(new Set(r.paths).size).toBe(40);
+    expect(r.from).toEqual({ plan: 2, golden: 1, sitemap: 37 });
+    expect(r.paths.slice(0, 3)).toEqual(["/", "/a", "/g"]);
+    // not 37 product pages in a row: kinds are interleaved
+    expect(r.paths.slice(3, 7).some((p) => p.endsWith("/p"))).toBe(true);
+    expect(r.paths.slice(3, 7).some((p) => !p.endsWith("/p"))).toBe(true);
+  });
+  it("a plan larger than the bound still stops at the bound; empty inputs scan nothing", () => {
+    expect(selectScanPages({ plan: many("x", 90), golden: [], sitemap: [] }, 40).paths).toHaveLength(40);
+    expect(selectScanPages({ plan: [], golden: [], sitemap: [] }, 40).paths).toEqual([]);
+  });
+  it("a sitemap-only page locates a component without adding a page to the plan", async () => {
+    const plan = mkPlan();
+    plan.components.push(comp("lonely", { liveType: "site/sections/lonely.tsx" }));
+    const n = plan.pages.length;
+    const r = await discoverEdges(
+      plan,
+      async (p) => (p === "/extra" ? '<i data-manifest-key="site/sections/lonely.tsx"></i>' : "<p></p>"),
+      ["/extra"],
+    );
+    expect(plan.pages).toHaveLength(n);
+    expect(r.located).toEqual(["lonely"]);
+    expect(r.extraPages).toEqual([expect.objectContaining({ path: "/extra", components: ["lonely"] })]);
+    expect(selectTargets(plan, { order: ["never-verified"], only: ["lonely"], extraPages: r.extraPages }).targets).toHaveLength(1);
+  });
+  it("the page index spares a second fetch, and refetches on a stale entry", async () => {
+    const plan = mkPlan();
+    plan.components.push(comp("lonely", { liveType: "site/sections/lonely.tsx" }));
+    let fetches = 0;
+    const f = async () => {
+      fetches++;
+      return '<i data-manifest-key="site/sections/lonely.tsx"></i>';
+    };
+    const index = {};
+    const t0 = Date.parse("2026-11-18T00:00:00Z");
+    await discoverEdges(structuredClone(plan), f, ["/x"], index, t0);
+    const second = await discoverEdges(structuredClone(plan), f, ["/x"], index, t0 + 3600_000);
+    expect(fetches).toBe(1);
+    expect(second).toMatchObject({ fromCache: 1, scanned: 1, located: ["lonely"] });
+    await discoverEdges(structuredClone(plan), f, ["/x"], index, t0 + 48 * 3600_000);
+    expect(fetches).toBe(2);
   });
 });
 

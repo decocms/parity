@@ -82,6 +82,7 @@ export function planSetStatusCommand(
     component = setComponentStatus(plan, name, status as ComponentStatus, {
       ...(opts.create ? { create: { scope: opts.create } } : {}),
       note: opts.note,
+      source: "orchestrator",
     });
   } catch (err) {
     console.error(chalk.red((err as Error).message));
@@ -760,7 +761,8 @@ export function planReconcileCommand(
         })
     : [];
   const state = readJson<ReconcileState & { phase?: string; queue?: unknown[] }>(join(dir, "migration.json"), {});
-  const moves = proposePlanMoves(plan, state, events);
+  const heldList: { name: string; why: string }[] = [];
+  const moves = proposePlanMoves(plan, state, events, heldList);
 
   // Evidence rules: each input that cannot be read stays null so the rule HOLDS instead of passing.
   const tdir = opts.targetDir && existsSync(opts.targetDir) ? opts.targetDir : null;
@@ -797,12 +799,14 @@ export function planReconcileCommand(
     touched,
   );
   moves.push(...ev.moves);
-  for (const h of ev.held) console.log(`  held      ${h.name}: ${h.why}`);
+  for (const h of [...heldList, ...ev.held]) console.log(`  held      ${h.name}: ${h.why}`);
   for (const m of moves) {
-    console.log(`  ${m.kind === "page" ? "page     " : "component"} ${m.name}: ${m.from} → ${m.to}  (${m.why})`);
+    const tag = m.kind === "page" ? "page     " : m.reopen ? "reopen   " : "component";
+    const warn = m.kind === "component" && m.warn ? ` [${m.warn}]` : "";
+    console.log(`  ${tag} ${m.name}: ${m.from} → ${m.to}  (${m.why})${warn}`);
     if (!opts.apply) continue;
     if (m.kind === "page") setPageStatus(plan, m.name, m.to);
-    else setComponentStatus(plan, m.name, m.to, { note: m.note });
+    else setComponentStatus(plan, m.name, m.to, { note: m.note, source: m.source ?? "reconcile" });
     emitStatusChange(dir, { kind: m.kind, name: m.name, from: m.from, to: m.to }, "reconcile");
   }
   if (opts.apply && moves.length) savePlan(dir, plan);
