@@ -6,6 +6,77 @@ Not a registered skill — no always-on cost.
 ### discovery
 Delegate to `scout` with `task: "full-discovery"`. Merge result into state.
 
+**Read the intake first.** A UI wizard or the launcher (`parity migrate new`) may have
+written `.parity/intake.json` beside `migration.json`: the answers to everything below,
+given up front. Through `runner`, when the file exists:
+
+```
+parity intake validate .parity/intake.json --json
+parity intake gaps .parity/intake.json
+```
+
+- **Invalid** (`ok: false`): treat the file as absent, say in one line what was wrong,
+  and run discovery as written below. Never half-use a file that failed validation.
+- **Valid**: `gaps` is the authority on what is still open. Every item in `answered` is
+  **not asked**: its value seeds state (table below) and the contract message shows it
+  as settled (`from intake`). Only items in `ask` go into the contract message.
+  `sendContract: false` means there is no contract message at all (see the end of this file).
+- **Record where each answer came from.** `state.intake = { path, confirmedBy }` and
+  `state.provenance`, one entry per contract item: `"intake"` (taken from the file),
+  `"chat"` (the user's reply to the contract message), `"detected"` (a fingerprint or
+  the source ladder found it), `"default"` (a confirmed intake left it open and the
+  documented default stood). A provenance entry is written when the state field is, never later.
+- The intake never lowers a gate. The source gate, `source.snapshot` written once, and
+  the hard-stop list below apply to an intake-seeded run exactly as to a chat-seeded one.
+
+| `gaps` item | Intake field | Lands in |
+|---|---|---|
+| `kind` | `kind` | `state.kind` (default when open: from the fingerprint, provenance `detected` — `deco-fresh` → `framework`; `vtex-io`/`faststore`/`wake`/`salesforce-commerce`/`shopify` → `storefront-replatform`; nothing recognised → ask) |
+| `prod-url` | `site.prodUrl` | `source.prodUrl` (skips `find-prod-url`) |
+| `source` | `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
+| `target` | `target.id` | `target.platform` |
+| `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
+| `stage` | `scope.stage` | `stage` |
+| `pr-mode` | `scope.prMode` | `budget.stackPrs` |
+| `fix-mode` | `scope.fixMode` | `qa.fixMode` |
+| `pr-size` | `budget.maxPrFiles`, `budget.maxPrLines` | `budget.maxPrFiles`, `budget.maxPrLines` |
+| `budgets` | `budget.fixRounds`, `budget.maxParallel` | `budget.fixRounds`, `budget.maxParallel` |
+| `board` | `board.destination`, `board.org` | `board.destination`, `board.org` |
+| `decision-policy` | `autonomy.mode`, `autonomy.decisions`, `autonomy.onDoubt` | `autonomy.*` |
+| `authorized` | `autonomy.authorized`, `autonomy.hardStops` | `autonomy.authorized`, `autonomy.hardStops` |
+| `done-when`, `measured-at`, `out-of-bounds` | `autonomy.doneWhen`, `.measuredAt`, `.outOfBounds` | `autonomy.contract.*` |
+| `hunt-minutes`, `context-restart` | `autonomy.huntMinutes`, `autonomy.contextRestart` | `autonomy.contract.huntMinutes`, `autonomy.contextRestart` |
+
+Fields with no question behind them today are seeded the same way: `source.stack` and
+`site.brand`/`site.client` are hints for the report; `scope.pages` is the page order
+(first entry = `currentPage`); `scope.cmsContent: false` skips the `content` phase and
+`scope.catalog: false` skips `catalog`, each with its one line saying so;
+`accounts.loginTest` goes to `state.accounts.loginTest` and is passed in every `qa`
+dispatch (`create`: sign up QA accounts, `env`: credentials come from the environment,
+`none`: no login flows); `target.repo` absent is not a question, `repo-setup` creates it.
+
+**`kind` decides the shape.** `framework` (deco Fresh to deco TanStack) has code: the
+source ladder below runs as written. `storefront-replatform` (a hosted storefront such as
+VTEX IO Store Framework to FastStore or deco TanStack) often has none. `commerce-backend-swap`
+keeps the storefront and changes `target.commerce` (and `catalog` applies when
+`scope.catalog`). `new-site` has no prior storefront code we own: the source gate is
+satisfied by the kind, and `site.prodUrl`, when given, is reference only.
+
+**`source.codeAccess: "none"` is the user's own word for "no code"** (the wizard asked it).
+Do not look for a repo and do not request one: set `source.confirmed: "live-only"`
+(provenance `intake`), and the capture path is `parity capture` against the live site
+(`source.kind: "live-only"`), exactly as a chat-confirmed live-only run. `codeAccess: "repo"`
+with `source.dir` is a repo like any other. A `source.repo` next to `codeAccess: "none"` is
+invalid and never reaches here.
+
+**What the intake does not settle.** The source ladder below still runs, because the
+fingerprint and the cut commit come from the code, not from the file. If the intake says
+`codeAccess: "none"` and the fingerprint says `deco-fresh` (the code lives in deco's own
+orgs), the intake does not settle `source`: that item is put back into the contract message,
+loudly, with the evidence. For `vtex-io` / `faststore` / `wake` / `salesforce-commerce`
+under `kind: "storefront-replatform"`, no code access is the expected case and stands.
+`[ask:contract]`
+
 **Find the source repo before anything else — HARD GATE.** A migration that runs
 `live-only` reconstructs every component from screenshots and a computed-style
 subset. Doing that while the original implementation is on disk is the most
@@ -145,7 +216,17 @@ to an open PR of another topic.
 
 The last step of `discovery`, and the only time an autonomous migration asks the
 user anything. Skip it, and ask nothing, when `state.autonomy.confirmedAt` is already
-set (a resume): the contract holds. The full table, the `autonomy` block and the
+set (a resume): the contract holds.
+
+**An intake can be the confirmation.** When `gaps.sendContract` is `false`, a person
+already confirmed the contract summary in the UI (`autonomy.confirmedBy`: who and when,
+written by the UI or the launcher, never by an agent): write the answers by the table
+above, apply the documented default to every `defaulted` item (provenance `"default"`),
+set `autonomy.confirmedAt` to `confirmedBy.at` and keep `confirmedBy` beside it, emit
+`phase-change` and carry on in the same turn. When `confirmedBy` is absent, or `ask`
+still has an item (a confirmed intake with no source answer asks exactly that one line),
+send the message below limited to the `ask` items, with the answered ones shown as
+settled; the user's reply is what sets `confirmedAt`. Never invent a `confirmedBy`. The full table, the `autonomy` block and the
 meaning of `delegated` / `owner` are in the skill, "Run contract"; this is the
 procedure.
 

@@ -1,0 +1,125 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type Exec, cloneUrl, launchMigration, planLaunch, slugFor } from "../../src/intake/launch.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const intake = {
+  site: { prodUrl: "https://www.acme.com.br", brand: "Acme Store" },
+  source: { repo: "acme/store" },
+  target: { id: "tanstack-deco", repo: "acme/new-store" },
+};
+const IDLE = "\n\n────────────────\n❯ \n────────────────\n  ⏵⏵ accept edits on";
+
+/** A fake tmux/git: records every command; `screen` is what capture-pane returns. */
+function fake(opts: { sessionExists?: boolean; screen?: string; existing?: string[] } = {}) {
+  const calls: string[][] = [];
+  const exec: Exec = {
+    run(cmd) {
+      calls.push(cmd);
+      if (cmd[1] === "has-session") return { status: opts.sessionExists ? 0 : 1, stdout: "" };
+      if (cmd[1] === "capture-pane") return { status: 0, stdout: opts.screen ?? IDLE };
+      if (cmd[1] === "display-message") return { status: 0, stdout: "2 3\n" };
+      return { status: 0, stdout: "" };
+    },
+    exists: (p) => (opts.existing ?? []).includes(p),
+  };
+  return { exec, calls };
+}
+
+let tmp: ReturnType<typeof makeTmpDir>;
+beforeEach(() => {
+  tmp = makeTmpDir();
+  process.env.PARITY_LAUNCH_POLL_MS = "1";
+  process.env.PARITY_LAUNCH_WAIT_MS = "300";
+});
+afterEach(() => {
+  tmp.cleanup();
+  delete process.env.PARITY_LAUNCH_POLL_MS;
+  delete process.env.PARITY_LAUNCH_WAIT_MS;
+});
+
+const opts = (extra = {}) => ({ intake, root: tmp.path, pluginDir: "/plugin", ...extra });
+
+describe("planLaunch (what --dry-run prints)", () => {
+  it("lays out source/target, a read-only source, and the claude command", () => {
+    const p = planLaunch(opts(), fake().exec);
+    expect(p.slug).toBe("acme-store");
+    expect(p.session).toBe("migration-acme-store");
+    const cmds = p.steps.map((s) => s.cmd.join(" "));
+    expect(cmds).toContain(`git clone https://github.com/acme/store.git ${p.sourceDir}`);
+    expect(cmds).toContain(`git -C ${p.sourceDir} remote set-url --push origin no_push`);
+    expect(cmds).toContain(`git clone https://github.com/acme/new-store.git ${p.targetDir}`);
+    const tmux = p.steps.find((s) => s.cmd[1] === "new-session")?.cmd as string[];
+    expect(tmux.slice(0, 7)).toEqual(["tmux", "new-session", "-d", "-s", "migration-acme-store", "-c", p.targetDir]);
+    expect(tmux[7]).toBe(`claude --model opus --permission-mode auto --add-dir ${p.dir} --add-dir /plugin`);
+    expect(p.intake.source?.dir).toBe(p.sourceDir);
+    expect(p.intake.target?.dir).toBe(p.targetDir);
+  });
+
+  it("no target repo: init an empty tree (repo-setup creates the remote); no source repo: no clone", () => {
+    const p = planLaunch(opts({ intake: { site: intake.site } }), fake().exec);
+    const cmds = p.steps.map((s) => s.cmd.join(" "));
+    expect(cmds.some((c) => c.startsWith("git init"))).toBe(true);
+    expect(cmds.some((c) => c.includes("clone"))).toBe(false);
+    expect(p.intake.source?.dir).toBeUndefined();
+  });
+
+  it("refuses when the folder or the session exists", () => {
+    const dir = join(tmp.path, "acme-store");
+    expect(() => planLaunch(opts(), fake({ existing: [dir] }).exec)).toThrow("already exists");
+    expect(() => planLaunch(opts(), fake({ sessionExists: true }).exec)).toThrow("session migration-acme-store");
+  });
+
+  it("refuses an invalid intake", () => {
+    expect(() => planLaunch(opts({ intake: { site: {} } }), fake().exec)).toThrow("invalid intake");
+  });
+
+  it("--confirm-as stamps confirmedBy; without it nothing is invented", () => {
+    const now = () => new Date("2026-11-18T10:00:00Z");
+    expect(planLaunch(opts({ confirmAs: "jonas", now }), fake().exec).intake.autonomy?.confirmedBy).toEqual({
+      who: "jonas",
+      at: "2026-11-18T10:00:00.000Z",
+    });
+    expect(planLaunch(opts(), fake().exec).intake.autonomy?.confirmedBy).toBeUndefined();
+  });
+
+  it("slug and clone url helpers", () => {
+    expect(slugFor({ site: { prodUrl: "https://www.loja.com.br/x" } })).toBe("loja-com-br");
+    expect(slugFor(intake as never, "Custom Name!")).toBe("custom-name");
+    expect(() => slugFor(intake as never, "!!!")).toThrow("--name");
+    expect(cloneUrl("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+    expect(cloneUrl("a/b")).toBe("https://github.com/a/b.git");
+  });
+});
+
+describe("launchMigration", () => {
+  it("writes the intake and types /parity:migrate into an idle pane, in order", async () => {
+    const f = fake();
+    const r = await launchMigration(opts(), f.exec);
+    expect(r.migrate).toBe("sent");
+    const file = join(r.plan.targetDir, ".parity", "intake.json");
+    expect(existsSync(file)).toBe(true);
+    expect(JSON.parse(readFileSync(file, "utf8")).target.dir).toBe(r.plan.targetDir);
+    const order = f.calls.map((c) => c[1]);
+    expect(order.indexOf("new-session")).toBeLessThan(order.indexOf("send-keys"));
+    expect(f.calls.at(-1)).toEqual(["tmux", "send-keys", "-t", "migration-acme-store", "Enter"]);
+  });
+
+  it("never types into a dialog or a busy pane; the session stays up", async () => {
+    const trust = readFileSync(join(__dirname, "..", "plugin", "fixtures", "panes", "trust-dialog.txt"), "utf8");
+    const dialog = fake({ screen: trust });
+    expect((await launchMigration(opts(), dialog.exec)).migrate).toBe("dialog-open");
+    expect(dialog.calls.some((c) => c[1] === "send-keys")).toBe(false);
+    const busy = fake({ screen: "working… (12s · esc to interrupt)" });
+    expect((await launchMigration(opts({ name: "b2" }), busy.exec)).migrate).toBe("pane-not-idle");
+    expect(busy.calls.some((c) => c[1] === "send-keys")).toBe(false);
+  });
+
+  it("a failing clone aborts before any session starts", async () => {
+    const f = fake();
+    const failing: Exec = { ...f.exec, run: (c) => (c[1] === "clone" ? { status: 128, stdout: "" } : f.exec.run(c)) };
+    await expect(launchMigration(opts(), failing)).rejects.toThrow("clone the source failed");
+    expect(f.calls.some((c) => c[1] === "new-session")).toBe(false);
+  });
+});
