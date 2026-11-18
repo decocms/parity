@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { foldStatuses } from "../lib/fold.ts";
 import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText, tool } from "../lib/hub.ts";
-import { Empty, Section, SplitBar, Stepper } from "./hub-parts.tsx";
+import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Stepper } from "./hub-parts.tsx";
 
-const TONE: Record<string, { label: string; ring: string; dot: string }> = {
+export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
   running: { label: "RUNNING", ring: "border-success/40", dot: "bg-success animate-pulse" },
   waiting: { label: "WAITING", ring: "border-border", dot: "bg-muted-foreground" },
   paused: { label: "PAUSED", ring: "border-warning/50 bg-warning/10", dot: "bg-warning" },
@@ -21,7 +21,7 @@ function Trend({ scores }: { scores: HubOverview["scores"] }) {
   const d = pts[pts.length - 1]! - pts[pts.length - 2]!;
   return (
     <span className="flex items-center gap-3">
-      <span className="font-mono text-2xl">{pts[pts.length - 1]}</span>
+      <span className="font-mono text-2xl"><Num value={pts[pts.length - 1]!} /></span>
       <span className={`font-mono text-xs ${d >= 0 ? "text-success" : "text-destructive"}`}>{d >= 0 ? "+" : ""}{d}</span>
       <svg viewBox="0 0 100 32" className="h-8 w-24" aria-label={`last scores ${pts.join(", ")}`}>
         <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2" className="text-brand" />
@@ -30,7 +30,7 @@ function Trend({ scores }: { scores: HubOverview["scores"] }) {
   );
 }
 
-function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
+export function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
   const lostLine = lost > 0 && <p className="mt-1.5 text-xs text-muted-foreground">{lost} lost (session ended)</p>;
   if (!agents.length) return <><p className="text-sm text-muted-foreground">No agent running.</p>{lostLine}</>;
   return (
@@ -38,11 +38,11 @@ function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
     <ul className="space-y-1.5">
       {agents.map((a, i) => (
         <li key={`${a.agent}-${a.startedAt}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-          <span className={`size-1.5 rounded-full bg-success animate-pulse`} />
+          <StatusDot status="running" size="size-2" />
           <b>{a.agent}</b>
           {a.component && <Badge variant="outline" className="font-mono text-[10px]">{a.component}</Badge>}
           {a.page && a.page.length <= 48 && <span className="font-mono text-xs text-muted-foreground">{a.page}</span>}
-          <span className="ml-auto text-xs text-muted-foreground">{a.ageMin}m</span>
+          <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground"><Elapsed since={a.startedAt} /></span>
           {a.task && <span className="w-full truncate text-xs text-muted-foreground">{a.task}</span>}
         </li>
       ))}
@@ -52,7 +52,7 @@ function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
   );
 }
 
-function RoundCard({ s }: { s: RoundSummary }) {
+export function RoundCard({ s, clamp = "line-clamp-2" }: { s: RoundSummary; clamp?: string }) {
   const [full, setFull] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const toggle = () => setOpen((o) => !o);
@@ -62,7 +62,7 @@ function RoundCard({ s }: { s: RoundSummary }) {
   }
   const d = s.scoreDelta;
   return (
-    <article className="rounded-lg border border-border p-3">
+    <article className="anim-in rounded-lg border border-border p-3">
       <button type="button" onClick={toggle} className="flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open}>
         <b className="text-sm">Round {s.round}</b>
         {s.score !== undefined && <span className="font-mono text-sm">{s.score}</span>}
@@ -71,7 +71,7 @@ function RoundCard({ s }: { s: RoundSummary }) {
         {s.from === "file" && <Badge variant="outline" className="text-[10px] text-muted-foreground">from rounds/{s.file}</Badge>}
         <span className="ml-auto text-xs text-muted-foreground">{s.ts ? `${ago(s.ts)} ago` : ""}</span>
       </button>
-      {s.text && <p className={`mt-1.5 text-sm text-muted-foreground ${open ? "" : "line-clamp-2"}`}>{s.text}</p>}
+      {s.text && <p className={`mt-1.5 text-sm text-muted-foreground ${open ? "" : clamp}`}>{s.text}</p>}
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {s.prs && s.prs.length > 0 && (
           <span>PRs merged: {s.prs.map((p) => <span key={p.n} className="mr-1 font-mono" title={p.title}>#{p.n}</span>)}</span>
@@ -99,7 +99,7 @@ function RoundCard({ s }: { s: RoundSummary }) {
   );
 }
 
-function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
+export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-lg border border-border">
@@ -141,7 +141,7 @@ function StatusCard({ hub }: { hub: HubOverview }) {
   return (
     <section className={`rounded-xl border bg-card p-3 ${t.ring}`} aria-label="run status">
       <div className="flex items-center gap-2">
-        <span className={`size-2.5 rounded-full ${t.dot}`} />
+        <StatusDot status={status} active={hub.agents.length > 0} />
         <span className="text-sm font-bold tracking-wide">{t.label}</span>
         <span className="ml-auto text-xs text-muted-foreground">last event {ago(lastEventAt)} ago</span>
       </div>
@@ -191,7 +191,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   const pagesBy = plan?.progress?.pages.byStatus ?? {};
   const pagesTotal = plan?.progress?.pages.total ?? 0;
 
-  if (!hub) return <Empty>Reading the run…</Empty>;
+  if (!hub) return <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4" aria-busy aria-label="Reading the run"><Skeleton className="h-28" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>;
   const s = hub.state;
   const taskSummary = Object.entries(hub.counts.tasks).map(([k, v]) => `${v} ${k}`).join(" · ");
   return (

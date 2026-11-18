@@ -9,7 +9,7 @@
  * ported; `lib/studio-board.ts` adapts parity's plan, tasks and events to the card shape instead.
  * Cards are read-only here: nothing on this screen changes the plan.
  */
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertOctagon,
@@ -37,7 +37,7 @@ import {
   emptyFilters,
   groupByLane,
 } from "../lib/studio-board.ts";
-import { Empty } from "./hub-parts.tsx";
+import { Empty, hscroll } from "./hub-parts.tsx";
 
 /** Lane header glyphs, as Studio's STATUS_CONFIG. */
 const LANE_VISUAL: Record<Lane, { Icon: typeof Circle; cls: string }> = {
@@ -98,6 +98,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
   const Wrap = onOpen && c.kind === "component" ? "button" : "div";
   return (
     <Wrap
+      data-card-id={c.id}
       {...(Wrap === "button" ? { type: "button" as const, onClick: () => onOpen?.(c), "aria-label": `Open ${c.title}` } : {})}
       className={`group relative flex w-full shrink-0 flex-col gap-3 rounded-xl px-3.5 pt-3.5 pb-2.5 text-left ${
         attention ? "bg-destructive/5 shadow-edge-destructive" : "bg-card shadow-edge surface-interactive"
@@ -177,6 +178,31 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
   const [view, setView] = useState<"board" | "list">("board");
   const [lane, setLane] = useState<Lane>("todo");
   const by = useMemo(() => groupByLane(applyFilters(cards, f)), [cards, f]);
+  // FLIP: a card that changed lane slides from where it was and flashes once. Cards are remounted
+  // when their lane changes, so they are matched by id, not by element.
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const lanesRef = useRef<HTMLDivElement | null>(null);
+  const prev = useRef<Map<string, DOMRect>>(new Map());
+  useLayoutEffect(() => {
+    const root = boardRef.current;
+    if (!root) return;
+    const now = new Map<string, DOMRect>();
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    for (const el of root.querySelectorAll<HTMLElement>("[data-card-id]")) {
+      const r = el.getBoundingClientRect();
+      const id = el.dataset.cardId as string;
+      now.set(id, r);
+      const was = prev.current.get(id);
+      if (calm || !was) continue;
+      const dx = was.left - r.left;
+      const dy = was.top - r.top;
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 320, easing: "ease-out" });
+      el.classList.add("anim-flash");
+      setTimeout(() => el.classList.remove("anim-flash"), 1600);
+    }
+    prev.current = now;
+  });
   const hiddenCount = cards.filter((c) => c.hidden).length;
   const toggleType = (t: CardType) =>
     setF((p) => {
@@ -186,7 +212,7 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
     });
   if (!cards.length) return <Empty>Nothing on the board yet.</Empty>;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-col md:min-h-0 md:flex-1">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <label className="relative min-w-0 flex-1 basis-40 sm:max-w-xs">
           <SearchMd className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -232,17 +258,27 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
         <div className="min-h-0 flex-1 overflow-auto"><ListView by={by} onOpen={onOpen} /></div>
       ) : (
         <>
-          {/* Phone: one lane at a time, a tab per lane. */}
-          <div className="flex gap-1 overflow-x-auto border-b border-border px-2 py-1.5 md:hidden" role="tablist" aria-label="Lanes">
-            {LANES.map((l) => (
-              <button key={l} type="button" role="tab" aria-selected={lane === l} onClick={() => setLane(l)} className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${lane === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
+          {/* Phone: one lane per screen width, swiped between with scroll-snap; the tabs follow and jump. */}
+          <div ref={hscroll} className="hscroll sticky top-0 z-10 flex gap-1 border-b border-border bg-background px-2 py-1.5 md:hidden" role="tablist" aria-label="Lanes">
+            {LANES.map((l, i) => (
+              <button key={l} type="button" role="tab" aria-selected={lane === l} onClick={() => lanesRef.current?.scrollTo({ left: i * lanesRef.current.clientWidth, behavior: "smooth" })} className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${lane === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
                 {LANE_LABEL[l]} <span className="font-mono">{by[l].length}</span>
               </button>
             ))}
           </div>
-          <div className="flex min-h-0 flex-1 gap-3 overflow-auto p-3">
+          <div
+            ref={(el) => {
+              boardRef.current = el;
+              lanesRef.current = el;
+            }}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (window.innerWidth < 768) setLane(LANES[Math.max(0, Math.min(LANES.length - 1, Math.round(el.scrollLeft / el.clientWidth)))] as Lane);
+            }}
+            className="flex gap-3 p-3 max-md:snap-x max-md:snap-mandatory max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] md:min-h-0 md:flex-1 md:overflow-auto"
+          >
             {LANES.map((l) => (
-              <div key={l} className={`min-w-0 flex-1 md:min-w-[240px] ${lane === l ? "block" : "hidden"} md:block`}>
+              <div key={l} className="min-w-0 max-md:w-full max-md:shrink-0 max-md:snap-center md:min-w-[240px] md:flex-1">
                 <div className="hidden md:block"><LaneHeader lane={l} n={by[l].length} /></div>
                 <div className="flex flex-col gap-2 md:rounded-2xl md:bg-muted/40 md:p-2">
                   {by[l].map((c) => <Card key={c.id} c={c} onOpen={onOpen} />)}

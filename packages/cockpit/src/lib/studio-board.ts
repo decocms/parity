@@ -56,6 +56,8 @@ export interface BoardCard {
 
 export interface HunterCard {
   card?: string;
+  /** A queue card the run closed (when migration.json says so): it sits in Done. */
+  status?: string;
   severity?: string;
   from?: string;
 }
@@ -110,6 +112,7 @@ const TASK_LANE: Record<string, Lane | null> = {
   dropped: null,
 };
 
+const CLOSED = new Set(["done", "closed", "resolved", "fixed"]);
 const SEVERITY: Record<string, Priority> = { critical: "urgent", high: "high", medium: "medium", low: "low" };
 
 export function buildCards(input: BoardInput): BoardCard[] {
@@ -120,10 +123,17 @@ export function buildCards(input: BoardInput): BoardCard[] {
   const active = foldActive(input.events);
   const cards: BoardCard[] = [];
 
+  // The Board is work, not the inventory: a component is a card only when something is open on it
+  // (an agent, an owner task, a hunter finding naming it, a failed check). The full list is the
+  // Components view; 200 inventory rows in "To do" read as 200 tasks.
+  const openFinding = (name: string) =>
+    input.tasks.some((t) => t.component === name && t.status !== "done" && t.status !== "dropped") ||
+    (name.length >= 4 && input.hunter.some((h) => !CLOSED.has(String(h.status)) && h.card?.toLowerCase().includes(name.toLowerCase())));
   for (const c of input.library) {
     const s = status.get(c.name);
     const agents = active.get(c.name) ?? [];
     const v = input.verified.get(c.name);
+    if (!agents.length && v !== "fail" && !openFinding(c.name)) continue;
     const { lane, badge, hidden } = laneOf(s?.status ?? c.status ?? "pending", v, agents.length > 0);
     cards.push({
       id: `c:${c.name}`,
@@ -164,7 +174,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
       id: `h:${i}:${h.card.slice(0, 40)}`,
       kind: "hunter",
       title: h.card.slice(0, 160),
-      lane: "triage",
+      lane: CLOSED.has(String(h.status)) ? "done" : "triage",
       priority: SEVERITY[String(h.severity)] ?? "medium",
       tags: h.from ? [h.from] : [],
       agents: [],

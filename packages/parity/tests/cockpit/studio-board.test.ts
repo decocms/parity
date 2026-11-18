@@ -43,15 +43,19 @@ describe("Studio board adapter", () => {
   const input = (events: HubEvent[] = []) => ({
     library: [lib("A", "pending"), lib("B", "partial"), lib("C", "done"), lib("D", "skipped", { pages: ["/x"] }), lib("G", "pending", { scope: "global", pages: ["/x"] })],
     verified: new Map<string, "pass" | "fail" | "inconclusive" | null>([["C", "pass"]]),
-    tasks: [task("1", "sent"), task("2", "deferred", { reason: "needs fixture" }), task("3", "in-progress", { agent: "parity:fixer" }), task("4", "done", { pr: 9 }), task("5", "dropped")],
+    tasks: [task("1", "sent"), task("2", "deferred", { reason: "needs fixture" }), task("3", "in-progress", { agent: "parity:fixer" }), task("4", "done", { pr: 9 }), task("5", "dropped"), task("6", "sent", { component: "C" })],
     hunter: [{ card: "login impossible", severity: "high", from: "hunter round 7" }, { severity: "low" }],
-    events,
+    // B, D and G have an agent on them, C an open owner task, A nothing: only A stays off the board.
+    events: [
+      ...["B", "D", "G"].map((c) => ({ ts: "2026-01-01T00:00:30Z", type: "agent-start", id: `s-${c}`, agent: `parity:w${c}`, component: c })),
+      ...events,
+    ],
   });
   const lane = (cards: ReturnType<typeof buildCards>, id: string) => cards.find((c) => c.id === id)?.lane;
 
   it("cards from components, owner tasks and hunter findings land in the right lanes", () => {
     const cards = buildCards(input());
-    expect(lane(cards, "c:A")).toBe("todo");
+    expect(cards.find((c) => c.id === "c:A")).toBeUndefined(); // inventory, not work: the Components view has it
     expect(lane(cards, "c:B")).toBe("in_progress");
     expect(lane(cards, "c:C")).toBe("done");
     expect(lane(cards, "t:1")).toBe("todo");
@@ -64,14 +68,27 @@ describe("Studio board adapter", () => {
     expect(h[0]).toMatchObject({ lane: "triage", priority: "high" });
   });
 
+  it("a component with no agent and no open finding is not a card; a failed check or a finding that names it is", () => {
+    const base = { ...input(), library: [lib("Alpha", "pending"), lib("Bravo", "done"), lib("Charlie", "pending")], tasks: [], events: [] };
+    expect(buildCards(base).filter((c) => c.kind === "component")).toEqual([]);
+    const withWork = buildCards({ ...base, verified: new Map([["Bravo", "fail" as const]]), hunter: [{ card: "charlie hero is cropped", severity: "high" }] });
+    expect(withWork.filter((c) => c.kind === "component").map((c) => c.title).sort()).toEqual(["Bravo", "Charlie"]);
+  });
+
+  it("a hunter card the queue marks closed sits in Done, so the lane is not empty once work closed", () => {
+    const cards = buildCards({ ...input(), hunter: [{ card: "fixed thing", status: "closed" }] });
+    expect(cards.find((c) => c.kind === "hunter")?.lane).toBe("done");
+  });
+
   it("status events move a card, and an agent on it becomes its assignee", () => {
     const cards = buildCards(input([
+      { ts: "2026-01-01T00:00:40Z", type: "agent-start", id: "a", agent: "parity:porter", component: "A" },
       ev("2026-01-01T00:01:00Z", { name: "A", from: "pending", to: "partial", by: "porter" }),
       { ts: "2026-01-01T00:02:00Z", type: "agent-start", id: "x", agent: "parity:porter", component: "B" },
     ]));
     expect(lane(cards, "c:A")).toBe("in_progress");
     expect(cards.find((c) => c.id === "c:A")?.by).toBe("porter");
-    expect(cards.find((c) => c.id === "c:B")?.agents).toEqual(["parity:porter"]);
+    expect(cards.find((c) => c.id === "c:B")?.agents).toEqual(["parity:wB", "parity:porter"]);
   });
 
   describe("filters", () => {
@@ -98,7 +115,7 @@ describe("Studio board adapter", () => {
   it("groups by lane with working cards first, then priority", () => {
     const by = groupByLane(buildCards(input([{ ts: "2026-01-01T00:02:00Z", type: "agent-start", id: "x", agent: "parity:porter", component: "A" }])));
     // worked-on cards first (the owner task is high priority), then the unworked partial one
-    expect(by.in_progress.map((c) => c.id)).toEqual(["t:3", "c:A", "c:B"]);
+    expect(by.in_progress.map((c) => c.id)).toEqual(["t:3", "c:A", "c:B", "c:G"]);
     expect(by.triage.map((c) => c.priority)).toEqual(["high", "high"]); // hunter high, deferred task high
     expect(Object.keys(by)).toEqual(["triage", "todo", "in_progress", "in_review", "done"]);
   });

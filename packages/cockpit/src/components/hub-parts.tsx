@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RoundStep, PhaseStep } from "../lib/hub.ts";
 
 /** A segmented bar: each segment has a label, count and colour; the legend says what the colours are. */
@@ -7,7 +7,7 @@ export function SplitBar({ segments, total }: { segments: Array<{ label: string;
     <div>
       <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={segments.map((s) => `${s.n} ${s.label}`).join(", ")}>
         {segments.map((s) => (
-          <div key={s.label} className={s.cls} style={{ width: `${total ? (s.n / total) * 100 : 0}%` }} title={`${s.n} ${s.label}`} />
+          <div key={s.label} className={`${s.cls} transition-[width] duration-300 ease-out`} style={{ width: `${total ? (s.n / total) * 100 : 0}%` }} title={`${s.n} ${s.label}`} />
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
@@ -22,6 +22,24 @@ export function SplitBar({ segments, total }: { segments: Array<{ label: string;
   );
 }
 
+/** Ref callback for a `.hscroll` row: marks which edge still has content past it. */
+export const hscroll = (el: HTMLElement | null) => {
+  if (!el) return;
+  const upd = () => {
+    const l = el.scrollLeft > 2;
+    const r = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    el.dataset.fade = `${l ? "l" : ""}${r ? "r" : ""}`;
+  };
+  upd();
+  el.addEventListener("scroll", upd, { passive: true });
+  const ro = new ResizeObserver(upd);
+  ro.observe(el);
+  return () => {
+    el.removeEventListener("scroll", upd);
+    ro.disconnect();
+  };
+};
+
 const stepCls: Record<string, string> = {
   current: "border-brand bg-brand/15 text-foreground font-semibold",
   done: "border-success/40 bg-success/10 text-success",
@@ -30,9 +48,9 @@ const stepCls: Record<string, string> = {
 };
 
 /** Horizontal stepper that scrolls on a phone and keeps the current step in view. */
-export function Stepper({ steps }: { steps: Array<PhaseStep | RoundStep> }) {
+export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>; nowrap?: boolean }) {
   return (
-    <ol className="flex gap-1.5 overflow-x-auto pb-1 md:flex-wrap" aria-label="steps">
+    <ol ref={hscroll} className={`hscroll flex gap-1.5 ${nowrap ? "" : "md:flex-wrap"}`} aria-label="steps">
       {steps.map((s, i) => (
         <li
           key={s.id}
@@ -40,7 +58,7 @@ export function Stepper({ steps }: { steps: Array<PhaseStep | RoundStep> }) {
             if (el && s.state === "current") el.scrollIntoView({ inline: "center", block: "nearest" });
           }}
           aria-current={s.state === "current" ? "step" : undefined}
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] ${stepCls[s.state]}`}
+          className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-300 ${stepCls[s.state]} ${s.state === "current" ? "chip-sweep" : ""}`}
         >
           <span className="font-mono text-[9px] opacity-60">{i + 1}</span>
           {s.label}
@@ -64,3 +82,81 @@ export function Section({ title, right, children }: { title: string; right?: Rea
 }
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
+
+const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * The run's pulse. RUNNING (or an agent at work on a waiting run) rings green; WAITING breathes
+ * amber; PAUSED is a still amber and STOPPED a still red, so "alive" never reads as "stuck".
+ */
+export function StatusDot({ status, active, size = "size-2.5" }: { status: string; active?: boolean; size?: string }) {
+  const live = status === "running" || (active && (status === "waiting" || status === "no-events"));
+  if (live)
+    return (
+      <span className={`relative inline-flex shrink-0 ${size}`}>
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+        <span className={`relative inline-flex ${size} rounded-full bg-success`} />
+      </span>
+    );
+  const cls = status === "waiting" ? "bg-warning dot-breathe" : status === "paused" ? "bg-warning" : status === "stopped" ? "bg-destructive" : "bg-muted-foreground";
+  return <span className={`inline-flex shrink-0 rounded-full ${size} ${cls}`} />;
+}
+
+/** A number that eases to its new value (350 ms) instead of jumping. */
+export function Num({ value, fmt }: { value: number; fmt?: (n: number) => string }) {
+  const [v, setV] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    if (reduced() || from.current === value) {
+      from.current = value;
+      setV(value);
+      return;
+    }
+    const a = from.current;
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 350);
+      from.current = a + (value - a) * (1 - (1 - k) ** 3);
+      setV(from.current);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{fmt ? fmt(v) : Math.round(v)}</>;
+}
+
+/** `42s`, `3m 05s`, `2h 10m` since `iso`; re-renders itself every second, nothing around it does. */
+export function Elapsed({ since }: { since: string | null | undefined }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!since) return <>—</>;
+  const s = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  if (s < 60) return <>{s}s</>;
+  if (s < 3600) return <>{Math.floor(s / 60)}m {String(s % 60).padStart(2, "0")}s</>;
+  return <>{Math.floor(s / 3600)}h {Math.floor((s % 3600) / 60)}m</>;
+}
+
+/** Keys that showed up after the first non-empty render: only those animate in, not the whole initial list. */
+export function useFresh(keys: string[]): Set<string> {
+  const seen = useRef<Set<string> | null>(null);
+  const fresh = new Set<string>();
+  if (seen.current === null) {
+    if (keys.length) seen.current = new Set(keys);
+  } else {
+    for (const k of keys) if (!seen.current.has(k)) fresh.add(k);
+  }
+  useEffect(() => {
+    if (seen.current) for (const k of keys) seen.current.add(k);
+  });
+  return fresh;
+}
+
+/** Placeholder blocks while the first read is in flight (never a blank screen). */
+export function Skeleton({ className = "h-24" }: { className?: string }) {
+  return <div className={`skeleton ${className}`} aria-hidden />;
+}
