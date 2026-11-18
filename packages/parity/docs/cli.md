@@ -86,7 +86,7 @@ mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Events the UI reads
 
-- `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit` or `mcp`.
+- `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp` or `reconcile`.
 - `agent-start {agent, id, task, page, component?, page?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is.
 - `task-status {task, status, …}` — see `parity task`; still used when a comment also became a task.
 - `card-comment {task, component, page?, text, relayed, agent?}` — an owner comment on a card (`parity task add --comment --component <name>`). `relayed: true` = an agent was working on that component and the orchestrator forwarded it (`agent` names it); `false` = it waits in the card thread for the next dispatch.
@@ -139,6 +139,7 @@ blocking path — see the SSR / no-JS row in `docs/checks.md`.
 
 | `parity plan set-status <name> <status>` | Mark a component `pending`/`partial`/`done`/`as-is`/`upgrade`/`skipped`/`vanished` (`vanished` requires `--note`) in `migration-plan.json` (`--dir`, default `.parity/`) — the orchestrator's API instead of hand-editing JSON. See `docs/migrate.md` |
 | `parity plan set-page-status <path> <status>` | Mark a page `pending`/`code`/`done`/`skipped` (`code` = route built, CMS content missing). See `docs/migrate.md` |
+| `parity plan reconcile [--apply] [--dir .parity]` | Catch the plan up with the run: forward-only status moves proposed from `migration.json` closed pages, merged+approved PRs in `events.jsonl`, recorded verifications and decisions. Dry-run by default; `--apply` writes via the setters (`status` events fire, `by: reconcile`). Never touches `as-is`/`upgrade`/`skipped`/`vanished` |
 | `parity prompt` | Export issues as a Markdown prompt for any LLM |
 | `parity explain` | LLM deep-dive on a specific issue (needs API key) |
 | `parity learned` | Inspect the learned-selectors library |

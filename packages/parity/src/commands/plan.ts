@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * `parity plan set-status <name> <status>` — the orchestrator's API for
  * marking a component's porting progress in `migration-plan.json`, instead of
@@ -40,6 +41,7 @@ import {
   setPageStatus,
   totalTouches,
 } from "../migrate/plan.ts";
+import { type ReconcileState, proposePlanMoves } from "../migrate/reconcile-plan.ts";
 
 const STATUSES: ComponentStatus[] = [
   "pending",
@@ -694,5 +696,47 @@ export function planTouchCommand(dir: string, page: string, opts: { json?: boole
       `${chalk.green("✓")} ${page} → ${count} human touch(es); ${totalTouches(plan)} in this migration`,
     );
   }
+  return 0;
+}
+
+/**
+ * `parity plan reconcile` — catch the plan up with evidence the run left in `<dir>`
+ * (`migration.json`, `events.jsonl`, the plan's own verifications). Prints the proposed moves;
+ * `--apply` writes them through the same setters as `set-status`, so `status` events fire.
+ */
+export function planReconcileCommand(dir: string, opts: { apply?: boolean }): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  const readJson = (f: string) => {
+    const p = join(dir, f);
+    return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as ReconcileState) : {};
+  };
+  const evFile = join(dir, "events.jsonl");
+  const events = existsSync(evFile)
+    ? readFileSync(evFile, "utf8")
+        .split("\n")
+        .flatMap((l) => {
+          try {
+            return l.trim() ? [JSON.parse(l)] : [];
+          } catch {
+            return [];
+          }
+        })
+    : [];
+  const moves = proposePlanMoves(plan, readJson("migration.json"), events);
+  for (const m of moves) {
+    console.log(`  ${m.kind === "page" ? "page     " : "component"} ${m.name}: ${m.from} → ${m.to}  (${m.why})`);
+    if (!opts.apply) continue;
+    if (m.kind === "page") setPageStatus(plan, m.name, m.to);
+    else setComponentStatus(plan, m.name, m.to, { note: m.note });
+    emitStatusChange(dir, { kind: m.kind, name: m.name, from: m.from, to: m.to }, "reconcile");
+  }
+  if (opts.apply && moves.length) savePlan(dir, plan);
+  console.log(
+    `${moves.length} move(s) ${opts.apply ? "applied" : "proposed — re-run with --apply to write them"}`,
+  );
   return 0;
 }

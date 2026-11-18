@@ -381,12 +381,27 @@ Never hand-edit the JSON. Flip a component's status through the CLI, via `runner
 ```
 parity plan set-status <name> <pending|partial|done|as-is|upgrade|skipped|vanished> [--note "<why>"] --dir <target.dir>/.parity
 parity plan verify     <name> <pass|fail|inconclusive> [--note "<what you saw>"] --dir <target.dir>/.parity
+parity plan set-page-status <path> <pending|code|done|skipped> --dir <target.dir>/.parity
+parity plan reconcile  [--apply] [--dry-run]                         --dir <target.dir>/.parity
 parity plan page       <path> --cand <cand url> --json              --dir <target.dir>/.parity
 parity plan board      [--board studio] [--repo <owner/name>] [--fixes <file>]  --dir <target.dir>/.parity
 parity plan notes      [--page <path>] [--post "<text>"] [--json]    --dir <target.dir>/.parity
 ```
 
 Name matching is case- and separator-insensitive (`product-shelf` == `ProductShelf`).
+
+**The plan is the source of truth for progress.** The hub's bars, the board and the `status`
+events all read `migration-plan.json`, not your queue or cards; a run that closes work without
+touching the plan reads "Done 0" for its whole life. So the plan moves **when the work does**,
+via `runner`: a card for a component is merged AND `qa` approved it → `set-status <name> done`;
+merged but only partly (deferred remainder, `differs` accepted for a follow-up) → `partial`;
+a delegated `as-is`/`upgrade` → `set-status <name> as-is|upgrade --note "<why>"` in the same
+turn as the `decision` event (the decision is recorded twice on purpose: the plan row is what
+progress reads); a reopened card → back to `partial`; a page closed in `pagesClosed` →
+`set-page-status <path> done`. Safety net, at every round close before the round summary:
+`parity plan reconcile --apply --dir <target.dir>/.parity` (forward-only; never touches
+`as-is`/`upgrade`/`skipped`/`vanished`; `--dry-run` previews). Run it once on a resumed run
+whose plan still reads all `pending`.
 
 **Which instrument, when.** `parity capture` **discovers** — it is how the plan
 exists in the first place, and it is not how you answer "why does this component
