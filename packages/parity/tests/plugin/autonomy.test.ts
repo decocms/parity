@@ -126,6 +126,23 @@ describe("autonomy Stop hook — decide()", () => {
       expect(r.action).toBe("continue");
     });
 
+    it("a shell with no launch event is dated by first sighting", () => {
+      const shell = { id: "sh1", type: "shell", status: "running", command: "bun dev" };
+      const events = launch("a1", "Round 6 card D", 10);
+      const input = { background_tasks: [t("a1", "Round 6 card D"), shell] };
+      const old = { seen: 0, noProgress: 0, continued: false, stalled: false, firstSeen: { sh1: Date.now() - 10 * 3600_000 } };
+      const r = run({ events, input, loop: old });
+      expect(r.action).toBe("continue");
+      expect(r.message).toContain("TaskStop");
+      expect(r.staleBackground).toHaveLength(2);
+      // first seen on this very Stop: undatable, so fresh; and it is recorded
+      const first = run({ events, input });
+      expect(first.reason).toBe("background-work");
+      expect(first.loop.firstSeen.sh1).toBeGreaterThan(Date.now() - 5000);
+      // gone from the list: pruned
+      expect(run({ loop: old, input: { background_tasks: [] } }).loop.firstSeen).toEqual({});
+    });
+
     it("a task we cannot date counts as fresh", () => {
       expect(run({ input: { background_tasks: [t("nope", "never logged")] } }).reason).toBe("background-work");
     });
