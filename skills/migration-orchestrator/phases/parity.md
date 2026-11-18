@@ -43,7 +43,7 @@ Update `parity.lastScore`.
   `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
   facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
   round's `decision` events, the deferred list):
-  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
   A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
   the handover below still exists for the next session.
 - **Before the handover, clear the background list.** List the background agents
@@ -76,7 +76,13 @@ compares the resulting states, with memory across rounds in `.parity/hunt/`. It 
 once per round, after the closing measurement, in every phase that closes a round. It
 never fixes; you dispatch it and file what it drafts, nothing more.
 
-1. Dispatch `hunter` with `target_dir`, `prod_url`, `cand_url` (the candidate the closing
+0. **Audit first.** Via `runner`: `parity plan audit --prod <prod_url> --cand <cand_url>
+   --dir .parity --limit 30 --max-minutes 15 --order never-verified,touched,rotation
+   --touched <files this round's PRs changed> --json > .parity/qa/plan-audit-round-<n>.json`
+   (exit 1 = something differs, 2 = nothing could be compared; neither stops the round).
+   It measures inventory components on both sides and records each verdict in the plan;
+   `--resume` continues an interrupted run. Pass the file as `audit_path` to the hunter.
+1. Dispatch `hunter` with `audit_path`, `target_dir`, `prod_url`, `cand_url` (the candidate the closing
    measurement used), `round`, `budget` = `autonomy.contract.huntMinutes` (default 30;
    `0` skips this step and says so in the round file), `report_path` (the closing
    `report.json`), `merged_prs` (this round's, each with the files it touched, from
@@ -95,7 +101,10 @@ never fixes; you dispatch it and file what it drafts, nothing more.
    hunter's word. A `contradicts[]` entry against an `as-is` decision is
    `[ask:judgement]` parked in `.parity/questions.jsonl`; the decision stays in force
    until the owner changes it.
-5. Its `gaps[]` (until `parity gap` exists) are listed in the round file for the user's
+5. The round-summary carries the audit counts (`audit` above, from the audit file's
+   `identical` / `differs` / `inconclusive` / `located`); no audit file means no `audit`
+   field, never zeros.
+6. Its `gaps[]` (until `parity gap` exists) are listed in the round file for the user's
    backlog; do not file them yourself.
 
 When `qa` approves a PR it returns `verification`; write it onto that card's item in

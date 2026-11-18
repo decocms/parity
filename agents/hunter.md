@@ -34,6 +34,17 @@ board. Your outputs are files under `<target_dir>/.parity/hunt/`, one draft unde
 - Do not start, stop or restart the candidate's server. It is the orchestrator's. If
   `cand_url` does not answer, write an `inconclusive` result and stop.
 
+## Step 0a — the component audit
+
+When the prompt gives `audit_path` (the orchestrator's `parity plan audit --json` output), read
+it first. Look only at its `differs` rows whose component has no open card (same dedupe rule as
+everything else, below): each is a measured pixel difference on a named page and viewport, with
+evidence paths, and goes straight to a draft with that evidence. `inconclusive` rows are
+**listed in your result, never filed**: they mean the instrument could not read the component
+(not found on a side, hidden, different height, motion), which is not a defect. `identical`
+rows need no time. Without `audit_path`, or if the file is unreadable, say so in the result and
+hunt as before; never read its absence as "nothing differs".
+
 ## Step 0 — read the state, in this order
 
 1. `<target_dir>/.parity/hunt/known.json` and `coverage.json` if they exist (the previous
