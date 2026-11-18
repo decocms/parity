@@ -70,7 +70,11 @@ export function backgroundRunning(events, sessionId, now = Date.now()) {
 // A subagent that finished its work but holds a shell (a dev server it started)
 // stays "running" for Claude Code indefinitely; that is what this separates out.
 const norm = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-export function backgroundAges(tasks, events, now = Date.now()) {
+// Held shells have no launch event at all, so the second clock is first sighting:
+// loop.json remembers when a Stop first saw each task id. A shell held since
+// yesterday has been seen on every Stop since; only one first seen on this very
+// Stop is undatable.
+export function backgroundAges(tasks, events, now = Date.now(), firstSeen = {}) {
   const ageOf = (t) => {
     let ts;
     for (const e of events) {
@@ -79,7 +83,9 @@ export function backgroundAges(tasks, events, now = Date.now()) {
         (e.type === "agent-start" && t.description && e.task && norm(e.task) === norm(t.description) && (!t.agent_type || e.agent === t.agent_type));
       if (hit && Date.parse(e.ts)) ts = Math.max(ts ?? 0, Date.parse(e.ts));
     }
-    return ts === undefined ? null : now - ts;
+    const seen = Number.isFinite(firstSeen[t.id]) ? now - firstSeen[t.id] : null;
+    const launched = ts === undefined ? null : now - ts;
+    return launched === null ? seen : seen === null ? launched : Math.max(launched, seen);
   };
   const fresh = [];
   const stale = [];
@@ -132,10 +138,12 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   let stale = [];
   let bg;
   if (Array.isArray(input.background_tasks)) {
-    const split = backgroundAges(
-      input.background_tasks.filter((t) => !t.status || t.status === "running"),
-      events,
-    );
+    const running = input.background_tasks.filter((t) => !t.status || t.status === "running");
+    const t0 = Date.now();
+    const seenBefore = prev.firstSeen ?? {};
+    const split = backgroundAges(running, events, t0, seenBefore);
+    // Keep earlier sightings, add new ids, drop the ones no longer listed.
+    next.firstSeen = Object.fromEntries(running.filter((t) => t.id).map((t) => [t.id, seenBefore[t.id] ?? t0]));
     bg = split.fresh.length > 0;
     stale = split.stale;
   } else bg = backgroundRunning(events, input.session_id);
