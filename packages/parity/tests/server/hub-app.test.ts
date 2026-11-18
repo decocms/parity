@@ -1,0 +1,251 @@
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startHub } from "../../src/server/hub.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const TOKEN = "app-token";
+
+/** A throwaway upstream that echoes what it was asked and who asked. */
+function upstream(name: string): Promise<{ server: Server; origin: string; seen: string[] }> {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.headers.cookie ?? ""}|${req.headers.authorization ?? ""}`);
+    if (req.url?.startsWith("/redirect")) {
+      res.writeHead(302, { location: `${process.env.TEST_REDIRECT_TO}/secret` }).end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<html><head></head><body>${name}</body></html>`);
+  });
+  return new Promise((ready) =>
+    server.listen(0, "127.0.0.1", () =>
+      ready({ server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen }),
+    ),
+  );
+}
+
+describe("parity hub serves the cockpit app", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let dir: string;
+  let ui: string;
+  let handle: Awaited<ReturnType<typeof startHub>> | null = null;
+  const servers: Server[] = [];
+  let prod: Awaited<ReturnType<typeof upstream>>;
+  let cand: Awaited<ReturnType<typeof upstream>>;
+  let other: Awaited<ReturnType<typeof upstream>>;
+
+  beforeEach(async () => {
+    tmp = makeTmpDir("hub-app-");
+    dir = join(tmp.path, ".parity");
+    ui = join(tmp.path, "ui");
+    mkdirSync(dir);
+    mkdirSync(join(ui, "assets"), { recursive: true });
+    writeFileSync(join(ui, "index.html"), "<html><body>COCKPIT-APP</body></html>");
+    writeFileSync(join(ui, "assets", "app-abc.js"), "console.log(1)");
+    writeFileSync(join(tmp.path, "secret.txt"), "outside the ui dir");
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase: "fix", round: 2 }));
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", type: "loop-start" })}\n`,
+    );
+    for (const u of [(prod = await upstream("PROD")), (cand = await upstream("CAND")), (other = await upstream("INTERNAL"))]) {
+      servers.push(u.server);
+    }
+  });
+  afterEach(async () => {
+    await handle?.close();
+    handle = null;
+    for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
+    tmp.cleanup();
+  });
+
+  const start = async (o: { token?: string } = { token: TOKEN }) => {
+    handle = await startHub({ dir, port: 0, uiDir: ui, prodUrl: prod.origin, candUrl: cand.origin, ...o });
+    return handle.url;
+  };
+  const bearer = { authorization: `Bearer ${TOKEN}` };
+  const proxy = (url: string, target: string, headers: Record<string, string> = bearer) =>
+    fetch(`${url}/proxy?url=${encodeURIComponent(target)}`, { headers });
+
+  it("serves the built app at / and its assets, and the lite page at /lite", async () => {
+    const url = await start();
+    const index = await fetch(`${url}/`, { headers: bearer });
+    expect(await index.text()).toContain("COCKPIT-APP");
+    expect(index.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(await (await fetch(`${url}/assets/app-abc.js`, { headers: bearer })).text()).toBe("console.log(1)");
+    expect(await (await fetch(`${url}/lite`, { headers: bearer })).text()).toContain("parity hub");
+  });
+
+  it("does not serve files outside the app directory", async () => {
+    const url = await start();
+    for (const p of ["/../secret.txt", "/%2e%2e/secret.txt", "/assets/../../secret.txt", "/migration.json"]) {
+      const r = await fetch(`${url}${p}`, { headers: bearer });
+      expect(await r.text()).not.toContain("outside the ui dir");
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it("without a cockpit build, / falls back to the lite page", async () => {
+    const url = await start({ token: TOKEN, uiDir: "" } as never);
+    expect(await (await fetch(`${url}/`, { headers: bearer })).text()).toContain("parity hub");
+  });
+
+  it("answers 401 on every route without the token, /proxy and the SSE included", async () => {
+    const url = await start();
+    const paths = [
+      "/",
+      "/lite",
+      "/assets/app-abc.js",
+      "/api/context",
+      "/api/board",
+      "/api/overview",
+      "/api/events",
+      "/events",
+      "/api/stream",
+      `/proxy?url=${encodeURIComponent(prod.origin)}`,
+    ];
+    for (const p of paths) expect((await fetch(`${url}${p}`)).status, p).toBe(401);
+    expect(prod.seen).toEqual([]); // the unauthenticated proxy call never reached the upstream
+    const sse = await fetch(`${url}/events`, { headers: bearer });
+    expect(sse.status).toBe(200);
+    expect(sse.headers.get("content-type")).toContain("text/event-stream");
+    await sse.body?.cancel();
+  });
+
+  describe("/proxy", () => {
+    it("fetches the prod and candidate hosts", async () => {
+      const url = await start();
+      expect(await (await proxy(url, `${prod.origin}/`)).text()).toContain("PROD");
+      expect(await (await proxy(url, `${cand.origin}/x`)).text()).toContain("CAND");
+    });
+    it("refuses every other host, including loopback services and other schemes", async () => {
+      const url = await start();
+      for (const t of [other.origin, "http://169.254.169.254/latest/meta-data", "http://localhost:1/", "file:///etc/passwd"]) {
+        expect((await proxy(url, t)).status, t).toBe(t.startsWith("file") ? 400 : 403);
+      }
+      expect(other.seen).toEqual([]);
+    });
+    it("refuses a redirect from an allowed host to another one", async () => {
+      process.env.TEST_REDIRECT_TO = other.origin;
+      const url = await start();
+      const r = await proxy(url, `${prod.origin}/redirect`);
+      expect(r.status).toBe(403);
+      expect(await r.text()).not.toContain("INTERNAL");
+    });
+    it("never forwards the hub's cookie or bearer token to the site", async () => {
+      const url = await start();
+      await proxy(url, `${prod.origin}/`);
+      expect(prod.seen).toEqual(["|"]);
+    });
+    it("with no candidate configured, only prod is reachable", async () => {
+      const url = await start({ token: TOKEN, candUrl: undefined } as never);
+      expect((await proxy(url, `${prod.origin}/`)).status).toBe(200);
+      expect((await proxy(url, `${cand.origin}/`)).status).toBe(403);
+    });
+  });
+
+  describe("routes", () => {
+    it("answers the read routes the app calls", async () => {
+      const url = await start();
+      const get = async (p: string) => (await fetch(`${url}${p}`, { headers: bearer })).json();
+      expect(await get("/api/context")).toEqual({ prodUrl: prod.origin, candUrl: cand.origin, hasPlan: false });
+      expect((await get("/api/state")).phase).toBe("fix");
+      expect(await get("/api/events")).toHaveLength(1);
+      expect(await get("/api/embeddable?url=x")).toEqual({ embed: false });
+      expect(await get("/api/components")).toEqual([]);
+    });
+    it("/api/overview carries the plan's progress", async () => {
+      writeFileSync(
+        join(dir, "migration-plan.json"),
+        JSON.stringify({
+          url: prod.origin,
+          timestamp: "2026-01-01T00:00:00Z",
+          source: { kind: "deco-fresh" },
+          target: { name: "tanstack-deco" },
+          pages: [{ path: "/", kind: "home", status: "pending", components: ["Header"] }],
+          components: [{ name: "Header", scope: "global", status: "done" }],
+        }),
+      );
+      const url = await start();
+      const o = await (await fetch(`${url}/api/overview`, { headers: bearer })).json();
+      expect(o.progress.components.total).toBe(1);
+      expect(o.progress.pages.total).toBe(1);
+    });
+    it("does not expose any route that writes the plan, runs a job or spawns an agent", async () => {
+      const readDir = (f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : null);
+      const state = readDir("migration.json");
+      const url = await start();
+      const writes: Array<[string, string]> = [
+        ["POST", "/api/tasks"],
+        ["POST", "/api/tasks/abc/retry"],
+        ["POST", "/api/tasks/abc/stop"],
+        ["POST", "/api/tasks/abc/pr"],
+        ["POST", "/api/plan/component"],
+        ["POST", "/api/plan/component/selector"],
+        ["POST", "/api/plan/page"],
+        ["POST", "/api/reindex"],
+        ["GET", "/api/jobs/reindex"],
+        ["POST", "/api/settings"],
+        ["GET", "/api/settings"],
+        ["GET", "/api/tasks"],
+        ["POST", "/api/notes"],
+        ["POST", "/api/events"],
+        ["PUT", "/api/board"],
+      ];
+      for (const [method, p] of writes) {
+        const r = await fetch(`${url}${p}`, {
+          method,
+          headers: { ...bearer, "content-type": "application/json" },
+          body: method === "GET" ? undefined : JSON.stringify({ name: "x", status: "done", text: "x" }),
+        });
+        expect(r.status, `${method} ${p}`).toBe(404);
+      }
+      expect(readDir("migration.json")).toBe(state);
+      expect(existsSync(join(dir, "migration-plan.json"))).toBe(false);
+      expect(existsSync(join(dir, "inbox.jsonl"))).toBe(false);
+      expect(existsSync(join(dir, "jobs"))).toBe(false);
+    });
+    it("takes a task with its context into the inbox, and nothing else", async () => {
+      const url = await start();
+      const r = await fetch(`${url}/api/tool/TASK_ADD`, {
+        method: "POST",
+        headers: { ...bearer, "content-type": "application/json" },
+        body: JSON.stringify({
+          text: "the header is 4px short",
+          component: "Header",
+          page: "/",
+          selector: "header.main",
+          side: "cand",
+          viewport: "mobile",
+          screenshot: "hub-shots/s-1.png",
+        }),
+      });
+      expect(r.status).toBe(200);
+      const line = JSON.parse(readFileSync(join(dir, "inbox.jsonl"), "utf8").trim());
+      expect(line).toMatchObject({
+        text: "the header is 4px short",
+        component: "Header",
+        page: "/",
+        selector: "header.main",
+        side: "cand",
+        viewport: "mobile",
+        screenshot: "hub-shots/s-1.png",
+        from: "owner",
+        via: "web",
+      });
+    });
+    it("refuses a screenshot path that is not a hub shot", async () => {
+      const url = await start();
+      const r = await fetch(`${url}/api/tool/TASK_ADD`, {
+        method: "POST",
+        headers: { ...bearer, "content-type": "application/json" },
+        body: JSON.stringify({ text: "x", screenshot: "../../etc/passwd" }),
+      });
+      expect(JSON.stringify(await r.json())).toContain("hub-shots");
+      expect(existsSync(join(dir, "inbox.jsonl"))).toBe(false);
+    });
+  });
+});

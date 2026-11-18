@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 
 import { basename, join } from "node:path";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
+import type { TaskContext } from "../task/inbox.ts";
 import { pairRuns, parseEvents } from "../timeline/compute.ts";
 
 /**
@@ -77,6 +78,11 @@ function readJsonl<T = Record<string, unknown>>(p: string): T[] {
 
 function readEvents(dir: string): MigrationEvent[] {
   return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
+}
+
+/** The newest `limit` events, bookkeeping included — the live board folds its state from them. */
+export function eventsBackfill(dir: string, limit = 3000) {
+  return readEvents(dir).slice(-limit);
 }
 
 export function eventsTail(dir: string, opts: { limit?: number; all?: boolean } = {}) {
@@ -200,7 +206,7 @@ function newTaskId(now = Date.now()): string {
   return `t-${t}${r}`;
 }
 
-export interface Task {
+export interface Task extends TaskContext {
   id: string;
   ts: string;
   text: string;
@@ -212,11 +218,25 @@ export interface Task {
   agent?: string;
 }
 
-export function addTask(dir: string, text: string, via: "web" | "mcp" | "cli") {
+export function addTask(
+  dir: string,
+  text: string,
+  via: "web" | "mcp" | "cli",
+  context: TaskContext = {},
+) {
   const t = text.trim();
   if (!t) return { ok: false as const, error: "text is required" };
   if (t.length > 8000) return { ok: false as const, error: "text is longer than 8000 characters" };
-  const entry = { id: newTaskId(), ts: new Date().toISOString(), text: t, from: "owner", via };
+  // The hook hands this path to an agent that reads it: it must point at a hub shot, nowhere else.
+  const shot = context.screenshot;
+  if (shot && !/^hub-shots\/[\w.-]+\.png$/.test(shot)) {
+    return { ok: false as const, error: "screenshot must be hub-shots/<name>.png" };
+  }
+  // Context is optional and additive; only non-empty strings are kept, as `appendTask` does.
+  const given = Object.fromEntries(
+    Object.entries(context).filter(([, v]) => typeof v === "string" && v),
+  );
+  const entry = { id: newTaskId(), ts: new Date().toISOString(), text: t, from: "owner", via, ...given };
   appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(entry)}\n`);
   return { ok: true as const, id: entry.id };
 }
@@ -227,7 +247,7 @@ export function listTasks(dir: string, events = readEvents(dir)): Task[] {
   for (const e of events) {
     if (e.type === "task-status" && typeof e.task === "string") status.set(e.task, e);
   }
-  return readJsonl<{ id: string; ts: string; text: string; via?: string }>(join(dir, "inbox.jsonl"))
+  return readJsonl<{ id: string; ts: string; text: string; via?: string } & TaskContext>(join(dir, "inbox.jsonl"))
     .filter((t) => typeof t.id === "string" && typeof t.text === "string")
     .map((t) => {
       const s = status.get(t.id);
@@ -241,6 +261,12 @@ export function listTasks(dir: string, events = readEvents(dir)): Task[] {
         reason: typeof s?.reason === "string" ? s.reason : undefined,
         pr: typeof s?.pr === "number" ? s.pr : undefined,
         agent: typeof s?.agent === "string" ? s.agent : undefined,
+        component: t.component,
+        page: t.page,
+        selector: t.selector,
+        side: t.side,
+        viewport: t.viewport,
+        screenshot: t.screenshot,
       };
     })
     .reverse();

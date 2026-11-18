@@ -1890,16 +1890,26 @@ program
 program
   .command("hub")
   .description(
-    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). One mobile-first page at / and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
+    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
   )
   .option("--dir <dir>", "The target repo's .parity/ directory", ".parity")
   .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
   .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
+  .option("--prod <url>", "Production URL for the side-by-side panes (default: migration.json source.prodUrl)")
+  .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
   .action(async (opts) => {
     process.exit(
-      await hubCommand({ dir: opts.dir, output: opts.output, host: opts.host, port: opts.port, token: opts.token }),
+      await hubCommand({
+        dir: opts.dir,
+        output: opts.output,
+        host: opts.host,
+        port: opts.port,
+        token: opts.token,
+        prod: opts.prod,
+        cand: opts.cand,
+      }),
     );
   });
 

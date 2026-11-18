@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   type MigrationPlan,
+  disposition,
   loadPlan,
   pagePlan,
   planBoard,
@@ -161,6 +162,21 @@ export function cockpitApi(
       if (!pagePath) return { status: 400, body: { error: "missing ?path=" } };
       const sheet = pagePlan(plan, pagePath, params.get("candUrl") ?? ctx.candUrl);
       return sheet ? { status: 200, body: sheet } : notFound(`the plan has no page at ${pagePath}`);
+    }
+
+    // The whole library, for the overview's coverage and the board's cards.
+    case "/api/components": {
+      const plan = withPlan(ctx);
+      return {
+        status: 200,
+        body: (plan?.components ?? []).map((c) => ({
+          name: c.name,
+          scope: c.scope === "global" ? "global" : "page",
+          origin: c.origin ?? null,
+          status: c.status ?? null,
+          disposition: disposition(c),
+        })),
+      };
     }
 
     case "/api/runs":

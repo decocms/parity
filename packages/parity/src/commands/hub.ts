@@ -13,6 +13,8 @@ export interface HubCommandOptions {
   host?: string;
   port?: string;
   token?: string;
+  prod?: string;
+  cand?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -26,6 +28,8 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       host,
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
+      prodUrl: opts.prod,
+      candUrl: opts.cand,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));
