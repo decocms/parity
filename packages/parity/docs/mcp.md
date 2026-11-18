@@ -11,7 +11,7 @@ parity mcp --dir <target>/.parity --output ./parity-output
 parity mcp --dir <target>/.parity --allow-writes --cand-url http://localhost:3000
 ```
 
-Speaks MCP over stdio. Register it wherever MCP servers are registered.
+Speaks MCP over stdio. Register it wherever MCP servers are registered. The same tools are also served over Streamable HTTP, with extra run/inbox tools and an MCP App view, by [`parity hub`](./hub.md).
 
 ## This is a server, not a UI
 

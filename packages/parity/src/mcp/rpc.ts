@@ -51,6 +51,8 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
   /** True when calling this mutates the plan. Gated by the server's write flag. */
   writes?: boolean;
+  /** Listed verbatim in tools/list — MCP Apps links a tool to its `ui://` view here. */
+  _meta?: Record<string, unknown>;
   handler: (args: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
 }
 
@@ -61,6 +63,16 @@ export const fail = (text: string): ToolResult => ({
 });
 /** JSON payload, pretty-printed: an agent reads it, a human also reads it. */
 export const json = (value: unknown): ToolResult => ok(JSON.stringify(value, null, 2));
+
+/** A readable resource. The hub uses it for the MCP App view (`ui://parity/hub`). */
+interface ResourceDef {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType: string;
+  text: () => string;
+  _meta?: Record<string, unknown>;
+}
 
 export interface ServerInfo {
   name: string;
@@ -78,6 +90,14 @@ export interface DispatchOptions {
    * a refusal naming the flag learns what to ask the human for.
    */
   allowWrites: boolean;
+  /** Absent on stdio, which keeps answering with MCP_PROTOCOL_VERSION unchanged. */
+  resources?: ResourceDef[];
+  /**
+   * Versions this server will echo back when the client asks for one of them
+   * (Streamable HTTP clients send the header on every request and 400 on a
+   * mismatch). Anything else falls back to MCP_PROTOCOL_VERSION.
+   */
+  protocolVersions?: string[];
 }
 
 /**
@@ -97,12 +117,18 @@ export async function dispatch(
     isNotification ? null : { jsonrpc: "2.0", id, error: { code, message } };
 
   switch (req.method) {
-    case "initialize":
+    case "initialize": {
+      const asked = req.params?.protocolVersion;
+      const version =
+        typeof asked === "string" && opts.protocolVersions?.includes(asked)
+          ? asked
+          : MCP_PROTOCOL_VERSION;
       return reply({
-        protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        protocolVersion: version,
+        capabilities: opts.resources ? { tools: {}, resources: {} } : { tools: {} },
         serverInfo: opts.serverInfo,
       });
+    }
 
     // Notifications the handshake sends. Acknowledged by returning null, not by
     // an empty result.
@@ -119,8 +145,37 @@ export async function dispatch(
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
+          ...(t._meta ? { _meta: t._meta } : {}),
         })),
       });
+
+    case "resources/list":
+      if (!opts.resources) return error(RpcError.methodNotFound, `method not found: ${req.method}`);
+      return reply({
+        resources: opts.resources.map((r) => ({
+          uri: r.uri,
+          name: r.name,
+          description: r.description,
+          mimeType: r.mimeType,
+        })),
+      });
+
+    case "resources/read": {
+      if (!opts.resources) return error(RpcError.methodNotFound, `method not found: ${req.method}`);
+      const uri = typeof req.params?.uri === "string" ? req.params.uri : null;
+      const res = opts.resources.find((r) => r.uri === uri);
+      if (!res) return error(RpcError.invalidParams, `unknown resource: ${uri}`);
+      return reply({
+        contents: [
+          {
+            uri: res.uri,
+            mimeType: res.mimeType,
+            text: res.text(),
+            ...(res._meta ? { _meta: res._meta } : {}),
+          },
+        ],
+      });
+    }
 
     case "tools/call": {
       const name = typeof req.params?.name === "string" ? req.params.name : null;
@@ -157,9 +212,7 @@ export async function dispatch(
  * Parse one line of input into a request, or return the error response to send.
  * Blank lines are ignored (`null` for both), since stdio framing produces them.
  */
-export function parseLine(
-  line: string,
-): { req: JsonRpcRequest } | { res: JsonRpcResponse } | null {
+export function parseLine(line: string): { req: JsonRpcRequest } | { res: JsonRpcResponse } | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
   let parsed: unknown;

@@ -16,6 +16,7 @@ import { cacheCommand } from "./commands/cache.ts";
 import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
+import { hubCommand } from "./commands/hub.ts";
 import { compareCommand } from "./commands/compare.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
@@ -1877,6 +1878,22 @@ program
         host: opts.host,
         open: opts.open,
       }),
+    );
+  });
+
+program
+  .command("hub")
+  .description(
+    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). One mobile-first page at / and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
+  )
+  .option("--dir <dir>", "The target repo's .parity/ directory", ".parity")
+  .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
+  .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
+  .option("--port <port>", "Port to bind", "4400")
+  .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
+  .action(async (opts) => {
+    process.exit(
+      await hubCommand({ dir: opts.dir, output: opts.output, host: opts.host, port: opts.port, token: opts.token }),
     );
   });
 

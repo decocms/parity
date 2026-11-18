@@ -1,0 +1,133 @@
+import { type ToolDef, fail, json } from "../mcp/rpc.ts";
+import { type ToolContext, createTools } from "../mcp/tools.ts";
+import {
+  addTask,
+  cards,
+  answerQuestion,
+  eventsTail,
+  huntSummary,
+  listTasks,
+  overview,
+  readQuestions,
+  roundText,
+  roundsList,
+} from "./data.ts";
+
+export const HUB_UI_URI = "ui://parity/hub";
+/** `text/html;profile=mcp-app` — the MCP Apps (SEP-1865) UI mime type. */
+export const HUB_UI_MIME = "text/html;profile=mcp-app";
+
+const NONE = { type: "object", properties: {}, additionalProperties: false } as const;
+const STR = { type: "string" } as const;
+const str = (a: Record<string, unknown>, k: string) =>
+  typeof a[k] === "string" ? (a[k] as string) : "";
+
+/**
+ * The hub's own tools plus the stdio set, unchanged. Only two of them write —
+ * `ANSWER_QUESTION` and `TASK_ADD` — and each appends one line to a file the
+ * loop already reads. The plan-mutating tools stay behind `allowWrites`, which
+ * the hub never turns on.
+ */
+export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
+  const dir = ctx.planDir;
+  return [
+    ...createTools(ctx),
+    {
+      name: "RUN_OVERVIEW",
+      description:
+        "One call for the whole run: phase, round and budget, last scores and verdict, running agents, open questions, task counts, and RUN STATE — `stopped`/`stale` means the loop is not progressing and a person should look. Opens the hub view in hosts that render MCP Apps.",
+      inputSchema: NONE,
+      _meta: { ui: { resourceUri: HUB_UI_URI }, "ui/resourceUri": HUB_UI_URI },
+      handler: () => json(overview(dir, ctx.output)),
+    },
+    {
+      name: "EVENTS_TAIL",
+      description:
+        "The newest events from events.jsonl. High-volume bookkeeping (work, measure, build, test…) is hidden unless `all` is true; `hidden` says how many were left out.",
+      inputSchema: {
+        type: "object",
+        properties: { limit: { type: "number" }, all: { type: "boolean" } },
+        additionalProperties: false,
+      },
+      handler: (a) =>
+        json(
+          eventsTail(dir, {
+            limit: typeof a.limit === "number" ? a.limit : undefined,
+            all: a.all === true,
+          }),
+        ),
+    },
+    {
+      name: "ROUNDS",
+      description:
+        "Without `name`, the rounds/*.md files, newest first. With `name`, that file's markdown text.",
+      inputSchema: { type: "object", properties: { name: STR }, additionalProperties: false },
+      handler: (a) => {
+        const name = str(a, "name");
+        if (!name) return json(roundsList(dir));
+        const t = roundText(dir, name);
+        return t === null
+          ? fail(`no round file ${name}`)
+          : { content: [{ type: "text", text: t }] };
+      },
+    },
+    {
+      name: "HUNT",
+      description:
+        "The hunter's findings for a round (default: the latest hunt/round-N.json): id, severity, title, class, disposition.",
+      inputSchema: { type: "object", properties: { round: STR }, additionalProperties: false },
+      handler: (a) => json(huntSummary(dir, str(a, "round") || undefined)),
+    },
+    {
+      name: "CARDS",
+      description:
+        "The work queue from migration.json (owner and hunter cards with severity) and the issues in the three newest qa/*.json files.",
+      inputSchema: NONE,
+      handler: () => json(cards(dir)),
+    },
+    {
+      name: "QUESTIONS",
+      description:
+        "Questions the run parked in questions.jsonl (last line per id), open and answered, with options and the default the run applied.",
+      inputSchema: NONE,
+      handler: () => json(readQuestions(dir)),
+    },
+    {
+      name: "ANSWER_QUESTION",
+      description:
+        "Answer an open parked question: one of its options, or free text. Appends the answer line `/parity:decide` writes; the running loop applies it on its next step. Writes questions.jsonl only.",
+      inputSchema: {
+        type: "object",
+        properties: { id: STR, answer: STR },
+        required: ["id", "answer"],
+        additionalProperties: false,
+      },
+      handler: (a) => {
+        const r = answerQuestion(dir, str(a, "id"), str(a, "answer"));
+        return r.ok ? json({ ok: true, id: str(a, "id") }) : fail(r.error);
+      },
+    },
+    {
+      name: "TASK_ADD",
+      description:
+        "Hand the run a task as the owner. It is appended to inbox.jsonl; the orchestrator decides the round (now or later, with a reason) and reports through task-status events. Writes inbox.jsonl only.",
+      inputSchema: {
+        type: "object",
+        properties: { text: STR },
+        required: ["text"],
+        additionalProperties: false,
+      },
+      handler: (a) => {
+        const r = addTask(dir, str(a, "text"), via);
+        return r.ok ? json({ ok: true, id: r.id, status: "sent" }) : fail(r.error);
+      },
+    },
+    {
+      name: "TASK_LIST",
+      description:
+        "Owner tasks, newest first, with the status from task-status events (sent until the loop acknowledges: received | queued | deferred | in-progress | done | dropped), plus round, reason and PR.",
+      inputSchema: NONE,
+      handler: () => json(listTasks(dir)),
+    },
+  ];
+}
