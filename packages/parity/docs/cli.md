@@ -47,6 +47,7 @@
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
+| `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -2664,3 +2665,25 @@ over `GET /api/intake/{schema,targets,detect?url=}` and `POST /api/intake/valida
 Brand autocomplete (typing a brand and getting the deco site) is not implemented here: the
 UI is meant to query deco's control plane `SITE_LIST` / `SITE_FLEET_LIST` through the hub,
 which holds the login. `src/intake/site-directory.ts` types that seam (`SiteDirectory`).
+
+### Starting a migration from an intake
+
+```
+parity migrate new --intake <file> [--root ~/migrations] [--name <slug>] [--plugin-dir <dir>] [--confirm-as <who>] [--dry-run]
+```
+
+Creates `<root>/<slug>/{source,target}` (slug: `--name`, else the brand, else the prod host),
+clones `source.repo` into `source/` and makes it read-only (`remote set-url --push origin no_push`,
+as on the migration machine), clones `target.repo` into `target/` (no target repo yet: an empty
+git tree, and `repo-setup` creates the remote), writes `target/.parity/intake.json` (with
+`source.dir` / `target.dir` filled in), and starts the tmux session `migration-<slug>` in
+`target/` running `claude --model opus --permission-mode auto --add-dir <root>/<slug> --add-dir <plugin dir>`.
+Once the pane shows a verified idle prompt (same rule as `parity task add`'s wake: never typed
+into a dialog or a busy screen) it types `/parity:migrate`; if the pane never goes idle the
+session stays up and the command says why, so you can type it yourself.
+
+It refuses when `<root>/<slug>` or the tmux session exists. `--dry-run` prints the plan and
+changes nothing. `--confirm-as <who>` stamps `autonomy.confirmedBy` (`who` and now): pass it
+only when a person has confirmed the contract summary; without it discovery still sends the
+contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
+a privileged action (it clones, writes and starts a process), so the hub must gate it.

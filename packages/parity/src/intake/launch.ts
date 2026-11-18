@@ -1,0 +1,197 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { paneState } from "../task/wake.ts";
+import { type Intake, parseIntake } from "./schema.ts";
+
+/**
+ * `parity migrate new` — start a migration from an intake: folders, clones, the
+ * intake file, and a tmux session running Claude Code that is sent
+ * `/parity:migrate` once its pane shows an idle prompt (the same verified-idle
+ * rule as the wake and the context restart: never type into a dialog).
+ *
+ * `planLaunch` is pure (no I/O besides existence checks through `Exec`), so a
+ * dry run and the real run share one plan and cannot drift. The hub calls
+ * `launchMigration` directly; it is a privileged action, so the hub gates it.
+ */
+export interface Step {
+  /** Human label, shown by --dry-run. */
+  what: string;
+  cmd: string[];
+  cwd?: string;
+}
+
+export interface LaunchPlan {
+  slug: string;
+  dir: string;
+  session: string;
+  sourceDir: string;
+  targetDir: string;
+  intake: Intake;
+  steps: Step[];
+}
+
+export interface LaunchOptions {
+  intake: unknown;
+  root?: string;
+  name?: string;
+  /** Stamp `autonomy.confirmedBy` (a person passed `--confirm-as`). */
+  confirmAs?: string;
+  pluginDir?: string;
+  now?: () => Date;
+}
+
+/** Injected so tests never touch tmux, git or the disk. */
+export interface Exec {
+  run(cmd: string[], cwd?: string): { status: number; stdout: string };
+  exists(path: string): boolean;
+}
+
+export const realExec: Exec = {
+  run(cmd, cwd) {
+    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, encoding: "utf8", timeout: 600_000 });
+    return { status: r.status ?? 1, stdout: r.stdout ?? "" };
+  },
+  exists: existsSync,
+};
+
+const shq = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+
+/** `acme/store` -> an https URL; anything else (URL, ssh, local path) is cloned as given. */
+export function cloneUrl(repo: string): string {
+  return /^[\w.-]+\/[\w.-]+$/.test(repo) && !existsSync(repo) ? `https://github.com/${repo}.git` : repo;
+}
+
+export function slugFor(intake: Intake, name?: string): string {
+  const raw = name ?? intake.site.brand ?? new URL(intake.site.prodUrl).hostname.replace(/^www\./, "");
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) throw new Error(`cannot derive a slug from "${raw}"; pass --name`);
+  return slug;
+}
+
+/** The plugin checkout: an explicit dir, or the nearest ancestor holding `.claude-plugin/plugin.json`. */
+export function findPluginDir(explicit?: string, from = import.meta.dirname): string | null {
+  if (explicit) return resolve(explicit);
+  for (let d = from; ; d = dirname(d)) {
+    if (existsSync(join(d, ".claude-plugin", "plugin.json"))) return d;
+    if (dirname(d) === d) return null;
+  }
+}
+
+export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
+  const { intake, errors } = parseIntake(opts.intake);
+  if (!intake) throw new Error(`invalid intake:\n${errors.join("\n")}`);
+  const pluginDir = findPluginDir(opts.pluginDir);
+  if (!pluginDir) throw new Error("cannot find the parity plugin directory; pass --plugin-dir");
+  const slug = slugFor(intake, opts.name);
+  const dir = resolve((opts.root ?? join(homedir(), "migrations")).replace(/^~(?=\/|$)/, homedir()), slug);
+  const session = `migration-${slug}`;
+  if (exec.exists(dir)) throw new Error(`${dir} already exists`);
+  if (exec.run(["tmux", "has-session", "-t", session]).status === 0)
+    throw new Error(`tmux session ${session} already exists`);
+
+  const sourceDir = join(dir, "source");
+  const targetDir = join(dir, "target");
+  const written: Intake = {
+    ...intake,
+    version: 1,
+    source: { ...intake.source, ...(intake.source?.repo ? { dir: sourceDir } : {}) },
+    target: { ...intake.target, dir: targetDir },
+    ...(opts.confirmAs
+      ? {
+          autonomy: {
+            ...intake.autonomy,
+            confirmedBy: { who: opts.confirmAs, at: (opts.now?.() ?? new Date()).toISOString() },
+          },
+        }
+      : {}),
+  };
+
+  const steps: Step[] = [{ what: "create the migration folder", cmd: ["mkdir", "-p", dir] }];
+  if (intake.source?.repo) {
+    steps.push(
+      { what: "clone the source", cmd: ["git", "clone", cloneUrl(intake.source.repo), sourceDir] },
+      // Read-only the way the PC sets it up: a push from the source checkout fails loudly.
+      { what: "make the source read-only", cmd: ["git", "-C", sourceDir, "remote", "set-url", "--push", "origin", "no_push"] },
+    );
+  }
+  steps.push(
+    intake.target?.repo
+      ? { what: "clone the target", cmd: ["git", "clone", cloneUrl(intake.target.repo), targetDir] }
+      : // No target repo yet is normal: repo-setup creates it (discovery.md). The tree only has to exist to hold .parity/.
+        { what: "init an empty target (repo-setup creates the remote)", cmd: ["git", "init", "-q", targetDir] },
+    { what: "write .parity/intake.json", cmd: ["write", join(targetDir, ".parity", "intake.json")] },
+  );
+  const claude = [
+    "claude",
+    "--model",
+    "opus",
+    "--permission-mode",
+    "auto",
+    "--add-dir",
+    dir,
+    "--add-dir",
+    pluginDir,
+  ];
+  steps.push(
+    {
+      what: "start the tmux session",
+      cmd: ["tmux", "new-session", "-d", "-s", session, "-c", targetDir, claude.map(shq).join(" ")],
+    },
+    { what: "send /parity:migrate once the pane is idle", cmd: ["tmux", "send-keys", "-t", session, "-l", "/parity:migrate"] },
+  );
+  return { slug, dir, session, sourceDir, targetDir, intake: written, steps };
+}
+
+export interface LaunchResult {
+  plan: LaunchPlan;
+  /** "sent" | why the command was not typed (the session is still up: type it yourself). */
+  migrate: string;
+}
+
+
+/** Type `/parity:migrate` into the session once two consecutive reads say idle. */
+async function sendWhenIdle(exec: Exec, session: string): Promise<string> {
+  const POLL_MS = Number(process.env.PARITY_LAUNCH_POLL_MS) || 1500;
+  const end = Date.now() + (Number(process.env.PARITY_LAUNCH_WAIT_MS) || 90_000);
+  let idle = 0;
+  while (Date.now() < end) {
+    await sleep(POLL_MS);
+    const cap = exec.run(["tmux", "capture-pane", "-p", "-t", session]);
+    if (cap.status !== 0) return "pane-gone";
+    const cur = /^(\d+) (\d+)\s*$/.exec(exec.run(["tmux", "display-message", "-p", "-t", session, "#{cursor_x} #{cursor_y}"]).stdout);
+    const st = paneState(cap.stdout, cur ? { x: Number(cur[1]), y: Number(cur[2]) } : undefined);
+    if (st === "dialog") return "dialog-open";
+    idle = st === "idle" ? idle + 1 : 0;
+    if (idle >= 2) {
+      if (exec.run(["tmux", "send-keys", "-t", session, "-l", "/parity:migrate"]).status !== 0) return "send-failed";
+      await sleep(400);
+      return exec.run(["tmux", "send-keys", "-t", session, "Enter"]).status === 0 ? "sent" : "send-failed";
+    }
+  }
+  return "pane-not-idle";
+}
+
+export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec): Promise<LaunchResult> {
+  const plan = planLaunch(opts, exec);
+  for (const step of plan.steps) {
+    if (step.cmd[0] === "write") {
+      const file = step.cmd[1] as string;
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(plan.intake, null, 2)}\n`);
+    } else if (step.what.startsWith("send ")) {
+      return { plan, migrate: await sendWhenIdle(exec, plan.session) };
+    } else {
+      const r = exec.run(step.cmd, step.cwd);
+      if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
+    }
+  }
+  return { plan, migrate: "not-run" };
+}
+
+export const readIntakeFile = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
