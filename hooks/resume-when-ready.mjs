@@ -41,6 +41,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { closeHalt } from "./lib/halts.mjs";
 import { paneState, parseCursor } from "./lib/pane.mjs";
 import { CLAUDE, spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
@@ -67,9 +68,12 @@ const pausedFile = process.argv[2];
 const parityDir = dirname(pausedFile);
 const read = () => JSON.parse(readFileSync(pausedFile, "utf8"));
 // Clearing the pid is what lets the next StopFailure spawn a new resumer.
-const release = () => {
+const release = (detail) => {
   const { pid, ...rest } = read();
   writeJsonAtomic(pausedFile, rest);
+  // Every way out of the wait ends the usage-limit halt; `detail` says when it did
+  // not end because the session came back. `watch` then opens `crash` if it did not.
+  if (rest.haltId) closeHalt(parityDir, rest.haltId, detail);
 };
 // `env` is the child's environment only; a token reaches it through here and
 // nowhere else.
@@ -110,7 +114,8 @@ const standDownIfNeeded = () => {
       : null;
   if (!reason) return;
   emit(parityDir, "resume-skipped", { reason });
-  if (existsSync(pausedFile)) release();
+  if (existsSync(pausedFile)) release(`resume-skipped: ${reason}`);
+  else if (paused.haltId) closeHalt(parityDir, paused.haltId, `resume-skipped: ${reason}`);
   process.exit(0);
 };
 // The resumer owns its pid (the hook writes none after the spawn, see on-limit).
@@ -167,7 +172,7 @@ for (;;) {
     break;
   if (Date.now() - started > DEADLINE_MS) {
     emit(parityDir, "resume-gave-up", { reason: "limit did not clear in 8h" });
-    release();
+    release("resume-gave-up: limit did not clear in 8h");
     process.exit(0);
   }
 }
@@ -194,14 +199,14 @@ while (paused.pane && !via) {
   }
   if (Date.now() - started > DEADLINE_MS) {
     emit(parityDir, "resume-gave-up", { reason: "pane never became idle in 8h" });
-    release();
+    release("resume-gave-up: pane never became idle in 8h");
     process.exit(0);
   }
   await sleep(PROBE_INTERVAL_MS);
 }
 if (paused.pane && !via && screen() !== null) {
   emit(parityDir, "resume-failed", { via: null, waitedMs: Date.now() - started });
-  release();
+  release("resume-failed");
   process.exit(0);
 }
 standDownIfNeeded();
@@ -224,4 +229,4 @@ if (!via) {
   if (run(CLAUDE, args, paused.cwd, process.env)) via = "claude --bg";
 }
 emit(parityDir, via ? "resumed" : "resume-failed", { via, waitedMs: Date.now() - started });
-release();
+release(via ? undefined : "resume-failed");

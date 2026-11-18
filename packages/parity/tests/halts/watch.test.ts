@@ -1,0 +1,200 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GAP_MS, type WatchDeps, watchStep } from "../../src/commands/watch.ts";
+import { haltIntervals, openHalts, readEvents } from "../../src/halts.ts";
+
+const T0 = Date.parse("2026-11-18T12:00:00Z");
+const MIN = 60_000;
+
+function setup(phase = "triage") {
+  const target = mkdtempSync(join(tmpdir(), "parity-watch-"));
+  const dir = join(target, ".parity");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase }));
+  return { target, dir };
+}
+// `at` is the clock; uptime defaults to "up for days", so a boot never fires by accident.
+const deps = (o: Partial<WatchDeps> & { at: number }): WatchDeps => ({
+  live: () => true,
+  pane: () => null,
+  uptimeMs: () => 10 * 24 * 60 * MIN,
+  now: () => o.at,
+  ...o,
+});
+const types = (dir: string) => readEvents(dir).map((e) => e.type);
+// The halt library stamps events with the real clock; pin it to the step's clock so durations are exact.
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
+afterEach(() => vi.useRealTimers());
+const run = (s: { target: string; dir: string }, d: WatchDeps, extra = {}) => {
+  vi.setSystemTime(d.now());
+  return watchStep({ dir: s.dir, target: s.target, ...extra }, d);
+};
+
+describe("parity watch", () => {
+  it("a live session records a heartbeat", () => {
+    const s = setup();
+    const r = run(s, deps({ at: T0 }));
+    expect(r).toMatchObject({ live: true, heartbeat: true });
+    expect(types(s.dir)).toEqual(["heartbeat"]);
+  });
+
+  it("is idempotent: two runs in the same minute write one heartbeat", () => {
+    const s = setup();
+    run(s, deps({ at: T0 }));
+    const second = run(s, deps({ at: T0 + 20_000 }));
+    expect(second.heartbeat).toBe(false);
+    expect(types(s.dir).filter((t) => t === "heartbeat")).toHaveLength(1);
+    run(s, deps({ at: T0 + MIN }));
+    expect(types(s.dir).filter((t) => t === "heartbeat")).toHaveLength(2);
+  });
+
+  it("a login error on the pane opens an auth halt once, and ends it when the screen is clean", () => {
+    const s = setup();
+    const bad = deps({ at: T0, pane: () => "> hi\nNot logged in · Please run /login" });
+    run(s, bad, { tmux: "migration" });
+    run(s, { ...bad, now: () => T0 + MIN }, { tmux: "migration" });
+    expect(readEvents(s.dir).filter((e) => e.type === "halt-start")).toHaveLength(1);
+    expect(openHalts(readEvents(s.dir))[0]?.reason).toBe("auth");
+    run(s, deps({ at: T0 + 2 * MIN, pane: () => "all good" }), { tmux: "migration" });
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({
+      reason: "auth",
+      durationMs: 2 * MIN,
+    });
+  });
+
+  it("false positive: a screen that merely mentions login in prose is not auth", () => {
+    const s = setup();
+    run(s, deps({ at: T0, pane: () => "I fixed the logged-in header and the oauth redirect" }), {
+      tmux: "m",
+    });
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+  });
+
+  it("no session in phase triage opens a crash; the heartbeat coming back ends it", () => {
+    const s = setup("triage");
+    const r = run(s, deps({ at: T0, live: () => false }));
+    expect(r.opened).toEqual(["crash"]);
+    run(s, deps({ at: T0, live: () => false })); // again: still one
+    expect(readEvents(s.dir).filter((e) => e.type === "halt-start")).toHaveLength(1);
+    run(s, deps({ at: T0 + 3 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    expect(readEvents(s.dir).find((e) => e.type === "halt-end")?.durationMs).toBe(3 * MIN);
+  });
+
+  it("no session when the phase is done is not a crash", () => {
+    const s = setup("done");
+    run(s, deps({ at: T0, live: () => false }));
+    expect(readEvents(s.dir)).toEqual([]);
+  });
+
+  it("no session while a usage-limit or owner wait is open is not a crash", () => {
+    const s = setup();
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      `${JSON.stringify({ ts: new Date(T0).toISOString(), type: "halt-start", haltId: "h1", reason: "waiting-owner" })}\n`,
+    );
+    run(s, deps({ at: T0 + MIN, live: () => false }));
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toEqual(["waiting-owner"]);
+  });
+
+  it("a platform that cannot detect sessions decides nothing and says so", () => {
+    const s = setup();
+    const r = run(s, deps({ at: T0, live: () => null }));
+    expect(readEvents(s.dir)).toEqual([]);
+    expect(r.notes.join(" ")).toMatch(/cannot detect/);
+  });
+
+  it("a heartbeat gap nothing explains becomes a closed unknown halt of the gap's length", () => {
+    const s = setup();
+    run(s, deps({ at: T0 }));
+    const gap = GAP_MS + 7 * MIN;
+    run(s, deps({ at: T0 + gap }));
+    const intervals = haltIntervals(readEvents(s.dir), T0 + gap);
+    expect(intervals).toEqual([{ reason: "unknown", startMs: T0, endMs: T0 + gap }]);
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    run(s, deps({ at: T0 + gap + MIN })); // not counted twice
+    expect(readEvents(s.dir).filter((e) => e.type === "halt-start")).toHaveLength(1);
+  });
+
+  it("a short gap (cron hiccup) is not a halt", () => {
+    const s = setup();
+    run(s, deps({ at: T0 }));
+    run(s, deps({ at: T0 + GAP_MS - MIN }));
+    expect(types(s.dir)).toEqual(["heartbeat", "heartbeat"]);
+  });
+
+  it("a gap already covered by a halt is not also unknown", () => {
+    const s = setup();
+    run(s, deps({ at: T0 }));
+    run(s, deps({ at: T0 + MIN, live: () => false })); // crash opens
+    run(s, deps({ at: T0 + 20 * MIN })); // back
+    expect(haltIntervals(readEvents(s.dir), T0 + 20 * MIN).map((h) => h.reason)).toEqual(["crash"]);
+  });
+
+  it("a reboot records machine-up and a closed machine-down for the gap since the last heartbeat", () => {
+    const s = setup();
+    run(s, deps({ at: T0 }));
+    const now = T0 + 3 * 60 * MIN;
+    // Booted 5 minutes ago; the session is not back yet (migration-ensure is about to start it).
+    const d = deps({ at: now, live: () => false, uptimeMs: () => 5 * MIN });
+    run(s, d);
+    run(s, { ...d, now: () => now + MIN, uptimeMs: () => 6 * MIN }); // next minute: not a second boot
+    const up = readEvents(s.dir).filter((e) => e.type === "machine-up");
+    expect(up).toHaveLength(1);
+    expect(up[0]?.downSince).toBe(new Date(T0).toISOString());
+    const down = haltIntervals(readEvents(s.dir), now).find((h) => h.reason === "machine-down");
+    expect(down).toEqual({ reason: "machine-down", startMs: T0, endMs: now - 5 * MIN });
+    // The absence after boot is a crash until the session returns; it does not overlap machine-down.
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toEqual(["crash"]);
+    run(s, deps({ at: now + 2 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    expect(
+      readEvents(s.dir).filter((e) => e.type === "halt-start" && e.reason === "unknown"),
+    ).toEqual([]);
+  });
+
+  it("--boot with no heartbeat history says the machine came up and invents no downtime", () => {
+    const s = setup();
+    run(s, deps({ at: T0, uptimeMs: () => MIN }), { boot: true });
+    expect(types(s.dir)).toEqual(["machine-up", "heartbeat"]);
+    expect(readEvents(s.dir)[0]).not.toHaveProperty("downSince");
+  });
+
+  it("a usage-limit halt whose resumer died (reboot) is closed, not left running", () => {
+    const s = setup();
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      `${JSON.stringify({ ts: new Date(T0).toISOString(), type: "halt-start", haltId: "h1", reason: "usage-limit" })}\n`,
+    );
+    writeFileSync(
+      join(s.dir, "paused.json"),
+      JSON.stringify({ at: new Date(T0).toISOString(), pid: 2 ** 22 - 3 }),
+    );
+    run(s, deps({ at: T0 + 5 * MIN }));
+    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({
+      reason: "usage-limit",
+      detail: "resumer gone",
+    });
+  });
+
+  it("an owner wait ends at the progress event's time, found on a later pass", () => {
+    const s = setup();
+    const line = (o: object) => `${JSON.stringify(o)}\n`;
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      line({
+        ts: new Date(T0).toISOString(),
+        type: "halt-start",
+        haltId: "w1",
+        reason: "waiting-owner",
+      }) + line({ ts: new Date(T0 + 30 * MIN).toISOString(), type: "agent-stop" }),
+    );
+    run(s, deps({ at: T0 + 90 * MIN }));
+    const end = readEvents(s.dir).find((e) => e.type === "halt-end");
+    expect(end?.durationMs).toBe(30 * MIN);
+    expect(readFileSync(join(s.dir, "watch.json"), "utf8")).toContain("lastHeartbeat");
+  });
+});

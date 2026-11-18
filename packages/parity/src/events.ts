@@ -10,6 +10,7 @@
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { afterEmit } from "./halts.ts";
 
 /** A recorded migration event. `type` groups it; the rest is free-form data. */
 export interface MigrationEvent {
@@ -29,6 +30,7 @@ export function emitEvent(dir: string, type: string, data: Record<string, unknow
     mkdirSync(dirname(file), { recursive: true });
     const event: MigrationEvent = { ts: new Date().toISOString(), type, ...data };
     appendFileSync(file, `${JSON.stringify(event)}\n`);
+    afterEmit(dir, type, data);
   } catch {
     /* an activity-log write must never break the command that emitted it */
   }

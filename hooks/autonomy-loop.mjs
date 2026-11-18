@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { commentMessage } from "./lib/cards.mjs";
 import { lastContextTokens } from "./lib/context.mjs";
 import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
+import { settleWaitingOwner } from "./lib/halts.mjs";
 import { decide } from "./lib/loop.mjs";
 import { CLAUDE } from "./lib/spawn-claude.mjs";
 import { HANDOVER, HANDOVER_INSTRUCTION, SUMMARY_INSTRUCTION, decideRestart, restartConfig, summaryDue } from "./lib/restart.mjs";
@@ -197,6 +198,10 @@ try {
   } catch {
     /* no log yet */
   }
+
+  // Progress that bypassed `emit` (agent-stop comes from the lifecycle hook) still
+  // ends an owner wait; settle it here so the halt is not left open until watch.
+  settleWaitingOwner(parityDir, events);
 
   // A resumer (on-limit.mjs) with a live pid is waiting out a usage limit; it
   // will bring the session back, so this hook has nothing to add.

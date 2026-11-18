@@ -7,6 +7,7 @@ import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
+import { openHalts } from "../halts.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { pairRuns, parseEvents } from "../timeline/compute.ts";
@@ -108,7 +109,19 @@ export interface RunState {
   reason: string | null;
   /** For `waiting`: the agent the turn is waiting on. */
   waitingFor?: { agent: string; task: string; ageMin: number };
+  /** Halts still open (`halt-start` with no `halt-end`), in plain words. Absent when none. */
+  halts?: { reason: string; sinceMin: number; sentence: string }[];
 }
+
+const HALT_SENTENCES: Record<string, string> = {
+  "usage-limit": "stopped on the account's usage limit",
+  auth: "the session is logged out",
+  "machine-down": "the machine was down",
+  "waiting-owner": "waiting for the owner",
+  ci: "waiting for CI",
+  crash: "no session is running",
+  unknown: "stopped for a reason nobody recorded",
+};
 
 /** Quiet this long with no stop marker still reads as running (an agent can think a while). */
 const ACTIVE_MINUTES = 20;
@@ -141,6 +154,16 @@ function stopSentence(e: MigrationEvent): string {
  * relevant thing, with nothing alive behind it, is an alert.
  */
 export function runState(events: MigrationEvent[], now = Date.now()): RunState {
+  const state = runStateBase(events, now);
+  const halts = openHalts(events).map((h) => ({
+    reason: h.reason,
+    sinceMin: Math.max(0, Math.round((now - h.startMs) / 60000)),
+    sentence: `${HALT_SENTENCES[h.reason] ?? h.reason}${h.resetAt ? ` until ${h.resetAt}` : ""}`,
+  }));
+  return halts.length ? { ...state, halts } : state;
+}
+
+function runStateBase(events: MigrationEvent[], now: number): RunState {
   const last = events[events.length - 1];
   if (!last)
     return {

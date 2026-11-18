@@ -45,6 +45,7 @@ import { driftCommand } from "./commands/drift.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { watchCommand } from "./commands/watch.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
@@ -1136,6 +1137,20 @@ program
   )
   .action((type, opts) => {
     process.exit(eventCommand(type, opts));
+  });
+
+program
+  .command("watch")
+  .description(
+    "One idempotent step of the outside watcher: record a heartbeat while a claude session runs in the target, and open/close halts (auth, crash, machine-down, unknown) in events.jsonl. Run it from cron every minute and at boot.",
+  )
+  .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+  .option("--target <dir>", "Directory a live session's cwd must be in or under (default: parent of --dir)")
+  .option("--tmux <session>", "tmux session to read for login errors")
+  .option("--boot", "This run is the first after a boot", false)
+  .option("--json", "Emit the step's result as JSON", false)
+  .action((opts) => {
+    process.exit(watchCommand(opts));
   });
 
 program

@@ -6,6 +6,7 @@
 
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { afterEmit } from "./halts.mjs";
 
 export function findState(startDir) {
   let dir = startDir;
@@ -45,6 +46,7 @@ export function emit(parityDir, type, data = {}) {
   } catch {
     /* an activity-log write must never break the hook that emitted it */
   }
+  afterEmit(parityDir, type, data);
 }
 
 // Whether the resumer will go back in through the Conductor API (cloud
