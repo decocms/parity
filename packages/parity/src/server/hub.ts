@@ -1,10 +1,11 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dirExists, eventsBackfill, roundText } from "../hub/data.ts";
+import { dirExists, eventsBackfill, hubOverview, roundText } from "../hub/data.ts";
+import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { HUB_HTML } from "../hub/ui.ts";
 import { type JsonRpcResponse, dispatch, parseLine } from "../mcp/rpc.ts";
@@ -311,6 +312,18 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       }
     }
 
+    // A saved shot, by the name `/api/shot` returned. Nothing else under hub-shots is reachable.
+    const shotName = /^\/hub-shots\/(s-[\w-]+\.png)$/.exec(path)?.[1];
+    if (shotName && (req.method === "GET" || req.method === "HEAD")) {
+      const f = join(opts.dir, "hub-shots", shotName);
+      if (!existsSync(f)) return sendJson(res, 404, { error: "no such shot" });
+      return void res
+        .writeHead(200, { "content-type": "image/png", "cache-control": "no-store" })
+        .end(readFileSync(f));
+    }
+
+    if (path === "/api/shot" && req.method === "POST") return shot(req, res);
+
     // The compare panes. Fetches the prod and candidate hosts and nothing else, and never
     // forwards the hub's own credentials (cookie, bearer) to them.
     if (path === "/proxy") {
@@ -385,6 +398,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           ? { status: 200, body: o }
           : { status: 404, body: { error: "no migration.json or plan in this dir" } };
       }
+      case "/api/hub":
+        return { status: 200, body: hubOverview(opts.dir, output) };
       case "/api/events":
         return { status: 200, body: eventsBackfill(opts.dir) };
       case "/api/embeddable":
@@ -408,6 +423,43 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         return cockpitApi(path, params, cockpitCtx);
       default:
         return null;
+    }
+  }
+
+  /**
+   * The one write that is not an append to a file the loop reads: a screenshot of the spot, so an
+   * owner task can point at it. It drives a headless browser, so it takes only URLs on the proxy's
+   * allow-list, a bounded selector and a known viewport, and writes only `hub-shots/s-*.png`.
+   */
+  async function shot(req: IncomingMessage, res: ServerResponse) {
+    if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+      return sendJson(res, 415, { error: "content-type must be application/json" });
+    }
+    let body: Record<string, Record<string, unknown> | string | undefined>;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const side = (k: "prod" | "cand") => {
+      const v = body[k];
+      if (!v || typeof v !== "object" || typeof v.url !== "string") return null;
+      if (!proxyHosts.has(hostOf(v.url) ?? "")) return null;
+      const sel = typeof v.selector === "string" ? v.selector.slice(0, 500) : undefined;
+      return { url: v.url, selector: sel || undefined };
+    };
+    const prod = side("prod");
+    const cand = side("cand");
+    const viewport = SHOT_VIEWPORTS.find((v) => v === body.viewport) as ShotViewport | undefined;
+    if (!prod || !cand || !viewport) {
+      return sendJson(res, 400, { error: "need prod and cand urls on the configured hosts and a viewport" });
+    }
+    try {
+      const id = `s-${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+      const screenshot = await shootPair(opts.dir, id, { prod, cand }, viewport);
+      return sendJson(res, 200, { screenshot });
+    } catch (e) {
+      return sendJson(res, 502, { error: `could not take the screenshot: ${(e as Error).message}` });
     }
   }
 

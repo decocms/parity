@@ -40,19 +40,78 @@ describe("hub data", () => {
       events(ev(2, "phase-change"), ev(1, "commit"));
       expect(runState(parse(), NOW).status).toBe("running");
     });
-    it("is stale when the last event is old", () => {
+    const agentStart = (min: number, id: string, agent = "parity:qa", task = "QA the PDP") =>
+      ev(min, "agent-start", { id, agent, task });
+    it("is stopped when the log has been silent for twice the activity window", () => {
       events(ev(120, "commit"));
       const s = runState(parse(), NOW);
-      expect(s.status).toBe("stale");
+      expect(s.status).toBe("stopped");
       expect(s.reason).toContain("120 min");
     });
-    it("is stopped after loop-stop even when the stop is recent, and names the reason", () => {
-      events(ev(5, "commit"), ev(1, "loop-stop", { reason: "budget" }), ev(0, "agent-stop"));
+    it("a quiet stretch inside the window is still running", () => {
+      events(ev(30, "commit"));
+      expect(runState(parse(), NOW).status).toBe("running");
+    });
+    it("names a hard stop in words, with no timestamp, while it is the last thing", () => {
+      events(ev(5, "commit"), ev(1, "loop-stop", { reason: "fix-round-budget" }), ev(0, "agent-stop"));
       const s = runState(parse(), NOW);
       expect(s.status).toBe("stopped");
-      expect(s.reason).toContain("budget");
+      expect(s.reason).toBe("round budget spent");
+      expect(s.reason).not.toMatch(/\d{4}-\d\d-\d\d/);
     });
-    it("stale-background is an alert too, and a later real event clears it", () => {
+    it("stalled and run-parked read as sentences too", () => {
+      events(ev(5, "commit"), ev(1, "stalled"));
+      expect(runState(parse(), NOW).reason).toBe("no progress in several turns");
+      events(ev(5, "commit"), ev(1, "run-parked", { reason: "hard-stop" }));
+      expect(runState(parse(), NOW)).toMatchObject({ status: "stopped" });
+    });
+    it("the real sequence: loop-stop background-work, then work ten seconds later, is RUNNING", () => {
+      const t = NOW - 5 * 60000;
+      const at = (ms: number, type: string, extra: Record<string, unknown> = {}) =>
+        JSON.stringify({ ts: new Date(t + ms).toISOString(), type, ...extra });
+      events(
+        at(0, "loop-stop", { reason: "background-work", round: 8, phase: "triage" }),
+        at(10_000, "work"),
+      );
+      expect(runState(parse(), NOW)).toMatchObject({ status: "running", reason: null });
+    });
+    it("loop-stop background-work with an agent still open is WAITING, naming the agent", () => {
+      events(ev(40, "commit"), agentStart(30, "a1", "parity:hunter", "Round 8 hunter pass"), ev(25, "loop-stop", { reason: "background-work" }));
+      const s = runState(parse(), NOW);
+      expect(s.status).toBe("waiting");
+      expect(s.reason).toContain("parity:hunter");
+      expect(s.reason).toContain("Round 8 hunter pass");
+      expect(s.waitingFor?.ageMin).toBe(30);
+    });
+    it("false positive: waiting is not an alert even after hours, while the agent is genuinely open", () => {
+      events(agentStart(90, "a1"), ev(80, "loop-stop", { reason: "background-work" }));
+      expect(runState(parse(), NOW).status).toBe("waiting");
+    });
+    it("loop-stop background-work whose agent already stopped is STOPPED once the window passes", () => {
+      events(
+        ev(70, "commit"),
+        agentStart(60, "a1"),
+        ev(55, "loop-stop", { reason: "background-work" }),
+        ev(50, "agent-stop", { id: "a1" }),
+      );
+      // the agent reporting back is activity, but 50 min of silence after it is not a live run
+      expect(runState(parse(), NOW).status).toBe("stopped");
+    });
+    it("a stop followed by a restart is running; agent bookkeeping after a HARD stop is not a restart", () => {
+      events(ev(8, "commit"), ev(5, "loop-stop", { reason: "stalled" }), ev(4, "phase-change"));
+      expect(runState(parse(), NOW).status).toBe("running");
+      events(ev(8, "commit"), ev(5, "loop-stop", { reason: "stalled" }), ev(4, "agent-stop"));
+      expect(runState(parse(), NOW).status).toBe("stopped");
+    });
+    it("paused without a later resumed is PAUSED; resumed, or work past it, clears it", () => {
+      events(ev(30, "commit"), ev(25, "paused", { attempts: 1 }));
+      const s = runState(parse(), NOW);
+      expect(s.status).toBe("paused");
+      expect(s.reason).toContain("usage limit");
+      events(ev(30, "commit"), ev(25, "paused"), ev(5, "resumed"));
+      expect(runState(parse(), NOW).status).toBe("running");
+    });
+    it("stale-background is an alert, and a later real event clears it", () => {
       events(ev(5, "stale-background"));
       expect(runState(parse(), NOW).status).toBe("stopped");
       events(ev(5, "stale-background"), ev(1, "resumed"));
@@ -60,6 +119,39 @@ describe("hub data", () => {
     });
     it("never reads an empty log as healthy", () => {
       expect(runState([], NOW).status).toBe("no-events");
+    });
+  });
+
+  describe("agents running (the Stop hook's rule: this session, younger than 3h)", () => {
+    const start = (min: number, id: string, session: string, agent = "parity:qa") =>
+      ev(min, "agent-start", { id, agent, task: `task ${id}`, session });
+    it("3 phantoms from older sessions and 1 fresh agent: 1 running, 3 lost", () => {
+      events(
+        start(1441, "p1", "old-1"),
+        start(900, "p2", "old-2", "parity:fixer"),
+        start(300, "p3", "old-2", "parity:runner"),
+        ev(20, "commit", { session: "live" }),
+        start(5, "f1", "live", "parity:hunter"),
+      );
+      const o = overview(dir, undefined, NOW);
+      expect(o.agents.map((a) => a.agent)).toEqual(["parity:hunter"]);
+      expect(o.lostAgents).toBe(3);
+    });
+    it("an agent of the live session older than the stale bound is lost too", () => {
+      events(ev(300, "commit", { session: "live" }), start(250, "x", "live"), ev(1, "work", { session: "live" }));
+      const o = overview(dir, undefined, NOW);
+      expect(o.agents).toEqual([]);
+      expect(o.lostAgents).toBe(1);
+    });
+    it("a stopped agent is neither running nor lost", () => {
+      events(start(30, "s", "live"), ev(20, "agent-stop", { id: "s", session: "live" }));
+      const o = overview(dir, undefined, NOW);
+      expect([o.agents.length, o.lostAgents]).toEqual([0, 0]);
+    });
+    it("a log whose events name no session falls back to the age bound alone", () => {
+      events(ev(10, "agent-start", { id: "n", agent: "parity:qa", task: "t" }), ev(500, "agent-start", { id: "m", agent: "parity:qa", task: "t" }));
+      const o = overview(dir, undefined, NOW);
+      expect([o.agents.length, o.lostAgents]).toEqual([1, 1]);
     });
   });
 

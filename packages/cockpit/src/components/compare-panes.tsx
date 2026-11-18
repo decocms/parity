@@ -22,6 +22,8 @@ import {
   matchSignature,
   signatureOf,
 } from "../../../parity/src/engine/pair.ts";
+import { base } from "../lib/hub.ts";
+import type { Resolved } from "../lib/resolve.ts";
 
 /** Logical device frames — fixed pixel sizes scaled to fit, à la Studio's preview.
  *  The SAME sizes as parity's VIEWPORT_PRESETS (engine/browser.ts: Pixel 7,
@@ -56,8 +58,20 @@ export interface AnchoredNote {
   context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
 }
 
+/** A click turned into a task's starting point: where, on which side, in which component. */
+export interface TaskPick {
+  side: Side;
+  /** The clicked element's selector on its own side; `counterpart` is the other side's. */
+  selector: string;
+  counterpart: string | null;
+  device: Device;
+  /** The plan component the click resolved to, or null (outside any component). */
+  resolved: Resolved | null;
+}
+
 /** Where a click landed, in viewport coordinates, plus what it hit. */
 interface Pick {
+  resolved?: Resolved | null;
   side: Side;
   selector: string;
   x: number;
@@ -76,7 +90,7 @@ interface Pick {
 function frameSrc(url: string, device: Device): string {
   if (!/^https?:\/\//.test(url)) return url;
   const vp = device === "desktop" ? "" : "&viewport=mobile";
-  return `/proxy?url=${encodeURIComponent(url)}${vp}`;
+  return `${base()}/proxy?url=${encodeURIComponent(url)}${vp}`;
 }
 
 /** Host shown in each frame's chrome bar. */
@@ -131,6 +145,8 @@ interface PaneProps {
   focus: string | null;
   onScroll: (from: Side, top: number, left: number) => void;
   onPick: (pick: Pick) => void;
+  /** Maps a clicked element to a plan component (cand clicks also try the prod counterpart). */
+  resolve?: (el: Element) => Resolved | null;
   onEnter: (side: Side) => void;
 }
 
@@ -152,7 +168,7 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, onEnter }: PaneProps) {
+function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
@@ -260,7 +276,9 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
       const at = (snap: PairSnapshot, u: string): ElementSnapshot => ({ ...snap, url: u, viewport: { ...snap.viewport, scale } });
       const context: Pick["context"] = { [side]: at(sig.snapshot, url) };
       if (match) context[other] = at(match.snapshot, otherUrl);
+      const resolved = resolve?.(target) ?? (side === "cand" && found ? resolve?.(found) ?? null : null);
       onPick({
+        resolved,
         context,
         side,
         selector: sig.snapshot.selector,
@@ -275,7 +293,7 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
       doc.getElementById(STYLE_ID)?.remove();
       doc.removeEventListener("click", onClick, true);
     };
-  }, [annotate, frameRef, otherRef, otherUrl, url, onPick, scale, side]);
+  }, [annotate, frameRef, otherRef, otherUrl, url, onPick, resolve, scale, side]);
 
   return (
     <div
@@ -437,6 +455,8 @@ function ComparePanesImpl({
   onPaired,
   pickSide = null,
   onPickElement,
+  resolve,
+  onTaskPick,
 }: {
   prodUrl: string;
   candUrl: string;
@@ -451,13 +471,17 @@ function ComparePanesImpl({
   /** While set, a click on this side picks the element instead of opening a note. */
   pickSide?: Side | null;
   onPickElement?: (side: Side, r: PairResult) => void;
+  /** With `onTaskPick`, an annotate click reports a task starting point instead of opening a note card. */
+  resolve?: (el: Element) => Resolved | null;
+  onTaskPick?: (p: TaskPick) => void;
 }) {
-  const [device, setDevice] = useState<Device>("desktop");
+  const [device, setDevice] = useState<Device>(() => (window.innerWidth < 768 ? "mobile" : "desktop"));
   // Bugs live at breakpoints between the presets (a grid that wraps at 1280
   // and not at 1440). The note records the real width; `parity section --task`
   // replays it exactly.
   const [width, setWidth] = useState<number | null>(null);
-  const [compare, setCompare] = useState(true);
+  // A phone shows one side at a time (switch with the prod/cand control); two 195px panes tell nothing.
+  const [compare, setCompare] = useState(() => window.innerWidth >= 768);
   const [single, setSingle] = useState<Side>("cand");
   const [synced, setSynced] = useState(true);
   const [annotate, setAnnotate] = useState(false);
@@ -508,9 +532,19 @@ function ComparePanesImpl({
         });
         return;
       }
+      if (onTaskPick) {
+        onTaskPick({
+          side: p.side,
+          selector: p.selector,
+          counterpart: p.counterpart,
+          device,
+          resolved: p.resolved ?? null,
+        });
+        return;
+      }
       setPick(p);
     },
-    [pickSide, onPickElement],
+    [pickSide, onPickElement, onTaskPick, device],
   );
 
   // Pair once both frames are loaded: the element on its side, then its
@@ -772,6 +806,7 @@ function ComparePanesImpl({
             focus={focusSelector}
             onScroll={onScroll}
             onPick={handlePick}
+            resolve={resolve}
             onEnter={(s) => {
               driver.current = s;
             }}
@@ -792,6 +827,7 @@ function ComparePanesImpl({
             focus={focusSelector}
             onScroll={onScroll}
             onPick={handlePick}
+            resolve={resolve}
             onEnter={(s) => {
               driver.current = s;
             }}

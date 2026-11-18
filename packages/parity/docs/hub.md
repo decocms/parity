@@ -15,6 +15,26 @@ One server, two faces:
   would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
   `/api/reindex`, `/api/settings`, PRs — answers 404. `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).
+  Screens (bottom tabs on a phone): **Overview** (a STOPPED / PAUSED / STALE banner with the
+  `loop-stop` reason; the phase stepper over the whole migration, marked from `phase-change`
+  events; inside a fix round, the round stepper triage → fix → closing measurement → hunt →
+  handover with how long the step has run and the agents on it with their component and page;
+  one card per round from the orchestrator's `round-summary` event, or `rounds/<n>.md` when
+  there is none; score trend; Components and Pages bars split verified · done · accepted
+  (as-is / upgrade) · skipped · remaining), **Components** (a board by status; cards move on
+  `status` events, the agent on a card is badged from `agent-start`'s `component`, filter by
+  page), **Pages** (settled share per page), **Side by side** (below), **Tasks** (owner tasks:
+  sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
+  (events, the hunter's findings).
+- **Side by side → task.** Press *Annotate* and click an element on either side. The click
+  resolves to a plan component: the nearest `[data-section]` / `[data-manifest-key]` whose type
+  the plan knows (`liveType`, or the name the manifest key spells), else the deepest ancestor a
+  component selector matches; a click on the candidate that resolves to nothing tries the
+  prod counterpart; outside every component the task simply has none. The *Create task* panel
+  is prefilled (component, page, selector, side, viewport), shows what the board and inbox
+  already say about that component, and attaches one PNG of both sides taken by
+  `POST /api/shot` (headless browser, only the prod and cand hosts, saved as
+  `.parity/hub-shots/s-<id>.png` and referenced in the inbox line).
 - **`/lite`** — the earlier mobile-first page (also the MCP App until the app build replaces it): run header (phase, stage, round and fix budget, score
   and the last few scores, the latest saved run's verdict), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
@@ -27,11 +47,12 @@ One server, two faces:
 
 ## What it can change
 
-Two appends, nothing else:
+Two appends and one screenshot, nothing else:
 
 | Action | Writes | Format |
 | --- | --- | --- |
-| owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` |
+| owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
+| screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
 
 It never starts a run, opens a PR or edits the plan; the plan-mutating MCP tools
@@ -82,7 +103,13 @@ responses, `202` for notifications, `405` for `GET`, no session id.
 
 ## MCP App
 
-`resources/read ui://parity/hub` returns the page as `text/html;profile=mcp-app`;
+The MCP App is the lite page, not the React build: no single-file bundler is vendored and the
+app has no network of its own inside a host, so the React screens would need a second transport.
+Its first view is the same Overview (`RUN_OVERVIEW` now returns the phase and round steppers, the
+agents with their component, and the round feed), followed by tasks, questions, events and the
+hunter. Side by side is a web-only screen.
+
+`resources/read ui://parity/hub` returns the lite page as `text/html;profile=mcp-app`;
 `RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). Inside a
 host the page does `ui/initialize` over `postMessage` and reads and writes through
 `tools/call` — it needs no network of its own, so no CSP domains are declared.

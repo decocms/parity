@@ -17,6 +17,10 @@ export interface Run {
   agentId?: string;
   task: string;
   page?: string;
+  /** The card the dispatch named (`target: component=…`); absent when the agent has no single target. */
+  component?: string;
+  /** The Claude Code session that dispatched it, when the hook recorded one. */
+  session?: string;
   phase?: string;
   startMs: number;
   stopMs?: number;
@@ -132,6 +136,8 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
       agentId: id ? [...byAgentId].find(([, v]) => v === id)?.[0] : undefined,
       task: str(e.task) ?? "",
       page: str(e.page),
+      component: str(e.component),
+      session: str(e.session),
       phase: str(e.phase),
       startMs: ms(e),
     };
