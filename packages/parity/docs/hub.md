@@ -153,9 +153,100 @@ question) and by the host allow-list.
   refused (the MCP spec requires Origin validation). Without a token, the `Host` header
   must be loopback (DNS rebinding).
 - It is **plain HTTP**: on a shared network anyone who sees the token (or the cookie) can
-  read the run and send it tasks. Home network only, until the tunnel step (Cloudflare
-  Tunnel + Access) puts TLS and identity in front.
+  read the run and send it tasks. Home network only, until you put TLS and identity
+  in front: see [Reach the hub from anywhere](#reach-the-hub-from-anywhere).
 - It serves what is in `.parity/`; do not point `--dir` at a directory holding secrets.
+
+## Reach the hub from anywhere
+
+The hub speaks plain HTTP with a shared token. To open it from a phone off the home network, put
+a Cloudflare Tunnel (TLS, no inbound port) and a Cloudflare Access application (email login) in
+front. Access goes **in front of** the token, not instead of it: the token is one string in a URL
+that ends up in browser history and screenshots, while Access gives per-person identity,
+one-time-PIN or SSO login, revocation and an audit log. The hub still requires its token on
+every path Access does not cover (LAN, CLI, `claude mcp add`).
+
+Do not use a quick tunnel (`cloudflared tunnel --url ...`) for anything but a connectivity
+smoke test: it publishes a random `trycloudflare.com` URL with **no Access**, so only the token
+stands between the internet and the run.
+
+### 1. Install `cloudflared` (no sudo)
+
+```bash
+mkdir -p ~/.local/bin && curl -fsSL -o ~/.local/bin/cloudflared \
+  https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+chmod +x ~/.local/bin/cloudflared && ~/.local/bin/cloudflared --version
+```
+
+### 2. Named tunnel (needs a Cloudflare account and a domain on it)
+
+```bash
+cloudflared tunnel login                      # opens a URL: authorise the zone
+cloudflared tunnel create parity-hub          # prints the tunnel id, writes ~/.cloudflared/<id>.json
+cloudflared tunnel route dns parity-hub hub.example.com
+```
+
+`~/.cloudflared/parity-hub.yml`:
+
+```yaml
+tunnel: <tunnel id>
+credentials-file: /home/<user>/.cloudflared/<tunnel id>.json
+ingress:
+  - hostname: hub.example.com
+    service: http://127.0.0.1:4400
+  - service: http_status:404
+```
+
+Run it with `cloudflared tunnel --config ~/.cloudflared/parity-hub.yml run parity-hub` (in tmux,
+or as a `systemd --user` unit; `loginctl enable-linger` keeps it alive after logout).
+The hub can then bind `127.0.0.1` only: the tunnel connects over loopback, which also closes
+the LAN. (Loopback with a token still checks `Origin` against `Host`; cloudflared forwards the
+public `Host`, so they match.)
+
+### 3. Access application
+
+Zero Trust, Access controls, Applications, Add, Self-hosted: hostname `hub.example.com`; a
+policy **Allow** with *Emails* = the owner's address(es), identity provider One-time PIN.
+Session duration 1 month so the phone does not ask every day. Nothing else: no Bypass policy.
+
+### 4. `--trust-access` (optional)
+
+```bash
+parity hub --token "$T" --trust-access --access-team <team> --access-aud <AUD tag>
+# or PARITY_ACCESS_TEAM / PARITY_ACCESS_AUD
+```
+
+The team name is in Zero Trust, Settings; the AUD tag is on the application's overview. Access
+adds `Cf-Access-Jwt-Assertion` to every request it admits; the hub accepts the request without
+the token only if the JWT verifies against the team's JWKS (RS256 signature, `aud`, `iss`,
+`exp`; keys cached for an hour, refetched on an unknown `kid`). The bare header is never
+trusted: the hub also listens on the LAN, where anyone can send it. It does **not** unlock
+launching a migration, which keeps its separate `--admin-token`. It requires `--token`, so the
+LAN path keeps working.
+
+### 5. The Claude app's MCP connector
+
+The connector (claude.ai and the mobile apps) calls `/mcp` from Anthropic's cloud. It supports
+authless or OAuth servers; it cannot send a custom `Authorization` header, so the bearer token
+and an Access *service token* (`CF-Access-Client-Id/Secret` headers) are both unusable there.
+The browser cookie of Access is not either, since there is no browser.
+
+Recommended: enable **Managed OAuth** on the Access application (Applications, Edit, Advanced
+settings). Access then acts as the OAuth 2.0 authorization server for the hub's hostname,
+including dynamic client registration and RFC 8414 metadata, enforces the same email policy
+(the user logs in once in a browser window), and forwards the signed JWT to the origin, which
+`--trust-access` validates on `/mcp` too. In the connector settings add
+`https://hub.example.com/mcp` with no credentials. Redirect URIs of the connector must be
+allowed in the Managed OAuth settings (`https://claude.ai/api/mcp/auth_callback`; add the
+mobile one if the connector reports a redirect error). Tokens are opaque and short-lived (15
+minutes by default, refreshed); the hub never sees them, only the JWT.
+
+Caveat: enabling Managed OAuth changes Access's `401` behaviour for the whole hostname (clients
+get an OAuth challenge instead of a login redirect); browsers are unaffected. This was not
+exercised end to end from the Claude app when this was written. If it fails, the fallback is to
+keep Claude Code and other bearer-capable clients on `claude mcp add --header` through the
+tunnel with a service token (add a second Access policy *Service Auth* for it), and use the
+phone's browser for the web app.
 
 ## Connecting an MCP client
 

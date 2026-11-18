@@ -20,11 +20,20 @@ export interface HubCommandOptions {
   cand?: string;
   adminToken?: string;
   launchRoot?: string;
+  trustAccess?: boolean;
+  accessTeam?: string;
+  accessAud?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   const host = opts.host ?? "127.0.0.1";
   const token = opts.token ?? process.env.PARITY_HUB_TOKEN;
+  const team = opts.accessTeam ?? process.env.PARITY_ACCESS_TEAM;
+  const aud = opts.accessAud ?? process.env.PARITY_ACCESS_AUD;
+  if (opts.trustAccess && (!team || !aud)) {
+    console.error(chalk.red("  ✖ --trust-access needs --access-team and --access-aud (or PARITY_ACCESS_TEAM / PARITY_ACCESS_AUD)"));
+    return 2;
+  }
   let handle: Awaited<ReturnType<typeof startHub>>;
   let sources: ReturnType<typeof resolveSources>;
   try {
@@ -48,6 +57,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       host,
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
+      access: opts.trustAccess && team && aud ? { team, aud } : undefined,
       adminToken: opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN,
       launchRoot: opts.launchRoot,
       configPath: opts.config ?? DEFAULT_CONFIG,
