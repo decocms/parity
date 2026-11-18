@@ -307,8 +307,6 @@ function newTaskId(now = Date.now()): string {
 }
 
 export interface Task extends TaskContext {
-  /** `comment` for a card-thread comment, absent for an ordinary task. */
-  kind?: string;
   id: string;
   ts: string;
   text: string;
@@ -324,7 +322,7 @@ export function addTask(
   dir: string,
   text: string,
   via: "web" | "mcp" | "cli",
-  context: TaskContext & { kind?: "comment" } = {},
+  context: TaskContext = {},
 ) {
   const t = text.trim();
   if (!t) return { ok: false as const, error: "text is required" };
@@ -363,7 +361,7 @@ export function listTasks(dir: string, events = readEvents(dir)): Task[] {
         reason: typeof s?.reason === "string" ? s.reason : undefined,
         pr: typeof s?.pr === "number" ? s.pr : undefined,
         agent: typeof s?.agent === "string" ? s.agent : undefined,
-        kind: (t as { kind?: string }).kind,
+        kind: t.kind,
         component: t.component,
         page: t.page,
         selector: t.selector,
