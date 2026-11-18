@@ -46,13 +46,13 @@ describe("loginFlow", () => {
     expect(r.status).toBe("pass");
   });
 
-  it("critical quando submit-valid falha em cand", () => {
+  it("high quando a mesma conta loga em prod e não em cand", () => {
     const prod = [step("submit-valid", "ok", "prod")];
     const cand = [step("submit-valid", "failed", "cand", "accountMenu não detectado")];
     const r = loginFlow(
       makeContext({ prodFlows: [flow("prod", prod)], candFlows: [flow("cand", cand)] }),
     );
-    expect(r.issues.some((i) => i.severity === "critical")).toBe(true);
+    expect(r.issues.some((i) => i.severity === "high")).toBe(true);
   });
 
   it("single-site: critical quando submit-valid falha", () => {
@@ -64,5 +64,76 @@ describe("loginFlow", () => {
       }),
     );
     expect(r.issues.some((i) => i.severity === "critical")).toBe(true);
+  });
+});
+
+
+type M = "platform" | "site-code" | "unknown";
+function side(
+  s: "prod" | "cand",
+  mode: M,
+  valid: StepCapture["status"],
+  account: StepCapture["status"] = "ok",
+): FlowCapture {
+  const withMode = (st: StepCapture): StepCapture => ({
+    ...st,
+    loginValidation: { stage: "form-loaded", mode },
+  });
+  return flow(s, [
+    withMode(step("open-login", "ok", s)),
+    withMode(step("submit-valid", valid, s, valid === "skipped" ? "no test account: none" : "x")),
+    step("verify-account-area", account, s),
+  ]);
+}
+const run = (p: FlowCapture, c: FlowCapture, target?: string) =>
+  loginFlow(makeContext({ prodFlows: [p], candFlows: [c], rc: target ? { login: { target } } : {} }));
+
+describe("loginFlow by mode pair", () => {
+  it("platform/platform: smoke only, clean", () => {
+    const r = run(side("prod", "platform", "ok"), side("cand", "platform", "ok"));
+    expect(r.status).toBe("pass");
+    expect(r.issues).toEqual([]);
+  });
+
+  it("platform/platform: account page failing on cand is still flagged (smoke)", () => {
+    const r = run(side("prod", "platform", "ok"), side("cand", "platform", "ok", "failed"));
+    expect(r.issues.map((i) => i.severity)).toEqual(["high"]);
+  });
+
+  it("site-code/site-code: full comparison, clean when equal", () => {
+    expect(run(side("prod", "site-code", "ok"), side("cand", "site-code", "ok")).status).toBe(
+      "pass",
+    );
+  });
+
+  it("site-code/site-code: a cand step that fails is flagged", () => {
+    const r = run(side("prod", "site-code", "ok"), side("cand", "site-code", "ok", "failed"));
+    expect(r.issues.some((i) => i.id.includes("verify-account-area"))).toBe(true);
+  });
+
+  it("site-code -> platform with a platform-login target: info, never a finding", () => {
+    const r = run(side("prod", "site-code", "ok"), side("cand", "platform", "ok"), "faststore");
+    expect(r.issues).toEqual([]);
+    expect(r.status).toBe("pass");
+    expect((r.data?.info as string[]).join()).toContain("expected");
+  });
+
+  it("site-code -> platform without a platform-login target: high, needs a decision", () => {
+    for (const target of [undefined, "tanstack-deco"]) {
+      const r = run(side("prod", "site-code", "ok"), side("cand", "platform", "ok"), target);
+      expect(r.issues.map((i) => i.id)).toContain("login:mobile:login-moved-to-platform");
+      expect(r.issues[0]?.severity).toBe("high");
+    }
+  });
+
+  it("one side could not log in while the other could: high", () => {
+    const r = run(side("prod", "site-code", "ok"), side("cand", "site-code", "failed"));
+    expect(r.issues.map((i) => i.severity)).toEqual(["high"]);
+  });
+
+  it("neither side could log in (no account): inconclusive, not a pass", () => {
+    const r = run(side("prod", "site-code", "skipped"), side("cand", "site-code", "skipped"));
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toContain("inconclusive");
   });
 });

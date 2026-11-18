@@ -22,17 +22,25 @@ export interface Target {
   playbook: string;
   /** Absent = this target has no deterministic starter theme. Say why in a comment when so. */
   theme?: TargetTheme;
+  /**
+   * The target normally keeps the commerce platform's own login (FastStore uses the IO login and
+   * checkout). A `site-code` prod login becoming `platform` there is the expected shape of the
+   * migration, so `login-flow` reports it as info instead of a defect.
+   */
+  platformLogin?: boolean;
 }
 
 const FASTSTORE_V4: Target = {
   playbook: faststoreV4,
   // `@faststore/cli` mandates the `--fs-*` SCSS token contract, so the output is SCSS.
   theme: { filename: "custom-theme.scss", build: buildFastStoreTheme },
+  platformLogin: true,
 };
 
 const FASTSTORE_NEXT: Target = {
   playbook: faststoreNext,
   theme: { filename: "theme.css", build: buildFastStoreNextTheme },
+  platformLogin: true,
 };
 
 const TANSTACK_DECO: Target = {
@@ -74,3 +82,8 @@ export function getTargetTheme(name: string): TargetTheme | null {
 }
 
 export const TARGET_NAMES = Object.keys(TARGETS);
+
+/** Does this target keep the platform's login? Unknown/absent target: no (never guess it expected). */
+export function targetUsesPlatformLogin(target: string | undefined): boolean {
+  return !!target && TARGETS[target]?.platformLogin === true;
+}

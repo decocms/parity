@@ -85,15 +85,17 @@ const BASE_FLOWS: FlowName[] = [
  * the gating is the contract ("checkout only runs when you asked for it").
  */
 export function selectSweepFlows(
-  rc: { login?: { enabled?: boolean }; checkout?: { enabled?: boolean } },
+  rc: { login?: { enabled?: boolean; autoAccount?: boolean }; checkout?: { enabled?: boolean } },
   env: { PARITY_LOGIN_EMAIL?: string; PARITY_LOGIN_PASSWORD?: string },
   opts: { skipAdversarial?: boolean } = {},
 ): FlowName[] {
   const flows: FlowName[] = [...BASE_FLOWS];
-  const creds = !!env.PARITY_LOGIN_EMAIL && !!env.PARITY_LOGIN_PASSWORD;
   // `login` must come right before `account-area`: the account flow reads the session login left
   // in the shared context, and nothing else runs in between to disturb it.
-  if (rc.login?.enabled !== false && creds) flows.push("login", "account-area");
+  // Env creds no longer gate it: the flow brings a cached or disposable account itself, unless
+  // the config opts out of creating one and there is nothing in the env.
+  const creds = !!env.PARITY_LOGIN_EMAIL && !!env.PARITY_LOGIN_PASSWORD;
+  if (rc.login?.enabled !== false && (creds || rc.login?.autoAccount !== false)) flows.push("login", "account-area");
   if (!opts.skipAdversarial) flows.push("adversarial");
   if (rc.checkout?.enabled) flows.push("checkout");
   return flows;

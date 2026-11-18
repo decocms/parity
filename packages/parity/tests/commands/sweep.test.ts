@@ -26,11 +26,12 @@ const issue = (id: string, over: Partial<Issue> = {}): Issue => ({
 describe("selectSweepFlows", () => {
   const creds = { PARITY_LOGIN_EMAIL: "a@b.c", PARITY_LOGIN_PASSWORD: "x" };
 
-  it("base flows + adversarial without credentials; login/account only with them; checkout only when enabled", () => {
+  it("login/account run by default (the flow brings an account); opt-outs; checkout only when enabled", () => {
     const none = selectSweepFlows({}, {});
-    expect(none).not.toContain("login");
-    expect(none).not.toContain("account-area");
+    expect(none.indexOf("login")).toBe(none.indexOf("account-area") - 1);
     expect(none).toContain("adversarial");
+    expect(selectSweepFlows({ login: { autoAccount: false } }, {})).not.toContain("login");
+    expect(selectSweepFlows({ login: { autoAccount: false } }, creds)).toContain("login");
     expect(none).not.toContain("checkout");
 
     const withCreds = selectSweepFlows({}, creds);

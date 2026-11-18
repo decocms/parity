@@ -555,6 +555,14 @@ export const StepCapture = z.object({
     .object({
       stage: z.enum(["form-loaded", "submitted", "succeeded", "error-shown"]),
       errorMessage: z.string().optional(),
+      /** Which login this side has (see engine/login/mode.ts). Set on `open-login`. */
+      mode: z.enum(["platform", "site-code", "none", "unknown"]).optional(),
+      /** `/api/sessions` showed a profile after login. A boolean only: never the email. */
+      sessionValid: z.boolean().optional(),
+      /** Where the account came from. Never the account itself. */
+      accountSource: z.enum(["env", "cache", "created"]).optional(),
+      /** Which way the valid login went. */
+      method: z.enum(["password", "access-code"]).optional(),
     })
     .optional(),
   /**
@@ -1353,10 +1361,22 @@ export const ParityRc = z.object({
       typeDelayMs: z.number().optional(),
     })
     .optional(),
-  /** Login flow config — gated by `enabled`. Credentials MUST come from env vars. */
+  /**
+   * Login flow config. The flow runs unless `enabled` is false and an account is available
+   * (env, the per-host cache, or one created on the spot). Credentials NEVER live here: env vars or
+   * `~/.config/parity/accounts/<host>.json`.
+   */
   login: z
     .object({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().optional(),
+      /** Create a disposable-inbox account when none is available. Default on; false opts out. */
+      autoAccount: z.boolean().optional(),
+      /**
+       * The migration target (`faststore`, `tanstack-deco`, ...). A target that normally uses the
+       * platform's login makes `site-code` prod -> `platform` cand an expected change, not a defect.
+       * Filled from `.parity/migration.json` `platform` when unset.
+       */
+      target: z.string().optional(),
     })
     .optional(),
   /**

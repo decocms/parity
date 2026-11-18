@@ -6,6 +6,10 @@ import { ParityIgnore, ParityRc } from "../types/schema.ts";
  * Load `.parityrc.json` from the given cwd. Returns defaults if absent.
  */
 export function loadParityRc(cwd: string = process.cwd()): ParityRc {
+  return withMigrationTarget(readRc(cwd), cwd);
+}
+
+function readRc(cwd: string): ParityRc {
   const path = join(cwd, ".parityrc.json");
   if (!existsSync(path)) return ParityRc.parse({});
   try {
@@ -15,6 +19,18 @@ export function loadParityRc(cwd: string = process.cwd()): ParityRc {
     console.warn(`[parity] failed to parse ${path}: ${(err as Error).message}`);
     return ParityRc.parse({});
   }
+}
+
+/** The run's target, when a migration is in flight in this checkout: `login-flow` is target-aware. */
+function withMigrationTarget(rc: ParityRc, cwd: string): ParityRc {
+  if (rc.login?.target) return rc;
+  try {
+    const state = JSON.parse(readFileSync(join(cwd, ".parity", "migration.json"), "utf8"));
+    if (typeof state.platform === "string") return { ...rc, login: { ...rc.login, target: state.platform } };
+  } catch {
+    /* no migration here: the target stays unknown, and unknown is never "expected" */
+  }
+  return rc;
 }
 
 /**

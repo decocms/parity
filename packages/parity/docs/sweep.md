@@ -31,7 +31,7 @@ against.
 | Part | What | Needs |
 | --- | --- | --- |
 | Flows | `homepage, plp, pdp, purchase-journey, search, cart-interactions, spa-navigation` — the `e2e` set | nothing |
-| `login` → `account-area` | log in, then visit `/account`, `/account/orders`, `/account/profile`, `/account/addresses`, `/minha-conta…` + `sweep.accountPaths`; reload keeps the session; logout ends it | `PARITY_LOGIN_EMAIL` + `PARITY_LOGIN_PASSWORD`; `login.enabled` not `false` |
+| `login` → `account-area` | log in, then visit `/account`, `/account/orders`, `/account/profile`, `/account/addresses`, `/minha-conta…` + `sweep.accountPaths`; reload keeps the session; logout ends it | an account (see below); `login.enabled` not `false` |
 | `adversarial` | ~20 break-it probes (below) | nothing; cart probes need a seedable cart |
 | `checkout` | VTEX checkout: email → profile → address → shipping → **Pix selected, stop**; `--allow-order` + `checkout.placeOrder` submit | `checkout.enabled`, credentials, `checkout.address` |
 | Crawl | bounded BFS from home + sitemap, per-page checks (status, console, images, SEO) | nothing |
@@ -116,7 +116,7 @@ Secrets only in the environment:
 
 | Variable | Used by |
 | --- | --- |
-| `PARITY_LOGIN_EMAIL`, `PARITY_LOGIN_PASSWORD` | login, account-area, checkout (identification) |
+| `PARITY_LOGIN_EMAIL`, `PARITY_LOGIN_PASSWORD` | login, account-area, checkout (identification); optional, see "Login accounts and modes" |
 | `PARITY_CHECKOUT_NAME`, `PARITY_CHECKOUT_DOCUMENT`, `PARITY_CHECKOUT_PHONE` | checkout profile step, only when the VTEX checkout asks |
 | `PARITY_STUDIO_URL`, `PARITY_STUDIO_TOKEN`, `PARITY_STUDIO_ORG` | the board (or the `decocms auth login` session) |
 | `PARITY_STUDIO_PROJECT` | the Studio project (`vir_…`, from the project URL) the cards belong to. Without it cards land on the org board and the project's Board tab stays empty |
@@ -267,3 +267,29 @@ remounted Header, Footer, Newsletter, the shelf and the product section, showed 
 blanked the page (98% white) behind a spinner and a placeholder header with another template's
 logo — a full route navigation for a selection that changes one price. The sweeper judges which
 regions should have changed for the action.
+
+
+## Login accounts and modes
+
+`login` and `account-area` run by default (`login.enabled: false` opts out). The account comes from, in order:
+`PARITY_LOGIN_EMAIL`/`PARITY_LOGIN_PASSWORD`; a cached `~/.config/parity/accounts/<host>.json` (mode 600, outside
+any repo, keyed by prod's host because prod and cand share the account backend); else, unless
+`login.autoAccount` is `false`, a disposable account: a mail.tm inbox (fallback mail.gw), ONE access-code request on
+the login, the code read from the inbox, the result cached. A store that asks for a document (CPF) to sign up, a 4xx
+from the auth API or a lockout message ends the attempt as `inconclusive` with the reason, and a lockout is
+remembered for an hour. Credentials never reach report.json, notes or stdout.
+
+Each side's login is classified (`platform`, `site-code`, `none`, `unknown`) without submitting anything, from the
+login entry's host, IO runtime markers and the IO login app's bundles. `login-flow` judges the pair:
+
+| prod / cand | verdict |
+| --- | --- |
+| platform / platform | smoke: logs in, returns to the site, session valid, account page opens |
+| site-code / site-code | every step compared (wrong password, valid login, account area) |
+| site-code / platform, target keeps the platform login (`faststore*`) | info, smoke only |
+| site-code / platform, any other or unknown target | high: "login moved to the platform", needs a decision |
+| one side logged in, the other could not | high |
+| neither could | inconclusive |
+
+The target is `login.target` in `.parityrc.json`, else `platform` from `.parity/migration.json`; with none, the
+mode difference is reported, never excused.

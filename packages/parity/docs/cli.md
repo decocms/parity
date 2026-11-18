@@ -2335,7 +2335,7 @@ One command, four parts:
    cart, quantity 0 / -1 / 9999, double-click add-to-cart, back/forward with a full cart, invalid
    newsletter email, invalid CEP), and `checkout` (VTEX checkout: email → profile → address →
    shipping → **Pix selected, stop**). Flow selection follows the config: `login`/`account-area`
-   run only with `PARITY_LOGIN_EMAIL`/`PASSWORD`, `checkout` only with `checkout.enabled`.
+   run unless `login.enabled` is false, with an account from env, cache or created (see docs/sweep.md), `checkout` only with `checkout.enabled`.
 3. **Verdicts.** Every probe ends `ok`, `bug` or `inconclusive`. `inconclusive` = the probe could
    not run (selector not found, page never settled) — it is listed under "não verificado", never
    filed as a defect. A sweep where every probe was inconclusive is a `warn`, not a pass.

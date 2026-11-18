@@ -66,6 +66,8 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "search",
       "cart-interactions",
       "login",
+      // Read-only (page loads, reload, logout); runs in login's context, right after it.
+      "account-area",
       "plp",
       "pdp",
       "spa-navigation",
