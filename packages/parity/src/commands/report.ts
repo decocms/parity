@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import chalk from "chalk";
 import open from "open";
 import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
+import { resolveBrand } from "../report/brand.ts";
 import { renderDeckHtml } from "../report/deck-html.ts";
 import { buildDeckModel } from "../report/deck-model.ts";
 import {
@@ -36,6 +37,10 @@ export interface ReportCommandOptions {
   open?: boolean;
   /** Dir holding migration-plan.json; adds the heat map + block table to the deck. Issue #291. */
   planDir?: string;
+  /** Brand file overriding/seeding the resolved brand (`.parity/report-brand.json` format). */
+  brand?: string;
+  /** Skip the live fetch of prod's home; use only the capture + the file. */
+  noLiveBrand?: boolean;
 }
 
 const REMOVED_SECTIONS: Record<string, string> = {
@@ -101,7 +106,27 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
         return 1;
       }
     }
-    const html = renderDeckHtml(buildDeckModel(run, plan), opts.lang ?? "en");
+    // `--brand` wins; else a previous resolution cached in .parity/. Gaps are filled and re-cached.
+    const cachePath = join(".parity", "report-brand.json");
+    // The capture (theme + assets) sits next to the plan; without --plan-dir the brand comes from
+    // the cached/--brand file and the live home fetch only.
+    const capPath = opts.planDir ? join(opts.planDir, "capture.json") : "";
+    const capture = capPath && existsSync(capPath) ? JSON.parse(readFileSync(capPath, "utf8")) : null;
+    let brand: Awaited<ReturnType<typeof resolveBrand>>;
+    try {
+      brand = await resolveBrand({
+        capture,
+        prodUrl: run.prodUrl,
+        file: opts.brand ?? (existsSync(cachePath) ? cachePath : null),
+        cachePath,
+        live: !opts.noLiveBrand,
+      });
+    } catch (err) {
+      console.error(chalk.red(`brand: ${(err as Error).message}`));
+      return 1;
+    }
+    for (const f of brand.flags) console.error(chalk.yellow(`⚠ brand: ${f}`));
+    const html = renderDeckHtml(buildDeckModel(run, plan), opts.lang ?? "en", brand);
     const dest = opts.out ?? join(paths.runDir, "deck.html");
     writeFileSync(dest, html, "utf8");
     console.log(`${chalk.green("✓")} deck → ${dest}`);

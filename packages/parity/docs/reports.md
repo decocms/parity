@@ -281,6 +281,33 @@ a `--plan-dir` with no plan in it exits 1; a plan with zero components renders a
 never an empty grid. Region-within-page (top / buy box / below the fold) is not in the plan and is
 not inferred.
 
+**Brand (`--deck` wears the migrated site's identity).** The deck uses the migrated brand's
+colours, logo and web font instead of deco's; a small "powered by deco · parity" mark stays in the
+footer. Resolved by `src/report/brand.ts`, field by field, first hit wins:
+
+1. `--brand <file>` / `.parity/report-brand.json` (the owner's edits),
+2. the capture's theme + assets (`capture.json` beside the plan, found via `--plan-dir`),
+3. a bounded, read-only visit to prod's home: one page load for computed colours, h1/body font
+   families and the header logo (inline `<svg>` becomes a data URI), plus the home's HTML and at
+   most 5 stylesheets for `:root` custom properties and `@font-face` sources. `--no-live-brand`
+   skips this step.
+
+The result is written to `.parity/report-brand.json` with a `provenance` entry per field and is
+reused on the next run, so editing that file is the way to correct it: set any of
+`colors.{primary,accent,background,text}` (hex), `fonts.{heading,body}` (`{family, src:[urls]}`),
+`logo` (URL or data URI). Anything missing keeps the neutral kit.
+
+Guards: text is raised to AA-or-better contrast on the background and the primary darkened until it
+passes 4.5:1 (flagged on stderr and in the file's `flags`); a dark brand background is not forced
+onto the light kit (flagged); an accent that vanishes on the surface is dropped; a monochrome brand
+uses its ink as the primary; a font with no source URL uses the fallback stack (flagged). Status
+colours (good/warn/bad) are never brand-driven, so a regression reads as one on every brand.
+Fonts are hot-linked from their original URLs with `font-display:swap` (a CDN that refuses
+cross-origin loads falls back to the body face or system stack), and only the regular face of a
+family is loaded. They are **not embedded**: a saved PDF uses whatever the browser rendered, so
+print from a browser that loaded them, or accept the fallback. The deck has no charts; if one is
+added, validate the brand palette with the dataviz validator first.
+
 What it deliberately does **not** do is invent narrative. Section prose and the "why" column are
 human judgment; a generator that guesses them produces a document nobody trusts. Use the template
 below when you want to write those by hand.

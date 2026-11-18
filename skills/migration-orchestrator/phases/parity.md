@@ -253,7 +253,8 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    batch; loop until it passes or nothing automatable remains. Emit
    `parity event go-live --data '{"ready":<bool>,"failing":["<item id>",...]}'` after each run.
 2. **Final report.** Generate it with the stakeholder-report skill (pass
-   `skills/stakeholder-report/SKILL.md` to the dispatched agent by path).
+   `skills/stakeholder-report/SKILL.md` to the dispatched agent by path). It wears the migrated
+   brand (`.parity/report-brand.json`); the agent checks that file's `flags` first.
 3. **Human-only cutover.** Park each as `[ask:hard-stop]` in `.parity/questions.jsonl`,
    with the exact command or place, never doing it yourself: the DNS / domain switch;
    **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true`,

@@ -73,6 +73,18 @@ the improvement as in flight.
 **Footer with provenance.** One short paragraph: where each class of number came
 from. It converts "trust me" into "check me".
 
+## Brand — the report is the client's, not deco's
+
+For the generated deck, `parity report <runId> --deck --plan-dir <capture-dir>` already wears the
+migrated brand (colours, logo, font) and resolves it into `.parity/report-brand.json`. Read the
+stderr `brand:` warnings and that file's `flags` before handing the report over: a colour darkened
+for contrast, a font with no source, an og:image used as the logo. If the logo or palette is wrong,
+edit the file (or pass `--brand <file>`) and re-render; do not hand-edit the HTML. A hand-written
+generator should read the same file: CSS variables from `colors`, `@font-face` from `fonts`, `logo`
+on the cover and header, and a small neutral "powered by deco" mark in the footer. Status colours
+stay semantic, not brand. Fonts are hot-linked, not embedded, so a PDF export falls back unless the
+browser loaded them. Details: `packages/parity/docs/reports.md`.
+
 ## Editorial rules
 
 Executives read the nouns and the numbers. Everything else is friction.
