@@ -12,6 +12,7 @@ import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { HUB_HTML } from "../hub/ui.ts";
+import { type AccessConfig, accessVerifier } from "./access-jwt.ts";
 import { type JsonRpcResponse, type ToolDef, dispatch, fail, json, parseLine } from "../mcp/rpc.ts";
 import { getPackageVersion } from "../util/version.ts";
 import {
@@ -75,6 +76,8 @@ export interface HubOptions {
   host?: string;
   port?: number;
   token?: string;
+  /** Behind Cloudflare Access: a valid `Cf-Access-Jwt-Assertion` is accepted instead of the token for web, API and `/mcp` requests (never launching: that keeps its own admin token). Needs `token` too (LAN and CLI clients keep the bearer). */
+  access?: AccessConfig;
   /** Production URL for the side-by-side panes (default: migration.json `source.prodUrl`). */
   prodUrl?: string;
   /** Candidate URL for the side-by-side panes. */
@@ -171,6 +174,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       `refusing to bind ${host} without a token — it serves the migration and takes tasks. Pass --token <t> or set PARITY_HUB_TOKEN (e.g. openssl rand -hex 16).`,
     );
   }
+  if (opts.access && !token) throw new Error("--trust-access needs --token too: /mcp keeps the bearer token");
+  const viaAccess = opts.access ? accessVerifier(opts.access) : null;
   const version = getPackageVersion();
   const sources: Array<LocalSource | RemoteSource> =
     opts.migrations ??
@@ -457,7 +462,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         .end();
     }
 
-    if (!authed(req)) {
+    const jwt = req.headers["cf-access-jwt-assertion"];
+    const accessOk = viaAccess ? await viaAccess(typeof jwt === "string" ? jwt : undefined) : false;
+    if (!accessOk && !authed(req)) {
       return send(
         res,
         401,
