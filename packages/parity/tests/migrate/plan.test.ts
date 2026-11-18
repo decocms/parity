@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type MigrationPlan,
+  type PlanComponent,
   buildMigrationPlan,
   disposition,
   loadPlan,
@@ -369,6 +370,22 @@ describe("pagePlan — the source file on every row", () => {
     expect(task?.source).toBe("/repo/src/sections/Hero.tsx");
     // Both halves present: the specification AND the oracle.
     expect(task?.command).toContain("parity section");
+  });
+
+  it("a design node is the reference: no `parity section --prod` against an empty url", () => {
+    const plan = planWithSource("/repo");
+    plan.url = ""; // a plan built from a design has no prod
+    setComponentStatus(plan, "Hero", "upgrade");
+    const hero = plan.components.find((c) => c.name === "Hero") as PlanComponent;
+    hero.reference = { url: "", selector: null, note: "from the design", designNode: { file: "design/source.fig", nodeId: "1:2" } };
+    // An upgrade with a design node is checkable; one with only a design LINK is not.
+    expect(disposition(hero)).toBe("validate");
+    const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
+    expect(task?.against).toEqual({ url: "design/source.fig#1:2", kind: "design" });
+    expect(task?.command).toBe("parity plan audit --cand https://cand.example --only Hero");
+    expect(task?.command).not.toContain("--prod");
+    hero.reference = { url: "", selector: null, note: "n", design: "https://figma.example/file/x" };
+    expect(disposition(hero)).toBe("upgrade");
   });
 
   it("tolerates a trailing slash on source.dir without doubling it", () => {

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -128,6 +128,53 @@ describe("read commands", () => {
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
     expect(existsSync(join(out, "icons", "arrow.svg"))).toBe(true);
     expect(await designAssetsCommand({ dir, out: join(tmp.path, "none"), only: "images" })).toBe(2);
+  });
+
+  it("assets dedupes names within a run and overwrites on a rerun", async () => {
+    // Two screens, each with a different glyph named "Arrow": one run needs two names; a rerun
+    // writes the same two files again, not arrow-3/arrow-4 beside the previous run's.
+    const vec = (id: number, parent: number, blobIndex: number) => ({
+      guid: g(id),
+      parentIndex: pi(parent, "a"),
+      type: "VECTOR",
+      name: "Arrow",
+      size: { x: 10, y: 10 },
+      transform: at(0, 0),
+      fillPaints: [solid(0, 0, 0)],
+      fillGeometry: [{ commandsBlob: blobIndex, windingRule: "NONZERO" }],
+    });
+    const frame = (id: number, pos: string) => ({
+      guid: g(id),
+      parentIndex: pi(1, pos),
+      type: "FRAME",
+      name: `Screen ${id}`,
+      size: { x: 40, y: 20 },
+      transform: at(0, 0),
+    });
+    const src = join(tmp.path, "two.fig");
+    writeFileSync(
+      src,
+      zip({
+        "canvas.fig": figKiwi(
+          [
+            { guid: g(0), type: "DOCUMENT" },
+            { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Home" },
+            frame(2, "a"),
+            vec(3, 2, 0),
+            frame(4, "b"),
+            vec(5, 4, 1),
+          ],
+          [rectBlob(0, 0, 10, 10), rectBlob(0, 0, 5, 10)],
+        ),
+      }),
+    );
+    const dir = join(tmp.path, ".parity");
+    expect(await designImportCommand(src, { dir })).toBe(0);
+    const out = join(tmp.path, "assets");
+    expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
+    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg"]);
+    expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
+    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg"]);
   });
 });
 

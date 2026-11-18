@@ -263,3 +263,17 @@ export function view(scene: Scene, n: Raw, depth = 1): any {
     children: kidsOf(scene, n).map((c) => (depth > 0 ? view(scene, c, depth - 1) : summary(c))),
   };
 }
+
+/**
+ * The top-level frame (a child of a page) a node sits in: the screen it is drawn on. The node itself
+ * when it is top-level; undefined when the id is unknown (instance-internal ids are not in `byId`).
+ */
+export function topFrameOf(scene: Scene, id: string): Raw | undefined {
+  let n = findNode(scene, id);
+  for (let i = 0; n && i < 1000; i++) {
+    const p = n.parentIndex && scene.byId.get(gid(n.parentIndex.guid));
+    if (!p || p.type === "CANVAS" || p.type === "DOCUMENT") return n;
+    n = p;
+  }
+  return undefined;
+}

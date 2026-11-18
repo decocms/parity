@@ -33,6 +33,7 @@ parity intake gaps .parity/intake.json
 |---|---|---|
 | `kind` | `kind` | `state.kind` (default when open: from the fingerprint, provenance `detected` — `deco-fresh` → `framework`; `vtex-io`/`faststore`/`wake`/`salesforce-commerce`/`shopify` → `storefront-replatform`; nothing recognised → ask) |
 | `prod-url` | `site.prodUrl` | `source.prodUrl` (skips `find-prod-url`) |
+| `design-mode` | `source.design.mode` (only listed when `source.design` is set; never defaulted) | `new-site` makes `prod-url` not applicable; `redesign` keeps it asked |
 | `source` | `source.design` / `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
 | `target` | `target.id` | `target.platform` |
 | `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
@@ -84,7 +85,7 @@ commit; drift for this migration is a new version of the file, which a person ha
 load `skills/source-figma/SKILL.md`. The launcher already imported the file: through `runner`,
 `parity design pages --dir .parity --json` must list at least one frame. Zero frames or no
 `.parity/design/source.fig` is not a design: `[ask:contract]` ask for the file again, never go on
-without it. `site.prodUrl` is absent on a new site (`gaps` says `prod-url` is `notApplicable`) and
+without it. `site.prodUrl` is absent on a new site (`mode: "new-site"`: `gaps` says `prod-url` is `notApplicable`; with no mode, `gaps` asks `design-mode` first) and
 that is not a question: there is no prod to compare against, the design is the oracle, and
 `reconcile` builds the plan with `parity design plan`. In `redesign` mode `site.prodUrl` is the
 legacy site, reference only for content and behaviour the frames do not show. The target is always

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { designImportCommand } from "../../src/commands/design.ts";
-import { detectSource, getSource, SOURCE_KINDS } from "../../src/migrate/sources/index.ts";
+import { detectSource, findSourceCandidates, getSource, SOURCE_KINDS } from "../../src/migrate/sources/index.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 import { at, figKiwi, g, pi, solid, zip } from "../design/fixture.ts";
 
@@ -65,14 +65,33 @@ const importInto = async () => {
 };
 
 describe("figma source", () => {
-  it("is registered, and detected only where a design was imported", async () => {
+  it("is registered, and detected only on a .parity dir pointed at directly", async () => {
     expect(SOURCE_KINDS).toContain("figma");
     expect(getSource("figma")?.kind).toBe("figma");
     expect(detectSource(tmp.path).kind).toBe("live-only");
     await importInto();
-    expect(detectSource(tmp.path).kind).toBe("figma");
-    // The .parity dir itself works too (migrate --source <target>/.parity).
+    // migrate --source <target>/.parity
     expect(detectSource(join(tmp.path, ".parity")).kind).toBe("figma");
+    // A repo staging its design under .parity/ is a migration TARGET: the source hunt must not
+    // score it as a figma source (find.ts gives a detected kind +5).
+    expect(detectSource(tmp.path).kind).toBe("live-only");
+    // ...while the pipeline's explicit `--source <target> --source-kind figma` still reads it.
+    const s = getSource("figma")!;
+    expect(s.inventory(tmp.path).components.length).toBeGreaterThan(0);
+    expect(s.readProject!(tmp.path, s.inventory(tmp.path).components).pages.length).toBeGreaterThan(0);
+  });
+
+  it("the source hunt does not score the migration's own target as a figma source", async () => {
+    const target = join(tmp.path, "acme");
+    mkdirSync(target);
+    const src = join(tmp.path, "in.fig");
+    writeFileSync(src, zip({ "canvas.fig": figKiwi(nodes) }));
+    expect(await designImportCommand(src, { dir: join(target, ".parity") })).toBe(0);
+    const r = findSourceCandidates({ url: "https://acme.example", roots: [tmp.path] });
+    const self = r.candidates.find((c) => c.dir === target);
+    expect(self).toBeDefined(); // a floor: the hunt did look at the target
+    expect(self?.kind).toBe("live-only");
+    expect(self?.why).not.toContain("detected as");
   });
 
   it("folds variants into their set in the inventory", async () => {

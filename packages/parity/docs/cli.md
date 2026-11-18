@@ -2286,12 +2286,26 @@ A component built from a Figma frame points at its node instead:
 parity plan set-reference ProductCard --note "from the design" --design-node .parity/design/source.fig#12:34
 ```
 
+The file is stored relative to the plan's dir (`design/source.fig`), never as this machine's
+absolute path; `plan audit` resolves it against `--dir`.
+
 `plan audit` renders that node (2x) and judges the candidate's element against it with the same
 edge-tolerant `approve` judge as `parity design diff`: identical = pass, differs = fail,
-`inconclusive` (size mismatch, no capture, no selector, no page) stays inconclusive. The verdict is
-recorded with `against: "design"`, such a component is skipped by the prod pass, and `--prod` is
-optional when every component to audit has a design node. A design LINK (`reference.design`, a
-string) is still never diffed: only a structured node is.
+`inconclusive` (size mismatch, no capture, no selector, no page) stays inconclusive. The candidate
+page opens at the viewport of the screen the node is drawn on (its top-level frame's width when
+that is a screen width, a phone or desktop screen height; desktop 1440x900 for a node on no screen),
+never at the node's own box, and the element is cropped from it. The `.fig` is decoded once per run
+and one browser serves every capture. The verdict is recorded with `against: "design"`, and every
+component with a design node leaves the prod pass, audited or not: those cut by `--limit` are
+reported as `designDeferred` (pick them up with `--resume`). `--prod` is optional; without it,
+components with no design node are listed as `notMeasured` and the run exits 2 instead of 0 when
+nothing differs (a partial read is not a pass). `skipped`/`vanished` rows are not counted. A design
+LINK (`reference.design`, a string) is still never diffed: only a structured node is.
+
+In `parity plan page`, a row with a design node has `against: {kind: "design", url: "<file>#<node>"}`
+and its command is `parity plan audit --cand <url> --only <name>`, never `parity section --prod`; an
+`upgrade` row with a design node is `validate` (checkable), one with only a design link stays
+`upgrade`.
 
 ### Parallel migrations on one repo (scopes)
 
@@ -2725,8 +2739,10 @@ does not look for a repo and uses the live-capture path (`parity capture`); a re
 
 `source.design` (`{file, frames?, mode?, remote?}`) makes a Figma file the source. It answers `source`
 (there is no repo to ask for), and makes `site.prodUrl` optional: a new site from a design has no
-legacy site, so `gaps` lists `prod-url` under `notApplicable` instead of asking (`mode: "redesign"`
-still has one, and still asks for it). `file` is the absolute path of the staged `.fig`; `parity migrate
+legacy site, so with `mode: "new-site"` `gaps` lists `prod-url` under `notApplicable` instead of asking
+(`mode: "redesign"` still has one, and still asks for it). With no mode stated, `gaps` asks
+`design-mode` (never defaulted, even on a confirmed contract: it decides whether there is a prod) and
+keeps `prod-url` open until the mode is `new-site`. `file` is the absolute path of the staged `.fig`; `parity migrate
 new` copies it to `<target>/.parity/design/source.fig` and runs `parity design import` in process, and the
 intake it writes points at that copy. With no `prodUrl` the slug comes from `site.brand` (or `--name`).
 The migration then reads the design through the `figma` source ([`design.md`](./design.md)).

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
@@ -375,7 +375,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     mkdirSync(draftsDir, { recursive: true });
     const file = join(draftsDir, `${slug}.fig`);
-    const part = `${file}.part`;
+    // One part per upload: two uploads under the same slug must not interleave into one stream.
+    const part = `${file}.${randomUUID()}.part`;
     const out = createWriteStream(part);
     let size = 0;
     let head = Buffer.alloc(0);
@@ -412,16 +413,21 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch (e) {
       return bail(400, `upload failed: ${(e as Error).message}`);
     }
-    renameSync(part, file);
-
+    // Validate the part BEFORE it replaces anything: a bad re-upload must leave the previous good
+    // `<slug>.fig` in place, and only the part it wrote is ever deleted.
     let pages: Awaited<ReturnType<Awaited<ReturnType<typeof openDesign>>["pages"]>>;
     try {
-      pages = await (await openDesign({ local: file })).pages();
+      pages = await (await openDesign({ local: part })).pages();
       if (!pages.some((p) => p.frames.length)) throw new Error("the file has no pages with frames");
     } catch (e) {
-      unlinkSync(file); // never leave a file the pipeline would choke on later
+      try {
+        unlinkSync(part);
+      } catch {
+        /* already gone */
+      }
       return sendJson(res, 422, { error: `cannot read this .fig: ${(e as Error).message}` });
     }
+    renameSync(part, file);
     let published: { fileId: string; images: number; skippedImages: string[] } | null = null;
     let publishError: string | undefined;
     if (url.searchParams.get("publish") === "1") {

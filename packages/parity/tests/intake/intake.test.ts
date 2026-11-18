@@ -93,12 +93,27 @@ describe("source.design (Figma as the source)", () => {
     ).toEqual([]);
   });
 
-  it("a design answers `source`, and a new site is not asked for prodUrl", () => {
-    const g = intakeGaps({ site: { brand: "Acme" }, source: { design } });
+  it("a design answers `source`, and a stated new site is not asked for prodUrl", () => {
+    const g = intakeGaps({ site: { brand: "Acme" }, source: { design: { ...design, mode: "new-site" as const } } });
     expect(g.answered.find((a) => a.item === "source")?.field).toBe("source.design");
+    expect(g.answered.find((a) => a.item === "design-mode")?.value).toBe("new-site");
     expect(g.ask).not.toContain("source");
     expect(g.ask).not.toContain("prod-url");
     expect(g.notApplicable).toEqual(["prod-url"]);
+  });
+
+  it("an unstated design mode is asked, and prodUrl stays open until the mode is new-site", () => {
+    const g = intakeGaps({ site: { brand: "Acme" }, source: { design } });
+    expect(g.ask).toEqual(expect.arrayContaining(["design-mode", "prod-url"]));
+    expect(g.notApplicable).toEqual([]);
+    // A confirmed contract does not default the mode: it decides whether there is a prod at all.
+    const confirmed = intakeGaps({
+      site: { brand: "Acme" },
+      source: { design },
+      autonomy: { confirmedBy: { who: "x", at: "2026-01-01T00:00:00Z" } },
+    });
+    expect(confirmed.ask).toContain("design-mode");
+    expect(confirmed.notApplicable).not.toContain("prod-url");
   });
 
   it("a redesign has a legacy site: prodUrl is answered when given, asked when not", () => {
@@ -113,6 +128,7 @@ describe("source.design (Figma as the source)", () => {
     const g = intakeGaps({ site: { prodUrl: "https://acme.test" }, autonomy: { confirmedBy: { who: "x", at: "2026-01-01T00:00:00Z" } } });
     expect(g.ask).toContain("source");
     expect(g.notApplicable).toEqual([]);
+    expect([...g.ask, ...g.defaulted, ...g.answered.map((a) => a.item)]).not.toContain("design-mode");
   });
 });
 

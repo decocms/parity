@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -124,11 +124,35 @@ describe("parity plan set-reference --design-node", () => {
   });
   const ref = () => loadPlan(dir)?.components[0]?.reference;
 
-  it("records the node, with no reference site", () => {
-    const fig = join(dir, "source.fig");
+  it("records the node, with no reference site, its file relative to the plan's dir", () => {
+    mkdirSync(join(dir, "design"));
+    const fig = join(dir, "design", "source.fig");
     writeFileSync(fig, "x");
     expect(planSetReferenceCommand(dir, "ProductShelf", { note: "from the design", designNode: `${fig}#12:34` })).toBe(0);
-    expect(ref()).toEqual({ url: "", selector: null, note: "from the design", designNode: { file: fig, nodeId: "12:34" } });
+    // The plan is committed: this machine's absolute path must not be in it.
+    expect(ref()).toEqual({
+      url: "",
+      selector: null,
+      note: "from the design",
+      designNode: { file: join("design", "source.fig"), nodeId: "12:34" },
+    });
+  });
+
+  it("a relative --design-node from the target repo is stored relative to the .parity dir", () => {
+    const repo = mkdtempSync(join(tmpdir(), "plan-ref-repo-"));
+    const cwd = process.cwd();
+    try {
+      const parityDir = join(repo, ".parity");
+      mkdirSync(join(parityDir, "design"), { recursive: true });
+      savePlan(parityDir, planWith());
+      writeFileSync(join(parityDir, "design", "source.fig"), "x");
+      process.chdir(repo);
+      expect(planSetReferenceCommand(".parity", "ProductShelf", { note: "n", designNode: ".parity/design/source.fig#1:2" })).toBe(0);
+      expect(loadPlan(parityDir)?.components[0]?.reference?.designNode).toEqual({ file: join("design", "source.fig"), nodeId: "1:2" });
+    } finally {
+      process.chdir(cwd);
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("refuses a malformed value or a missing file, and writes nothing", () => {

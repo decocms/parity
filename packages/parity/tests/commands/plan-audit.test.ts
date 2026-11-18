@@ -8,6 +8,7 @@ import {
 import {
   type DesignCompare,
   auditDesignNodes,
+  designCompareWith,
   type Comparer,
   applyDerivedLiveTypes,
   collectTouchedRoutes,
@@ -33,6 +34,7 @@ import {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { at, figKiwi, g, pi, solid, solidPng, zip } from "../design/fixture.ts";
 
 const comp = (name: string, over: Partial<PlanComponent> = {}): PlanComponent => ({
   name,
@@ -670,6 +672,53 @@ describe("design nodes", () => {
     expect(called).toBe(0);
   });
 
+  it("opens the candidate at the screen the node is drawn on, not at the node's own box", async () => {
+    const tmp = makeTmpDir("plan-audit-vp-");
+    try {
+      // DOCUMENT > CANVAS > FRAME "desktop/home" 1440x3000 > FRAME "Card" 300x420 (+ a 390-wide mobile screen
+      // with its own card, and a loose 300x420 component on the canvas: no screen at all).
+      const fr = (id: number, parent: number, name: string, w: number, h: number, pos = "a") => ({
+        guid: g(id),
+        parentIndex: pi(parent, pos),
+        type: "FRAME",
+        name,
+        size: { x: w, y: h },
+        transform: at(0, 0),
+        fillPaints: [solid(1, 1, 1)],
+      });
+      const file = join(tmp.path, "source.fig");
+      writeFileSync(
+        file,
+        zip({
+          "canvas.fig": figKiwi([
+            { guid: g(0), type: "DOCUMENT" },
+            { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Pages" },
+            fr(2, 1, "desktop/home", 1440, 3000, "a"),
+            fr(3, 2, "Card", 300, 420),
+            fr(4, 1, "mobile/home", 390, 2400, "b"),
+            fr(5, 4, "Card", 300, 420),
+            fr(6, 1, "Loose card", 300, 420, "c"),
+          ]),
+        }),
+      );
+      const seen: Array<[string, number, number]> = [];
+      const compare = designCompareWith(async (a) => {
+        seen.push([a.selector ?? "", a.width, a.height]);
+        writeFileSync(a.outPath, solidPng(600, 840, () => [255, 255, 255, 255]));
+        return null;
+      });
+      for (const nodeId of ["0:3", "0:5", "0:6"])
+        await compare({ file, nodeId, candUrl: "http://cand.test/", selector: "#card", outDir: tmp.path, prefix: nodeId.replace(":", "_"), waitMs: 0 });
+      expect(seen).toEqual([
+        ["#card", 1440, 900], // the desktop screen's width, a screen's height — never 300x420
+        ["#card", 390, 812],
+        ["#card", 1440, 900], // no screen: desktop
+      ]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   describe("through planAuditCommand", () => {
     let tmp: ReturnType<typeof makeTmpDir>;
     const log = console.log;
@@ -711,6 +760,57 @@ describe("design nodes", () => {
     it("no prod and no design node is an error, not an empty pass", async () => {
       savePlan(tmp.path, mkPlan());
       expect(await run({}, { designCompare: async () => ok() })).toBe(2);
+    });
+
+    it("--limit below the design rows: the deferred ones never reach the prod pass, and are counted", async () => {
+      savePlan(tmp.path, designed(["hero", "shelf", "footer"]));
+      const designSeen: string[] = [];
+      const prodSeen: string[] = [];
+      const out: string[] = [];
+      console.log = (s: string) => void out.push(s);
+      const code = await run(
+        { prod: "https://prod.test", limit: 1, scanPages: 0, render: false, json: true },
+        {
+          sitemapPaths: async () => [],
+          fetchHtml: async () => "<p></p>",
+          designCompare: async (a) => {
+            designSeen.push(a.prefix);
+            return ok();
+          },
+          compare: async (_b, a) => {
+            prodSeen.push(a.prefix);
+            return res({});
+          },
+        },
+      );
+      expect(designSeen).toHaveLength(1);
+      expect(prodSeen.length).toBeGreaterThan(0); // a floor: the prod pass did run
+      for (const n of ["hero", "shelf", "footer"]) expect(prodSeen.some((p) => p.includes(n)), n).toBe(false);
+      const j = JSON.parse(out.find((l) => l.startsWith("{")) as string);
+      expect(j.designDeferred).toHaveLength(2);
+      // Deferred rows keep whatever they had before the run: nothing was recorded against prod.
+      const before = designed(["hero", "shelf", "footer"]);
+      const plan = loadPlan(tmp.path);
+      for (const name of j.designDeferred as string[])
+        expect(plan?.components.find((c) => c.name === name)?.verified, name).toEqual(
+          before.components.find((c) => c.name === name)?.verified,
+        );
+      expect(code).toBe(0);
+    });
+
+    it("without --prod, rows with no design node are reported as not measured and the run is no pass", async () => {
+      savePlan(tmp.path, designed(["hero", "shelf"]));
+      const out: string[] = [];
+      console.log = (s: string) => void out.push(s);
+      const code = await run({ json: true }, { designCompare: async () => ok() });
+      const j = JSON.parse(out.find((l) => l.startsWith("{")) as string);
+      expect(j.identical).toBe(2);
+      // mkPlan has 6 components: 2 with a design node, 4 never compared.
+      expect(j.notMeasured.sort()).toEqual(["footer", "ghost", "old", "orphan"]);
+      expect(code).toBe(2);
+      // Scoped to the design rows, the same verdicts are a pass.
+      savePlan(tmp.path, designed(["hero", "shelf"]));
+      expect(await run({ only: ["hero", "shelf"] }, { designCompare: async () => ok() })).toBe(0);
     });
 
     it("with prod, design components are skipped by the prod pass", async () => {

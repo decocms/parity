@@ -147,10 +147,11 @@ content-type: application/octet-stream      x-parity-admin: <admin token>      b
 ```
 
 Same gate as launching: the hub token **and** the admin token (403 without it, and uploading is off when no
-admin token is configured). The body is never buffered: it streams to `<drafts>/<slug>.fig.part` and becomes
-`<slug>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
+admin token is configured). The body is never buffered: it streams to its own `<drafts>/<slug>.fig.<uuid>.part` (two uploads under
+one slug never share a stream) and becomes `<slug>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
 (413; `PARITY_HUB_MAX_DESIGN_MB`, default 2048, counted as bytes arrive, not as declared) and the file indexes
-with at least one frame (422 otherwise, nothing left behind). `Origin` is checked like every other route.
+with at least one frame (422 otherwise, nothing left behind). The part is validated before it is renamed,
+so a bad re-upload leaves the previous good `<slug>.fig` in place. `Origin` is checked like every other route.
 `publish=1` that cannot publish still keeps the upload and says why in `publishError`. Launching moves the
 staged file into the new migration's `.parity/design/source.fig`.
 

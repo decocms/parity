@@ -119,6 +119,25 @@ describe("hub: design upload and the design panel", () => {
     expect(existsSync(drafts) ? readdirSync(drafts) : []).toEqual([]);
   });
 
+  it("a corrupt re-upload over a good file is refused and leaves the good file in place", async () => {
+    await start();
+    expect((await upload("?name=d", fig)).status).toBe(200);
+    const good = join(drafts, "d.fig");
+    for (const bad of [emptyFig, zip({ "meta.json": new TextEncoder().encode("{}") })]) {
+      expect((await upload("?name=d", bad)).status).toBe(422);
+      expect(readFileSync(good).equals(Buffer.from(fig))).toBe(true);
+    }
+    expect(readdirSync(drafts)).toEqual(["d.fig"]); // no part left behind
+  });
+
+  it("concurrent uploads under one slug each write their own part", async () => {
+    await start();
+    const rs = await Promise.all([upload("?name=d", fig), upload("?name=d", fig)]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200]);
+    expect(readFileSync(join(drafts, "d.fig")).equals(Buffer.from(fig))).toBe(true);
+    expect(readdirSync(drafts)).toEqual(["d.fig"]);
+  });
+
   it("enforces the size cap, declared or not, and keeps no partial file", async () => {
     await start({ maxDesignBytes: 64 });
     expect((await upload("?name=big", fig)).status).toBe(413);

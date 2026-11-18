@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { at, figKiwi, g, pi, solid, zip } from "../design/fixture.ts";
 
 const TOKEN = "t0ken";
 const bearer = { authorization: `Bearer ${TOKEN}` };
@@ -119,6 +120,30 @@ describe("hub /proxy serves allow-listed origins under /p/<scheme>/<host>", () =
     expect(r.status).toBe(307);
     expect(r.headers.get("location")).toBe(`${prefix()}/_frsh/js/x.js?v=1`);
     expect((await fetch(`${hub.url}/_frsh/js/x.js`, { headers: bearer, redirect: "manual" })).status).toBe(404);
+  });
+
+  it("the design pane is the hub's own route: served from the side-by-side, never sent under a prefix", async () => {
+    // The pane is an <img> in the hub's UI beside the proxied iframes, so its Referer is the hub page.
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(join(dir, "design"), { recursive: true });
+    writeFileSync(
+      join(dir, "design", "source.fig"),
+      zip({
+        "canvas.fig": figKiwi([
+          { guid: g(0), type: "DOCUMENT" },
+          { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Home" },
+          { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Hero", size: { x: 40, y: 20 }, transform: at(0, 0), fillPaints: [solid(1, 0, 0)] },
+        ]),
+      }),
+    );
+    for (const referer of [`${hub.url}/`, `${hub.url}/side`]) {
+      const pages = await fetch(`${hub.url}/api/design/pages`, { headers: { ...bearer, referer }, redirect: "manual" });
+      expect(pages.status, referer).toBe(200);
+      const r = await fetch(`${hub.url}/api/design/frame?node=0:2`, { headers: { ...bearer, referer }, redirect: "manual" });
+      expect(r.status, referer).toBe(200);
+      expect(r.headers.get("content-type")).toBe("image/png");
+    }
+    expect(seen.length).toBe(0); // nothing went to the proxied site
   });
 
   it("refuses an origin that is not on the allow-list, and requires auth", async () => {
