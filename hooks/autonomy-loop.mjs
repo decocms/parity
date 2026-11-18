@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commentMessage } from "./lib/cards.mjs";
 import { lastContextTokens } from "./lib/context.mjs";
 import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { decide } from "./lib/loop.mjs";
@@ -45,13 +46,20 @@ const itemContext = (i) => {
   return parts.length ? ` {${parts.join(", ")}}` : "";
 };
 
-const inboxMessage = (items, parityDir) =>
-  [
+const isComment = (i) => i.kind === "comment" && typeof i.component === "string" && i.component;
+
+const inboxMessage = (all, parityDir, events, sessionId) => {
+  const items = all.filter((i) => !isComment(i));
+  const comments = all.filter(isComment).map((i) => commentMessage(i, events, sessionId, parityDir));
+  if (!items.length) return comments.join("\n");
+  return [
+    ...comments,
     `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}${itemContext(i)}`).join("; ")}.`,
     "Add each to the queue as an OWNER card (high priority, phases/triage-fix.md), decide the round it goes in (this one, or later with a written reason and a target round or condition),",
     `and record it through runner: \`parity event task-status --dir ${parityDir} --data '{"task":"<id>","status":"queued|deferred|in-progress|done|dropped","round":<n>,"reason":"<why>"}'\`.`,
     "`received` is already recorded. Never drop a task silently.",
   ].join(" ");
+};
 
 const onPath = (bin) =>
   bin.includes("/") ? existsSync(bin) : (process.env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
@@ -228,7 +236,7 @@ try {
     if (items.length && (over || (result.action === "continue" && blockMessage))) {
       for (const i of items) emit(parityDir, "task-status", { task: i.id, status: "received", round: active.state.round ?? 0 });
       writeCursor(parityDir, items.at(-1).id);
-      blockMessage = [inboxMessage(items, parityDir), blockMessage].filter(Boolean).join("\n\n");
+      blockMessage = [inboxMessage(items, parityDir, events, input.session_id), blockMessage].filter(Boolean).join("\n\n");
       if (over) {
         // The session is working again: judge the next Stop on progress, not as a stalled run.
         result = {

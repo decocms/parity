@@ -14,6 +14,8 @@ export interface InboxItem {
   text: string;
   from: string;
   via: string;
+  /** "comment" = a note on a card for the agent working on it; absent = a task. */
+  kind?: "comment";
   /** Optional context a precise card can be made from (all additive; old lines lack them). */
   component?: string;
   page?: string;
@@ -25,7 +27,7 @@ export interface InboxItem {
 }
 
 export type TaskContext = Partial<
-  Pick<InboxItem, "component" | "page" | "selector" | "side" | "viewport" | "screenshot">
+  Pick<InboxItem, "kind" | "component" | "page" | "selector" | "side" | "viewport" | "screenshot">
 >;
 
 export interface TaskStatus {

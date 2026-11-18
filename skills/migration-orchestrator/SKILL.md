@@ -141,6 +141,22 @@ and has already recorded `task-status received`. It is the owner's word, not a f
 - Never leave a delivered task without a status after your next round summary: it is
   listed under **Deferred** if it was deferred, and `parity task ls` must show it.
 
+### Comments on a card
+
+A card (a plan component) passes through several short-lived agents; you are the only
+one that talks to them. An owner **comment** (`parity task add --comment --component
+<name>`) reaches you as `owner COMMENT [id] on card "<name>"`, and the message already
+says which case it is:
+
+- An agent is working on that component now: relay the text with `SendMessage` to the
+  agent id named, then record `card-comment {relayed:true, agent}`.
+- None is: record `card-comment {relayed:false}`; the card thread keeps it and your next
+  dispatch on that card carries it.
+
+Both go through runner (`parity event card-comment …` and `parity card log <component>
+--kind comment`; the message has the exact commands). A comment that also asks for new
+work is ALSO an owner task: file it as above, with a written reason (`[ask:judgement]`).
+
 ## Run contract — confirm once, then run in a loop
 
 A migration is confirmed **once, up front**, and then runs by itself until `done`.
@@ -635,6 +651,13 @@ The `emit-agent-lifecycle` hook reads only that line and puts `component`/`page`
 on `agent-start`, which is how the cockpit shows which agent is on which card.
 Use the plan's component name verbatim. Do not describe the target elsewhere
 expecting it to be parsed.
+
+When the line names a component, the prompt also carries the **card thread** under a
+`Card thread` heading: the output of `parity card ls <component> --dir <target.dir>/.parity`
+(newest first, last 10 entries, capped at ~2k chars; run it through runner). Tell the
+agent its final report ends with one line for the thread, and you log it:
+`parity card log <component> --kind outcome|verdict|decision --agent <name> --text "<line>"`
+(agent outcomes, QA verdicts and verification records, your own decisions on the card).
 
 ## Conventions discipline
 

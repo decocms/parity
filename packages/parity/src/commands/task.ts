@@ -14,6 +14,8 @@ export interface TaskOptions extends TaskContext {
   wake?: boolean; // commander's `--no-wake` sets false
   via?: string;
   json?: boolean;
+  /** A comment on a card (`--component` required), not a task. */
+  comment?: boolean;
 }
 
 export function taskAddCommand(text: string, opts: TaskOptions): number {
@@ -26,8 +28,13 @@ export function taskAddCommand(text: string, opts: TaskOptions): number {
     console.error(chalk.red(`--side must be prod or cand, got "${opts.side}"`));
     return 1;
   }
+  if (opts.comment && !opts.component) {
+    console.error(chalk.red("--comment needs --component <name> (the card it is on)"));
+    return 1;
+  }
   const { component, page, selector, side, viewport, screenshot } = opts;
   const item = appendTask(dir, text.trim(), opts.via ?? "cli", {
+    kind: opts.comment ? "comment" : undefined,
     component,
     page,
     selector,

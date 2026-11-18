@@ -25,6 +25,7 @@ import { cssTraceCommand } from "./commands/css-trace.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { extractCommand } from "./commands/extract.ts";
@@ -1063,6 +1064,7 @@ program
       .option("--side <side>", "Which site the owner was looking at: prod | cand")
       .option("--viewport <vp>", "desktop | mobile (or WxH)")
       .option("--screenshot <path>", "Path to a screenshot of the spot")
+      .option("--comment", "A comment on a card (needs --component): relayed to the agent working on it", false)
       .option("--no-wake", "Do not type into the session's tmux pane to wake an idle session")
       .action((text, opts) => {
         process.exit(taskAddCommand(text, opts));
@@ -1074,6 +1076,34 @@ program
       .option("--json", "Emit JSON", false)
       .action((opts) => {
         process.exit(taskLsCommand(opts));
+      }),
+  );
+
+program
+  .command("card")
+  .description(
+    "A card's thread (`.parity/cards/<component>.jsonl`, append-only): owner comments, agent outcomes, QA verdicts and decisions. The orchestrator pastes `ls` into every dispatch on that card; each agent's report adds a line with `log`.",
+  )
+  .addCommand(
+    new Command("log")
+      .argument("<component>", "The plan component (the card)")
+      .requiredOption("--kind <kind>", "comment | outcome | verdict | decision")
+      .requiredOption("--text <text>", "One line")
+      .option("--agent <name>", "Who it is from")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((component, opts) => {
+        process.exit(cardLogCommand(component, opts));
+      }),
+  )
+  .addCommand(
+    new Command("ls")
+      .argument("<component>", "The plan component (the card)")
+      .option("--last <n>", "Newest N entries", "10")
+      .option("--max-chars <n>", "Cap on the text, newest first", "2000")
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((component, opts) => {
+        process.exit(cardLsCommand(component, opts));
       }),
   );
 
