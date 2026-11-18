@@ -90,6 +90,20 @@ export interface HubOverview {
   summaries: RoundSummary[];
   loop: LoopView | null;
   components: ComponentMeasure | null;
+  siteIndex: SiteIndexSummary | null;
+}
+export interface SiteIndexSummary {
+  scanned: number;
+  total: number;
+  located: number;
+  unseen: number;
+  running: boolean;
+  complete: boolean;
+  bounded: boolean;
+  unreadable: number;
+  etaMin: number | null;
+  legacyCandidates: string[];
+  singlePage: string[];
 }
 
 export interface Progress {
@@ -123,6 +137,7 @@ export interface LibComponent {
   verdict: string | null;
   verifiedAt: string | null;
   inUse: boolean;
+  reach: number | null;
 }
 export interface OwnerTask {
   id: string;

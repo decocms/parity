@@ -498,7 +498,9 @@ Examples:
   {"step": "merge", "reason": "every step above passed"}]
 ```
 
-Order by severity. `deferred` must list what you saw but did not file (so nothing is silently
+Order by severity; within a severity, component findings go by the plan component's `reach` descending
+(read `reach` from `plan_path`; absent = unknown, sort after known). `reach: 1` is a single-page component. Components
+listed as legacy candidates by the site index are not findings. `deferred` must list what you saw but did not file (so nothing is silently
 dropped) — one short line each, no bodies.
 Do NOT report issues that need editing `.faststore/` to fix — those go to infra.
 Do NOT report `*.gen.ts` files as broken — they regenerate on build.

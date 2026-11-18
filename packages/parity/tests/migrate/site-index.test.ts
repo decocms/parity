@@ -1,0 +1,247 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { robotsAllows, siteIndexCommand } from "../../src/commands/site-index.ts";
+import { parseRobots } from "../../src/diff/robots.ts";
+import {
+  type MigrationPlan,
+  type PlanComponent,
+  loadPlan,
+  savePlan,
+} from "../../src/migrate/plan.ts";
+import { measureComponents, planRows } from "../../src/migrate/progress.ts";
+import {
+  loadSiteIndex,
+  mergeIndexIntoPlan,
+  saveSiteIndex,
+  siteIndexSummary,
+} from "../../src/migrate/site-index.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const comp = (name: string, over: Partial<PlanComponent> = {}): PlanComponent => ({
+  name,
+  role: "section",
+  scope: "page",
+  origin: "both",
+  status: "pending",
+  file: null,
+  liveType: `site/sections/${name}.tsx`,
+  verified: null,
+  ...over,
+});
+const planOf = (components: PlanComponent[], pages: string[]): MigrationPlan =>
+  ({
+    url: "https://prod.test/",
+    timestamp: "",
+    source: { kind: "x", label: "x", dir: null },
+    components,
+    pages: pages.map((path) => ({ path, kind: "other", components: [] })),
+  }) as unknown as MigrationPlan;
+
+const sec = (...types: string[]) =>
+  `<html>${types.map((t) => `<section data-manifest-key="site/sections/${t}.tsx"></section>`).join("")}</html>`;
+const PAGES: Record<string, string[]> = {
+  "/": ["Header", "Hero", "Footer"],
+  "/a": ["Header", "Shelf", "Footer"],
+  "/b": ["Header", "Footer"],
+  "/c": ["Header", "Footer"],
+};
+const base = (dir: string, over: Record<string, unknown> = {}) => ({
+  deps: {
+    sitemapPaths: async () => Object.keys(PAGES),
+    robots: async () => null,
+    fetchHtml: async (p: string) => sec(...(PAGES[p] ?? [])),
+    renderHtml: async (p: string) => (PAGES[p] ? sec(...PAGES[p]) : null),
+    sleep: async () => undefined,
+    ...over,
+  },
+  opts: { dir, prod: "https://prod.test", every: 1 },
+});
+const seed = (dir: string) =>
+  savePlan(
+    dir,
+    planOf(
+      [comp("Header"), comp("Hero"), comp("Shelf"), comp("Footer"), comp("Legacy")],
+      ["/", "/a"],
+    ),
+  );
+
+describe("site index", () => {
+  it("maps components to pages, tags single-page reach, and lists legacy only once complete", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    expect(await siteIndexCommand(opts, deps)).toBe(0);
+    const idx = loadSiteIndex(dir)!;
+    expect(idx.complete).toBe(true);
+    expect(idx.components.Header?.reach).toBe(4);
+    expect(idx.components.Hero?.reach).toBe(1); // single-page
+    expect(idx.components.Legacy?.reach).toBe(0);
+    expect(idx.legacyCandidates).toEqual(["Legacy"]);
+    const plan = loadPlan(dir)!;
+    expect(plan.components.find((c) => c.name === "Hero")?.reach).toBe(1);
+    // Edges are merged onto plan pages, never invented for pages the plan lacks.
+    expect(plan.pages.find((p) => p.path === "/a")?.components).toEqual([
+      "Header",
+      "Shelf",
+      "Footer",
+    ]);
+    expect(plan.pages.map((p) => p.path)).toEqual(["/", "/a"]);
+    // The crawler decides nothing: the legacy row keeps its status.
+    expect(plan.components.find((c) => c.name === "Legacy")?.status).toBe("pending");
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8");
+    expect(events).toContain("index-progress");
+    expect(events).toContain("index-complete");
+  });
+
+  it("a bounded crawl never produces legacy candidates", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    await siteIndexCommand({ ...opts, maxPages: 2 }, deps);
+    const idx = loadSiteIndex(dir)!;
+    expect(Object.keys(idx.pages)).toHaveLength(2);
+    expect(idx.complete).toBe(false);
+    expect(idx.legacyCandidates).toEqual([]);
+    expect(idx.components.Legacy?.reach).toBe(0); // not seen yet, not "absent"
+    expect(siteIndexSummary(dir)?.bounded).toBe(true);
+  });
+
+  it("resumes from disk and does not re-read finished pages", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    let stop = false;
+    const reads: string[] = [];
+    const { opts, deps } = base(dir, {
+      renderHtml: async (p: string) => {
+        reads.push(p);
+        if (reads.length === 2) stop = true;
+        return sec(...(PAGES[p] ?? []));
+      },
+      shouldStop: () => stop,
+    });
+    await siteIndexCommand(opts, deps);
+    expect(loadSiteIndex(dir)?.complete).toBe(false);
+    expect(Object.keys(loadSiteIndex(dir)!.pages)).toHaveLength(2);
+    const again: string[] = [];
+    await siteIndexCommand(opts, {
+      ...base(dir).deps,
+      renderHtml: async (p: string) => {
+        again.push(p);
+        return sec(...(PAGES[p] ?? []));
+      },
+    });
+    expect(again).toHaveLength(2);
+    expect(again.some((p) => reads.slice(0, 2).includes(p))).toBe(false);
+    expect(loadSiteIndex(dir)?.complete).toBe(true);
+  });
+
+  it("honours the rate: starts are spaced by 60/rate seconds", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    let t = 1_000_000;
+    const waits: number[] = [];
+    const { opts, deps } = base(dir, {
+      now: () => t,
+      sleep: async (ms: number) => {
+        waits.push(ms);
+        t += ms;
+      },
+    });
+    await siteIndexCommand({ ...opts, rate: 12 }, deps);
+    // 4 pages, 5s apart: the first starts at once, the other three each wait 5s.
+    expect(waits).toEqual([5000, 5000, 5000]);
+  });
+
+  it("an unreadable page is reported, never counted as the component being absent", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir, {
+      renderHtml: async (p: string) => (p === "/a" ? null : sec(...(PAGES[p] ?? []))),
+    });
+    await siteIndexCommand(opts, deps);
+    const idx = loadSiteIndex(dir)!;
+    expect(idx.pages["/a"]).toBeUndefined();
+    expect(idx.unreadable["/a"]?.attempts).toBe(1);
+    expect(idx.complete).toBe(false);
+    expect(idx.legacyCandidates).toEqual([]);
+    expect(idx.components.Shelf?.reach).toBe(0);
+    expect(siteIndexSummary(dir)?.unreadable).toBe(1);
+  });
+
+  it("a robots-disallowed page is not fetched and keeps the crawl incomplete", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const fetched: string[] = [];
+    const { opts, deps } = base(dir, {
+      robots: async () => parseRobots("User-agent: *\nDisallow: /a\n"),
+      renderHtml: async (p: string) => {
+        fetched.push(p);
+        return sec(...(PAGES[p] ?? []));
+      },
+    });
+    await siteIndexCommand(opts, deps);
+    expect(fetched).not.toContain("/a");
+    const idx = loadSiteIndex(dir)!;
+    expect(idx.disallowed).toEqual(["/a"]);
+    expect(idx.complete).toBe(false);
+  });
+
+  it("refuses a second crawler while one is alive; nothing to crawl is an error", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    await siteIndexCommand(opts, deps);
+    const idx = loadSiteIndex(dir)!;
+    idx.run = { pid: process.ppid, startedAt: "", heartbeat: "" };
+    saveSiteIndex(dir, idx);
+    expect(await siteIndexCommand(opts, deps)).toBe(3);
+    const empty = makeTmpDir("si").path;
+    expect(
+      await siteIndexCommand({ ...opts, dir: empty }, { ...deps, sitemapPaths: async () => [] }),
+    ).toBe(2);
+    expect(existsSync(join(empty, "site-index.json"))).toBe(false);
+  });
+});
+
+describe("robots matching", () => {
+  const r = parseRobots("User-agent: *\nDisallow: /cart\nDisallow: /*?q=\nAllow: /cart/public\n");
+  it.each([
+    ["/cart", false],
+    ["/cart/public/x", true],
+    ["/p/shoe?q=1", false],
+    ["/p/shoe", true],
+  ])("%s -> %s", (path, ok) => expect(robotsAllows(r, path)).toBe(ok));
+  it("no robots allows", () => expect(robotsAllows(null, "/x")).toBe(true));
+});
+
+describe("progress inheritance", () => {
+  it("a component reaching done lifts every page that uses it, through the merged edges", () => {
+    const plan = planOf([comp("Header"), comp("Hero")], ["/", "/a", "/b"]);
+    const sections = (...x: Array<[string, number]>) =>
+      x.map(([n, c]) => ({ key: `site/sections/${n}.tsx`, n: c, where: "server" }));
+    const idx = {
+      components: { Header: { reach: 3, pages: [] }, Hero: { reach: 1, pages: [] } },
+      pages: {
+        "/": { kind: "home", scannedAt: "", sections: sections(["Header", 1], ["Hero", 1]) },
+        "/a": { kind: "plp", scannedAt: "", sections: sections(["Header", 2]) },
+        "/b": { kind: "plp", scannedAt: "", sections: sections(["Header", 1]) },
+      },
+    } as never;
+    expect(mergeIndexIntoPlan(plan, idx)).toBe(true);
+    expect(plan.pages[1]?.instances).toEqual({ Header: 2 });
+    expect(mergeIndexIntoPlan(plan, idx)).toBe(false); // idempotent
+    const pct = (path: string) => {
+      const rows = planRows(plan as never);
+      const mine = plan.pages.find((p) => p.path === path)?.components ?? [];
+      return measureComponents(rows.filter((r) => mine.includes(r.name))).pct;
+    };
+    expect([pct("/"), pct("/a"), pct("/b")]).toEqual([0, 0, 0]);
+    const header = plan.components[0] as PlanComponent;
+    header.status = "done";
+    header.verified = { at: "", verdict: "pass", against: "prod" } as never;
+    expect(pct("/a")).toBe(100); // every page with the Header moves
+    expect(pct("/b")).toBe(100);
+    expect(pct("/")).toBe(50); // Hero still open
+  });
+});

@@ -232,6 +232,12 @@ export interface PlanComponent {
    * page is `PlanPage.instances`.
    */
   pages?: number;
+  /**
+   * On how many pages of the whole site the background crawler (`parity site index`) found this
+   * component. Measured, not decided: a re-crawl overwrites it. Absent = the crawler has not
+   * reported (read as unknown, never as 0). Triage orders component work by it.
+   */
+  reach?: number;
 }
 
 export interface MigrationPlan {

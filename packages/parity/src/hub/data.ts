@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 
 import { basename, join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
+import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
@@ -726,6 +727,8 @@ export function hubOverview(dir: string, output = join(dir, "parity-output"), no
     ...base,
     // The same numbers the cockpit tile and lens print (migrate/progress.ts); null = no plan.
     components: plan ? measureComponents(planRows(plan)) : null,
+    // The background crawl: null = never started. Progress and the legacy candidates once complete.
+    siteIndex: siteIndexSummary(dir),
     phases,
     loop: foldLoop({
       dir,

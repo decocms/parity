@@ -183,6 +183,8 @@ export function cockpitApi(
           verdict: c.verified?.verdict ?? null,
           verifiedAt: c.verified?.at ?? null,
           inUse: inUse.get(c.name) ?? false,
+          // Pages the whole-site crawl saw it on; null = the crawler has not reported.
+          reach: c.reach ?? null,
           selector: c.reference?.selector ?? c.selector ?? null,
           pages: (plan?.pages ?? []).filter((p) => p.components?.includes(c.name)).map((p) => p.path),
         })),

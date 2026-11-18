@@ -1,0 +1,234 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { MigrationPlan, PlanComponent } from "./plan.ts";
+import { segmentOf } from "./progress.ts";
+
+/**
+ * The site index: what a background crawl of prod found on each page, kept on disk so it survives
+ * a stop/restart. Pure data and arithmetic here; the crawler (`commands/site-index.ts`) does the I/O.
+ *
+ * Two rules the numbers hang on:
+ * - A page that could not be read is in `unreadable`, never in `pages`. A page with no sections and
+ *   a page we failed to read look the same in a map of keys, and the first reads as "the component
+ *   is not here".
+ * - "Never seen" is only a claim once the crawl covered the whole sitemap. Until then
+ *   {@link legacyCandidates} is empty, not short.
+ */
+
+const SITE_INDEX_FILE = "site-index.json";
+
+/** `where: "rendered"` = only in the DOM after the scroll; the server HTML never carried it. */
+interface IndexedSection {
+  key: string;
+  n: number;
+  where: "server" | "rendered";
+}
+
+export interface IndexedPage {
+  kind: string;
+  scannedAt: string;
+  sections: IndexedSection[];
+}
+
+export interface SiteIndex {
+  version: 1;
+  prod: string;
+  startedAt: string;
+  /** The scan list, in crawl order. Fixed at the first run so a restart continues the same crawl. */
+  queue: string[];
+  /** Sitemap URLs the list was cut from: more than `queue` means `--max-pages` bounded it. */
+  sitemapTotal: number;
+  /** Paths robots.txt disallows for the crawler: never fetched, never counted as absent. */
+  disallowed: string[];
+  pages: Record<string, IndexedPage>;
+  unreadable: Record<string, { at: string; attempts: number }>;
+  /** Every queued page was read. The only state in which "never seen" is a finding. */
+  complete: boolean;
+  /** Per component: where it was seen. `pages` is capped, `reach` is the true count. */
+  components: Record<string, { reach: number; pages: string[] }>;
+  /** Set only when `complete`: components nothing on the site renders. The owner's call, never made here. */
+  legacyCandidates: string[];
+  /** The live process, so a second one is not started and a resume knows whether to restart. */
+  run?: { pid: number; startedAt: string; heartbeat: string };
+}
+
+const MAX_PAGES_LISTED = 50;
+/** A page that fails this many reads stops being retried: it is reported, and it blocks `complete`. */
+export const MAX_ATTEMPTS = 3;
+
+export function loadSiteIndex(dir: string): SiteIndex | null {
+  const p = join(dir, SITE_INDEX_FILE);
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(p, "utf8")) as SiteIndex;
+  } catch {
+    // A torn write is the crawler's own bug, and the crawl is cheaper to resume than to guess at.
+    return null;
+  }
+}
+
+/** Write-then-rename: a reader (hub, orchestrator) never sees half a file. */
+export function saveSiteIndex(dir: string, index: SiteIndex): void {
+  const p = join(dir, SITE_INDEX_FILE);
+  writeFileSync(`${p}.tmp`, JSON.stringify(index), "utf8");
+  renameSync(`${p}.tmp`, p);
+}
+
+/** The key a component is looked up by on a page: its section type, else its selector. */
+function keyOf(c: Pick<PlanComponent, "liveType" | "selector">): string | null {
+  if (c.liveType) return c.liveType;
+  return c.selector ? `sel:${c.selector}` : null;
+}
+
+/** Selectors to count on each page: the keys of components that declare no section type. */
+export const selectorsOf = (plan: MigrationPlan): string[] => [
+  ...new Set(
+    plan.components.filter((c) => !c.liveType && c.selector).map((c) => c.selector as string),
+  ),
+];
+
+function pageDone(index: SiteIndex, path: string): boolean {
+  return path in index.pages || (index.unreadable[path]?.attempts ?? 0) >= MAX_ATTEMPTS;
+}
+
+/** Pages still to read, in crawl order. A failed page is retried until {@link MAX_ATTEMPTS}. */
+export const pending = (index: SiteIndex): string[] =>
+  index.queue.filter((p) => !pageDone(index, p));
+
+/** Recompute everything derived from `pages`: reach per component, `complete`, the legacy list. */
+export function refresh(index: SiteIndex, plan: MigrationPlan | null): SiteIndex {
+  const scanned = Object.keys(index.pages);
+  const seen = new Map<string, string[]>();
+  for (const path of scanned)
+    for (const s of index.pages[path]?.sections ?? [])
+      seen.set(s.key, [...(seen.get(s.key) ?? []), path]);
+  index.components = {};
+  for (const c of plan?.components ?? []) {
+    const k = keyOf(c);
+    if (!k) continue;
+    const at = seen.get(k) ?? [];
+    index.components[c.name] = { reach: at.length, pages: at.slice(0, MAX_PAGES_LISTED) };
+  }
+  // Complete = the sitemap was cut whole (not bounded by --max-pages), nothing left to read, and no
+  // page is stuck unreadable. A crawl with a hole in it cannot say a component is absent.
+  index.complete =
+    index.queue.length > 0 &&
+    index.queue.length >= index.sitemapTotal &&
+    index.queue.every((p) => p in index.pages);
+  index.legacyCandidates = index.complete && plan ? legacyCandidates(plan, index) : [];
+  return index;
+}
+
+/**
+ * Components the whole-site crawl never found: locatable (a section type or selector to look for),
+ * unseen on every page, and nobody ruled on them. Candidates for the owner's `vanished`/`skipped`
+ * call; the crawler never makes it. Empty until the crawl is complete.
+ */
+function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
+  if (!index.complete) return [];
+  return plan.components
+    .filter((c) => {
+      const row = index.components[c.name];
+      if (!row || row.reach > 0) return false;
+      const s = segmentOf({ status: c.status, verdict: c.verified?.verdict ?? null });
+      return (s === "notStarted" || s === "unmeasured") && !c.verified?.page;
+    })
+    .map((c) => c.name);
+}
+
+/**
+ * Fold the discovered edges into the plan, additively: a component is added to a plan page's list
+ * when the crawl saw it there, and its measured `reach` is written. Statuses, decisions, pages the
+ * plan does not have, and edges already there are untouched. Returns whether anything changed.
+ */
+export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boolean {
+  let changed = false;
+  const keyByName = new Map(plan.components.map((c) => [c.name, keyOf(c)]));
+  for (const c of plan.components) {
+    const row = index.components[c.name];
+    if (row && c.reach !== row.reach) {
+      c.reach = row.reach;
+      changed = true;
+    }
+  }
+  for (const page of plan.pages) {
+    const ip = index.pages[page.path];
+    if (!ip) continue;
+    for (const s of ip.sections) {
+      for (const c of plan.components) {
+        if (keyByName.get(c.name) !== s.key) continue;
+        if (page.components?.includes(c.name)) continue;
+        page.components = [...(page.components ?? []), c.name];
+        if (s.n > 1) page.instances = { ...page.instances, [c.name]: s.n };
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+export interface IndexProgress {
+  scanned: number;
+  total: number;
+  /** Components seen on at least one page. */
+  located: number;
+  /** Locatable components not (yet) seen on any page: not "absent" until the crawl is complete. */
+  unseen: number;
+}
+
+export function progressOf(index: SiteIndex): IndexProgress {
+  const rows = Object.values(index.components);
+  return {
+    scanned: Object.keys(index.pages).length,
+    total: index.queue.length,
+    located: rows.filter((r) => r.reach > 0).length,
+    unseen: rows.filter((r) => r.reach === 0).length,
+  };
+}
+
+/** Is the recorded crawler process alive? A stale pid file is not a running crawl. */
+export function isRunning(
+  index: SiteIndex | null,
+  alive: (pid: number) => boolean = pidAlive,
+): boolean {
+  return Boolean(index?.run && alive(index.run.pid));
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * What the hub shows: progress, whether the crawler is alive, a time estimate from the pages read
+ * per minute since the start, and the legacy candidates once the crawl is complete.
+ */
+export function siteIndexSummary(dir: string, now = Date.now()) {
+  const index = loadSiteIndex(dir);
+  if (!index) return null;
+  const p = progressOf(index);
+  const running = isRunning(index);
+  const mins = (now - Date.parse(index.startedAt)) / 60_000;
+  const left = p.total - p.scanned;
+  // ponytail: rate over the whole span since startedAt, so a long pause reads as a slow crawl;
+  // a per-run window if the ETA misleads after restarts.
+  const etaMin =
+    running && p.scanned > 0 && mins > 0 && left > 0 ? Math.ceil(left / (p.scanned / mins)) : null;
+  return {
+    ...p,
+    running,
+    complete: index.complete,
+    bounded: index.sitemapTotal > index.queue.length,
+    unreadable: Object.keys(index.unreadable).filter((u) => !(u in index.pages)).length,
+    disallowed: index.disallowed.length,
+    etaMin,
+    legacyCandidates: index.legacyCandidates,
+    singlePage: Object.entries(index.components)
+      .filter(([, r]) => r.reach === 1)
+      .map(([n]) => n),
+  };
+}

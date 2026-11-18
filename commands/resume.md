@@ -30,6 +30,9 @@ turns and sessions get cut off mid-phase.
    - else match the changed files against plan rows still `pending`/`partial`.
    No owner found → list it to the user and leave it alone. Never start a task
    fresh while a worktree holds its work, and never delete one to "clean up".
+3b. **The site index.** Past `discovery`, dispatch `runner` with
+   `parity site index --dir <target.dir>/.parity --status`; when it is not running and not
+   `complete`, restart it as `phases/discovery.md` ("The site index") says. It resumes from its file.
 4. Re-enter the phase machine at the **current** `phase` (the last one that was
    in progress) and carry on — no "resume from <phase>?" question, just continue.
    Unlike `/parity:migrate`, this assumes the user already committed to the run.
