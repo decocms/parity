@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+/** The hub's own auth cookie: never forwarded to a proxied site. */
+export const HUB_COOKIE = "parity_hub";
+
 const MAX_BODY = 256 * 1024;
 
 export function send(

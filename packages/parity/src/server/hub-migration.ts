@@ -12,9 +12,9 @@ import { hubAppHtml } from "../hub/app.ts";
 import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
 import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
-import { hostOf, readBody, send, sendJson } from "./hub-util.ts";
+import { HUB_COOKIE, hostOf, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
-import { proxyRequest } from "./proxy-server.ts";
+import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
 
 /**
  * One migration the hub serves. `local` reads a `.parity/` on this machine; `remote` is another
@@ -157,18 +157,39 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       return sendJson(res, 200, { prodUrl: prodUrl ?? null, previews: await tracker.rescan() });
     }
 
-    // The compare panes. Fetches the prod and candidate hosts and nothing else, and never
-    // forwards the hub's own credentials (cookie, bearer) to them.
+    // The compare panes. Fetches the allow-listed origins and nothing else. The hub's own
+    // credentials (bearer, its auth cookie) never go upstream; the site's own cookies do.
+    const forward = (target: string, assetPrefix: string, forceMobile: boolean) => {
+      req.headers.authorization = undefined;
+      const kept = (req.headers.cookie ?? "")
+        .split(";")
+        .map((c) => c.trim())
+        .filter((c) => c && !c.startsWith(`${HUB_COOKIE}=`));
+      req.headers.cookie = kept.length ? kept.join("; ") : undefined;
+      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix });
+    };
     if (path === "/proxy") {
       const target = url.searchParams.get("url");
       if (!target) return send(res, 400, "missing ?url=", "text/plain");
-      req.headers.cookie = undefined;
-      req.headers.authorization = undefined;
-      return proxyRequest(req, res, target, {
-        forceMobile: url.searchParams.get("viewport") === "mobile",
-        allowHost: allowProxy,
-        proxyBase: scope,
-      });
+      let t: URL;
+      try {
+        t = new URL(target);
+      } catch {
+        return send(res, 400, "invalid url", "text/plain");
+      }
+      if (t.protocol !== "http:" && t.protocol !== "https:") return send(res, 400, "unsupported protocol", "text/plain");
+      if (t.hostname === "localhost") t.hostname = "127.0.0.1";
+      // Refuse before choosing a prefix: the prefix is built from the host.
+      if (!allowProxy(t.host)) return send(res, 403, "host not allowed", "text/plain");
+      return forward(target, assetPrefixFor(scope, t), url.searchParams.get("viewport") === "mobile");
+    }
+    // The same origin, addressed by path: `/p/<scheme>/<host>/<path>` — what the page's relative and
+    // root-relative URLs resolve to once `<base>` points here.
+    const pm = /^\/p\/(https?)\/([\w.:-]+)(\/.*)?$/.exec(path);
+    if (pm) {
+      const t = new URL(`${pm[1]}://${pm[2]}${pm[3] ?? "/"}${url.search}`);
+      if (t.host !== pm[2] || !allowProxy(t.host)) return send(res, 403, "host not allowed", "text/plain");
+      return forward(t.toString(), assetPrefixFor(scope, t), false);
     }
 
     if (path.startsWith("/api/tool/") && req.method === "POST") {
@@ -366,7 +387,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
 }
 
 /** What a remote hub may be asked, by this hub, on a browser's behalf. Anything else is a 404 here. */
-const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|hub-shots\/s-[\w-]+\.png)$/;
+const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/s-[\w-]+\.png)$/;
 
 const TIMEOUT_MS = 6000;
 
@@ -441,8 +462,14 @@ export function remoteMigration(src: RemoteSource): Migration {
     let buf = Buffer.from(await up.arrayBuffer());
     // The proxied page's shim calls `/proxy` on whatever origin served it: this one. Point it at the
     // scoped route, or the page's own calls would 404 here.
-    if (path === "/proxy" && type.includes("text/html") && scope) {
-      buf = Buffer.from(buf.toString("utf8").replaceAll('"/proxy?url="', `"${scope}/proxy?url="`), "utf8");
+    if ((path === "/proxy" || path.startsWith("/p/")) && scope && /html|css|javascript/.test(type)) {
+      buf = Buffer.from(
+        buf
+          .toString("utf8")
+          .replaceAll('"/proxy?url="', `"${scope}/proxy?url="`)
+          .replace(/(?<![\w/])\/p\/(https?)\//g, `${scope}/p/$1/`),
+        "utf8",
+      );
     }
     res.end(buf);
   };

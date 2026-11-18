@@ -423,7 +423,7 @@ async function loadBenchResult(file) {
     const pane = (label, url) =>
       el("div", { className: "pane" }, [
         el("div", { className: "hd" }, [el("span", {}, txt(label)), el("span", {}, txt(url))]),
-        el("iframe", { src: \`/proxy?url=\${encodeURIComponent(url)}\`, loading: "lazy", referrerPolicy: "no-referrer" }),
+        el("iframe", { src: \`/proxy?url=\${encodeURIComponent(url)}\`, loading: "lazy", referrerPolicy: "same-origin" }),
       ]);
     kids.push(el("div", { className: "panes" }, [pane("prod", CTX.prodUrl), pane("cand", CTX.candUrl)]));
   }

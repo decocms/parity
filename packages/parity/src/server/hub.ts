@@ -25,7 +25,7 @@ import {
   remoteMigration,
 } from "./hub-migration.ts";
 import { intakeApi } from "./intake-routes.ts";
-import { readBody, send, sendJson } from "./hub-util.ts";
+import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
 
 /**
@@ -65,7 +65,7 @@ import type { ServerHandle } from "./proxy-server.ts";
  */
 
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const COOKIE = "parity_hub";
+const COOKIE = HUB_COOKIE;
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 export interface HubOptions {
@@ -472,6 +472,23 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The list is the hub's own route, never scoped: the app asks for it from `/` and from `/m/<id>/`.
     if (path === "/api/migrations" && req.method === "GET") return sendJson(res, 200, await cards());
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
+
+    // A proxied page that builds a root-relative URL at run time (`import("/_frsh/js/…")`, a `<use href>`
+    // set by a client runtime) lands on the hub's root, where nothing can tell it from the hub's own
+    // path. Its Referer names the page it came from, and that page lives under `/p/<scheme>/<host>/`:
+    // send the request there. The hub's own UI never carries such a Referer, so its paths are unaffected.
+    if (!/^\/(?:m|p)\/|^\/proxy$/.test(path)) {
+      let ref = "";
+      try {
+        ref = new URL(req.headers.referer ?? "").pathname;
+      } catch {
+        /* no referer */
+      }
+      const via = /^(?:\/m\/[^/]+)?\/p\/https?\/[\w.:-]+(?=\/|$)/.exec(ref)?.[0];
+      if (via && path !== "/") {
+        return void res.writeHead(307, { location: `${via}${path}${url.search}`, "cache-control": "no-store" }).end();
+      }
+    }
 
     // Scope: `/m/<id>/rest`, or — when there is exactly one migration — the bare path.
     let mig: Migration | null = only();
