@@ -11,6 +11,17 @@ string. The `runner` agent executes it. **Full command surface + flags +
 score-reading:** `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/parity/commands.md` — load it if unsure; never
 guess flags.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 ## Inputs
 
 `state` (migration.json), `task` ("full-run" | "section" | "benchmark" | "vitals"
@@ -106,7 +117,7 @@ from "the cache works, there are simply too many isolates".
 
 After `runner` executes it, read `parity-output/runs/<latest>/report.json`
 (via Read) and extract: `{"score": N, "topIssues": [...first 5...], "verdict": "pass|warn|fail"}`.
-Return that extraction on its own `PARITY_RESULT: {…}` line.
+Return that extraction on its own `PARITY_RESULT: {"refsUsed": [...], …}` line.
 
 ## Decisions, not questions
 

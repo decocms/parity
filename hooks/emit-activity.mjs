@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PostToolUse(Bash) — feeds the cockpit's live activity feed.
+// PostToolUse(Bash, Read, Context7) — feeds the cockpit's live activity feed.
 //
 // During an active migration, every real command runs inside a subagent
 // (runner/porter/fixer…). This hook watches those, and when one invokes
@@ -30,6 +30,38 @@ try {
 
 // Only subagent commands are the real migration work.
 if (!input.agent_type) done();
+
+const tool = input.tool_name || "";
+const isRead = tool === "Read";
+const isDocs = tool.startsWith("mcp__plugin_parity_context7__");
+if (isRead || isDocs) {
+  const active = activeMigration(input.cwd || process.cwd());
+  if (!active) done();
+  let event;
+  if (isRead) {
+    // Only files inside THIS plugin's skills/: a client repo may have a skills/
+    // dir of its own, and those are not what the event is about.
+    const root = process.env.CLAUDE_PLUGIN_ROOT;
+    const p = String(input.tool_input?.file_path ?? "");
+    if (!root || !p.startsWith(`${root}/skills/`)) done();
+    event = { type: "ref-read", path: p.slice(root.length + 1) };
+  } else {
+    // Library name or id only. The query text may carry client context; never copy it.
+    const lib = input.tool_input?.libraryName ?? input.tool_input?.libraryId;
+    if (typeof lib !== "string" || !lib) done();
+    event = { type: "doc-lookup", library: lib.slice(0, 120) };
+  }
+  try {
+    const { file, state } = active;
+    appendFileSync(
+      join(dirname(file), "events.jsonl"),
+      `${JSON.stringify({ ts: new Date().toISOString(), ...event, agent: input.agent_type, page: state.currentPage, round: state.round })}\n`,
+    );
+  } catch {
+    /* an activity-log write must never break the tool call that emitted it */
+  }
+  done();
+}
 
 const cmd = input?.tool_input?.command;
 if (typeof cmd !== "string" || !cmd.trim()) done();

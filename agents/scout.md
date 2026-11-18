@@ -9,6 +9,17 @@ tools: [Read, Grep, Glob, WebFetch]
 You discover what exists BEFORE any migration work starts. You read files and
 fetch URLs; you do not write, run commands, or start migration work.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 ## Inputs (from orchestrator)
 
 - `target_repo_dir` — path to the repo being migrated (may be empty or absent)
@@ -20,7 +31,7 @@ fetch URLs; you do not write, run commands, or start migration work.
 
 ## Outputs
 
-End your reply with one prefixed line — `PARITY_RESULT: {…}` — carrying the
+End your reply with one prefixed line — `PARITY_RESULT: {"refsUsed": [...], …}` — carrying the
 object that matches the task:
 
 **detect-source**: `{"kind": "vtex-io|deco-fresh|wake|faststore-v4|tanstack-deco|unknown", "isTarget": bool, "confidence": "high|medium|low", "evidence": ["<file that matched>", ...]}`

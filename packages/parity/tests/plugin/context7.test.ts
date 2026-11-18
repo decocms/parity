@@ -16,7 +16,23 @@ const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
 
 const RESOLVE = "mcp__plugin_parity_context7__resolve-library-id";
 const QUERY = "mcp__plugin_parity_context7__query-docs";
-const WRITERS = ["builder", "fixer", "perf-optimizer", "porter"];
+// Writers plus the agents that judge code or plans: a gate that rules on an API
+// it half-remembers is the same failure as a writer that guesses one.
+const WRITERS = [
+  "builder",
+  "cms-writer",
+  "fallbacker",
+  "fixer",
+  "hunter",
+  "perf-optimizer",
+  "porter",
+  "qa",
+  "reconciler",
+  "reviewer",
+  "security",
+  "spa-strategist",
+  "triager",
+];
 const BEGIN = "<!-- library-docs:begin -->";
 const END = "<!-- library-docs:end -->";
 
@@ -53,7 +69,7 @@ describe("context7 — server", () => {
 describe("context7 — who gets the tools", () => {
   const agentFiles = readdirSync(resolve(root, "agents")).filter((f) => f.endsWith(".md"));
 
-  it("only the agents that write target code", () => {
+  it("only the agents that write or judge target code", () => {
     // Floor first: an empty agents/ dir would make the grant set trivially right.
     expect(agentFiles.length).toBeGreaterThanOrEqual(15);
     const granted = agentFiles
@@ -71,15 +87,11 @@ describe("context7 — who gets the tools", () => {
     }
   });
 
-  it("the gates stay independent of the writer's sources", () => {
-    // reviewer, qa and security judge the writer's output; reading the same docs
-    // the writer read makes them agree with it instead of checking it.
-    for (const name of ["reviewer", "qa", "security", "runner"]) {
-      const tools = toolsOf(`${name}.md`);
-      expect(tools.length, `${name} declares tools`).toBeGreaterThan(0);
-      expect(tools, name).not.toContain(RESOLVE);
-      expect(tools, name).not.toContain(QUERY);
-    }
+  it("the runner executes, it does not decide, so it gets no docs tools", () => {
+    const tools = toolsOf("runner.md");
+    expect(tools.length, "runner declares tools").toBeGreaterThan(0);
+    expect(tools).not.toContain(RESOLVE);
+    expect(tools).not.toContain(QUERY);
   });
 });
 
@@ -88,7 +100,7 @@ describe("context7 — the rule, inside each agent", () => {
     for (const name of WRITERS) expect(ruleOf(name).trim(), name).not.toBe("");
   });
 
-  it("is the same block in all four, so it cannot drift", () => {
+  it("is the same block in every agent, so it cannot drift", () => {
     const blocks = WRITERS.map(ruleOf);
     expect(blocks[0]?.trim()).not.toBe("");
     for (const [i, b] of blocks.entries()) expect(b, WRITERS[i]).toBe(blocks[0]);

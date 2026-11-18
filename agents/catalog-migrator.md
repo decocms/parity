@@ -12,6 +12,17 @@ You do not decide how the catalog maps (which spec is the colour, how products g
 images, what to do with a renamed category): those arrive with the request, or the step returns `blocked` naming the decision
 (the orchestrator parks it; you do not wait for an answer).
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. You do not write or judge library code, so Context7 is not part of your tools.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 Playbook and the decisions that belong to the user: `${CLAUDE_PLUGIN_ROOT}/skills/catalog-migration/SKILL.md`.
 Flags, phases and platform traps: `packages/catalog/README.md`.
 
@@ -26,7 +37,7 @@ The orchestrator sends you:
 
 Your reply MUST end with one line, prefixed exactly:
 ```
-PARITY_RESULT: {"ok": <bool>, "run": "<id>", "step": "<step>", "summary": <object|null>, "divergences": <object|null>, "signal": "<one line>", "blocked": "<reason|null>"}
+PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": <bool>, "run": "<id>", "step": "<step>", "summary": <object|null>, "divergences": <object|null>, "signal": "<one line>", "blocked": "<reason|null>"}
 ```
 
 Nothing after it.

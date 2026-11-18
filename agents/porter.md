@@ -32,6 +32,23 @@ You receive:
   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
   They override the target playbook's VTEX-only commerce examples.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. For any library or framework API you use, change or judge (React, TanStack
+   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
+   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
+   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+   only the public library's name, version and a generic question: no client or
+   brand names, hostnames, file paths, code, CMS or page content, error output, or
+   secrets. `@decocms/*` is never looked up; the knowledge map covers it.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 ## Where the truth is — READ THIS FIRST
 
 **When `component.file` is set and `source_dir` exists, open that file and
@@ -122,7 +139,7 @@ order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "notes": "<any caveats>"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "notes": "<any caveats>"}`
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you

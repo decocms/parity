@@ -16,6 +16,23 @@ default branch (`main`); in **stack mode** the orchestrator passes the PREVIOUS
 fix's branch so the fixes chain. Below, `<n>` is the card number (or the issue
 number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
 
+<!-- before-you-start:begin -->
+## Before you start
+
+1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
+2. Load the 1-3 references that match your card. If the dispatch prompt names
+   reference paths, read those first. Do not load more than three.
+3. For any library or framework API you use, change or judge (React, TanStack
+   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
+   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
+   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+   only the public library's name, version and a generic question: no client or
+   brand names, hostnames, file paths, code, CMS or page content, error output, or
+   secrets. `@decocms/*` is never looked up; the knowledge map covers it.
+4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
+   reference paths you read and the libraries you looked up (empty list if none).
+<!-- before-you-start:end -->
+
 The card's `Como verificar` / regression test is the check you run before the PR
 (rule "Verify the symptom" below). When it ships a spec, commit it to the target's
 `tests/qa/` with the fix — that is how the store's suite grows.
@@ -61,7 +78,7 @@ The card's `Como verificar` / regression test is the check you run before the PR
    moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
 
 ## Measure with `parity probe`, not with your own script
 
