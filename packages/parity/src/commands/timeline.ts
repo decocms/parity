@@ -145,6 +145,13 @@ export function renderTimeline(t: Timeline): string {
       L.push(
         `    ${dur(r.durationMs as number).padStart(7)}  ${r.agent}  ${trunc(r.task, 70)}${r.page ? `  [${r.page}]` : ""}`,
       );
+    if (a.minutesPerCard.length) {
+      L.push("  minutes per card, by kind (cards with a finished run):");
+      for (const k of a.minutesPerCard)
+        L.push(
+          `    ${k.kind.padEnd(14)} ${k.minutesPerCard.toFixed(1).padStart(6)} min  (${k.cards} card(s))`,
+        );
+    }
     if (a.unmatched.length) {
       L.push(`  still running or never reported (${a.unmatched.length}, not counted as zero):`);
       for (const r of a.unmatched)

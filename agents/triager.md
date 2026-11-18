@@ -382,7 +382,87 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
 End your reply with one prefixed line:
 
 ```
-PARITY_RESULT: {"issues_path": "<path>", "count": <n>, "bySeverity": {"critical": 0, "high": 0, "medium": 0, "low": 0}, "deferred": ["one line per finding skipped because of the stage"]}
+PARITY_RESULT: {"issues_path": "<path>", "count": <n>, "bySeverity": {"critical": 0, "high": 0, "medium": 0, "low": 0}, "deferred": ["one line per finding skipped because of the stage"], "routes": {"<finding id>": {"kind": "style", "route": [{"step": "fixer", "agent": "fixer", "reason": "…"}, {"step": "merge", "reason": "…"}], "routeReason": "CSS only, Header/Nav.tsx"}}}
+```
+
+## Route per card — you own it
+
+You are the agent that reads the finding and locates the component and file, so **you** plan each
+card's route; the orchestrator only executes it. A route is an ordered list of steps composed from
+the catalog below, **each with the reason it is there**. `kind` is a label only
+(`style|content|logic|perf|cls-fallback|sensitive`), for the board and the timeline; policy is read
+off what the change touches, not off the label.
+
+For every finding put `{kind, route: [{step, agent?, reason}], routeReason}` in `routes` and a
+`Route: <steps joined by →> — <routeReason>` line in the finding's body, so the card carries it.
+Name the file you based it on.
+
+### Step catalog
+
+| Step | `agent` | Evidence it produces | Cost | How it is run |
+| --- | --- | --- | --- | --- |
+| `fixer` | `fixer` | the change (commit + PR) | agent, minutes | dispatched with the card |
+| `fallbacker` | `fallbacker` | a LoadingFallback sized to prod's measured rect | agent | dispatched with `{section}` |
+| `perf-optimizer` | `perf-optimizer` | a change aimed at a named Lighthouse opportunity | agent | `performance`-phase specialist |
+| `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data, not code |
+| `porter` | `porter` | a ported component (port phase) | agent | not used for fix cards |
+| `build` | none | the target builds and type-checks | seconds | `runner`: the target's build command |
+| `gate` | none | no regression on the pages touched, vs the candidate's own baseline | seconds | `runner`: `parity gate --only <pages>`; the fixer already runs it before every commit |
+| `deterministic` | none | **measures the change**: the component is pixel-identical to prod, or the measured value now equals prod's | seconds | `runner`: `parity heatmap --prod … --cand <preview> --selector '<component>'` identical, or the `parity probe` of the value; exit 2 is not a pass |
+| `reviewer` | `reviewer` | the diff obeys the target's conventions, lint and types | agent | dispatched with the PR |
+| `qa` | `qa` | the rendered page is identical to prod, at every viewport; diff images on the PR | agent, minutes | dispatched with the PR preview |
+| `security` | `security` | the diff has no IDOR, CSRF, cacheable per-user data or leaked secret | agent | dispatched with the PR diff |
+| `security-test` | none | the touched surface survives the sweep's break-it probes | minutes | `runner`: `parity sweep --url <preview> --flows login,account-area,adversarial --max-pages 1 --viewports desktop` (see the gap below) |
+| `benchmark` | none | the metric the card named did not regress | minutes | `runner`: `parity bench` / vitals against prod |
+| `login-test` | none | a real login with the test account works, the session survives a reload, the account area opens | minutes | `runner`: `parity e2e --url <preview> --flows=login` (or sweep's `login,account-area`) with `PARITY_LOGIN_EMAIL/PASSWORD` |
+| `checkout-test` | none | the purchase reaches checkout and selects Pix, **never pays** | minutes | `runner`: `parity sweep --url <preview> --flows checkout --max-pages 1` (needs `checkout.enabled`; never `--allow-order`) |
+| `merge` | none | the PR lands | seconds | the orchestrator, last step, only with the route's evidence |
+
+**Gap, said out loud:** `security-test` cannot be scoped to the touched surface. `parity sweep`
+has `--flows` and `--skip-adversarial` but no way to pick probes, and the crawl, menu and floors
+still run around it (`--max-pages 1` keeps that short). Until probes are selectable (`PROBES` in
+`src/engine/flows/adversarial.ts`), the step runs the whole adversarial set; a card whose surface
+the probes do not cover (they cover search, PLP/PDP paths, cart quantities, newsletter, CEP, login
+and the account area) records that in the step's reason instead of claiming coverage.
+
+### Policies: the minimum, which your route must satisfy
+
+The orchestrator checks them and may only ADD a missing required step; it never removes yours.
+
+| The change touches | Minimum steps (in addition to its doer) |
+| --- | --- |
+| anything | `gate`, plus at least one step that **measures the change** (`deterministic`, `qa`, `benchmark`, `login-test` or `checkout-test`); then `merge` |
+| logic: behaviour, data, state | `build`, `reviewer` |
+| auth / session / cart / checkout / server function / cache headers / env / proxies | `reviewer`, `security`, and `qa` or `deterministic` |
+| login or session | the above, plus `security-test` and `login-test` |
+| checkout / payment | the sensitive row, plus `checkout-test` |
+| perf | `benchmark`, `reviewer` |
+| CMS data | `cms-writer` as the doer, plus a render check (`deterministic` or `qa`) |
+| visual only: CSS / className / tokens on one component | `deterministic` is enough: no `reviewer`, no `qa` |
+
+You may add steps beyond policy when the card has a specific risk, and **every extra step explains
+itself in its `reason`** (see the `login-test` below). A step that is on the route without a
+reason is read as an error. When unsure what a change touches, name the heavier policy: a route
+can grow after the PR, never shrink.
+
+Examples:
+
+```json
+// CSS nudge: fixer -> gate -> deterministic -> merge
+"kind": "style", "route": [
+  {"step": "fixer", "agent": "fixer", "reason": "25 px top offset in Header/Nav.tsx, className only"},
+  {"step": "gate", "reason": "mandatory before commit"},
+  {"step": "deterministic", "reason": "heatmap on '.header-nav' is the pixel evidence, no logic to review"},
+  {"step": "merge", "reason": "gate and identical heatmap"}]
+// login proxy: fixer -> gate -> reviewer -> security -> security-test -> login-test -> merge
+"kind": "sensitive", "route": [
+  {"step": "fixer", "agent": "fixer", "reason": "/login proxy rule in worker-entry"},
+  {"step": "gate", "reason": "mandatory before commit"},
+  {"step": "reviewer", "agent": "reviewer", "reason": "policy: logic"},
+  {"step": "security", "agent": "security", "reason": "policy: session surface"},
+  {"step": "security-test", "reason": "policy: login/session"},
+  {"step": "login-test", "reason": "extra: the card edits the proxy of /login, a broken form is invisible to the diff"},
+  {"step": "merge", "reason": "every step above passed"}]
 ```
 
 Order by severity. `deferred` must list what you saw but did not file (so nothing is silently
