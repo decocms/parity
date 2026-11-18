@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { loadPlan } from "../migrate/plan.ts";
+import { measureComponents, planRows } from "../migrate/progress.ts";
 import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
@@ -719,8 +721,11 @@ export function hubOverview(dir: string, output = join(dir, "parity-output"), no
   const state = readJson<Record<string, unknown>>(join(dir, "migration.json"));
   const summaries = roundSummaries(dir, events);
   const phases = phaseSteps(events, phase);
+  const plan = loadPlan(dir);
   return {
     ...base,
+    // The same numbers the cockpit tile and lens print (migrate/progress.ts); null = no plan.
+    components: plan ? measureComponents(planRows(plan)) : null,
     phases,
     loop: foldLoop({
       dir,

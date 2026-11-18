@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { foldActive, foldStatuses } from "../lib/fold.ts";
-import { type CardDetail, type HubEvent, type HunterQueueItem, type LibComponent, type OwnerTask, loadQueue } from "../lib/hub.ts";
+import { type CardDetail, type HubEvent, type HubOverview, type HunterQueueItem, type LibComponent, type OwnerTask, loadQueue } from "../lib/hub.ts";
 import { buildCards } from "../lib/studio-board.ts";
 import type { PlanOverview } from "../lib/hub.ts";
 import { CardDetailPanel } from "./studio-card-detail.tsx";
@@ -9,7 +9,8 @@ import { ComponentsScreen } from "./hub-components.tsx";
 import { PagesScreen } from "./hub-pages.tsx";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
-export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged }: {
+export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged }: {
+  hub?: HubOverview | null;
   plan: PlanOverview | null;
   urls: { prodUrl: string | null; candUrl: string | null };
   onSide: (c: CardDetail) => void;
@@ -21,7 +22,7 @@ export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenP
   onOpenPage: (path: string) => void;
 }) {
   type Lens = "work" | "components" | "pages";
-  const lensFromHash = (): Lens => (/^#lens=(components|pages)$/.exec(location.hash)?.[1] as Lens | undefined) ?? "work";
+  const lensFromHash = (): Lens => (/^#lens=(components|pages)(&|$)/.exec(location.hash)?.[1] as Lens | undefined) ?? "work";
   const [lens, setLens] = useState<Lens>(lensFromHash);
   // The open card is in the URL (`#card=<name>`): a deep link, and the back button closes it.
   const fromHash = () => {
@@ -68,7 +69,7 @@ export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenP
       ) : lens === "components" ? (
         <div className="md:min-h-0 md:flex-1 md:overflow-auto"><ComponentsScreen plan={plan} library={library} events={events} /></div>
       ) : (
-        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} onOpen={onOpenPage} /></div>
+        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} hub={hub} onOpen={onOpenPage} /></div>
       )}
     </div>
   );
