@@ -41,15 +41,16 @@ One server, two faces:
   already say about that component, and attaches one PNG of both sides taken by
   `POST /api/shot` (headless browser, only the prod and cand hosts, saved as
   `.parity/hub-shots/s-<id>.png` and referenced in the inbox line).
-- **`/lite`** — the earlier mobile-first page (also the MCP App until the app build replaces it): run header (phase, stage, round and fix budget, score
+- **`/lite`** — the earlier mobile-first page (the MCP App's fallback when the cockpit build is absent): run header (phase, stage, round and fix budget, score
   and the last few scores, the latest saved run's verdict), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
   "include noise"), `rounds/*.md`, the hunter's findings, the queue and QA cards,
   parked questions with an answer form, and owner tasks with their status.
 - **`/mcp`** — Streamable HTTP MCP endpoint. Every `parity mcp` tool, plus `RUN_OVERVIEW`,
   `EVENTS_TAIL`, `ROUNDS`, `HUNT`, `CARDS`, `QUESTIONS`, `ANSWER_QUESTION`, `TASK_ADD`,
-  `TASK_LIST`. `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the same
-  page), so a host that renders MCP Apps shows it inline; others just get the JSON.
+  `TASK_LIST`, and the cockpit's reads `PLAN_OVERVIEW`, `COMPONENTS`, `COMPONENT_CARD`,
+  `HUB_CONTEXT`. `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the React
+  cockpit, one file), so a host that renders MCP Apps shows it inline; others just get the JSON.
 
 ## Several migrations
 
@@ -169,15 +170,24 @@ responses, `202` for notifications, `405` for `GET`, no session id.
 
 ## MCP App
 
-The MCP App is the lite page, not the React build: no single-file bundler is vendored and the
-app has no network of its own inside a host, so the React screens would need a second transport.
-Its first view is the same Overview (`RUN_OVERVIEW` now returns the phase and round steppers, the
-agents with their component, and the round feed), followed by tasks, questions, events and the
-hunter. Side by side is a web-only screen.
+The MCP App is the React cockpit built as one self-contained file (`packages/cockpit`,
+`vite.config.mcp.ts`: vite + `vite-plugin-singlefile`, system fonts, under 700 kB, asserted in
+`tests/hub/app-bundle.test.ts`). It ships beside the browser app as `dist/cockpit/mcp.html`;
+without a build the resource falls back to the lite page.
 
-`resources/read ui://parity/hub` returns the lite page as `text/html;profile=mcp-app`;
-`RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). Inside a
-host the page does `ui/initialize` over `postMessage` and reads and writes through
-`tools/call` — it needs no network of its own, so no CSP domains are declared.
+Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) and Waiting on
+you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
+browser through `ui/open-link`. Screenshots are not available (no network for images).
+
+A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
+sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a
+`tools/call` over the host's postMessage JSON-RPC bridge, e.g. `/api/hub` -> `RUN_OVERVIEW`,
+`/api/events` -> `EVENTS_TAIL`). SSE has no equivalent, so the app polls every 10 s. Forms are
+avoided on purpose: the sandbox has no `allow-forms` and a blocked submit does nothing.
+
+`resources/read ui://parity/hub` returns it as `text/html;profile=mcp-app`;
+`RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). The view does
+`ui/initialize` then `ui/notifications/initialized`; it needs no network of its own, so no CSP
+domains are declared.
 Specs: modelcontextprotocol.io (Streamable HTTP transport, 2025-06-18) and the MCP Apps
 extension (`modelcontextprotocol/ext-apps`, 2026-01-26).

@@ -5,16 +5,15 @@
  * Reads are plain GETs; the only writes are `TASK_ADD`, `ANSWER_QUESTION` (through the hub's tool
  * route) and `POST /api/shot` — the hub has no other route that changes anything.
  */
-export const base = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
+import { httpBase, source } from "./api.ts";
 
-async function get<T>(path: string): Promise<T | null> {
-  try {
-    const r = await fetch(`${base()}${path}`);
-    return r.ok ? ((await r.json()) as T) : null;
-  } catch {
-    return null;
-  }
-}
+/** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
+export const base = httpBase;
+
+const get = <T>(path: string) => source().json<T>(path);
+
+/** Shots are images the hub serves over HTTP; a host view cannot load them (no network), so it shows none. */
+export const canShots = () => source().kind === "http";
 
 export interface HubEvent {
   ts: string;
@@ -145,42 +144,17 @@ export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
 export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
 export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
-export const loadRoundText = async (name: string) => {
-  try {
-    const r = await fetch(`${base()}/api/rounds/${encodeURIComponent(name)}`);
-    return r.ok ? await r.text() : null;
-  } catch {
-    return null;
-  }
-};
+export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 
-/** Live events (SSE). Returns an unsubscribe; EventSource reconnects by itself. */
-export function subscribeEvents(onEvent: (e: HubEvent) => void): () => void {
-  if (typeof EventSource === "undefined") return () => {};
-  const es = new EventSource(`${base()}/events`);
-  es.onmessage = (m) => {
-    try {
-      onEvent(JSON.parse(m.data) as HubEvent);
-    } catch {
-      /* keep-alive */
-    }
-  };
-  return () => es.close();
-}
+/** Live events: SSE over http; a no-op in a host, where the app polls instead. */
+export const subscribeEvents = (onEvent: (e: HubEvent) => void): (() => void) => source().subscribe(onEvent);
 
 /** Call a hub tool; the parsed JSON on success, `{error}` otherwise. */
 export async function tool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T | { error: string }> {
+  const r = await source().call(name, args);
+  if (r.isError) return { error: r.text || "failed" };
   try {
-    const r = await fetch(`${base()}/api/tool/${name}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(args),
-    });
-    if (!r.ok) return { error: `HTTP ${r.status}` };
-    const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
-    const text = out.content?.[0]?.text ?? "";
-    if (out.isError) return { error: text || "failed" };
-    return JSON.parse(text) as T;
+    return JSON.parse(r.text) as T;
   } catch (err) {
     return { error: (err as Error).message };
   }
@@ -213,6 +187,7 @@ export async function takeShot(body: {
   cand: { url: string; selector?: string };
   viewport: string;
 }): Promise<{ screenshot: string } | { error: string }> {
+  if (!canShots()) return { error: "screenshots are taken in the browser hub, not inside a host" };
   try {
     const r = await fetch(`${base()}/api/shot`, {
       method: "POST",
@@ -226,7 +201,7 @@ export async function takeShot(body: {
   }
 }
 
-export const shotUrl = (path: string) => `${base()}/${path}`;
+export const shotUrl = (path: string) => (canShots() ? `${base()}/${path}` : "");
 
 /** `3m`, `2h 10m`, `4d` — how long ago / how long it has been going. */
 export function ago(iso: string | null | undefined, now = Date.now()): string {
@@ -253,14 +228,7 @@ export interface MigrationCard {
   agents: number;
 }
 
-export async function loadMigrations(): Promise<MigrationCard[] | null> {
-  try {
-    const r = await fetch("/api/migrations");
-    return r.ok ? ((await r.json()) as MigrationCard[]) : null;
-  } catch {
-    return null;
-  }
-}
+export const loadMigrations = () => get<MigrationCard[]>("/api/migrations");
 
 /** Owner tasks the run has not finished with: what "waiting on the owner's side" means on a card. */
 export const pendingTasks = (tasks: Record<string, number> | undefined): number =>
@@ -375,4 +343,4 @@ export interface CardDetail {
   hasShot: boolean;
 }
 export const loadCard = (name: string) => get<CardDetail>(`/api/card?name=${encodeURIComponent(name)}`);
-export const componentShotUrl = (name: string) => `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}`;
+export const componentShotUrl = (name: string) => (canShots() ? `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}` : "");

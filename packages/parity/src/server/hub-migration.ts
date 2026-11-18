@@ -6,7 +6,7 @@ import { componentCard } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, roundText } from "../hub/data.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
-import { HUB_HTML } from "../hub/ui.ts";
+import { hubAppHtml } from "../hub/app.ts";
 import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
 import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
@@ -60,8 +60,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     }
   };
   const output = opts.output ?? join(opts.dir, "parity-output");
-  const ctx = { planDir: opts.dir, output };
   const prodUrl = opts.prodUrl ?? readState()?.source?.prodUrl;
+  const ctx = { planDir: opts.dir, output, prodUrl, candUrl: opts.candUrl };
   const cockpitCtx: CockpitContext = {
     planDir: opts.dir,
     output,
@@ -83,7 +83,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         name: "Parity hub",
         description: "The run on one page: state, agents, events, questions, owner tasks.",
         mimeType: HUB_UI_MIME,
-        text: () => HUB_HTML,
+        text: () => hubAppHtml(),
         // No csp: the view needs no network, the host's default (everything off) is right.
         _meta: { ui: { prefersBorder: false } },
       },

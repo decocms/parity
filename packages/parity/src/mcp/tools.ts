@@ -38,6 +38,8 @@ export interface ToolContext {
   output: string;
   /** Candidate base URL, so worksheets and boards can build runnable commands. */
   candUrl?: string;
+  /** Production base URL — the cockpit's HUB_CONTEXT tool reports it. */
+  prodUrl?: string;
 }
 
 const STR = { type: "string" } as const;

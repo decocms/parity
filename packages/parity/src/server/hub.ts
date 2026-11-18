@@ -11,6 +11,7 @@ import { type LaunchOptions, type LaunchResult, launchMigration } from "../intak
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
+import { defaultUiDir, hubAppHtml } from "../hub/app.ts";
 import { HUB_HTML } from "../hub/ui.ts";
 import { type JsonRpcResponse, type ToolDef, dispatch, fail, json, parseLine } from "../mcp/rpc.ts";
 import { getPackageVersion } from "../util/version.ts";
@@ -92,16 +93,6 @@ export interface HubOptions {
   directories?: SiteDirectory[];
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
   uiDir?: string;
-}
-
-/** Where `scripts/postbuild.ts` puts the cockpit: beside `cli.js`; from `src/` it is `../../dist`. */
-function defaultUiDir(): string | null {
-  const here = dirname(fileURLToPath(import.meta.url));
-  return (
-    [join(here, "cockpit"), join(here, "..", "..", "dist", "cockpit")].find((d) =>
-      existsSync(join(d, "index.html")),
-    ) ?? null
-  );
 }
 
 const STATIC_MIME: Record<string, string> = {
@@ -308,7 +299,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         name: "Parity hub",
         description: "The run on one page: state, agents, events, questions, owner tasks.",
         mimeType: HUB_UI_MIME,
-        text: () => HUB_HTML,
+        text: () => hubAppHtml(uiDir),
         _meta: { ui: { prefersBorder: false } },
       },
     ],
