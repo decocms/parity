@@ -1052,7 +1052,18 @@ network/cache modules, and no prod capture.
 | server HTML below `htmlCollapseRatio` (50%) of the baseline | |
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
+| transferred JS bytes, or server HTML bytes, grew by `weightRel` (10%) AND `weightMinBytes` (20 KB), both | growth meeting only one of the two; a page that got lighter (reported as improved) |
 | rendered links and buttons in the first viewport dropped by `viewportDropRel` (30%) and at least `viewportDropMin` (5): a header or hero still in the DOM but hidden | |
+
+**Page weight.** The same capture records the script bytes the page's load requested
+(`content-length`, else the body size, summed; cache-independent) beside the server HTML bytes. Weight is
+judged only when both the baseline and this run were taken against a **remote** candidate: a localhost
+(dev server) side serves unbundled, unminified JS, so its weight is not the build's, and a baseline
+recorded before weight was tracked (no `weightDev`) has nothing to compare. Either case leaves the rule
+out of `judgedOn`, never `regressed` and never a pass on weight. On a remote candidate, a side that did not
+capture a size (a script of unknown size, no script at all) makes the cell `inconclusive` (exit 2), named
+in the reason. To get weight judged, record the baseline with `--update-baseline` against a deployed
+preview, and gate against a preview.
 
 **How deep it measures.** The scroll goes to a fixed depth, `TOLERANCES.scrollGrowth.gateDepthViewports`
 (4 viewport heights from the top), then reads the document height, the interactive element count and

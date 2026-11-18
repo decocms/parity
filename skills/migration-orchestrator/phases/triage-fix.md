@@ -52,7 +52,8 @@ let a survey of one page file work for another; that is how the queue goes globa
 again.
 
 Order the queue by the stage's goal: missing/partial components and unpublished
-pages first, never polish while `stage !== "polish"`. If the triager returns
+pages first, never polish while `stage !== "polish"` (a perf regression is not polish: it is filed in
+every stage). If the triager returns
 nothing for the stage, say so in the round file and do not invent work.
 `[ask:judgement]` Advancing the stage (`pages` → `polish`) widens the contract's scope:
 the conservative answer is to stay in the stage, go on to `parity`, and park
@@ -149,9 +150,12 @@ scratch, usually worse:
   `fallbacker` (it measures the real rect in prod with `parity section` and sizes
   the skeleton to it). Pass `{section: {name, file, manifestKey}}`, `prodUrl`,
   `candUrl`, `parity_cli`.
-- **A Lighthouse opportunity** (`render-blocking-resources`, `lcp-lazy-loaded`,
-  `unused-javascript`, …) → `perf-optimizer` in the `performance` phase, not a
-  `fixer` in this one. If such an issue is open here, defer it and say so.
+- **A performance card** (`perf-regression`: filed in any round; `perf-optimization`:
+  only on the one pre-go-live round, see `phases/parity.md`, `performance`) → `perf-optimizer`
+  (a Lighthouse audit id such as `render-blocking-resources`, `lcp-lazy-loaded`,
+  `unused-javascript`, or a regression's measured signal), not a `fixer`. Verified by
+  `benchmark` then the `reviewer`, then merged. A Lighthouse opportunity that is not a
+  regression and arrives outside the optimization round is not a card: defer it and say so.
 Everything else is the `fixer`'s. Which gates run after the branch exists is the card's
 **route** (previous section); steps 3, 3b and 3c below are the `logic` / `sensitive` route, and
 a card whose route omits one records it as `"skipped"` (with the reason) in `state.gates`, never

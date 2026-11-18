@@ -23,6 +23,7 @@ import { loadParityIgnore } from "../ignore/parser.ts";
 import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
 import { emitMeasure } from "../measure-event.ts";
+import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList } from "../util/pages.ts";
 import { GATE_TOLERANCES as T } from "./gate-tolerances.ts";
 import { resolveExplicitPages } from "./run.ts";
@@ -78,6 +79,17 @@ export interface GateEntry {
   deferredSections: string[] | null;
   /** Share (0-1) of click-probe points an overlay blocks. Null = no probe. */
   blockedShare: number | null;
+  /**
+   * Script bytes the page's own load requested (sum of `content-length`, else the body size, so a
+   * browser-cache hit does not read as a lighter page). Null = not captured, or a script whose
+   * size was unknown (an undercount is worse than none).
+   */
+  jsBytes: number | null;
+  /**
+   * The candidate was a local dev server when this was recorded (unbundled, unminified JS: its
+   * weight says nothing about the build). Null = recorded before weight was tracked.
+   */
+  weightDev: boolean | null;
   /**
    * How the autoscroll ended (`PageCapture.scrollGrowth`), with the height read at the moment it
    * stopped. Null = not measured (older baseline, no scroll): read as "not known to append".
@@ -140,6 +152,8 @@ const EntrySchema = z.object({
   ssrSections: z.array(z.string()).nullable().default(null),
   deferredSections: z.array(z.string()).nullable().default(null),
   blockedShare: z.number().nullable().default(null),
+  jsBytes: z.number().nullable().default(null),
+  weightDev: z.boolean().nullable().default(null),
   scroll: z
     .object({
       grew: z.boolean(),
@@ -259,6 +273,13 @@ function docBytes(cap: PageCapture): number | null {
   return (docs.find((n) => n.url === cap.url || n.url === cap.finalUrl) ?? docs[0])?.bytes ?? null;
 }
 
+/** Sum of the script bytes of a capture, or null when any script's size is unknown (or none ran). */
+function scriptBytes(cap: PageCapture): number | null {
+  const scripts = cap.network.filter((n) => n.resourceType === "script");
+  if (scripts.length === 0 || scripts.some((n) => n.bytes === null)) return null;
+  return scripts.reduce((sum, n) => sum + (n.bytes ?? 0), 0);
+}
+
 export interface ObserveContext {
   candUrl: string;
   /** Set when the whole candidate was cold: nothing it answered can be judged. */
@@ -309,6 +330,8 @@ export function observe(
       ssrSections: names(view?.filter((s) => !isDeferred(s)) ?? null),
       deferredSections: names(view?.filter(isDeferred) ?? null),
       blockedShare: pts.length > 0 ? pts.filter(isBlocked).length / pts.length : null,
+      jsBytes: scriptBytes(cap),
+      weightDev: isLocalhost(ctx.candUrl),
       scroll: cap.scrollGrowth
         ? {
             grew: cap.scrollGrowth.grew,
@@ -373,7 +396,8 @@ function judgeEntry(
   cur: GateEntry,
   b: GateEntry,
   prodHeight: number | undefined,
-): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[] } {
+): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[]; unknown: string[] } {
+  const unknown: string[] = [];
   const bad: string[] = [];
   const good: string[] = [];
   const on: string[] = [];
@@ -424,6 +448,30 @@ function judgeEntry(
     on.push("html-size");
     if (cur.htmlBytes < b.htmlBytes * T.htmlCollapseRatio.value) {
       bad.push(`server HTML ${kb(b.htmlBytes)} -> ${kb(cur.htmlBytes)}`);
+    }
+  }
+
+  // Page weight. Not judged (silently, `judgedOn` omits it) when either side is a dev server or the
+  // baseline predates weight: neither is a measurement of the build. Judged on a remote candidate,
+  // where a side that did not capture it is "unknown", never "unchanged".
+  if (b.weightDev === false && cur.weightDev === false) {
+    on.push("weight");
+    for (const [name, was, now] of [
+      ["JS", b.jsBytes, cur.jsBytes],
+      ["server HTML", b.htmlBytes, cur.htmlBytes],
+    ] as const) {
+      if (was == null || now == null) {
+        unknown.push(
+          `${name} weight was not captured on ${was == null ? "the baseline" : "this run"}`,
+        );
+        continue;
+      }
+      const grew = now - was;
+      const text = `${name} ${kb(was)} -> ${kb(now)} (${grew > 0 ? "+" : "-"}${kb(Math.abs(grew))})`;
+      const big =
+        Math.abs(grew) >= T.weightMinBytes.value && Math.abs(grew) / was >= T.weightRel.value;
+      if (big && grew > 0) bad.push(text);
+      else if (big) good.push(text);
     }
   }
 
@@ -490,7 +538,7 @@ function judgeEntry(
       else good.push(`${text}, toward prod's ${Math.round(prod)}`);
     }
   }
-  return { bad, good, judgedOn: on, skipped };
+  return { bad, good, judgedOn: on, skipped, unknown };
 }
 
 const describeScroll = (s: GateScroll | null): string =>
@@ -545,7 +593,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
             judgedOn: ["status", "section-crash"],
           };
     }
-    const { bad, good, judgedOn, skipped } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
+    const { bad, good, judgedOn, skipped, unknown } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
     if (bad.length)
       return {
         ...cell,
@@ -564,12 +612,19 @@ export function judgeGate(input: GateJudgeInput): GateReport {
         baselined: true,
         judgedOn,
       };
-    if (skipped.length) {
+    if (skipped.length || unknown.length) {
       const why =
         (b.scroll?.depth ?? null) !== (o.entry.scroll?.depth ?? null)
           ? "the baseline was measured over a different scroll depth"
           : "the page appends content on scroll and the two captures did not stop at the same point";
-      const reason = `${skipped.join(" and ")} not judged: ${why} (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`;
+      const reason = [
+        ...(skipped.length
+          ? [
+              `${skipped.join(" and ")} not judged: ${why} (baseline ${describeScroll(b.scroll)}, now ${describeScroll(o.entry.scroll)}); re-run, or re-record the baseline`,
+            ]
+          : []),
+        ...unknown,
+      ].join("; ");
       return {
         ...cell,
         verdict: "inconclusive",

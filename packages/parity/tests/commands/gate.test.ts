@@ -31,6 +31,8 @@ const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
   ssrSections: ["Header", "Hero"],
   deferredSections: [],
   blockedShare: 0,
+  jsBytes: null,
+  weightDev: null,
   scroll: null,
   ...o,
 });
@@ -233,6 +235,8 @@ describe("--update-baseline refusal and the baseline file", () => {
         ssrSections: null,
         deferredSections: null,
         blockedShare: null,
+        jsBytes: null,
+        weightDev: null,
         scroll: null,
       });
       // judged on what it has: status, errors, height. A 500px drop is still caught.
@@ -929,5 +933,73 @@ describe("judgeGate: the first viewport's rendered controls", () => {
     const r = judgeV(20, null);
     expect(r.cells[0]).toMatchObject({ verdict: "unchanged" });
     expect(r.cells[0]?.judgedOn).not.toContain("first-viewport-controls");
+  });
+});
+
+describe("judgeGate: page weight", () => {
+  const KB = 1024;
+  // A remote candidate on both sides: the only case where weight is a measurement of the build.
+  const remote = { weightDev: false, jsBytes: 400 * KB, htmlBytes: 100 * KB };
+  const w = (cur: Partial<GateEntry>, base: Partial<GateEntry> = {}) =>
+    judge({ ...remote, ...cur }, { ...remote, ...base });
+
+  it("JS or HTML growing past both +10% and +20 KB blocks the commit", () => {
+    const js = w({ jsBytes: 460 * KB });
+    expect(js).toMatchObject({ exit: 1 });
+    expect(js.cells[0]?.reason).toBe("JS 400 KB -> 460 KB (+60 KB)");
+    expect(js.cells[0]?.judgedOn).toContain("weight");
+    expect(w({ htmlBytes: 125 * KB }).cells[0]?.reason).toMatch(/server HTML 100 KB -> 125 KB/);
+  });
+  it("noise below tolerance is unchanged: 5% of a heavy page, and +15 KB on a light one", () => {
+    // 5% of 400 KB is 20 KB (floor met, ratio not); +15 KB of 50 KB is 30% (ratio met, floor not).
+    expect(w({ jsBytes: 420 * KB }).cells[0]?.verdict).toBe("unchanged");
+    expect(w({ jsBytes: 65 * KB }, { jsBytes: 50 * KB }).cells[0]?.verdict).toBe("unchanged");
+    expect(w({ jsBytes: 400 * KB + 1 }).exit).toBe(0);
+  });
+  it("a lighter page is an improvement, not a regression", () => {
+    expect(w({ jsBytes: 300 * KB }).cells[0]).toMatchObject({ verdict: "improved" });
+  });
+  it("a dev-server candidate (either side) is not judged, and judgedOn says so", () => {
+    for (const r of [
+      w({ weightDev: true, jsBytes: 4000 * KB }),
+      w({ jsBytes: 4000 * KB }, { weightDev: true }),
+    ]) {
+      expect(r.cells[0]?.verdict).toBe("unchanged");
+      expect(r.cells[0]?.judgedOn).not.toContain("weight");
+      expect(r.exit).toBe(0);
+    }
+  });
+  it("a baseline recorded before weight existed is not judged: no fail, and weight is not 'judged on'", () => {
+    const r = judge({ ...remote, jsBytes: 4000 * KB, htmlBytes: 900 * KB }, { weightDev: null });
+    expect(r.cells[0]?.verdict).toBe("unchanged");
+    expect(r.cells[0]?.judgedOn).not.toContain("weight");
+  });
+  it("weight not captured on either side is inconclusive (exit 2), never a pass", () => {
+    const cur = w({ jsBytes: null });
+    expect(cur.cells[0]).toMatchObject({ verdict: "inconclusive" });
+    expect(cur.cells[0]?.reason).toBe("JS weight was not captured on this run");
+    expect(cur.exit).toBe(2);
+    expect(w({}, { htmlBytes: null }).cells[0]?.reason).toBe(
+      "server HTML weight was not captured on the baseline",
+    );
+  });
+  it("a weight regression still wins over an unknown from the other dimension", () => {
+    expect(w({ jsBytes: 900 * KB, htmlBytes: null }).exit).toBe(1);
+  });
+  it("observe: sums script bytes, flags a localhost candidate, and withholds an unknown size", () => {
+    const net = (bytes: number | null, resourceType = "script") =>
+      ({ url: "https://x.test/a.js", method: "GET", status: 200, resourceType, bytes }) as never;
+    const mk = (network: never[]) =>
+      makePageCapture({ side: "cand", url: "https://x.test/", finalUrl: "https://x.test/", network });
+    const ctx: ObserveContext = { candUrl: "https://x.test", primedOk: true };
+    expect(
+      observe("/", "mobile", mk([net(1000), net(2000), net(9, "image")]), ctx).entry,
+    ).toMatchObject({ jsBytes: 3000, weightDev: false });
+    expect(observe("/", "mobile", mk([net(1000), net(null)]), ctx).entry?.jsBytes).toBeNull();
+    expect(observe("/", "mobile", mk([]), ctx).entry?.jsBytes).toBeNull();
+    expect(
+      observe("/", "mobile", mk([net(1)]), { ...ctx, candUrl: "http://localhost:3000" }).entry
+        ?.weightDev,
+    ).toBe(true);
   });
 });

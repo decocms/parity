@@ -30,9 +30,9 @@ shows up with nobody knowing why.
 
 | stage | goal | triage reports ONLY | explicitly deferred |
 |---|---|---|---|
-| `components` | build the missing sections — for a from-zero scaffold, where no page exists to close | build failures, runtime errors, missing/partial components, FastStore 3-point invariant breaks | CSS tokens, i18n, CLS, perf, bundle, analytics/GTM, SEO, a11y contrast |
+| `components` | build the missing sections — for a from-zero scaffold, where no page exists to close | build failures, runtime errors, missing/partial components, FastStore 3-point invariant breaks | CSS tokens, i18n, CLS, perf optimization, bundle, analytics/GTM, SEO, a11y contrast (a perf **regression** is never deferred) |
 | `pages` **(default)** | close pages **one at a time** (see "The page loop") | above, plus pages `pending`/`code` (route missing, or content unpublished), whitelist gaps blocking a page — scoped to `state.currentPage` | same as above, plus anything belonging to another page |
-| `polish` | parity/quality pass | everything: CSS tokens, i18n, CLS/LoadingFallback, perf/bundle, analytics, SEO, a11y | — |
+| `polish` | parity/quality pass | everything: CSS tokens, i18n, CLS/LoadingFallback, bundle, analytics, SEO, a11y (perf optimization is not a stage: it runs once pre-go-live, in any stage) | — |
 
 **Why this exists.** A mature target's repo and backlog are full of polish work.
 Run an unscoped survey on it and you get a queue of bundle-size, Lighthouse,
