@@ -4,6 +4,17 @@ Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
 ### workflows
+**Actions stay off.** Target repos are born with GitHub Actions **disabled**
+(`repo-setup` step 0b, `target.actions: "disabled"`): the org's Actions minutes are
+shared and limited. The workflow files below are still scaffolded and verified, but
+they are inactive until go-live. Never `gh workflow run`, never enable Actions, and
+never wait on a workflow run: gates run locally through `runner`, and the PR signal
+is the preview deploy (see `agents/qa.md`). Re-enabling is a go-live step
+(`parity.md`, "Go-live").
+
+**Resumed migrations:** if `target.actions` is absent from state, disable Actions as
+in `repo-setup` step 0b at the next round boundary and record it.
+
 The target repo should be **born with CI/CD**. Where it comes from depends on the path:
 
 - **deco-fresh → TanStack**: `deco-migrate` (the `migrate-script` phase) already
