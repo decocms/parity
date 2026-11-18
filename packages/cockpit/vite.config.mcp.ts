@@ -27,6 +27,7 @@ export default defineConfig({
     tailwindcss(),
     viteSingleFile(),
   ],
+  define: { __MCP__: true },
   resolve: { alias: { "@ui": here("./vendor/decocms-ui"), "@": here("./src") } },
   build: { outDir: "dist", emptyOutDir: false, rollupOptions: { input: here("./mcp.html") } },
 });

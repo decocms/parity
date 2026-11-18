@@ -37,6 +37,7 @@ import {
   emptyFilters,
   groupByLane,
 } from "../lib/studio-board.ts";
+import { AgentAvatar } from "./agent-avatar.tsx";
 import { Empty, hscroll } from "./hub-parts.tsx";
 
 /** Lane header glyphs, as Studio's STATUS_CONFIG. */
@@ -63,19 +64,13 @@ const PRIORITY_ICON = {
 
 const PILL = "inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground";
 
-/** The agent on a card, as Studio's assignee avatar: initials in a coloured disc. */
-function Agents({ agents }: { agents: string[] }) {
+/** The agent on a card, as Studio's assignee avatar: the persona's face. */
+function Agents({ agents, card }: { agents: string[]; card: string }) {
   if (!agents.length) return <span className="size-5 rounded-full border border-dashed border-border" title="No agent on it" />;
   return (
     <span className="flex -space-x-1.5">
       {agents.slice(0, 3).map((a, i) => (
-        <span
-          key={`${a}-${i}`}
-          title={`${a} is working on it`}
-          className="grid size-5 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold uppercase text-primary ring-2 ring-card"
-        >
-          {a.replace(/^parity:/, "").slice(0, 2)}
-        </span>
+        <AgentAvatar key={`${a}-${i}`} agent={a} size="sm" now={card} className="ring-2 ring-card" />
       ))}
     </span>
   );
@@ -124,7 +119,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
             {b.label}{c.badge === "PR" && c.badgeText ? ` ${c.badgeText}` : ""}
           </Badge>
         )}
-        <span className="ml-auto"><Agents agents={c.agents} /></span>
+        <span className="ml-auto"><Agents agents={c.agents} card={c.title} /></span>
       </div>
     </Wrap>
   );
@@ -159,7 +154,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
                   {b && <Badge variant="outline" className={`text-[10px] ${b.cls}`}>{b.label}</Badge>}
                   <P.Icon className={`size-3.5 shrink-0 ${P.cls}`} />
-                  <Agents agents={c.agents} />
+                  <Agents agents={c.agents} card={c.title} />
                 </li>
               );
             })}
