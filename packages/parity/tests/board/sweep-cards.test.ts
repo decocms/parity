@@ -13,6 +13,7 @@ import {
   fileSweepCards,
   issueCardBody,
   issueCardTitle,
+  lintSummary,
   planCards,
   selectIssues,
   summaryCardBody,
@@ -545,5 +546,38 @@ describe("body cap protects what the board's agent acts on", () => {
     expect(b).toContain("cortado");
     expect(b.length).toBeLessThanOrEqual(CARD_BODY_MAX);
     expect(b).not.toContain("report.html"); // no report for this run: no dead link
+  });
+});
+
+describe("lintSummary", () => {
+  const w = (check: string, summary: string) => lintSummary(issue({ check, summary }));
+  it.each([
+    ["Header", "header spacing"],
+    ["ProductShelf", "shelf null products"],
+    ["login", "login proxy"],
+    ["lcp", "LCP home"],
+    ["fixed-style-parity", "fixed-style-parity"],
+    ["ProductShelf", "ProductShelf"],
+    ["x", "spacing"],
+    ["x", `Header: ${"a very long description ".repeat(5)}`],
+  ])("flags %s / %s", (check, summary) => {
+    expect(w(check, summary).length).toBeGreaterThan(0);
+  });
+  it.each([
+    "Header: 24 px more space above the menu (desktop, every page)",
+    "Product shelf breaks when a product comes back empty",
+    "Login impossible: /login does not open VTEX ID",
+    "Home slow: LCP 4.1 s vs 2.3 s on prod (mobile)",
+    "Store locator: list of stores is empty",
+    "Mobile menu: CONTATO row misaligned",
+    "[mobile] Home slow: LCP 4.1 s vs 2.3 s on prod (×3)",
+  ])("passes %s", (summary) => {
+    expect(w("Header", summary)).toEqual([]);
+  });
+  it("warns in the plan without touching the title", () => {
+    const bad = issue({ check: "Header", summary: "header spacing" });
+    const [e] = planCards([bad], [], run);
+    expect(e?.warnings?.length).toBe(1);
+    expect(e?.title).toBe(issueCardTitle(bad));
   });
 });

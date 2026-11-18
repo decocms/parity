@@ -49,6 +49,11 @@ fixed right the first time.
      cause on other pages), and no card already open on the board covers it (the dry run marks
      those "update"; read the board with `TASK_BOARD_ITEM_LIST` when in doubt — a bug with a fix in
      review is held as "já coberto por #N"). Two cards that one PR would close are one card.
+   - **Summary says the visible symptom** (rubric rule 9): area first, what the user sees, the
+     measured value, ~70 chars. The dry run's `warnings` per entry flag the mechanical cases
+     (under 3 words, a check id, over ~90 chars); a summary that breaks the rule is a rewrite,
+     even without a warning. Rewriting it changes the title: do it only for a card not yet on the
+     board (action `create`).
    - **Language of the board's audience** (PT-BR on a Brazilian client's board); code, commands
      and URLs as they are.
    - **Severity fits:** critical blocks buying or leaks data; high breaks a core flow; medium
