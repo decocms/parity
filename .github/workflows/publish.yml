@@ -394,8 +394,11 @@ jobs:
           set -euo pipefail
           waited=0
           for i in $(seq 1 30); do
-            if npm view "$PKG" version --prefer-online >/dev/null 2>&1; then
-              echo "npm serves $PKG (attempt $i, waited ${waited}s)"
+            # The metadata can list a version whose tarball still 404s (seen: `npm view` answered
+            # while the build's `npm install` got E404 on the .tgz), so wait for the file itself.
+            tgz=$(npm view "$PKG" dist.tarball --prefer-online 2>/dev/null || true)
+            if [ -n "$tgz" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' "$tgz")" = "200" ]; then
+              echo "npm serves $PKG and its tarball (attempt $i, waited ${waited}s)"
               exit 0
             fi
             delay=$(( i < 6 ? i * 5 : 30 ))
