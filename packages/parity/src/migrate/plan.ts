@@ -93,7 +93,7 @@ export interface ComponentReference {
  * worse in the other direction — makes a row that was never checked look
  * exactly like one that was.
  */
-export type VerificationVerdict = "pass" | "fail" | "inconclusive";
+export type VerificationVerdict = "pass" | "fail" | "inconclusive" | "inherited";
 
 export interface ComponentVerification {
   at: string;
@@ -110,6 +110,11 @@ export interface ComponentVerification {
   /** Largest pixel-diff percentage across the compared viewports. */
   diffPct?: number | null;
   evidence?: string[];
+  /**
+   * `inherited`: a plain component cannot be located by key, so the section that imports it was
+   * measured instead. This is the parent's result, not a measurement of this component.
+   */
+  inheritedFrom?: { component: string; verdict: "identical" | "differs" | "inconclusive" };
 }
 
 /**
@@ -193,6 +198,8 @@ export interface PlanComponent {
    * `data-section`): the page's own statement of what it is.
    */
   liveType?: string;
+  /** Absent = the page stated it. `derived-from-file` = computed from `file`, unconfirmed until found on a page. */
+  liveTypeSource?: "derived-from-file";
   /**
    * Where `name`/`role` came from. `manifest` = derived from `liveType`, which the page stated;
    * `heuristic` = guessed from tags, classes and geometry (and possibly relabelled by a model),
@@ -877,7 +884,9 @@ export function disposition(c: PlanComponent): Disposition {
   // one. Settling on it would drop the row off the worksheet having compared
   // nothing, which is exactly the outcome the page loop refuses: "nothing was
   // measured, so the row stays open".
-  if (c.verified && c.verified.verdict !== "inconclusive") return "settled";
+  // `inherited` is the parent's result, not a reading of this row: it must not settle it either.
+  if (c.verified && c.verified.verdict !== "inconclusive" && c.verified.verdict !== "inherited")
+    return "settled";
   // `upgrade` is only checkable when someone said what to check it against.
   // A design alone is not something `parity section` can load, so it does not
   // make the row checkable — it tells the porter what to build.
