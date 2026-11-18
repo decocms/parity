@@ -89,6 +89,8 @@ const events = (dir: string) =>
         .trim()
         .split("\n")
         .map((l) => JSON.parse(l))
+        // halt-* pairs are asserted in tests/halts; this file is about pause/resume order.
+        .filter((e) => !e.type.startsWith("halt-"))
     : [];
 
 async function waitFor(pred: () => boolean, ms = 5000) {

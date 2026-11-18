@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startHalt } from "./lib/halts.mjs";
 import { activeMigration, conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
   currentLabel,
@@ -105,6 +106,23 @@ try {
   /* fail open: no pool behaviour, today's wait-and-probe */
 }
 
+// The halt is opened first so its id travels in paused.json to the resumer, which
+// closes it. `resetAt` is only known when the message carries an unambiguous reset
+// (see parseResetMs); absent, the halt says nothing rather than guess an hour.
+let haltId;
+try {
+  const resetAt = parseResetMs(
+    [input.last_assistant_message, input.error_details, input.error_message].join(" "),
+    Date.now(),
+  );
+  haltId = startHalt(parityDir, "usage-limit", {
+    detail: String(input.error ?? input.error_type ?? "limit"),
+    resetAt: resetAt ?? undefined,
+  });
+} catch {
+  /* fail open: no halt record, the pause still works */
+}
+
 try {
   const paused = {
     at: new Date().toISOString(),
@@ -115,6 +133,7 @@ try {
     ...(process.env.TMUX_PANE ? { pane: process.env.TMUX_PANE } : {}),
     ...info,
     ...(tokenLabel ? { tokenLabel } : {}),
+    ...(haltId ? { haltId } : {}),
   };
   // Ordering is by construction, not by timing: `paused` is on disk and in
   // events.jsonl BEFORE the resumer exists, so it cannot emit `token-switched`
