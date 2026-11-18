@@ -60,8 +60,12 @@ tells you WHERE. A page that closes is something you can show someone.
 
 **Order — globals first.** Global components (header, footer, nav) are NOT page
 members in the capture, so they never show up in a page worksheet. Settle every
-component with `scope: global` before walking pages, then go by `kind`:
-`home` → `plp` → `pdp` → the rest. Skip this and a global fix reopens pages you
+component with `scope: global` before walking pages, then walk the **active
+milestone's pages** (`state.milestones[activeMilestone].resolved`, in that order),
+then the remaining milestones', then the rest of the site by `kind`:
+`home` → `plp` → `pdp` → the rest. With no milestone recorded, the default
+milestone applies (see below), which is that same `home` → `plp` → `pdp` order plus
+`cart` and `checkout`. Skip this and a global fix reopens pages you
 already closed.
 
 **The cycle**, per page, replacing the global `triage → fix` while the stage is
@@ -132,6 +136,29 @@ already closed.
    closes or the user explicitly deprioritizes it (`[ask:contract]`: only a contract
    change or a `/parity:decide` answer deprioritizes; a page that cannot close is
    parked, with its blocker, and the next page starts).
+
+### Milestones — what ships first
+
+The owner picks what ships first (`intake.scope.milestones`; absent: the default
+**"Fluxo de compra"**, id `purchase` = kinds `home`, `plp`, `pdp`, `cart`, `checkout`
++ flows `purchase-journey`, `checkout` up to `select-payment`). At discovery/plan time,
+run `parity milestones --dir <target.dir>/.parity --json` (via `runner`) and record the
+result in `state.milestones` (`[{id, name, pages, flows, resolved, missing}]`), with
+`state.activeMilestone` = the first id. `missing` holds entries no plan page matched (a
+checkout the crawl cannot reach): they are kept, never dropped, and said out loud in the
+next round summary under their own heading.
+
+- The page loop and `triage-fix.md` order work **active milestone first, then reach**.
+- A milestone closes when `parity readiness --milestone <id>` exits 0, or the owner
+  accepts it (`/parity:decide`). Then advance `activeMilestone` to the next one, emit
+  `parity event milestone-change --dir <target.dir>/.parity --data '{"from":"<id>","to":"<id|null>","reason":"readiness-pass|owner-accepted"}'`,
+  and move on; after the last milestone the rest of the site follows the old order.
+- Deferred items of the closed milestone (open cards, `missing` entries, `unknown`
+  readiness items) are listed in that round's summary, never dropped.
+- `[ask:judgement]` A milestone that cannot pass because a page is `missing` or a flow
+  is `unknown` for a reason outside the run: the conservative answer is to park it
+  (`.parity/questions.jsonl`: "accept the milestone without X?") and go on to the next
+  milestone, recording `reason: "parked"` in the event.
 
 **Cap.** Same 5-issues-per-round ceiling as `fix`. What does not fit stays on the
 worksheet, which is derived from the plan and regenerates — it is not a queue that

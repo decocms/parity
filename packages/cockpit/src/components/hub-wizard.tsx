@@ -18,6 +18,7 @@ import {
   intakeValidate,
   uploadDesign,
 } from "../lib/hub.ts";
+import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
 import { Section, hscroll } from "./hub-parts.tsx";
 
@@ -254,6 +255,12 @@ function ScopeStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.catalog} onChange={(e) => set({ catalog: e.target.checked })} /> Move the product catalog (only on a backend change)</label>
       <Field label={<>Stage<Rec /></>}><select value={f.stage} onChange={(e) => set({ stage: e.target.value as Form["stage"] })} className={INPUT} aria-label="Stage"><option value="">not stated</option><option value="pages">pages</option><option value="components">components</option><option value="polish">polish</option></select></Field>
       <Field label={<>Fixes<Rec /></>}><select value={f.prMode} onChange={(e) => set({ prMode: e.target.value as Form["prMode"] })} className={INPUT} aria-label="PR mode"><option value="">not stated</option><option value="merge">merge reviewed fixes as they pass</option><option value="stack">stack into one combined preview</option></select></Field>
+      <Field label={<>Ships first: {DEFAULT_MILESTONE.name}<Rec /></>} hint="Pages (paths or kinds: home, plp, pdp, cart, checkout), one per line or comma-separated. The run closes these before the rest of the site.">
+        <textarea value={f.milestonePages} onChange={(e) => set({ milestonePages: e.target.value })} rows={2} className={`${INPUT} h-auto py-2 font-mono`} aria-label="Milestone pages" />
+      </Field>
+      <Field label="Milestone flows" hint="Flows that must pass on the new site before the milestone closes. Checkout is judged up to payment selection.">
+        <input value={f.milestoneFlows} onChange={(e) => set({ milestoneFlows: e.target.value })} className={`${INPUT} font-mono`} aria-label="Milestone flows" />
+      </Field>
       <Field label="Priority pages" hint="One per line or comma-separated, in order. Empty: discovery finds them."><textarea value={f.pages} onChange={(e) => set({ pages: e.target.value })} rows={3} placeholder="/, /cart" className={`${INPUT} h-auto py-2 font-mono`} aria-label="Priority pages" /></Field>
     </div>
   );

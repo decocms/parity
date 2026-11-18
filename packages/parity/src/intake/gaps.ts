@@ -40,6 +40,8 @@ const ITEMS: Item[] = [
   // A silently defaulted backend on a swap is the wrong store: the one item that stays open.
   { item: "target-commerce", fields: ["target.commerce"], openWhenKind: "commerce-backend-swap" },
   { item: "stage", fields: ["scope.stage"] },
+  // Always shown with the purchase journey as the recommendation: see DEFAULT_MILESTONE.
+  { item: "milestones", fields: ["scope.milestones"] },
   { item: "pr-mode", fields: ["scope.prMode"] },
   { item: "fix-mode", fields: ["scope.fixMode"] },
   { item: "pr-size", fields: ["budget.maxPrFiles", "budget.maxPrLines"] },

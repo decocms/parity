@@ -36,6 +36,13 @@ export interface ReadinessOptions {
   /** Verified-identical share of in-use components required. Default 90. */
   minIdentical?: number;
   now?: Date;
+  /**
+   * Scope to a milestone: plan page PATHS and flow names. Judged scoped: components on those
+   * pages, open cards filed on them, the named flows. Everything else stays and is marked
+   * site-wide in its label (score, drift...), so a milestone never reads as the whole site.
+   */
+  pages?: string[];
+  flows?: string[];
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
@@ -83,24 +90,28 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const items: ReadinessItem[] = [];
   const add = (i: ReadinessItem) => items.push(i);
 
+  const scoped = opts.pages !== undefined || opts.flows !== undefined;
+  const siteWide = (label: string) => (scoped ? `${label} (site-wide)` : label);
+
   // 1. score
   const target = state?.parity?.target;
   const last = full[0];
   const verdict = last?.r.verdict;
   if (typeof target !== "number") {
-    add({ id: "score", label: "Score na meta", status: "unknown", detail: "parity.target não está no estado da migração" });
+    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });
   } else if (!last || verdict?.status === "inconclusive") {
-    add({ id: "score", label: "Score na meta", status: "unknown", detail: last ? `a última medição (${last.id}) foi inconclusiva: não mediu o bastante` : "nenhuma medição de fechamento ainda", evidence: last?.path, link: last ? `run:${last.id}` : undefined });
+    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: last ? `a última medição (${last.id}) foi inconclusiva: não mediu o bastante` : "nenhuma medição de fechamento ainda", evidence: last?.path, link: last ? `run:${last.id}` : undefined });
   } else {
-    add({ id: "score", label: "Score na meta", status: verdict.score >= target ? "pass" : "fail", detail: `${verdict.score} de meta ${target} (run ${last.id})`, evidence: last.path, link: `run:${last.id}` });
+    add({ id: "score", label: siteWide("Score na meta"), status: verdict.score >= target ? "pass" : "fail", detail: `${verdict.score} de meta ${target} (run ${last.id})`, evidence: last.path, link: `run:${last.id}` });
   }
 
   // 2. open high/critical cards
-  const hot = queue.filter((c) => OPEN.has(c.status) && (c.severity === "high" || c.severity === "critical"));
-  if (!state) add({ id: "cards", label: "Nenhum card alto/crítico aberto", status: "unknown", detail: "sem migration.json: nada a ler" });
+  const onScope = (c: { page?: string }) => !opts.pages || (c.page !== undefined && opts.pages.includes(c.page));
+  const hot = queue.filter((c) => OPEN.has(c.status) && (c.severity === "high" || c.severity === "critical") && onScope(c));
+  if (!state) add({ id: "cards", label: opts.pages ? "Nenhum card alto/crítico aberto nas páginas do marco" : "Nenhum card alto/crítico aberto", status: "unknown", detail: "sem migration.json: nada a ler" });
   else {
     const first = hot[0];
-    add({ id: "cards", label: "Nenhum card alto/crítico aberto", status: hot.length ? "fail" : "pass", detail: hot.length ? `${hot.length} aberto(s): ${first?.title.slice(0, 90)}` : `0 abertos de ${queue.length} cards`, link: first ? `card:${first.id ?? first.component ?? first.title}` : undefined });
+    add({ id: "cards", label: opts.pages ? "Nenhum card alto/crítico aberto nas páginas do marco" : "Nenhum card alto/crítico aberto", status: hot.length ? "fail" : "pass", detail: hot.length ? `${hot.length} aberto(s): ${first?.title.slice(0, 90)}` : `0 abertos de ${queue.length} cards`, link: first ? `card:${first.id ?? first.component ?? first.title}` : undefined });
   }
 
   // 3. login and 4. checkout-to-Pix on cand
@@ -110,12 +121,25 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     const ok = hit.v.status === "ok";
     add({ id, label, status: ok ? "pass" : "fail", detail: `${step} ${ok ? "ok" : "falhou"} na candidata (run ${hit.run.id})${hit.v.note && !ok ? `: ${hit.v.note}` : ""}`, evidence: hit.run.path, link: `run:${hit.run.id}` });
   };
-  flowItem("login", "Login funciona na candidata", "login", "verify-account-area", "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)");
-  flowItem("checkout", "Checkout até o Pix funciona", "checkout", "select-payment", "o teste de checkout nunca rodou (parity sweep, fluxo checkout)");
+  const wants = (f: string) => !opts.flows || opts.flows.includes(f);
+  if (wants("login")) flowItem("login", "Login funciona na candidata", "login", "verify-account-area", "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)");
+  if (wants("checkout")) flowItem("checkout", "Checkout até o Pix funciona", "checkout", "select-payment", "o teste de checkout nunca rodou (parity sweep, fluxo checkout)");
+  // Only a milestone names this one: every non-skipped step of the newest reading must be ok.
+  if (opts.flows?.includes("purchase-journey")) {
+    const hit = newestReading(full, (r) => {
+      const steps = (r.flowCaptures ?? []).filter((f: RawRun) => f.flow === "purchase-journey" && f.side === "cand").flatMap((f: RawRun) => f.steps ?? []).filter((x: RawRun) => x.status !== "skipped");
+      return steps.length ? steps : null;
+    });
+    const bad = hit?.v.find((x: RawRun) => x.status !== "ok");
+    add(!hit
+      ? { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: "unknown", detail: "a jornada de compra nunca rodou na candidata (parity run, fluxo purchase-journey)" }
+      : { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: bad ? "fail" : "pass", detail: bad ? `passo ${bad.name} falhou (run ${hit.run.id})` : `${hit.v.length} passos ok (run ${hit.run.id})`, evidence: hit.run.path, link: `run:${hit.run.id}` });
+  }
 
   // 5. components verified identical
   const plan = loadPlan(dir);
-  const m = plan ? measureComponents(planRows(plan)) : null;
+  const names = new Set((plan?.pages ?? []).filter((p) => !opts.pages || opts.pages.includes(p.path)).flatMap((p) => p.components ?? []));
+  const m = plan ? measureComponents(planRows(opts.pages ? { components: plan.components.filter((c) => names.has(c.name)), pages: plan.pages.filter((p) => opts.pages?.includes(p.path)) } : plan)) : null;
   if (!m || m.identicalPct === null) {
     add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: "unknown", detail: m ? "nenhum componente em uso: sem régua" : "sem plano de migração", link: "components" });
   } else {
@@ -124,21 +148,21 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // 6. site index complete, legacy candidates decided
   const idx = loadSiteIndex(dir);
-  if (!idx) add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components" });
+  if (!idx) add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components" });
   else if (!idx.complete) {
-    add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: "fail", detail: `crawl incompleto: ${Object.keys(idx.pages).length} de ${idx.queue.length} páginas lidas`, link: "components" });
+    add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: "fail", detail: `crawl incompleto: ${Object.keys(idx.pages).length} de ${idx.queue.length} páginas lidas`, link: "components" });
   } else {
     const status = new Map((plan?.components ?? []).map((c) => [c.name, c.status]));
     const undecided = idx.legacyCandidates.filter((n) => !DECIDED.has(status.get(n) ?? ""));
-    add({ id: "site-index", label: "Mapa do site completo e legados decididos", status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
+    add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
   }
 
   // 7. qa-sweep (a run with the sweep-only `adversarial` flow) and its open findings
   const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial"));
   const sweepOpen = queue.filter((c) => OPEN.has(c.status) && /sweep/i.test(`${c.id ?? ""} ${c.from ?? ""}`));
   add(!sweep
-    ? { id: "qa-sweep", label: "qa-sweep rodou sem achado aberto", status: "unknown", detail: "nenhum sweep rodou ainda" }
-    : { id: "qa-sweep", label: "qa-sweep rodou sem achado aberto", status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
+    ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: "nenhum sweep rodou ainda" }
+    : { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
 
   // 8. perf regressions: judged by the newest run that judged any perf check on a deployed cand
   const perf = newestReading(full, (r) => {
@@ -146,16 +170,16 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     return judged.length ? judged : null;
   });
   const perfCards = queue.filter((c) => OPEN.has(c.status) && c.kind === "perf");
-  if (!perf && !perfCards.length) add({ id: "perf", label: "Sem regressão de performance aberta", status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" });
+  if (!perf && !perfCards.length) add({ id: "perf", label: siteWide("Sem regressão de performance aberta"), status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" });
   else {
     const live = (perf?.v ?? []).flatMap((c: RawRun) => (c.issues ?? []).filter((i: RawRun) => !i.inconclusive));
     const n = live.length + perfCards.length;
-    add({ id: "perf", label: "Sem regressão de performance aberta", status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined });
+    add({ id: "perf", label: siteWide("Sem regressão de performance aberta"), status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined });
   }
 
   // 9. parked questions
   const open = readQuestions(dir).filter((q) => q.status === "open");
-  add({ id: "questions", label: "Nenhuma pergunta parada", status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
+  add({ id: "questions", label: siteWide("Nenhuma pergunta parada"), status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
 
   // 10. source drift reconciled since the last measurement
   const reports = (() => {
@@ -167,7 +191,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   })();
   const newest = reports.map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
   const lastRunAt = last && existsSync(last.path) ? statSync(last.path).mtimeMs : 0;
-  const drift = (status: ReadinessStatus, detail: string): ReadinessItem => ({ id: "drift", label: "Drift da origem reconciliado", status, detail, evidence: newest && join(dir, newest.f) });
+  const drift = (status: ReadinessStatus, detail: string): ReadinessItem => ({ id: "drift", label: siteWide("Drift da origem reconciliado"), status, detail, evidence: newest && join(dir, newest.f) });
   if (state?.source?.kind === "live-only") add(drift("unknown", "origem live-only: não há repositório para medir drift"));
   else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)"));
   else add(drift(newest.t >= lastRunAt ? "pass" : "fail", newest.t >= lastRunAt ? `relatório ${newest.f} é posterior à última medição` : `${newest.f} é anterior à última medição: rever o drift`));

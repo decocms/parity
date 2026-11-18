@@ -120,6 +120,17 @@ const IntakeSchema = z.object({
         .array(z.string())
         .optional()
         .describe("Priority pages, in order, e.g. ['/', '/cart']."),
+      milestones: z
+        .array(
+          z.object({
+            id: z.string().min(1),
+            name: z.string().min(1),
+            pages: z.array(z.string()).describe("Paths ('/cart') or page kinds ('home','plp','pdp','cart','checkout')."),
+            flows: z.array(z.string()).describe("Flows that must pass on the candidate, e.g. 'purchase-journey'."),
+          }),
+        )
+        .optional()
+        .describe("What ships first, in order. Absent: one 'purchase' milestone (home..checkout)."),
       stage: z.enum(["pages", "components", "polish"]).optional(),
       prMode: z
         .enum(["merge", "stack"])

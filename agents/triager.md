@@ -11,7 +11,8 @@ what a component IS; the target is what actually got built. You receive:
 `target_dir`, `source_root` (`state.source.repo`; null only in live-only mode),
 `build_ok` (bool), `dev_log_path` (opt),
 `conventions`, `platform` ("faststore-v4" | "faststore-deco-file" | "tanstack-deco"),
-`stage` ("components" | "pages" | "polish", default "components"),
+`stage` ("pages" | "components" | "polish", default "pages" — the orchestrator's default, `SKILL.md`),
+`milestone_pages` (opt: plan page paths of the active milestone, `state.milestones[activeMilestone].resolved`),
 `plan_path` (`.parity/migration-plan.json`), and — when `stage === "pages"` —
 `page` (the one page path being closed) plus `page_components` (its component
 names, from `parity plan page <path> --json`), and `issues_path` (e.g.
@@ -498,7 +499,7 @@ Examples:
   {"step": "merge", "reason": "every step above passed"}]
 ```
 
-Order by severity; within a severity, component findings go by the plan component's `reach` descending
+Order by severity; within a severity, findings on `milestone_pages` (when passed) go first, then component findings go by the plan component's `reach` descending
 (read `reach` from `plan_path`; absent = unknown, sort after known). `reach: 1` is a single-page component. Components
 listed as legacy candidates by the site index are not findings. `deferred` must list what you saw but did not file (so nothing is silently
 dropped) — one short line each, no bodies.

@@ -42,6 +42,7 @@ import {
   designTokensCommand,
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
+import { milestonesCommand } from "./commands/milestones.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
@@ -2304,11 +2305,23 @@ program
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
+  .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
-      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json }),
+      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
     );
+  });
+
+program
+  .command("milestones")
+  .description(
+    "What the owner wants shipped first: the milestones (state.milestones, else intake scope.milestones, else the default purchase journey: home, plp, pdp, cart, checkout + the purchase-journey and checkout flows), resolved to the plan's page paths. Entries that match no plan page are listed as `missing` (e.g. a checkout the crawl cannot reach), never dropped.",
+  )
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(milestonesCommand({ dir: opts.dir, json: opts.json }));
   });
 
 program
