@@ -56,6 +56,7 @@ import {
   planMergeCommand,
   planNotesCommand,
   planPageCommand,
+  planReconcileCommand,
   planSetPageStatusCommand,
   planSetProvenanceCommand,
   planSetReferenceCommand,
@@ -682,6 +683,18 @@ program
             note: opts.note,
           }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("reconcile")
+      .description(
+        "Catch the plan up with the run: propose status moves from migration.json (closed pages), merged+approved PRs in events.jsonl, recorded verifications and decisions. Forward-only; never touches as-is/upgrade/skipped/vanished. Dry-run unless --apply; run it at every round close.",
+      )
+      .option("--apply", "Write the moves (fires status events); default only prints them", false)
+      .option("--dry-run", "Print the moves without writing (the default)", false)
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .action((opts) => {
+        process.exit(planReconcileCommand(opts.dir, { apply: Boolean(opts.apply) && !opts.dryRun }));
       }),
   )
   .addCommand(

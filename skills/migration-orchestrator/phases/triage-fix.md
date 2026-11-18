@@ -251,8 +251,14 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    The gate results go on the card because the client reads the board, not the PR.
    A card that came from an owner task also closes the task:
    `parity event task-status --dir <target.dir>/.parity --data '{"task":"<id>","status":"done","pr":<n>,"agent":"fixer"}'`.
+7. **Set the plan row, same turn as the merge** (`runner`; the plan is what progress bars
+   read, not the card): the PR's component, `qa` approved → `parity plan set-status
+   <component> done --dir <plan_dir>`; merged with a remainder → `partial`; a delegated
+   `as-is`/`upgrade` merge → that status with `--note "<date>: DELEGATED — <why>"`. A card
+   that `qa` or the hunter reopens → `set-status <component> partial`.
 
-**Round summary.** End every round by writing `.parity/rounds/<round>.md` through
+**Round summary.** First `parity plan reconcile --apply --dir <plan_dir>` via `runner` (catches
+any row step 7 missed, and fires the `status` events), then end every round by writing `.parity/rounds/<round>.md` through
 `runner` — at most 15 lines, never re-stated in chat (3 lines and the path at most) —
 listing each PR with its files/lines
 (`gh pr view <pr> --json changedFiles,additions,deletions`) and flagging any

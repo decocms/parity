@@ -34,6 +34,10 @@ Update `parity.lastScore`.
 - **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
   run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
   join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
+- **Plan catch-up, before the round summary** (every round close): through `runner`,
+  `parity plan reconcile --apply --dir <target.dir>/.parity`. Pages in `pagesClosed` and
+  components with merged+approved PRs move on the plan, so the hub and board show the
+  progress the round made. It is forward-only and leaves `as-is`/`upgrade` rows alone.
 - **Round summary, after the hunt and before the handover** (every round close, and the
   final round when the run leaves the loop for `benchmark`, `qa-sweep` or `done`). Through
   `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
