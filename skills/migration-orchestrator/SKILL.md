@@ -678,6 +678,8 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
+  "milestones": [],               // [{id, name, pages, flows, resolved, missing}] from `parity milestones --json` (phases/pages.md, "Milestones"); `missing` = entries no plan page matched, kept and said out loud
+  "activeMilestone": null,        // id of the milestone being closed; changes emit `milestone-change {from, to, reason}`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, perf optimization)
   "budget": { "fixRounds": 10, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch

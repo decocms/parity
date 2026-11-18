@@ -37,6 +37,7 @@ parity intake gaps .parity/intake.json
 | `target` | `target.id` | `target.platform` |
 | `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
 | `stage` | `scope.stage` | `stage` |
+| `milestones` | `scope.milestones` | `state.milestones` (default when open: the one `purchase` milestone, shown in the contract so the owner can edit it) |
 | `pr-mode` | `scope.prMode` | `budget.stackPrs` |
 | `fix-mode` | `scope.fixMode` | `qa.fixMode` |
 | `pr-size` | `budget.maxPrFiles`, `budget.maxPrLines` | `budget.maxPrFiles`, `budget.maxPrLines` |
@@ -48,7 +49,7 @@ parity intake gaps .parity/intake.json
 | `hunt-minutes`, `context-restart` | `autonomy.huntMinutes`, `autonomy.contextRestart` | `autonomy.contract.huntMinutes`, `autonomy.contextRestart` |
 
 Fields with no question behind them today are seeded the same way: `source.stack` and
-`site.brand`/`site.client` are hints for the report; `scope.pages` is the page order
+`site.brand`/`site.client` are hints for the report; `scope.milestones` (absent: the default purchase-journey milestone, shown pre-filled in the contract and listed by `parity intake gaps` as `milestones`; at the plan, `state.milestones` and `activeMilestone` are seeded from `parity milestones`, see `phases/pages.md`); `scope.pages` is the page order
 (first entry = `currentPage`); `scope.cmsContent: false` skips the `content` phase and
 `scope.catalog: false` skips `catalog`, each with its one line saying so;
 `accounts.loginTest` goes to `state.accounts.loginTest` and is passed in every `qa`

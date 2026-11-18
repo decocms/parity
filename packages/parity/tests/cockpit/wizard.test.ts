@@ -12,7 +12,7 @@ describe("wizard form -> intake", () => {
     expect(r.intake?.target).toMatchObject({ id: "tanstack-deco", repo: "acme/shop-next", commerce: "vtex" });
   });
   it("an unanswered field is absent, not an empty string or a default nobody chose", () => {
-    const i = buildIntake({ ...emptyForm(), prodUrl: "https://x.example.com", fixRounds: "", maxParallel: "", mode: "", stage: "", prMode: "", huntMinutes: "", allowCreateRepo: false }, "x");
+    const i = buildIntake({ ...emptyForm(), prodUrl: "https://x.example.com", fixRounds: "", maxParallel: "", mode: "", stage: "", prMode: "", huntMinutes: "", allowCreateRepo: false, milestonePages: "", milestoneFlows: "" }, "x");
     expect(i.kind).toBeUndefined();
     expect(i.source).toBeUndefined();
     expect(i.target).toBeUndefined();
@@ -20,6 +20,13 @@ describe("wizard form -> intake", () => {
     expect(i.autonomy).toBeUndefined();
     expect(i.scope).toEqual({ code: true });
     expect(parseIntake(i).errors).toEqual([]);
+  });
+  it("the wizard pre-fills the purchase-journey milestone and writes it; the schema accepts it", () => {
+    const r = parseIntake(buildIntake(filled(), "shop"));
+    expect(r.errors).toEqual([]);
+    expect(r.intake?.scope?.milestones).toEqual([{ id: "purchase", name: "Fluxo de compra", pages: ["home", "plp", "pdp", "cart", "checkout"], flows: ["purchase-journey", "checkout"] }]);
+    const edited = parseIntake(buildIntake(filled({ milestonePages: "/, /cart\n/checkout", milestoneFlows: "" }), "shop"));
+    expect(edited.intake?.scope?.milestones?.[0]).toMatchObject({ pages: ["/", "/cart", "/checkout"], flows: [] });
   });
   it("no code access sends no source repo, even one typed earlier", () => {
     const i = buildIntake(filled({ codeAccess: "none", sourceRepo: "acme/old", kind: "storefront-replatform" }), "shop") as { source: Record<string, unknown> };

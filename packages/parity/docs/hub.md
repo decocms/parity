@@ -182,7 +182,7 @@ request as `requested` until `budget.fixRounds` reaches it, then `applied`.
 `READINESS`) lists ten items read from disk, each `pass | fail | unknown`: score vs `parity.target`,
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
 (default 90% of in-use), site index complete with legacy candidates decided, qa-sweep with no open
-finding, no open perf regression, no parked question, drift report newer than the last measurement.
+finding, no open perf regression, no parked question, drift report newer than the last measurement. `--milestone <id>` scopes it to one milestone (`parity milestones`): components and open cards on its pages and its flows are judged; the rest stay, labelled site-wide. The new-migration wizard's scope step shows the default "Fluxo de compra" milestone pre-filled and editable.
 `unknown` (never measured) is not a pass: `ready` needs every item `pass`. Exit 0 ready, 1 something
 fails, 2 nothing fails but an item could not be judged.
 

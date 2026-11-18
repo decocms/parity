@@ -11,6 +11,7 @@
  *
  * Pure and dependency-free: the cockpit bundle imports it too.
  */
+import { type Milestone, resolveMilestone } from "./milestones.ts";
 
 export interface ProgressRow {
   status: string;
@@ -112,4 +113,37 @@ export function planRows(plan: {
     verdict: c.verified?.verdict ?? null,
     inUse: isInUse({ ...c, onPages: onPages.get(c.name) ?? 0 }),
   }));
+}
+
+export interface MilestoneMeasure {
+  /** Plan pages the milestone resolved to, and the entries that matched none. */
+  pages: string[];
+  missing: string[];
+  components: ComponentMeasure;
+  /** Share of the milestone's flows passing on cand in the latest run; `null` = no flows, or none read. */
+  flows: { passing: number; total: number; pct: number | null };
+}
+
+/**
+ * A milestone's progress: the components that sit on its pages (same ruler as the site) plus the
+ * share of its flows passing. `flowsStatus[flow]` is true/false when the latest run exercised the
+ * flow on cand, absent when it never did: an unread flow counts as not passing, never as a pass.
+ */
+export function measureMilestone(
+  plan: { components: Parameters<typeof planRows>[0]["components"]; pages: Array<{ path: string; kind: string; components?: string[] }> },
+  milestone: Milestone,
+  flowsStatus: Record<string, boolean> = {},
+): MilestoneMeasure {
+  const r = resolveMilestone(plan, milestone);
+  const pages = plan.pages.filter((p) => r.resolved.includes(p.path));
+  const names = new Set(pages.flatMap((p) => p.components ?? []));
+  const rows = planRows({ components: plan.components.filter((c) => names.has(c.name)), pages });
+  const passing = milestone.flows.filter((f) => flowsStatus[f] === true).length;
+  const total = milestone.flows.length;
+  return {
+    pages: r.resolved,
+    missing: r.missing,
+    components: measureComponents(rows),
+    flows: { passing, total, pct: total ? Math.round((passing / total) * 100) : null },
+  };
 }

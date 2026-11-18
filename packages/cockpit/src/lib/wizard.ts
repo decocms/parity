@@ -5,6 +5,8 @@
  * so `buildIntake` leaves out whatever the person did not fill in; the recommended defaults are
  * shown in the form and become answers only because the person saw and kept them.
  */
+import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
+
 export interface Form {
   prodUrl: string;
   brand: string;
@@ -18,6 +20,9 @@ export interface Form {
   cmsContent: boolean;
   catalog: boolean;
   pages: string;
+  /** The one milestone the wizard edits: pages (paths or kinds) and flows, one per line or comma-separated. */
+  milestonePages: string;
+  milestoneFlows: string;
   stage: "" | "pages" | "components" | "polish";
   prMode: "" | "merge" | "stack";
   fixRounds: string;
@@ -70,6 +75,8 @@ export const emptyForm = (): Form => ({
   cmsContent: false,
   catalog: false,
   pages: "",
+  milestonePages: DEFAULT_MILESTONE.pages.join(", "),
+  milestoneFlows: DEFAULT_MILESTONE.flows.join(", "),
   notes: "",
   designFile: "",
   designName: "",
@@ -98,7 +105,10 @@ const prune = <T extends Record<string, unknown>>(o: T): T | undefined => {
 
 /** The intake for this form: only what was answered. `slug` names the repo a pre-authorised create would make. */
 export function buildIntake(f: Form, slug: string): Record<string, unknown> {
-  const pages = f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
+  const list = (s: string) => s.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
+  const pages = list(f.pages);
+  const mPages = list(f.milestonePages);
+  const mFlows = list(f.milestoneFlows);
   return {
     ...(f.kind ? { kind: f.kind } : {}),
     // With a design staged the site is optional: an empty prodUrl is left out, not sent as "".
@@ -122,6 +132,8 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
       cmsContent: f.cmsContent || undefined,
       catalog: f.catalog || undefined,
       pages: pages.length ? pages : undefined,
+      // Both cleared = "no priority": discovery then asks, instead of this writing an empty milestone.
+      milestones: mPages.length || mFlows.length ? [{ id: DEFAULT_MILESTONE.id, name: DEFAULT_MILESTONE.name, pages: mPages, flows: mFlows }] : undefined,
       stage: f.stage || undefined,
       prMode: f.prMode || undefined,
     }),
@@ -191,6 +203,7 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
   );
   const scope = ["the code", f.cmsContent ? "the CMS content" : "", f.catalog ? "the product catalog" : ""].filter(Boolean);
   out.push(`Scope: ${scope.join(", ")}${f.pages.trim() ? `; priority pages ${f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}` : ""}${f.stage ? `; starting at the ${f.stage} stage` : ""}${f.prMode === "stack" ? "; fixes stack into one combined preview" : f.prMode === "merge" ? "; reviewed fixes are merged as they pass" : ""}.`);
+  if (f.milestonePages.trim()) out.push(`Ships first: ${f.milestonePages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}${f.milestoneFlows.trim() ? ` (flows ${f.milestoneFlows.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")})` : ""}; closed before the rest of the site.`);
   out.push(`Budget: up to ${f.fixRounds.trim() || "the default number of"} fix rounds, ${f.maxParallel.trim() || "the default number of"} agents in parallel${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutes of bug hunting per round` : ""}.`);
   out.push(
     f.mode === "supervised"

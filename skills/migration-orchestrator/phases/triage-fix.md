@@ -57,7 +57,10 @@ triager's `deferred` list — same mechanism the stage filter already uses. Do n
 let a survey of one page file work for another; that is how the queue goes global
 again.
 
-Component work is ordered by `reach` (the plan's per-component count of pages it appears on,
+Work is ordered **milestone first, then reach**: findings on the active milestone's pages
+(`state.milestones[activeMilestone].resolved`; pass them as `milestone_pages`) go before
+everything else, then the other milestones', then the rest. A finding off the milestone is
+not dropped: it goes to `deferred`. Within each tier, component work is ordered by `reach` (the plan's per-component count of pages it appears on,
 from the background site index): high reach first (header, footer, product card, shelf), because one
 fix lifts every page that uses it; `reach: 1` rows are single-page and go late; a missing `reach`
 is unknown, not low. Page progress follows the components, so close components before polishing

@@ -37,7 +37,8 @@
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
-| `parity readiness` | Is the migration ready to go live, from files on disk: ten items `pass\|fail\|unknown`, `unknown` never a pass; `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
+| `parity milestones` | What ships first, resolved to plan page paths: `state.milestones`, else intake `scope.milestones`, else the default purchase journey; unmatched entries listed as `missing` ([below](#parity-milestones--what-ships-first)) |
+| `parity readiness` | Is the migration ready to go live, from files on disk: ten items `pass\|fail\|unknown`, `unknown` never a pass; `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
@@ -99,6 +100,7 @@ mounted under parity — same commands, same flags. Full reference lives there.
 - `card-thread {component, ts, kind: "comment"|"outcome"|"verdict"|"decision", text, agent?}` — one line appended to `.parity/cards/<component-slug>.jsonl` by `parity card log`. The file is append-only, one JSON object per line (`{ts, kind, text, agent?}`); slug = lowercased component, non-alphanumerics to `-`.
 - `route-check {card, pr, missing: [step…], verdict: "ok"|"missing"|"inconclusive"}` — one per `parity route check`, run by the orchestrator before every merge.
 - `round-summary {round, score?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], wallMs?, activeMs?, haltMs?: {totalMs, byReason}, text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent. `wallMs`/`activeMs`/`haltMs` are copied from `parity time --round <n> --json`; `byReason.unknown` is a stop nobody recorded a cause for, not work.
+- `milestone-change {from, to, reason}` — the active milestone moved (`to: null` after the last); `reason`: `readiness-pass | owner-accepted | parked`.
 
 - `ref-read {agent, path}` — a subagent read a file under `skills/` (the knowledge map, a playbook or a knowledge reference). `path` is relative to the plugin root. Written by the `emit-activity` hook on `PostToolUse(Read)`; this is how a run shows which references an agent actually used.
 - `doc-lookup {agent, library}` — a subagent called Context7 (`resolve-library-id` or `query-docs`). `library` is the public library name or id only, never the query text. Written by the same hook on the Context7 tools' `PostToolUse`.
@@ -2710,6 +2712,22 @@ while a moved element, a wrong colour or a missing glyph do. Artifacts land in
 `parity-output/design/<frame>/` (`design.png`, `cand.png`, `approve.png` heatmap, `result.json`).
 `--remote` (or `PARITY_DESIGN_REMOTE=1`) with `--file <hosted id>` reads the hosted server
 (`PARITY_FIGMA_MCP_URL`, `PARITY_FIGMA_MCP_TOKEN`, or `~/.parity-figma.env`).
+
+## `parity milestones` — what ships first
+
+`scope.milestones` in the intake (`[{id, name, pages, flows}]`, additive) is the owner's
+priority list. `pages` entries are paths (`/cart`) or page kinds (`home`, `plp`, `pdp`,
+`cart`, `checkout`, resolved against `migration-plan.json`; a kind can match several pages).
+Absent, the default is one milestone `purchase` ("Fluxo de compra"): kinds home, plp, pdp,
+cart, checkout and flows `purchase-journey`, `checkout` (judged up to `select-payment`).
+`parity milestones [--dir] [--json]` prints each milestone with `resolved` page paths and
+`missing` entries (a kind with no plan page, e.g. a checkout the crawl cannot reach): kept and
+listed, never dropped. The orchestrator records the result as `state.milestones` plus
+`state.activeMilestone`, works the active milestone first, and closes it when
+`parity readiness --milestone <id>` passes or the owner accepts. `intake gaps` lists
+`milestones` as an item; the wizard shows the default pre-filled. Progress per milestone is
+`measureMilestone` in `src/migrate/progress.ts` (component ruler over its pages + share of
+its flows passing on the candidate).
 
 ## `parity intake` — the answers up front
 
