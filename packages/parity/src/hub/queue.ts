@@ -7,7 +7,7 @@
  */
 export type QueueStatus = "todo" | "in_progress" | "in_review" | "done" | "deferred";
 
-/** What triage thinks a card is; the orchestrator plans its route (`phases/triage-fix.md`, "Route per card") from it. */
+/** A label from the triager, for the board and the timeline; policy comes from what the change touches, not from this. */
 export const CARD_KINDS = [
   "style",
   "content",
