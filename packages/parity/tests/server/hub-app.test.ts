@@ -176,7 +176,7 @@ describe("parity hub serves the cockpit app", () => {
     });
     it("does not expose any route that writes the plan, runs a job or spawns an agent", async () => {
       const readDir = (f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : null);
-      const state = before("migration.json");
+      const state = readDir("migration.json");
       const url = await start();
       const writes: Array<[string, string]> = [
         ["POST", "/api/tasks"],
