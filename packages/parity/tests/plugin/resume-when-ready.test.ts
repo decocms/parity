@@ -111,9 +111,13 @@ describe("resume-when-ready never starts a copy of a live session", () => {
 
   it("pane still on a dialog → types nothing and starts no copy", async () => {
     const t = setup({ pane: "%7", screenFile: screen("usage-dialog") });
-    await new Promise((r) => setTimeout(r, 1200));
+    // Wait for two looks at the pane, not a fixed time: under a loaded test run the first probe
+    // can take longer than any sleep, and two looks prove it went back to waiting, not typing.
+    const deadline = Date.now() + 15_000;
+    while ((t.log("tmux").match(/capture-pane/g) ?? []).length < 2 && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 100));
     t.child.kill();
-    expect(t.log("tmux")).toContain("capture-pane"); // the pane WAS looked at
+    expect((t.log("tmux").match(/capture-pane/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(t.log("tmux")).not.toContain("send-keys");
     expect(t.log("claude")).not.toContain("--resume");
   });
