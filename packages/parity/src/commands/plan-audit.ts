@@ -76,6 +76,63 @@ export interface AuditRow {
   seconds: number;
 }
 
+/**
+ * The deco runtime keys a section by its path in the site, rooted at `site/` (confirmed on prod:
+ * `site/sections/Redesign/Header.tsx`). Only `sections/` files get a `data-manifest-key`; a plain
+ * component, loader or util returns null and cannot be found by key. The path may be source
+ * (`sections/X.tsx`) or target (`src/sections/X.tsx`): everything before `sections/` is dropped.
+ */
+export function deriveLiveType(file: string | null | undefined): string | null {
+  const m = /(?:^|\/)(sections\/.+\.[jt]sx?)$/.exec((file ?? "").replace(/\\/g, "/"));
+  return m ? `site/${m[1]}` : null;
+}
+
+/**
+ * Give selector-less rows without a declared type the key their file implies, labelled as derived.
+ * Never touches a row that already has a type or a selector (a captured selector is evidence, a
+ * derived key is a guess), so decisions on the plan survive. Returns the rows it changed.
+ */
+export function applyDerivedLiveTypes(plan: MigrationPlan): string[] {
+  const changed: string[] = [];
+  for (const c of plan.components) {
+    if (c.liveType || c.selector) continue;
+    const k = deriveLiveType(c.file);
+    if (!k) continue;
+    c.liveType = k;
+    c.liveTypeSource = "derived-from-file";
+    changed.push(c.name);
+  }
+  return changed;
+}
+
+/**
+ * For rows with no key of their own: the nearest section that (transitively) imports their file,
+ * from `source-project.json` imports. `imports` maps repo-relative file -> files it imports.
+ */
+export function findParents(
+  plan: MigrationPlan,
+  imports: Record<string, string[]>,
+): Map<string, string> {
+  const importers = new Map<string, string[]>();
+  for (const [f, deps] of Object.entries(imports))
+    for (const d of deps) importers.set(d, [...(importers.get(d) ?? []), f]);
+  const sectionByFile = new Map<string, PlanComponent>();
+  for (const c of plan.components) if (c.file && c.liveType) sectionByFile.set(c.file, c);
+  const out = new Map<string, string>();
+  for (const c of plan.components) {
+    if (c.liveType || c.selector || !c.file) continue;
+    const seen = new Set([c.file]);
+    let layer = [c.file];
+    while (layer.length && !out.has(c.name)) {
+      layer = layer.flatMap((f) => importers.get(f) ?? []).filter((f) => !seen.has(f));
+      for (const f of layer) seen.add(f);
+      const hit = layer.map((f) => sectionByFile.get(f)).find(Boolean);
+      if (hit) out.set(c.name, hit.name);
+    }
+  }
+  return out;
+}
+
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const quote = (v: string) => `[data-manifest-key="${v.replace(/["\\]/g, "\\$&")}"]`;
 
@@ -159,12 +216,23 @@ export function selectTargets(
     if (o.skip?.has(norm(c.name))) continue;
     const loc = locate(c);
     if (!loc) {
-      unauditable.push({ name: c.name, why: "no selector or section type recorded" });
+      unauditable.push({
+        name: c.name,
+        why: c.file
+          ? "not-locatable: plain component (not a section), no key or selector recorded"
+          : "not-locatable: no file, selector or section type recorded",
+      });
       continue;
     }
     const page = pickPage(plan, c);
     if (!page) {
-      unauditable.push({ name: c.name, why: "on no captured page" });
+      unauditable.push({
+        name: c.name,
+        why:
+          c.liveTypeSource === "derived-from-file"
+            ? `not-found: derived key ${c.liveType} is on no scanned prod page`
+            : "on no captured page",
+      });
       continue;
     }
     pool.push({
@@ -239,6 +307,38 @@ export function recordRow(plan: MigrationPlan, row: AuditRow, at: string): boole
       },
     ) !== null
   );
+}
+
+const FROM_PLAN = { pass: "identical", fail: "differs", inconclusive: "inconclusive" } as const;
+
+/**
+ * A plain component takes its parent section's reading — only when the parent was measured by
+ * THIS run, and only as `inherited`, which no gate reads as a pass.
+ */
+export function recordInherited(
+  plan: MigrationPlan,
+  parents: ReadonlyMap<string, string>,
+  startedAt: string,
+  at: string,
+): string[] {
+  const done: string[] = [];
+  for (const [child, parent] of parents) {
+    const p = plan.components.find((c) => norm(c.name) === norm(parent));
+    const v = p?.verified;
+    if (!v?.page || v.at < startedAt || v.verdict === "inherited") continue;
+    const c = plan.components.find((x) => norm(x.name) === norm(child));
+    if (!c) continue;
+    c.verified = {
+      at,
+      verdict: "inherited",
+      against: v.against,
+      note: `audit: inherited from section ${parent} (${FROM_PLAN[v.verdict]}); not measured on its own`,
+      page: v.page,
+      inheritedFrom: { component: parent, verdict: FROM_PLAN[v.verdict] },
+    };
+    done.push(child);
+  }
+  return done;
 }
 
 export type Comparer = (browser: Browser, args: CompareArgs) => Promise<HeatmapViewportResult>;
@@ -367,16 +467,30 @@ export async function planAuditCommand(
         return null;
       }
     });
+  const derived = applyDerivedLiveTypes(plan);
   const discovery = await discoverEdges(plan, fetchHtml, opts.scanPages ?? 12);
-  if (discovery.located.length) savePlan(opts.dir, plan);
+  if (discovery.located.length || derived.length) savePlan(opts.dir, plan);
 
-  const { targets, unauditable } = selectTargets(plan, {
+  const projectFile = join(opts.dir, "source-project.json");
+  const parents = existsSync(projectFile)
+    ? findParents(
+        plan,
+        Object.fromEntries(
+          Object.values(
+            (JSON.parse(readFileSync(projectFile, "utf8")) as { components: Record<string, { file: string; imports: string[] }> })
+              .components,
+          ).map((d) => [d.file, d.imports]),
+        ),
+      )
+    : new Map<string, string>();
+  const { targets, unauditable: unplaced } = selectTargets(plan, {
     order,
     limit: opts.limit,
     only: opts.only,
     touched: opts.touched,
     skip,
   });
+  const unauditable = unplaced.filter((u) => !parents.has(u.name));
   if (targets.length === 0) {
     // An empty selection is not a clean audit.
     console.error(
@@ -429,12 +543,17 @@ export async function planAuditCommand(
 
   const counts = { identical: 0, differs: 0, inconclusive: 0 };
   for (const r of rows) counts[r.verdict]++;
+  const inherited = recordInherited(plan, parents, startedAt, now().toISOString());
+  if (inherited.length) savePlan(opts.dir, plan);
   const top = rows
     .filter((r) => r.verdict === "differs")
     .sort((a, b) => (b.diffPct ?? 0) - (a.diffPct ?? 0))
     .slice(0, 10);
   const summary = {
     ...counts,
+    inherited: inherited.length,
+    derivedKeys: derived.length,
+    notLocatable: unauditable.filter((u) => u.why.startsWith("not-locatable")).length,
     located: discovery.located.length,
     notFoundOnAnyPage: discovery.notFound.length,
     scannedPages: discovery.scanned,
@@ -456,6 +575,8 @@ function printSummary(s: {
   inconclusive: number;
   audited: number;
   unauditable: { name: string }[];
+  inherited: number;
+  derivedKeys: number;
   located: number;
   notFoundOnAnyPage: number;
   scannedPages: number;
@@ -463,7 +584,7 @@ function printSummary(s: {
   top: AuditRow[];
 }): void {
   console.log(
-    `\n${chalk.bold("plan audit")} — ${s.audited} audited: ${chalk.green(`${s.identical} identical`)}, ${chalk.red(`${s.differs} differs`)}, ${chalk.yellow(`${s.inconclusive} inconclusive`)}${s.unauditable.length ? chalk.gray(` (${s.unauditable.length} not locatable)`) : ""}`,
+    `\n${chalk.bold("plan audit")} — ${s.audited} audited: ${chalk.green(`${s.identical} identical`)}, ${chalk.red(`${s.differs} differs`)}, ${chalk.yellow(`${s.inconclusive} inconclusive`)}${s.unauditable.length ? chalk.gray(` (${s.unauditable.length} not locatable)`) : ""}${s.inherited ? chalk.gray(` (${s.inherited} inherited from a parent section)`) : ""}`,
   );
   console.log(
     chalk.gray(

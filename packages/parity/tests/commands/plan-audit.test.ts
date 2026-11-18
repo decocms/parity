@@ -7,7 +7,11 @@ import {
 } from "../../src/commands/heatmap.ts";
 import {
   type Comparer,
+  applyDerivedLiveTypes,
+  deriveLiveType,
   discoverEdges,
+  findParents,
+  recordInherited,
   locate,
   pickPage,
   planAuditCommand,
@@ -254,5 +258,89 @@ describe("discoverEdges", () => {
     const r = await discoverEdges(mkPlan(), async () => null, 10);
     expect(r.scanned).toBe(0);
     expect(r.located).toEqual([]);
+  });
+});
+
+describe("derived section keys", () => {
+  const bare = (name: string, file: string | null): PlanComponent =>
+    comp(name, { file, selector: null, liveType: undefined });
+
+  it("derives the manifest key from source and target paths, sections only", () => {
+    expect(deriveLiveType("sections/Redesign/Header.tsx")).toBe("site/sections/Redesign/Header.tsx");
+    expect(deriveLiveType("src/sections/Redesign/Header.tsx")).toBe(
+      "site/sections/Redesign/Header.tsx",
+    );
+    expect(deriveLiveType("components/ui/Button.tsx")).toBeNull();
+    expect(deriveLiveType("sections/readme.md")).toBeNull();
+    expect(deriveLiveType(null)).toBeNull();
+  });
+
+  it("labels the provenance and leaves rows with a type or selector alone", () => {
+    const plan = {
+      components: [
+        bare("a", "sections/A.tsx"),
+        comp("b", { file: "sections/B.tsx" }),
+        comp("c", { file: "sections/C.tsx", liveType: undefined, selector: "#c" }),
+      ],
+    } as unknown as MigrationPlan;
+    expect(applyDerivedLiveTypes(plan)).toEqual(["a"]);
+    expect(plan.components[0]).toMatchObject({
+      liveType: "site/sections/A.tsx",
+      liveTypeSource: "derived-from-file",
+    });
+    expect(plan.components[1]?.liveTypeSource).toBeUndefined();
+    expect(plan.components[2]?.liveType).toBeUndefined();
+  });
+
+  it("false positive: a derived key absent from the page is not-found, never audited as identical", async () => {
+    const plan = {
+      url: "",
+      timestamp: "",
+      source: { kind: "x", label: "x", dir: null },
+      components: [bare("ghost", "sections/Ghost.tsx")],
+      pages: [{ path: "/", kind: "home", components: [] }],
+    } as unknown as MigrationPlan;
+    applyDerivedLiveTypes(plan);
+    const d = await discoverEdges(
+      plan,
+      async () => '<div data-manifest-key="site/sections/Other.tsx"></div>',
+      5,
+    );
+    expect(d.notFound).toEqual(["ghost"]);
+    const sel = selectTargets(plan, { order: ["never-verified"] });
+    expect(sel.targets).toEqual([]);
+    expect(sel.unauditable[0]?.why).toMatch(/^not-found: derived key/);
+  });
+
+  it("a plain component inherits its parent's reading, labelled, never as a pass", () => {
+    const parent = comp("header", {
+      file: "sections/Header.tsx",
+      verified: { at: "2026-02-01", verdict: "pass", against: "prod", page: "/" },
+    });
+    const plain = bare("logo", "components/Logo.tsx");
+    const plan = { components: [parent, plain] } as unknown as MigrationPlan;
+    const parents = findParents(plan, {
+      "sections/Header.tsx": ["components/Nav.tsx"],
+      "components/Nav.tsx": ["components/Logo.tsx"],
+    });
+    expect(parents.get("logo")).toBe("header");
+    expect(recordInherited(plan, parents, "2026-01-01", "2026-02-02")).toEqual(["logo"]);
+    expect(plain.verified).toMatchObject({
+      verdict: "inherited",
+      inheritedFrom: { component: "header", verdict: "identical" },
+    });
+    // A parent not measured by this run lends nothing.
+    parent.verified = { at: "2025-01-01", verdict: "pass", against: "prod", page: "/" };
+    plain.verified = null;
+    expect(recordInherited(plan, parents, "2026-01-01", "x")).toEqual([]);
+    expect(plain.verified).toBeNull();
+  });
+
+  it("no importing section recorded: stays not-locatable", () => {
+    const plan = { components: [bare("orphan", "components/O.tsx")] } as unknown as MigrationPlan;
+    expect(findParents(plan, { "components/X.tsx": ["components/O.tsx"] }).size).toBe(0);
+    expect(selectTargets(plan, { order: ["never-verified"] }).unauditable[0]?.why).toMatch(
+      /^not-locatable/,
+    );
   });
 });
