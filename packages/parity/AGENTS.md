@@ -34,6 +34,7 @@ Do **not** run parity for:
 | "does THIS single site actually work?"       | `parity e2e --url ... --flows ...` (no comparison — pre-launch / partner audit) |
 | "exercise search / cart / login on a site"   | `parity e2e --url ... --flows=search,cart-interactions,login`      |
 | "monthly QA / pre-go-live: find anything broken and open tasks" | `parity sweep --url ... --board studio --yes` (crawl + flows + logged-in area + break-it probes + checkout to Pix → cards on the Studio board; see `docs/sweep.md`) |
+| "the owner wants something done in the running migration" | `parity task add "<text>" --dir <target>/.parity` (inbox the autonomy loop delivers; `parity task ls` shows the status the orchestrator recorded; wakes an idle tmux session unless `--no-wake`) |
 | "migrate a live storefront to a new stack"    | `parity capture --url ... --target faststore` (phased capture → agent-ready bundle; see `docs/migrate.md`) |
 
 ### `parity run` vs `parity e2e` — decision tree

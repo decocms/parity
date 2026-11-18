@@ -1,0 +1,49 @@
+import { resolve } from "node:path";
+import chalk from "chalk";
+import { appendTask, readTasks } from "../task/inbox.ts";
+import { wakeSession } from "../task/wake.ts";
+
+/**
+ * `parity task add "<text>"` / `parity task ls` — the owner's inbox. `add`
+ * appends to `<dir>/inbox.jsonl` (the autonomy Stop hook delivers it to the
+ * orchestrator, which queues it as an owner card and records `task-status`
+ * events); `ls` folds those events back into one status per task.
+ */
+export interface TaskOptions {
+  dir: string;
+  wake?: boolean; // commander's `--no-wake` sets false
+  via?: string;
+  json?: boolean;
+}
+
+export function taskAddCommand(text: string, opts: TaskOptions): number {
+  if (!text.trim()) {
+    console.error(chalk.red("task text is empty"));
+    return 1;
+  }
+  const dir = resolve(opts.dir);
+  const item = appendTask(dir, text.trim(), opts.via ?? "cli");
+  console.log(item.id);
+  if (opts.wake !== false) {
+    const w = wakeSession(dir);
+    console.error(chalk.dim(w === "woken" ? "woke the idle session" : `session not woken (${w}); the next turn end delivers it`));
+  }
+  return 0;
+}
+
+export function taskLsCommand(opts: TaskOptions): number {
+  const { tasks, malformed } = readTasks(resolve(opts.dir));
+  if (opts.json) {
+    console.log(JSON.stringify({ tasks, malformed }, null, 2));
+    return 0;
+  }
+  if (!tasks.length) console.log("no tasks");
+  for (const t of tasks) {
+    const extra = [t.round !== undefined ? `round ${t.round}` : "", t.pr ? `PR #${t.pr}` : "", t.reason ?? ""]
+      .filter(Boolean)
+      .join(" — ");
+    console.log(`${t.id}  ${t.status.padEnd(11)} ${t.text}${extra ? chalk.dim(`  (${extra})`) : ""}`);
+  }
+  if (malformed) console.error(chalk.yellow(`${malformed} unreadable inbox line(s) skipped`));
+  return 0;
+}
