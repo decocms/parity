@@ -17,6 +17,7 @@ import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
+import { migrateNewCommand } from "./commands/migrate-new.ts";
 import {
   intakeDetectCommand,
   intakeGapsCommand,
@@ -2569,7 +2570,9 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
     .description(
       `${deprecated ? "[deprecated: use `parity capture`] " : ""}Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.`,
     )
-    .requiredOption("--url <url>", "Site to capture from")
+    // `migrate` also hosts the `new` subcommand, and Commander checks a parent's required
+    // options before dispatching to it: so there the requirement moves into the action.
+    [deprecated ? "option" : "requiredOption"]("--url <url>", "Site to capture from")
     .option(
       "--pages <list>",
       'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
@@ -2628,7 +2631,10 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
     )
     .option("--json", "Emit one-line JSON instead of pretty text", false)
     .action(async (opts) => {
-      if (deprecated) deprecatedNotice("migrate", "capture");
+      if (deprecated) {
+        if (!opts.url) program.error("error: required option '--url <url>' not specified");
+        deprecatedNotice("migrate", "capture");
+      }
       process.exit(
         await migrateCommand({
           url: opts.url,
@@ -2656,7 +2662,23 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
 }
 
 program.addCommand(buildCaptureCommand("capture", false));
-program.addCommand(buildCaptureCommand("migrate", true));
+program.addCommand(
+  buildCaptureCommand("migrate", true).addCommand(
+    new Command("new")
+      .description(
+        "Start a migration from an intake: creates <root>/<slug>/{source,target}, clones the source read-only and the target, writes target/.parity/intake.json and starts a tmux session `migration-<slug>` running Claude Code, then types /parity:migrate once the pane is idle. Refuses when the session or the folder exists.",
+      )
+      .requiredOption("--intake <file>", "An intake.json (see `parity intake schema`)")
+      .option("--root <dir>", "Where migrations live", "~/migrations")
+      .option("--name <slug>", "Folder/session slug (default: the brand, else the prod host)")
+      .option("--plugin-dir <dir>", "The parity plugin checkout (default: found from this install)")
+      .option("--confirm-as <who>", "Stamp autonomy.confirmedBy with this name and now: you are confirming the contract")
+      .option("--dry-run", "Print the plan and change nothing", false)
+      .action(async (opts) => {
+        process.exit(await migrateNewCommand(opts));
+      }),
+  ),
+);
 program
   .command("learned")
   .description("Inspect the learned-selectors library")
