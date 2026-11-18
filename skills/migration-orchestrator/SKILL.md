@@ -584,6 +584,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
     "name": "faststore-v4",       // tanstack-deco | faststore-v4
     "commerce": "vtex",           // vtex | nuvemshop — the target's backend; differs from prod's on a replatform
     "repo": "owner/repo",         // GitHub repo of the candidate
+    "actions": "disabled",        // GitHub Actions state; absent = not yet disabled (see phases/workflows.md)
     "dir": "/path/to/candidate"   // local clone path
   },
   "conventions": {                // populated by scout find-conventions
