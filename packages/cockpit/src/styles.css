@@ -8,3 +8,10 @@
    plus this app's components. */
 @source "../vendor/decocms-ui/components";
 @source "./";
+
+/* Studio's task-board card surface (apps/web: `shadow-edge`, `surface-interactive`), restated with
+   this app's tokens: a hairline ring instead of a border, a soft hover. */
+@utility shadow-edge { box-shadow: 0 0 0 1px var(--border); }
+@utility shadow-edge-warning { box-shadow: 0 0 0 1px color-mix(in oklab, var(--warning) 60%, transparent); }
+@utility shadow-edge-destructive { box-shadow: 0 0 0 1px color-mix(in oklab, var(--destructive) 60%, transparent); }
+@utility surface-interactive { transition: background-color .12s; &:hover { background-color: color-mix(in oklab, var(--accent) 60%, var(--card)); } }

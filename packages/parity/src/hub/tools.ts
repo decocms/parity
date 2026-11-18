@@ -121,6 +121,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
           side: { type: "string", enum: ["prod", "cand"] },
           viewport: STR,
           screenshot: STR,
+          kind: { type: "string", enum: ["comment"] },
         },
         required: ["text"],
         additionalProperties: false,
@@ -134,6 +135,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
           side: side === "prod" || side === "cand" ? side : undefined,
           viewport: str(a, "viewport"),
           screenshot: str(a, "screenshot"),
+          kind: str(a, "kind") === "comment" ? "comment" : undefined,
         });
         return r.ok ? json({ ok: true, id: r.id, status: "sent" }) : fail(r.error);
       },
