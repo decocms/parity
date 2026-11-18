@@ -6,6 +6,7 @@ import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
+import { Wizard } from "./components/hub-wizard.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
 import { SideBySide } from "./components/hub-side.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
@@ -126,6 +127,7 @@ function RunApp({ multi }: { multi: boolean }) {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <a href="/new" className="rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">+ New</a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
@@ -178,7 +180,7 @@ function RunApp({ multi }: { multi: boolean }) {
  * that migration's screens. Decided once, from the hub's own list, so the run screens never fetch
  * an unscoped route that does not exist.
  */
-export function App() {
+function Routed() {
   const scoped = /^\/m\/[^/]+/.test(location.pathname);
   const [list, setList] = useState<MigrationCard[] | null | "loading">("loading");
   useEffect(() => {
@@ -188,4 +190,8 @@ export function App() {
   const multi = Array.isArray(list) && list.length > 1;
   if (multi && !scoped) return <HomeScreen initial={list} />;
   return <RunApp multi={multi && scoped} />;
+}
+
+export function App() {
+  return location.pathname === "/new" ? <Wizard /> : <Routed />;
 }

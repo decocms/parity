@@ -266,6 +266,73 @@ export async function loadMigrations(): Promise<MigrationCard[] | null> {
 export const pendingTasks = (tasks: Record<string, number> | undefined): number =>
   Object.entries(tasks ?? {}).reduce((n, [k, v]) => (k === "done" || k === "dropped" ? n : n + v), 0);
 
+// ── The new-migration wizard (unscoped routes) ──────────────────────────────────────────────────
+export interface SiteEntry {
+  provider: "fleet" | "web";
+  site?: string;
+  brand?: string;
+  host?: string;
+  org?: string;
+  guess?: boolean;
+  title?: string;
+}
+export interface Detection {
+  prodUrl: string;
+  platform: string;
+  commerce: string;
+  vtexAccount?: string;
+  decoSite?: string;
+  checkout: string;
+  login: string;
+  sitemap: { present: boolean; url?: string; childSitemaps?: number; sampled?: number };
+  evidence: Record<string, string[]>;
+  suggestedKind: string;
+  suggestedSource?: string;
+  suggestedTarget?: string;
+  alternativeTargets?: string[];
+  note?: string;
+}
+export interface TargetInfo {
+  id: string;
+  label: string;
+  platformLogin: boolean;
+}
+export interface Gaps {
+  confirmed: boolean;
+  answered: Array<{ item: string }>;
+  defaulted: string[];
+  ask: string[];
+  sendContract: boolean;
+}
+export interface Capabilities {
+  launch: boolean;
+  fleet: { enabled: boolean; note?: string };
+  web: { enabled: boolean; note?: string };
+}
+
+async function intakeCall<T>(path: string, body?: unknown, admin?: string): Promise<T | { error: string; errors?: string[] }> {
+  try {
+    const r = await fetch(`/api/intake/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const j = await r.json();
+    return r.ok ? (j as T) : { error: j?.error ?? j?.errors?.join("; ") ?? `HTTP ${r.status}`, errors: j?.errors };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+export const intakeCapabilities = () => intakeCall<Capabilities>("capabilities");
+export const intakeSites = (q: string) => intakeCall<{ entries: SiteEntry[] }>(`sites?q=${encodeURIComponent(q)}`);
+export const intakeDetect = (url: string) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}`);
+export const intakeTargets = () => intakeCall<TargetInfo[]>("targets");
+export const intakeGaps = (intake: unknown) => intakeCall<{ gaps: Gaps }>("gaps", { intake });
+export const intakeValidate = (intake: unknown) => intakeCall<{ ok: boolean; errors: string[] }>("validate", intake);
+export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
+export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
+  intakeCall<{ id: string; session: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
+
 export interface HunterQueueItem {
   card?: string;
   severity?: string;

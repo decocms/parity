@@ -77,9 +77,37 @@ MCP: `MIGRATIONS_LIST`, and every other tool takes `migration` (optional when th
 one; with several and no id the call fails naming the ids). `RUN_OVERVIEW` with no id returns
 the list, which is what the MCP App's first view shows.
 
+## New migration (`/new`)
+
+A six-step wizard (the home's **+ New migration**, or **+ New** in a migration's bar): **Site**
+(brand or URL with autocomplete, then `detect`: platform, VTEX account, deco site, login and
+checkout owner, sitemap size, suggested kind / source / target, each with its evidence, all
+editable) → **Kind and code access** → **Target** (from `parity intake targets`, marking those
+whose login and checkout stay on the platform) → **Scope** → **Budget and autonomy**
+(recommended defaults prefilled and marked; delegating as-is / upgrade decisions is an explicit
+box, off by default; creating the target repo is pre-authorised by name) → **Review** (the
+contract in plain words, `intake gaps` = what discovery will still ask, validation errors).
+It produces the `.parity/intake.json` that `parity migrate new --intake` takes.
+
+Two actions at the end, with different authority:
+
+| Action | Needs | Does |
+| --- | --- | --- |
+| Save draft | the hub token | writes `<name>.intake.json` under `~/.config/parity/drafts/` on the hub host |
+| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones, writes `intake.json`, starts the tmux session, types `/parity:migrate`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json` |
+
+Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
+migrations are created (default `~/migrations`).
+
+Site search has two providers. **Fleet** (the deco sites the operator can see) is on only when the
+hub host has `PARITY_FLEET_URL` and `PARITY_FLEET_TOKEN` (an MCP endpoint of the control plane,
+tool `SITE_FLEET_LIST`); otherwise the wizard says it is off. **Web** is a guess: a typed URL or
+hostname is normalised; a brand name probes `www.<brand>.com.br` and `www.<brand>.com` and offers
+the hosts that answer with the page title, labelled as a guess.
+
 ## What it can change
 
-Two appends and one screenshot, nothing else:
+Two appends, one screenshot and (behind the admin token) a launch, nothing else:
 
 | Action | Writes | Format |
 | --- | --- | --- |

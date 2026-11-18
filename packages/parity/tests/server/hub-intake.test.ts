@@ -1,0 +1,170 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LaunchOptions } from "../../src/intake/launch.ts";
+import { fleetDirectoryFromEnv, webDirectory } from "../../src/intake/site-directory.ts";
+import { startHub } from "../../src/server/hub.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const TOKEN = "hub-token";
+const ADMIN = "admin-token";
+const intake = { site: { prodUrl: "https://shop.example.com", brand: "Shop Example" }, kind: "framework" };
+
+describe("hub: the new-migration wizard backend", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let a: string;
+  let h: Awaited<ReturnType<typeof startHub>>;
+  let launched: LaunchOptions[];
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const call = (p: string, init: { method?: string; admin?: string; body?: unknown } = {}) =>
+    fetch(`${h.url}${p}`, {
+      method: init.method ?? (init.body ? "POST" : "GET"),
+      headers: { ...auth, "content-type": "application/json", ...(init.admin ? { "x-parity-admin": init.admin } : {}) },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    });
+
+  const start = async (extra: Record<string, unknown> = {}) => {
+    h = await startHub({
+      port: 0,
+      token: TOKEN,
+      uiDir: "",
+      migrations: [{ id: "alpha", dir: a }, { id: "bravo", dir: a }],
+      draftsDir: join(tmp.path, "drafts"),
+      launchRoot: join(tmp.path, "launch"),
+      configPath: join(tmp.path, "hub.json"),
+      directories: [{ provider: "fleet", search: async (q) => (q.startsWith("sh") ? [{ provider: "fleet", site: "shop-example", host: "shop.example.com" }] : []) }],
+      launcher: async (o) => {
+        launched.push(o);
+        const targetDir = join(tmp.path, "launch", "shop-example", "target");
+        mkdirSync(join(targetDir, ".parity"), { recursive: true });
+        writeFileSync(join(targetDir, ".parity", "migration.json"), JSON.stringify({ phase: "discovery" }));
+        return { plan: { slug: "shop-example", dir: "", session: "migration-shop-example", sourceDir: "", targetDir, intake: o.intake as never, steps: [] }, migrate: "sent" };
+      },
+      ...extra,
+    });
+  };
+  beforeEach(() => {
+    tmp = makeTmpDir("hub-intake-");
+    a = join(tmp.path, "a", ".parity");
+    mkdirSync(a, { recursive: true });
+    launched = [];
+  });
+  afterEach(async () => {
+    await h?.close();
+    tmp.cleanup();
+  });
+
+  it("every wizard route needs the hub token", async () => {
+    await start({ adminToken: ADMIN });
+    for (const p of ["/api/intake/schema", "/api/intake/targets", "/api/intake/capabilities", "/api/intake/sites?q=sh"]) {
+      expect((await fetch(`${h.url}${p}`)).status, p).toBe(401);
+    }
+    expect((await fetch(`${h.url}/api/intake/launch`, { method: "POST", headers: { "x-parity-admin": ADMIN, "content-type": "application/json" }, body: JSON.stringify({ intake }) })).status).toBe(401);
+  });
+
+  it("serves the schema, targets, validation, detection input checks and the site search", async () => {
+    await start();
+    expect((await (await call("/api/intake/schema")).json()).type).toBe("object");
+    const targets = await (await call("/api/intake/targets")).json();
+    expect(targets.length).toBeGreaterThan(1); // a floor
+    expect(targets[0]).toHaveProperty("platformLogin");
+    expect(await (await call("/api/intake/validate", { body: { site: { prodUrl: "not a url" } } })).json()).toMatchObject({ ok: false });
+    expect((await call("/api/intake/detect?url=file:///etc/passwd")).status).toBe(400);
+    const sites = await (await call("/api/intake/sites?q=shop")).json();
+    expect(sites.entries[0]).toMatchObject({ provider: "fleet", site: "shop-example" });
+    const typed = await (await call("/api/intake/sites?q=https://www.acme.com.br/x")).json();
+    expect(typed.entries[0]).toMatchObject({ provider: "web", host: "www.acme.com.br" });
+  });
+
+  it("gaps say what discovery will still ask", async () => {
+    await start();
+    const r = await (await call("/api/intake/gaps", { body: { intake } })).json();
+    expect(r.gaps.sendContract).toBe(true);
+    expect(r.gaps.ask.length).toBeGreaterThan(0);
+    expect((await call("/api/intake/gaps", { body: { intake: { site: {} } } })).status).toBe(400);
+  });
+
+  it("a draft is written under the drafts directory only, whatever it is named", async () => {
+    await start();
+    const r = await (await call("/api/intake/draft", { body: { intake, name: "../../../etc/evil" } })).json();
+    expect(r.path.startsWith(join(tmp.path, "drafts"))).toBe(true);
+    expect(readdirSync(join(tmp.path, "drafts"))).toEqual(["etc-evil.intake.json"]);
+    expect(JSON.parse(readFileSync(r.path, "utf8")).site.prodUrl).toBe("https://shop.example.com");
+    expect((await call("/api/intake/draft", { body: { intake: { site: {} } } })).status).toBe(400);
+    expect(readdirSync(join(tmp.path, "drafts"))).toHaveLength(1); // the invalid one wrote nothing
+  });
+
+  describe("launching is privileged", () => {
+    it("is off without an admin token, and says how to turn it on", async () => {
+      await start();
+      expect((await (await call("/api/intake/capabilities")).json()).launch).toBe(false);
+      const r = await call("/api/intake/launch", { body: { intake }, admin: ADMIN });
+      expect(r.status).toBe(403);
+      expect((await r.json()).error).toContain("--admin-token");
+      expect(launched).toEqual([]);
+    });
+    it("the hub token alone, a wrong admin token or none cannot launch", async () => {
+      await start({ adminToken: ADMIN });
+      expect((await call("/api/intake/capabilities").then((r) => r.json())).launch).toBe(true);
+      for (const admin of [undefined, "nope", TOKEN]) {
+        expect((await call("/api/intake/launch", { body: { intake }, admin })).status, String(admin)).toBe(403);
+      }
+      expect(launched).toEqual([]);
+    });
+    it("refuses to start when the admin token is the hub token", async () => {
+      await expect(startHub({ port: 0, token: TOKEN, adminToken: TOKEN, uiDir: "", dir: a })).rejects.toThrow(/differ/);
+    });
+    it("with the admin token it launches, the migration joins the home and survives in the config", async () => {
+      await start({ adminToken: ADMIN });
+      const r = await call("/api/intake/launch", { body: { intake, confirmAs: "Jonas" }, admin: ADMIN });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ id: "shop-example", session: "migration-shop-example", migrate: "sent" });
+      expect(launched[0]).toMatchObject({ confirmAs: "Jonas", root: join(tmp.path, "launch") });
+      const ids = (await (await call("/api/migrations")).json()).map((c: { id: string }) => c.id);
+      expect(ids).toContain("shop-example");
+      expect((await call("/m/shop-example/api/hub")).status).toBe(200);
+      expect(JSON.parse(readFileSync(join(tmp.path, "hub.json"), "utf8"))[0]).toMatchObject({ id: "shop-example" });
+    });
+    it("an invalid intake or a launcher failure launches nothing and registers nothing", async () => {
+      await start({ adminToken: ADMIN });
+      expect((await call("/api/intake/launch", { body: { intake: { site: {} } }, admin: ADMIN })).status).toBe(400);
+      await h.close();
+      await start({ adminToken: ADMIN, launcher: async () => { throw new Error("tmux session migration-x already exists"); } });
+      const r = await call("/api/intake/launch", { body: { intake }, admin: ADMIN });
+      expect(r.status).toBe(409);
+      expect((await r.json()).error).toContain("already exists");
+      expect(existsSync(join(tmp.path, "hub.json"))).toBe(false);
+    });
+  });
+});
+
+describe("site directories", () => {
+  const html = (t: string) => `<html><head><title>${t}</title></head></html>`;
+  it("web: probes the brand's domains, offers hits as guesses with their title, and nothing for a URL", async () => {
+    const f = vi.fn(async (u: string | URL | Request) => {
+      const url = String(u);
+      return url.includes(".com.br")
+        ? ({ ok: true, url, text: async () => html("Shop Example | Official store") } as Response)
+        : ({ ok: false, url, text: async () => "" } as Response);
+    });
+    const dir = webDirectory(f as never);
+    const out = await dir.search("Shop Example");
+    expect(out).toEqual([{ provider: "web", brand: "Shop Example", host: "www.shopexample.com.br", title: "Shop Example | Official store", guess: true }]);
+    expect(await dir.search("https://x.com")).toEqual([]);
+    expect(await dir.search("a")).toEqual([]);
+    expect(f).toHaveBeenCalledTimes(2); // the URL and the 1-char brand made no request
+  });
+  it("web: a host that does not answer is simply absent", async () => {
+    const f = vi.fn(async () => { throw new Error("ENOTFOUND"); });
+    expect(await webDirectory(f as never).search("nobody")).toEqual([]);
+  });
+  it("fleet: disabled without credentials, filtered by the query with them", async () => {
+    expect(fleetDirectoryFromEnv({})).toBeNull();
+    expect(fleetDirectoryFromEnv({ PARITY_FLEET_URL: "https://cp.example" })).toBeNull();
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ result: { content: [{ text: JSON.stringify([{ name: "shop-example", domains: ["shop.example.com"], org: "acme" }, { name: "other", domains: ["o.example.com"] }]) }] } }) }) as Response);
+    const dir = fleetDirectoryFromEnv({ PARITY_FLEET_URL: "https://cp.example", PARITY_FLEET_TOKEN: "t" }, f as never);
+    expect(await dir?.search("shop")).toEqual([{ provider: "fleet", site: "shop-example", host: "shop.example.com", org: "acme" }]);
+    const call = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect((call.headers as Record<string, string>).authorization).toBe("Bearer t");
+  });
+});

@@ -92,6 +92,7 @@ export function HomeScreen({ initial }: { initial: MigrationCard[] }) {
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
         <span className="ml-2 text-xs text-muted-foreground">{list.length} migrations</span>
+        <a href="/new" className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">+ New migration</a>
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (
