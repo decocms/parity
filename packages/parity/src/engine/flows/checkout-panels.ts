@@ -27,7 +27,7 @@ function panelKey(label: string): string {
   return label
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/\p{M}/gu, "")
     .replace(/[^a-z\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -43,7 +43,11 @@ export function parsePanels(text: string): PanelPair[] {
   lines.forEach((line, i) => {
     const values = line.match(VALUE);
     if (!values) return;
-    let label = line.replace(VALUE, " ").replace(/[:()\-–·|]+/g, " ").replace(/\s+/g, " ").trim();
+    let label = line
+      .replace(VALUE, " ")
+      .replace(/[:()\-–·|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
     // innerText puts the label and the amount on separate lines when they sit in separate cells.
     if (!/[a-zA-Z]{3}/.test(label)) {
       const prev = lines[i - 1] ?? "";
@@ -58,8 +62,6 @@ export function parsePanels(text: string): PanelPair[] {
 }
 
 export async function extractCheckoutPanels(page: Page): Promise<PanelPair[]> {
-  const text = await page
-    .evaluate(() => document.body?.innerText ?? "")
-    .catch(() => "");
+  const text = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
   return parsePanels(text.slice(0, 40_000));
 }

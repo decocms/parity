@@ -102,13 +102,15 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
   const page = await ctx.ctx.newPage();
   const errors = attachPageErrorCollector(page);
   let index = 0;
-  const record = async (outcome: ProbeOutcome, startedAt: number) => {
+  const record = async (base: ProbeOutcome, startedAt: number) => {
     const name = STEP_NAMES[index]!;
     index += 1;
     // The checkout's own words (totals, Pix %, cashback) at the cart and at the payment choice, so
     // `checkout-panels` can compare them across sides. Before place-order: nothing is submitted.
-    if (outcome.verdict === "ok" && PANEL_STEPS.has(name))
-      outcome = { ...outcome, panels: await extractCheckoutPanels(page) };
+    const outcome: ProbeOutcome =
+      base.verdict === "ok" && PANEL_STEPS.has(name)
+        ? { ...base, panels: await extractCheckoutPanels(page) }
+        : base;
     steps.push(
       await probeStep({
         ctx,

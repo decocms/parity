@@ -56,7 +56,7 @@ function normCta(text: string): string {
   return text
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/\p{M}/gu, "")
     .replace(/\d+/g, "#")
     .replace(/[^a-z#\s]/g, " ")
     .replace(/\s+/g, " ")
@@ -95,7 +95,8 @@ function noisy(el: El, $: cheerio.CheerioAPI): boolean {
   for (const n of [el, ...$(el).parents().toArray()]) {
     const $n = $(n);
     if (/^(header|footer|nav|dialog)$/.test(n.name)) return true;
-    if (/^(navigation|banner|contentinfo|dialog|alertdialog)$/.test($n.attr("role") ?? "")) return true;
+    if (/^(navigation|banner|contentinfo|dialog|alertdialog)$/.test($n.attr("role") ?? ""))
+      return true;
     if (NOISE_CONTAINER.test(`${$n.attr("id") ?? ""} ${$n.attr("class") ?? ""}`)) return true;
   }
   return false;
@@ -116,9 +117,12 @@ export function listCtas(html: string, viewport: Viewport): Cta[] {
     const el = node as El;
     const $el = $(el);
     if (el.name === "a" && !/(^|[\s_-])(btn|button|cta)\b/i.test($el.attr("class") ?? "")) return;
-    const text = (el.name === "input" ? ($el.attr("value") ?? "") : $el.text()).replace(/\s+/g, " ").trim();
+    const text = (el.name === "input" ? ($el.attr("value") ?? "") : $el.text())
+      .replace(/\s+/g, " ")
+      .trim();
     const norm = normCta(text);
-    if (norm.length < 2 || norm.length > 60 || !/[a-z]{2}/.test(norm) || /r\s?\$/i.test(text)) return;
+    if (norm.length < 2 || norm.length > 60 || !/[a-z]{2}/.test(norm) || /r\s?\$/i.test(text))
+      return;
     if (NOISE_TEXT.test(norm) || noisy(el, $) || hiddenAt(el, $, vw)) return;
     if (out.has(norm)) return;
     const href = el.name === "a" ? ($el.attr("href") ?? "").split(/[?#]/)[0] : "";
@@ -126,7 +130,12 @@ export function listCtas(html: string, viewport: Viewport): Cta[] {
       text,
       norm,
       intent: INTENT.find(([, re]) => re.test(norm))?.[0],
-      ids: [$el.attr("id"), $el.attr("data-testid"), $el.attr("name"), href && href !== "/" ? href : ""]
+      ids: [
+        $el.attr("id"),
+        $el.attr("data-testid"),
+        $el.attr("name"),
+        href && href !== "/" ? href : "",
+      ]
         .filter((x): x is string => !!x)
         .map((x) => x.toLowerCase()),
     });
@@ -183,14 +192,18 @@ export function missingCta(ctx: CheckContext): CheckResult {
         check: NAME,
         page: key,
         summary: `CTAs não comparados em ${key}: cand não listou nenhum botão visível (prod: ${prodCtas.length})`,
-        details: "The candidate snapshot has no visible button in the main content: it did not hydrate or is not the same page. Not a finding about any single CTA.",
+        details:
+          "The candidate snapshot has no visible button in the main content: it did not hydrate or is not the same page. Not a finding about any single CTA.",
       });
       continue;
     }
     judged.push(key);
     const missing = prodCtas
       .filter((p) => !hasCounterpart(p, candCtas))
-      .sort((a, b) => Number(b.intent === "buy") - Number(a.intent === "buy") || a.norm.localeCompare(b.norm));
+      .sort(
+        (a, b) =>
+          Number(b.intent === "buy") - Number(a.intent === "buy") || a.norm.localeCompare(b.norm),
+      );
     for (const p of missing.slice(0, T.maxPerPage.value)) {
       issues.push({
         id: `${NAME}:${key}:${p.norm}`,

@@ -3,7 +3,8 @@ import { listCtas, missingCta } from "../../src/checks/missing-cta.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePairedPages } from "../helpers/make-page-capture.ts";
 
-const page = (body: string) => `<html><body><header><button>Entrar</button></header><main>${body}</main></body></html>`;
+const page = (body: string) =>
+  `<html><body><header><button>Entrar</button></header><main>${body}</main></body></html>`;
 const BUY = `<button id="buy">Comprar</button>`;
 const run = (prodBody: string, candBody: string, viewport: "mobile" | "desktop" = "desktop") => {
   const { prod, cand } = makePairedPages({
@@ -20,19 +21,28 @@ describe("missing-cta", () => {
     const r = run(`${BUY}<button>Como fica em mim?</button>`, BUY);
     expect(r.status).toBe("warn");
     expect(r.issues).toHaveLength(1);
-    expect(r.issues[0]).toMatchObject({ severity: "medium", summary: expect.stringContaining("CTA 'Como fica em mim?' missing on cand") });
+    expect(r.issues[0]).toMatchObject({
+      severity: "medium",
+      summary: expect.stringContaining("CTA 'Como fica em mim?' missing on cand"),
+    });
     expect(r).toMatchObject({ compared: 1, passed: 0 });
   });
 
   it("a missing buy CTA is high", () => {
-    const r = run(`${BUY}<button>Guardar tudo</button>`, `<button>Guardar tudo</button><button>Ver detalhes</button>`);
+    const r = run(
+      `${BUY}<button>Guardar tudo</button>`,
+      "<button>Guardar tudo</button><button>Ver detalhes</button>",
+    );
     // "Comprar" has no buy-intent counterpart on cand
     expect(r.issues.find((i) => i.summary.includes("'Comprar'"))?.severity).toBe("high");
     expect(r.status).toBe("fail");
   });
 
   it("FALSE POSITIVE: a renamed-but-equivalent CTA is not missing", () => {
-    const r = run(`<button>Comprar</button><button>Tabela de medidas</button>`, `<button>Adicionar à sacola</button><button>Guia de medidas</button>`);
+    const r = run(
+      "<button>Comprar</button><button>Tabela de medidas</button>",
+      "<button>Adicionar à sacola</button><button>Guia de medidas</button>",
+    );
     expect(r.issues).toEqual([]);
     expect(r).toMatchObject({ compared: 1, passed: 1 });
   });
@@ -46,7 +56,10 @@ describe("missing-cta", () => {
   });
 
   it("hidden on cand only, visible on prod: the CTA is missing where the user is", () => {
-    const r = run(`${BUY}<button>Como fica em mim?</button>`, `${BUY}<button style="display: none">Como fica em mim?</button>`);
+    const r = run(
+      `${BUY}<button>Como fica em mim?</button>`,
+      `${BUY}<button style="display: none">Como fica em mim?</button>`,
+    );
     expect(r.issues).toHaveLength(1);
   });
 
@@ -58,12 +71,17 @@ describe("missing-cta", () => {
   });
 
   it("plain catalog links are not CTAs; button-styled links are", () => {
-    const c = listCtas(page(`<a href="/p/x">Camiseta azul</a><a class="btn btn-primary" href="/checkout">Finalizar pedido</a>`), "desktop");
+    const c = listCtas(
+      page(
+        `<a href="/p/x">Camiseta azul</a><a class="btn btn-primary" href="/checkout">Finalizar pedido</a>`,
+      ),
+      "desktop",
+    );
     expect(c.map((x) => x.text)).toEqual(["Finalizar pedido"]);
   });
 
   it("a cand that listed no button is inconclusive, not fifty missing CTAs", () => {
-    const r = run(`${BUY}<button>Como fica em mim?</button>`, `<p>carregando</p>`);
+    const r = run(`${BUY}<button>Como fica em mim?</button>`, "<p>carregando</p>");
     expect(r.issues).toHaveLength(1);
     expect(r.issues[0]).toMatchObject({ inconclusive: true });
     expect(r).toMatchObject({ compared: 0, inconclusive: 1 });
@@ -77,7 +95,10 @@ describe("missing-cta", () => {
   });
 
   it("caps the per-page list and says how many were left out", () => {
-    const many = Array.from({ length: 20 }, (_, i) => `<button>Ação especial ${"abcdefghijklmnopqrst"[i]}${"x".repeat(i)}</button>`).join("");
+    const many = Array.from(
+      { length: 20 },
+      (_, i) => `<button>Ação especial ${"abcdefghijklmnopqrst"[i]}${"x".repeat(i)}</button>`,
+    ).join("");
     const r = run(`${BUY}${many}`, BUY);
     expect(r.issues.filter((i) => !i.id.includes("overflow"))).toHaveLength(15);
     expect(r.issues.some((i) => i.id.includes("overflow"))).toBe(true);
