@@ -14,6 +14,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import * as cheerio from "cheerio";
 import { parseRgb } from "../migrate/theme.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
 
@@ -27,6 +28,8 @@ export interface Brand {
   /** Hex, validated. Missing fields fall back to the neutral kit, never to a guess. */
   colors: { primary?: string; accent?: string; background?: string; text?: string };
   fonts: { heading?: BrandFont; body?: BrandFont };
+  /** The brand's own name ("Acme"), for the cover title. Never a host unless nothing else was found. */
+  name?: string;
   logo?: string;
   /** field → where it came from ("capture.theme", "live:css-var --primary", "owner", …). */
   provenance: Record<string, string>;
@@ -44,7 +47,9 @@ export function toHex(input: string | undefined | null): string | null {
   if (m) return `#${[...m[1]!].map((c) => c + c).join("")}`.toLowerCase();
   m = v.match(/^#([0-9a-f]{6})$/i);
   if (m) return v.toLowerCase();
-  const ok = v.match(/^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*([\d.]+%?))?\s*\)$/i);
+  const ok = v.match(
+    /^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*([\d.]+%?))?\s*\)$/i,
+  );
   if (ok) {
     // Modern sites compute colours as oklch(); convert via OKLab → linear sRGB → gamma.
     const L = ok[1]!.endsWith("%") ? Number.parseFloat(ok[1]!) / 100 : Number.parseFloat(ok[1]!);
@@ -64,7 +69,9 @@ export function toHex(input: string | undefined | null): string | null {
       .map((x) => {
         const c = Math.min(1, Math.max(0, x));
         const g = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
-        return Math.round(g * 255).toString(16).padStart(2, "0");
+        return Math.round(g * 255)
+          .toString(16)
+          .padStart(2, "0");
       })
       .join("")}`;
   }
@@ -94,7 +101,13 @@ export function contrast(a: string, b: string): number {
 function mix(hex: string, toward: string, t: number): string {
   const a = channels(hex);
   const b = channels(toward);
-  return `#${a.map((v, i) => Math.round(v + (b[i]! - v) * t).toString(16).padStart(2, "0")).join("")}`;
+  return `#${a
+    .map((v, i) =>
+      Math.round(v + (b[i]! - v) * t)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
 }
 
 /** Darken (toward black) until `fg` reaches `min` contrast on `bg`; null when the colour is absent. */
@@ -106,7 +119,8 @@ export function ensureContrast(fg: string, bg: string, min = 4.5): string {
 
 // ── resolution ───────────────────────────────────────────────────────────────
 
-const GENERIC = /^(serif|sans-serif|monospace|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|inherit|initial)$/i;
+const GENERIC =
+  /^(serif|sans-serif|monospace|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|inherit|initial)$/i;
 
 /** First real family name of a CSS font-family stack, unquoted. */
 export function firstFamily(stack: string | undefined): string | null {
@@ -118,9 +132,15 @@ export function firstFamily(stack: string | undefined): string | null {
 }
 
 /** Brand fields recoverable from the capture (`capture.json`), no network. */
-export function brandFromCapture(capture: Pick<MigrationBundle, "theme" | "assets"> | null): Partial<Brand> & { provenance: Record<string, string> } {
+export function brandFromCapture(
+  capture: Pick<MigrationBundle, "theme" | "assets"> | null,
+): Partial<Brand> & { provenance: Record<string, string> } {
   const provenance: Record<string, string> = {};
-  const out: Partial<Brand> & { provenance: Record<string, string> } = { colors: {}, fonts: {}, provenance };
+  const out: Partial<Brand> & { provenance: Record<string, string> } = {
+    colors: {},
+    fonts: {},
+    provenance,
+  };
   if (!capture) return out;
   const t = capture.theme?.colors;
   const set = (k: keyof Brand["colors"], v: string | null | undefined) => {
@@ -134,7 +154,9 @@ export function brandFromCapture(capture: Pick<MigrationBundle, "theme" | "asset
   set("accent", t?.secondary);
   set("background", t?.background);
   set("text", t?.text);
-  const fams = (capture.theme?.typography?.fontFamilies ?? []).map(firstFamily).filter(Boolean) as string[];
+  const fams = (capture.theme?.typography?.fontFamilies ?? [])
+    .map(firstFamily)
+    .filter(Boolean) as string[];
   const uniq = [...new Set(fams)];
   // The capture ranks stacks by use; it does not say which is the heading. Body = most used.
   if (uniq[0]) {
@@ -178,15 +200,30 @@ export async function liveStylesFromBrowser(url: string): Promise<LiveStyles> {
     const dom = await page.evaluate(() => {
       const fam = (el: Element | null) => (el ? getComputedStyle(el).fontFamily : undefined);
       const hdr = document.querySelector("header") ?? document.body;
-      const logoEl = hdr.querySelector<HTMLElement>(
-        "a img[src*=logo i],img[alt*=logo i],img[class*=logo i],svg[class*=logo i],a[class*=logo i] svg,a[class*=logo i] img,[class*=logo i] img,[class*=logo i] svg",
-      );
+      // Header logo first, most specific first; a bare `a img` would pick a promo banner's link.
+      const logoEl =
+        [
+          "img[alt*=logo i]",
+          'a[href="/"] img',
+          'a[href="/"] svg',
+          "[class*=logo i] img",
+          "[class*=logo i] svg",
+          "img[src*=logo i]",
+          "svg[class*=logo i]",
+        ]
+          .map((sel) => hdr.querySelector<HTMLElement>(sel))
+          .find(Boolean) ?? null;
       let logo: string | undefined;
       if (logoEl instanceof HTMLImageElement) logo = logoEl.currentSrc || logoEl.src;
       else if (logoEl) {
         const svg = (logoEl.closest("svg") ?? logoEl) as SVGElement;
-        if (svg.outerHTML.length < 60000)
-          logo = `data:image/svg+xml;utf8,${encodeURIComponent(svg.outerHTML)}`;
+        // Inline <svg> in HTML carries no xmlns; as an <img> source it is a broken image without one.
+        const markup = svg.outerHTML.includes("xmlns=")
+          ? svg.outerHTML
+          : svg.outerHTML.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+        // A sprite reference (<use href="/sprites.svg#x">) cannot resolve from inside an <img>: blank logo.
+        if (markup.length < 60000 && !/<use[\s>]/.test(markup))
+          logo = `data:image/svg+xml;utf8,${encodeURIComponent(markup)}`;
       }
       return { h: fam(document.querySelector("h1,h2")), b: fam(document.body), logo };
     });
@@ -199,7 +236,10 @@ export async function liveStylesFromBrowser(url: string): Promise<LiveStyles> {
 type Fetcher = (url: string) => Promise<string>;
 
 const defaultFetch: Fetcher = async (url) => {
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { "user-agent": "parity-report-brand" } });
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(8000),
+    headers: { "user-agent": "parity-report-brand" },
+  });
   if (!res.ok) throw new Error(`${res.status}`);
   return (await res.text()).slice(0, 600_000);
 };
@@ -253,6 +293,88 @@ export function parseCssVars(css: string): { primary?: string; accent?: string }
   };
 }
 
+const clean = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() && v.length < 80 ? v.trim().replace(/\s+/g, " ") : null;
+
+/** `name` of the first JSON-LD Organization / WebSite (also inside @graph). */
+function jsonLdName($: cheerio.CheerioAPI): string | null {
+  for (const el of $('script[type="application/ld+json"]').toArray()) {
+    let data: unknown;
+    try {
+      data = JSON.parse($(el).text());
+    } catch {
+      continue;
+    }
+    const nodes = (Array.isArray(data) ? data : [data]).flatMap((d) =>
+      d && typeof d === "object" && "@graph" in d ? (d as { "@graph": unknown[] })["@graph"] : [d],
+    );
+    for (const n of nodes as Record<string, unknown>[]) {
+      const t = ([] as unknown[]).concat(n?.["@type"] ?? []);
+      if (
+        t.some(
+          (x) =>
+            x === "Organization" || x === "WebSite" || x === "Corporation" || x === "OnlineStore",
+        )
+      ) {
+        const name = clean(n.name);
+        if (name) return name;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A `<title>` is "Page | Brand" or "Brand - tagline". The brand is the segment that repeats across
+ * pages; with nothing to compare, the shortest segment is the best guess (taglines are long).
+ */
+export function nameFromTitles(titles: string[]): string | null {
+  const split = (t: string) =>
+    t
+      .split(/\s+[|\-–—]\s+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const segs = titles.map(split).filter((x) => x.length);
+  if (!segs.length) return null;
+  const count = new Map<string, number>();
+  for (const s of segs) for (const x of new Set(s)) count.set(x, (count.get(x) ?? 0) + 1);
+  const repeated = [...count]
+    .filter(([, n]) => n > 1)
+    .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length);
+  if (repeated[0]) return repeated[0][0];
+  return [...segs[0]!].sort((a, b) => a.length - b.length)[0] ?? null;
+}
+
+function nameFromHtml(
+  $: cheerio.CheerioAPI,
+  titles: string[],
+): { name: string; source: string } | null {
+  const ld = jsonLdName($);
+  if (ld) return { name: ld, source: "live:json-ld name" };
+  const og = clean($('meta[property="og:site_name"]').attr("content"));
+  if (og) return { name: og, source: "live:og:site_name" };
+  const t = nameFromTitles(titles.filter(Boolean));
+  return t ? { name: t, source: "live:<title>" } : null;
+}
+
+/** Last resort: the registrable domain label, capitalised (www.technos.com.br → "Technos"). */
+export function nameFromDomain(url: string): string | null {
+  try {
+    const labels = new URL(url).hostname.replace(/^www\./, "").split(".");
+    // A two-letter ccTLD behind a generic second level (com.br, co.uk) takes one more label with it.
+    const i =
+      labels.length >= 3 &&
+      labels[labels.length - 1]!.length === 2 &&
+      /^(com|co|org|net|gov|edu)$/.test(labels[labels.length - 2]!)
+        ? labels.length - 3
+        : labels.length - 2;
+    const label = labels[Math.max(0, i)];
+    return label ? label[0]!.toUpperCase() + label.slice(1) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fill what the capture lacked from prod's home page. Bounded: one HTML + at most 5 stylesheets,
  * 8s each, GET only. No computed styles — that needs a browser, and the capture already ran one.
@@ -267,7 +389,9 @@ export async function fillFromLive(
   if (styles) {
     try {
       const l = await styles();
-      const fromLive = brandFromCapture(l.theme ? { theme: l.theme as never, assets: {} as never } : null);
+      const fromLive = brandFromCapture(
+        l.theme ? { theme: l.theme as never, assets: {} as never } : null,
+      );
       for (const k of ["primary", "accent", "background", "text"] as const) {
         if (!brand.colors[k] && fromLive.colors?.[k]) {
           brand.colors[k] = fromLive.colors[k];
@@ -296,7 +420,9 @@ export async function fillFromLive(
   try {
     html = await fetchText(prodUrl);
   } catch (e) {
-    brand.flags.push(`live fetch of ${prodUrl} failed (${(e as Error).message}); nothing derived live`);
+    brand.flags.push(
+      `live fetch of ${prodUrl} failed (${(e as Error).message}); nothing derived live`,
+    );
     return brand;
   }
   const sheets = [...html.matchAll(/<link[^>]+rel=["']?stylesheet["']?[^>]*>/gi)]
@@ -325,15 +451,59 @@ export async function fillFromLive(
       brand.provenance[`colors.${k}`] = "live:css custom property";
     }
   }
+  const $ = cheerio.load(html);
   if (!brand.logo) {
-    const og = html.match(/<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i)?.[1];
-    const tag = html.match(/<header[\s\S]*?(<img[^>]*logo[^>]*>)/i)?.[1];
-    const hdr = tag?.match(/src=["']([^"']+)["']/i)?.[1];
+    // Same order as the rendered lookup; og:image is a share card (often a product shot), so last.
+    const img =
+      [
+        "header img[alt*=logo i]",
+        'header a[href="/"] img',
+        "header [class*=logo i] img",
+        "header img[src*=logo i]",
+      ]
+        .map((sel) => $(sel).first())
+        .find((e) => e.length) ?? $("noscript");
+    const hdr = img.attr("src") ?? img.attr("data-src");
+    const og = $('meta[property="og:image"]').attr("content");
     const pick = hdr ?? og;
     const u = pick ? abs(pick, prodUrl) : null;
     if (u) {
       brand.logo = u;
       brand.provenance.logo = hdr ? "live:header img" : "live:og:image (fallback)";
+    }
+  }
+  if (!brand.name) {
+    const others: string[] = [];
+    const home = new URL(prodUrl);
+    // Titles of two other same-origin pages tell the brand segment from the page segment.
+    for (const a of $("a[href]").toArray()) {
+      if (others.length >= 2) break;
+      const u = abs($(a).attr("href")!, prodUrl);
+      if (
+        u &&
+        new URL(u).origin === home.origin &&
+        new URL(u).pathname.length > 1 &&
+        !others.includes(u)
+      )
+        others.push(u);
+    }
+    const titles = [$("title").first().text()];
+    for (const u of others) {
+      try {
+        titles.push(
+          cheerio
+            .load(await fetchText(u))("title")
+            .first()
+            .text(),
+        );
+      } catch {
+        /* a page that will not load only means fewer titles to compare */
+      }
+    }
+    const found = nameFromHtml($, titles);
+    if (found) {
+      brand.name = found.name;
+      brand.provenance.name = found.source;
     }
   }
   for (const slot of ["heading", "body"] as const) {
@@ -348,14 +518,16 @@ export async function fillFromLive(
 
 /** Apply the contrast rules and flag anything that fell back. Pure. */
 export function finalizeBrand(b: Brand): Brand {
-  const bg = b.colors.background && luminance(b.colors.background) > 0.7 ? b.colors.background : "#ffffff";
+  const bg =
+    b.colors.background && luminance(b.colors.background) > 0.7 ? b.colors.background : "#ffffff";
   if (b.colors.background && bg !== b.colors.background) {
     // The deck kit is built for a light surface; a dark brand background is not forced onto it.
     b.flags.push(`background ${b.colors.background} is dark; the report keeps a light surface`);
   }
   b.colors.background = bg;
   const text = b.colors.text ? ensureContrast(b.colors.text, bg, 7) : undefined;
-  if (text && text !== b.colors.text) b.flags.push(`text ${b.colors.text} raised to ${text} for contrast on ${bg}`);
+  if (text && text !== b.colors.text)
+    b.flags.push(`text ${b.colors.text} raised to ${text} for contrast on ${bg}`);
   b.colors.text = text;
   if (b.colors.accent && contrast(b.colors.accent, bg) < 1.5) {
     // An accent that vanishes on the surface (white on white) would make pills and cells unreadable.
@@ -369,12 +541,14 @@ export function finalizeBrand(b: Brand): Brand {
   }
   if (b.colors.primary) {
     const p = ensureContrast(b.colors.primary, bg, 4.5);
-    if (p !== b.colors.primary) b.flags.push(`primary ${b.colors.primary} darkened to ${p} to pass WCAG AA on ${bg}`);
+    if (p !== b.colors.primary)
+      b.flags.push(`primary ${b.colors.primary} darkened to ${p} to pass WCAG AA on ${bg}`);
     b.colors.primary = p;
   }
   for (const slot of ["heading", "body"] as const) {
     const f = b.fonts[slot];
-    if (f && f.src.length === 0) b.flags.push(`${slot} font "${f.family}" has no source URL; the fallback stack is used`);
+    if (f && f.src.length === 0)
+      b.flags.push(`${slot} font "${f.family}" has no source URL; the fallback stack is used`);
   }
   return b;
 }
@@ -382,7 +556,14 @@ export function finalizeBrand(b: Brand): Brand {
 export function readBrandFile(path: string): Brand | null {
   if (!existsSync(path)) return null;
   const j = JSON.parse(readFileSync(path, "utf8")) as Partial<Brand>;
-  return { colors: j.colors ?? {}, fonts: j.fonts ?? {}, logo: j.logo, provenance: j.provenance ?? {}, flags: [] };
+  return {
+    colors: j.colors ?? {},
+    fonts: j.fonts ?? {},
+    name: j.name,
+    logo: j.logo,
+    provenance: j.provenance ?? {},
+    flags: [],
+  };
 }
 
 /**
@@ -396,6 +577,8 @@ export async function resolveBrand(opts: {
   cachePath?: string;
   fetchText?: Fetcher;
   live?: boolean;
+  /** Names from `.parity/intake.json` (site.brand) and `migration.json`, in that order of trust. */
+  nameHints?: { intake?: string; migration?: string };
   /** Rendered-style reader; defaults to a headless browser visit. Tests inject a stub. */
   styles?: () => Promise<LiveStyles>;
 }): Promise<Brand> {
@@ -405,13 +588,46 @@ export async function resolveBrand(opts: {
   const brand: Brand = {
     colors: { ...fromPlan.colors, ...saved?.colors },
     fonts: { ...fromPlan.fonts, ...saved?.fonts },
+    // A cached domain-label guess must not freeze out a better source found on a later run.
+    name: saved?.provenance?.name === "domain" ? undefined : saved?.name,
     logo: saved?.logo ?? fromPlan.logo,
     provenance: { ...fromPlan.provenance, ...saved?.provenance },
     flags: [],
   };
-  for (const k of Object.keys(saved?.colors ?? {})) brand.provenance[`colors.${k}`] = saved?.provenance?.[`colors.${k}`] ?? "owner";
-  const gaps = !brand.colors.primary || !brand.fonts.body || !brand.logo || Object.values(brand.fonts).some((f) => f && !f.src.length);
-  if (gaps && opts.live !== false) await fillFromLive(brand, opts.prodUrl, opts.fetchText, opts.styles ?? (() => liveStylesFromBrowser(opts.prodUrl)));
+  for (const k of Object.keys(saved?.colors ?? {}))
+    brand.provenance[`colors.${k}`] = saved?.provenance?.[`colors.${k}`] ?? "owner";
+  if (brand.name) brand.provenance.name ??= "owner";
+  else {
+    const hint = clean(opts.nameHints?.intake)
+      ? ["intake.json site.brand", opts.nameHints!.intake!]
+      : clean(opts.nameHints?.migration)
+        ? ["migration.json", opts.nameHints!.migration!]
+        : null;
+    if (hint) {
+      brand.name = hint[1]!.trim();
+      brand.provenance.name = hint[0]!;
+    }
+  }
+  const gaps =
+    !brand.name ||
+    !brand.colors.primary ||
+    !brand.fonts.body ||
+    !brand.logo ||
+    Object.values(brand.fonts).some((f) => f && !f.src.length);
+  if (gaps && opts.live !== false)
+    await fillFromLive(
+      brand,
+      opts.prodUrl,
+      opts.fetchText,
+      opts.styles ?? (() => liveStylesFromBrowser(opts.prodUrl)),
+    );
+  if (!brand.name) {
+    const d = nameFromDomain(opts.prodUrl);
+    if (d) {
+      brand.name = d;
+      brand.provenance.name = "domain";
+    }
+  }
   finalizeBrand(brand);
   if (opts.cachePath) {
     mkdirSync(dirname(opts.cachePath), { recursive: true });
@@ -423,7 +639,13 @@ export async function resolveBrand(opts: {
 // ── rendering ────────────────────────────────────────────────────────────────
 
 function fontFormat(u: string): string {
-  return /\.woff2/i.test(u) ? "woff2" : /\.woff/i.test(u) ? "woff" : /\.otf/i.test(u) ? "opentype" : "truetype";
+  return /\.woff2/i.test(u)
+    ? "woff2"
+    : /\.woff/i.test(u)
+      ? "woff"
+      : /\.otf/i.test(u)
+        ? "opentype"
+        : "truetype";
 }
 
 const q = (s: string) => s.replace(/["\\<>]/g, "");
@@ -432,18 +654,29 @@ const q = (s: string) => s.replace(/["\\<>]/g, "");
 export function brandCss(b: Brand): string {
   const v: string[] = [];
   const { primary, accent, background, text } = b.colors;
-  if (primary) v.push(`--forest:${primary}`, `--soft:${primary}`, `--lime-tint:${mix(primary, "#ffffff", 0.88)}`);
+  if (primary)
+    v.push(
+      `--forest:${primary}`,
+      `--soft:${primary}`,
+      `--lime-tint:${mix(primary, "#ffffff", 0.88)}`,
+    );
   if (accent) v.push(`--lime:${accent}`);
   if (background) v.push(`--bg:${background}`);
   if (text) v.push(`--ink:${text}`);
   // Text on the accent fill (pills, "new" cells) is picked, not assumed: dark or white, whichever passes.
   if (accent) {
-    const onAccent = contrast("#000000", accent) >= contrast("#ffffff", accent) ? "#000000" : "#ffffff";
+    const onAccent =
+      contrast("#000000", accent) >= contrast("#ffffff", accent) ? "#000000" : "#ffffff";
     v.push(`--on-accent:${onAccent}`);
   }
-  let css = v.length ? `:root{${v.join(";")}}\n.pill-lime,.cell-new{color:var(--on-accent,var(--forest))}\n` : "";
+  let css = v.length
+    ? `:root{${v.join(";")}}\n.pill-lime,.cell-new{color:var(--on-accent,var(--forest))}\n`
+    : "";
   const stack = (f: BrandFont | undefined, fb: string) => (f ? `"${q(f.family)}",${fb}` : null);
-  const body = stack(b.fonts.body, "-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif");
+  const body = stack(
+    b.fonts.body,
+    "-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+  );
   // A blocked heading font (CDNs often refuse cross-origin font loads) degrades to the body face,
   // not to the kit's serif: a brand page that flips to Georgia reads as broken, not as "fallback".
   const head = b.fonts.heading
@@ -451,9 +684,7 @@ export function brandCss(b: Brand): string {
     : body;
   for (const f of new Set([b.fonts.heading, b.fonts.body])) {
     if (!f?.src.length) continue;
-    const srcs = f.src
-      .map((u) => `url("${q(u)}") format("${fontFormat(u)}")`)
-      .join(",");
+    const srcs = f.src.map((u) => `url("${q(u)}") format("${fontFormat(u)}")`).join(",");
     // font-display:swap — if the CDN blocks us the fallback stack shows, the page never blanks.
     css += `@font-face{font-family:"${q(f.family)}";src:${srcs};font-display:swap}\n`;
   }
@@ -464,5 +695,7 @@ export function brandCss(b: Brand): string {
 
 /** Cover + nav logo markup. The logo hot-links the brand's own URL; if blocked, `alt` text shows. */
 export function brandLogoHtml(b: Brand, cls: string, alt: string): string {
-  return b.logo ? `<img class="${cls}" src="${q(b.logo)}" alt="${q(alt)}" referrerpolicy="no-referrer"/>` : "";
+  return b.logo
+    ? `<img class="${cls}" src="${q(b.logo)}" alt="${q(alt)}" referrerpolicy="no-referrer"/>`
+    : "";
 }

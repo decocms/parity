@@ -8,6 +8,7 @@
  * Pure — takes a `DeckModel`, returns a string. All CSS/JS comes from `deck-template.ts`.
  */
 
+import { type Brand, brandCss, brandLogoHtml } from "./brand.ts";
 import type {
   DeckBlockTone,
   DeckBlocks,
@@ -16,7 +17,6 @@ import type {
   DeckTile,
   I18nText,
 } from "./deck-model.ts";
-import { type Brand, brandCss, brandLogoHtml } from "./brand.ts";
 import { DECK_CSS, DECK_JS } from "./deck-template.ts";
 
 export type DeckLang = "pt" | "en";
@@ -238,11 +238,17 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en", brand?: 
 
   // 1 — cover
   pages.push(`<section class="page cover"><div class="page-inner">
-    ${brand ? brandLogoHtml(brand, "brand-logo", hostOf(model.prodUrl)) : ""}
-    <div class="eyebrow">${L("Relatório de migração", "Migration report", lang)}</div>
+    ${brand ? brandLogoHtml(brand, "brand-logo", brand.name ?? hostOf(model.prodUrl)) : ""}
+    ${
+      brand?.name
+        ? `<div class="eyebrow">${L("Relatório de migração", "Migration report", lang)} — ${esc(brand.name)}</div>
+    <h1 class="cover-h1">${esc(brand.name)}</h1>
+    <p class="cover-hosts"><span class="dim">${esc(hostOf(model.prodUrl))}</span> → <span class="lime-ink">${esc(hostOf(model.candUrl))}</span></p>`
+        : `<div class="eyebrow">${L("Relatório de migração", "Migration report", lang)}</div>
     <h1 class="cover-h1">${esc(hostOf(model.candUrl))}<br/><span class="dim">${esc(
       hostOf(model.prodUrl),
-    )}</span> → <span class="lime-ink">${esc(hostOf(model.candUrl))}</span></h1>
+    )}</span> → <span class="lime-ink">${esc(hostOf(model.candUrl))}</span></h1>`
+    }
     <div class="cover-meta">
       <div><b>${model.score}</b><small>${L("score parity", "parity score", lang)}</small></div>
       <div><b>${esc(model.status)}</b><small>${L("veredito", "verdict", lang)}</small></div>
@@ -356,10 +362,10 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en", brand?: 
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>parity deck — ${esc(model.runId)}</title>
-<style>${DECK_CSS}${brand ? `\n.brand-logo{display:block;max-height:56px;max-width:220px;object-fit:contain;margin-bottom:28px}.nav .brand-logo{max-height:22px;margin:0}.powered{position:fixed;bottom:8px;right:14px;font-size:10px;color:var(--faint);z-index:50}\n${brandCss(brand)}` : ""}</style>
+<style>${DECK_CSS}${brand ? `\n.brand-logo{display:block;max-height:56px;max-width:220px;object-fit:contain;margin-bottom:28px}.nav .brand-logo{max-height:22px;margin:0}.cover-hosts{font-size:15px;margin:10px 0 0}.powered{position:fixed;bottom:8px;right:14px;font-size:10px;color:var(--faint);z-index:50}\n${brandCss(brand)}` : ""}</style>
 </head><body>
 <div class="nav">
-  ${brand?.logo ? brandLogoHtml(brand, "brand-logo", hostOf(model.prodUrl)) : ""}<b>${brand ? "" : "parity · "}${esc(hostOf(model.candUrl))}</b>
+  ${brand?.logo ? brandLogoHtml(brand, "brand-logo", brand.name ?? hostOf(model.prodUrl)) : ""}<b>${brand ? "" : "parity · "}${esc(brand?.name ?? hostOf(model.candUrl))}</b>
   <span class="spacer"></span>
   <div class="dots"><!-- filled by DECK_JS, one per page --></div>
   <span class="counter"></span>
