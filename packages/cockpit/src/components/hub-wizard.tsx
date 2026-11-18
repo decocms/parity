@@ -17,7 +17,7 @@ import {
   intakeValidate,
 } from "../lib/hub.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
-import { Section } from "./hub-parts.tsx";
+import { Section, hscroll } from "./hub-parts.tsx";
 
 const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
 const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
@@ -267,7 +267,7 @@ export function Wizard() {
         <span className="font-semibold tracking-tight">New migration</span>
       </header>
       <div className="mx-auto w-full max-w-2xl space-y-3 p-3 sm:p-4">
-        <ol className="flex gap-1.5 overflow-x-auto pb-1" aria-label="steps">
+        <ol ref={hscroll} className="hscroll flex gap-1.5" aria-label="steps">
           {STEPS.map((s, i) => (
             <li key={s} aria-current={i === step ? "step" : undefined} className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] ${i === step ? "border-brand bg-brand/15 font-semibold" : i < step ? "border-success/40 text-success" : "border-border text-muted-foreground"}`}>
               <span className="font-mono text-[9px] opacity-60">{i + 1}</span>{s}

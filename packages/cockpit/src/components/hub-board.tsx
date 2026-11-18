@@ -5,6 +5,7 @@ import { buildCards } from "../lib/studio-board.ts";
 import type { PlanOverview } from "../lib/hub.ts";
 import { CardDetailPanel } from "./studio-card-detail.tsx";
 import { StudioBoard } from "./studio-board.tsx";
+import { ComponentsScreen } from "./hub-components.tsx";
 import { PagesScreen } from "./hub-pages.tsx";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
@@ -19,7 +20,9 @@ export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenP
   pages: string[];
   onOpenPage: (path: string) => void;
 }) {
-  const [lens, setLens] = useState<"components" | "pages">("components");
+  type Lens = "work" | "components" | "pages";
+  const lensFromHash = (): Lens => (/^#lens=(components|pages)$/.exec(location.hash)?.[1] as Lens | undefined) ?? "work";
+  const [lens, setLens] = useState<Lens>(lensFromHash);
   // The open card is in the URL (`#card=<name>`): a deep link, and the back button closes it.
   const fromHash = () => {
     const m = /^#card=(.+)$/.exec(location.hash);
@@ -27,7 +30,10 @@ export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenP
   };
   const [open, setOpen] = useState<string | null>(fromHash);
   useEffect(() => {
-    const on = () => setOpen(fromHash());
+    const on = () => {
+      setOpen(fromHash());
+      if (/^#lens=/.test(location.hash)) setLens(lensFromHash());
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
@@ -46,21 +52,23 @@ export function BoardScreen({ plan, library, events, tasks, pages, urls, onOpenP
   );
   const agents = useMemo(() => [...new Set([...foldActive(events).values()].flat())].sort(), [events]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-col md:min-h-0 md:flex-1">
       <div className="flex gap-0.5 border-b border-border p-2" role="tablist" aria-label="board lens">
-        {(["components", "pages"] as const).map((l) => (
+        {(["work", "components", "pages"] as const).map((l) => (
           <button key={l} type="button" role="tab" aria-selected={lens === l} onClick={() => setLens(l)} className={`rounded-md px-3 py-1 text-xs capitalize ${lens === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
             {l}
           </button>
         ))}
       </div>
-      {lens === "components" ? (
-        <div className="flex min-h-0 flex-1">
+      {lens === "work" ? (
+        <div className="flex md:min-h-0 md:flex-1">
           <div className="flex min-w-0 flex-1 flex-col"><StudioBoard cards={cards} pages={pages} agents={agents} onOpen={(c) => openCard(c.title)} /></div>
           {open && <CardDetailPanel name={open} status={foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events).get(open)?.status} prodUrl={urls.prodUrl} candUrl={urls.candUrl} onClose={() => openCard(null)} onSide={onSide} onChanged={onChanged} />}
         </div>
+      ) : lens === "components" ? (
+        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><ComponentsScreen plan={plan} library={library} events={events} /></div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto"><PagesScreen plan={plan} library={library} events={events} onOpen={onOpenPage} /></div>
+        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} onOpen={onOpenPage} /></div>
       )}
     </div>
   );

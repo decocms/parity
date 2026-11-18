@@ -26,6 +26,12 @@ One server, two faces:
   page), **Pages** (settled share per page), **Side by side** (below), **Tasks** (owner tasks:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
+- **Desktop (>= 1024 px)** the Overview is a 12-column dashboard (KPI tiles; the run, what waits on
+  you; score-over-rounds with golden changes marked, components over time from `status` events; the
+  latest rounds; an activity table). The **Board** shows work only (queue and hunter cards, owner
+  tasks, components with an agent, an open task or finding, or a failed check); the whole plan
+  inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
+  scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
 - **Side by side → task.** Press *Annotate* and click an element on either side. The click
   resolves to a plan component: the nearest `[data-section]` / `[data-manifest-key]` whose type
   the plan knows (`liveType`, or the name the manifest key spells), else the deepest ancestor a

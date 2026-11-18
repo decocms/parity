@@ -1,0 +1,452 @@
+/**
+ * The Overview on a desktop (>= 1024 px): a 12-column dashboard instead of the phone's single column
+ * stretched. KPI tiles, then "where the run is" beside what waits on the owner, then the charts
+ * beside the round summaries, then the activity table. The phone keeps `OverviewScreen`.
+ */
+import { useMemo, useState } from "react";
+import { Badge } from "@ui/components/badge.tsx";
+import { foldStatuses } from "../lib/fold.ts";
+import { type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
+import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Stepper, useFresh } from "./hub-parts.tsx";
+import { NowAgents, QuestionCard, RoundCard, TONE } from "./hub-overview.tsx";
+
+// ── data ────────────────────────────────────────────────────────────────────────────────────────
+
+interface RoundPoint {
+  label: string;
+  score: number;
+  golden?: string;
+}
+
+/** One score per round. Round summaries when there are two or more, else the raw score events. */
+function roundScores(hub: HubOverview): RoundPoint[] {
+  const fromRounds = [...hub.summaries]
+    .filter((s) => typeof s.score === "number")
+    .sort((a, b) => a.round - b.round)
+    .map((s) => ({ label: `R${s.round}`, score: s.score as number, golden: s.golden }));
+  if (fromRounds.length >= 2) return fromRounds;
+  return hub.scores
+    .filter((s) => typeof s.score === "number")
+    .map((s, i) => ({ label: `#${i + 1}`, score: s.score as number, golden: /golden[- ]?(\w+)/i.exec(s.trend ?? "")?.[1] }));
+}
+
+type Bucket = "done" | "accepted" | "remaining";
+const bucketOf = (status: string): Bucket =>
+  status === "done" || status === "skipped" || status === "vanished" ? "done" : status === "as-is" || status === "upgrade" ? "accepted" : "remaining";
+
+/** Component split over time. Walks the `status` events backwards from today's statuses, so the last point is exactly now. */
+function componentSeries(comps: Array<{ name: string; status: string }>, events: HubEvent[]) {
+  const cur = new Map(comps.map((c) => [c.name, c.status]));
+  const moves = events
+    .filter((e) => e.type === "status" && e.kind === "component" && typeof e.name === "string")
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const count = () => {
+    const n = { done: 0, accepted: 0, remaining: 0 };
+    for (const s of cur.values()) n[bucketOf(s)]++;
+    return n;
+  };
+  const pts = [{ t: Date.now(), ...count() }];
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const e = moves[i]!;
+    cur.set(e.name as string, typeof e.from === "string" ? e.from : "pending");
+    pts.unshift({ t: Date.parse(e.ts), ...count() });
+  }
+  return { pts, moves: moves.length, now: count() };
+}
+
+// ── tiles ───────────────────────────────────────────────────────────────────────────────────────
+
+function Tile({ label, children, onClick, ring }: { label: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
+  const cls = `flex h-full min-h-32 min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-4 text-left ${ring ?? "border-border"}`;
+  const body = (
+    <>
+      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+      {children}
+    </>
+  );
+  return onClick ? (
+    <button type="button" onClick={onClick} className={`${cls} surface-interactive`}>{body}</button>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+const Big = ({ children }: { children: React.ReactNode }) => <div className="text-3xl font-semibold leading-none tabular-nums">{children}</div>;
+const Sub = ({ children }: { children: React.ReactNode }) => <div className="min-w-0 break-words text-xs text-muted-foreground">{children}</div>;
+
+function MiniBar({ segs, total }: { segs: Array<{ n: number; cls: string; label: string }>; total: number }) {
+  return (
+    <div className="mt-auto flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={segs.map((s) => `${s.n} ${s.label}`).join(", ")}>
+      {segs.map((s) => (
+        <div key={s.label} className={`${s.cls} transition-[width] duration-300 ease-out`} style={{ width: `${total ? (s.n / total) * 100 : 0}%` }} title={`${s.n} ${s.label}`} />
+      ))}
+    </div>
+  );
+}
+
+function Sparkline({ pts }: { pts: number[] }) {
+  if (pts.length < 2) return <div className="mt-auto h-8" />;
+  const lo = Math.min(...pts);
+  const hi = Math.max(...pts);
+  const span = hi - lo || 1;
+  const d = pts.map((p, i) => `${(i / (pts.length - 1)) * 100},${30 - ((p - lo) / span) * 26}`).join(" ");
+  return (
+    <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-auto h-8 w-full overflow-visible" aria-label={`scores ${pts.join(", ")}`}>
+      <polyline points={d} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="text-primary" />
+    </svg>
+  );
+}
+
+function Kpis({ hub, scores, comps, pagesBy, pagesTotal, nQuestions, onComponents }: {
+  onComponents?: () => void;
+  hub: HubOverview;
+  scores: RoundPoint[];
+  comps: Record<Bucket, number>;
+  pagesBy: Record<string, number>;
+  pagesTotal: number;
+  nQuestions: number;
+}) {
+  const s = hub.state;
+  const b = s?.budget;
+  const { status } = hub.runState;
+  const t = TONE[status] ?? TONE.stopped!;
+  const step = hub.round?.steps.find((x) => x.state === "current")?.label ?? s?.phase;
+  const last = scores.at(-1)?.score;
+  const delta = scores.length > 1 ? last! - scores.at(-2)!.score : null;
+  const cTotal = comps.done + comps.accepted + comps.remaining;
+  const pDone = (pagesBy.done ?? 0) + (pagesBy.skipped ?? 0);
+  const pRest = Math.max(0, pagesTotal - pDone - (pagesBy.code ?? 0));
+  const pend = pendingTasks(hub.counts.tasks);
+  const taskLine = Object.entries(hub.counts.tasks).filter(([k, v]) => v > 0 && k !== "done" && k !== "dropped").map(([k, v]) => `${v} ${k}`).join(" · ");
+  const names = [...new Set(hub.agents.map((a) => a.agent.replace(/^parity:/, "")))];
+  return (
+    <div className="col-span-12 grid grid-cols-4 gap-4 xl:grid-cols-8">
+      <Tile label="Run state" ring={t.ring}>
+        <div className="flex items-center gap-2">
+          <StatusDot status={status} active={hub.agents.length > 0} size="size-3" />
+          <span className="text-lg font-bold leading-none tracking-wide">{t.label}</span>
+        </div>
+        <Sub>{step ?? "—"}</Sub>
+        <Sub>{hub.stepSince ? <>in step <Elapsed since={hub.stepSince} /></> : <>last event <Elapsed since={hub.runState.lastEventAt} /> ago</>}</Sub>
+      </Tile>
+      <Tile label="Score">
+        <div className="flex items-baseline gap-2">
+          <Big>{last === undefined ? "—" : <Num value={last} />}</Big>
+          {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-success" : "text-destructive"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
+        </div>
+        <Sparkline pts={scores.map((p) => p.score)} />
+      </Tile>
+      <Tile label="Round">
+        <Big>{s?.round ?? "—"}</Big>
+        <Sub>{b?.fixRounds ? `fix budget ${b.used ?? 0} of ${b.fixRounds}` : "no budget set"}</Sub>
+        {b?.fixRounds ? <MiniBar total={b.fixRounds} segs={[{ n: Math.min(b.used ?? 0, b.fixRounds), cls: "bg-primary", label: "rounds used" }]} /> : null}
+      </Tile>
+      <Tile label="Components" onClick={onComponents}>
+        <Big><Num value={cTotal ? ((comps.done + comps.accepted) / cTotal) * 100 : 0} />%</Big>
+        <Sub>{comps.done} done · {comps.accepted} accepted · {comps.remaining} left</Sub>
+        <MiniBar total={cTotal} segs={[{ n: comps.done, cls: "bg-success", label: "done" }, { n: comps.accepted, cls: "bg-warning", label: "accepted" }, { n: comps.remaining, cls: "bg-border", label: "remaining" }]} />
+      </Tile>
+      <Tile label="Pages">
+        <Big><Num value={pagesTotal ? (pDone / pagesTotal) * 100 : 0} />%</Big>
+        <Sub>{pDone} done · {pagesBy.code ?? 0} in code · {pRest} left</Sub>
+        <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "done" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "in code" }, { n: pRest, cls: "bg-border", label: "remaining" }]} />
+      </Tile>
+      <Tile label="Waiting on you" onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
+        <Big><Num value={nQuestions} /></Big>
+        <Sub>{nQuestions ? "open questions, tap to answer" : "nothing needs you"}</Sub>
+      </Tile>
+      <Tile label="Owner tasks">
+        <Big><Num value={pend} /></Big>
+        <Sub>{taskLine || "none open"}</Sub>
+        <Sub>queue {hub.counts.queue}</Sub>
+      </Tile>
+      <Tile label="Agents now">
+        <Big><Num value={hub.agents.length} /></Big>
+        <Sub>{names.join(", ") || "none running"}</Sub>
+        {hub.lostAgents > 0 && <Sub>{hub.lostAgents} lost</Sub>}
+      </Tile>
+    </div>
+  );
+}
+
+// ── charts (inline SVG; the cockpit has no chart lib) ───────────────────────────────────────────
+
+const W = 800;
+const H = 220;
+const PAD = { l: 34, r: 16, t: 12, b: 24 };
+
+function ScoreChart({ pts }: { pts: RoundPoint[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (pts.length < 2) return <Empty>Scores appear once two rounds have been measured.</Empty>;
+  const lo = Math.max(0, Math.floor((Math.min(...pts.map((p) => p.score)) - 4) / 5) * 5);
+  const hi = Math.min(100, Math.ceil((Math.max(...pts.map((p) => p.score)) + 2) / 5) * 5);
+  const x = (i: number) => PAD.l + (i / (pts.length - 1)) * (W - PAD.l - PAD.r);
+  const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo || 1)) * (H - PAD.t - PAD.b);
+  const ticks = [lo, Math.round((lo + hi) / 2), hi];
+  // Scores measured against different goldens are not comparable: mark every change of golden.
+  const breaks = pts.flatMap((p, i) => (i > 0 && p.golden && p.golden !== pts[i - 1]!.golden ? [{ i, golden: p.golden }] : []));
+  const labelEvery = Math.ceil(pts.length / 12);
+  return (
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="h-auto w-full"
+        role="img"
+        aria-label={`Score per round: ${pts.map((p) => `${p.label} ${p.score}`).join(", ")}`}
+        onMouseMove={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const px = ((e.clientX - r.left) / r.width) * W;
+          setHover(Math.max(0, Math.min(pts.length - 1, Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (pts.length - 1)))));
+        }}
+        onMouseLeave={() => setHover(null)}
+      >
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth="1" />
+            <text x={PAD.l - 6} y={y(t) + 4} textAnchor="end" className="fill-muted-foreground text-[11px]">{t}</text>
+          </g>
+        ))}
+        {breaks.map((b) => (
+          <g key={b.i}>
+            <line x1={x(b.i - 0.5)} x2={x(b.i - 0.5)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />
+            <text x={x(b.i - 0.5) + 4} y={PAD.t + 9} className="fill-muted-foreground text-[10px]">golden {b.golden}</text>
+          </g>
+        ))}
+        <polyline points={pts.map((p, i) => `${x(i)},${y(p.score)}`).join(" ")} fill="none" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" className="stroke-primary" />
+        {pts.map((p, i) => (
+          <circle key={i} cx={x(i)} cy={y(p.score)} r={hover === i ? 5 : 4} className="fill-primary stroke-card" strokeWidth="2" />
+        ))}
+        {pts.map((p, i) => (i % labelEvery === 0 || i === pts.length - 1 ? <text key={i} x={x(i)} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{p.label}</text> : null))}
+        <text x={x(pts.length - 1)} y={y(pts.at(-1)!.score) - 10} textAnchor="end" className="fill-foreground text-[12px] font-semibold">{pts.at(-1)!.score}</text>
+        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} className="stroke-foreground/30" strokeWidth="1" />}
+      </svg>
+      {hover !== null && (
+        <div className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2 py-1 text-xs shadow-sm" style={{ left: `${(x(hover) / W) * 100}%`, transform: "translateX(-50%)" }}>
+          <b>{pts[hover]!.label}</b> <span className="font-mono">{pts[hover]!.score}</span>
+          {pts[hover]!.golden && <span className="text-muted-foreground"> · golden {pts[hover]!.golden}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SERIES: Array<{ key: Bucket; label: string; fill: string }> = [
+  { key: "done", label: "done", fill: "fill-success" },
+  { key: "accepted", label: "accepted", fill: "fill-warning" },
+  { key: "remaining", label: "remaining", fill: "fill-muted-foreground/30" },
+];
+
+function ComponentsChart({ series, total }: { series: ReturnType<typeof componentSeries>; total: number }) {
+  if (series.moves < 2 || !total) {
+    // No history to draw: the current split is all we know.
+    const n = series.now;
+    return <SplitBar total={total} segments={[{ label: "done", n: n.done, cls: "bg-success" }, { label: "accepted", n: n.accepted, cls: "bg-warning" }, { label: "remaining", n: n.remaining, cls: "bg-border" }]} />;
+  }
+  const { pts } = series;
+  const t0 = pts[0]!.t;
+  const t1 = pts.at(-1)!.t;
+  const x = (t: number) => PAD.l + ((t - t0) / (t1 - t0 || 1)) * (W - PAD.l - PAD.r);
+  const y = (v: number) => PAD.t + (1 - v / total) * (H - PAD.t - PAD.b);
+  // Step after each move: the split holds until the next event.
+  const edge = (f: (p: (typeof pts)[number]) => number) => pts.flatMap((p, i) => (i === 0 ? [[x(p.t), y(f(p))]] : [[x(p.t), y(f(pts[i - 1]!))], [x(p.t), y(f(p))]]));
+  const layers = SERIES.map((s, k) => {
+    const upper = edge((p) => SERIES.slice(0, k + 1).reduce((a, q) => a + p[q.key], 0));
+    const lower = edge((p) => SERIES.slice(0, k).reduce((a, q) => a + p[q.key], 0)).reverse();
+    return { ...s, d: `M${[...upper, ...lower].map((q) => q.map((n) => n.toFixed(1)).join(",")).join("L")}Z` };
+  });
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Components over time: ${SERIES.map((s) => `${series.now[s.key]} ${s.label}`).join(", ")}`}>
+        {[0, total / 2, total].map((t) => (
+          <g key={t}>
+            <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth="1" />
+            <text x={PAD.l - 6} y={y(t) + 4} textAnchor="end" className="fill-muted-foreground text-[11px]">{Math.round(t)}</text>
+          </g>
+        ))}
+        {layers.map((l) => <path key={l.key} d={l.d} className={`${l.fill} stroke-card`} strokeWidth="2" />)}
+        <text x={PAD.l} y={H - 6} className="fill-muted-foreground text-[11px]">{day(t0)}</text>
+        <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted-foreground text-[11px]">{day(t1)}</text>
+      </svg>
+      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {SERIES.map((s) => (
+          <li key={s.key} className="flex items-center gap-1.5">
+            <svg width="10" height="10" aria-hidden><rect width="10" height="10" rx="2" className={s.fill} /></svg>
+            <span className="font-mono text-foreground">{series.now[s.key]}</span> {s.label}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ── activity ────────────────────────────────────────────────────────────────────────────────────
+
+/** Bookkeeping the table leaves out; "agent runs" brings the starts and stops back. */
+const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation"]);
+const RUNS = new Set(["agent-start", "agent-stop"]);
+const str = (v: unknown, n = 160) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
+
+function what(e: HubEvent): string {
+  switch (e.type) {
+    case "decision": return str(e.text);
+    case "commit": return `${str(e.page) ? `${str(e.page)} · ` : ""}${str(e.message ?? e.sha ?? "committed", 100)}`;
+    case "phase-change": return `phase → ${str(e.phase)}${e.round ? ` (round ${str(e.round)})` : ""}`;
+    case "score": return `score ${str(e.score)} on ${str(e.page)}${e.trend ? ` · ${str(e.trend, 90)}` : ""}`;
+    case "status": return `${str(e.name)}: ${str(e.from)} → ${str(e.to)}`;
+    case "agent-start": return `started: ${str(e.task)}`;
+    case "agent-stop": return e.ok === false ? "stopped with an error" : "finished";
+    case "question-parked": return `question parked (${str(e.id)})`;
+    case "loop-stop": case "run-parked": case "paused": case "resumed": return str(e.detail ?? e.reason ?? e.type);
+    default: return ["text", "reason", "task", "name", "page"].map((k) => str(e[k], 90)).filter(Boolean).join(" · ") || e.type;
+  }
+}
+
+function ActivityTable({ events }: { events: HubEvent[] }) {
+  const [type, setType] = useState("");
+  const [agent, setAgent] = useState("");
+  const [q, setQ] = useState("");
+  const [runs, setRuns] = useState(false);
+  const [limit, setLimit] = useState(25);
+  const base = useMemo(() => events.filter((e) => !NOISE.has(e.type) && (runs || !RUNS.has(e.type))), [events, runs]);
+  const types = useMemo(() => [...new Set(base.map((e) => e.type))].sort(), [base]);
+  const agents = useMemo(() => [...new Set(base.map((e) => str(e.agent ?? e.by)).filter(Boolean))].sort(), [base]);
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return base
+      .filter((e) => (!type || e.type === type) && (!agent || str(e.agent ?? e.by) === agent) && (!needle || what(e).toLowerCase().includes(needle)))
+      .reverse();
+  }, [base, type, agent, q]);
+  const shown = rows.slice(0, limit);
+  const fresh = useFresh(shown.map((e) => `${e.ts}-${e.type}`));
+  const today = new Date().toDateString();
+  const when = (ts: string) => {
+    const d = new Date(ts);
+    return d.toDateString() === today ? d.toLocaleTimeString([], { hour12: false }) : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
+  };
+  const ctl = "h-8 rounded-lg border border-input bg-background px-2 text-xs";
+  return (
+    <Section
+      title="Activity"
+      right={
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search activity" className={`${ctl} w-40`} />
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Event type" className={ctl}>
+            <option value="">All events</option>
+            {types.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent" className={ctl}>
+            <option value="">Any agent</option>
+            {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={runs} onChange={(e) => setRuns(e.target.checked)} /> agent runs</label>
+        </div>
+      }
+    >
+      {shown.length ? (
+        <>
+          <table className="w-full table-fixed text-sm">
+            <thead className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+              <tr><th className="w-32 pb-2 font-medium">Time</th><th className="w-44 pb-2 font-medium">Agent</th><th className="pb-2 font-medium">What</th></tr>
+            </thead>
+            <tbody>
+              {shown.map((e, i) => (
+                <tr key={`${e.ts}-${e.type}-${rows.length - i}`} className={`border-t border-border ${fresh.has(`${e.ts}-${e.type}`) ? "anim-row" : ""}`}>
+                  <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(e.ts)}</td>
+                  <td className="truncate py-2 pr-3 text-xs">{str(e.agent ?? e.by).replace(/^parity:/, "") || "—"}</td>
+                  <td className="py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Badge variant="outline" className="shrink-0 text-[10px]">{e.type}</Badge>
+                      <span className="min-w-0 truncate" title={what(e)}>{what(e)}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length > shown.length && (
+            <button type="button" onClick={() => setLimit(limit + 50)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">Show more ({rows.length - shown.length} older)</button>
+          )}
+        </>
+      ) : (
+        <Empty>No events match.</Empty>
+      )}
+    </Section>
+  );
+}
+
+// ── screen ──────────────────────────────────────────────────────────────────────────────────────
+
+export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents }: {
+  onComponents?: () => void;
+  hub: HubOverview | null;
+  plan: PlanOverview | null;
+  library: LibComponent[];
+  events: HubEvent[];
+  questions: Question[];
+  onRefresh: () => void;
+}) {
+  const comps = useMemo(() => {
+    const st = foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events);
+    return library.map((c) => ({ name: c.name, status: st.get(c.name)?.status ?? c.status ?? "pending" }));
+  }, [library, events]);
+  const series = useMemo(() => componentSeries(comps, events), [comps, events]);
+  const open = questions.filter((q) => q.status === "open");
+
+  if (!hub)
+    return (
+      <div className="grid w-full grid-cols-12 gap-6 p-6 xl:gap-8 xl:p-8" aria-busy aria-label="Reading the run">
+        <div className="col-span-12 grid grid-cols-4 gap-4 xl:grid-cols-8">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-32" />)}</div>
+        <div className="col-span-8"><Skeleton className="h-64" /></div>
+        <div className="col-span-4"><Skeleton className="h-64" /></div>
+      </div>
+    );
+
+  const scores = roundScores(hub);
+  const s = hub.state;
+  const pagesBy = plan?.progress?.pages.byStatus ?? {};
+  const pagesTotal = plan?.progress?.pages.total ?? 0;
+  return (
+    <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
+      <Kpis hub={hub} scores={scores} comps={series.now} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
+
+      <div className="col-span-8 min-w-0">
+        <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
+          <div className="space-y-4">
+            <Stepper steps={hub.phases} nowrap />
+            {hub.round && (
+              <div>
+                <div className="mb-1.5 text-xs text-muted-foreground">This round</div>
+                <Stepper steps={hub.round.steps} nowrap />
+              </div>
+            )}
+            <div className="border-t border-border pt-3">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Now</div>
+              <NowAgents agents={hub.agents} lost={hub.lostAgents} />
+            </div>
+          </div>
+        </Section>
+      </div>
+      <div className="col-span-4 min-w-0" id="waiting-on-you">
+        <Section title="Waiting on you" right={`${open.length} open`}>
+          {open.length ? <div className="max-h-80 space-y-2 overflow-auto">{open.map((q) => <QuestionCard key={q.id} q={q} onAnswered={onRefresh} />)}</div> : <Empty>Nothing is waiting on you.</Empty>}
+        </Section>
+      </div>
+
+      <div className="col-span-8 min-w-0 space-y-6 xl:space-y-8">
+        <Section title="Score over rounds" right="dashed lines: a new golden, scores before it are not comparable">
+          <ScoreChart pts={scores} />
+        </Section>
+        <Section title="Components progress" right={`${comps.length} total`}>
+          <ComponentsChart series={series} total={comps.length} />
+        </Section>
+      </div>
+      <div className="col-span-4 min-w-0">
+        <Section title="Latest rounds" right={`${hub.summaries.length}`}>
+          {hub.summaries.length ? <div className="max-h-[40rem] space-y-2 overflow-auto">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} clamp="line-clamp-3" />)}</div> : <Empty>No round has closed yet.</Empty>}
+        </Section>
+      </div>
+
+      <div className="col-span-12 min-w-0"><ActivityTable events={events} /></div>
+    </div>
+  );
+}

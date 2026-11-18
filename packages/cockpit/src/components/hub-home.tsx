@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadMigrations, pendingTasks } from "../lib/hub.ts";
-import { Empty } from "./hub-parts.tsx";
+import { Empty, StatusDot } from "./hub-parts.tsx";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
   running: { label: "RUNNING", cls: "border-border", dot: "bg-success" },
@@ -48,7 +48,7 @@ function Card({ m }: { m: MigrationCard }) {
       {m.reachable ? (
         <>
           <div className="mt-2 flex items-center gap-1.5">
-            <span className={`size-2 rounded-full ${tone.dot}`} />
+            <StatusDot status={st} active={m.agents > 0} size="size-2" />
             <span className="text-xs font-bold tracking-wide">{tone.label}</span>
             <span className="ml-auto text-[11px] text-muted-foreground">{ago(m.runState?.lastEventAt)} ago</span>
           </div>
@@ -96,7 +96,7 @@ export function HomeScreen({ initial }: { initial: MigrationCard[] }) {
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <Card key={m.id} m={m} />)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <div key={m.id} className="anim-in"><Card m={m} /></div>)}</div>
       ) : (
         <Empty>No migration configured.</Empty>
       )}

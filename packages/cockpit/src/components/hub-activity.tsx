@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type HubEvent, tool } from "../lib/hub.ts";
-import { Empty, Section } from "./hub-parts.tsx";
+import { Empty, Section, useFresh } from "./hub-parts.tsx";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
 const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity"]);
@@ -26,6 +26,7 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
     void tool<Hunt>("HUNT").then((h) => setHunt("error" in h ? null : h));
   }, []);
   const shown = useMemo(() => events.filter((e) => noise || !NOISE.has(e.type)).slice(-200).reverse(), [events, noise]);
+  const fresh = useFresh(shown.map((e, i) => `${e.ts}-${e.type}-${shown.length - i}`));
   return (
     <div className="mx-auto w-full max-w-4xl space-y-3 p-3 sm:p-4">
       <Section
@@ -35,7 +36,7 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
         {shown.length ? (
           <ul className="max-h-[60vh] space-y-1 overflow-auto font-mono text-[11px]">
             {shown.map((e, i) => (
-              <li key={`${e.ts}-${i}`} className="flex gap-2">
+              <li key={`${e.ts}-${e.type}-${shown.length - i}`} className={`flex gap-2 ${fresh.has(`${e.ts}-${e.type}-${shown.length - i}`) ? "anim-row" : ""}`}>
                 <span className="shrink-0 text-muted-foreground">{e.ts.slice(11, 19)}</span>
                 <Badge variant="outline" className="shrink-0 text-[9px]">{e.type}</Badge>
                 <span className="min-w-0 truncate">{line(e)}</span>

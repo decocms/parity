@@ -7,7 +7,9 @@ import { ActivityScreen } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
+import { Dashboard } from "./components/hub-dashboard.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
+import { StatusDot } from "./components/hub-parts.tsx";
 import { SideBySide } from "./components/hub-side.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
@@ -38,7 +40,20 @@ const NAV = [
 ] as const;
 type Screen = (typeof NAV)[number]["id"];
 
+/** >= 1024 px is the dashboard; below it the phone's column stays as it was. */
+function useDesktop() {
+  const [m, setM] = useState(() => matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const q = matchMedia("(min-width: 1024px)");
+    const on = () => setM(q.matches);
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
+  return m;
+}
+
 function RunApp({ multi }: { multi: boolean }) {
+  const desktop = useDesktop();
   const [dark, setDark] = useState(true);
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
@@ -114,7 +129,7 @@ function RunApp({ multi }: { multi: boolean }) {
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
             <Badge variant="outline" className={`gap-1.5 text-[10px] ${tone[0]}`}>
-              <span className={`size-1.5 rounded-full ${tone[1]}`} />
+              <StatusDot status={st ?? "no-events"} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />
               {hub ? hub.runState.status : "…"}
             </Badge>
           </div>
@@ -136,7 +151,8 @@ function RunApp({ multi }: { multi: boolean }) {
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
+          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onComponents={() => { location.hash = "lens=components"; setScreen("board"); }} />}
+          {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
           {screen === "board" && (
             <BoardScreen
               plan={plan}
