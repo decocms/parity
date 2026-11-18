@@ -34,6 +34,12 @@ Update `parity.lastScore`.
 - **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
   run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
   join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
+- **Before the handover, clear the background list.** List the background agents
+  (the footer / `/tasks`) and stop every one from an earlier round, plus the shells
+  and servers they hold (`TaskStop`; a shell by pid through `runner`). A finished agent
+  that still holds a dev server stays "running" to Claude Code for days, and a
+  Stop hook cannot tell it from live work: the run sits idle. Do not stop an agent
+  dispatched in this round that has not reported.
 - If `round < budget.fixRounds` → go back to `triage`, and **write the handover**
   as the last step of the round (after `phase` is `triage` and its `phase-change`
   event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines

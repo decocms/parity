@@ -96,6 +96,41 @@ describe("autonomy Stop hook — decide()", () => {
     expect(run({ input, events: closed }).action).toBe("continue");
   });
 
+  describe("background_tasks entries older than the bound", () => {
+    const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const launch = (agentId: string, task: string, h: number) => [
+      { type: "agent-start", id: `tu-${agentId}`, agent: "parity:fixer", task, ts: at(h) },
+      { type: "agent-backgrounded", id: `tu-${agentId}`, agentId, ts: at(h) },
+    ];
+    const t = (id: string, description: string) => ({ id, type: "subagent", status: "running", agent_type: "parity:fixer", description });
+
+    it("only stale tasks → continue and name them, not background-work", () => {
+      const events = [...launch("a1", "Round 6 card D", 10), ...launch("a2", "Record benchmark", 10)];
+      const r = run({ events, input: { background_tasks: [t("a1", "Round 6 card D"), t("a2", "Record benchmark")] } });
+      expect(r.action).toBe("continue");
+      expect(r.message).toContain("TaskStop");
+      expect(r.message).toContain("Round 6 card D");
+      expect(r.staleBackground).toHaveLength(2);
+    });
+
+    it("a fresh task still holds the run, alone or beside stale ones", () => {
+      const events = [...launch("a1", "Round 6 card D", 10), ...launch("a3", "Round 8 card A", 0.2)];
+      expect(run({ events, input: { background_tasks: [t("a3", "Round 8 card A")] } }).reason).toBe("background-work");
+      const mixed = { background_tasks: [t("a1", "Round 6 card D"), t("a3", "Round 8 card A")] };
+      expect(run({ events, input: mixed }).reason).toBe("background-work");
+    });
+
+    it("joins by description when the id is not the agentId", () => {
+      const events = [{ type: "agent-start", id: "tu1", agent: "parity:fixer", task: "Round 6 card D", ts: at(10) }];
+      const r = run({ events, input: { background_tasks: [t("zzz", "Round 6 card D")] } });
+      expect(r.action).toBe("continue");
+    });
+
+    it("a task we cannot date counts as fresh", () => {
+      expect(run({ input: { background_tasks: [t("nope", "never logged")] } }).reason).toBe("background-work");
+    });
+  });
+
   it("a scheduled wakeup → stop", () => {
     expect(run({ input: { session_crons: [{ id: "c1" }] } }).reason).toBe("background-work");
   });
