@@ -5,7 +5,7 @@ description: Orchestrates a full site migration end-to-end. Load when the user a
 
 # Migration Orchestrator
 
-Drives the migration lifecycle from first capture to benchmark sign-off.
+Drives the migration lifecycle from first capture to go-live.
 
 ## Language — READ THIS FIRST
 
@@ -125,7 +125,7 @@ on the deco Studio board — not GitHub issues. Who fixes them is
 
 `[ask:contract]` — it is one of the contract's scope items, asked in the single
 `discovery` confirmation with `plugin` as the default; never pick `board` on the
-user's behalf. Both are in `phases/triage-fix.md`. The run ends with a `qa-sweep` of the
+user's behalf. Both are in `phases/triage-fix.md`. The pre-go-live verification runs a `qa-sweep` of the
 candidate (`phases/parity.md`), so the site leaves with its `tests/qa/` suite.
 
 ## Owner tasks — the inbox
@@ -189,7 +189,7 @@ never into a second one.
 |---|---|---|
 | Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
-| Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled | `autonomy.contract.doneWhen`, `parity.target` |
+| Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
 | Budgets | fix rounds, parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
 | Out of bounds | what no agent touches, beyond the standing guardrails | `autonomy.contract.outOfBounds` |
@@ -549,17 +549,36 @@ Each phase's instructions live in its own file. **Load only the current phase's
 file**, by explicit path, on entry to that phase.
 
 ```
+SETUP, once:
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → transpile → [migrate-script | porting] → build-green → content → nav-strategy
-→ triage → fix → parity
-→ [loop back to triage if score < target; perf regressions are filed in every round]
-→ [score >= target, pages closed: performance (optimization, once) → one more triage → fix → parity]
-→ benchmark (a timing regression loops back to performance) → qa-sweep → source-drift → done
+
+ONE LOOP of rounds, until readiness passes or the round budget is spent:
+  triage → fix → parity (verify) ─┐
+     ▲                            │ every source's findings become cards of the NEXT triage
+     └────────────────────────────┘
+  parity runs the finding SOURCES enabled for the round:
+    always        measurement · hunt + plan audit · perf regression
+    pre-go-live   benchmark · perf optimization (once) · qa-sweep
+    drift moved, or pre-go-live   source-drift
+  exit: `parity readiness` passes, or `round >= budget.fixRounds` → go-live → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)
 
   catalog — only when the commerce backend changes; starts after repo-setup and runs ALONGSIDE porting
 ```
+
+`parity` is the id of the verification phase (kept so the hooks, the hub and old runs still read
+it). There is no `performance`, `benchmark`, `qa-sweep` or `source-drift` phase: they are sources of
+`parity`, each with a section in `phases/parity.md` (`source-drift` loads `phases/source-drift.md`).
+Pre-go-live means `score >= parity.target` with every plan page closed, or the last budgeted round
+(definition and exit test: `phases/parity.md`). There are no side loops: a benchmark regression or
+a qa-sweep finding is a card in the next round, not a jump back to another phase.
+
+**Resuming a run saved in an old phase.** `phase` of `performance`, `benchmark`, `qa-sweep` or
+`source-drift` (written by an older plugin) is read as `parity` of the current round: set
+`phase` to `parity`, emit a `phase-change`, and run that round's verification, which covers the source
+the old phase stood for. `phase: "go-live"` runs `phases/parity.md`, "Go-live".
 
 | Phase | Load |
 | --- | --- |
@@ -572,8 +591,7 @@ discovery → reconcile → repo-setup → template-bootstrap → workflows
 | `content` | `skills/migration-orchestrator/phases/content.md` |
 | `catalog` | `skills/migration-orchestrator/phases/catalog.md` |
 | `triage`, `fix`, `stack-review` | `skills/migration-orchestrator/phases/triage-fix.md` |
-| `parity`, `performance`, `benchmark`, `qa-sweep` | `skills/migration-orchestrator/phases/parity.md` |
-| `source-drift` | `skills/migration-orchestrator/phases/source-drift.md` |
+| `parity` (verify: every source), `go-live` | `skills/migration-orchestrator/phases/parity.md` |
 
 Two cross-phase concerns have their own file, loaded when they apply:
 
@@ -604,8 +622,8 @@ single `discovery` confirmation, never defaulted to something the user did not s
 
 ```jsonc
 {
-  "phase": "discovery",           // current phase
-  "round": 0,                     // triage→fix→parity iteration count
+  "phase": "discovery",           // current phase; the loop is triage | fix | parity, then go-live | done
+  "round": 0,                     // triage→fix→parity iteration count (one loop; parity runs the finding sources)
   "source": {
     "kind": "vtex-io",            // deco-fresh | vtex-io | wake | live-only — what the REPO is
     "repo": null,                 // local path to source repo, found or cloned
@@ -660,7 +678,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
-  "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, performance)
+  "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, perf optimization)
   "budget": { "fixRounds": 10, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.

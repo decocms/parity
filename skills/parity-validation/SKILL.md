@@ -83,8 +83,8 @@ Score interpretation during migration:
 - < 60: significant gaps, multiple high/critical issues
 - 60–79: major sections ported, some visual/content drift
 - 80–94: mostly matching, fine-grained issues
-- 95–97: target threshold — benchmark is next
-- ≥ 97: ready for benchmark sign-off
+- 95–97: target threshold — the pre-go-live sources (benchmark, qa-sweep) run in the next verification
+- ≥ 97: ready for the pre-go-live verification and `parity readiness`
 
 Score and status are separate signals (score v3): a run can read `91 · FAIL` — high findings
 make the status FAIL but only weigh into the score. The score is held at 79 only by a live

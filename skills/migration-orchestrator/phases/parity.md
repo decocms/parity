@@ -1,9 +1,62 @@
-# Phase: parity / performance / benchmark / qa-sweep
+# Phase: parity — the verification step of every round
 
 Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
-### parity
+The run is setup (`discovery` … `nav-strategy`, once) and then **one loop of rounds**:
+`triage` → `fix` → `parity`. `parity` is the id of the verification phase (kept for the hooks,
+the hub and old runs); it asks every **source of findings** enabled for this round. There are
+no side loops: a finding from any source becomes a card in the **next round's** `triage`, never
+a detour. Benchmark, perf optimization, qa-sweep and source-drift are sources here, not phases.
+
+### Which sources run
+
+| id (events, hub) | Source | Runs |
+| --- | --- | --- |
+| `measure` | closing measurement (`### Source: measurement`) | every round |
+| `hunt` | hunter + plan audit (`### Source: hunt`) | every round (unless `huntMinutes` is 0) |
+| `performance` | perf regression (`### Source: perf regression`) | every round, every stage |
+| `benchmark` | `### Source: benchmark` | pre-go-live |
+| `performance` | perf optimization (`### Source: perf optimization`) | pre-go-live, once |
+| `qa-sweep` | `### Source: qa-sweep` | pre-go-live |
+| `drift` | source-drift (`phases/source-drift.md`) | when the source repo moved, or pre-go-live |
+
+**Pre-go-live** is true when `score >= parity.target` AND every plan page is closed, or this is
+the last budgeted round (`round >= budget.fixRounds`). Once true it stays true for the rest of
+the run. Source drift is checked every round with `parity drift --json` (a cheap fetch and
+diff, `phases/source-drift.md` Step 2); it is *run* (manifest, cards) when it reports commits.
+
+### Running the verification
+
+1. Run the enabled sources in the order above. `measure` first: its score is the number
+   the rest is read against. Independent sources may run in parallel through `runner`.
+2. After each source, through `runner`, emit one event so the hub shows real data (a source that
+   did not run emits nothing; a source that ran and found nothing emits `found: 0`):
+   `parity event source-run --data '{"round":N,"source":"hunt","found":4}'`.
+   `found` counts the findings it hands to the next triage (for `measure`: the issues, not
+   the score). A source that could not judge (exit 2, localhost candidate) says so in the round
+   file and emits no `found`: nothing was compared is not zero findings.
+3. Hand every source's findings to the next `triage` as its inputs (`perf_regressions`,
+   `perf_opportunities`, `perf_findings`, `hunt_path`, `qa_findings`, `drift_findings`, the
+   benchmark regressions). Do not fix, port or re-run anything on a finding inside the
+   verification: that is the next round's `fix`.
+4. Plan catch-up, hand-over and round summary as in "Closing the round".
+5. **Exit test.** Only when pre-go-live: through `runner`, `parity readiness --dir
+   <target.dir>/.parity --json` (exit 0 ready, 1 not ready, 2 could not judge: not a pass).
+   - Readiness passes → set `phase` to `go-live` (`phase-change` event).
+   - Not ready and `round < budget.fixRounds` → the failing items and every source finding
+     are the next round's cards: back to `triage`.
+   - Not ready and the budget is spent → `[ask:judgement]` do not raise it and do not loop (the
+     budget is the owner's: you never raise it, delegated or not; an owner `budget` request arrives
+     through the inbox and is applied as SKILL.md says). Record the score and what is still open,
+     `parity event decision` (`"surface":"fix-round budget","decision":"go-live with <n> items
+     open at <score>","delegated":true,"reversible":true`), list the open items as `deferred`
+     and set `phase` to `go-live`, which proves what is finished and says what is not. Under
+     `decisions: "owner"` also park "raise the budget or accept `<score>`?" (`applied`: went
+     to go-live). Raising `budget.fixRounds` later and resuming re-enters `triage`.
+   Not pre-go-live (readiness is not asked yet) → back to `triage`.
+
+### Source: measurement — always
 Load skill `skills/parity-validation/SKILL.md`.
 `parity-specialist` picks the right command, `runner` executes it.
 **Measure with the cheap loop, sign off with the full run.** A fix round re-measures only what it
@@ -13,8 +66,8 @@ touched, so the command `parity-specialist` hands to `runner` for rounds 1..N is
 a full `parity run --prod … --cand … --record <dir>`; re-record it if its age warning prints).
 On a 4-page storefront that is about 175 s against 290 s for the full run with `--golden` and 400 s
 or more without it. Two consequences: the `e2e` checks come back `skipped` (the report says
-`flows-skipped`), so a loop score says nothing about the checkout; and the last measurement before
-`benchmark` is the full run, with flows, which is the one that decides whether `score >=
+`flows-skipped`), so a loop score says nothing about the checkout; and the measurement of a pre-go-live verification
+is the full run, with flows, which is the one that decides whether `score >=
 parity.target`. Never record the loop's score as the sign-off score.
 **The per-fix loop may stay `--flows none`; the round's closing measurement may not.** The command
 `parity-specialist` hands to `runner` once the round's fixes are merged is the same loop form with
@@ -30,71 +83,29 @@ the list does not hold it, and the closing run then reads `inconclusive` (a requ
 nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
 Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
 Update `parity.lastScore`.
-- **Performance regressions, every round and every stage.** The closing measurement
-  carries a perf read: when cand is a deployed preview add `--vitals-pages 1` (the loop's
-  `--vitals-pages 0` leaves `web-vitals` nothing to judge). From its `report.json`, take the
-  non-`inconclusive` issues of `web-vitals` (vitals worse than prod beyond tolerance),
-  `cache-coverage` (a miss where prod caches) and `network-summary-delta` (request or weight
-  blow-up). Hand them to the next `triage` as `perf_regressions`; the `triager` files a card
-  for each in that round, whatever the stage, and `fix` routes it `perf-optimizer` →
-  `benchmark` → `reviewer` → merge. A localhost candidate's timing, cache headers and
-  request volume are not judged (`inconclusive`: dev server): say "perf not judged, dev
-  server" in the round file, never "no perf regressions". `parity gate` already blocks a
-  commit that grows a page's JS/HTML weight on a deployed candidate.
-- If `score >= parity.target` and the pre-go-live optimization source has not run (see
-  `performance` below) → run it; otherwise → advance to `benchmark`.
-- **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
-  run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
-  join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
-- **Plan catch-up, before the round summary** (every round close): through `runner`,
-  `parity plan reconcile --apply --dir <target.dir>/.parity`. Pages in `pagesClosed` and
-  components with merged+approved PRs move on the plan, so the hub and board show the
-  progress the round made. It is forward-only and leaves `as-is`/`upgrade` rows alone.
-- **Round summary, after the hunt and before the handover** (every round close, and the
-  final round when the run leaves the loop for `benchmark`, `qa-sweep` or `done`). Through
-  `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
-  facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
-  round's `decision` events, the deferred list):
-  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
-  Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
-  to say which perf source ran (regressions always; optimization only on its round, and
-  `skipped` with a `deferred` entry when the budget left no round to verify it).
-  **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
-  event exists for the round just closed, and logs `round-summary-missing` if it still
-  does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
-  the handover below still exists for the next session.
-- **Before the handover, clear the background list.** List the background agents
-  (the footer / `/tasks`) and stop every one from an earlier round, plus the shells
-  and servers they hold (`TaskStop`; a shell by pid through `runner`). A finished agent
-  that still holds a dev server stays "running" to Claude Code for days, and a
-  Stop hook cannot tell it from live work: the run sits idle. Do not stop an agent
-  dispatched in this round that has not reported.
-- If `round < budget.fixRounds` → go back to `triage`, and **write the handover**
-  as the last step of the round (after `phase` is `triage` and its `phase-change`
-  event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
-  rather than a paste, holding: the round, merged PRs, open PRs with their gate
-  state, open cards, parked questions, the goldens and the measuring command in use,
-  ports in use, and the next three actions. Stop dev servers and shells you no
-  longer need. An autonomous run's Stop hook restarts the session with an empty
-  context at this boundary (`autonomy.contextRestart`, see SKILL.md) and the new
-  session resumes from this file; if it is missing or older than the round's last
-  commit/score the hook asks for it once, then gives up and the run goes on as it was.
-- Else → `[ask:judgement]` the round budget is spent. Conservative: do not raise it
-  and do not loop (the budget is the owner's: you never raise it, delegated or not; an
-  owner `budget` request arrives through the inbox and is applied as SKILL.md says); record the score and what is still open, `parity event decision`
-  (`"surface":"fix-round budget","decision":"advance to benchmark at <score>","delegated":true,
-  "reversible":true`) and advance to `benchmark`. Under `decisions: "owner"` do the
-  same and park the question "raise the budget or accept `<score>`?" (`applied`:
-  advanced). Raising `budget.fixRounds` later and resuming re-enters `triage`.
 
-### hunt — the round-closing hunter
+### Source: perf regression — always
+
+Every round and every stage. The closing measurement
+carries a perf read: when cand is a deployed preview add `--vitals-pages 1` (the loop's
+`--vitals-pages 0` leaves `web-vitals` nothing to judge). From its `report.json`, take the
+non-`inconclusive` issues of `web-vitals` (vitals worse than prod beyond tolerance),
+`cache-coverage` (a miss where prod caches) and `network-summary-delta` (request or weight
+blow-up). Each is a finding: hand them to the next `triage` as `perf_regressions`; the `triager` files a card
+for each in that round, whatever the stage, and `fix` routes it `perf-optimizer` →
+`benchmark` → `reviewer` → merge. A localhost candidate's timing, cache headers and
+request volume are not judged (`inconclusive`: dev server): say "perf not judged, dev
+server" in the round file, never "no perf regressions". `parity gate` already blocks a
+commit that grows a page's JS/HTML weight on a deployed candidate.
+
+### Source: hunt (and the plan audit) — always
 
 Parity measures what it is told to measure; the `hunter` clicks through both sites and
 compares the resulting states, with memory across rounds in `.parity/hunt/`. It runs
-once per round, after the closing measurement, in every phase that closes a round. It
+once per round, after the closing measurement, in every round. It
 never fixes; you dispatch it and file what it drafts, nothing more.
 
-0. **Audit first.** Via `runner`: `parity plan audit --prod <prod_url> --cand <cand_url>
+0. **Audit first** (the plan audit is part of this source; its `differs` count and the hunter's drafts are the `found`). Via `runner`: `parity plan audit --prod <prod_url> --cand <cand_url>
    --dir .parity --limit 30 --max-minutes 15 --order never-verified,touched,rotation
    --touched <files this round's PRs changed> --json > .parity/qa/plan-audit-round-<n>.json`
    (exit 1 = something differs, 2 = nothing could be compared; neither stops the round).
@@ -128,26 +139,23 @@ never fixes; you dispatch it and file what it drafts, nothing more.
 When `qa` approves a PR it returns `verification`; write it onto that card's item in
 `.parity/hunt/known.json` (`runner`, `jq`) so the next hunt tests only the coverage gap.
 
-### performance — the pre-go-live optimization source
+### Source: perf optimization — pre-go-live, once
 
 Two perf sources feed the loop, and only one of them waits:
 
 - **Regressions** (cand worse than prod beyond tolerance) are a verification source in
-  **every round, every stage**; they are read in `parity` above, not here.
+  **every round, every stage**; they are read in `Source: perf regression` above, not here.
 - **Optimization** (beat prod: Lighthouse opportunities, cache tuning, weight reduction that
   is not a regression) is **this phase**. It runs once, **pre-go-live, inside the loop**:
   never while the components or pages are still being built (it would measure the wrong
   thing), and never after the last verification of the run.
 
-**When it runs.** At a round close, when `score >= parity.target` AND every plan page is
-closed (or the next round is the budget's last round, `round + 1 === budget.fixRounds`),
-and `state.perf.optimizeRound` is unset. It is the only thing that keeps the run from
-advancing to `benchmark`: set `state.perf.optimizeRound = round + 1`, emit `phase-change`
-to `performance`, run this phase, then go to `triage` for round `round + 1`. That round's
-cards go through the normal route and the closing measurement runs after them as always;
-when it comes back at target, `parity` advances to `benchmark`. If no round is left
-(`round >= budget.fixRounds`) do NOT optimize: nothing would verify it. Record the
-skipped source in the round summary and the final report (`deferred`), say so out loud.
+**When it runs.** In a pre-go-live verification (see "Which sources run") when
+`state.perf.optimizeRound` is unset and a round is left to apply it (`round < budget.fixRounds`).
+Set `state.perf.optimizeRound = round + 1`, run the two legs below inside this verification, and
+hand what they find to the next `triage` as cards; that round's closing measurement judges them.
+If no round is left, do NOT optimize: nothing would verify it. Record the skipped source in the
+round summary and the final report (`deferred`), say so out loud.
 
 **Two legs, and the second one is not optional.** Lighthouse measures the browser,
 so it is blind to server-side work that is resolved and discarded: a conditional
@@ -171,10 +179,10 @@ end this phase on its own.
    `opportunities`.
 3. Nothing over the noise floor (no opportunity worth more than ~200ms or ~50KB)
    AND no finding from leg 2 → leave `state.perf.optimizeRound` set, say "nothing to
-   optimize" in the round summary and advance to `benchmark` (no extra round). Do not
+   optimize" in the round summary (found 0, no extra round). Do not
    invent work to fill the phase. But a clean Lighthouse pass alone is not a clean phase.
 4. Otherwise hand `opportunities` and leg 2's findings to the next `triage` (as
-   `perf_opportunities` and `perf_findings`); the `triager` files them as `perf-optimization`
+   `perf_opportunities` and `perf_findings`, in the next round's triage); the `triager` files them as `perf-optimization`
    cards, and `fix` dispatches `perf-optimizer` per card, with the same review + merge gate
    as any card (route: `perf-optimizer` → `benchmark` → `reviewer` → merge). It matches each
    audit id to a transform from its catalog and applies one per commit; it is told to skip
@@ -192,9 +200,9 @@ sample is how this phase invents work.
 
 One optimization round per run. A second one belongs to a new run with a fresh
 `parity vitals`, not to a loop here. A timing regression found by `benchmark` is a
-regression, not optimization: it loops back here (below) and is not capped by this rule.
+regression, not optimization: it becomes a `perf-regression` card and is not capped by this rule.
 
-### benchmark
+### Source: benchmark — pre-go-live
 Pin the pages from the plan (`<target.dir>/.parity/migration-plan.json`,
 `pages[]`), so the benchmark times the pages this migration actually closed
 instead of whatever the scout scrapes off the home nav:
@@ -206,15 +214,14 @@ instead of whatever the scout scrapes off the home nav:
 - No qualifying page → omit the flag; the scout picks one and says which.
 
 Via `runner`: `parity benchmark --prod <prodUrl> --cand <candUrl> [--pages <list> | --plp <path>] 2>&1 | tail -60`
-Put the result in the round file. If there are regressions, loop back to
-`performance` — that is where the transforms and the render-location/cache legs
-live; `triage`'s checks are static and will not see a timing regression. This is a
-regression, so it runs even if the optimization round already ran; its cards
-(`perf-regression`) go through `triage` → `fix` → `benchmark` again, once more at most
-(then `[ask:judgement]` park it as a deferred item in the final report: the conservative
-answer is to say it, not to loop). Otherwise → `qa-sweep`.
+Put the result in the round file. Each regression is a finding: a `perf-regression` card in the
+next round's triage (`perf-optimizer` → `benchmark` → `reviewer`: the transforms and the
+render-location/cache legs live there; `triage`'s checks are static and will not see a timing
+regression). It runs in every pre-go-live verification, so a fixed regression is re-timed. A
+regression still there when the budget is spent is `[ask:judgement]` parked as a deferred item
+in the final report: the conservative answer is to say it, not to loop.
 
-### qa-sweep — the shared QA on the candidate
+### Source: qa-sweep — the shared QA on the candidate, pre-go-live
 Parity says the candidate matches prod; it does not say nothing is broken where
 the two never differed (a coupon, the account area, a double-click on "add").
 Before handing off, run the same QA the store will get every month, in migration
@@ -227,30 +234,75 @@ mode. These are `/parity:sweep`'s steps, so there is nothing else to load; pass
    left out, never as a migration regression; decided plan rows are never filed.
 3. `card-reviewer` on `parity sweep file --run <runId> --board studio --repo <target.repo> --json`,
    then via `runner` the same command with `--yes`.
-4. The cards it filed go through `fix` like any other — `state.qa.fixMode` decides
-   who fixes. Each fix commits its card's spec into the target's `tests/qa/`.
-5. Once those land: `parity sweep regress --url <cand_url> --specs <target.dir> --json`.
-   Exit 0 → report "regression suite: all passed (N tests)"; 1 → a fix regressed,
-   back to `fix`; 2 → the suite did not run — say why, it is not a pass.
+4. The cards it filed enter the next round's triage like any other finding (`state.qa.fixMode`
+   decides who fixes). Each fix commits its card's spec into the target's `tests/qa/`. Copy the
+   sweep's issues file to `.parity/qa/sweep-r<round>.json` so the hub counts what it found.
+5. In the verification after those cards land, run the regression suite instead of a new sweep:
+   `parity sweep regress --url <cand_url> --specs <target.dir> --json`. Exit 0 → report
+   "regression suite: all passed (N tests)"; 1 → a spec failed: each failing spec is a finding
+   (a card in the next triage); 2 → the suite did not run — say why, it is not a pass. The full
+   sweep runs once (first pre-go-live verification); later ones run only `regress`.
 
 The site leaves the migration with its `tests/qa/` suite and its first sweep on
 record, which is the baseline the monthly `/parity:sweep` trends against (the
 trend matches by host, so run this against the URL that goes live when it already
-serves the candidate, and say so when it does not). Then the next phase
-(`source-drift`, then `done`).
+serves the candidate, and say so when it does not).
+
+### Source: source-drift
+
+Load `skills/migration-orchestrator/phases/source-drift.md` only when this round's `parity drift --json` reports commits or the verification is pre-go-live. Its findings are `drift_findings` for the next triage.
+
+
+### Closing the round
+
+- **Plan catch-up, before the round summary** (every round close): through `runner`,
+  `parity plan reconcile --apply --dir <target.dir>/.parity`. Pages in `pagesClosed` and
+  components with merged+approved PRs move on the plan, so the hub and board show the
+  progress the round made. It is forward-only and leaves `as-is`/`upgrade` rows alone.
+- **Round summary, after the sources and before the handover** (every round close, and the
+  final round when the run leaves the loop for `go-live`). Through
+  `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
+  facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
+  round's `decision` events, the deferred list):
+  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"sources":[{"id":"measure","ran":true,"found":3},{"id":"hunt","ran":true,"found":4},{"id":"performance","ran":true,"found":0},{"id":"benchmark","ran":false}],"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  `sources` lists every source of the table above with `ran` and, when it ran and could judge,
+  `found` (the same numbers as the `source-run` events); `ran: false` is a source this round's
+  conditions left out. Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
+  to say which perf source ran (regressions always; optimization only on its round, and
+  `skipped` with a `deferred` entry when the budget left no round to verify it).
+  **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
+  event exists for the round just closed, and logs `round-summary-missing` if it still
+  does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
+  the handover below still exists for the next session.
+- **Before the handover, clear the background list.** List the background agents
+  (the footer / `/tasks`) and stop every one from an earlier round, plus the shells
+  and servers they hold (`TaskStop`; a shell by pid through `runner`). A finished agent
+  that still holds a dev server stays "running" to Claude Code for days, and a
+  Stop hook cannot tell it from live work: the run sits idle. Do not stop an agent
+  dispatched in this round that has not reported.
+- When the exit test sends the run back to `triage`, **write the handover** as the last
+  step of the round (after `phase` is `triage` and its `phase-change`
+  event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
+  rather than a paste, holding: the round, merged PRs, open PRs with their gate
+  state, open cards, parked questions, the goldens and the measuring command in use,
+  ports in use, and the next three actions. Stop dev servers and shells you no
+  longer need. An autonomous run's Stop hook restarts the session with an empty
+  context at this boundary (`autonomy.contextRestart`, see SKILL.md) and the new
+  session resumes from this file; if it is missing or older than the round's last
+  commit/score the hook requests it once, then gives up and the run goes on as it was.
 
 ### Go-live — the migration is proven finished, then the human cuts over
 Go-live is "parity shows the migration is finished, and everything that can be done
 before the human cutover is done". The orchestrator never does the cutover itself.
 
-1. **Readiness.** Via `runner`: `parity readiness --dir <target.dir>/.parity --json`
-   (exit 0 ready, 1 not ready, 2 could not judge; an exit 2 or an `unknown` item is
-   not a pass). For each failing/unknown item that is automatable, dispatch the work
-   through the normal route (`triage` → `fix`, or the phase that owns it): the final
-   full `parity run` with all flows (login/account, checkout test), `qa-sweep` if it
-   has not run, the site index finished and the legacy candidates listed for the owner,
-   `source-drift` reconciled, components in use re-audited. Re-run readiness after each
-   batch; loop until it passes or nothing automatable remains. Emit
+1. **Readiness.** Entered from the verification's exit test. Via `runner`:
+   `parity readiness --dir <target.dir>/.parity --json` (exit 0 ready, 1 not ready, 2 could not
+   judge; an exit 2 or an `unknown` item is not a pass). Work that is not a finding to fix is
+   done here: the final full `parity run` with all flows (login/account, checkout test), the site
+   index finished and the legacy candidates listed for the owner, components in use re-audited.
+   A failing item that needs a code change is a card, and cards only move in a round: when
+   rounds remain the exit test would have sent the run back to `triage`, so here it is
+   `deferred`, said out loud, until the owner raises the budget. Emit
    `parity event go-live --data '{"ready":<bool>,"failing":["<item id>",...]}'` after each run.
 2. **Final report.** Generate it with the stakeholder-report skill (pass
    `skills/stakeholder-report/SKILL.md` to the dispatched agent by path). It wears the migrated
@@ -263,5 +315,5 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    production analytics ids; deploy/publish to the production CMS; and anything in
    `autonomy.hardStops`. List them all in the final report.
 4. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
-   Otherwise stay in `go-live` and say which: "ready, waiting for the owner" or
+   Otherwise stay in `go-live` (the phase id) and say which: "ready, waiting for the owner" or
    "not ready: N items" (the failing ids).

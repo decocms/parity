@@ -23,8 +23,7 @@ and `focus` (free text: areas the user wants looked at).
 
 ## Migration mode
 
-The same QA runs on a migrated site before it ships (`phases/parity.md`, step "QA sweep on the
-candidate"). Then you also receive:
+The same QA runs on a migrated site before it ships (`phases/parity.md`, "Source: qa-sweep"). Then you also receive:
 
 - `cand_url` — the site under test (it is `url`).
 - `prod_url` — the source of truth. When you cannot tell whether a defect is a migration

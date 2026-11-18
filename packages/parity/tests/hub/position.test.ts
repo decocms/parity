@@ -18,13 +18,19 @@ describe("phase stepper", () => {
     expect(s.triage).toBe("done");
     expect(s.fix).toBe("done");
     expect(s.discovery).toBe("skipped"); // behind the run, but no event ever entered it
-    expect(s["source-drift"]).toBe("upcoming");
+    expect(s["go-live"]).toBe("upcoming");
+    expect(s["source-drift"]).toBeUndefined(); // a source of parity now, not a step
   });
 
   it("folds sibling phases into one step and keeps a phase it does not know", () => {
     expect(state(phaseSteps([], "transpile")).porting).toBe("current");
     const odd = phaseSteps([], "brand-new-phase");
     expect(odd[odd.length - 1]).toMatchObject({ id: "brand-new-phase", state: "current" });
+  });
+
+  it("folds the retired source phases of an older run into the parity step", () => {
+    for (const old of ["performance", "benchmark", "qa-sweep", "source-drift"])
+      expect(state(phaseSteps([], old)).parity).toBe("current");
   });
 
   it("an empty log with no phase has no current step", () => {

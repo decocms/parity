@@ -570,11 +570,14 @@ const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
   { id: "nav-strategy", label: "nav-strategy", members: ["nav-strategy"] },
   { id: "triage", label: "triage", members: ["triage"] },
   { id: "fix", label: "fix", members: ["fix", "stack-review"] },
-  { id: "parity", label: "parity", members: ["parity"] },
-  { id: "performance", label: "performance", members: ["performance"] },
-  { id: "benchmark", label: "benchmark", members: ["benchmark"] },
-  { id: "qa-sweep", label: "qa-sweep", members: ["qa-sweep"] },
-  { id: "source-drift", label: "source-drift", members: ["source-drift"] },
+  // The verification: its sources are not phases any more, but a run saved by an older plugin
+  // still carries those phase names, so they fold into this step.
+  {
+    id: "parity",
+    label: "parity",
+    members: ["parity", "performance", "benchmark", "qa-sweep", "source-drift"],
+  },
+  { id: "go-live", label: "go-live", members: ["go-live"] },
   { id: "done", label: "done", members: ["done"] },
 ];
 
@@ -669,6 +672,8 @@ export interface RoundSummary {
   cardsClosed?: number;
   cardsOpened?: number;
   hunt?: { tested?: number; found?: number; filed?: number };
+  /** Which finding sources the round's verification ran and what each found (additive; absent on older logs). */
+  sources?: Array<{ id: string; ran: boolean; found?: number }>;
   decisions?: Array<{ surface: string; decision: string }>;
   deferred?: Array<{ item: string; reason: string }>;
   next?: string[];
@@ -699,6 +704,13 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
       round,
       from: "event",
       ts: e.ts,
+      sources: Array.isArray(e.sources)
+        ? strs(e.sources, (x) =>
+            typeof x.id === "string"
+              ? { id: x.id, ran: x.ran !== false, found: num(x.found) }
+              : null,
+          )
+        : undefined,
       score: num(e.score),
       scoreDelta: num(e.scoreDelta),
       golden: typeof e.golden === "string" ? e.golden : undefined,

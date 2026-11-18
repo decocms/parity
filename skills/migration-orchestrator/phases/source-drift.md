@@ -1,12 +1,13 @@
-# Phase: source-drift
+# Source: source-drift (a finding source of the round's verification)
 
-Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
+Loaded by explicit path from `phases/parity.md`, when a round's verification runs this source.
 Not a registered skill — no always-on cost.
 
 **Not the same as `reconcile`.** That phase asks "does the *target* already
 exist, so we must not re-scaffold it?". This one asks "what did the *source*
 ship while we were porting, and is it in the target?". Different question,
-different repo, different time in the run.
+different repo, different time in the run. It is a *source*: its output is cards for the next
+round's `triage`, not a detour.
 
 ### Why it exists
 
@@ -19,8 +20,10 @@ target against the snapshot it was built from.
 
 ### When
 
-- **Always, before `done`.** This phase sits between `benchmark` and `done` in
-  the router and cannot be skipped by reaching the score.
+- **Every round `parity drift --json` is read** (Step 2: a cheap fetch and diff); the rest runs when
+  it reports commits.
+- **Always in a pre-go-live verification**, so the cut is reconciled before `go-live`; reaching the
+  score does not skip it.
 - **On demand**, any time: `/parity:reconcile`, or the user saying "reconcile",
   "bring over the source changes", "the Deno repo moved". On a long migration,
   run it mid-way too — one large reconciliation at the end is the expensive
@@ -55,18 +58,22 @@ Read the exit code **and** the JSON:
 
 - **exit 2 / `{ "error": { code, message } }`** — it could not tell (no base,
   not a git repo, unknown base, no upstream, fetch failed, history rewritten).
-  `[ask:judgement]` **Park the `message`** (`blocks`: the drift step and `done`). This is not zero drift; never
+  `[ask:judgement]` **Park the `message`** (`blocks`: the drift source and `go-live`). This is not zero drift; never
   record `reconciledTo` or move on from an exit 2. Fix the cause you can fix (set an
   upstream, retry the fetch once); one you cannot (history rewritten, no network)
   stays parked.
 - **exit 0, `commits: 0`** → record
-  `reconciledTo = { sha: <head.sha>, at, report: null }`, say so, move on.
+  `reconciledTo = { sha: <head.sha>, at, report: null }`, `found: 0`, say so, move on.
 - **exit 1** → put `commits`, `commitList` (sha, subject, date) and
   `groups` (changed files per path group) in the round file before doing anything — it
   is their store, and the size decides the plan. `files[]` has the per-file status
   (renames carry `oldPath`). `head.sha` is the source head for Step 4.
 
-### Step 3 — reconcile
+### Step 3 — the work list becomes findings
+
+This source finds and plans; it does not port. Each unit of work below is a finding: a card
+`drift:<sourceHead:7>:<entry or commit>` in the next round's `triage` (as `drift_findings`),
+ported by `fix` (`reconciler` / `porter`). `found` is how many.
 
 **`deco-fresh` source, with a `deco-migrate` target** — generate the work list
 via `runner`:
@@ -83,30 +90,33 @@ human review sitting → `[ask:hard-stop]` **stop and park** "convergence date w
 client" and report. That is a missing convergence date with the client, not a technical
 problem.
 
-Otherwise dispatch **`reconciler`** — one per manifest entry, in manifest
+Otherwise each manifest entry is a card; `fix` dispatches **`reconciler`** per card, in manifest
 order, never two on the same file. Pass: `source_dir`, `target_dir`, `base`,
 the manifest entry, the path `skills/tools-reconcile-snapshot/SKILL.md`, and the
 target's `conventions.rules` + `conventions.gates`. Mark `done: true` in the
-manifest as each returns; that is what makes a resume pick up where it stopped.
+manifest as each card closes; that is what makes a resume pick up where it stopped.
 
 **Any other source kind** (`vtex-io`, or no `deco-migrate` history) — there is
 no codemod pair to learn translation rules from, so there is no
 `deco-reconcile` run. `[ask:judgement]` Which commits to port is the owner's
 scope call: `delegated` → port every commit that touches rendered output, defer the
 rest by name (CI, docs, tests, config) in the report; `owner` → park the list and
-port nothing until answered. Each ported change goes to `porter` as an
+port nothing until answered. Each change to port is a card routed to `porter` as an
 ordinary component port.
 
-### Step 4 — close the round
+### Step 4 — account for the round
 
-When every entry is `done` (or the list has been ruled on — by the user or as a delegated decision):
+Once every manifest entry or commit is a card, or has been ruled on (by the user or as a
+delegated decision, then listed as deferred):
 
-- Run the target's gates, then `parity run` against the pages the changed files
-  render — a reconciliation that nobody measured is a claim, not a result.
-- Write the report the skill describes (source head, translation rules,
-  collisions and who won, what needs a human) to
+- Write the report the skill describes (source head, translation rules, collisions and who
+  won, the card of each entry, what needs a human) to
   `<target.dir>/.parity/source-drift-<sourceHead:7>.md`.
-- Set `state.source.reconciledTo = { sha: <sourceHead>, at, report: <path> }`.
+- Set `state.source.reconciledTo = { sha: <sourceHead>, at, report: <path> }`: everything up
+  to that head is now accounted for, ported or carded, so the next round diffs from here and
+  does not re-file it. The cards carry the work; the round that closes them measures the pages
+  their files render (a reconciliation nobody measured is a claim, not a result), and the target's
+  gates run in each card's `fix` as always.
 
 **Never touch `state.source.snapshot`.** It is the original cut, and it stays
 the original cut. Advancing it is how a migration loses the ability to answer
