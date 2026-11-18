@@ -337,7 +337,7 @@ function findByName(n: VNode, name: string): VNode | undefined {
 export function renderSvg(
   scene: Scene,
   nodeId: string,
-  opts: RenderOptions & { descendant?: string },
+  opts: RenderOptions & { descendant?: string; area?: RenderArea },
 ) {
   const raw = findNode(scene, nodeId);
   if (!raw) throw new Error(`node ${nodeId} not found`);
@@ -350,15 +350,50 @@ export function renderSvg(
   return renderExpanded(scene, node, opts);
 }
 
+/**
+ * `box`: the node's own box — what a comparison wants, because the candidate's element
+ * screenshot is its box too. `drawn`: everything the node paints, like Figma's export —
+ * a child that overflows a node that does not clip (a badge hanging above a card) is
+ * part of the picture.
+ */
+export type RenderArea = "box" | "drawn";
+
 /** SVG of an already-expanded node (icons inside instances have no node id of their own). */
-export function renderExpanded(scene: Scene, node: VNode, opts: RenderOptions) {
+export function renderExpanded(scene: Scene, node: VNode, opts: RenderOptions & { area?: RenderArea }) {
   const ctx = new Ctx(scene, opts);
   const body = renderNode(ctx, node, true);
-  const w = num(node.size?.x ?? 0);
-  const h = num(node.size?.y ?? 0);
+  const b = opts.area === "drawn" ? drawnBounds(node) : { x: 0, y: 0, w: node.size?.x ?? 0, h: node.size?.y ?? 0 };
+  const [x, y, w, h] = [b.x, b.y, b.w, b.h].map(num) as [number, number, number, number];
   return {
     width: w,
     height: h,
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs>${ctx.defs.join("")}</defs>${body}</svg>`,
+    /** Where the node's own (0,0) sits inside the image. */
+    origin: { x: num(-x), y: num(-y) },
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><defs>${ctx.defs.join("")}</defs>${body}</svg>`,
   };
+}
+
+/**
+ * What a node paints, in its own coordinates: its box grown by visible descendants
+ * not clipped by a frame on the way. ponytail: translation only — rotated children
+ * and shadow extents are not added; add them when a design relies on them.
+ */
+export function drawnBounds(node: VNode) {
+  let [x0, y0, x1, y1] = [0, 0, node.size?.x ?? 0, node.size?.y ?? 0];
+  const clips = (n: VNode) => CLIPS.has(n.type) && !n.frameMaskDisabled;
+  const walk = (n: VNode, ox: number, oy: number) => {
+    if (clips(n)) return; // its children stay inside its own, already counted, box
+    for (const k of n.kids) {
+      if (k.visible === false) continue;
+      const kx = ox + (k.transform?.m02 ?? 0);
+      const ky = oy + (k.transform?.m12 ?? 0);
+      x0 = Math.min(x0, kx);
+      y0 = Math.min(y0, ky);
+      x1 = Math.max(x1, kx + (k.size?.x ?? 0));
+      y1 = Math.max(y1, ky + (k.size?.y ?? 0));
+      walk(k, kx, ky);
+    }
+  };
+  walk(node, 0, 0);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }

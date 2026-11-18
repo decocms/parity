@@ -206,7 +206,7 @@ export const designTokensCommand = (o: DesignSourceOptions) =>
 
 export const designRenderCommand = (
   node: string,
-  o: DesignSourceOptions & { layer?: string; scale?: string; out?: string },
+  o: DesignSourceOptions & { layer?: string; scale?: string; out?: string; area?: string },
 ) =>
   withProvider(o, async (p) => {
     const scale = o.scale ? Number(o.scale) : 2;
@@ -214,7 +214,8 @@ export const designRenderCommand = (
       console.error(chalk.red(`invalid --scale: ${o.scale}`));
       return 1;
     }
-    const r = await p.render(node, { scale, layer: o.layer });
+    const area = o.area === "box" ? "box" : "drawn";
+    const r = await p.render(node, { scale, layer: o.layer, area });
     const dest = resolve(o.out ?? join("parity-output", "design", `${node.replace(":", "-")}.png`));
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, r.png);

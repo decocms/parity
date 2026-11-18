@@ -184,13 +184,14 @@ export class RemoteDesign implements DesignProvider {
     return out;
   }
 
-  async render(id: string, opts: { scale?: number; layer?: string } = {}): Promise<DesignRender> {
+  async render(id: string, opts: { scale?: number; layer?: string; area?: "box" | "drawn" } = {}): Promise<DesignRender> {
     const scale = opts.scale ?? 2;
     const { content } = await this.client.call("figma_render_node", {
       file: this.file,
       id,
       scale,
       layer: opts.layer,
+      area: opts.area ?? "box",
     });
     const img = content.find((c) => c.type === "image");
     if (!img?.data) throw new Error("figma_render_node returned no image");

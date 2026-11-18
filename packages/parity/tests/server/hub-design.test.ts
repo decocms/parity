@@ -149,7 +149,7 @@ describe("hub: design upload and the design panel", () => {
     expect(png.readUInt32BE(16)).toBe(80); // 40px at 2x: the scale is honoured
     const cached = readdirSync(join(dir, "design", "renders"));
     expect(cached).toHaveLength(1);
-    expect(cached[0]).toMatch(/^0_2@2-\d+\.png$/);
+    expect(cached[0]).toMatch(/^0_2@2-drawn-\d+\.png$/);
     expect(Buffer.from(await (await get(`/api/design/frame?node=${id}&scale=2`)).arrayBuffer()).equals(png)).toBe(true);
     expect(readdirSync(join(dir, "design", "renders"))).toHaveLength(1); // served from the cache
 

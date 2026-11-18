@@ -1288,6 +1288,7 @@ program
         .argument("<node>", "Node id")
         .option("--layer <name>", "Render one named layer inside the node")
         .option("--scale <n>", "Device pixel ratio", "2")
+        .option("--area <area>", "drawn (default; children overflowing the node, like Figma's export) | box (the node's own box)")
         .option("--out <file>", "PNG path (default parity-output/design/<node>.png)"),
     ).action(async (node, opts) => {
       process.exit(await designRenderCommand(node, opts));

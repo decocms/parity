@@ -274,6 +274,46 @@ describe("effects and layers", () => {
   });
 });
 
+describe("render area", () => {
+  // A card that does not clip, with a badge hanging 12px above it, plus a clipped frame
+  // whose overflowing child must not grow the picture.
+  const s = scene([
+    { guid: g(1), type: "FRAME", size: { x: 50, y: 40 }, frameMaskDisabled: true },
+    {
+      guid: g(2),
+      parentIndex: pi(1, "a"),
+      type: "RECTANGLE",
+      size: { x: 20, y: 10 },
+      transform: at(5, -12),
+      fillPaints: [solid(1, 0, 0)],
+    },
+    {
+      guid: g(3),
+      parentIndex: pi(1, "b"),
+      type: "FRAME",
+      size: { x: 10, y: 10 },
+      transform: at(0, 20),
+    },
+    {
+      guid: g(4),
+      parentIndex: pi(3, "a"),
+      type: "RECTANGLE",
+      size: { x: 10, y: 10 },
+      transform: at(45, 0),
+    },
+  ]);
+
+  it("`drawn` includes children overflowing an unclipped node; `box` keeps the node's own box", async () => {
+    const box = renderSvg(s, "0:1", { imageHref: () => "" });
+    expect([box.width, box.height]).toEqual([50, 40]);
+    const drawn = renderSvg(s, "0:1", { imageHref: () => "", area: "drawn" });
+    expect([drawn.width, drawn.height, drawn.origin]).toEqual([50, 52, { x: 0, y: 12 }]);
+    // the badge is in the picture, at the top
+    const { png } = await rasterize(s, "0:1", 1, async () => undefined, undefined, "drawn");
+    expect(pixel(png, 10, 2).slice(0, 3)).toEqual([255, 0, 0]);
+  });
+});
+
 describe("raster", () => {
   it("initialises the WASM once and renders at the requested scale", async () => {
     const svg =

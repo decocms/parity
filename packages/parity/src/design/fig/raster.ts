@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
-import { renderSvg } from "./render-svg.ts";
+import { type RenderArea, renderSvg } from "./render-svg.ts";
 import type { Scene } from "./scene.ts";
 
 let ready: Promise<void> | undefined;
@@ -42,6 +42,7 @@ export async function rasterize(
   scale: number,
   image: (sha1: string) => Promise<Uint8Array | undefined>,
   descendant?: string,
+  area: RenderArea = "box",
 ) {
   const {
     svg: raw,
@@ -50,6 +51,7 @@ export async function rasterize(
   } = renderSvg(scene, nodeId, {
     imageHref: (hash) => `img:${hash}`,
     descendant,
+    area,
   });
   const hashes = [...new Set([...raw.matchAll(/img:([0-9a-f]{40})/g)].map((m) => m[1]!))];
   const uris = new Map<string, string>();

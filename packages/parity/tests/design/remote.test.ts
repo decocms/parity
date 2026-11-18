@@ -163,6 +163,7 @@ describe("remote provider", () => {
       id: "1:1",
       scale: 3,
       layer: "Icon",
+      area: "box", // the comparison default; display renders ask for "drawn"
     });
   });
 

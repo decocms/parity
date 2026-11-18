@@ -55,7 +55,8 @@ export interface DesignProvider {
   texts(id: string): Promise<DesignText[]>;
   tokens(): Promise<DesignTokens>;
   /** `layer` renders one named layer inside the node (icons inside instances have no id). */
-  render(id: string, opts?: { scale?: number; layer?: string }): Promise<DesignRender>;
+  /** `area: "drawn"` includes children that overflow an unclipped node (Figma's export); default `box`. */
+  render(id: string, opts?: { scale?: number; layer?: string; area?: "box" | "drawn" }): Promise<DesignRender>;
   /** Local only — the hosted server has no resolved-tree tool. */
   inspect?(id: string): Promise<string>;
 }

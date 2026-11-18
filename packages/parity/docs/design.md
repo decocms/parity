@@ -11,7 +11,7 @@ parity design pages                       # pages and top-level frames (id, size
 parity design inspect <node>              # resolved tree, with the values Figma draws
 parity design search <query> [--type T] [--under <node>]
 parity design tokens [--json]             # styles + variables, resolved
-parity design render <node> [--layer <name>] [--scale 2] [--out f.png]
+parity design render <node> [--layer <name>] [--scale 2] [--area drawn|box] [--out f.png]
 parity design assets [--out dir] [--node <id>] [--only icons,images,fonts]
 parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH]
 ```
@@ -20,6 +20,9 @@ Every read command takes `--dir` (default `.parity`), `--file <path|id>` and `--
 `import` copies the file to `.parity/design/source.fig` and writes `.parity/design/index.json`
 (pages, frames, components); the other commands read that copy unless `--file` points elsewhere.
 An import with no pages or frames fails (exit 1) instead of "succeeding" empty.
+`render` draws what Figma's export draws (`--area drawn`): a child that overflows a node that
+does not clip (a badge above a card) is in the picture. `diff` and `plan audit` compare the
+node's own box (`box`), because the candidate's element screenshot is its box too.
 
 ## Local and remote
 

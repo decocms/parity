@@ -62,16 +62,17 @@ export async function renderCached(
 ): Promise<DesignRender> {
   if (!NODE_ID.test(node)) throw new Error("bad node id");
   const scale = clampScale(opts.scale);
-  if (design.kind !== "local" || opts.layer) return design.render(node, { scale, layer: opts.layer });
+  // Display renders show what Figma's export shows: overflowing children included.
+  if (design.kind !== "local" || opts.layer) return design.render(node, { scale, layer: opts.layer, area: "drawn" });
   const stamp = Math.round(statSync(designFile(planDir)).mtimeMs);
-  const name = `${node.replace(/[:;]/g, "_")}@${scale}-${stamp}.png`;
+  const name = `${node.replace(/[:;]/g, "_")}@${scale}-drawn-${stamp}.png`;
   const dir = join(planDir, "design", "renders");
   const path = join(dir, name);
   if (existsSync(path)) {
     const png = new Uint8Array(readFileSync(path));
     return { png, ...pngSize(png), scale };
   }
-  const r = await design.render(node, { scale });
+  const r = await design.render(node, { scale, area: "drawn" });
   mkdirSync(dir, { recursive: true });
   writeFileSync(path, r.png);
   return r;
