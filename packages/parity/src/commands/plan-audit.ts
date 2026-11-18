@@ -515,7 +515,7 @@ export interface PageIndexEntry {
 export type PageIndex = Record<string, PageIndexEntry>;
 const INDEX_TTL_MS = 24 * 3600_000;
 
-function readDom(html: string, selectors: readonly string[]) {
+export function readDom(html: string, selectors: readonly string[]) {
   const $ = cheerio.load(html);
   const keys: Record<string, number> = {};
   $("[data-manifest-key],[data-section]").each((_, el) => {
@@ -684,7 +684,7 @@ const groupByFolder = (plan: MigrationPlan, names: readonly string[]): Record<st
  * answered — a 4xx/5xx or a navigation error must reach the caller as "unreadable", never as a
  * page with no sections.
  */
-async function renderPage(browser: Browser, url: string): Promise<string | null> {
+export async function renderPage(browser: Browser, url: string): Promise<string | null> {
   const ctx = await newContext(browser, { viewport: "desktop" });
   const page = await ctx.newPage();
   try {

@@ -67,7 +67,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
           {open && <CardDetailPanel name={open} status={foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events).get(open)?.status} prodUrl={urls.prodUrl} candUrl={urls.candUrl} onClose={() => openCard(null)} onSide={onSide} onChanged={onChanged} />}
         </div>
       ) : lens === "components" ? (
-        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><ComponentsScreen plan={plan} library={library} events={events} /></div>
+        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><ComponentsScreen plan={plan} library={library} events={events} index={hub?.siteIndex ?? null} /></div>
       ) : (
         <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} hub={hub} onOpen={onOpenPage} /></div>
       )}

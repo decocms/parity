@@ -39,7 +39,7 @@ One server, two faces:
   `status` events, the agent on a card is badged from `agent-start`'s `component`, filter by
   page), **Pages** (each card says "página: gate ok · componentes: 6 de 21 medidos idênticos" — the page's own
   gate and the component measure are two rulers; click a card for the page's components, last
-  verdicts and a "ver lado a lado" button), **Side by side** (below), **Tasks** (owner tasks:
+  verdicts and a "ver lado a lado" button; a page's percentage is over its components, so a component reaching done lifts every page that uses it. The Components lens adds the background site index (`parity site index`): scanned/total pages, ETA, a Reach column (sortable) with a "página única" tag at reach 1, and "candidatos a legado (após varredura completa)" — listed only when the crawl covered the whole sitemap, never decided), **Side by side** (below), **Tasks** (owner tasks:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
 - **Desktop (>= 1024 px)** the Overview is a 12-column dashboard (KPI tiles; the run, what waits on

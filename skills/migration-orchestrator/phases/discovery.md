@@ -212,6 +212,36 @@ files excluded. Set them to `null` only if the user asks. The fixer reports
 `oversize` instead of opening a PR past the cap, and a fix round never appends
 to an open PR of another topic.
 
+### The site index — start it, do not wait for it
+
+Discovery captures only the **core pages** (home, one PLP, one PDP, search, cart when the site
+has one) so the run starts at once. Everything else on the site is mapped by a background
+crawl, one per migration, that never blocks a phase:
+
+1. Right after the run contract is confirmed (or, on a supervised run, after the capture),
+   through `runner`, detached (it is a long job; never watched by an agent):
+   ```
+   mkdir -p <target.dir>/.parity/jobs; nohup parity site index --dir <target.dir>/.parity --prod <source.prodUrl> --rate 6 --parallel 1 > <target.dir>/.parity/jobs/site-index.log 2>&1 & echo $!
+   ```
+   Record `state.siteIndex = { pid, log: ".parity/jobs/site-index.log", startedAt }` and emit
+   `site-index-start`. **No `.parity/*.pid` file and no `state.catalog.job`**: the loop hook reads
+   those as "work in flight" and would never restart the context while the crawl lives.
+2. It writes `.parity/site-index.json` incrementally and emits `index-progress {scanned, total,
+   located, unseen}`; it merges page->component edges and each component's `reach` into
+   `migration-plan.json` on its own, additively. You do nothing with it between rounds.
+3. It is polite by construction (6 pages/min default, 1 page in flight, robots.txt honoured,
+   never logs in). Do not raise `--rate`/`--parallel` without the owner asking.
+4. **Components it has not found yet are not "absent".** Only after `index-complete` does the
+   plan's `legacyCandidates` (`parity site index --status`) name components no page renders.
+   Those go to the owner as candidates for `vanished`/`skipped`; never decide them here
+   (`as-is`/`upgrade`/`vanished` stay the user's, or the delegated policy's, recorded call).
+
+**On resume** (`/parity:resume` step 4, before dispatching): `runner` runs
+`parity site index --dir <target.dir>/.parity --status`. `started: false` and the phase is past
+discovery: start it as in step 1. `running: false` with `complete: false`: start it again (it
+resumes from the file). `complete: true`: leave it. **At `done` / go-live**: `runner` runs
+`parity site index --dir <target.dir>/.parity --stop` first, so no detached job outlives the run.
+
 ### Run contract — the one confirmation
 
 The last step of `discovery`, and the only time an autonomous migration asks the
