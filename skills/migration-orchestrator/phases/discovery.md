@@ -31,10 +31,11 @@ parity intake gaps .parity/intake.json
 
 | `gaps` item | Intake field | Lands in |
 |---|---|---|
+| `kind` | `kind` | `state.kind` (default when open: from the fingerprint, provenance `detected` — `deco-fresh` → `framework`; `vtex-io`/`faststore`/`wake`/`salesforce-commerce`/`shopify` → `storefront-replatform`; nothing recognised → ask) |
 | `prod-url` | `site.prodUrl` | `source.prodUrl` (skips `find-prod-url`) |
-| `source` | `source.dir` (else `source.repo`) / `source.liveOnly` | `source.repo` / `source.confirmed` |
+| `source` | `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
 | `target` | `target.id` | `target.platform` |
-| `target-commerce` | `target.commerce` | `target.commerce` |
+| `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
 | `stage` | `scope.stage` | `stage` |
 | `pr-mode` | `scope.prMode` | `budget.stackPrs` |
 | `fix-mode` | `scope.fixMode` | `qa.fixMode` |
@@ -54,11 +55,27 @@ Fields with no question behind them today are seeded the same way: `source.stack
 dispatch (`create`: sign up QA accounts, `env`: credentials come from the environment,
 `none`: no login flows); `target.repo` absent is not a question, `repo-setup` creates it.
 
+**`kind` decides the shape.** `framework` (deco Fresh to deco TanStack) has code: the
+source ladder below runs as written. `storefront-replatform` (a hosted storefront such as
+VTEX IO Store Framework to FastStore or deco TanStack) often has none. `commerce-backend-swap`
+keeps the storefront and changes `target.commerce` (and `catalog` applies when
+`scope.catalog`). `new-site` has no prior storefront code we own: the source gate is
+satisfied by the kind, and `site.prodUrl`, when given, is reference only.
+
+**`source.codeAccess: "none"` is the user's own word for "no code"** (the wizard asked it).
+Do not look for a repo and do not request one: set `source.confirmed: "live-only"`
+(provenance `intake`), and the capture path is `parity capture` against the live site
+(`source.kind: "live-only"`), exactly as a chat-confirmed live-only run. `codeAccess: "repo"`
+with `source.dir` is a repo like any other. A `source.repo` next to `codeAccess: "none"` is
+invalid and never reaches here.
+
 **What the intake does not settle.** The source ladder below still runs, because the
 fingerprint and the cut commit come from the code, not from the file. If the intake says
-`source.liveOnly: true` and the fingerprint says `deco-fresh` / `vtex-io` / `faststore`,
-the intake does not settle `source`: that item is put back into the contract message,
-loudly, with the evidence. `[ask:contract]`
+`codeAccess: "none"` and the fingerprint says `deco-fresh` (the code lives in deco's own
+orgs), the intake does not settle `source`: that item is put back into the contract message,
+loudly, with the evidence. For `vtex-io` / `faststore` / `wake` / `salesforce-commerce`
+under `kind: "storefront-replatform"`, no code access is the expected case and stands.
+`[ask:contract]`
 
 **Find the source repo before anything else — HARD GATE.** A migration that runs
 `live-only` reconstructs every component from screenshots and a computed-style

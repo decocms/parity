@@ -2639,7 +2639,7 @@ Only `site.prodUrl` is required, and nothing has a default: an absent field mean
 answered". `autonomy.confirmedBy` (`{who, at}`, written by the UI or launcher once a
 person confirmed the contract summary) replaces the contract message; without it
 discovery sends the message with the answered lines shown as settled. The source gate is
-never replaced: no `source.repo`/`source.dir`/`source.liveOnly` still asks that one line.
+never replaced: no `source.repo`/`source.dir`/`source.codeAccess` still asks that one line.
 
 ```
 parity intake validate <file> [--json]   # exit 1 + path: message lines when invalid
@@ -2651,20 +2651,37 @@ parity intake detect --url <prodUrl> [--json]
 
 `targets` collapses aliases (`faststore` is `faststore-v4`); `platformLogin: true` means the
 target keeps the commerce platform's own login/checkout, so a prod login that stays
-`platform` is expected there. `detect` reuses the migration's own fingerprint
-(`classifyLiveStack`, `detectPlatform`, the `$_TSR` marker) and returns `platform`
-(`vtex-io | deco-fresh | deco-tanstack | faststore | shopify | other`), `commerce`, the VTEX
-account and deco site name when the page shows them (best effort: absent means not visible),
-and the suggested source playbook and target. A site already on `deco-tanstack` gets no
-suggested target.
+`platform` is expected there.
+
+`kind` is the migration type and the wizard branches on it: `framework` (deco Fresh to deco
+TanStack, with code), `storefront-replatform` (a hosted storefront such as VTEX IO Store
+Framework to FastStore or deco TanStack, often with no code access), `commerce-backend-swap`
+(keep the storefront, swap the commerce platform; `target.commerce` is never defaulted) and
+`new-site`. `source.codeAccess` is `repo` (give `source.repo`) or `none`: with `none` discovery
+does not look for a repo and uses the live-capture path (`parity capture`); a repo next to
+`none` is invalid.
+
+`detect` researches the live site with GETs only (home, `/login`, `/account`, `/checkout`,
+`sitemap.xml`) and reports, each with its evidence under `evidence.<field>`: `platform`
+(`vtex-io | deco-fresh | deco-tanstack | faststore | wake | shopify | unknown`), `commerce`,
+`vtexAccount` / `decoSite` when a public asset host or header shows them, `login` (the same
+`classifyLoginMode` as `login-flow`, fed with what a static fetch sees) and `checkout`
+(`platform | unknown | none`: only a platform signal says platform), the sitemap (size of the
+first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
+(`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
+mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
+marker is not called VTEX IO. A site already on `deco-tanstack` gets `commerce-backend-swap` and
+no target.
 
 For a hub that mounts the wizard backend, `src/server/intake-routes.ts` exposes the same
 over `GET /api/intake/{schema,targets,detect?url=}` and `POST /api/intake/validate`
 (transport-agnostic `intakeApi`; the hub supplies auth).
 
-Brand autocomplete (typing a brand and getting the deco site) is not implemented here: the
-UI is meant to query deco's control plane `SITE_LIST` / `SITE_FLEET_LIST` through the hub,
-which holds the login. `src/intake/site-directory.ts` types that seam (`SiteDirectory`).
+Brand autocomplete is not implemented here: `src/intake/site-directory.ts` types two providers
+for the hub to implement. `fleet`: deco's control plane `SITE_LIST` / `SITE_FLEET_LIST`, queried
+with the operator's login. `web`: for a brand outside the fleet, a web lookup of the domain
+(needs a search key, so it is the hub's). A typed URL or hostname needs no lookup
+(`domainFromInput`), and `searchSites` merges the providers, fleet first, one entry per host.
 
 ### Starting a migration from an intake
 

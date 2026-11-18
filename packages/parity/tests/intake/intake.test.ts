@@ -1,8 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { intakeValidateCommand } from "../../src/commands/intake.ts";
-import { detectFromPage } from "../../src/intake/detect.ts";
+import { checkoutOwner, detectFromPage, detectUrl, loginModeFromFetch } from "../../src/intake/detect.ts";
 import { intakeGaps } from "../../src/intake/gaps.ts";
 import { intakeJsonSchema, parseIntake } from "../../src/intake/schema.ts";
 import { TARGETS, listTargets, targetUsesPlatformLogin } from "../../src/migrate/targets/index.ts";
@@ -86,7 +86,7 @@ describe("intakeGaps (what discovery still asks)", () => {
   it("confirmed and complete enough: no contract message, gaps take defaults", () => {
     const g = intakeGaps({
       ...minimal,
-      source: { liveOnly: true },
+      source: { codeAccess: "none" },
       autonomy: { confirmedBy },
     } as never);
     expect(g.sendContract).toBe(false);
@@ -138,7 +138,7 @@ describe("detectFromPage", () => {
   });
 
   it("FastStore", () => {
-    expect(detectFromPage(url, fs)).toMatchObject({ platform: "faststore" });
+    expect(detectFromPage(url, fs)).toMatchObject({ platform: "faststore", suggestedKind: "storefront-replatform" });
   });
 
   it("deco TanStack is the target already: no suggested target", () => {
@@ -151,9 +151,9 @@ describe("detectFromPage", () => {
     expect(d.note).toContain("Already");
   });
 
-  it("false positive: a plain Vite/TanStack-looking page with no commerce or deco signal is `other`", () => {
+  it("false positive: a plain Vite/TanStack-looking page with no commerce or deco signal is `unknown`", () => {
     const d = detectFromPage(url, "<html><script>self.$_TSR={}</script></html>");
-    expect(d.platform).toBe("other");
+    expect(d.platform).toBe("unknown");
     expect(d.vtexAccount).toBeUndefined();
   });
 
@@ -162,7 +162,7 @@ describe("detectFromPage", () => {
       "shopify",
     );
     const other = detectFromPage(url, "<html>hello</html>");
-    expect(other.platform).toBe("other");
+    expect(other.platform).toBe("unknown");
     expect(other.suggestedSource).toBeUndefined();
   });
 
@@ -213,7 +213,122 @@ describe("discovery.md covers every intake item", () => {
   });
 });
 
-it("the stub site directory knows nothing", async () => {
-  const { stubSiteDirectory } = await import("../../src/intake/site-directory.ts");
-  expect(await stubSiteDirectory.search("acme")).toEqual([]);
+describe("site directory", () => {
+  it("a URL or hostname resolves without a lookup; a brand name does not", async () => {
+    const { domainFromInput } = await import("../../src/intake/site-directory.ts");
+    expect(domainFromInput("www.acme.com.br/loja")).toBe("https://www.acme.com.br");
+    expect(domainFromInput("http://acme.com")).toBe("http://acme.com");
+    expect(domainFromInput("acme")).toBeNull();
+    expect(domainFromInput("Acme Store")).toBeNull();
+    expect(domainFromInput("")).toBeNull();
+  });
+
+  it("merges fleet and web, fleet first, one entry per host, tolerating a failing provider", async () => {
+    const { searchSites, stubDirectory } = await import("../../src/intake/site-directory.ts");
+    expect(await stubDirectory("fleet").search("acme")).toEqual([]);
+    const fleet = { provider: "fleet" as const, search: async () => [{ provider: "fleet" as const, site: "acme", host: "acme.com.br" }] };
+    const web = { provider: "web" as const, search: async () => [{ provider: "web" as const, host: "acme.com.br" }, { provider: "web" as const, host: "acme.com" }] };
+    const broken = { provider: "web" as const, search: async () => { throw new Error("quota"); } };
+    expect(await searchSites([web, fleet], "acme")).toEqual([
+      { provider: "fleet", site: "acme", host: "acme.com.br" },
+      { provider: "web", host: "acme.com" },
+    ]);
+    expect(await searchSites([fleet, broken], "acme")).toHaveLength(1);
+    expect((await searchSites([], "acme.com"))[0]).toEqual({ provider: "web", host: "acme.com" });
+  });
+});
+
+describe("intake kind and code access", () => {
+  it("accepts the four kinds and code access, rejects a repo with no code", () => {
+    for (const kind of ["framework", "storefront-replatform", "commerce-backend-swap", "new-site"])
+      expect(parseIntake({ ...minimal, kind }).errors, kind).toEqual([]);
+    expect(parseIntake({ ...minimal, kind: "migration" }).errors).not.toEqual([]);
+    expect(parseIntake({ ...minimal, source: { codeAccess: "none" } }).errors).toEqual([]);
+    expect(parseIntake({ ...minimal, source: { codeAccess: "none", repo: "a/b" } }).errors.join()).toContain("source.repo");
+    expect(parseIntake({ ...minimal, source: { codeAccess: "repo", repo: "a/b" } }).errors).toEqual([]);
+  });
+
+  it("JSON Schema still renders with the cross-field rule", () => {
+    const js = intakeJsonSchema() as any;
+    expect(js.properties.kind.enum).toHaveLength(4);
+    expect(js.properties.source.properties.codeAccess.enum).toEqual(["repo", "none"]);
+  });
+
+  it("codeAccess none answers the source gate; a swap never defaults the backend", () => {
+    const confirmedBy = { who: "w", at: "2026-11-18T10:00:00Z" };
+    const g = intakeGaps({ ...minimal, source: { codeAccess: "none" }, autonomy: { confirmedBy } });
+    expect(g.ask).toEqual([]);
+    const swap = intakeGaps({ ...minimal, kind: "commerce-backend-swap", source: { codeAccess: "repo" }, autonomy: { confirmedBy } });
+    expect(swap.ask).toEqual(["target-commerce"]);
+    expect(intakeGaps({ ...minimal, source: { codeAccess: "repo" }, autonomy: { confirmedBy } }).ask).toEqual([]);
+  });
+});
+
+describe("detect: signals with evidence", () => {
+  const url = "https://www.acme.com.br/";
+  it("VTEX IO: kind, alternative target, account and evidence", () => {
+    const d = detectFromPage(url, '<script>window.__RUNTIME__={}</script><script src="/render-runtime.js"></script><img src="https://acme.vtexassets.com/a.png">', { "x-vtex-cache": "1" });
+    expect(d).toMatchObject({ platform: "vtex-io", suggestedKind: "storefront-replatform", alternativeTargets: ["faststore-v4"], vtexAccount: "acme" });
+    expect(d.evidence.platform).toEqual(expect.arrayContaining(["__RUNTIME__ + render-runtime", "x-vtex-cache"]));
+    expect(d.evidence.vtexAccount?.length).toBe(1);
+  });
+  it("VTEX backend with no storefront signal is unknown, not a guess", () => {
+    const d = detectFromPage(url, '<img src="https://acme.vtexassets.com/a.png">');
+    expect(d.platform).toBe("unknown");
+    expect(d.suggestedKind).toBe("unknown");
+    expect(d.suggestedTarget).toBeUndefined();
+  });
+  it("two IO tells plus the VTEX backend is enough, one is not", () => {
+    const two = detectFromPage(url, '<script src="/_v/segment/x"></script><img src="https://acme.vtexassets.com/a.png">render-server', {});
+    expect(two.platform).toBe("vtex-io");
+    expect(detectFromPage(url, '<script src="/_v/segment/x"></script><img src="https://acme.vtexassets.com/a.png">').platform).toBe("unknown");
+  });
+  it("Wake, deco Fresh (framework), deco TanStack (swap)", () => {
+    expect(detectFromPage(url, '<script src="https://static.fbits.net/storefront-sdk/x.js"></script>').platform).toBe("wake");
+    expect(detectFromPage(url, '<script src="/_frsh/js/a/island-x.js"></script>').suggestedKind).toBe("framework");
+    const t = detectFromPage(url, '<script>self.$_TSR={}</script><img src="https://x.vtexassets.com/a.png">');
+    expect(t).toMatchObject({ platform: "deco-tanstack", suggestedKind: "commerce-backend-swap" });
+    expect(t.suggestedTarget).toBeUndefined();
+  });
+  it("login and checkout ownership: only platform evidence says platform", () => {
+    expect(loginModeFromFetch(url, `${url}login`, 200, '<script src="/x/vtex.my-authentication@1/a.js"></script>', { "x-vtex-io": "1" })).toBe("platform");
+    expect(loginModeFromFetch(url, `${url}login`, 200, '<form><input type="email"><input type="password"></form>', {})).toBe("site-code");
+    expect(loginModeFromFetch(url, `${url}login`, 200, "<div id=app></div>", {})).toBe("unknown");
+    expect(checkoutOwner(url, "https://acme.vtexcommercestable.com.br/checkout", 200, {}).owner).toBe("platform");
+    expect(checkoutOwner(url, `${url}checkout`, 200, {}).owner).toBe("unknown");
+    expect(checkoutOwner(url, `${url}checkout`, 404, {}).owner).toBe("none");
+  });
+});
+
+describe("detectUrl (whole probe, stubbed network)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (body: string, init: { status?: number; headers?: Record<string, string>; url?: string } = {}) => {
+    const r = new Response(body, { status: init.status ?? 200, headers: init.headers });
+    if (init.url) Object.defineProperty(r, "url", { value: init.url });
+    return r;
+  };
+  it("reads home, login, checkout and sitemap, with evidence for each", async () => {
+    const home = '<script>window.__RUNTIME__={}</script><script src="/render-runtime.js"></script><img src="https://acme.vtexassets.com/a.png">';
+    const sm = '<urlset><url><loc>https://www.acme.com.br/</loc></url><url><loc>https://www.acme.com.br/camiseta/p</loc></url><url><loc>https://www.acme.com.br/roupas</loc></url></urlset>';
+    vi.stubGlobal("fetch", async (input: string) => {
+      const u = new URL(input);
+      if (u.pathname === "/login") return reply('<script src="/vtex.my-authentication@1/a.js"></script>', { headers: { "x-vtex-io": "1" } });
+      if (u.pathname === "/checkout") return reply("", { url: "https://acme.vtexcommercestable.com.br/checkout" });
+      if (u.pathname === "/sitemap.xml") return reply(sm);
+      return reply(home, { headers: { "x-vtex-cache": "1" } });
+    });
+    const d = await detectUrl("https://www.acme.com.br/");
+    expect(d).toMatchObject({ platform: "vtex-io", login: "platform", checkout: "platform", suggestedKind: "storefront-replatform" });
+    expect(d.sitemap).toMatchObject({ present: true, isIndex: false, sampled: 3 });
+    expect(Object.values(d.sitemap.kinds ?? {}).reduce((a, b) => a + b, 0)).toBe(3);
+    for (const k of ["platform", "login", "checkout", "sitemap"]) expect(d.evidence[k]?.length, k).toBeGreaterThan(0);
+  });
+  it("failed probes degrade to unknown / not present, never a guess", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (new URL(input).pathname === "/") return reply("<html>hi</html>");
+      throw new Error("boom");
+    });
+    const d = await detectUrl("https://www.acme.com.br/");
+    expect(d).toMatchObject({ platform: "unknown", login: "unknown", checkout: "unknown", sitemap: { present: false } });
+  });
 });

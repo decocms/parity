@@ -606,6 +606,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   // load's log, and whether the full scope verified. Each run is its own rollback unit.
   "catalog": { "runs": [], "job": null, "verified": false },
   "autonomy": { "mode": "supervised", "confirmedAt": null, "confirmedBy": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
+  "kind": null,                   // framework | storefront-replatform | commerce-backend-swap | new-site — from the intake or the fingerprint (phases/discovery.md)
   "intake": null,                 // { path, confirmedBy } when `.parity/intake.json` seeded discovery (see phases/discovery.md "Read the intake first"); null = chat only
   "provenance": {},               // { "<contract item>": "intake" | "chat" | "detected" | "default" } — where each answer came from, written with the field it explains
   "accounts": { "loginTest": null },  // create | env | none — from the intake; null = not stated

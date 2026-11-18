@@ -11,24 +11,28 @@ import type { Intake } from "./schema.ts";
  *                item takes its documented default, and is recorded as such;
  *  - `openWhenConfirmed` → never defaulted. The source gate is a hard gate:
  *                `live-only` is the user's own words, so a confirmed intake with
- *                neither a repo nor `liveOnly` still has to ask that one line.
+ *                no repo and no `codeAccess` still has to ask that one line.
  */
 interface Item {
   item: string;
   /** Dotted intake paths; the item is answered when any of them is set. */
   fields: string[];
   openWhenConfirmed?: true;
+  /** Same, but only for this migration kind. */
+  openWhenKind?: string;
 }
 
 const ITEMS: Item[] = [
+  { item: "kind", fields: ["kind"] },
   { item: "prod-url", fields: ["site.prodUrl"] },
   {
     item: "source",
-    fields: ["source.repo", "source.dir", "source.liveOnly"],
+    fields: ["source.repo", "source.dir", "source.codeAccess"],
     openWhenConfirmed: true,
   },
   { item: "target", fields: ["target.id"] },
-  { item: "target-commerce", fields: ["target.commerce"] },
+  // A silently defaulted backend on a swap is the wrong store: the one item that stays open.
+  { item: "target-commerce", fields: ["target.commerce"], openWhenKind: "commerce-backend-swap" },
   { item: "stage", fields: ["scope.stage"] },
   { item: "pr-mode", fields: ["scope.prMode"] },
   { item: "fix-mode", fields: ["scope.fixMode"] },
@@ -74,7 +78,7 @@ export function intakeGaps(intake: Intake): IntakeGaps {
   for (const it of ITEMS) {
     const field = it.fields.find((f) => at(intake, f) !== undefined);
     if (field) answered.push({ item: it.item, field, value: at(intake, field) });
-    else if (confirmed && !it.openWhenConfirmed) defaulted.push(it.item);
+    else if (confirmed && !it.openWhenConfirmed && !(it.openWhenKind && it.openWhenKind === intake.kind)) defaulted.push(it.item);
     else ask.push(it.item);
   }
   return {
