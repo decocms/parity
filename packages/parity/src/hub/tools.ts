@@ -1,5 +1,10 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { type ToolDef, fail, json } from "../mcp/rpc.ts";
 import { type ToolContext, createTools } from "../mcp/tools.ts";
+import { migrationOverview } from "../server/cockpit-actions.ts";
+import { cockpitApi } from "../server/cockpit-api.ts";
+import { componentCard } from "./card.ts";
 import {
   addTask,
   cards,
@@ -17,6 +22,13 @@ export const HUB_UI_URI = "ui://parity/hub";
 /** `text/html;profile=mcp-app` — the MCP Apps (SEP-1865) UI mime type. */
 export const HUB_UI_MIME = "text/html;profile=mcp-app";
 
+const cockpitCtx = (c: ToolContext) => ({
+  planDir: c.planDir,
+  output: c.output,
+  benchDir: join(c.output, "bench"),
+  prodUrl: c.prodUrl,
+  candUrl: c.candUrl,
+});
 const NONE = { type: "object", properties: {}, additionalProperties: false } as const;
 const STR = { type: "string" } as const;
 const str = (a: Record<string, unknown>, k: string) =>
@@ -39,6 +51,43 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       inputSchema: NONE,
       _meta: { ui: { resourceUri: HUB_UI_URI }, "ui/resourceUri": HUB_UI_URI },
       handler: () => json(hubOverview(dir, ctx.output)),
+    },
+    // The React cockpit's reads. In a host (MCP App) the view cannot fetch the hub, so every
+    // route it GETs over HTTP has a tool here; the cockpit maps route -> tool (lib/api.ts).
+    {
+      name: "PLAN_OVERVIEW",
+      description: "The plan as the cockpit draws it: progress, pages, components with their verification.",
+      inputSchema: NONE,
+      handler: () => {
+        const o = migrationOverview(dir);
+        return o ? json(o) : fail("no migration.json or plan in this dir");
+      },
+    },
+    {
+      name: "COMPONENTS",
+      description: "The whole component library: scope, status, disposition, selector and the pages each appears on.",
+      inputSchema: NONE,
+      handler: () => json(cockpitApi("/api/components", new URLSearchParams(), cockpitCtx(ctx))?.body ?? []),
+    },
+    {
+      name: "COMPONENT_CARD",
+      description: "One component's card: verification, bench, related findings, timeline, parked questions, thread.",
+      inputSchema: { type: "object", properties: { name: STR }, required: ["name"], additionalProperties: false },
+      handler: (a) => {
+        const c = componentCard(dir, ctx.output, str(a, "name"));
+        return c ? json(c) : fail(`no component "${str(a, "name")}"`);
+      },
+    },
+    {
+      name: "HUB_CONTEXT",
+      description: "The production and candidate URLs of this migration, and whether a plan exists.",
+      inputSchema: NONE,
+      handler: () =>
+        json({
+          prodUrl: ctx.prodUrl ?? null,
+          candUrl: ctx.candUrl ?? null,
+          hasPlan: existsSync(join(dir, "migration-plan.json")),
+        }),
     },
     {
       name: "EVENTS_TAIL",

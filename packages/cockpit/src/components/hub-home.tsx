@@ -30,7 +30,7 @@ function MiniStepper({ phases }: { phases: MigrationCard["phases"] }) {
   );
 }
 
-function Card({ m }: { m: MigrationCard }) {
+function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }) {
   const st = m.runState?.status ?? "no-events";
   const tone = TONE[st] ?? TONE["no-events"]!;
   const sc = m.scores.map((s) => s.score).filter((n): n is number => typeof n === "number");
@@ -39,7 +39,7 @@ function Card({ m }: { m: MigrationCard }) {
   const t = pendingTasks(m.counts?.tasks);
   const b = m.state?.budget;
   return (
-    <a href={`/m/${m.id}/`} className={`block rounded-xl border bg-card p-3 transition-colors hover:bg-accent/40 ${m.reachable ? tone.cls : "border-dashed border-border opacity-70"}`}>
+    <a href={`/m/${m.id}/`} onClick={onPick ? (e) => { e.preventDefault(); onPick(m.id); } : undefined} className={`block rounded-xl border bg-card p-3 transition-colors hover:bg-accent/40 ${m.reachable ? tone.cls : "border-dashed border-border opacity-70"}`}>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{m.name}</span>
         {m.kind === "remote" && <Badge variant="outline" className="text-[9px]">remote</Badge>}
@@ -80,7 +80,7 @@ function Card({ m }: { m: MigrationCard }) {
 }
 
 /** Home when the hub serves several migrations: urgent first (the server sorts), one tap into the run. */
-export function HomeScreen({ initial }: { initial: MigrationCard[] }) {
+export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPick?: (id: string) => void }) {
   const [list, setList] = useState(initial);
   useEffect(() => {
     const t = setInterval(() => void loadMigrations().then((l) => l && setList(l)), 10_000);
@@ -96,7 +96,7 @@ export function HomeScreen({ initial }: { initial: MigrationCard[] }) {
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <div key={m.id} className="anim-in"><Card m={m} /></div>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <div key={m.id} className="anim-in"><Card m={m} onPick={onPick} /></div>)}</div>
       ) : (
         <Empty>No migration configured.</Empty>
       )}

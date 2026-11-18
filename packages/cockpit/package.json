@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "daemon": "bun server/daemon.ts",
-    "build": "vite build",
+    "build": "vite build && vite build -c vite.config.mcp.ts",
     "preview": "vite preview",
     "check": "tsc --noEmit"
   },
@@ -33,6 +33,7 @@
     "tailwindcss": "^4.0.0",
     "tw-animate-css": "^1.2.5",
     "typescript": "^5.7.0",
-    "vite": "^6.0.0"
+    "vite": "^6.0.0",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

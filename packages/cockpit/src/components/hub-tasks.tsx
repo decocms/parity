@@ -1,5 +1,5 @@
 import { Badge } from "@ui/components/badge.tsx";
-import { type OwnerTask, ago, shotUrl } from "../lib/hub.ts";
+import { type OwnerTask, ago, canShots, shotUrl } from "../lib/hub.ts";
 import { Empty } from "./hub-parts.tsx";
 
 /** received → queued / deferred(reason) → in-progress → done(PR). `sent` is only what the hub knows: nobody acknowledged it yet. */
@@ -43,7 +43,7 @@ export function TasksScreen({ tasks }: { tasks: OwnerTask[] }) {
           <p className="mt-1.5 text-sm">{t.text}</p>
           {t.reason && <p className="mt-0.5 text-xs text-muted-foreground">{t.status}: {t.reason}{t.round ? ` (round ${t.round})` : ""}</p>}
           {t.selector && <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={t.selector}>{t.side} · {t.viewport} · {t.selector}</p>}
-          {t.screenshot && <a href={shotUrl(t.screenshot)} target="_blank" rel="noreferrer"><img src={shotUrl(t.screenshot)} alt="" className="mt-2 max-h-28 rounded-md border border-border" /></a>}
+          {t.screenshot && canShots() && <a href={shotUrl(t.screenshot)} target="_blank" rel="noreferrer"><img src={shotUrl(t.screenshot)} alt="" className="mt-2 max-h-28 rounded-md border border-border" /></a>}
           <div className="mt-2"><Timeline status={t.status} /></div>
         </li>
       ))}

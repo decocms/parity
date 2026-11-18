@@ -9,7 +9,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
-import { type CardDetail, addTask, ago, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
+import { type CardDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">not measured yet</span>;
 
@@ -92,11 +92,11 @@ function ProdCand({ c, prodUrl, candUrl, onSide }: { c: CardDetail; prodUrl: str
       <div className="grid gap-2 sm:grid-cols-2">
         <figure>
           <figcaption className="mb-1 text-[11px] text-muted-foreground">prod (captured at discovery)</figcaption>
-          {c.hasShot ? <img src={componentShotUrl(c.name)} alt={`${c.name} on prod`} className="max-h-48 w-full rounded-md border border-border object-contain" /> : <div className="rounded-md border border-dashed border-border p-4 text-xs">{NOT_MEASURED}</div>}
+          {c.hasShot && canShots() ? <img src={componentShotUrl(c.name)} alt={`${c.name} on prod`} className="max-h-48 w-full rounded-md border border-border object-contain" /> : <div className="rounded-md border border-dashed border-border p-4 text-xs">{NOT_MEASURED}</div>}
         </figure>
         <figure>
           <figcaption className="mb-1 text-[11px] text-muted-foreground">both sides now ({viewport})</figcaption>
-          {shot.state === "ok" ? <img src={shotUrl(shot.path)} alt="both sides" className="max-h-48 w-full rounded-md border border-border object-contain" /> : (
+          {shot.state === "ok" && canShots() ? <img src={shotUrl(shot.path)} alt="both sides" className="max-h-48 w-full rounded-md border border-border object-contain" /> : (
             <div className="rounded-md border border-dashed border-border p-4 text-xs">
               {shot.state === "taking" ? "Taking it…" : shot.state === "failed" ? <span className="text-warning">{shot.error}</span> : NOT_MEASURED}
             </div>
