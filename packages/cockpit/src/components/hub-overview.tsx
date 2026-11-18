@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { foldStatuses } from "../lib/fold.ts";
 import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText, tool } from "../lib/hub.ts";
-import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Stepper } from "./hub-parts.tsx";
+import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
+import { LoopPanel } from "./hub-loop.tsx";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
   running: { label: "RUNNING", ring: "border-success/40", dot: "bg-success animate-pulse" },
@@ -199,13 +200,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
       <StatusCard hub={hub} />
 
       <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
-        <Stepper steps={hub.phases} />
-        {hub.round && (
-          <div className="mt-3 border-t border-border pt-3">
-            <div className="mb-1.5 text-xs text-muted-foreground">This round</div>
-            <Stepper steps={hub.round.steps} />
-          </div>
-        )}
+        <LoopPanel loop={hub.loop} phase={s?.phase} />
         <div className="mt-3 border-t border-border pt-3">
           <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Now</div>
           <NowAgents agents={hub.agents} lost={hub.lostAgents} />

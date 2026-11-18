@@ -227,6 +227,9 @@ export async function proxyRequest(
     return;
   }
 
+  // Previews listen on 127.0.0.1 only; Node resolves `localhost` to ::1 first and the fetch fails.
+  if (target.hostname === "localhost") target.hostname = "127.0.0.1";
+
   // Build outbound headers from incoming, minus hop-by-hop and origin/referer
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(req.headers)) {
@@ -270,8 +273,15 @@ export async function proxyRequest(
     });
   } catch (err) {
     res.statusCode = 502;
-    res.setHeader("content-type", "text/plain");
-    res.end(`upstream fetch failed: ${(err as Error).message}`);
+    res.setHeader("content-type", "text/plain; charset=utf-8");
+    const refused = /ECONNREFUSED|fetch failed/i.test(
+      `${(err as Error).message} ${(err as { cause?: { code?: string } }).cause?.code ?? ""}`,
+    );
+    res.end(
+      refused && target.hostname === "127.0.0.1"
+        ? "Este preview não está rodando agora (a porta não responde). Escolha outro em “Ver site” ou atualize."
+        : `upstream fetch failed: ${(err as Error).message}`,
+    );
     return;
   }
 

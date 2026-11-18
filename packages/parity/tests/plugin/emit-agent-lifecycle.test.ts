@@ -83,6 +83,16 @@ describe("emit-agent-lifecycle hook", () => {
     expect(b.page).toBe("/cart"); // falls back to state.currentPage, as before
   });
 
+  it("drops a free-text currentPage: only a path is a page", () => {
+    const dir = migration();
+    writeFileSync(
+      join(dir, ".parity", "migration.json"),
+      JSON.stringify({ phase: "fix", currentPage: "none — all 12 plan pages closed (/ajuda/* closed)" }),
+    );
+    fire(dir, pre(dir));
+    expect(events(dir)[0].page).toBeUndefined();
+  });
+
   it("does not guess a component from prose or a later line", () => {
     const dir = migration();
     fire(dir, pre(dir, { prompt: "Port component=hero please\ntarget: component=footer" }));

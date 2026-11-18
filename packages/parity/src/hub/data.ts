@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
@@ -420,13 +421,20 @@ export function huntSummary(dir: string, round?: string) {
   const num = (f: string) => Number.parseInt(f.replace(/\D/g, ""), 10);
   files.sort((a, b) => num(b) - num(a));
   const rounds = files.map(num);
+  // The newest round is often an empty one (the hunt ran, found nothing yet): list every round's count,
+  // so a panel can say "round 9: 0 findings" and still offer round 8's.
+  const byRound = files.map((f) => ({
+    round: num(f),
+    found: readJson<HuntFile>(join(d, f))?.findings?.length ?? 0,
+  }));
   const pick = round ? files.find((f) => num(f) === Number(round)) : files[0];
   const data = pick ? readJson<HuntFile>(join(d, pick)) : null;
-  if (!pick || !data) return { rounds, round: null, findings: [] as unknown[] };
+  if (!pick || !data) return { rounds, byRound, round: null, findings: [] as unknown[] };
   const count = (v: unknown) =>
     Array.isArray(v) ? v.length : typeof v === "number" ? v : undefined;
   return {
     rounds,
+    byRound,
     round: num(pick),
     mode: data.mode,
     tested: data.tested,
@@ -708,12 +716,24 @@ export function hubOverview(dir: string, output = join(dir, "parity-output"), no
   const events = readEvents(dir);
   const phase = typeof base.state?.phase === "string" ? base.state.phase : undefined;
   const lastPhaseChange = [...events].reverse().find((e) => e.type === "phase-change");
+  const state = readJson<Record<string, unknown>>(join(dir, "migration.json"));
+  const summaries = roundSummaries(dir, events);
+  const phases = phaseSteps(events, phase);
   return {
     ...base,
-    phases: phaseSteps(events, phase),
+    phases,
+    loop: foldLoop({
+      dir,
+      events,
+      state,
+      queue: parseQueue(state?.queue),
+      agents: base.agents,
+      summaries,
+      setupSteps: phases,
+    }),
     round: roundSteps(phase, base.agents, base.runState.status === "stopped"),
     // How long the current step has been running: since the last phase-change.
     stepSince: lastPhaseChange?.ts ?? null,
-    summaries: roundSummaries(dir, events),
+    summaries,
   };
 }

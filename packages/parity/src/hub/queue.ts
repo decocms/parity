@@ -39,6 +39,8 @@ export interface QueueCard {
   /** The triager's plan, in order: each step carries why it is there (`phases/triage-fix.md`). */
   route?: RouteStep[];
   routeReason?: string;
+  /** The fix round that carried the card (`migration.json` writes it on triaged cards). */
+  round?: number;
 }
 
 const STATUSES: Record<string, QueueStatus> = {
@@ -107,6 +109,7 @@ export function parseQueueItem(raw: unknown): QueueCard | null {
       ? o.route.map(parseRouteStep).filter((x): x is RouteStep => !!x)
       : undefined,
     routeReason: str(o.routeReason),
+    round: typeof o.round === "number" && Number.isFinite(o.round) ? o.round : undefined,
   };
 }
 
