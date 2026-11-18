@@ -288,6 +288,10 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   conditions left out. Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
   to say which perf source ran (regressions always; optimization only on its round, and
   `skipped` with a `deferred` entry when the budget left no round to verify it).
+  Timing: run `parity time --dir .parity --round <n> --json` through `runner` first and copy
+  `wallMs`, `activeMs` and `haltMs` (`{"totalMs":..,"byReason":{..}}`) into the event as they
+  are. `unknown` in `byReason` is time nobody recorded a cause for, not work. If it prints
+  `no data` (exit 2), omit the three fields; never write 0.
   **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
   event exists for the round just closed, and logs `round-summary-missing` if it still
   does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;

@@ -68,6 +68,7 @@ describe("MCP tools", () => {
       "SET_PAGE_STATUS",
       "SET_PROVENANCE",
       "SET_STATUS",
+      "TIME",
       "TOUCH",
     ]);
   });

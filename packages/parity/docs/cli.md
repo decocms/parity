@@ -42,6 +42,7 @@
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
@@ -92,12 +93,12 @@ mounted under parity — same commands, same flags. Full reference lives there.
 ### Events the UI reads
 
 - `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp` or `reconcile`.
-- `agent-start {agent, id, task, page, component?, page?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is.
+- `agent-start {agent, id, task, page, component?, page?, round?, card?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is. `round` is `state.round` at dispatch; `card` is the id on a `card: <id>` line within the prompt's first four lines (absent, never guessed). `agent-stop` carries the same `round`/`card`; a background agent's stop (which only knows `agentId`) takes them, its `id` and a `durationMs` from the matching start.
 - `task-status {task, status, …}` — see `parity task`; still used when a comment also became a task.
 - `card-comment {task, component, page?, text, relayed, agent?}` — an owner comment on a card (`parity task add --comment --component <name>`). `relayed: true` = an agent was working on that component and the orchestrator forwarded it (`agent` names it); `false` = it waits in the card thread for the next dispatch.
 - `card-thread {component, ts, kind: "comment"|"outcome"|"verdict"|"decision", text, agent?}` — one line appended to `.parity/cards/<component-slug>.jsonl` by `parity card log`. The file is append-only, one JSON object per line (`{ts, kind, text, agent?}`); slug = lowercased component, non-alphanumerics to `-`.
 - `route-check {card, pr, missing: [step…], verdict: "ok"|"missing"|"inconclusive"}` — one per `parity route check`, run by the orchestrator before every merge.
-- `round-summary {round, score?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent.
+- `round-summary {round, score?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], wallMs?, activeMs?, haltMs?: {totalMs, byReason}, text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent. `wallMs`/`activeMs`/`haltMs` are copied from `parity time --round <n> --json`; `byReason.unknown` is a stop nobody recorded a cause for, not work.
 
 - `ref-read {agent, path}` — a subagent read a file under `skills/` (the knowledge map, a playbook or a knowledge reference). `path` is relative to the plugin root. Written by the `emit-activity` hook on `PostToolUse(Read)`; this is how a run shows which references an agent actually used.
 - `doc-lookup {agent, library}` — a subagent called Context7 (`resolve-library-id` or `query-docs`). `library` is the public library name or id only, never the query text. Written by the same hook on the Context7 tools' `PostToolUse`.
@@ -1118,6 +1119,26 @@ the probes. A long listing page costs more: the scroll is ~250 ms per viewport-h
 **What it cannot see.** It judges a page as it loads. A drawer that opens but ignores clicks, a
 cart that does not add, a menu that does not expand: anything behind an interaction is invisible
 to it. Those are `parity run`'s flows and `parity states`.
+
+## `parity time` — how long, and why it stopped
+
+```
+parity time --dir .parity [--json] [--round n] [--transcripts <dir>]
+```
+
+Reads `events.jsonl` (and the transcripts the agent events point at, for tokens). Reports wall time
+(first to last event), active time, and stopped time by reason (`usage-limit`, `auth`, `machine-down`,
+`waiting-owner`, `ci`, `crash`, `unknown`), overall, per phase and per round; work time by agent type and
+outcome (`ok`/`failed`/`unreported`: n, median, p90); tokens by agent type and by account label (the
+`token-switched` label active when the run started; the label only, never the token).
+
+Stops are painted in layers so no instant counts twice: `halt-start`/`halt-end` pairs (by `haltId`), then
+legacy `paused`/`resumed` (a usage limit), then any silence over 30 minutes between two events, as
+`unknown`, except the part covered by a finished agent run. A stop is never counted as active: a log
+with no `halt-*` events says so in `notes`. An open stop runs to the next event that is not
+bookkeeping. Exit 0 a report; 2 `no data` (missing or empty log, a single instant, or a round no event
+carries). The same JSON is the MCP tool `TIME` and the hub route `GET /api/time[?round=n]`
+(`{noData: true, reason}` when there is nothing to report).
 
 ## `parity timeline` — where did the time and tokens go?
 

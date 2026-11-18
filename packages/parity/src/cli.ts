@@ -106,6 +106,7 @@ import {
   sweepFileCommand,
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
+import { timeCommand } from "./commands/time.ts";
 import { timelineCommand } from "./commands/timeline.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
@@ -1107,6 +1108,19 @@ program
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timelineCommand(opts));
+  });
+
+program
+  .command("time")
+  .description(
+    "How long a migration took and why it stopped. From <dir>/events.jsonl: wall-clock, active and stopped hours (stops by reason: usage-limit, auth, machine-down, waiting-owner, ci, crash, unknown), per phase and round; work time by agent type and outcome (median/p90); tokens by agent and by account label. Logs without halt-* events get stops rebuilt from paused/resumed and silences over 30 min, counted `unknown`, never active. --round n gives the figures the round-summary carries (wallMs, activeMs, haltMs). Exit 0, or 2 `no data` on a missing/empty log.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
+  .option("--round <n>", "Only one round (events carrying a numeric `round`)")
+  .option("--transcripts <dir>", "A Claude Code project dir to search for transcripts when events do not point at them")
+  .option("--json", "Emit the report as JSON", false)
+  .action((opts) => {
+    process.exit(timeCommand(opts));
   });
 
 program
