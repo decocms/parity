@@ -5,7 +5,7 @@ Not a registered skill — no always-on cost.
 
 ## When it runs
 
-Only when the backend changes, and never when the intake says `scope.catalog: false` (say so in one line). That means `state.target.commerce` differs from what prod runs on
+Only when the backend changes. That means `state.target.commerce` differs from what prod runs on
 (VTEX → Nuvemshop, for example). When the backend stays the same, the products are already
 there: say so in one line and skip the phase.
 

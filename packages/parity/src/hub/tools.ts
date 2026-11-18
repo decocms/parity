@@ -7,7 +7,7 @@ import {
   eventsTail,
   huntSummary,
   listTasks,
-  overview,
+  hubOverview,
   readQuestions,
   roundText,
   roundsList,
@@ -38,7 +38,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
         "One call for the whole run: phase, round and budget, last scores and verdict, running agents, open questions, task counts, and RUN STATE — `stopped`/`stale` means the loop is not progressing and a person should look. Opens the hub view in hosts that render MCP Apps.",
       inputSchema: NONE,
       _meta: { ui: { resourceUri: HUB_UI_URI }, "ui/resourceUri": HUB_UI_URI },
-      handler: () => json(overview(dir, ctx.output)),
+      handler: () => json(hubOverview(dir, ctx.output)),
     },
     {
       name: "EVENTS_TAIL",

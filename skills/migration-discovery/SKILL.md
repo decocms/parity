@@ -23,9 +23,6 @@ end in the same place — **asking the user, inside the run contract** (`[ask:co
    (`faststore-v4` / `tanstack-deco`, i.e. `isTarget: true`), it is NOT the source.
    Keep climbing.
 2. `--source <dir>` from the invocation, or `state.source.repo` from a previous run.
-   The intake's `source.dir` (`.parity/intake.json`) counts as an invocation `--source`: the
-   launcher cloned it read-only. It is still run through `scout detect-source`, and the cut
-   commit is still recorded.
 3. **Siblings on disk** — the source repo most often sits one directory up from the
    target. Via `runner`:
    ```bash
@@ -97,9 +94,6 @@ IO storefront) — NOT the target's own staging. When the target repo is already
 that as `prod` compares the candidate against itself → a meaningless high score.
 
 Ask `scout` with `task: "find-prod-url"`. Check in order:
-0. `site.prodUrl` in `.parity/intake.json`, when present and valid — it is required there, so
-   an intake always answers this and the rest of the list is skipped (the config-smell
-   check below still applies).
 1. `discovery.config.js` → `prod` preset `storeUrl` — **but reject it if the host
    is the target's own staging** (`*.vtex.app` / `*.myvtex.com` / `*.deco.site` /
    `*.workers.dev`); that is the candidate, not the legacy source.

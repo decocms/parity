@@ -147,6 +147,45 @@ describe("parity hub serves the cockpit app", () => {
     });
   });
 
+  describe("/api/shot and /api/hub", () => {
+    const post = (url: string, body: unknown, headers: Record<string, string> = bearer) =>
+      fetch(`${url}/api/shot`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    it("401 without the token", async () => {
+      const url = await start();
+      expect((await post(url, {}, {})).status).toBe(401);
+      expect((await fetch(`${url}/api/hub`)).status).toBe(401);
+      expect((await fetch(`${url}/hub-shots/s-x.png`)).status).toBe(401);
+    });
+    it("takes no screenshot of a host outside the allow-list, nor with a bad viewport", async () => {
+      const url = await start();
+      const ok = { url: `${prod.origin}/` };
+      expect((await post(url, { prod: ok, cand: { url: other.origin }, viewport: "desktop" })).status).toBe(400);
+      expect((await post(url, { prod: ok, cand: { url: `${cand.origin}/` }, viewport: "huge" })).status).toBe(400);
+      expect((await post(url, { prod: ok, viewport: "desktop" })).status).toBe(400);
+      expect(other.seen).toEqual([]);
+      expect(existsSync(join(dir, "hub-shots"))).toBe(false);
+    });
+    it("serves only s-*.png from hub-shots, by name", async () => {
+      mkdirSync(join(dir, "hub-shots"));
+      writeFileSync(join(dir, "hub-shots", "s-ok.png"), "png-bytes");
+      writeFileSync(join(dir, "hub-shots", "notes.txt"), "private");
+      const url = await start();
+      expect(await (await fetch(`${url}/hub-shots/s-ok.png`, { headers: bearer })).text()).toBe("png-bytes");
+      expect((await fetch(`${url}/hub-shots/notes.txt`, { headers: bearer })).status).toBe(404);
+      expect((await fetch(`${url}/hub-shots/..%2Fmigration.json`, { headers: bearer })).status).toBe(404);
+    });
+    it("/api/hub answers with the run position", async () => {
+      const url = await start();
+      const o = await (await fetch(`${url}/api/hub`, { headers: bearer })).json();
+      expect(o.phases.find((p: { state: string }) => p.state === "current")?.id).toBe("fix");
+      expect(Array.isArray(o.summaries)).toBe(true);
+    });
+  });
+
   describe("routes", () => {
     it("answers the read routes the app calls", async () => {
       const url = await start();

@@ -1,0 +1,238 @@
+/**
+ * The hub's client. Every request goes through `base()`: the app is served either at `/` (one
+ * migration) or under `/m/<id>/` (several), and the same screens must work in both.
+ *
+ * Reads are plain GETs; the only writes are `TASK_ADD`, `ANSWER_QUESTION` (through the hub's tool
+ * route) and `POST /api/shot` — the hub has no other route that changes anything.
+ */
+export const base = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
+
+async function get<T>(path: string): Promise<T | null> {
+  try {
+    const r = await fetch(`${base()}${path}`);
+    return r.ok ? ((await r.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface HubEvent {
+  ts: string;
+  type: string;
+  [k: string]: unknown;
+}
+
+export interface PhaseStep {
+  id: string;
+  label: string;
+  state: "done" | "current" | "skipped" | "upcoming";
+}
+export interface RoundStep {
+  id: string;
+  label: string;
+  state: "done" | "current" | "upcoming";
+}
+export interface Agent {
+  agent: string;
+  task: string;
+  page?: string;
+  component?: string;
+  startedAt: string;
+  ageMin: number;
+}
+export interface RoundSummary {
+  round: number;
+  from: "event" | "file";
+  ts?: string;
+  score?: number;
+  scoreDelta?: number;
+  golden?: string;
+  prs?: Array<{ n: number; title?: string }>;
+  cardsClosed?: number;
+  cardsOpened?: number;
+  hunt?: { tested?: number; found?: number; filed?: number };
+  decisions?: Array<{ surface: string; decision: string }>;
+  deferred?: Array<{ item: string; reason: string }>;
+  next?: string[];
+  text?: string;
+  file?: string;
+}
+export interface HubOverview {
+  hasState: boolean;
+  state: {
+    phase?: string;
+    stage?: string;
+    round?: number;
+    budget?: { fixRounds?: number; used?: number };
+    currentPage?: string;
+    target?: string;
+    pagesClosed?: number;
+  } | null;
+  runState: {
+    status: "running" | "waiting" | "paused" | "stopped" | "no-events";
+    lastEventAt: string | null;
+    ageMin: number | null;
+    reason: string | null;
+    waitingFor?: { agent: string; task: string; ageMin: number };
+  };
+  scores: Array<{ ts: string; page?: string; score?: number; trend?: string }>;
+  verdict: { status?: string; score?: number } | null;
+  agents: Agent[];
+  /** Starts whose session ended: counted, never listed as running. */
+  lostAgents: number;
+  counts: { queue: number; openQuestions: number; tasks: Record<string, number> };
+  phases: PhaseStep[];
+  round: { steps: RoundStep[]; current: string } | null;
+  stepSince: string | null;
+  summaries: RoundSummary[];
+}
+
+export interface Progress {
+  components: {
+    total: number;
+    byStatus: Record<string, number>;
+    settled: string[];
+    accepted: { asIs: string[]; upgrade: string[] };
+    settledByStatus: { done: string[]; skipped: string[]; vanished: string[] };
+    remaining: Array<{ name: string; status: string }>;
+  };
+  pages: { total: number; byStatus: Record<string, number> };
+}
+export interface PlanOverview {
+  source: { prodUrl: string | null };
+  target: { name: string | null };
+  progress: Progress | null;
+  pages: Array<{ path: string; kind: string; status: string }>;
+  components: Array<{ name: string; scope: string; status: string; verified: "pass" | "fail" | "inconclusive" | null }>;
+}
+export interface LibComponent {
+  name: string;
+  scope: string;
+  status: string | null;
+  disposition: string;
+  liveType: string | null;
+  selector: string | null;
+  pages: string[];
+}
+export interface OwnerTask {
+  id: string;
+  ts: string;
+  text: string;
+  via?: string;
+  status: string;
+  round?: number;
+  reason?: string;
+  pr?: number;
+  agent?: string;
+  component?: string;
+  page?: string;
+  selector?: string;
+  side?: string;
+  viewport?: string;
+  screenshot?: string;
+}
+export interface Question {
+  id: string;
+  status?: string;
+  question?: string;
+  options?: string[];
+  applied?: string;
+  blocks?: string;
+}
+
+export const loadContext = () => get<{ prodUrl: string | null; candUrl: string | null; hasPlan: boolean }>("/api/context");
+export const loadHub = () => get<HubOverview>("/api/hub");
+export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
+export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
+export const loadRoundText = async (name: string) => {
+  try {
+    const r = await fetch(`${base()}/api/rounds/${encodeURIComponent(name)}`);
+    return r.ok ? await r.text() : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Live events (SSE). Returns an unsubscribe; EventSource reconnects by itself. */
+export function subscribeEvents(onEvent: (e: HubEvent) => void): () => void {
+  if (typeof EventSource === "undefined") return () => {};
+  const es = new EventSource(`${base()}/events`);
+  es.onmessage = (m) => {
+    try {
+      onEvent(JSON.parse(m.data) as HubEvent);
+    } catch {
+      /* keep-alive */
+    }
+  };
+  return () => es.close();
+}
+
+/** Call a hub tool; the parsed JSON on success, `{error}` otherwise. */
+export async function tool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T | { error: string }> {
+  try {
+    const r = await fetch(`${base()}/api/tool/${name}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    if (!r.ok) return { error: `HTTP ${r.status}` };
+    const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
+    const text = out.content?.[0]?.text ?? "";
+    if (out.isError) return { error: text || "failed" };
+    return JSON.parse(text) as T;
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
+export const loadTasks = async () => {
+  const r = await tool<OwnerTask[]>("TASK_LIST");
+  return Array.isArray(r) ? r : [];
+};
+export const loadQuestions = async () => {
+  const r = await tool<Question[] | { questions?: Question[] }>("QUESTIONS");
+  const list = Array.isArray(r) ? r : "questions" in (r as object) ? (r as { questions?: Question[] }).questions : [];
+  return list ?? [];
+};
+
+export interface TaskInput {
+  text: string;
+  component?: string;
+  page?: string;
+  selector?: string;
+  side?: "prod" | "cand";
+  viewport?: string;
+  screenshot?: string;
+}
+export const addTask = (t: TaskInput) => tool<{ ok: boolean; id: string }>("TASK_ADD", { ...t });
+
+export async function takeShot(body: {
+  prod: { url: string; selector?: string };
+  cand: { url: string; selector?: string };
+  viewport: string;
+}): Promise<{ screenshot: string } | { error: string }> {
+  try {
+    const r = await fetch(`${base()}/api/shot`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const b = await r.json();
+    return r.ok ? b : { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
+export const shotUrl = (path: string) => `${base()}/${path}`;
+
+/** `3m`, `2h 10m`, `4d` — how long ago / how long it has been going. */
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "—";
+  const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return `${Math.floor(m / 1440)}d`;
+}

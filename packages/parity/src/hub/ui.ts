@@ -20,7 +20,7 @@ export const HUB_HTML = `<!doctype html>
 main{max-width:720px;margin:0 auto}h1{font-size:17px;margin:14px 0 8px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:0 0 8px}
 section,details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
 summary{cursor:pointer;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);min-height:24px}
-.alert{border-color:var(--bad);background:#3b1219;font-weight:600}.alert.warn{border-color:var(--warn);background:#2d2208}
+.alert{border-color:var(--bad);background:#3b1219;font-weight:600}.alert.warn{border-color:var(--warn);background:#2d2208}.alert.wait{border-color:var(--line);background:var(--card);font-weight:400}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.k{color:var(--dim)}.big{font-size:30px;font-weight:700}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:12px}
 .high,.critical,.bad{color:var(--bad)}.medium,.warn{color:var(--warn)}.low,.ok{color:var(--ok)}
@@ -28,16 +28,21 @@ summary{cursor:pointer;font-size:13px;text-transform:uppercase;letter-spacing:.0
 .t{color:var(--dim);font-size:12px}textarea,input,select{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
 button{background:var(--acc);color:#04111f;border:0;border-radius:8px;padding:10px 14px;font:inherit;font-weight:600;min-height:44px}button.alt{background:var(--line);color:var(--fg)}
 #events,#questions,#tasks,#agents{max-height:70vh;overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0;max-height:60vh;overflow:auto}.err{color:var(--bad)}
+.steps{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.step{flex:none;padding:3px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px;color:var(--dim)}
+.step.current{border-color:var(--acc);color:var(--fg);font-weight:700}.step.done{border-color:var(--ok);color:var(--ok)}.step.skipped{text-decoration:line-through;opacity:.5}
+.rc{padding:10px 0;border-top:1px solid var(--line)}.rc:first-child{border-top:0}
 </style></head><body><main>
 <h1>parity hub <span id="live" class="t"></span></h1>
 <div id="alert"></div>
 <section><div id="head">loading…</div></section>
+<section><h2>Where the run is</h2><div id="steps" class="steps"></div><div id="rsteps" class="steps" style="margin-top:6px"></div><div id="stepnote" class="t"></div></section>
 <section><h2>Owner tasks</h2>
 <textarea id="task" rows="3" maxlength="8000" placeholder="What should the run do? It decides the round and tells you why."></textarea>
 <div class="row" style="margin-top:8px"><button id="send">Send to the run</button><span id="sent" class="t"></span></div>
 <div id="tasks"></div></section>
 <section><h2>Parked questions</h2><div id="questions"></div></section>
 <section><h2>Agents running</h2><div id="agents"></div></section>
+<section><h2>Rounds</h2><div id="summaries"></div></section>
 <section><h2>Events <label class="t"><input type="checkbox" id="all" style="width:auto"> include noise</label></h2><div id="events"></div></section>
 <details><summary>Rounds</summary><div id="rounds"></div><pre id="roundText"></pre></details>
 <details><summary>Hunter findings</summary><div id="hunt"></div></details>
@@ -77,8 +82,8 @@ function renderHead(o) {
   var rs = o.runState, s = o.state || {}, kids = [];
   var a = $("alert"); a.replaceChildren();
   if (rs.status !== "running") {
-    var d = h("section", "alert" + (rs.status === "stale" ? " warn" : ""), "RUN " + rs.status.toUpperCase() + " — " + (rs.reason || ""));
-    a.appendChild(d);
+    var kind = { stopped: ["", "RUN STOPPED"], "no-events": ["", "NO EVENTS YET"], paused: [" warn", "PAUSED"], waiting: [" wait", "WAITING"] }[rs.status] || [" warn", rs.status.toUpperCase()];
+    a.appendChild(h("section", "alert" + kind[0], kind[1] + " — " + (rs.reason || "")));
   }
   var r1 = h("div", "row");
   r1.append(h("span", "pill", s.phase || "no state"), h("span", "k", "stage " + (s.stage || "-")), h("span", "k", "round " + (s.round == null ? "-" : s.round) + (s.budget ? " / budget " + s.budget.used + " of " + s.budget.fixRounds : "")));
@@ -89,6 +94,31 @@ function renderHead(o) {
   var cp = h("div", "t", (s.currentPage || "").slice(0, 160));
   var live = h("div", "t", "last event " + (rs.lastEventAt ? ago(rs.lastEventAt) : "never") + " · " + o.counts.openQuestions + " open question(s) · queue " + o.counts.queue);
   put("head", r1, r2, trail, v || h("span"), cp, live);
+}
+
+function renderSteps(o) {
+  var mk = function (list) { return list.map(function (p) { return h("span", "step " + p.state, p.label + (p.state === "done" ? " ✓" : "")); }); };
+  put("steps", ...mk(o.phases || []));
+  put("rsteps", ...(o.round ? mk(o.round.steps) : []));
+  put("stepnote", h("span", "", o.stepSince ? "this step running since " + ago(o.stepSince) : ""));
+}
+
+function renderSummaries(list) {
+  if (!list || !list.length) return put("summaries", h("div", "t", "no round has closed yet"));
+  put("summaries", ...list.slice(0, 10).map(function (r) {
+    var d = h("div", "rc"), d1 = r.scoreDelta == null ? "" : " (" + (r.scoreDelta >= 0 ? "+" : "") + r.scoreDelta + ")";
+    d.append(h("div", "", "Round " + r.round + (r.score == null ? "" : " — score " + r.score + d1)));
+    if (r.text) d.append(h("div", "t", r.text.slice(0, 600)));
+    var bits = [];
+    if (r.prs && r.prs.length) bits.push("PRs " + r.prs.map(function (p) { return "#" + p.n; }).join(" "));
+    if (r.cardsClosed != null || r.cardsOpened != null) bits.push("cards closed " + (r.cardsClosed || 0) + " / opened " + (r.cardsOpened || 0));
+    if (r.hunt) bits.push("hunter " + (r.hunt.found || 0) + " found, " + (r.hunt.filed || 0) + " filed");
+    if (bits.length) d.append(h("div", "t", bits.join(" · ")));
+    (r.deferred || []).forEach(function (x) { d.append(h("div", "t", "deferred: " + x.item + " — " + x.reason)); });
+    if (r.next && r.next.length) d.append(h("div", "t", "next: " + r.next.slice(0, 3).join(" · ")));
+    if (r.file) { var b = h("button", "alt", "full " + r.file); b.style.marginTop = "6px"; b.onclick = function () { call("ROUNDS", { name: r.file }).then(function (t) { $("roundText").textContent = t; }); }; d.append(b); }
+    return d;
+  }));
 }
 
 function renderTasks(list) {
@@ -119,12 +149,12 @@ function renderQuestions(qs) {
   }));
 }
 
-function renderAgents(as) {
-  if (!as.length) return put("agents", h("div", "t", "none"));
+function renderAgents(as, lost) {
+  if (!as.length) return put("agents", h("div", "t", "none" + (lost ? " · " + lost + " lost (session ended)" : "")));
   put("agents", ...as.map(function (a) {
-    var d = h("div", "item"); d.append(h("div", "", a.agent + " — " + a.task), h("div", "t" + (a.suspect ? " warn" : ""), a.ageMin + " min" + (a.suspect ? " (stop never logged?)" : "") + (a.page ? " · " + a.page : "")));
+    var d = h("div", "item"); d.append(h("div", "", a.agent + (a.component ? " [" + a.component + "]" : "") + " — " + a.task), h("div", "t", a.ageMin + " min" + (a.page ? " · " + a.page : "")));
     return d;
-  }));
+  }).concat(lost ? [h("div", "t", lost + " lost (session ended)")] : []));
 }
 
 function eventLine(e) {
@@ -158,7 +188,7 @@ var busy = false;
 function refresh() {
   if (busy) return; busy = true;
   Promise.all([
-    call("RUN_OVERVIEW").then(function (o) { renderHead(o); renderAgents(o.agents); }, function (e) { fail("head", e); }),
+    call("RUN_OVERVIEW").then(function (o) { renderHead(o); renderSteps(o); renderSummaries(o.summaries); renderAgents(o.agents, o.lostAgents); }, function (e) { fail("head", e); }),
     call("TASK_LIST").then(renderTasks, function (e) { fail("tasks", e); }),
     call("QUESTIONS").then(renderQuestions, function (e) { fail("questions", e); }),
     call("EVENTS_TAIL", { limit: 40, all: $("all").checked }).then(renderEvents, function (e) { fail("events", e); }),

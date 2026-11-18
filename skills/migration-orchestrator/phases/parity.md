@@ -194,11 +194,3 @@ record, which is the baseline the monthly `/parity:sweep` trends against (the
 trend matches by host, so run this against the URL that goes live when it already
 serves the candidate, and say so when it does not). Then the next phase
 (`source-drift`, then `done`).
-
-### Go-live
-Actions have been off since `repo-setup` (`target.actions: "disabled"`), so the
-scaffolded CI workflows have never run. When the site goes live, the checklist
-carries: **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions
--F enabled=true`, via `runner`). `[ask:hard-stop]` park it as a user decision, unless
-`autonomy.authorized` holds `enable-actions:<repo>`; then do it, citing the contract,
-and set `target.actions: "enabled"`. List it in the final report either way.

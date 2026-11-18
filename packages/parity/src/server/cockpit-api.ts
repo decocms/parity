@@ -175,6 +175,11 @@ export function cockpitApi(
           origin: c.origin ?? null,
           status: c.status ?? null,
           disposition: disposition(c),
+          // What a click on the page is resolved against: the section type the page declares
+          // (`data-section`), the captured selector, and where the component appears.
+          liveType: c.liveType ?? null,
+          selector: c.reference?.selector ?? c.selector ?? null,
+          pages: (plan?.pages ?? []).filter((p) => p.components?.includes(c.name)).map((p) => p.path),
         })),
       };
     }

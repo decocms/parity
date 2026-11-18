@@ -18,8 +18,6 @@ import { pairRuns, parseEvents } from "../timeline/compute.ts";
  * question — in the formats the hook and `/parity:decide` already read.
  */
 
-/** No event for this long while the run claims to be going is an alert in itself. */
-const STALE_MINUTES = 30;
 
 /**
  * Event types that say the run stopped on its own. After one of these the next
@@ -93,13 +91,50 @@ export function eventsTail(dir: string, opts: { limit?: number; all?: boolean } 
 }
 
 export interface RunState {
-  status: "running" | "stale" | "stopped" | "no-events";
+  /**
+   * `running`: real activity lately. `waiting`: the orchestrator ended its turn on purpose until a
+   * background agent reports — neutral, not an alert. `paused`: a usage limit, resumes by itself.
+   * `stopped`: needs a person (or a restart). `no-events`: the log is empty.
+   */
+  status: "running" | "waiting" | "paused" | "stopped" | "no-events";
   lastEventAt: string | null;
   ageMin: number | null;
-  /** Why the alert is up — null while running. */
+  /** Plain words for why the run is not simply running; never a raw timestamp. Null while running. */
   reason: string | null;
+  /** For `waiting`: the agent the turn is waiting on. */
+  waitingFor?: { agent: string; task: string; ageMin: number };
 }
 
+/** Quiet this long with no stop marker still reads as running (an agent can think a while). */
+const ACTIVE_MINUTES = 20;
+
+const STOP_REASONS: Record<string, string> = {
+  "background-work": "waiting for a background agent",
+  stalled: "no progress in several turns",
+  "no-progress": "no progress in several turns",
+  "fix-round-budget": "round budget spent",
+  "parked-only": "only parked questions are left — it needs you",
+  "not-autonomous": "the run contract was never confirmed",
+  "foreign-reentry": "stopped by a session it did not start",
+  "resume-gave-up": "gave up waiting for the usage limit to clear",
+  "stale-background": "a background agent went silent",
+};
+
+/** One plain sentence for a stop-like event (`loop-stop {reason}`, `stalled`, `run-parked {reason}` …). */
+function stopSentence(e: MigrationEvent): string {
+  const raw = typeof e.reason === "string" ? e.reason : "";
+  if (e.type === "loop-stop") return STOP_REASONS[raw] ?? (raw ? `stopped: ${raw}` : "the loop stopped");
+  if (e.type === "run-parked") return `parked${raw ? `: ${raw}` : ""} — it needs you`;
+  if (e.type === "resume-gave-up") return `${STOP_REASONS["resume-gave-up"]}${raw ? ` (${raw})` : ""}`;
+  return STOP_REASONS[e.type] ?? (raw || e.type);
+}
+
+/**
+ * Where the run really is, read from the log the way the orchestrator writes it. A `loop-stop`
+ * with `background-work` is the orchestrator ending its turn to WAIT for an agent, so a log that
+ * continues past it (work, agent-stop…) is a run that is fine; only a stop that is still the last
+ * relevant thing, with nothing alive behind it, is an alert.
+ */
 export function runState(events: MigrationEvent[], now = Date.now()): RunState {
   const last = events[events.length - 1];
   if (!last)
@@ -109,34 +144,99 @@ export function runState(events: MigrationEvent[], now = Date.now()): RunState {
       ageMin: null,
       reason: "events.jsonl is empty or missing",
     };
-  const ageMin = Math.round((now - Date.parse(last.ts)) / 60000);
-  const base = { lastEventAt: last.ts, ageMin };
-  const meaningful = [...events].reverse().find((e) => !TAIL_TYPES.has(e.type));
-  if (meaningful && STOP_TYPES.has(meaningful.type)) {
-    const why = typeof meaningful.reason === "string" ? `: ${meaningful.reason}` : "";
-    return { status: "stopped", ...base, reason: `${meaningful.type}${why} (${meaningful.ts})` };
+  const at = (e: MigrationEvent) => Date.parse(e.ts);
+  const min = (ms: number) => Math.max(0, Math.round(ms / 60000));
+  const base = { lastEventAt: last.ts, ageMin: min(now - at(last)) };
+
+  const lastIdx = (f: (e: MigrationEvent) => boolean) => {
+    for (let i = events.length - 1; i >= 0; i--) if (f(events[i] as MigrationEvent)) return i;
+    return -1;
+  };
+  const isStop = (e: MigrationEvent) => STOP_TYPES.has(e.type) || e.type === "resume-gave-up";
+  const isWait = (e: MigrationEvent) => e.type === "loop-stop" && e.reason === "background-work";
+  const stopIdx = lastIdx((e) => isStop(e) && e.type !== "paused");
+
+  // PAUSED: a `paused` nothing has answered (`resumed`) or worked past.
+  const pausedIdx = lastIdx((e) => e.type === "paused");
+  if (pausedIdx >= 0 && pausedIdx > lastIdx((e) => e.type === "resumed")) {
+    const after = events.slice(pausedIdx + 1);
+    if (!after.some((e) => !TAIL_TYPES.has(e.type) && !isStop(e))) {
+      const p = events[pausedIdx] as MigrationEvent;
+      const until = [p.resetAt, p.resetsAt, p.until, p.reset].find((v) => typeof v === "string") as string | undefined;
+      return {
+        status: "paused",
+        ...base,
+        reason: `paused on the account's usage limit${until ? ` until ${until}` : "; it resumes by itself when the limit clears"}`,
+      };
+    }
   }
-  if (ageMin > STALE_MINUTES) {
-    return { status: "stale", ...base, reason: `no event for ${ageMin} min` };
+
+  // Activity = anything that is not a stop marker. After a hard stop the agent bookkeeping that
+  // trails it is not the run coming back; after a background-work wait it IS (the agent reporting).
+  const stop = stopIdx >= 0 ? (events[stopIdx] as MigrationEvent) : null;
+  const waiting = stop ? isWait(stop) : false;
+  const isActivity = (e: MigrationEvent) =>
+    !isStop(e) && e.type !== "paused" && (waiting || !TAIL_TYPES.has(e.type));
+  const actIdx = lastIdx(isActivity);
+  const act = actIdx >= 0 ? (events[actIdx] as MigrationEvent) : null;
+
+  if (stop && stopIdx > actIdx) {
+    if (waiting) {
+      const open = runningAgents(events, now).running;
+      const on = open[open.length - 1];
+      if (on) {
+        return {
+          status: "waiting",
+          ...base,
+          reason: `waiting for ${on.agent}${on.task ? ` (${on.task.slice(0, 80)})` : ""} · ${on.ageMin} min`,
+          waitingFor: { agent: on.agent, task: on.task, ageMin: on.ageMin },
+        };
+      }
+      // Waiting on nobody: the wake-up never comes. Give it the grace window, then call it.
+      if (act && now - at(act) <= ACTIVE_MINUTES * 60000) return { status: "running", ...base, reason: null };
+      return { status: "stopped", ...base, reason: "waited for a background agent that is no longer running" };
+    }
+    return { status: "stopped", ...base, reason: stopSentence(stop) };
+  }
+
+  if (act && now - at(act) <= ACTIVE_MINUTES * 60000) return { status: "running", ...base, reason: null };
+  if (now - at(last) > ACTIVE_MINUTES * 2 * 60000) {
+    return { status: "stopped", ...base, reason: `no activity for ${base.ageMin} min` };
   }
   return { status: "running", ...base, reason: null };
 }
 
-const OPEN_RUN_MAX_MIN = 6 * 60;
+/**
+ * An unmatched `agent-start` with no stop is only a running agent if its session is the one that is
+ * live NOW and it is younger than this. Anything else is a ghost: its session died (a usage limit,
+ * a crash) and the stop was never written. Same numbers and rule as the Stop hook
+ * (`hooks/lib/loop.mjs`: `AGENT_STALE_MS`, `liveAgent`), restated here because the published CLI
+ * cannot import the plugin's hooks; the two must agree or the hub says "running" about agents the
+ * loop already ignores.
+ */
+const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
 function runningAgents(events: MigrationEvent[], now = Date.now()) {
-  return pairRuns(events)
-    .runs.filter((r) => r.stopMs === undefined)
-    .map((r) => ({
-      agent: r.agent,
-      task: r.task.slice(0, 160),
-      page: r.page?.slice(0, 80),
-      startedAt: new Date(r.startMs).toISOString(),
-      ageMin: Math.round((now - r.startMs) / 60000),
-      // An agent whose stop was never logged looks identical to one still
-      // working; flag the implausible ones instead of showing them as live.
-      suspect: (now - r.startMs) / 60000 > OPEN_RUN_MAX_MIN,
-    }));
+  // The live session is whoever wrote the newest event that names one.
+  const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
+    | string
+    | undefined;
+  const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
+  const live = (r: (typeof open)[number]) =>
+    (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+  const shape = (r: (typeof open)[number]) => ({
+    agent: r.agent,
+    task: r.task.slice(0, 160),
+    page: r.page?.slice(0, 80),
+    component: r.component?.slice(0, 120),
+    startedAt: new Date(r.startMs).toISOString(),
+    ageMin: Math.round((now - r.startMs) / 60000),
+  });
+  return {
+    running: open.filter(live).map(shape),
+    /** Starts from a session that ended (or older than the bound): never listed as running. */
+    lost: open.filter((r) => !live(r)).map(shape),
+  };
 }
 
 // --- questions ------------------------------------------------------------
@@ -383,6 +483,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
   } catch {
     /* a run dir without a readable report is "no verdict", not an error */
   }
+  const agents = runningAgents(events, now);
   const tasks = listTasks(dir, events);
   const byStatus: Record<string, number> = {};
   for (const t of tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
@@ -402,7 +503,8 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     runState: runState(events, now),
     scores,
     verdict,
-    agents: runningAgents(events, now),
+    agents: agents.running,
+    lostAgents: agents.lost.length,
     counts: {
       queue: Array.isArray(state?.queue) ? state.queue.length : 0,
       openQuestions: openQuestions(dir).length,
@@ -413,3 +515,203 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
 }
 
 export const dirExists = (dir: string) => existsSync(dir) && statSync(dir).isDirectory();
+
+// --- the run's position: phase stepper, round stepper, round summaries ---------------------
+
+/**
+ * The migration spine, in the orchestrator's order (SKILL.md "phase router"). A step can stand
+ * for several phases that are one stretch of work to a reader: `transpile` is part of the port.
+ */
+const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
+  { id: "discovery", label: "discovery", members: ["discovery"] },
+  { id: "reconcile", label: "reconcile", members: ["reconcile", "client-notes"] },
+  { id: "repo-setup", label: "repo-setup", members: ["repo-setup"] },
+  { id: "template-bootstrap", label: "template", members: ["template-bootstrap"] },
+  { id: "workflows", label: "workflows", members: ["workflows"] },
+  { id: "porting", label: "port", members: ["transpile", "migrate-script", "porting", "content", "catalog"] },
+  { id: "build-green", label: "build-green", members: ["build-green"] },
+  { id: "nav-strategy", label: "nav-strategy", members: ["nav-strategy"] },
+  { id: "triage", label: "triage", members: ["triage"] },
+  { id: "fix", label: "fix", members: ["fix", "stack-review"] },
+  { id: "parity", label: "parity", members: ["parity"] },
+  { id: "performance", label: "performance", members: ["performance"] },
+  { id: "benchmark", label: "benchmark", members: ["benchmark"] },
+  { id: "qa-sweep", label: "qa-sweep", members: ["qa-sweep"] },
+  { id: "source-drift", label: "source-drift", members: ["source-drift"] },
+  { id: "done", label: "done", members: ["done"] },
+];
+
+export interface PhaseStep {
+  id: string;
+  label: string;
+  /** `current`; `done` = a phase-change event entered it; `skipped` = passed over; else `upcoming`. */
+  state: "done" | "current" | "skipped" | "upcoming";
+}
+
+/**
+ * `phase-change` events are sparse (one per transition the orchestrator remembered to emit), so
+ * "done" means "an event entered it" and a step before the furthest one reached with no event is
+ * `skipped`, not assumed done: the stepper says what the log says.
+ */
+export function phaseSteps(events: MigrationEvent[], current: string | undefined): PhaseStep[] {
+  const steps = PHASE_STEPS.map((s) => ({ ...s }));
+  const idxOf = (phase: string) => steps.findIndex((s) => s.members.includes(phase));
+  const visited = new Set<number>();
+  for (const e of events) {
+    if (e.type !== "phase-change" || typeof e.phase !== "string") continue;
+    const i = idxOf(e.phase);
+    if (i >= 0) visited.add(i);
+  }
+  let cur = current ? idxOf(current) : -1;
+  const out = steps.map((s) => ({ id: s.id, label: s.label }));
+  if (current && cur < 0) {
+    out.push({ id: current, label: current });
+    cur = out.length - 1;
+  }
+  const furthest = Math.max(cur, ...visited);
+  return out.map((s, i) => ({
+    ...s,
+    state:
+      i === cur ? "current" : visited.has(i) ? "done" : i < furthest ? "skipped" : "upcoming",
+  }));
+}
+
+export interface RoundStep {
+  id: "triage" | "fix" | "measure" | "hunt" | "handover";
+  label: string;
+  state: "done" | "current" | "upcoming";
+}
+
+const ROUND_STEPS: Array<[RoundStep["id"], string]> = [
+  ["triage", "triage"],
+  ["fix", "fix"],
+  ["measure", "closing measurement"],
+  ["hunt", "hunt"],
+  ["handover", "handover / next round"],
+];
+
+/**
+ * Where inside a triage → fix → measure → hunt → handover round the run is, from the phase and
+ * the running agents. Null outside the loop (no fix round to show a stepper for). The hunt has no
+ * phase of its own, so it is read from a running agent named for it; `handover` from the
+ * orchestrator parking between rounds.
+ */
+export function roundSteps(
+  phase: string | undefined,
+  agents: Array<{ agent: string }>,
+  stopped: boolean,
+): { steps: RoundStep[]; current: RoundStep["id"] } | null {
+  let cur: RoundStep["id"] | null = null;
+  if (phase === "triage") cur = "triage";
+  else if (phase === "fix" || phase === "stack-review") cur = "fix";
+  else if (phase === "parity" || phase === "performance" || phase === "benchmark") cur = "measure";
+  else if (phase === "qa-sweep") cur = "hunt";
+  if (!cur) return null;
+  if (agents.some((a) => /hunt/i.test(a.agent))) cur = "hunt";
+  else if (stopped && cur === "measure") cur = "handover";
+  const at = ROUND_STEPS.findIndex(([id]) => id === cur);
+  return {
+    current: cur,
+    steps: ROUND_STEPS.map(([id, label], i) => ({
+      id,
+      label,
+      state: i < at ? "done" : i === at ? "current" : "upcoming",
+    })),
+  };
+}
+
+export interface RoundSummary {
+  round: number;
+  /** `event` = the orchestrator's `round-summary`; `file` = only rounds/<n>.md exists. */
+  from: "event" | "file";
+  ts?: string;
+  score?: number;
+  scoreDelta?: number;
+  golden?: string;
+  prs?: Array<{ n: number; title?: string }>;
+  cardsClosed?: number;
+  cardsOpened?: number;
+  hunt?: { tested?: number; found?: number; filed?: number };
+  decisions?: Array<{ surface: string; decision: string }>;
+  deferred?: Array<{ item: string; reason: string }>;
+  next?: string[];
+  text?: string;
+  /** rounds/ file that holds the full text. */
+  file?: string;
+}
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const strs = <T>(v: unknown, pick: (x: Record<string, unknown>) => T | null): T[] =>
+  Array.isArray(v)
+    ? v
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+        .map(pick)
+        .filter((x): x is T => x !== null)
+    : [];
+
+/** One card per round, newest first: the event when there is one, else the round's markdown. */
+export function roundSummaries(dir: string, events = readEvents(dir)): RoundSummary[] {
+  const files = new Set(listDir(join(dir, "rounds"), ".md"));
+  const byRound = new Map<number, RoundSummary>();
+  for (const e of events) {
+    if (e.type !== "round-summary") continue;
+    const round = num(e.round);
+    if (round === undefined) continue;
+    const hunt = e.hunt && typeof e.hunt === "object" ? (e.hunt as Record<string, unknown>) : null;
+    byRound.set(round, {
+      round,
+      from: "event",
+      ts: e.ts,
+      score: num(e.score),
+      scoreDelta: num(e.scoreDelta),
+      golden: typeof e.golden === "string" ? e.golden : undefined,
+      prs: strs(e.prs, (p) =>
+        num(p.n) === undefined
+          ? null
+          : { n: p.n as number, title: typeof p.title === "string" ? p.title : undefined },
+      ),
+      cardsClosed: num(e.cardsClosed),
+      cardsOpened: num(e.cardsOpened),
+      hunt: hunt
+        ? { tested: num(hunt.tested), found: num(hunt.found), filed: num(hunt.filed) }
+        : undefined,
+      decisions: strs(e.decisions, (d) =>
+        typeof d.decision === "string"
+          ? { surface: typeof d.surface === "string" ? d.surface : "", decision: d.decision }
+          : null,
+      ),
+      deferred: strs(e.deferred, (d) =>
+        typeof d.item === "string"
+          ? { item: d.item, reason: typeof d.reason === "string" ? d.reason : "" }
+          : null,
+      ),
+      next: Array.isArray(e.next) ? e.next.filter((x): x is string => typeof x === "string") : [],
+      text: typeof e.text === "string" ? e.text : undefined,
+      file: files.has(`${round}.md`) ? `${round}.md` : undefined,
+    });
+  }
+  for (const f of files) {
+    const m = /^(\d+)\.md$/.exec(f);
+    const round = m ? Number(m[1]) : undefined;
+    if (round === undefined || byRound.has(round)) continue;
+    const text = (roundText(dir, f) ?? "").replace(/^#.*\n/, "").trim();
+    byRound.set(round, { round, from: "file", text: text.slice(0, 700), file: f });
+  }
+  return [...byRound.values()].sort((a, b) => b.round - a.round);
+}
+
+/** Everything the Overview screen draws, in one read. */
+export function hubOverview(dir: string, output = join(dir, "parity-output"), now = Date.now()) {
+  const base = overview(dir, output, now);
+  const events = readEvents(dir);
+  const phase = typeof base.state?.phase === "string" ? base.state.phase : undefined;
+  const lastPhaseChange = [...events].reverse().find((e) => e.type === "phase-change");
+  return {
+    ...base,
+    phases: phaseSteps(events, phase),
+    round: roundSteps(phase, base.agents, base.runState.status === "stopped"),
+    // How long the current step has been running: since the last phase-change.
+    stepSince: lastPhaseChange?.ts ?? null,
+    summaries: roundSummaries(dir, events),
+  };
+}

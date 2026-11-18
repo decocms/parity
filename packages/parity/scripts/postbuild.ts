@@ -17,10 +17,6 @@ if (!existsSync(`${cockpit}/index.html`)) {
   process.exit(1);
 }
 rmSync("dist/cockpit", { recursive: true, force: true });
-// `sample/` is the app's offline demo data; the hub always has real URLs or says it has none.
-cpSync(cockpit, "dist/cockpit", {
-  recursive: true,
-  filter: (src) => !src.endsWith("/sample") && !src.includes("/sample/"),
-});
+cpSync(cockpit, "dist/cockpit", { recursive: true });
 
 console.log(`postbuild: shebang + chmod +x on ${target}; cockpit app → dist/cockpit`);

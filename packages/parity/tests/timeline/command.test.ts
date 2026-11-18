@@ -87,12 +87,13 @@ describe("registration and consumers", () => {
       expect(flags).toContain(f);
   });
 
-  it("the cockpit feed falls back to a generic row for an event type it has no icon for", () => {
+  it("the cockpit feed renders any event type, with no closed per-type table to miss one", () => {
     const src = readFileSync(
-      join(__dirname, "../../../cockpit/src/components/activity-view.tsx"),
+      join(__dirname, "../../../cockpit/src/components/hub-activity.tsx"),
       "utf8",
     );
-    expect(src).toMatch(/META\[e\.type\] \?\? \{/);
+    expect(src).toContain("{e.type}");
+    expect(src).not.toMatch(/META\[/);
   });
 
   it("an unknown event type does not disturb the timeline", () => {

@@ -46,8 +46,6 @@
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
-| `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
-| `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -2626,81 +2624,3 @@ viewports): cand alone at the gate's depth ~4 s per call; links/images/text/cons
 recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--scroll full` (a feed: the
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
-
-
-## `parity intake` — the answers up front
-
-`.parity/intake.json` (in the target repo, beside `migration.json`) holds what `discovery`
-would otherwise ask in chat: site, source, target, scope, budget, autonomy, test accounts.
-A UI wizard or `parity migrate new` writes it; discovery reads it first and asks only
-what is missing (`skills/migration-orchestrator/phases/discovery.md`, "Read the intake first").
-
-Only `site.prodUrl` is required, and nothing has a default: an absent field means "not
-answered". `autonomy.confirmedBy` (`{who, at}`, written by the UI or launcher once a
-person confirmed the contract summary) replaces the contract message; without it
-discovery sends the message with the answered lines shown as settled. The source gate is
-never replaced: no `source.repo`/`source.dir`/`source.codeAccess` still asks that one line.
-
-```
-parity intake validate <file> [--json]   # exit 1 + path: message lines when invalid
-parity intake schema                     # JSON Schema (draft 2020-12) for a wizard to render
-parity intake targets                    # [{id, label, platformLogin}] - the registered targets
-parity intake gaps <file>                # {confirmed, answered, defaulted, ask, sendContract}
-parity intake detect --url <prodUrl> [--json]
-```
-
-`targets` collapses aliases (`faststore` is `faststore-v4`); `platformLogin: true` means the
-target keeps the commerce platform's own login/checkout, so a prod login that stays
-`platform` is expected there.
-
-`kind` is the migration type and the wizard branches on it: `framework` (deco Fresh to deco
-TanStack, with code), `storefront-replatform` (a hosted storefront such as VTEX IO Store
-Framework to FastStore or deco TanStack, often with no code access), `commerce-backend-swap`
-(keep the storefront, swap the commerce platform; `target.commerce` is never defaulted) and
-`new-site`. `source.codeAccess` is `repo` (give `source.repo`) or `none`: with `none` discovery
-does not look for a repo and uses the live-capture path (`parity capture`); a repo next to
-`none` is invalid.
-
-`detect` researches the live site with GETs only (home, `/login`, `/account`, `/checkout`,
-`sitemap.xml`) and reports, each with its evidence under `evidence.<field>`: `platform`
-(`vtex-io | deco-fresh | deco-tanstack | faststore | wake | shopify | unknown`), `commerce`,
-`vtexAccount` / `decoSite` when a public asset host or header shows them, `login` (the same
-`classifyLoginMode` as `login-flow`, fed with what a static fetch sees) and `checkout`
-(`platform | unknown | none`: only a platform signal says platform), the sitemap (size of the
-first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
-(`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
-mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
-marker is not called VTEX IO. A site already on `deco-tanstack` gets `commerce-backend-swap` and
-no target.
-
-For a hub that mounts the wizard backend, `src/server/intake-routes.ts` exposes the same
-over `GET /api/intake/{schema,targets,detect?url=}` and `POST /api/intake/validate`
-(transport-agnostic `intakeApi`; the hub supplies auth).
-
-Brand autocomplete is not implemented here: `src/intake/site-directory.ts` types two providers
-for the hub to implement. `fleet`: deco's control plane `SITE_LIST` / `SITE_FLEET_LIST`, queried
-with the operator's login. `web`: for a brand outside the fleet, a web lookup of the domain
-(needs a search key, so it is the hub's). A typed URL or hostname needs no lookup
-(`domainFromInput`), and `searchSites` merges the providers, fleet first, one entry per host.
-
-### Starting a migration from an intake
-
-```
-parity migrate new --intake <file> [--root ~/migrations] [--name <slug>] [--plugin-dir <dir>] [--confirm-as <who>] [--dry-run]
-```
-
-Creates `<root>/<slug>/{source,target}` (slug: `--name`, else the brand, else the prod host),
-clones `source.repo` into `source/` and makes it read-only (`remote set-url --push origin no_push`,
-as on the migration machine), clones `target.repo` into `target/` (no target repo yet: an empty
-git tree, and `repo-setup` creates the remote), writes `target/.parity/intake.json` (with
-`source.dir` / `target.dir` filled in), and starts the tmux session `migration-<slug>` in
-`target/` running `claude --model opus --permission-mode auto --add-dir <root>/<slug> --add-dir <plugin dir>`.
-Once the pane shows a verified idle prompt (same rule as `parity task add`'s wake: never typed
-into a dialog or a busy screen) it types `/parity:migrate`; if the pane never goes idle the
-session stays up and the command says why, so you can type it yourself.
-
-It refuses when `<root>/<slug>` or the tmux session exists. `--dry-run` prints the plan and
-changes nothing. `--confirm-as <who>` stamps `autonomy.confirmedBy` (`who` and now): pass it
-only when a person has confirmed the contract summary; without it discovery still sends the
-contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
-a privileged action (it clones, writes and starts a process), so the hub must gate it.

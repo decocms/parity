@@ -43,23 +43,6 @@ GitHub repo with a remote, not a loose local tree.
    the org and stop there — do not fall back to a remote-less local dir, which just
    moves the failure to the `fix` phase.
 
-**Step 0b — born with GitHub Actions disabled.** Right after the target repo exists
-(created in step 4, or cloned in step 3) and **before the first push**, switch Actions
-off: the org's Actions minutes are shared and limited, and every migration PR/push
-would otherwise run the scaffolded workflows. Gates already run locally through
-`runner`. Via `runner`:
-```
-gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false
-gh api repos/<owner>/<repo>/actions/permissions --jq .enabled   # must print false
-```
-Verified `false` → write `target.actions: "disabled"` to state. The workflow files
-stay in the repo; they are inert until go-live (see `workflows`). If the call fails
-(no admin rights), `[ask:hard-stop]` park "disable Actions on `<repo>` (Settings →
-Actions → Disable); the org's minutes are shared" and **continue** — it does not
-block the migration, because the run must never depend on Actions. For
-`deco-fresh` sources the repo is created by `deco-migrate`; apply this step as soon
-as it exists, before its first push.
-
 - **TanStack**: scaffold by **copying the code** from `deco-sites/storefront-tanstack`
   (public) into the new repo — `git clone` it, copy the tree, re-init git and set
   the new remote. NOT `gh repo create --template`: copying its current `main` means
