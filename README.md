@@ -6,7 +6,7 @@ that measures a migration, and the Claude Code plugin that runs one.
 
 | Path | What it is |
 | --- | --- |
-| [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 45 checks, migration capture, per-page planning, reports. Published to npm. |
+| [`packages/parity`](./packages/parity) | **`@decocms/parity`** — the CLI. 48 checks, migration capture, per-page planning, reports. Published to npm. |
 | [`packages/catalog`](./packages/catalog) | **`@decocms/catalog`** — move a product catalog between commerce platforms (VTEX → Nuvemshop): independent source/target modules, idempotent plan, resumable load, rollback. Standalone bin `catalog`; also mounted as `parity catalog`. Published to npm. |
 | [`@decocms/vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms) | Read/write VTEX Content Platform entries as branch commits. Standalone bin `vtex-cms`; also mounted as `parity cms`. Lives in its own repo (`decocms/vtex-cms`); parity depends on it from npm. |
 | root (`skills/`, `agents/`, `commands/`, `hooks/`) | **The Claude Code plugin** — 13 skills, 20 subagents, 9 slash commands, plus the `deco-control-plane` MCP server in `.mcp.json`. No build step; Markdown + YAML read directly by Claude Code. |
@@ -86,7 +86,7 @@ The four that carry the weight:
 
 | Command | What it does |
 | --- | --- |
-| `parity run --prod X --cand Y` | The comparison. 45 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 only by a live critical finding or a check that failed without a finding (score v3). |
+| `parity run --prod X --cand Y` | The comparison. 48 checks across 8 modules (`e2e, seo, visual, vitals, cache, console, html, network`), scoped with `--only`/`--skip`. Score v2 = `100·e^(-penaltyDensity/35)`, capped at 79 only by a live critical finding or a check that failed without a finding (score v3). |
 | `parity capture --url X [--source <dir>]` | Phased capture: theme + brand assets + icons → sitemap classification → per-component HTML/computed-styles/screenshot/Tailwind/interaction-hints/e2e-selectors. Resumable per host. Writes `migration-plan.json`. |
 | `parity plan …` | The migration's spine: `status`, `page <path>` (per-page worksheet), `board` (per-page kanban, mirrorable into deco Studio), `set-status`, `verify`, `set-reference`, `notes`, `merge`. |
 | `parity section --prod X --cand Y --selector S` | One component, both sides, with computed styles + CSS source attribution. The instrument behind every "why does this look different". |

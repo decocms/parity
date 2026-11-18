@@ -23,6 +23,7 @@
 import type { Page } from "playwright";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { seedCartForInteractions } from "./cart-interactions.ts";
+import { extractCheckoutPanels } from "./checkout-panels.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import { firstVisibleLocator, selFor, withCap } from "./shared.ts";
 import {
@@ -43,6 +44,8 @@ const STEP_NAMES = [
   "select-payment",
   "place-order",
 ] as const;
+
+const PANEL_STEPS = new Set<string>(["reach-checkout", "select-payment"]);
 
 /** Fill if visible and empty; a pre-filled field (logged-in profile) is left alone. */
 async function fillIfEmpty(
@@ -102,6 +105,10 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
   const record = async (outcome: ProbeOutcome, startedAt: number) => {
     const name = STEP_NAMES[index]!;
     index += 1;
+    // The checkout's own words (totals, Pix %, cashback) at the cart and at the payment choice, so
+    // `checkout-panels` can compare them across sides. Before place-order: nothing is submitted.
+    if (outcome.verdict === "ok" && PANEL_STEPS.has(name))
+      outcome = { ...outcome, panels: await extractCheckoutPanels(page) };
     steps.push(
       await probeStep({
         ctx,
