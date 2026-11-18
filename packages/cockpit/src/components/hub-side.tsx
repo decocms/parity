@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { foldActive, foldStatuses } from "../lib/fold.ts";
-import { type HubEvent, type LibComponent, type OwnerTask, addTask, shotUrl, takeShot } from "../lib/hub.ts";
+import { type HubEvent, type LibComponent, type OwnerTask, type Preview, addTask, shotUrl, takeShot } from "../lib/hub.ts";
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { ComparePanes, type TaskPick } from "./compare-panes.tsx";
 import { Empty } from "./hub-parts.tsx";
@@ -113,11 +113,15 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
   );
 }
 
-export function SideBySide({ prodUrl, candUrl, pages, page, onPage, focus, library, events, tasks, onTaskCreated }: {
+export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, events, tasks, onTaskCreated }: {
   /** Scroll both panes to this selector (from a card's "Open in side by side"). */
   focus?: string | null;
   prodUrl: string | null;
   candUrl: string | null;
+  previews: Preview[];
+  candId: string | null;
+  onCand: (id: string) => void;
+  onRescan: () => void;
   pages: string[];
   page: string;
   onPage: (p: string) => void;
@@ -127,6 +131,7 @@ export function SideBySide({ prodUrl, candUrl, pages, page, onPage, focus, libra
   onTaskCreated: () => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [nonce, setNonce] = useState(0);
   const seq = useRef(0);
   const libRef = useRef(library);
   libRef.current = library;
@@ -156,7 +161,14 @@ export function SideBySide({ prodUrl, candUrl, pages, page, onPage, focus, libra
     [prodAt, candAt],
   );
 
-  if (!prodUrl || !candUrl) return <Empty>The hub was started without a candidate URL — pass --cand to compare.</Empty>;
+  if (!prodUrl) return <Empty>The hub has no production URL to compare against.</Empty>;
+  if (!candUrl)
+    return (
+      <div className="p-6 text-center text-sm text-muted-foreground">
+        <p>nenhum preview do candidato rodando agora</p>
+        <button type="button" onClick={onRescan} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">Procurar de novo</button>
+      </div>
+    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
@@ -166,11 +178,18 @@ export function SideBySide({ prodUrl, candUrl, pages, page, onPage, focus, libra
             {pages.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Candidato
+          <select value={candId ?? ""} onChange={(e) => onCand(e.target.value)} className="max-w-[40vw] rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground">
+            {previews.map((p) => <option key={p.id} value={p.id} disabled={!p.up}>{p.label}{p.up ? "" : " · parado"}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={() => { onRescan(); setNonce((n) => n + 1); }} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent" title="Recarrega os dois painéis">↻ Recarregar</button>
         <span className="ml-auto hidden text-[11px] text-muted-foreground sm:block">Press Annotate, then click an element</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
-          <ComparePanes key={`${prodAt}|${candAt}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={noop} resolve={resolve} onTaskPick={onTaskPick} />
+          <ComparePanes key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={noop} resolve={resolve} onTaskPick={onTaskPick} />
         </div>
         {draft && (
           <TaskPanel

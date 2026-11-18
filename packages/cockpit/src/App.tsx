@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Columns03, Grid01, Moon01, SwitchHorizontal01, Sun, Zap } from "@untitledui/icons";
+import { Activity, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Zap } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
@@ -26,6 +26,10 @@ import {
   loadHub,
   loadMigrations,
   loadPlanOverview,
+  loadPreviews,
+  defaultPreview,
+  siteLink,
+  type Preview,
   loadQuestions,
   loadTasks,
   subscribeEvents,
@@ -65,9 +69,14 @@ function RunApp({ multi }: { multi: boolean }) {
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
   const [page, setPage] = useState("/");
   const [focus, setFocus] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Preview[]>([]);
+  const [candId, setCandId] = useState<string | null>(null);
+  const [siteOpen, setSiteOpen] = useState(false);
+  const [spin, setSpin] = useState(false);
 
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions()]);
+    const [h, p, lib, t, q, pv] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews()]);
+    setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
     setLibrary(lib);
@@ -100,6 +109,13 @@ function RunApp({ multi }: { multi: boolean }) {
     if (first) setPage((cur) => (plan?.pages.some((p) => p.path === cur) ? cur : first));
   }, [plan]);
 
+  // The chosen preview, while it exists; else the default. `--cand` shows up in the list as a candidate.
+  const cand = previews.find((p) => p.id === candId) ?? defaultPreview(previews);
+  const refreshAll = async () => {
+    setSpin(true);
+    await Promise.all([refresh(), loadEvents().then(setEvents)]);
+    setSpin(false);
+  };
   const pages = plan?.pages.map((p) => p.path) ?? [];
   const st = hub?.runState.status;
   // Whole class names, so Tailwind sees them.
@@ -142,6 +158,24 @@ function RunApp({ multi }: { multi: boolean }) {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="relative">
+              <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
+              {siteOpen && (
+                <div className="absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
+                  {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-[11px] text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
+                  {previews.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">nenhum preview do candidato rodando agora</p>}
+                  {previews.map((p) => p.up ? (
+                    <a key={p.id} className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(p.url)} target="_blank" rel="noreferrer">{p.label} <span className="font-mono text-[11px] text-muted-foreground">:{new URL(p.url).port}</span></a>
+                  ) : (
+                    <span key={p.id} className="block cursor-not-allowed rounded-md px-2 py-1.5 text-muted-foreground line-through">{p.label} <span className="no-underline">· parado</span></span>
+                  ))}
+                  {previews.length > 0 && !defaultPreview(previews) && <p className="px-2 py-1.5 text-muted-foreground">nenhum preview do candidato rodando agora</p>}
+                </div>
+              )}
+            </div>
+            <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title="Atualizar tudo agora" aria-label="Atualizar tudo agora">
+              <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
+            </Button>
             <a href="/new" className="rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">+ New</a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
@@ -170,9 +204,9 @@ function RunApp({ multi }: { multi: boolean }) {
             />
           )}
           {screen === "side" && (
-            <SideBySide prodUrl={urls.prodUrl} candUrl={urls.candUrl} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
+            <SideBySide prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
           )}
-          {screen === "tasks" && <TasksScreen tasks={tasks} />}
+          {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
         </main>
 

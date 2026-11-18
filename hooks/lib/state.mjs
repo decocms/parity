@@ -30,6 +30,12 @@ export function activeMigration(startDir) {
 
 // Same shape as `emitEvent` in packages/parity/src/events.ts — the cockpit
 // tails this file. Never throws.
+/**
+ * `state.currentPage` is free text in real runs ("none — all 12 plan pages closed (/ajuda/* …"),
+ * and the hub shows an event's `page` as a chip. Only a path is a page; anything else is no page.
+ */
+export const pagePath = (v) => (typeof v === "string" && /^\/\S*$/.test(v.trim()) ? v.trim() : undefined);
+
 export function emit(parityDir, type, data = {}) {
   try {
     appendFileSync(

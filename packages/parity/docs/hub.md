@@ -16,9 +16,19 @@ One server, two faces:
   `/api/reindex`, `/api/settings`, PRs — answers 404. `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).
   Screens (bottom tabs on a phone): **Overview** (a STOPPED / PAUSED / STALE banner with the
-  `loop-stop` reason; the phase stepper over the whole migration, marked from `phase-change`
-  events; inside a fix round, the round stepper triage → fix → closing measurement → hunt →
-  handover with how long the step has run and the agents on it with their component and page;
+  `loop-stop` reason; "Where the run is": setup phases as a line only while the run is in
+  setup (a "setup ✓" chip afterwards), a timeline of rounds (score per dot, click selects) and the
+  selected round as a loop triagem → correção → verificação, the last arc holding the finding
+  sources (medição, caça, performance, benchmark, qa-sweep, drift) as dots. Folded by
+  `src/hub/loop.ts` from `phase-change`, `score`, `agent-start`, `card-route`, `round-summary`,
+  `hunt/round-N.json`, `qa/sweep-rN.json`, queue `route`/`round` and the gates; what the log does
+  not carry reads "não registrado", never a guess. The correção tile hovers into the round's cards
+  with their real route and gate back-edges. **Ver site** (header) lists prod and the candidate
+  previews the hub finds by itself (`src/hub/previews.ts`: listening 127.0.0.1:43xx ports whose
+  process cwd is under `<target>/.parity/worktrees/`, Linux `/proc` only, re-scanned on every
+  refresh; stopped ones stay listed as "parado"); each opens through the scoped `/proxy`, whose
+  allow-list is exactly those origins. Side by side picks its candidate from the same list;
+  `--cand` is only an override. The agents on the step still show with component and page;
   one card per round from the orchestrator's `round-summary` event, or `rounds/<n>.md` when
   there is none; score trend; Components and Pages bars split verified · done · accepted
   (as-is / upgrade) · skipped · remaining), **Components** (a board by status; cards move on

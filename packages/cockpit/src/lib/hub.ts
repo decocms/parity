@@ -6,6 +6,7 @@
  * route) and `POST /api/shot` — the hub has no other route that changes anything.
  */
 import { httpBase, source } from "./api.ts";
+import type { LoopView } from "./loop.ts";
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -84,6 +85,7 @@ export interface HubOverview {
   round: { steps: RoundStep[]; current: string } | null;
   stepSince: string | null;
   summaries: RoundSummary[];
+  loop: LoopView | null;
 }
 
 export interface Progress {
@@ -140,6 +142,22 @@ export interface Question {
 }
 
 export const loadContext = () => get<{ prodUrl: string | null; candUrl: string | null; hasPlan: boolean }>("/api/context");
+/** A candidate preview the hub found running (or just stopped); see src/hub/previews.ts. */
+export interface Preview {
+  id: string;
+  label: string;
+  url: string;
+  up: boolean;
+  worktree?: string;
+  pr?: number;
+}
+/** Re-scanned by the hub on every call; null in a host that has no such route. */
+export const loadPreviews = () => get<{ prodUrl: string | null; previews: Preview[] }>("/api/previews");
+/** The preview a person most likely means: main when it is up, else the newest PR preview. */
+export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up);
+/** A site opened in a tab through the hub's scoped, authenticated proxy (works from a phone). */
+export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURIComponent(url)}`;
+
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
 export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];

@@ -17,7 +17,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { activeMigration } from "./lib/state.mjs";
+import { activeMigration, pagePath } from "./lib/state.mjs";
 
 const done = () => process.exit(0);
 
@@ -55,7 +55,7 @@ if (isRead || isDocs) {
     const { file, state } = active;
     appendFileSync(
       join(dirname(file), "events.jsonl"),
-      `${JSON.stringify({ ts: new Date().toISOString(), ...event, agent: input.agent_type, page: state.currentPage, round: state.round })}\n`,
+      `${JSON.stringify({ ts: new Date().toISOString(), ...event, agent: input.agent_type, page: pagePath(state.currentPage), round: state.round })}\n`,
     );
   } catch {
     /* an activity-log write must never break the tool call that emitted it */
@@ -114,7 +114,7 @@ try {
     ts: new Date().toISOString(),
     type: kind.type,
     agent: input.agent_type,
-    page: state.currentPage,
+    page: pagePath(state.currentPage),
     round: state.round,
     component: componentOf(cmd),
     cmd: cmd.replace(/\s+/g, " ").slice(0, 160),

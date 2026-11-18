@@ -1,0 +1,174 @@
+import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { join, sep } from "node:path";
+
+/**
+ * The candidate previews running on the machine the hub reads from. Previews move ports every
+ * round (main-ref on one, each PR's worktree on another) and `migration.json` only remembers the
+ * first, so the hub finds them itself: a listening 127.0.0.1:43xx socket whose process runs
+ * inside `<target>/.parity/worktrees/<name>`. That needs Linux `/proc`; anywhere else the list
+ * holds only what the state file and `--cand` say, silently.
+ */
+export interface Preview {
+  /** `main`, `pr-49`, `cand` — stable for one preview across ports. */
+  id: string;
+  label: string;
+  url: string;
+  worktree?: string;
+  branch?: string;
+  pr?: number;
+  /** false = seen earlier, not listening now: shown as stopped, never as an error page. */
+  up: boolean;
+}
+
+export interface Listener {
+  port: number;
+  cwd: string;
+}
+
+const PORT_RANGE = [4300, 4399] as const;
+
+/** Listening sockets on loopback/any in the preview range, with their process's cwd. */
+export function procListeners(proc = "/proc"): Listener[] {
+  if (!existsSync(join(proc, "net", "tcp"))) return [];
+  const inodes = new Map<string, number>();
+  for (const file of ["tcp", "tcp6"]) {
+    let text = "";
+    try {
+      text = readFileSync(join(proc, "net", file), "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n").slice(1)) {
+      const f = line.trim().split(/\s+/);
+      if (f[3] !== "0A") continue; // LISTEN
+      const [addr, hexPort] = (f[1] ?? "").split(":");
+      const port = Number.parseInt(hexPort ?? "", 16);
+      const local =
+        addr === "0100007F" ||
+        /^0+$/.test(addr ?? "") ||
+        addr === "00000000000000000000000001000000";
+      if (local && port >= PORT_RANGE[0] && port <= PORT_RANGE[1] && f[9]) inodes.set(f[9], port);
+    }
+  }
+  if (!inodes.size) return [];
+  const out: Listener[] = [];
+  for (const pid of readdirSync(proc).filter((p) => /^\d+$/.test(p))) {
+    try {
+      const fds = join(proc, pid, "fd");
+      for (const fd of readdirSync(fds)) {
+        const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(join(fds, fd)));
+        const port = m && inodes.get(m[1] as string);
+        if (port) out.push({ port, cwd: readlinkSync(join(proc, pid, "cwd")) });
+      }
+    } catch {
+      /* another user's process, or one that exited: not ours to list */
+    }
+  }
+  return out;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+type State = Record<string, any> | null;
+
+/** A worktree's PR, from the gates the orchestrator records: `fix/r9-a1-img` ↔ worktree `fix-r9-a1-img`. */
+function prOf(state: State, name: string): { pr?: number; branch?: string } {
+  for (const [k, v] of Object.entries(state ?? {})) {
+    if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
+    const all: Array<Record<string, unknown>> = "branch" in v ? [v] : Object.values(v);
+    for (const g of all) {
+      const branch = typeof g?.branch === "string" ? g.branch : undefined;
+      if (branch && branch.replaceAll("/", "-") === name) {
+        const pr = Number(g.pr);
+        return { pr: Number.isFinite(pr) && pr > 0 ? pr : undefined, branch };
+      }
+    }
+  }
+  return {};
+}
+
+export function discoverPreviews(opts: {
+  planDir: string;
+  state: State;
+  candUrl?: string | null;
+  listeners?: () => Listener[];
+}): Preview[] {
+  const target: string | undefined = opts.state?.target?.dir;
+  const root = target ? join(target, ".parity", "worktrees") : join(opts.planDir, "worktrees");
+  const out: Preview[] = [];
+  const seen = new Set<string>();
+  for (const l of (opts.listeners ?? procListeners)()) {
+    const rel = l.cwd.startsWith(root + sep)
+      ? l.cwd.slice(root.length + 1).split(sep)[0]
+      : undefined;
+    if (!rel) continue;
+    const url = `http://127.0.0.1:${l.port}`;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const main = /^main(-ref)?$/.test(rel);
+    const { pr, branch } = main ? {} : prOf(opts.state, rel);
+    out.push({
+      id: main ? "main" : pr ? `pr-${pr}` : rel,
+      label: main ? "main" : pr ? `PR #${pr} · ${rel}` : rel,
+      url,
+      worktree: rel,
+      branch,
+      pr,
+      up: true,
+    });
+  }
+  out.sort((a, b) => (a.id === "main" ? -1 : b.id === "main" ? 1 : (b.pr ?? 0) - (a.pr ?? 0)));
+  // What the state file or --cand says is a candidate too, unless a discovered one is already it.
+  const fixed =
+    opts.candUrl ?? opts.state?.parity?.mainReference?.preview ?? opts.state?.parity?.preview;
+  if (typeof fixed === "string") {
+    try {
+      const u = new URL(fixed);
+      const key = `http://127.0.0.1:${u.port}`;
+      if (!seen.has(key) && !seen.has(u.origin))
+        out.push({ id: "cand", label: "candidate (configured)", url: u.origin, up: true });
+    } catch {
+      /* not a URL */
+    }
+  }
+  return out;
+}
+
+/** Keeps previews that were up and are gone, so a PR preview that stopped reads "stopped", not "missing". */
+export function previewTracker(
+  scan: () => Preview[],
+  probe: (url: string) => Promise<boolean>,
+  keep = 12,
+) {
+  const known = new Map<string, Preview>();
+  const rescan = async (): Promise<Preview[]> => {
+    const now = scan();
+    // A configured candidate is not found through /proc: ask the port.
+    for (const p of now) if (p.id === "cand") p.up = await probe(p.url);
+    const live = new Set(now.map((p) => p.id));
+    for (const p of now) known.set(p.id, p);
+    for (const [id, p] of known) if (!live.has(id)) known.set(id, { ...p, up: false });
+    while (known.size > keep) known.delete(known.keys().next().value as string);
+    return [...known.values()].sort(
+      (a, b) =>
+        Number(b.up) - Number(a.up) ||
+        (a.id === "main" ? -1 : b.id === "main" ? 1 : (b.pr ?? 0) - (a.pr ?? 0)),
+    );
+  };
+  return { rescan, origins: () => [...known.values()].map((p) => new URL(p.url).host) };
+}
+
+/** First answer wins: a TCP connect to 127.0.0.1 (never `localhost`, which Node may resolve to ::1). */
+export async function probePort(url: string, timeoutMs = 400): Promise<boolean> {
+  const { connect } = await import("node:net");
+  const u = new URL(url);
+  return new Promise((resolve) => {
+    const s = connect({ host: "127.0.0.1", port: Number(u.port) || 80 });
+    const done = (ok: boolean) => {
+      s.destroy();
+      resolve(ok);
+    };
+    s.setTimeout(timeoutMs, () => done(false));
+    s.once("connect", () => done(true));
+    s.once("error", () => done(false));
+  });
+}

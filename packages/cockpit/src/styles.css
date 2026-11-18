@@ -45,3 +45,7 @@
   .hscroll { scrollbar-width: none; padding-bottom: 0; }
   .hscroll::-webkit-scrollbar { display: none; }
 }
+.loop-pulse{animation:loopPulse 1.8s infinite;transform-box:fill-box;transform-origin:center}
+@keyframes loopPulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.2);opacity:0}}
+:root{--loop-ok:#16a34a}
+.dark{--loop-ok:#4ade80}

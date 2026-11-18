@@ -31,7 +31,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { brief } from "./lib/redact.mjs";
-import { activeMigration, emit } from "./lib/state.mjs";
+import { activeMigration, emit, pagePath } from "./lib/state.mjs";
 
 const done = () => process.exit(0);
 
@@ -122,7 +122,7 @@ try {
       agent,
       id: str(input.tool_use_id),
       task: brief(ti.description || ti.prompt, 120),
-      page: state.currentPage,
+      page: pagePath(state.currentPage),
       ...target(ti.prompt),
       model: str(ti.model),
       session: str(input.session_id),

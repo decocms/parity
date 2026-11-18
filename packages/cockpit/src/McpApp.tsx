@@ -14,7 +14,6 @@ import {
   type OwnerTask,
   type PlanOverview,
   type Question,
-  addTask,
   loadComponents,
   loadContext,
   loadEvents,
@@ -59,27 +58,6 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
           </div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function NewTask({ onAdded }: { onAdded: () => void }) {
-  const [text, setText] = useState("");
-  const [msg, setMsg] = useState("");
-  const send = async () => {
-    if (!text.trim()) return;
-    const r = await addTask({ text: text.trim() });
-    setMsg("error" in r ? r.error : "Sent to the run.");
-    if (!("error" in r)) {
-      setText("");
-      onAdded();
-    }
-  };
-  return (
-    <div className="mx-auto flex w-full max-w-3xl gap-2 p-3 pb-0">
-      <input aria-label="new task" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void send()} maxLength={8000} placeholder="What should the run do?" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
-      <Button size="sm" onClick={() => void send()}>Send to the run</Button>
-      {msg && <span role="status" className="self-center text-xs text-muted-foreground">{msg}</span>}
     </div>
   );
 }
@@ -143,10 +121,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
             <BoardScreen plan={plan} library={library} events={events} tasks={tasks} pages={plan?.pages.map((p) => p.path) ?? []} urls={urls} onOpenPage={openPage} onChanged={() => void refresh()} onSide={(c) => openPage(c.pages[0] ?? "/")} />
           )}
           {screen === "tasks" && (
-            <>
-              <NewTask onAdded={() => void refresh()} />
-              <TasksScreen tasks={tasks} />
-            </>
+            <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
           )}
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>

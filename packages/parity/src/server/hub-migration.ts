@@ -11,6 +11,7 @@ import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
 import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
 import { hostOf, readBody, send, sendJson } from "./hub-util.ts";
+import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
 import { proxyRequest } from "./proxy-server.ts";
 
 /**
@@ -72,6 +73,15 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   // The ONLY hosts /proxy will fetch. Assets on other hosts load straight from the
   // browser (the proxy injects `<base href>` and only reroutes the page's own origin).
   const proxyHosts = new Set([hostOf(prodUrl), hostOf(opts.candUrl)].filter((h): h is string => !!h));
+  // Candidate previews move ports every round: found by looking, on every refresh. The allow-list is
+  // exactly the origins found so far (each in both loopback spellings), never a port range.
+  const tracker = previewTracker(
+    () => discoverPreviews({ planDir: opts.dir, state: readState() as Record<string, unknown> | null, candUrl: opts.candUrl }),
+    probePort,
+  );
+  const allowProxy = (h: string) =>
+    proxyHosts.has(h) ||
+    tracker.origins().some((o) => o === h || o.replace(/^127\.0\.0\.1/, "localhost") === h);
   const rpcOpts = (via: "web" | "mcp") => ({
     tools: hubTools(ctx, via),
     serverInfo: { name: "parity-hub", version },
@@ -120,6 +130,11 @@ export function localMigration(opts: LocalSource, version: string): Migration {
 
     if (path === "/api/shot" && req.method === "POST") return shot(req, res);
 
+    // Re-scanned on every call: the list is "what is listening now", plus what just stopped.
+    if (path === "/api/previews" && req.method === "GET") {
+      return sendJson(res, 200, { prodUrl: prodUrl ?? null, previews: await tracker.rescan() });
+    }
+
     // The compare panes. Fetches the prod and candidate hosts and nothing else, and never
     // forwards the hub's own credentials (cookie, bearer) to them.
     if (path === "/proxy") {
@@ -129,7 +144,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       req.headers.authorization = undefined;
       return proxyRequest(req, res, target, {
         forceMobile: url.searchParams.get("viewport") === "mobile",
-        allowHost: (h) => proxyHosts.has(h),
+        allowHost: allowProxy,
         proxyBase: scope,
       });
     }
@@ -247,7 +262,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     const side = (k: "prod" | "cand") => {
       const v = body[k];
       if (!v || typeof v !== "object" || typeof v.url !== "string") return null;
-      if (!proxyHosts.has(hostOf(v.url) ?? "")) return null;
+      if (!allowProxy(hostOf(v.url) ?? "")) return null;
       const sel = typeof v.selector === "string" ? v.selector.slice(0, 500) : undefined;
       return { url: v.url, selector: sel || undefined };
     };

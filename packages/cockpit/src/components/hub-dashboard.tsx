@@ -7,7 +7,8 @@ import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { foldStatuses } from "../lib/fold.ts";
 import { type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
-import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Stepper, useFresh } from "./hub-parts.tsx";
+import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, useFresh } from "./hub-parts.tsx";
+import { LoopPanel } from "./hub-loop.tsx";
 import { NowAgents, QuestionCard, RoundCard, TONE } from "./hub-overview.tsx";
 
 // ── data ────────────────────────────────────────────────────────────────────────────────────────
@@ -409,21 +410,14 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
     <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
       <Kpis hub={hub} scores={scores} comps={series.now} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
 
-      <div className="col-span-8 min-w-0">
+      <div className="col-span-12 min-w-0">
         <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
-          <div className="space-y-4">
-            <Stepper steps={hub.phases} nowrap />
-            {hub.round && (
-              <div>
-                <div className="mb-1.5 text-xs text-muted-foreground">This round</div>
-                <Stepper steps={hub.round.steps} nowrap />
-              </div>
-            )}
-            <div className="border-t border-border pt-3">
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Now</div>
-              <NowAgents agents={hub.agents} lost={hub.lostAgents} />
-            </div>
-          </div>
+          <LoopPanel loop={hub.loop} phase={s?.phase} />
+        </Section>
+      </div>
+      <div className="col-span-8 min-w-0">
+        <Section title="Now">
+          <NowAgents agents={hub.agents} lost={hub.lostAgents} />
         </Section>
       </div>
       <div className="col-span-4 min-w-0" id="waiting-on-you">
