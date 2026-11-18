@@ -589,7 +589,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
-  "budget": { "fixRounds": 6, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch
+  "budget": { "fixRounds": 10, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.
   "gates": {},                    // { "<pr>": { review, qa, qaCycles, security } }

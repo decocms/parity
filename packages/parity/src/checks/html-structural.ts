@@ -115,8 +115,16 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     // (portal-davinci: "imgs 80→25" while the settled DOM had cand > prod).
     // Keep structural counts high; demote imgs to informational (#252).
     const NOISY = new Set(["imgs"]);
-    const structural = Object.entries(diff.countsDelta).filter(([k]) => !NOISY.has(k));
-    const noisy = Object.entries(diff.countsDelta).filter(([k]) => NOISY.has(k));
+    // A <script> DROP is the same kind of noise: the new stack bundles what the old one shipped as
+    // dozens of separate tags (`scripts: 203→9`, `57→7` on pages whose buttons/links/forms match),
+    // so the count measures the bundler, not the page. A script INCREASE stays judged — cand
+    // shipping many more tags than prod is bloat worth a look — and a script that is really
+    // missing shows up where it matters (console errors, flows, the elements it renders).
+    const scriptsDropped = (k: string, v?: { delta: number }) => k === "scripts" && (v?.delta ?? 0) < 0;
+    const entries = Object.entries(diff.countsDelta);
+    const bundling = entries.filter(([k, v]) => scriptsDropped(k, v));
+    const structural = entries.filter(([k, v]) => !NOISY.has(k) && !scriptsDropped(k, v));
+    const noisy = entries.filter(([k]) => NOISY.has(k));
 
     if (structural.length > 0) {
       const summary = structural
@@ -142,6 +150,20 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
           { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
           { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
         ],
+      });
+    }
+
+    if (bundling.length > 0) {
+      issues.push({
+        id: `html-structural:scripts-informational:${pair.key}`,
+        severity: "low",
+        category: "functional",
+        page: pair.key,
+        check: "html-structural-diff",
+        inconclusive: true,
+        summary: `Menos <script> em cand em ${pair.key} (informativo — bundling da nova stack): ${bundling.map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`).join(", ")}`,
+        details:
+          "A contagem de <script> mede como cada stack empacota o JS, não a estrutura da página. Uma queda não é julgada; um aumento ainda é.",
       });
     }
 
@@ -234,6 +256,7 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
       issues,
       informational: (i) =>
         i.id.startsWith("html-structural:counts-informational:") ||
+        i.id.startsWith("html-structural:scripts-informational:") ||
         i.id === "html-structural:staging-vendors",
     }),
   };
