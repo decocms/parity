@@ -111,7 +111,23 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
     // The capture (theme + assets) sits next to the plan; without --plan-dir the brand comes from
     // the cached/--brand file and the live home fetch only.
     const capPath = opts.planDir ? join(opts.planDir, "capture.json") : "";
-    const capture = capPath && existsSync(capPath) ? JSON.parse(readFileSync(capPath, "utf8")) : null;
+    const capture =
+      capPath && existsSync(capPath) ? JSON.parse(readFileSync(capPath, "utf8")) : null;
+    const readJson = (f: string): Record<string, unknown> | null => {
+      try {
+        return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
+      } catch {
+        return null; // a name hint that will not parse only means the next source answers
+      }
+    };
+    const mig = readJson(join(opts.planDir ?? ".parity", "migration.json"));
+    const nameHints = {
+      intake: (readJson(join(".parity", "intake.json"))?.site as { brand?: string } | undefined)
+        ?.brand,
+      migration: (mig?.brand ??
+        mig?.client ??
+        (mig?.source as { brand?: string } | undefined)?.brand) as string | undefined,
+    };
     let brand: Awaited<ReturnType<typeof resolveBrand>>;
     try {
       brand = await resolveBrand({
@@ -120,6 +136,7 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
         file: opts.brand ?? (existsSync(cachePath) ? cachePath : null),
         cachePath,
         live: !opts.noLiveBrand,
+        nameHints,
       });
     } catch (err) {
       console.error(chalk.red(`brand: ${(err as Error).message}`));
