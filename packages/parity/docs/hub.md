@@ -8,7 +8,14 @@ parity hub --dir <target>/.parity --host 0.0.0.0 --port 4400
 
 One server, two faces:
 
-- **`/`** — a mobile-first page: run header (phase, stage, round and fix budget, score
+- **`/`** — the `packages/cockpit` React app (built into `dist/cockpit` by the parity build and
+  shipped in the npm package). It was written for the local cockpit, so the hub answers only
+  its **read** routes (`/api/context|state|plan|board|page|components|overview|events|bench*`,
+  `/api/plan/component`, the SSE at `/events`) and the compare panes' `/proxy`. Everything that
+  would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
+  `/api/reindex`, `/api/settings`, PRs — answers 404. `--prod` / `--cand` give the panes their
+  URLs (prod defaults to `migration.json` `source.prodUrl`).
+- **`/lite`** — the earlier mobile-first page (also the MCP App until the app build replaces it): run header (phase, stage, round and fix budget, score
   and the last few scores, the latest saved run's verdict), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
   "include noise"), `rounds/*.md`, the hunter's findings, the queue and QA cards,
@@ -38,6 +45,16 @@ Task status comes only from `task-status` events the orchestrator records
 `paused`, `stale-background` or `stalled`; `stale` when nothing was logged for 30 minutes;
 `no-events` for an empty log — never "running" by default. An agent with a start and no
 logged stop is listed with a `suspect` flag after 6 hours.
+
+## `/proxy` (side by side)
+
+Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`); any other
+host, and any redirect that lands on another host, is refused with 403. Assets on other hosts
+load straight from the browser — the proxy injects `<base href>` and reroutes only the page's
+own origin. The hub's cookie and bearer token are never forwarded upstream. The proxied page
+runs on the hub's origin (the panes read its DOM for element picking), so it can call the hub's
+own API: that is bounded by what the hub can do at all (read, append an inbox line, answer a
+question) and by the host allow-list.
 
 ## Security
 

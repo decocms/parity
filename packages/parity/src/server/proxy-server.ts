@@ -197,7 +197,13 @@ export async function proxyRequest(
   req: IncomingMessage,
   res: ServerResponse,
   targetUrl: string,
-  opts: { forceMobile?: boolean; scrollTo?: string } = {},
+  opts: {
+    forceMobile?: boolean;
+    scrollTo?: string;
+    /** Refuse targets (and redirect destinations) whose host fails this. The local cockpit
+     *  proxies anything; a server on a LAN port must not (SSRF into the network behind it). */
+    allowHost?: (host: string) => boolean;
+  } = {},
 ): Promise<void> {
   let target: URL;
   try {
@@ -210,6 +216,12 @@ export async function proxyRequest(
   if (target.protocol !== "http:" && target.protocol !== "https:") {
     res.statusCode = 400;
     res.end("unsupported protocol");
+    return;
+  }
+
+  if (opts.allowHost && !opts.allowHost(target.host)) {
+    res.statusCode = 403;
+    res.end("host not allowed");
     return;
   }
 
@@ -259,6 +271,21 @@ export async function proxyRequest(
     res.setHeader("content-type", "text/plain");
     res.end(`upstream fetch failed: ${(err as Error).message}`);
     return;
+  }
+
+  // A redirect can leave the allowed hosts; the fetch already happened, but its body must not be relayed.
+  if (opts.allowHost) {
+    let landed = target.host;
+    try {
+      landed = new URL(upstream.url).host;
+    } catch {
+      /* keep the requested host */
+    }
+    if (!opts.allowHost(landed)) {
+      res.statusCode = 403;
+      res.end("redirected to a host that is not allowed");
+      return;
+    }
   }
 
   // Copy response status + headers minus the ones that block iframes

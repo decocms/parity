@@ -110,15 +110,31 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
     {
       name: "TASK_ADD",
       description:
-        "Hand the run a task as the owner. It is appended to inbox.jsonl; the orchestrator decides the round (now or later, with a reason) and reports through task-status events. Writes inbox.jsonl only.",
+        "Hand the run a task as the owner. It is appended to inbox.jsonl; the orchestrator decides the round (now or later, with a reason) and reports through task-status events. Optional component/page/selector/side/viewport/screenshot say where it applies. Writes inbox.jsonl only.",
       inputSchema: {
         type: "object",
-        properties: { text: STR },
+        properties: {
+          text: STR,
+          component: STR,
+          page: STR,
+          selector: STR,
+          side: { type: "string", enum: ["prod", "cand"] },
+          viewport: STR,
+          screenshot: STR,
+        },
         required: ["text"],
         additionalProperties: false,
       },
       handler: (a) => {
-        const r = addTask(dir, str(a, "text"), via);
+        const side = str(a, "side");
+        const r = addTask(dir, str(a, "text"), via, {
+          component: str(a, "component"),
+          page: str(a, "page"),
+          selector: str(a, "selector"),
+          side: side === "prod" || side === "cand" ? side : undefined,
+          viewport: str(a, "viewport"),
+          screenshot: str(a, "screenshot"),
+        });
         return r.ok ? json({ ok: true, id: r.id, status: "sent" }) : fail(r.error);
       },
     },

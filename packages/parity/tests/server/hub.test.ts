@@ -49,7 +49,8 @@ describe("parity hub server", () => {
   });
 
   const start = async (o: { token?: string; host?: string } = {}) => {
-    handle = await startHub({ dir, port: 0, ...o });
+    // uiDir "" = no cockpit build: these tests are about the lite page and the MCP face.
+    handle = await startHub({ dir, port: 0, uiDir: "", ...o });
     return handle.url;
   };
   const rpc = (url: string, body: unknown, headers: Record<string, string> = {}) =>

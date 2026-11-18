@@ -43,7 +43,7 @@
   ],
   "scripts": {
     "dev": "bun run --hot src/cli.ts",
-    "build": "bun build src/cli.ts --target=node --outfile=dist/cli.js --external @anthropic-ai/claude-agent-sdk --external @anthropic-ai/sdk --external @decocms/catalog --external @decocms/vtex-cms --external chalk --external commander --external diff --external open --external ora --external pixelmatch --external playwright --external pngjs --external prettier --external zod && bun run scripts/postbuild.ts",
+    "build": "bun run --cwd ../cockpit build && bun build src/cli.ts --target=node --outfile=dist/cli.js --external @anthropic-ai/claude-agent-sdk --external @anthropic-ai/sdk --external @decocms/catalog --external @decocms/vtex-cms --external chalk --external commander --external diff --external open --external ora --external pixelmatch --external playwright --external pngjs --external prettier --external zod && bun run scripts/postbuild.ts",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
