@@ -499,6 +499,14 @@ describe("routes the run touched", () => {
     expect(got).toEqual(["/centenario", "/stone", "/s?q=relogio"]);
   });
 
+  it("skips platform roots and static files, keeps pages with a dot in the slug", () => {
+    const blocked = routesFromText(
+      "/_v/private/graphql /_v/private /stores_geocoded.csv /api/x /_serverFn/a /deco/b /live/c /.well-known/x /a.json /b.xml /c.txt /d.pdf /e.png /f.js /g.css /h.js.map /i.woff2",
+    );
+    expect(blocked).toEqual([]);
+    expect(routesFromText("see /relogio-1.5l and /colecao/v2.0/novo")).toEqual(["/relogio-1.5l", "/colecao/v2.0/novo"]);
+  });
+
   it("collects events (newest first), round notes, qa/sweep json and the card queue", () => {
     const dir = makeTmpDir("touched-");
     try {
