@@ -1,0 +1,189 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import chalk from "chalk";
+import { emitEvent } from "../events.ts";
+import { parseQueue, type RouteStep } from "../hub/queue.ts";
+
+/**
+ * `parity route check` — the policy floor of `phases/triage-fix.md` made enforceable. The floor is
+ * read off what the CHANGE touches (never off the triager's `kind` label), then compared with the
+ * card's planned route and with what `state.gates[<pr>]` says actually ran. It only ever reports
+ * missing steps: the orchestrator adds them, nothing here shortens a route.
+ */
+
+export interface Floor {
+  /** Each requirement is an any-of group; `why` is the policy row that put it there. */
+  needs: Array<{ any: string[]; why: string }>;
+  logic: boolean;
+  lines: number | null;
+}
+
+const MEASURES = ["deterministic", "qa", "benchmark", "login-test", "checkout-test"];
+const CODE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte)$/;
+const STYLE = /\.(css|scss|sass|less)$/;
+const SENSITIVE_PATH =
+  /(^|\/)(auth|login|session|account|cart|checkout|payment|proxy|middleware|invoke|wrangler|worker-entry|\.env)|\/api\/|server|cache/i;
+const SENSITIVE_BODY =
+  /createServerFn|set-cookie|\bcookies?\b|process\.env|import\.meta\.env|cache-control|authorization|\btoken\b|password/i;
+const LOGIN_BODY = /\b(login|session|VtexIdclientAutCookie)\b/i;
+const CHECKOUT = /checkout|payment|orderform/i;
+// A changed line that only moves styling: className/style attributes, utility strings, blanks, comments.
+const VISUAL_LINE = /^\s*$|^\s*(\/\/|\/\*|\*)|\b(className|class|style)\s*=|^\s*["'`][^"'`]*["'`],?\s*$|^\s*[)}\]>/]+;?\s*$/;
+
+/** Accepts a unified diff (files + lines) or a plain file list (paths only). */
+export function parseDiff(text: string): { files: string[]; added: string[]; removed: string[] } {
+  const files = new Set<string>();
+  const added: string[] = [];
+  const removed: string[] = [];
+  const isDiff = /^diff --git /m.test(text);
+  for (const l of text.split("\n")) {
+    if (!isDiff) {
+      if (l.trim()) files.add(l.trim());
+    } else if (l.startsWith("diff --git ")) files.add(l.split(" b/").pop() ?? "");
+    else if (l.startsWith("+") && !l.startsWith("+++")) added.push(l.slice(1));
+    else if (l.startsWith("-") && !l.startsWith("---")) removed.push(l.slice(1));
+  }
+  return { files: [...files].filter(Boolean), added, removed };
+}
+
+export function computeFloor(
+  d: ReturnType<typeof parseDiff>,
+  route: RouteStep[],
+  maxPrLines = 40,
+): Floor {
+  const needs: Floor["needs"] = [
+    { any: ["gate"], why: "policy: anything" },
+    { any: MEASURES, why: "policy: a step that measures the change" },
+  ];
+  const has = (s: string) => route.some((r) => r.step === s);
+  const hasDiffText = d.added.length + d.removed.length > 0;
+  const changed = [...d.added, ...d.removed];
+  const code = d.files.filter((f) => CODE.test(f));
+  // A code file with no diff text to read is logic: "cannot tell" is never "visual only".
+  const logic =
+    code.length > 0 && (!hasDiffText || changed.some((l) => !VISUAL_LINE.test(l)));
+  const lines = hasDiffText ? changed.length : null;
+  const sensitive =
+    d.files.some((f) => !STYLE.test(f) && SENSITIVE_PATH.test(f)) ||
+    d.added.some((l) => SENSITIVE_BODY.test(l));
+  const login =
+    d.files.some((f) => /login|session|auth/i.test(f)) || d.added.some((l) => LOGIN_BODY.test(l));
+  const checkout = d.files.some((f) => CHECKOUT.test(f)) || d.added.some((l) => CHECKOUT.test(l));
+
+  if (logic) needs.push({ any: ["build"], why: "policy: logic" }, { any: ["reviewer"], why: "policy: logic" });
+  if (sensitive)
+    needs.push(
+      { any: ["reviewer"], why: "policy: sensitive surface" },
+      { any: ["security"], why: "policy: sensitive surface" },
+      { any: ["qa", "deterministic"], why: "policy: sensitive surface" },
+    );
+  if (sensitive && login)
+    needs.push(
+      { any: ["security-test"], why: "policy: login/session" },
+      { any: ["login-test"], why: "policy: login/session" },
+    );
+  if (sensitive && checkout) needs.push({ any: ["checkout-test"], why: "policy: checkout/payment" });
+  if (lines !== null && lines > maxPrLines)
+    needs.push({ any: ["reviewer"], why: `policy: ${lines} changed lines > budget ${maxPrLines}` });
+  if (d.files.some((f) => /(^|\/)package\.json$/.test(f)))
+    needs.push({ any: ["reviewer"], why: "policy: package.json changed (new dependency?)" });
+  if (has("perf-optimizer"))
+    needs.push({ any: ["benchmark"], why: "policy: perf" }, { any: ["reviewer"], why: "policy: perf" });
+  if (has("cms-writer")) needs.push({ any: ["deterministic", "qa"], why: "policy: CMS data needs a render check" });
+  return { needs, logic, lines };
+}
+
+const PASSED = /^(passed|pass|ok|identical|approved|not-regressed)$/i;
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+type Json = Record<string, any>;
+
+/** Has the step actually resolved? The fields are the ones `triage-fix.md` tells the orchestrator to record. */
+export function recorded(step: string, g: Json): boolean {
+  const q = g.qa && typeof g.qa === "object" ? g.qa : null;
+  if (step === "reviewer") return g.review === "approved";
+  if (step === "security") return g.security === "approved";
+  if (step === "qa") return g.qa === "identical" || (!!q && q.mode !== "deterministic" && q.verdict === "identical");
+  if (step === "deterministic") return !!q && q.mode === "deterministic" && q.verdict === "identical";
+  return PASSED.test(String(g.steps?.[step] ?? ""));
+}
+
+function findGate(state: Json | null, pr: string): Json | null {
+  for (const [k, v] of Object.entries(state ?? {})) {
+    if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
+    if (v[pr] && typeof v[pr] === "object") return v[pr];
+    if (String(v.pr) === pr) return v;
+    for (const g of Object.values(v) as Json[]) if (g && typeof g === "object" && String(g.pr) === pr) return g;
+  }
+  return null;
+}
+
+const readJson = (p: string): Json | null => {
+  try {
+    return JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+export interface RouteCheckOptions {
+  dir: string;
+  card: string;
+  pr?: string;
+  diffFiles?: string;
+  json?: boolean;
+}
+
+export function routeCheckCommand(opts: RouteCheckOptions): number {
+  const dir = resolve(opts.dir);
+  const state = readJson(join(dir, "migration.json"));
+  const q = parseQueue(state?.queue).find((c) => c.id === opts.card || c.title === opts.card);
+  let route = q?.route;
+  if (!route?.length) {
+    // The route is re-emitted when a step is added: the latest `card-route` wins.
+    const ev = join(dir, "events.jsonl");
+    if (existsSync(ev))
+      for (const l of readFileSync(ev, "utf8").split("\n")) {
+        try {
+          const e = JSON.parse(l);
+          if (e.type === "card-route" && e.card === opts.card && Array.isArray(e.route))
+            route = e.route.map((s: unknown) => (typeof s === "string" ? { step: s } : s)).filter((s: RouteStep) => s?.step);
+        } catch {}
+      }
+  }
+  let text = "";
+  if (opts.diffFiles) text = readFileSync(opts.diffFiles === "-" ? 0 : opts.diffFiles, "utf8");
+  else if (opts.pr) {
+    try {
+      text = execFileSync("gh", ["pr", "diff", opts.pr], { encoding: "utf8", maxBuffer: 64 << 20 });
+    } catch (e) {
+      console.error(chalk.red(`gh pr diff ${opts.pr} failed: ${(e as Error).message.split("\n")[0]}`));
+    }
+  }
+  const diff = parseDiff(text);
+
+  const finish = (verdict: "ok" | "missing" | "inconclusive", missing: Array<{ step: string; why: string; state: string }>, note?: string) => {
+    emitEvent(dir, "route-check", { card: opts.card, pr: opts.pr ?? null, missing: missing.map((m) => m.step), verdict });
+    if (opts.json) console.log(JSON.stringify({ card: opts.card, pr: opts.pr ?? null, verdict, missing, note }, null, 2));
+    else if (verdict === "ok") console.log(`${chalk.green("✓")} route ok for ${opts.card}`);
+    else if (verdict === "inconclusive") console.log(`${chalk.yellow("?")} cannot judge ${opts.card}: ${note}`);
+    else for (const m of missing) console.log(`${chalk.red("✗")} ${m.step}: ${m.state} (${m.why})`);
+    return verdict === "ok" ? 0 : verdict === "missing" ? 1 : 2;
+  };
+
+  // Nothing to judge is never "ok": a missing route or an empty diff would otherwise read as a pass.
+  if (!route?.length) return finish("inconclusive", [], "the card has no route (queue or card-route event)");
+  if (!diff.files.length) return finish("inconclusive", [], "no diff to read (pass --pr or --diff-files)");
+
+  const budget = Number(state?.budget?.maxPrLines);
+  const floor = computeFloor(diff, route, Number.isFinite(budget) && budget > 0 ? budget : 40);
+  const gate = opts.pr ? findGate(state, opts.pr) : null;
+  const missing: Array<{ step: string; why: string; state: string }> = [];
+  for (const n of floor.needs) {
+    const onRoute = n.any.filter((s) => route.some((r) => r.step === s));
+    if (!onRoute.length) missing.push({ step: n.any[0] as string, why: n.why, state: "not-on-route" });
+    else if (opts.pr && !onRoute.some((s) => recorded(s, gate ?? {})))
+      missing.push({ step: onRoute[0] as string, why: n.why, state: "not-recorded" });
+  }
+  return finish(missing.length ? "missing" : "ok", missing);
+}
