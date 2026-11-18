@@ -472,6 +472,8 @@ writes (`${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md` is the rubric
    - `category`: `functional` | `visual` | `a11y` | `network` | `console`; `severity` per
      the finding. A control that does nothing, or an error body inside a 2xx on the buy
      path, is `high`; a missing secondary control `medium`; a style delta `low`.
+   - `summary` follows rule 9 of the rubric (area first, the visible symptom, the measured value
+     when there is one, ~70 chars; not "login proxy").
    - `check`: the control; `page`: the route; `summary`, `details`, `reproduction`,
      `expected` in PT-BR (the board's audience); commands, paths, URLs as they are.
    - `verify`: the `command` rendered from the stored `steps`, paste-ready. `reproduction` is numbered steps a person

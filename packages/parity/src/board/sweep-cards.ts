@@ -61,8 +61,19 @@ export interface SweepRunInfo {
   unverified?: string[];
   /** What produced the findings, for the card footer. Default "parity sweep". */
   source?: string;
-  trend?: { previousRunId: string; recurring: number; resolved: number; new: number } | null;
-  flows?: { flow: string; viewport: string; failed: number; ok: number; skipped: number }[];
+  trend?: {
+    previousRunId: string;
+    recurring: number;
+    resolved: number;
+    new: number;
+  } | null;
+  flows?: {
+    flow: string;
+    viewport: string;
+    failed: number;
+    ok: number;
+    skipped: number;
+  }[];
 }
 
 export function hostOf(url: string): string {
@@ -107,6 +118,34 @@ export function issueCardTitle(issue: Issue): string {
   const page = pageOf(issue);
   const head = `${QA_PREFIX} ${page ? `[${truncate(page, 60)}] ` : ""}${issue.check}: `;
   return `${head}${truncate(summary, Math.max(20, 140 - head.length))}`;
+}
+
+/**
+ * Warnings about a summary that will not steer an agent or tell the owner anything ("header
+ * spacing", "LCP home", a check id). Advisory only: filing is never blocked and the title, which
+ * the board dedupes on, is not touched. Rubric: "Summary" in `skills/board-task-writing`.
+ */
+export function lintSummary(issue: Issue): string[] {
+  const text = issue.summary
+    .replace(/^\[(mobile|desktop|tablet)\]\s*/, "")
+    .replace(/\s*\(×\d+\)$/, "")
+    .trim();
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const out: string[] = [];
+  if (norm(text) === norm(issue.check) || /^[a-z0-9]+(-[a-z0-9]+)+$/.test(text))
+    out.push("summary is only a check id or component name: say the visible symptom");
+  else if (text.split(/\s+/).filter(Boolean).length < 3)
+    out.push("summary has fewer than 3 words: start with the area, say what the user sees");
+  // ponytail: keyword heuristic, only for terse (<= 4 words, no value, no "area:") summaries.
+  if (
+    out.length === 0 &&
+    text.split(/\s+/).length <= 4 &&
+    !/[:\d]/.test(text) &&
+    /\b(null|undefined|nan|proxy|spacing|fixed-style)\b/i.test(text)
+  )
+    out.push("summary is bare jargon: say what the user sees, not the internal cause");
+  if (text.length > 90) out.push(`summary is ${text.length} chars: keep it to ~70`);
+  return out;
 }
 
 export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
@@ -304,6 +343,8 @@ export interface FilePlanEntry {
   body?: string;
   issue?: Issue;
   existing?: StudioTask;
+  /** `lintSummary` findings; shown in the dry run and read by the card-reviewer, never filed. */
+  warnings?: string[];
 }
 
 export interface FileResult {
@@ -399,22 +440,43 @@ export function planCards(
   const planned = new Set<string>();
   for (const issue of issues) {
     const title = issueCardTitle(issue);
+    const w = lintSummary(issue);
+    const warnings = w.length ? { warnings: w } : {};
     // Two findings can collapse onto one title (truncation); the board must still get one card.
     if (planned.has(title)) continue;
     planned.add(title);
     const found = byTitle.get(title);
     if (!found) {
-      entries.push({ action: "create", title, issue });
+      entries.push({ action: "create", title, issue, ...warnings });
       continue;
     }
     if (CLOSED.has(found.status)) {
       const regTitle = `${title} (regressão ${month})`;
       if (byTitle.get(regTitle))
-        entries.push({ action: "skip", title: regTitle, issue, existing: byTitle.get(regTitle) });
-      else entries.push({ action: "regression", title: regTitle, issue, existing: found });
+        entries.push({
+          action: "skip",
+          title: regTitle,
+          issue,
+          existing: byTitle.get(regTitle),
+          ...warnings,
+        });
+      else
+        entries.push({
+          action: "regression",
+          title: regTitle,
+          issue,
+          existing: found,
+          ...warnings,
+        });
       continue;
     }
-    entries.push({ action: "update", title, issue, existing: found });
+    entries.push({
+      action: "update",
+      title,
+      issue,
+      existing: found,
+      ...warnings,
+    });
   }
   return entries;
 }
@@ -453,7 +515,13 @@ export async function fileSweepCards(
       ? plannedEvidenceUrls(entries, runIn, cfg)
       : await uploadEvidence(entries, runIn, cfg, call, opts),
   };
-  const result: FileResult = { created: 0, updated: 0, regressions: 0, skipped: 0, entries };
+  const result: FileResult = {
+    created: 0,
+    updated: 0,
+    regressions: 0,
+    skipped: 0,
+    entries,
+  };
   const filed: { title: string; ref: string; severity: Issue["severity"] }[] = [];
   const month = monthOf(run.timestamp);
 
@@ -468,17 +536,28 @@ export async function fileSweepCards(
       if (e.action === "create") result.created += 1;
       else if (e.action === "update") result.updated += 1;
       else result.regressions += 1;
-      filed.push({ title: e.title, ref: "(dry-run)", severity: e.issue!.severity });
+      filed.push({
+        title: e.title,
+        ref: "(dry-run)",
+        severity: e.issue!.severity,
+      });
       continue;
     }
     if (e.action === "update") {
-      await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: e.existing!.id, description: body });
+      await call(cfg, "TASK_BOARD_ITEM_UPDATE", {
+        id: e.existing!.id,
+        description: body,
+      });
       await call(cfg, "TASK_BOARD_COMMENT_CREATE", {
         taskBoardItemId: e.existing!.id,
         body: `${PARITY_COMMENT_PREFIX} ainda reproduz no sweep ${month} (run ${run.runId}).`,
       });
       result.updated += 1;
-      filed.push({ title: e.title, ref: refOf(e.existing!), severity: e.issue!.severity });
+      filed.push({
+        title: e.title,
+        ref: refOf(e.existing!),
+        severity: e.issue!.severity,
+      });
       continue;
     }
     const created = await call<{ item?: StudioTask }>(cfg, "TASK_BOARD_ITEM_CREATE", {
@@ -509,7 +588,10 @@ export async function fileSweepCards(
   const existingSummary = board.items.find((t) => t.title === sTitle);
   if (!opts.dryRun) {
     if (existingSummary) {
-      await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: existingSummary.id, description: sBody });
+      await call(cfg, "TASK_BOARD_ITEM_UPDATE", {
+        id: existingSummary.id,
+        description: sBody,
+      });
       result.summaryRef = refOf(existingSummary);
     } else {
       const created = await call<{ item?: StudioTask }>(cfg, "TASK_BOARD_ITEM_CREATE", {

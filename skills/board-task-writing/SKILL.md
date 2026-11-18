@@ -95,6 +95,19 @@ Os 404 de imagem do CMS no mesmo console. São outro card.
    it could not find, an inconclusive probe: none of these is a site defect. They go in the sweep
    summary as "não verificado", never as a card.
 
+9. **The summary says the visible symptom.** `<summary>` (after `<check>: `, the prefix stays
+   as is) starts with the area, says what the user sees in plain words, carries the measured
+   value when there is one, and fits ~70 chars. A check id, a component name or bare jargon
+   ("spacing", "proxy", "null", "fixed-style") is not a summary: the owner reads progress from
+   these titles and an agent is steered by them.
+   - Good: "Header: 24 px more space above the menu (desktop, every page)", "Product shelf breaks
+     when a product comes back empty", "Login impossible: /login does not open VTEX ID", "Home
+     slow: LCP 4.1 s vs 2.3 s on prod (mobile)", "Store locator: list of stores is empty",
+     "Mobile menu: CONTATO row misaligned".
+   - Bad: "header spacing", "shelf null products", "login proxy", "LCP home", "fixed-style-parity".
+   - Same language rule as the body (below). `parity qa file` warns in the dry run on a summary
+     under 3 words, only a check id, or over ~90 chars; it never blocks filing.
+
 Language: the card body follows the board's audience (PT-BR on a Brazilian client's board).
 Code, commands and URLs stay as they are.
 

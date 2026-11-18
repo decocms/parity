@@ -92,6 +92,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
             id: e.issue?.id,
             title: e.title,
             ...(e.body ? { body: e.body } : {}),
+            ...(e.warnings ? { warnings: e.warnings } : {}),
           })),
         }),
       );
@@ -100,7 +101,10 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     console.log(
       chalk.bold(`\n  ${opts.yes ? "filed on the Studio board" : "dry run — add --yes to file"}`),
     );
-    for (const e of result.entries) console.log(`  ${e.action.padEnd(10)} ${e.title}`);
+    for (const e of result.entries) {
+      console.log(`  ${e.action.padEnd(10)} ${e.title}`);
+      for (const w of e.warnings ?? []) console.log(chalk.yellow(`             warning: ${w}`));
+    }
     for (const h of held) console.log(chalk.dim(`  ${h}`));
     console.log(
       chalk.dim(

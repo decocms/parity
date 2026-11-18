@@ -21,7 +21,9 @@ regression spec. It runs in two modes:
 `parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes]`
 files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card-review.json` next
 to the file applies, duplicates are grouped, evidence is uploaded, regression specs are embedded,
-and a finding with an open card updates it instead of opening another. Dry run unless `--yes`;
+and a finding with an open card updates it instead of opening another. The dry run also prints a
+`warning:` per card whose summary is under 3 words, only a check id, bare jargon or over ~90 chars
+(`warnings` in `--json`); filing is never blocked. Dry run unless `--yes`;
 `--json` includes each card's body, which is what `card-reviewer` reads. The migration's final
 sweep leaves the site with its `tests/qa` suite and the first sweep the monthly trend compares
 against.

@@ -363,7 +363,7 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
 ```json
 { "id": "triage:<kind>:<page>:<component-slug>", "severity": "critical|high|medium|low",
   "category": "functional|visual|performance|a11y|seo|console|network",
-  "check": "<component>", "page": "<page path>", "summary": "<problem, one line>",
+  "check": "<component>", "page": "<page path>", "summary": "<area: visible symptom + measured value>",
   "details": "Observado: … file:line …\nSource: <source_root>/<file>",
   "reproduction": "1. …", "expected": "<one measurable line>",
   "verify": "<paste-ready command, e.g. parity section … / bun run build>",
@@ -374,6 +374,8 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
   lives in the `id` because `category` is the board's enum: `visual` and `performance` map
   1:1, everything else is `functional`. The orchestrator routes by `<kind>` (a `content` finding
   is not a code fix).
+- `summary` follows rule 9 of the rubric: area first, the symptom a person sees, the measured
+  value when there is one, ~70 chars; never a check id or bare jargon ("spacing", "proxy").
 - `summary`, `details`, `reproduction`, `expected` in PT-BR (the board's audience); code,
   commands, paths and URLs as they are. `details` ≤ 1200 chars, file:line when known.
 - Keep the `id` stable across rounds for the same finding: the board updates a card instead of
