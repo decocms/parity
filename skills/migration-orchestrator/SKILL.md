@@ -190,7 +190,7 @@ never into a second one.
 | Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled | `autonomy.contract.doneWhen`, `parity.target` |
-| Budgets | fix rounds, parallelism, PR size | `budget.*` |
+| Budgets | fix rounds, parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
 | Out of bounds | what no agent touches, beyond the standing guardrails | `autonomy.contract.outOfBounds` |
 | Authorised actions | outward-facing actions the user pre-approves BY NAME, e.g. `create-repo:owner/name (private)`, `create-site:<slug>` | `autonomy.authorized` |

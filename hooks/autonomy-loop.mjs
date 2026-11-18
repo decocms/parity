@@ -24,7 +24,7 @@ import { lastContextTokens } from "./lib/context.mjs";
 import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { decide } from "./lib/loop.mjs";
 import { CLAUDE } from "./lib/spawn-claude.mjs";
-import { HANDOVER, HANDOVER_INSTRUCTION, decideRestart, restartConfig } from "./lib/restart.mjs";
+import { HANDOVER, HANDOVER_INSTRUCTION, SUMMARY_INSTRUCTION, decideRestart, restartConfig, summaryDue } from "./lib/restart.mjs";
 import { readQuestions, openQuestions } from "./lib/questions.mjs";
 import { activeMigration, emit, writeJsonAtomic } from "./lib/state.mjs";
 
@@ -46,13 +46,27 @@ const itemContext = (i) => {
   return parts.length ? ` {${parts.join(", ")}}` : "";
 };
 
+const isBudget = (i) => i.kind === "budget" && Number.isFinite(i.fixRounds);
+const budgetMessage = (i, state, parityDir) => {
+  const used = state.budget?.used ?? state.round ?? 0;
+  const from = state.budget?.fixRounds ?? null;
+  const how = `set \`budget.fixRounds\` to ${i.fixRounds} in .parity/migration.json through runner (jq), then \`parity event budget-change --dir ${parityDir} --data '{"from":${from},"to":${i.fixRounds},"by":"owner","via":${JSON.stringify(i.via ?? "hub")}}'\` and \`task-status\` \`done\` for [${i.id}]. If the run already advanced past the loop because the budget was spent (phase benchmark, qa-sweep, source-drift or go-live), set the phase back to \`triage\` for the next round (phase-change event).`;
+  return `owner BUDGET request [${i.id}]${i.reason ? ` (${JSON.stringify(i.reason)})` : ""}: fixRounds ${from} -> ${i.fixRounds}, ${used} used. ${
+    i.fixRounds <= used
+      ? `${i.fixRounds} is not above the ${used} rounds already used: refuse it. Record \`task-status\` \`dropped\` with that reason; change nothing.`
+      : `Apply it: ${how}`
+  } Only the owner raises the budget; this one is from the owner.`;
+};
+
 const isComment = (i) => i.kind === "comment" && typeof i.component === "string" && i.component;
 
-const inboxMessage = (all, parityDir, events, sessionId) => {
-  const items = all.filter((i) => !isComment(i));
+const inboxMessage = (all, parityDir, events, sessionId, state = {}) => {
+  const budgets = all.filter(isBudget).map((i) => budgetMessage(i, state, parityDir));
+  const items = all.filter((i) => !isComment(i) && !isBudget(i));
   const comments = all.filter(isComment).map((i) => commentMessage(i, events, sessionId, parityDir));
-  if (!items.length) return comments.join("\n");
+  if (!items.length) return [...budgets, ...comments].join("\n");
   return [
+    ...budgets,
     ...comments,
     `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}${itemContext(i)}`).join("; ")}.`,
     "Add each to the queue as an OWNER card (high priority, phases/triage-fix.md), decide the round it goes in (this one, or later with a written reason and a target round or condition),",
@@ -210,7 +224,21 @@ try {
   // other outcome (paused, background work, parked, stalled) is left alone, and
   // any error here means "behave as before" plus an event.
   let blockMessage = result.action === "continue" ? result.message : null;
+  let askedSummary = false;
   if (result.action === "continue") {
+    // Round summary first: the handover and the restart come after it.
+    const due = summaryDue({ state: active.state, events, loop: readJson("loop.json") });
+    const round = active.state.round ?? 0;
+    if (due === "ask") {
+      blockMessage = SUMMARY_INSTRUCTION(round);
+      askedSummary = true;
+      result.loop.summaryAskedRound = round;
+    } else if (due === "missing") {
+      emit(parityDir, "loop-stop", { reason: "round-summary-missing", note: "round-summary-missing", round, phase: result.loop.phase });
+      result.loop.summaryMissingRound = round;
+    }
+  }
+  if (!askedSummary && result.action === "continue") {
     try {
       const r = restartStep({ active, parityDir, events, input, resumerWaiting });
       if (r.action === "block") blockMessage = HANDOVER_INSTRUCTION(active.state.round ?? 0);
@@ -231,12 +259,15 @@ try {
   // cannot be written means no delivery, or the same block would repeat forever.
   try {
     const items = undelivered(readInbox(parityDir).items, readCursor(parityDir));
-    const over = result.action === "stop" && INBOX_OVER.has(result.reason);
+    // A budget request is the one thing that lifts the fix-round-budget stop.
+    const over =
+      result.action === "stop" &&
+      (INBOX_OVER.has(result.reason) || (result.reason === "fix-round-budget" && items.some(isBudget)));
     // A "continue" with no message is a context restart: the fresh session's next Stop delivers.
     if (items.length && (over || (result.action === "continue" && blockMessage))) {
       for (const i of items) emit(parityDir, "task-status", { task: i.id, status: "received", round: active.state.round ?? 0 });
       writeCursor(parityDir, items.at(-1).id);
-      blockMessage = [inboxMessage(items, parityDir, events, input.session_id), blockMessage].filter(Boolean).join("\n\n");
+      blockMessage = [inboxMessage(items, parityDir, events, input.session_id, active.state), blockMessage].filter(Boolean).join("\n\n");
       if (over) {
         // The session is working again: judge the next Stop on progress, not as a stalled run.
         result = {
