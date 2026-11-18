@@ -77,6 +77,74 @@ describe("proposePlanMoves", () => {
   });
 });
 
+describe("a measured fail outranks an inferred done", () => {
+  const fail = { at: "2026-11-17", verdict: "fail", against: "prod" };
+  const mk = (): MigrationPlan => ({
+    ...fixture(),
+    pages: [{ path: "/", kind: "home", status: "pending", components: ["ClosedFail", "ClosedInc", "ClosedOk"] }],
+    components: [
+      comp("ClosedFail", "partial", { verified: fail }),
+      comp("ClosedInc", "partial", { verified: { ...fail, verdict: "inconclusive" } }),
+      comp("ClosedOk", "partial"),
+      comp("AutoDone", "done", { statusSource: "page-closed", verified: fail }),
+      comp("LegacyAuto", "done", { verified: fail }),
+      comp("LegacyUnknown", "done", { verified: fail }),
+      comp("HumanDone", "done", { statusSource: "human", verified: fail }),
+      comp("OrchDone", "done", { statusSource: "orchestrator", verified: fail }),
+      comp("AsIs", "as-is", { statusSource: "human", verified: fail }),
+      comp("AutoPass", "done", { statusSource: "reconcile", verified: { ...fail, verdict: "pass" } }),
+    ],
+  }) as MigrationPlan;
+  const evs = [{ type: "status", kind: "component", name: "legacy-auto", from: "partial", to: "done", by: "reconcile" }];
+  const held: { name: string; why: string }[] = [];
+  const moves = proposePlanMoves(mk(), { pagesClosed: [{ page: "/" }] }, evs, held);
+  const get = (n: string) => moves.find((m) => m.name === n);
+
+  it("has a floor: the fixture must produce moves and held rows", () => {
+    expect(moves.length).toBeGreaterThanOrEqual(5);
+    expect(held.length).toBeGreaterThanOrEqual(3);
+  });
+  it("closed page + failed verification stays partial, and says why", () => {
+    expect(get("ClosedFail")).toBeUndefined();
+    expect(held.find((h) => h.name === "ClosedFail")?.why).toMatch(/latest verification is fail/);
+  });
+  it("closed page without a failure is still a candidate; inconclusive does not block but is shown", () => {
+    expect(get("ClosedOk")).toMatchObject({ to: "done", source: "page-closed" });
+    expect(get("ClosedInc")).toMatchObject({ to: "done", warn: expect.stringMatching(/inconclusive/) });
+  });
+  it("an automatic done with a later fail is reopened to partial with a reason", () => {
+    expect(get("AutoDone")).toMatchObject({ kind: "component", from: "done", to: "partial", reopen: true });
+    expect((get("AutoDone") as { note?: string } | undefined)?.note).toMatch(/failed verification/);
+    expect(get("LegacyAuto")).toMatchObject({ to: "partial", reopen: true }); // by: reconcile event
+  });
+  it("human / orchestrator / unknown-origin done and as-is rows are untouched, the human ones listed", () => {
+    for (const n of ["HumanDone", "OrchDone", "LegacyUnknown", "AsIs"]) expect(get(n)).toBeUndefined();
+    for (const n of ["HumanDone", "OrchDone", "LegacyUnknown"]) expect(held.map((h) => h.name)).toContain(n);
+    expect(get("AutoPass")).toBeUndefined();
+  });
+  it("apply: statusSource is recorded and the reopen keeps the old note", () => {
+    const tmp = makeTmpDir();
+    try {
+      const plan = mk();
+      plan.components[3]!.reference = { url: "", selector: null, note: "kept" };
+      savePlan(tmp.path, plan);
+      writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ pagesClosed: [{ page: "/" }] }));
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      planReconcileCommand(tmp.path, { apply: true });
+      const out = loadPlan(tmp.path)!.components;
+      const row = (n: string) => out.find((c) => c.name === n)!;
+      expect(row("AutoDone")).toMatchObject({ status: "partial", statusSource: "reconcile" });
+      expect(row("AutoDone").reference?.note).toMatch(/^kept — reopened/);
+      expect(row("ClosedOk")).toMatchObject({ status: "done", statusSource: "page-closed" });
+      expect(row("ClosedFail").status).toBe("partial");
+      expect(row("HumanDone").status).toBe("done");
+    } finally {
+      tmp.cleanup();
+      vi.restoreAllMocks();
+    }
+  });
+});
+
 describe("parity plan reconcile", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
   beforeEach(() => {

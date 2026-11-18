@@ -163,12 +163,22 @@ export interface PlanPage {
   boardItemId?: string;
 }
 
+/**
+ * Who last set a row's `status`. Only the automatic sources may be reopened by later evidence:
+ * a `done` a person or the orchestrator chose is a decision, and a failed audit does not get to
+ * overwrite it silently.
+ */
+export type StatusSource = "reconcile" | "page-closed" | "verify" | "human" | "orchestrator";
+export const AUTOMATIC_SOURCES: readonly StatusSource[] = ["reconcile", "page-closed", "verify"];
+
 export interface PlanComponent {
   name: string;
   role: string;
   scope: "global" | "page" | null;
   origin: ComponentOrigin;
   status: ComponentStatus;
+  /** Absent in plans written before this field: a `done` is then automatic only if events.jsonl says `by: reconcile`. */
+  statusSource?: StatusSource;
   /** Repo-relative source file, when the code defines it. */
   file: string | null;
   /** Captured CSS selector on the SOURCE side — feeds `parity section --selector`. */
@@ -459,6 +469,7 @@ export function mergePlanDecisions(
     const prev = prevByKey.get(key(row.name));
     if (!prev) continue;
     if (prev.status !== "pending") row.status = prev.status;
+    if (prev.statusSource) row.statusSource = prev.statusSource;
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
     if (prev.provenance) row.provenance = prev.provenance;
@@ -549,7 +560,12 @@ export function setComponentStatus(
   plan: MigrationPlan,
   name: string,
   status: ComponentStatus,
-  opts: { create?: { scope: "global" | "page"; role?: string }; note?: string } = {},
+  opts: {
+    create?: { scope: "global" | "page"; role?: string };
+    note?: string;
+    /** Who is setting it; a direct call is a person or the orchestrator, so default `human`. */
+    source?: StatusSource;
+  } = {},
 ): PlanComponent | null {
   const k = key(name);
   const component = plan.components.find((c) => key(c.name) === k);
@@ -575,6 +591,7 @@ export function setComponentStatus(
   };
   if (component) {
     component.status = status;
+    component.statusSource = opts.source ?? "human";
     return withNote(component);
   }
   if (!opts.create) return null;
@@ -590,6 +607,7 @@ export function setComponentStatus(
     scope: opts.create.scope,
     origin: "manual",
     status,
+    statusSource: opts.source ?? "human",
     file: null,
     selector: null,
     reference: null,
