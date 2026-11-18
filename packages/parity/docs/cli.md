@@ -86,6 +86,7 @@ mounted under parity — same commands, same flags. Full reference lives there.
 - `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit` or `mcp`.
 - `agent-start {agent, id, task, page, component?, page?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is.
 - `task-status {task, status, …}` — see `parity task`.
+- `round-summary {round, score?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent.
 
 ### Missing selectors (#72)
 

@@ -34,6 +34,14 @@ Update `parity.lastScore`.
 - **Hunt, then decide.** After the closing measurement, and before going back to `triage`,
   run the `hunter` (below) unless `autonomy.contract.huntMinutes` is `0`. Its drafts
   join the next triage; they do not change `parity.lastScore`, which is a measurement, not a hunt.
+- **Round summary, after the hunt and before the handover** (every round close, and the
+  final round when the run leaves the loop for `benchmark`, `qa-sweep` or `done`). Through
+  `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
+  facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
+  round's `decision` events, the deferred list):
+  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;
+  the handover below still exists for the next session.
 - **Before the handover, clear the background list.** List the background agents
   (the footer / `/tasks`) and stop every one from an earlier round, plus the shells
   and servers they hold (`TaskStop`; a shell by pid through `runner`). A finished agent
