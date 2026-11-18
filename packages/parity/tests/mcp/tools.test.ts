@@ -1,9 +1,10 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTools } from "../../src/mcp/tools.ts";
 import { loadPlan } from "../../src/migrate/plan.ts";
 import type { ToolDef } from "../../src/mcp/rpc.ts";
+import { at, figKiwi, g, pi, rectBlob, solid, zip } from "../design/fixture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const PLAN = {
@@ -40,7 +41,7 @@ describe("MCP tools", () => {
   };
   const text = async (name: string, args: Record<string, unknown> = {}) => {
     const r = await get(name).handler(args);
-    return { text: r.content.map((c) => c.text).join("\n"), isError: Boolean(r.isError) };
+    return { text: r.content.map((c) => ("text" in c ? c.text : `[${c.type}]`)).join("\n"), isError: Boolean(r.isError) };
   };
 
   beforeEach(() => {
@@ -50,8 +51,14 @@ describe("MCP tools", () => {
   });
   afterEach(() => tmp.cleanup());
 
-  it("exposes exactly the read tools plus the four write verbs", () => {
+  it("exposes exactly the read tools (the design ones included) plus the four write verbs", () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "DESIGN_NODE",
+      "DESIGN_PAGES",
+      "DESIGN_RENDER",
+      "DESIGN_SEARCH",
+      "DESIGN_TEXTS",
+      "DESIGN_TOKENS",
       "MIGRATION_STATE",
       "PAGE_WORKSHEET",
       "PLAN_BOARD",
@@ -89,7 +96,7 @@ describe("MCP tools", () => {
       const t = createTools({ planDir: empty.path, output: empty.path });
       const r = await t.find((x) => x.name === "PLAN_STATUS")!.handler({});
       expect(r.isError).toBe(true);
-      expect(r.content[0]?.text).toContain("parity migrate");
+      expect((r.content[0] as { text: string }).text).toContain("parity migrate");
     } finally {
       empty.cleanup();
     }
@@ -178,5 +185,46 @@ describe("MCP tools", () => {
     const plan = loadPlan(tmp.path);
     expect(plan?.components[0]?.status).toBe("done");
     expect(plan?.telemetry?.touches).toEqual({ "/": 1 });
+  });
+
+  describe("DESIGN_* tools", () => {
+    const names = ["DESIGN_PAGES", "DESIGN_NODE", "DESIGN_SEARCH", "DESIGN_TEXTS", "DESIGN_TOKENS", "DESIGN_RENDER"];
+
+    it("are listed, read only", () => {
+      for (const n of names) expect(get(n).writes, n).toBeFalsy();
+    });
+
+    it("a migration with no design fails naming the fix, never an empty list", async () => {
+      for (const n of names) {
+        const r = await get(n).handler({ id: "1:2" });
+        expect(r.isError, n).toBe(true);
+        expect((r.content[0] as { text: string }).text).toContain("parity design import");
+      }
+    });
+
+    it("read the migration's .parity/design/source.fig; the render is image content", async () => {
+      mkdirSync(join(tmp.path, "design"), { recursive: true });
+      writeFileSync(
+        join(tmp.path, "design", "source.fig"),
+        zip({
+          "canvas.fig": figKiwi(
+            [
+              { guid: g(0), type: "DOCUMENT" },
+              { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Home" },
+              { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Hero", size: { x: 40, y: 20 }, transform: at(0, 0), fillPaints: [solid(1, 0, 0)] },
+            ],
+            [rectBlob(0, 0, 10, 10)],
+          ),
+        }),
+      );
+      const pages = JSON.parse(((await get("DESIGN_PAGES").handler({})).content[0] as { text: string }).text);
+      expect(pages[0].frames[0]).toMatchObject({ name: "Hero", width: 40 });
+      const hits = JSON.parse(((await get("DESIGN_SEARCH").handler({ query: "hero" })).content[0] as { text: string }).text);
+      expect(hits.some((h: { name: string }) => h.name === "Hero")).toBe(true);
+      const img = await get("DESIGN_RENDER").handler({ id: pages[0].frames[0].id, scale: 2 });
+      expect(img.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+      expect((img.content[1] as { text: string }).text).toContain("80x40");
+      expect((await get("DESIGN_NODE").handler({ id: "9:99" })).isError).toBe(true);
+    });
   });
 });

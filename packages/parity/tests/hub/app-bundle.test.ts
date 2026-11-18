@@ -50,8 +50,8 @@ describe("the read tools behind the cockpit's routes", () => {
       const tools = hubTools({ planDir: t.path, output: t.path, prodUrl: "https://prod.example" }, "mcp");
       const run = async (name: string, a: Record<string, unknown> = {}) => tools.find((x) => x.name === name)!.handler(a);
       const ctx = await run("HUB_CONTEXT");
-      expect(JSON.parse(ctx.content[0]!.text)).toEqual({ prodUrl: "https://prod.example", candUrl: null, hasPlan: false });
-      expect(JSON.parse((await run("COMPONENTS")).content[0]!.text)).toEqual([]);
+      expect(JSON.parse((ctx.content[0] as { text: string }).text)).toEqual({ prodUrl: "https://prod.example", candUrl: null, hasPlan: false });
+      expect(JSON.parse(((await run("COMPONENTS")).content[0] as { text: string }).text)).toEqual([]);
       expect((await run("PLAN_OVERVIEW")).isError).toBe(true);
       expect((await run("COMPONENT_CARD", { name: "Nope" })).isError).toBe(true);
     } finally {

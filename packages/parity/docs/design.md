@@ -1,0 +1,138 @@
+# `parity design` — a Figma file as the source of truth
+
+A designer exports the file once (Figma: **File > Save local copy**, web or desktop) and parity
+reads the `.fig` directly. No Figma account, API token or plugin; no native modules. Everything
+below reads the same data Figma itself bakes into the file (glyph outlines, path geometry,
+post-layout instance data), so the numbers are the ones Figma draws.
+
+```
+parity design import <file.fig> [--dir .parity] [--remote-publish]
+parity design pages                       # pages and top-level frames (id, size)
+parity design inspect <node>              # resolved tree, with the values Figma draws
+parity design search <query> [--type T] [--under <node>]
+parity design tokens [--json]             # styles + variables, resolved
+parity design render <node> [--layer <name>] [--scale 2] [--out f.png]
+parity design assets [--out dir] [--node <id>] [--only icons,images,fonts]
+parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH]
+```
+
+Every read command takes `--dir` (default `.parity`), `--file <path|id>` and `--json`.
+`import` copies the file to `.parity/design/source.fig` and writes `.parity/design/index.json`
+(pages, frames, components); the other commands read that copy unless `--file` points elsewhere.
+An import with no pages or frames fails (exit 1) instead of "succeeding" empty.
+
+## Local and remote
+
+One interface (`DesignProvider`, `src/design/provider.ts`) fronts two providers:
+
+| | `local` | `remote` (`--remote`) |
+| --- | --- | --- |
+| Reads | the `.fig` on disk | a hosted figma-file MCP |
+| Needs | the file | `--file <hosted id>` (or `PARITY_FIGMA_FILE`), `PARITY_FIGMA_MCP_TOKEN` |
+| `inspect`, `assets` | yes | no (the server has no resolved-tree tool; exit 1) |
+
+Remote config: `PARITY_FIGMA_MCP_URL` (default `https://sites-figma-file.deco.site/api/mcp`),
+`PARITY_FIGMA_MCP_TOKEN`; both may also live in `~/.parity-figma.env` as `KEY=value` lines
+(environment wins). `PARITY_DESIGN_REMOTE=1` is the same as `--remote`. The client is a minimal
+MCP JSON-RPC over Streamable HTTP (initialize, then `tools/call`; JSON and SSE replies). `import
+--remote-publish` uploads the file with the server's own chunked protocol and prints the hosted
+file id; the id is a hash of the document, so publishing twice is idempotent.
+
+## What `inspect` shows, and why it exists
+
+`inspect` prints the tree with instances expanded and overrides applied, using what Figma
+**draws**, not what a stale property cache says:
+
+- colours bound to a variable resolve through the variable; a variable's alpha replaces the
+  paint's opacity (the cache mirrors it, so multiplying would apply it twice)
+- the baked glyph size, flagged `(!prop=18)` when the node property disagrees
+- borders per side (`T0/R0/B1/L0`), stroke alignment, radius per corner
+- `U+2028` (shift+enter) shown as a line break; hug / fixed sizing; auto-layout gap and padding
+- hidden layers are skipped
+
+`render` rasterises with `@resvg/resvg-wasm` (initialised once per process). Frame strokes are
+drawn before the children, INSIDE/OUTSIDE strokes are clipped to the shape (or its complement),
+drop shadows are knocked out under the shape, and text is drawn from the glyph outlines in the
+file, so no fonts are needed. `--layer` renders one named visible layer inside the node, for
+icons inside instances, which have no id of their own.
+
+## Assets
+
+`assets` exports what a developer would otherwise export by hand:
+
+- **icons**: vector layers and small vector-only frames as SVG (`icons/<name>.svg`)
+- **images**: every image fill baked onto the element's device-pixel grid (`img/<name>.png`), so
+  the browser draws it 1:1 and never resamples. One pass, exact-area box average when shrinking,
+  nearest neighbour when enlarging, with the fractional position kept (resize-then-shift blurs).
+  PNG and JPEG fills; tiled or rotated fills are reported as skipped
+- **fonts**: one OTF per PostScript name (`fonts/<name>.otf`), built from the glyph outlines,
+  advances, cap height and ascent in the file, with kerning measured from the glyph positions and
+  written as a legacy `kern` table. For when the family you have is a different cut from the
+  designer's (the file can hold several fonts under one name; `fontDigest` tells them apart and
+  the most used wins). The real fix is still to ask for the designer's font file
+
+Exit 2 when nothing was exported, so an empty run never reads as a pass.
+
+## `diff` and the approval judge
+
+`diff` renders the frame at `--scale` (default 2), screenshots the candidate at the same CSS size
+and device pixel ratio (full page clipped to the frame, or `--selector`), and runs the judge.
+
+| Exit | Verdict | Meaning |
+| --- | --- | --- |
+| 0 | `identical` | no real error pixel |
+| 1 | `differs` | at least one real error pixel |
+| 2 | `inconclusive` | nothing was compared: capture failed, sizes differ by more than 2 device px, an image is empty |
+
+Artifacts go to `parity-output/design/<frame>/`: `design.png`, `cand.png`, `approve.png`
+(design | candidate | heatmap, red = real error, yellow = accepted edge) and `result.json`.
+
+The judge (`src/design/approve.ts`) is edge-tolerant on purpose. Two rasterisers draw the same
+outline with different antialiasing, so a byte-exact compare fails forever on text and curves;
+what must never pass is a moved element, a wrong colour or a missing glyph. A differing pixel is:
+
+- **real** in a flat area (no contrast around it in either image) when it differs by more than 6/255
+- an **edge** when its colour lies between the colours found within 1 device px around the same
+  spot in the other image (per channel, ±24; ±64 for 1px strokes where both sides are high
+  contrast). That is what the same outline shifted by a fraction of a pixel produces
+- **real** otherwise, when it differs by more than 24/255
+
+At 2x, 1 device px is half a CSS px, so a 1 CSS px shift is real. A transparent design background
+is composited on white before comparing. `src/design/shift.ts` explains a `differs`: it shifts
+each element's box by up to ±2 device px and reports which elements a shift would fix, and which
+way, without changing the verdict.
+
+## Programmatic use
+
+`src/design/` is the API for the rest of parity: `openDesign({local} | {remote})` returns a
+`DesignProvider`; `approve(designPng, candPng, {texts?})` and `shiftCheck(...)` judge two PNGs;
+`collectIcons`, `collectImages` + `bakeImage`, `buildFont` back `assets`.
+
+## In a migration
+
+A design is also a migration source (`kind: figma`, `src/migrate/sources/figma.ts`). `parity design
+import` writes, beside `source.fig`, an `index.json` with the pages and frames, the components (a
+variant `Prop=Value` is folded into its component set), the instance layer names used by each
+frame, and token counts. The source adapter reads only that file, so it needs no decode:
+
+- **detect**: `<target>/.parity/design/source.fig` (or `<dir>/design/source.fig` when `--source` is the `.parity` dir)
+- **inventory**: component sets and plain components; `scope: global` for header/footer/nav-like names
+- **readProject**: frames become pages. Which frames: those listed in the intake's
+  `source.design.frames` when it lists any; otherwise only viewport-wide frames (320–1920 px common
+  widths) on pages that are not working pages (drafts, QA, archive, prototype, cover… by name). A real
+  file holds far more top-level frames than screens, and over-inclusion floods the plan with pages
+  nobody builds. Frames of the same route at different viewports merge into one page: the viewport
+  prefix of the name is dropped (`desktop/products/all` and `mobile/products/all` → `/products/all`);
+  `Home` is `/`. Library components and component-set frames are never pages. Each page's sections
+  are the instances it contains; the node id is in its `file` field. The notes say how many frames
+  were read, how many pages they became and how many were left out, so an empty or short plan
+  explains itself.
+
+`parity design plan [--dir .parity] [--target <name>]` writes `migration-plan.json` from that read
+(components, frames as pages with the components they instantiate) for a site with no live URL to
+capture; decisions in an existing plan are kept.
+
+`parity plan set-reference <component> --design-node <file.fig>#<nodeId> --note ...` ties a plan
+component to a node, and `parity plan audit` judges the candidate's element against it with the
+judge above (`against: "design"` in the recorded verification). The intake side is
+`source.design` ([`cli.md`](./cli.md#parity-intake--the-answers-up-front)).

@@ -57,6 +57,14 @@ One server, two faces:
   already say about that component, and attaches one PNG of both sides taken by
   `POST /api/shot` (headless browser, only the prod and cand hosts, saved as
   `.parity/hub-shots/s-<id>.png` and referenced in the inbox line).
+- **Design.** A migration with `.parity/design/source.fig` gets a **Design** pane in Side by side: a frame
+  picker over the file's top-level frames and the frame drawn from the file itself. It is a third pane beside
+  prod and the candidate; with no production URL it stands in for prod ("The hub has no production URL or
+  design file to compare against." only shows when there is neither). Behind it, `GET /api/design/pages` and
+  `GET /api/design/frame?node=<id>&scale=<0.25-4>` (a PNG, cached under `.parity/design/renders/` and keyed by
+  the file's mtime; `node` must look like a node id, anything else is a 400). Hub token only: they read.
+  A component's card shows its design render when the plan says `reference.designNode`. Inside an MCP host
+  (no fetch) use the `DESIGN_*` tools instead.
 - **`/lite`** — the earlier mobile-first page (the MCP App's fallback when the cockpit build is absent): run header (phase, stage, round and fix budget, score
   and the last few scores, the latest saved run's verdict), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
@@ -65,7 +73,8 @@ One server, two faces:
 - **`/mcp`** — Streamable HTTP MCP endpoint. Every `parity mcp` tool, plus `RUN_OVERVIEW`,
   `EVENTS_TAIL`, `ROUNDS`, `HUNT`, `CARDS`, `QUESTIONS`, `ANSWER_QUESTION`, `TASK_ADD`,
   `TASK_LIST`, and the cockpit's reads `PLAN_OVERVIEW`, `COMPONENTS`, `COMPONENT_CARD`,
-  `HUB_CONTEXT`. `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the React
+  `HUB_CONTEXT`, and the read-only `DESIGN_PAGES|NODE|SEARCH|TEXTS|TOKENS|RENDER` (the latter returns image
+  content; see [mcp.md](./mcp.md)). `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the React
   cockpit, one file), so a host that renders MCP Apps shows it inline; others just get the JSON.
 
 ## Several migrations
@@ -122,6 +131,29 @@ Two actions at the end, with different authority:
 Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
 migrations are created (default `~/migrations`).
 
+### A Figma file as the source
+
+**Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
+`.fig` (Figma: File > Save local copy): the browser streams it to the hub (`POST /api/intake/design`) with a
+progress bar, the hub indexes it and the wizard lists the pages and frames it found. Pick the frames to
+migrate (none = all) and say whether it is a new site or a redesign; both go into `source.design` of the
+intake, and `prodUrl` is optional while a design is staged. "Also publish to the remote figma-file" is
+offered when the hub host has `PARITY_FIGMA_MCP_TOKEN`; the hosted id goes into `source.design.remote`.
+
+```
+POST /api/intake/design?name=<slug>[&publish=1]
+content-type: application/octet-stream      x-parity-admin: <admin token>      body = the .fig
+-> { path, name, size, pages: [{ id, name, frames: [{ id, name, type, width, height }] }], published, publishError? }
+```
+
+Same gate as launching: the hub token **and** the admin token (403 without it, and uploading is off when no
+admin token is configured). The body is never buffered: it streams to `<drafts>/<slug>.fig.part` and becomes
+`<slug>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
+(413; `PARITY_HUB_MAX_DESIGN_MB`, default 2048, counted as bytes arrive, not as declared) and the file indexes
+with at least one frame (422 otherwise, nothing left behind). `Origin` is checked like every other route.
+`publish=1` that cannot publish still keeps the upload and says why in `publishError`. Launching moves the
+staged file into the new migration's `.parity/design/source.fig`.
+
 Site search has two providers. **Fleet** (the deco sites the operator can see) is on only when the
 hub host has `PARITY_FLEET_URL` and `PARITY_FLEET_TOKEN` (an MCP endpoint of the control plane,
 tool `SITE_FLEET_LIST`); otherwise the wizard says it is off. **Web** is a guess: a typed URL or
@@ -130,12 +162,13 @@ the hosts that answer with the page title, labelled as a guess.
 
 ## What it can change
 
-Two appends, one screenshot and (behind the admin token) a launch, nothing else:
+Two appends, one screenshot and (behind the admin token) a launch or a design upload, nothing else:
 
 | Action | Writes | Format |
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
+| upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |

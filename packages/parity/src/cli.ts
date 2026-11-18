@@ -30,6 +30,17 @@ import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
 import { cssTraceCommand } from "./commands/css-trace.ts";
+import {
+  designAssetsCommand,
+  designDiffCommand,
+  designPlanCommand,
+  designImportCommand,
+  designInspectCommand,
+  designPagesCommand,
+  designRenderCommand,
+  designSearchCommand,
+  designTokensCommand,
+} from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
@@ -859,6 +870,10 @@ program
       .option("--url <url>", "Reference site base URL (default: the plan's prod URL)")
       .option("--selector <sel>", "Selector on the reference site, when it differs")
       .option(
+        "--design-node <file#nodeId>",
+        "A node in an imported .fig (e.g. .parity/design/source.fig#12:34): `plan audit` renders it and judges the candidate's element against it",
+      )
+      .option(
         "--dir <path>",
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
         ".parity",
@@ -868,6 +883,7 @@ program
           planSetReferenceCommand(opts.dir, name, {
             url: opts.url,
             selector: opts.selector,
+            designNode: opts.designNode,
             note: opts.note,
           }),
         );
@@ -912,9 +928,9 @@ program
   .addCommand(
     new Command("audit")
       .description(
-        "Measure inventory components on prod and the candidate (the heatmap engine, scoped to each component's element, on a page where it appears) and record each verdict the way `plan verify` does. identical = pass, differs = fail, inconclusive = not found / hidden / different height / motion, never a guess. Components with no page edge are located by scanning prod pages and the edges are added to the plan. Exits 1 when anything differs, 2 when nothing could be compared.",
+        "Measure inventory components on prod and the candidate (the heatmap engine, scoped to each component's element, on a page where it appears) and record each verdict the way `plan verify` does. identical = pass, differs = fail, inconclusive = not found / hidden / different height / motion, never a guess. Components with no page edge are located by scanning prod pages and the edges are added to the plan. A component whose reference has a `designNode` (plan set-reference --design-node) is judged against that rendered .fig node instead, with the edge-tolerant approve judge, and needs no prod. Exits 1 when anything differs, 2 when nothing could be compared.",
       )
-      .requiredOption("--prod <url>", "Production base URL")
+      .option("--prod <url>", "Production base URL (optional only when every component to audit has a design node)")
       .requiredOption("--cand <url>", "Candidate base URL")
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
       .option("--limit <n>", "Audit at most N components", (v) => Number.parseInt(v, 10))
@@ -1209,6 +1225,111 @@ program
       .action((opts) => {
         process.exit(routeCheckCommand(opts));
       }),
+  );
+
+// `parity design`: a Figma file (.fig) as a source of truth for a migration.
+const withDesignSource = (c: Command) =>
+  c
+    .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
+    .option("--file <file>", "A .fig path, or the hosted file id with --remote")
+    .option("--remote", "Read from the hosted figma-file MCP (PARITY_FIGMA_MCP_URL / _TOKEN)", false)
+    .option("--json", "Machine-readable output", false);
+
+program
+  .command("design")
+  .description(
+    "Figma as a design source, read from a local .fig (no Figma account or API): `import` it into .parity/design/, then `pages`, `inspect` (the values Figma draws), `search`, `tokens`, `render` a node to PNG, `assets` (icons, baked images, fonts) and `diff` a frame against a candidate URL with an edge-tolerant judge (exit 0 identical / 1 differs / 2 inconclusive). --remote reads a hosted figma-file MCP instead.",
+  )
+  .addCommand(
+    new Command("import")
+      .argument("<file>", "A .fig exported from Figma (File > Save local copy)")
+      .option("--dir <dir>", "The .parity directory to import into", ".parity")
+      .option("--remote-publish", "Also upload it to the hosted figma-file MCP", false)
+      .action(async (file, opts) => {
+        process.exit(await designImportCommand(file, opts));
+      }),
+  )
+  .addCommand(
+    withDesignSource(new Command("pages").description("Pages and their top-level frames")).action(
+      async (opts) => {
+        process.exit(await designPagesCommand(opts));
+      },
+    ),
+  )
+  .addCommand(
+    withDesignSource(
+      new Command("inspect")
+        .argument("<node>", "Node id like 1:2 (or a Figma URL node-id 1-2)")
+        .description("Resolved tree: layout, colours via variables, baked font size, borders"),
+    ).action(async (node, opts) => {
+      process.exit(await designInspectCommand(node, opts));
+    }),
+  )
+  .addCommand(
+    withDesignSource(
+      new Command("search")
+        .argument("<query>", "Substring of a layer name or text")
+        .option("--type <type>", "FRAME, TEXT, SYMBOL (component), INSTANCE, CANVAS …")
+        .option("--under <node>", "Only inside this node"),
+    ).action(async (query, opts) => {
+      process.exit(await designSearchCommand(query, opts));
+    }),
+  )
+  .addCommand(
+    withDesignSource(new Command("tokens").description("Styles and variables, resolved")).action(
+      async (opts) => {
+        process.exit(await designTokensCommand(opts));
+      },
+    ),
+  )
+  .addCommand(
+    withDesignSource(
+      new Command("render")
+        .argument("<node>", "Node id")
+        .option("--layer <name>", "Render one named layer inside the node")
+        .option("--scale <n>", "Device pixel ratio", "2")
+        .option("--out <file>", "PNG path (default parity-output/design/<node>.png)"),
+    ).action(async (node, opts) => {
+      process.exit(await designRenderCommand(node, opts));
+    }),
+  )
+  .addCommand(
+    withDesignSource(
+      new Command("assets")
+        .description("Export icons (SVG), images baked to the pixel grid, fonts (OTF with kerning)")
+        .option("--out <dir>", "Output directory (default parity-output/design/assets)")
+        .option("--node <node>", "Only under this node (default: every frame)")
+        .option("--only <kinds>", "icons,images,fonts", "icons,images,fonts")
+        .option("--scale <n>", "Device pixel ratio the images are baked for", "2"),
+    ).action(async (opts) => {
+      process.exit(await designAssetsCommand(opts));
+    }),
+  )
+  .addCommand(
+    new Command("plan")
+      .description(
+        "Write <dir>/migration-plan.json from the imported design (components, frames as pages): the plan a new site from a design has instead of a `parity migrate` capture. Existing decisions are kept.",
+      )
+      .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
+      .option("--target <name>", "Target playbook name recorded on the plan")
+      .action((opts) => {
+        process.exit(designPlanCommand(opts));
+      }),
+  )
+  .addCommand(
+    withDesignSource(
+      new Command("diff")
+        .description("Render a frame and judge a candidate URL against it")
+        .requiredOption("--frame <node>", "Frame node id")
+        .requiredOption("--cand <url>", "Candidate page URL")
+        .option("--selector <css>", "Compare this element instead of the page")
+        .option("--viewport <WxH>", "CSS px (default: the frame's size)")
+        .option("--scale <n>", "Device pixel ratio for both sides", "2")
+        .option("--wait <ms>", "Extra wait before capturing", "0")
+        .option("--out-dir <dir>", "Artifacts (default parity-output/design/<frame>)"),
+    ).action(async (opts) => {
+      process.exit(await designDiffCommand(opts));
+    }),
   );
 
 program
@@ -2128,6 +2249,11 @@ program
     "Let the mutating tools run. Off by default: an MCP client can call anything the server lists, and the plan is committed state.",
     false,
   )
+  .option(
+    "--design-remote",
+    "Read the DESIGN_* tools from the hosted figma-file MCP (PARITY_FIGMA_MCP_URL / _TOKEN, file id from PARITY_FIGMA_FILE) instead of .parity/design/source.fig",
+    false,
+  )
   .action(async (opts) => {
     process.exit(
       await mcpCommand({
@@ -2135,6 +2261,7 @@ program
         output: opts.output,
         candUrl: opts.candUrl,
         allowWrites: opts.allowWrites,
+        designRemote: opts.designRemote,
       }),
     );
   });

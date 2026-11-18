@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 /**
  * `parity plan set-status <name> <status>` — the orchestrator's API for
  * marking a component's porting progress in `migration-plan.json`, instead of
@@ -169,24 +169,43 @@ const DISPOSITION_STYLE: Record<Disposition, (s: string) => string> = {
 export function planSetReferenceCommand(
   dir: string,
   name: string,
-  opts: { url?: string; selector?: string; note: string },
+  opts: { url?: string; selector?: string; note: string; designNode?: string },
 ): number {
+  // `<file>#<nodeId>`; node ids contain `:` but never `#`, so the last `#` splits them.
+  let designNode: { file: string; nodeId: string } | undefined;
+  if (opts.designNode !== undefined) {
+    const i = opts.designNode.lastIndexOf("#");
+    if (i < 1 || i === opts.designNode.length - 1) {
+      console.error(chalk.red(`--design-node must be <file.fig>#<nodeId>, got "${opts.designNode}"`));
+      return 1;
+    }
+    designNode = { file: resolve(opts.designNode.slice(0, i)), nodeId: opts.designNode.slice(i + 1) };
+    if (!existsSync(designNode.file)) {
+      console.error(chalk.red(`No design file at ${designNode.file}`));
+      return 1;
+    }
+  }
   const plan = loadPlan(dir);
   if (!plan) {
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
   const component = setComponentReference(plan, name, {
-    url: opts.url ?? plan.url,
+    // A design node is the reference: no site to point at unless one was asked for, and a url here
+    // would make the prod comparison run against it as well.
+    url: opts.url ?? (designNode ? "" : plan.url),
     selector: opts.selector ?? null,
     note: opts.note,
+    ...(designNode ? { designNode } : {}),
   });
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
     return 1;
   }
   savePlan(dir, plan);
-  console.log(`${chalk.green("✓")} ${component.name} → reference ${component.reference?.url}`);
+  console.log(
+    `${chalk.green("✓")} ${component.name} → reference ${designNode ? `${designNode.file}#${designNode.nodeId}` : component.reference?.url}`,
+  );
   return 0;
 }
 

@@ -72,6 +72,18 @@ check your work, never to replace it:
 | 4 | `capture.html` + `capture.styles` | **the oracle.** Verify the translation rendered the same thing. Only a source when tiers 1-3 do not exist |
 | 5 | `capture.tailwind` | a starting guess for a live-only port. Never authoritative when code exists |
 
+**When the source is a Figma file** (`source.kind` is `figma`; there is no `source_dir`): the
+design node is the oracle and sits above every capture tier. Take every value from
+`parity design inspect <node> --dir <target.dir>/.parity` (what Figma draws: colours through
+variables, drawn font sizes, per-side borders, hug/fixed sizing), never from a screenshot and not
+from a stored property alone. Tokens come from `parity design tokens`; assets from
+`parity design assets`. Texts in the frame are the initial content of the section's CMS props, per
+the target's conventions, not copy in the markup. Judge your work with `parity plan audit --cand
+<url> --only <Component>` after `parity plan set-reference <Component> --design-node
+<file>#<nodeId> --note ...` (an `inconclusive` is not a pass). Load
+`${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` and
+`${CLAUDE_PLUGIN_ROOT}/skills/knowledge/design/pixel-perfect.md`.
+
 Read the whole component before writing any of it — including the files it
 imports. A header that is 39 files in the source is not a header you can infer
 from one screenshot.

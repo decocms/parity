@@ -30,6 +30,10 @@
   },
   "overrides": [
     {
+      "include": ["src/design/**", "src/commands/design.ts", "tests/design/**"],
+      "linter": { "rules": { "suspicious": { "noExplicitAny": "off" } } }
+    },
+    {
       "include": ["tests/**"],
       "linter": {
         "rules": {

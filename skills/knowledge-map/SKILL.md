@@ -21,6 +21,11 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/typescript-fixes.md` — read when TS errors that do not break the build, gen.ts files
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/analytics/gtm-porting.md` — read when carrying tags, pixels or a cookie banner across
 
+## Matching a design file (Figma)
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` — read when the source is a Figma `.fig`: import, inspect, tokens, CMS-block sections, approve per component
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/design/pixel-perfect.md` — read when a candidate must equal a design node: values Figma draws, font and rounding traps, image baking, the judge
+
 ## Fixing CSS / Tailwind v3 to v4
 
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/css-tailwind.md` — read when a style differs after the port, Tailwind v3 to v4, preflight
@@ -103,6 +108,7 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-deco-fresh/SKILL.md` — read when porting FROM Deco on Fresh/Deno
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-vtex-io/SKILL.md` — read when porting FROM VTEX IO Store Framework
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-faststore-v4/SKILL.md` — read when porting FROM FastStore v4, or only the live site exists
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` — read when porting FROM a Figma file (new site or redesign)
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/package-split-7x.md` — read when the @decocms/start 7.x package split
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/migrate-script-tooling.md` — read when the migrate script's build/tooling problems
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/native-app-companion.md` — read when the store has a React Native companion app

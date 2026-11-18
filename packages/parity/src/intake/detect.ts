@@ -23,6 +23,8 @@ export type DetectedPlatform =
   | "faststore"
   | "wake"
   | "shopify"
+  // Never detected from a page: set by the wizard when the source is a .fig upload.
+  | "figma"
   | "unknown";
 
 export type DetectedKind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "unknown";
@@ -63,6 +65,7 @@ const SOURCE_PLAYBOOK: Partial<Record<DetectedPlatform, string>> = {
   "vtex-io": "skills/source-vtex-io/SKILL.md",
   "deco-fresh": "skills/source-deco-fresh/SKILL.md",
   faststore: "skills/source-faststore-v4/SKILL.md",
+  figma: "skills/source-figma/SKILL.md",
 };
 
 const first = (re: RegExp, text: string) => re.exec(text)?.[1]?.toLowerCase();

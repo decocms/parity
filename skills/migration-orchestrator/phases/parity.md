@@ -20,6 +20,7 @@ a detour. Benchmark, perf optimization, qa-sweep and source-drift are sources he
 | `performance` | perf optimization (`### Source: perf optimization`) | pre-go-live, once |
 | `qa-sweep` | `### Source: qa-sweep` | pre-go-live |
 | `drift` | source-drift (`phases/source-drift.md`) | when the source repo moved, or pre-go-live |
+| `hunt` | `### Source: design frames` | every round, only when `source.kind` is `figma` |
 
 **Pre-go-live** is true when `score >= parity.target` AND every plan page is closed, or this is
 the last budgeted round (`round >= budget.fixRounds`). Once true it stays true for the rest of
@@ -37,7 +38,7 @@ diff, `phases/source-drift.md` Step 2); it is *run* (manifest, cards) when it re
    the score). A source that could not judge (exit 2, localhost candidate) says so in the round
    file and emits no `found`: nothing was compared is not zero findings.
 3. Hand every source's findings to the next `triage` as its inputs (`perf_regressions`,
-   `perf_opportunities`, `perf_findings`, `hunt_path`, `qa_findings`, `drift_findings`, the
+   `perf_opportunities`, `perf_findings`, `hunt_path`, `qa_findings`, `drift_findings`, `design_findings`, the
    benchmark regressions). Do not fix, port or re-run anything on a finding inside the
    verification: that is the next round's `fix`.
 4. Plan catch-up, hand-over and round summary as in "Closing the round".
@@ -247,6 +248,23 @@ The site leaves the migration with its `tests/qa/` suite and its first sweep on
 record, which is the baseline the monthly `/parity:sweep` trends against (the
 trend matches by host, so run this against the URL that goes live when it already
 serves the candidate, and say so when it does not).
+
+### Source: design frames
+
+Only when `source.kind` is `figma`. The design is the oracle, so the frame is what the candidate
+is judged against, in place of (new site) or besides (redesign) prod. Through `runner`:
+
+1. Components with a design node: `parity plan audit --cand <cand_url> --dir <target.dir>/.parity --json`
+   (add `--prod` only on a redesign; components with a `reference.designNode` are judged against
+   the node either way). Tie a component to its node first with `parity plan set-reference <name>
+   --design-node <file>#<nodeId> --note "<why>"`.
+2. Whole frames, once the page route exists: `parity design diff --frame <node> --cand <page url>
+   --dir <target.dir>/.parity --json` (exit 0 identical, 1 differs, 2 inconclusive).
+
+A `differs` is a `design_findings` entry for the next triage: the frame or component, the real
+error pixel count, and the `approve.png` path (`parity-output/design/...`). An `inconclusive`
+(size mismatch, capture failed, no selector) says so in the round file and is not a finding and
+not a pass: the instrument needs fixing first. Emit `source-run` with `"source":"hunt"` and `found` = the `design_findings` count (the hub has no design column yet; `design_findings` tells the two apart).
 
 ### Source: source-drift
 

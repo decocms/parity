@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { at, figKiwi, g, pi, solid, zip } from "../design/fixture.ts";
 import { type Exec, cloneUrl, launchMigration, planLaunch, slugFor } from "../../src/intake/launch.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -121,5 +123,54 @@ describe("launchMigration", () => {
     const failing: Exec = { ...f.exec, run: (c) => (c[1] === "clone" ? { status: 128, stdout: "" } : f.exec.run(c)) };
     await expect(launchMigration(opts(), failing)).rejects.toThrow("clone the source failed");
     expect(f.calls.some((c) => c[1] === "new-session")).toBe(false);
+  });
+});
+
+describe("design source", () => {
+  const fig = () =>
+    zip({
+      "canvas.fig": figKiwi([
+        { guid: g(0), type: "DOCUMENT" },
+        { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Pages" },
+        { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Home", size: { x: 40, y: 20 }, transform: at(0, 0), fillPaints: [solid(1, 1, 1)] },
+      ]),
+    });
+  const stage = () => {
+    const file = join(tmp.path, "staged.fig");
+    writeFileSync(file, fig());
+    return file;
+  };
+  const di = (file: string) => ({ site: { brand: "Acme Store" }, source: { design: { file } } });
+
+  it("planLaunch: slug from the brand, an import step, no clone, the intake points at the imported copy", () => {
+    const file = stage();
+    const p = planLaunch(opts({ intake: di(file) }), fake({ existing: [file] }).exec);
+    expect(p.slug).toBe("acme-store");
+    expect(p.steps.map((s) => s.cmd[0])).toContain("design-import");
+    expect(p.steps.some((s) => s.cmd.includes("clone"))).toBe(false);
+    expect(p.intake.source?.design?.file).toBe(join(p.targetDir, ".parity", "design", "source.fig"));
+  });
+
+  it("no brand and no prodUrl: refuses to invent a slug", () => {
+    const file = stage();
+    expect(() => planLaunch(opts({ intake: { site: {}, source: { design: { file } } } }), fake({ existing: [file] }).exec)).toThrow("--name");
+  });
+
+  it("a staged file that is not there is refused before anything runs", () => {
+    expect(() => planLaunch(opts({ intake: di("/nope/x.fig") }), fake().exec)).toThrow("not found");
+  });
+
+  it("launchMigration imports the .fig into <target>/.parity/design/", async () => {
+    const file = stage();
+    const r = await launchMigration(opts({ intake: di(file) }), fake({ existing: [file] }).exec);
+    const d = join(r.plan.targetDir, ".parity", "design");
+    expect(existsSync(join(d, "source.fig"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(d, "index.json"), "utf8")).pages[0].frames).toHaveLength(1);
+  });
+
+  it("a file that is not a .fig fails the launch", async () => {
+    const file = join(tmp.path, "bad.fig");
+    writeFileSync(file, "not a fig");
+    await expect(launchMigration(opts({ intake: di(file) }), fake({ existing: [file] }).exec)).rejects.toThrow("import the design");
   });
 });

@@ -20,14 +20,20 @@ interface Item {
   openWhenConfirmed?: true;
   /** Same, but only for this migration kind. */
   openWhenKind?: string;
+  /** The question does not exist for this intake (never asked, never defaulted). */
+  notApplicable?: (i: Intake) => boolean;
 }
+
+// A design with no legacy site to point at: `redesign` still has one, so it is still asked.
+const designOnly = (i: Intake) => i.source?.design !== undefined && i.source.design.mode !== "redesign";
 
 const ITEMS: Item[] = [
   { item: "kind", fields: ["kind"] },
-  { item: "prod-url", fields: ["site.prodUrl"] },
+  { item: "prod-url", fields: ["site.prodUrl"], notApplicable: designOnly },
   {
     item: "source",
-    fields: ["source.repo", "source.dir", "source.codeAccess"],
+    // A design file is the source: there is no repo to ask for and no live-only gate to pass.
+    fields: ["source.design", "source.repo", "source.dir", "source.codeAccess"],
     openWhenConfirmed: true,
   },
   { item: "target", fields: ["target.id"] },
@@ -65,6 +71,8 @@ export interface IntakeGaps {
   defaulted: string[];
   /** Missing and still asked. */
   ask: string[];
+  /** Items that do not apply to this intake (e.g. `prod-url` on a new site from a design). */
+  notApplicable: string[];
   /** false = discovery sends no contract message at all. */
   sendContract: boolean;
 }
@@ -75,9 +83,11 @@ export function intakeGaps(intake: Intake): IntakeGaps {
   const answered: IntakeGaps["answered"] = [];
   const defaulted: string[] = [];
   const ask: string[] = [];
+  const notApplicable: string[] = [];
   for (const it of ITEMS) {
     const field = it.fields.find((f) => at(intake, f) !== undefined);
-    if (field) answered.push({ item: it.item, field, value: at(intake, field) });
+    if (!field && it.notApplicable?.(intake)) notApplicable.push(it.item);
+    else if (field) answered.push({ item: it.item, field, value: at(intake, field) });
     else if (confirmed && !it.openWhenConfirmed && !(it.openWhenKind && it.openWhenKind === intake.kind)) defaulted.push(it.item);
     else ask.push(it.item);
   }
@@ -87,6 +97,7 @@ export function intakeGaps(intake: Intake): IntakeGaps {
     answered,
     defaulted,
     ask,
+    notApplicable,
     sendContract: !confirmed || ask.length > 0,
   };
 }

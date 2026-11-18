@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, requestBudget, roundText } from "../hub/data.ts";
 import { readiness } from "../hub/readiness.ts";
@@ -130,6 +131,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
     }
+    if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams);
     if (req.method === "GET" || req.method === "HEAD") {
       const r = readRoute(path, url.searchParams);
       if (r) return sendJson(res, r.status, r.body);
@@ -212,6 +214,30 @@ export function localMigration(opts: LocalSource, version: string): Migration {
 
     sendJson(res, 404, { error: "not found" });
   };
+
+  /**
+   * The design panel: `/api/design/pages` and `/api/design/frame?node=&scale=` (a cached PNG).
+   * `node` is checked against a strict pattern before it touches a file name; `scale` is clamped.
+   */
+  async function design(res: ServerResponse, path: string, params: URLSearchParams) {
+    try {
+      const d = await designOf(opts.dir);
+      if (!d) return sendJson(res, 404, { error: "this migration has no design file" });
+      if (path === "/api/design/pages") return sendJson(res, 200, { kind: d.kind, pages: await d.pages() });
+      if (path === "/api/design/frame") {
+        const node = params.get("node") ?? "";
+        if (!NODE_ID.test(node)) return sendJson(res, 400, { error: "bad node id" });
+        const r = await renderCached(opts.dir, d, node, { scale: clampScale(params.get("scale")) });
+        return void res
+          .writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=60", "x-content-type-options": "nosniff" })
+          .end(Buffer.from(r.png));
+      }
+      return sendJson(res, 404, { error: "not found" });
+    } catch (e) {
+      const msg = (e as Error).message;
+      return sendJson(res, /not found/.test(msg) ? 404 : 502, { error: msg });
+    }
+  }
 
   /** The cockpit app's read routes. Null = not a hub route (it 404s, writes included). */
   function readRoute(path: string, params: URLSearchParams) {

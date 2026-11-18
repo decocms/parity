@@ -699,8 +699,11 @@ function ComparePanesImpl({
     };
   }, [pairFrom?.side, pairFrom?.selector, pairFrom?.name, pairFrom?.trust, device, width, prodUrl, candUrl, onPaired]);
 
-  const showProd = compare || single === "prod";
-  const showCand = compare || single === "cand";
+  // No prod URL (a design-only migration): the candidate is the only site pane, and the toggles that
+  // choose between sides have nothing to choose.
+  const hasProd = Boolean(prodUrl);
+  const showProd = hasProd && (compare || single === "prod");
+  const showCand = !hasProd || compare || single === "cand";
 
   const seg =
     "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm";
@@ -716,16 +719,16 @@ function ComparePanesImpl({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         {/* comparison mode */}
-        <div className="flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
+        {hasProd && <div className="flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
           <button type="button" className={seg} data-active={compare} onClick={() => setCompare(true)} title="Compare prod × candidate">
             <Columns03 className="size-3.5" /> Compare
           </button>
           <button type="button" className={seg} data-active={!compare} onClick={() => setCompare(false)} title="Single screen">
             <Square className="size-3.5" /> Single
           </button>
-        </div>
+        </div>}
 
-        {!compare && (
+        {hasProd && !compare && (
           <Button variant="ghost" size="xs" onClick={() => setSingle((s) => (s === "cand" ? "prod" : "cand"))}>
             <SwitchHorizontal01 className="size-3.5" />
             <span className="flex items-center gap-1.5">
@@ -812,7 +815,7 @@ function ComparePanesImpl({
             }}
           />
         )}
-        {compare && <div className="w-px shrink-0 bg-border" />}
+        {hasProd && compare && <div className="w-px shrink-0 bg-border" />}
         {showCand && (
           <Pane
             side="cand"

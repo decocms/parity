@@ -16,6 +16,7 @@ import {
   totalTouches,
 } from "../migrate/plan.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
+import { designTools } from "./design-tools.ts";
 import { type ToolDef, fail, json, ok } from "./rpc.ts";
 
 /**
@@ -40,6 +41,8 @@ export interface ToolContext {
   candUrl?: string;
   /** Production base URL — the cockpit's HUB_CONTEXT tool reports it. */
   prodUrl?: string;
+  /** Read the DESIGN_* tools from the hosted figma-file instead of `<planDir>/design/source.fig`. */
+  designRemote?: boolean;
 }
 
 const STR = { type: "string" } as const;
@@ -79,6 +82,7 @@ const str = (args: Record<string, unknown>, key: string): string | null =>
 
 export function createTools(ctx: ToolContext): ToolDef[] {
   return [
+    ...designTools(ctx),
     {
       name: "MIGRATION_STATE",
       description:

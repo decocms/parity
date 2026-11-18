@@ -27,7 +27,7 @@ drafts are findings you did not make but own the ordering of. Keep their `hunt:`
 verbatim (the board updates by id), include them in your severity order, and do not
 file a finding of your own whose fingerprint (`route|area|control|symptom|viewport`,
 see `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`) matches an item in `known_path`; name it in `deferred` instead.
-Optionally `drift_findings` (source-drift: one card per manifest entry or commit, id `drift:<sourceHead:7>:<entry>`, route to `reconciler`/`porter`) and the benchmark's regressions (`perf_regressions`, kind `perf-regression`). Optionally `perf_regressions`, `perf_opportunities`, `perf_findings`: the two perf sources
+Optionally `design_findings` (design frames: one card per frame or component the design judge reported `differs`, route to `porter`; the card carries the node id, the real error pixel count and the `approve.png` path) and `drift_findings` (source-drift: one card per manifest entry or commit, id `drift:<sourceHead:7>:<entry>`, route to `reconciler`/`porter`) and the benchmark's regressions (`perf_regressions`, kind `perf-regression`). Optionally `perf_regressions`, `perf_opportunities`, `perf_findings`: the two perf sources
 (`phases/parity.md`). **`perf_regressions`** are measured, non-`inconclusive` issues where
 cand is worse than prod beyond tolerance (vitals, a cache miss where prod caches, request or
 weight blow-up): file ONE card per regression, whatever the `stage` (a regression is a

@@ -561,6 +561,7 @@ ONE LOOP of rounds, until readiness passes or the round budget is spent:
     always        measurement · hunt + plan audit · perf regression
     pre-go-live   benchmark · perf optimization (once) · qa-sweep
     drift moved, or pre-go-live   source-drift
+    source is a Figma file        design frames
   exit: `parity readiness` passes, or `round >= budget.fixRounds` → go-live → done
 
   fix, when budget.stackPrs → stack-review → done   (nothing merged; user lands the stack)

@@ -33,7 +33,7 @@ parity intake gaps .parity/intake.json
 |---|---|---|
 | `kind` | `kind` | `state.kind` (default when open: from the fingerprint, provenance `detected` — `deco-fresh` → `framework`; `vtex-io`/`faststore`/`wake`/`salesforce-commerce`/`shopify` → `storefront-replatform`; nothing recognised → ask) |
 | `prod-url` | `site.prodUrl` | `source.prodUrl` (skips `find-prod-url`) |
-| `source` | `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
+| `source` | `source.design` / `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
 | `target` | `target.id` | `target.platform` |
 | `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
 | `stage` | `scope.stage` | `stage` |
@@ -76,6 +76,21 @@ orgs), the intake does not settle `source`: that item is put back into the contr
 loudly, with the evidence. For `vtex-io` / `faststore` / `wake` / `salesforce-commerce`
 under `kind: "storefront-replatform"`, no code access is the expected case and stands.
 `[ask:contract]`
+
+**`source.design` set: a Figma file is the source.** The intake answers `source` with the design,
+so there is no repo to find: set `source.kind: "figma"` and `source.confirmed: "design"`
+(provenance `intake`), skip the source ladder and the cut-commit snapshot below (there is no
+commit; drift for this migration is a new version of the file, which a person hands over), and
+load `skills/source-figma/SKILL.md`. The launcher already imported the file: through `runner`,
+`parity design pages --dir .parity --json` must list at least one frame. Zero frames or no
+`.parity/design/source.fig` is not a design: `[ask:contract]` ask for the file again, never go on
+without it. `site.prodUrl` is absent on a new site (`gaps` says `prod-url` is `notApplicable`) and
+that is not a question: there is no prod to compare against, the design is the oracle, and
+`reconcile` builds the plan with `parity design plan`. In `redesign` mode `site.prodUrl` is the
+legacy site, reference only for content and behaviour the frames do not show. The target is always
+the intake's `target.id`; a design never implies one. `[ask:judgement]` If the intake lists
+`frames`, only those are in scope; otherwise every frame is, and a frame that is clearly a
+component library page rather than a page is left out of the page list and recorded in the plan notes.
 
 **Find the source repo before anything else — HARD GATE.** A migration that runs
 `live-only` reconstructs every component from screenshots and a computed-style

@@ -19,7 +19,7 @@ function load(file: string) {
 export function intakeValidateCommand(file: string, opts: { json?: boolean }): number {
   const { intake, errors } = load(file);
   if (opts.json) console.log(JSON.stringify({ ok: !!intake, errors }));
-  else if (intake) console.log(chalk.green(`intake ok — ${intake.site.prodUrl}`));
+  else if (intake) console.log(chalk.green(`intake ok — ${intake.site.prodUrl ?? intake.source?.design?.file ?? intake.site.brand ?? ""}`));
   else for (const e of errors) console.error(chalk.red(e));
   return intake ? 0 : 1;
 }

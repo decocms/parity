@@ -63,3 +63,46 @@ describe("wizard steps and contract", () => {
     expect(blank).toContain("target is not chosen yet");
   });
 });
+
+describe("wizard with a design file", () => {
+  const staged = (over: Partial<Form> = {}): Form => ({
+    ...emptyForm(),
+    designFile: "/home/u/.config/parity/drafts/acme.fig",
+    designName: "Acme.fig",
+    kind: "new-site",
+    codeAccess: "none",
+    targetId: "tanstack-deco",
+    ...over,
+  });
+  it("writes source.design, and no prodUrl when none was given", () => {
+    const i = buildIntake(staged({ designFrames: ["0:2", "0:5"], designMode: "redesign", designRemoteId: "abc123" }), "acme") as { site: Record<string, unknown>; source: { design: unknown } };
+    expect(i.site).toEqual({});
+    expect(i.source.design).toEqual({ file: "/home/u/.config/parity/drafts/acme.fig", frames: ["0:2", "0:5"], mode: "redesign", remote: { fileId: "abc123" } });
+  });
+  it("leaves out what was not chosen: every frame, no mode, no remote", () => {
+    const i = buildIntake(staged(), "acme") as { source: { design: unknown } };
+    expect(i.source.design).toEqual({ file: "/home/u/.config/parity/drafts/acme.fig" });
+  });
+  it("keeps a prodUrl that was typed alongside the design (a redesign)", () => {
+    const i = buildIntake(staged({ prodUrl: "https://shop.example.com", designMode: "redesign" }), "acme") as { site: { prodUrl: string } };
+    expect(i.site.prodUrl).toBe("https://shop.example.com");
+  });
+  it("no design: an empty prodUrl is still sent as it was, and no source.design appears", () => {
+    const i = buildIntake({ ...emptyForm() }, "x") as { site: { prodUrl: string }; source?: unknown };
+    expect(i.site.prodUrl).toBe("");
+    expect(i.source).toBeUndefined();
+  });
+  it("step 0 needs a prodUrl only without a staged design; a typed one must still be http(s)", () => {
+    expect(stepProblem(0, emptyForm())).toMatch(/production URL/);
+    expect(stepProblem(0, staged())).toBeNull();
+    expect(stepProblem(0, staged({ prodUrl: "ftp://x.com" }))).toMatch(/http/);
+  });
+  it("the contract names the design and does not invent a site", () => {
+    const text = contractWords(staged({ designMode: "new-site", designFrames: ["0:2"] })).join(" ");
+    expect(text).toContain("Build Acme.fig from the design file");
+    expect(text).toContain("1 chosen frame(s), as a new site");
+    expect(text).toContain("the design file is the source");
+    expect(text).not.toContain("undefined");
+  });
+});
+

@@ -35,7 +35,10 @@ describe("intake schema", () => {
 
   it("JSON Schema carries the registered targets and the one required field", () => {
     const js = intakeJsonSchema() as any;
-    expect(js.properties.site.required).toEqual(["prodUrl"]);
+    // prodUrl is required unless source.design is set: a refine, which JSON Schema cannot carry,
+    // so the property stays declared but is no longer in `required`.
+    expect(js.properties.site.properties.prodUrl).toBeDefined();
+    expect(js.properties.site.required ?? []).toEqual([]);
     expect(js.required).toEqual(["site"]);
     expect(js.properties.target.properties.id.enum).toEqual(listTargets().map((t) => t.id));
   });
@@ -63,6 +66,53 @@ describe("intake schema", () => {
     expect(intakeValidateCommand(bad, { json: true })).toBe(1);
     expect(intakeValidateCommand(join(tmp.path, "missing.json"), { json: true })).toBe(1);
     tmp.cleanup();
+  });
+});
+
+describe("source.design (Figma as the source)", () => {
+  const design = { file: "/tmp/staged.fig" };
+
+  it("prodUrl stays required without a design, and becomes optional with one", () => {
+    expect(parseIntake({ site: { brand: "Acme" } }).errors.join()).toContain("site.prodUrl");
+    expect(parseIntake({ site: { brand: "Acme" }, source: { stack: "other" } }).intake).toBeUndefined();
+    const ok = parseIntake({ site: { brand: "Acme" }, source: { design } });
+    expect(ok.errors).toEqual([]);
+    expect(ok.intake?.source?.design?.file).toBe("/tmp/staged.fig");
+  });
+
+  it("validates the design block", () => {
+    const bad = (d: unknown) => parseIntake({ site: {}, source: { design: d } }).errors.join();
+    expect(bad({})).toContain("source.design.file");
+    expect(bad({ file: "" })).toContain("source.design.file");
+    expect(bad({ file: "a.fig", mode: "clone" })).toContain("source.design.mode");
+    expect(
+      parseIntake({
+        site: {},
+        source: { design: { ...design, frames: ["1:2"], mode: "redesign", remote: { fileId: "f1" } } },
+      }).errors,
+    ).toEqual([]);
+  });
+
+  it("a design answers `source`, and a new site is not asked for prodUrl", () => {
+    const g = intakeGaps({ site: { brand: "Acme" }, source: { design } });
+    expect(g.answered.find((a) => a.item === "source")?.field).toBe("source.design");
+    expect(g.ask).not.toContain("source");
+    expect(g.ask).not.toContain("prod-url");
+    expect(g.notApplicable).toEqual(["prod-url"]);
+  });
+
+  it("a redesign has a legacy site: prodUrl is answered when given, asked when not", () => {
+    const redesign = { ...design, mode: "redesign" as const };
+    expect(intakeGaps({ site: { prodUrl: "https://acme.test" }, source: { design: redesign } }).answered.map((a) => a.item)).toContain("prod-url");
+    const g = intakeGaps({ site: {}, source: { design: redesign } });
+    expect(g.ask).toContain("prod-url");
+    expect(g.notApplicable).toEqual([]);
+  });
+
+  it("without a design nothing changes: prod-url is asked, source stays open when confirmed", () => {
+    const g = intakeGaps({ site: { prodUrl: "https://acme.test" }, autonomy: { confirmedBy: { who: "x", at: "2026-01-01T00:00:00Z" } } });
+    expect(g.ask).toContain("source");
+    expect(g.notApplicable).toEqual([]);
   });
 });
 

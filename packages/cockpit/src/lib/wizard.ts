@@ -28,6 +28,21 @@ export interface Form {
   allowCreateRepo: boolean;
   huntMinutes: string;
   notes: string;
+  /** Hub-host path of the staged .fig (what `POST /api/intake/design` returned); "" = no design. */
+  designFile: string;
+  /** The file's own name, for display and for the slug when there is no site. */
+  designName: string;
+  /** Top-level frame ids to migrate; none picked = every frame. */
+  designFrames: string[];
+  designMode: "" | "new-site" | "redesign";
+  /** What the upload found, kept here so the frame picker survives going back and forth between steps. */
+  designPages: Array<{ id: string; name?: string; frames: Array<{ id: string; name?: string; width?: number; height?: number }> }>;
+  /** Hosted figma-file id, when the upload was also published. */
+  designRemoteId: string;
+  /** Ask the hub to publish the upload to the remote figma-file. */
+  designPublish: boolean;
+  /** The hub's admin token: the upload needs it as much as the launch does. */
+  adminToken: string;
 }
 
 /** What the page recommends; the wizard prefills these and marks them. */
@@ -56,6 +71,14 @@ export const emptyForm = (): Form => ({
   catalog: false,
   pages: "",
   notes: "",
+  designFile: "",
+  designName: "",
+  designFrames: [],
+  designMode: "",
+  designPages: [],
+  designRemoteId: "",
+  designPublish: false,
+  adminToken: "",
   ...RECOMMENDED,
 });
 
@@ -78,8 +101,21 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
   const pages = f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
   return {
     ...(f.kind ? { kind: f.kind } : {}),
-    site: prune({ prodUrl: f.prodUrl.trim(), brand: str(f.brand) }),
-    source: prune({ stack: str(f.stack), codeAccess: f.codeAccess || undefined, repo: f.codeAccess === "none" ? undefined : str(f.sourceRepo) }),
+    // With a design staged the site is optional: an empty prodUrl is left out, not sent as "".
+    site: prune({ prodUrl: f.designFile ? str(f.prodUrl) : f.prodUrl.trim(), brand: str(f.brand) }) ?? {},
+    source: prune({
+      stack: str(f.stack),
+      codeAccess: f.codeAccess || undefined,
+      repo: f.codeAccess === "none" ? undefined : str(f.sourceRepo),
+      design: f.designFile
+        ? prune({
+            file: f.designFile,
+            frames: f.designFrames.length ? f.designFrames : undefined,
+            mode: f.designMode || undefined,
+            remote: f.designRemoteId ? { fileId: f.designRemoteId } : undefined,
+          })
+        : undefined,
+    }),
     target: prune({ id: str(f.targetId), repo: str(f.targetRepo), commerce: f.commerce || undefined }),
     scope: prune({
       code: true as const,
@@ -101,9 +137,10 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
   };
 }
 
-/** Each step's reason it cannot continue, or null. The wizard never lets an empty prod URL through. */
+/** Each step's reason it cannot continue, or null. The wizard never lets an empty prod URL through, unless a design file is staged. */
 export function stepProblem(step: number, f: Form): string | null {
   if (step === 0) {
+    if (f.designFile && !f.prodUrl.trim()) return null;
     try {
       const u = new URL(f.prodUrl);
       return /^https?:$/.test(u.protocol) ? null : "The site must be an http(s) URL.";
@@ -130,10 +167,19 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
     }
   })();
   const out: string[] = [];
-  out.push(`Migrate ${f.brand.trim() || host} (${host}) — ${f.kind ? KIND_LABEL[f.kind] : "kind not chosen yet"}.`);
+  const kind = f.kind ? KIND_LABEL[f.kind] : "kind not chosen yet";
+  out.push(host ? `Migrate ${f.brand.trim() || host} (${host}) — ${kind}.` : `Build ${f.brand.trim() || f.designName || "the site"} from the design file — ${kind}.`);
+  if (f.designFile) {
+    const n = f.designFrames.length;
+    out.push(
+      `The design ${f.designName || "file"} is a source of truth: ${n ? `${n} chosen frame(s)` : "every frame"}${f.designMode === "redesign" ? ", as a redesign of the live site" : f.designMode === "new-site" ? ", as a new site" : ""}${f.designRemoteId ? "; also published to the remote figma-file" : ""}.`,
+    );
+  }
   out.push(
     f.codeAccess === "none"
-      ? "There is no source code: the live site is the source and it is captured from the outside."
+      ? host
+        ? "There is no source code: the live site is the source and it is captured from the outside."
+        : "There is no source code: the design file is the source."
       : f.sourceRepo.trim()
         ? `The source code is read-only from ${f.sourceRepo.trim()}.`
         : "Source code access is not stated yet.",
