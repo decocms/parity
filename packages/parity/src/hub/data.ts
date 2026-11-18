@@ -50,7 +50,7 @@ const readText = (p: string): string | null => {
   }
 };
 
-function readJson<T = Record<string, unknown>>(p: string): T | null {
+export function readJson<T = Record<string, unknown>>(p: string): T | null {
   const t = readText(p);
   if (t === null) return null;
   try {
@@ -74,7 +74,7 @@ function readJsonl<T = Record<string, unknown>>(p: string): T[] {
   return out;
 }
 
-function readEvents(dir: string): MigrationEvent[] {
+export function readEvents(dir: string): MigrationEvent[] {
   return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
 }
 
@@ -216,7 +216,7 @@ export function runState(events: MigrationEvent[], now = Date.now()): RunState {
  */
 const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
-function runningAgents(events: MigrationEvent[], now = Date.now()) {
+export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   // The live session is whoever wrote the newest event that names one.
   const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
     | string
@@ -307,6 +307,8 @@ function newTaskId(now = Date.now()): string {
 }
 
 export interface Task extends TaskContext {
+  /** `comment` for a card-thread comment, absent for an ordinary task. */
+  kind?: string;
   id: string;
   ts: string;
   text: string;
@@ -322,7 +324,7 @@ export function addTask(
   dir: string,
   text: string,
   via: "web" | "mcp" | "cli",
-  context: TaskContext = {},
+  context: TaskContext & { kind?: "comment" } = {},
 ) {
   const t = text.trim();
   if (!t) return { ok: false as const, error: "text is required" };
@@ -361,6 +363,7 @@ export function listTasks(dir: string, events = readEvents(dir)): Task[] {
         reason: typeof s?.reason === "string" ? s.reason : undefined,
         pr: typeof s?.pr === "number" ? s.pr : undefined,
         agent: typeof s?.agent === "string" ? s.agent : undefined,
+        kind: (t as { kind?: string }).kind,
         component: t.component,
         page: t.page,
         selector: t.selector,
@@ -382,7 +385,7 @@ const byMtimeDesc = (dir: string, names: string[]) =>
     .sort((a, b) => b.m - a.m)
     .map((x) => x.n);
 
-function listDir(p: string, ext: string): string[] {
+export function listDir(p: string, ext: string): string[] {
   try {
     return readdirSync(p).filter((f) => f.endsWith(ext) && SAFE_NAME.test(f));
   } catch {

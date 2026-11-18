@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { componentCard } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, roundText } from "../hub/data.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
@@ -193,6 +194,12 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         return o
           ? { status: 200, body: o }
           : { status: 404, body: { error: "no migration.json or plan in this dir" } };
+      }
+      case "/api/card": {
+        const c = componentCard(opts.dir, output, params.get("name") ?? "");
+        return c
+          ? { status: 200, body: c }
+          : { status: 404, body: { error: `no component "${params.get("name")}"` } };
       }
       case "/api/hub":
         return { status: 200, body: hubOverview(opts.dir, output) };

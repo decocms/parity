@@ -113,7 +113,9 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
   );
 }
 
-export function SideBySide({ prodUrl, candUrl, pages, page, onPage, library, events, tasks, onTaskCreated }: {
+export function SideBySide({ prodUrl, candUrl, pages, page, onPage, focus, library, events, tasks, onTaskCreated }: {
+  /** Scroll both panes to this selector (from a card's "Open in side by side"). */
+  focus?: string | null;
   prodUrl: string | null;
   candUrl: string | null;
   pages: string[];
@@ -168,7 +170,7 @@ export function SideBySide({ prodUrl, candUrl, pages, page, onPage, library, eve
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
-          <ComparePanes key={`${prodAt}|${candAt}`} prodUrl={prodAt} candUrl={candAt} onNote={noop} resolve={resolve} onTaskPick={onTaskPick} />
+          <ComparePanes key={`${prodAt}|${candAt}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={noop} resolve={resolve} onTaskPick={onTaskPick} />
         </div>
         {draft && (
           <TaskPanel
