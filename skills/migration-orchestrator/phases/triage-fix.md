@@ -32,6 +32,13 @@ GitHub issues:
    needs no filing.
 3. Name the held cards and the triager's `deferred` list in the round summary.
 
+**Owner tasks first.** Tasks the owner sent in (`SKILL.md`, "Owner tasks"; `parity task ls`
+shows the ones not yet `done`) are cards too: add each to the issues file as an owner card,
+high severity, before the triager's own findings, whatever the stage. Triage may push one to
+a later round only with a written reason: record `task-status deferred` (reason, and the
+target round or condition) and list it under **Deferred** in the round summary. A task taken
+now gets `task-status queued` (or `in-progress` once a fixer has it).
+
 When the previous round ran the `hunter` (`parity.md`, "hunt"), also pass
 `hunt_path` (`.parity/qa/hunt-round-<n>.json`) and `known_path` (`.parity/hunt/known.json`):
 the triager treats the hunt's drafts as its own, keeps their `hunt:` ids unchanged, orders
@@ -242,6 +249,8 @@ round, each admitted as above; get their numbers by matching the titles `parity 
 6. **Close the card on evidence**, via `runner`:
    `parity studio move <card> done --comment "<pr url> — review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.
+   A card that came from an owner task also closes the task:
+   `parity event task-status --dir <target.dir>/.parity --data '{"task":"<id>","status":"done","pr":<n>,"agent":"fixer"}'`.
 
 **Round summary.** End every round by writing `.parity/rounds/<round>.md` through
 `runner` — at most 15 lines, never re-stated in chat (3 lines and the path at most) —

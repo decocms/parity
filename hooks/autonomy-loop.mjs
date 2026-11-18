@@ -20,13 +20,31 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lastContextTokens } from "./lib/context.mjs";
+import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { decide } from "./lib/loop.mjs";
 import { CLAUDE } from "./lib/spawn-claude.mjs";
 import { HANDOVER, HANDOVER_INSTRUCTION, decideRestart, restartConfig } from "./lib/restart.mjs";
 import { readQuestions, openQuestions } from "./lib/questions.mjs";
-import { activeMigration, emit } from "./lib/state.mjs";
+import { activeMigration, emit, writeJsonAtomic } from "./lib/state.mjs";
 
 const done = () => process.exit(0);
+
+// Stops an owner task overrides: a new task is new work, so "wait for the
+// agents", "everything is parked", "no progress" no longer hold. Not on the list:
+// usage-limit-pause (the resumer brings the session back and the task goes in
+// then), foreign-reentry (another hook is driving), resume-gave-up and
+// fix-round-budget (the run is over, a task would not change that). A supervised
+// run IS on it: the owner is the human who sent the task, and the message only
+// asks for bookkeeping, not for the loop.
+const INBOX_OVER = new Set(["background-work", "parked-only", "stalled", "no-progress", "not-autonomous"]);
+
+const inboxMessage = (items, parityDir) =>
+  [
+    `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}`).join("; ")}.`,
+    "Add each to the queue as an OWNER card (high priority, phases/triage-fix.md), decide the round it goes in (this one, or later with a written reason and a target round or condition),",
+    `and record it through runner: \`parity event task-status --dir ${parityDir} --data '{"task":"<id>","status":"queued|deferred|in-progress|done|dropped","round":<n>,"reason":"<why>"}'\`.`,
+    "`received` is already recorded. Never drop a task silently.",
+  ].join(" ");
 
 const onPath = (bin) =>
   bin.includes("/") ? existsSync(bin) : (process.env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
@@ -112,6 +130,21 @@ try {
   if (!active) done();
   const parityDir = dirname(active.file);
 
+  // Where this session lives, for `parity task add` to wake it when idle (an idle
+  // session has no Stop to deliver on). Best effort.
+  if (process.env.TMUX_PANE) {
+    try {
+      writeJsonAtomic(join(parityDir, "pane.json"), {
+        pane: process.env.TMUX_PANE,
+        socket: String(process.env.TMUX ?? "").split(",")[0] || undefined,
+        session: input.session_id ?? null,
+        ts: new Date().toISOString(),
+      });
+    } catch {
+      /* no pane record: the nudge is skipped, delivery still works */
+    }
+  }
+
   const readJson = (name) => {
     try {
       return JSON.parse(readFileSync(join(parityDir, name), "utf8"));
@@ -149,7 +182,7 @@ try {
     }
   }
 
-  const result = decide({
+  let result = decide({
     state: active.state,
     events,
     input,
@@ -174,6 +207,33 @@ try {
         reason: `error:${String(e?.message ?? e).slice(0, 80)}`,
       });
     }
+  }
+
+  // Owner inbox (lib/inbox.mjs). Delivery goes out with whichever message the
+  // loop chose; over a stop in INBOX_OVER it turns the stop into a continuation.
+  // `received` is emitted before the cursor moves: a crash between the two
+  // re-delivers (a duplicate `received`), never loses a task. A cursor that
+  // cannot be written means no delivery, or the same block would repeat forever.
+  try {
+    const items = undelivered(readInbox(parityDir).items, readCursor(parityDir));
+    const over = result.action === "stop" && INBOX_OVER.has(result.reason);
+    // A "continue" with no message is a context restart: the fresh session's next Stop delivers.
+    if (items.length && (over || (result.action === "continue" && blockMessage))) {
+      for (const i of items) emit(parityDir, "task-status", { task: i.id, status: "received", round: active.state.round ?? 0 });
+      writeCursor(parityDir, items.at(-1).id);
+      blockMessage = [inboxMessage(items, parityDir), blockMessage].filter(Boolean).join("\n\n");
+      if (over) {
+        // The session is working again: judge the next Stop on progress, not as a stalled run.
+        result = {
+          ...result,
+          action: "continue",
+          stalled: undefined,
+          loop: { ...result.loop, noProgress: 0, continued: true, stalled: false },
+        };
+      }
+    }
+  } catch {
+    /* fail open: no delivery this turn */
   }
 
   if (result.reason !== "not-autonomous") {

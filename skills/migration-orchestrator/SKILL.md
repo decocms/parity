@@ -121,6 +121,26 @@ on the deco Studio board — not GitHub issues. Who fixes them is
 user's behalf. Both are in `phases/triage-fix.md`. The run ends with a `qa-sweep` of the
 candidate (`phases/parity.md`), so the site leaves with its `tests/qa/` suite.
 
+## Owner tasks — the inbox
+
+The owner can send a task into a running migration (`parity task add`, the hub): a line
+in `.parity/inbox.jsonl`. The Stop hook hands each one to you once, as a block message,
+and has already recorded `task-status received`. It is the owner's word, not a finding:
+
+- File it as an **owner card** (`parity qa file`, `phases/triage-fix.md`), high priority:
+  it goes ahead of the triager's own findings of the same stage. A task is a request, so
+  it is exempt from the stage filter (`pages` vs `polish`).
+- Decide its round and **say why**. Now is the default. A later round is allowed only
+  with a written reason and a target round or condition (e.g. "data layer: once the
+  pages build"): `parity event task-status --dir <target.dir>/.parity --data
+  '{"task":"<id>","status":"deferred","round":<n>,"reason":"<why>","condition":"<when>"}'`.
+  `queued` / `in-progress` / `dropped` go through the same event; the owner reads them.
+  `dropped` needs a reason too, and is `[ask:judgement]`: the conservative answer is to
+  defer, never to drop.
+- Closing the card closes the task: `task-status done` with `"pr":<n>` (`triage-fix.md`).
+- Never leave a delivered task without a status after your next round summary: it is
+  listed under **Deferred** if it was deferred, and `parity task ls` must show it.
+
 ## Run contract — confirm once, then run in a loop
 
 A migration is confirmed **once, up front**, and then runs by itself until `done`.

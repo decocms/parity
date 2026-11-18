@@ -24,6 +24,7 @@ import { cssTraceCommand } from "./commands/css-trace.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
@@ -1044,6 +1045,30 @@ program
   .action((type, opts) => {
     process.exit(eventCommand(type, opts));
   });
+
+program
+  .command("task")
+  .description(
+    "The owner's inbox for a running migration: `add` queues a task the orchestrator must pick up (an owner card, high priority), `ls` shows each task with the status the orchestrator recorded (received, queued, deferred, in-progress, done, dropped).",
+  )
+  .addCommand(
+    new Command("add")
+      .argument("<text>", "What the owner wants done")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .option("--via <via>", "Where the task came from: cli | web | mcp", "cli")
+      .option("--no-wake", "Do not type into the session's tmux pane to wake an idle session")
+      .action((text, opts) => {
+        process.exit(taskAddCommand(text, opts));
+      }),
+  )
+  .addCommand(
+    new Command("ls")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .option("--json", "Emit JSON", false)
+      .action((opts) => {
+        process.exit(taskLsCommand(opts));
+      }),
+  );
 
 program
   .command("report")
