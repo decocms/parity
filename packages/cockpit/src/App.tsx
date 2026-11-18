@@ -49,6 +49,7 @@ function RunApp({ multi }: { multi: boolean }) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
   const [page, setPage] = useState("/");
+  const [focus, setFocus] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const [h, p, lib, t, q] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions()]);
@@ -141,16 +142,19 @@ function RunApp({ multi }: { multi: boolean }) {
               plan={plan}
               library={library}
               events={events}
+              tasks={tasks}
               pages={pages}
+              urls={urls}
               onOpenPage={openPage}
-              onOpenComponent={(name) => {
-                const p = library.find((c) => c.name === name)?.pages[0];
-                if (p) openPage(p);
+              onChanged={() => void refresh()}
+              onSide={(c) => {
+                setFocus(c.selector);
+                openPage(c.pages[0] ?? page);
               }}
             />
           )}
           {screen === "side" && (
-            <SideBySide prodUrl={urls.prodUrl} candUrl={urls.candUrl} pages={pages} page={page} onPage={setPage} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
+            <SideBySide prodUrl={urls.prodUrl} candUrl={urls.candUrl} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} />}
           {screen === "activity" && <ActivityScreen events={events} />}

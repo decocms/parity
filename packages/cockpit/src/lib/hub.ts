@@ -198,6 +198,7 @@ export const loadQuestions = async () => {
 
 export interface TaskInput {
   text: string;
+  kind?: "comment";
   component?: string;
   page?: string;
   selector?: string;
@@ -331,3 +332,42 @@ export const intakeValidate = (intake: unknown) => intakeCall<{ ok: boolean; err
 export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
 export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
   intakeCall<{ id: string; session: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
+
+export interface HunterQueueItem {
+  card?: string;
+  severity?: string;
+  from?: string;
+}
+/** The work queue (owner and hunter cards) from `migration.json`, through the hub's CARDS tool. */
+export async function loadQueue(): Promise<HunterQueueItem[]> {
+  const r = await tool<{ queue?: HunterQueueItem[] }>("CARDS");
+  return "error" in r ? [] : (r.queue ?? []);
+}
+
+/** `GET /api/card` — see src/hub/card.ts. Every empty field means "not measured yet". */
+export interface CardDetail {
+  name: string;
+  scope: string | null;
+  status: string;
+  liveType: string | null;
+  selector: string | null;
+  pages: string[];
+  verification: { at: string; verdict: string; against: string; note?: string } | null;
+  reference: { url?: string; selector?: string | null; design?: string | null } | null;
+  activeAgents: Array<{ agent: string; since: string; ageMin: number }>;
+  bench: Array<{
+    file: string;
+    viewport: string;
+    clean: boolean;
+    at: string | null;
+    deltas: Array<{ key: string; prop: string; prod: string; cand: string; deltaPx: number | null }>;
+    motion: Array<{ kind: string; detail: string }>;
+  }>;
+  related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
+  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean }>;
+  questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string }>;
+  thread: Array<{ ts: string; text: string; who: string; relayed?: boolean; agent?: string; task?: { id: string; status: string } }>;
+  hasShot: boolean;
+}
+export const loadCard = (name: string) => get<CardDetail>(`/api/card?name=${encodeURIComponent(name)}`);
+export const componentShotUrl = (name: string) => `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}`;
