@@ -73,6 +73,25 @@ describe("emit-agent-lifecycle hook", () => {
     expect(JSON.stringify(e)).not.toContain("long prompt");
   });
 
+  it("reads the target line from the prompt's first line only", () => {
+    const dir = migration();
+    fire(dir, pre(dir, { prompt: 'target: component="Mini Cart" page=/cart\nport it' }));
+    fire(dir, pre(dir, { prompt: "target: component=hero\nport it" }));
+    const [a, b] = events(dir);
+    expect(a).toMatchObject({ component: "Mini Cart", page: "/cart" });
+    expect(b.component).toBe("hero");
+    expect(b.page).toBe("/cart"); // falls back to state.currentPage, as before
+  });
+
+  it("does not guess a component from prose or a later line", () => {
+    const dir = migration();
+    fire(dir, pre(dir, { prompt: "Port component=hero please\ntarget: component=footer" }));
+    fire(dir, pre(dir)); // no line at all
+    const evs = events(dir);
+    expect(evs).toHaveLength(2);
+    for (const e of evs) expect(e.component).toBeUndefined();
+  });
+
   it("uses the first 120 characters of the prompt when there is no description, truncated", () => {
     const dir = migration();
     fire(dir, pre(dir, { description: undefined, prompt: "word ".repeat(100) }));

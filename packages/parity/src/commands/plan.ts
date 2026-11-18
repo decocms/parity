@@ -9,13 +9,20 @@ import { readFileSync } from "node:fs";
 
 import chalk from "chalk";
 import {
+  STUDIO_LOGIN_HINT,
   fetchClientNotes,
   postParityComment,
-  STUDIO_LOGIN_HINT,
   studioConfigFromEnv,
   syncBoardToStudio,
 } from "../board/studio.ts";
+import { emitStatusChange } from "../events.ts";
 import {
+  type Board,
+  type ComponentStatus,
+  type Disposition,
+  type PageColumn,
+  type PageStatus,
+  type ScopeConflict,
   loadPlan,
   mergePlanDecisions,
   mergeScopedBoards,
@@ -32,12 +39,6 @@ import {
   setPageBoardItemId,
   setPageStatus,
   totalTouches,
-  type ComponentStatus,
-  type Board,
-  type Disposition,
-  type PageColumn,
-  type ScopeConflict,
-  type PageStatus,
 } from "../migrate/plan.ts";
 
 const STATUSES: ComponentStatus[] = [
@@ -67,6 +68,7 @@ export function planSetStatusCommand(
     return 1;
   }
   const existed = plan.components.length;
+  const before = new Map(plan.components.map((c) => [c, c.status]));
   let component: ReturnType<typeof setComponentStatus>;
   try {
     component = setComponentStatus(plan, name, status as ComponentStatus, {
@@ -88,10 +90,18 @@ export function planSetStatusCommand(
   }
   if (plan.components.length > existed) {
     console.log(
-      chalk.yellow(`  + created ${component.name} (${opts.create}, origin: manual) — not from the capture`),
+      chalk.yellow(
+        `  + created ${component.name} (${opts.create}, origin: manual) — not from the capture`,
+      ),
     );
   }
   savePlan(dir, plan);
+  emitStatusChange(dir, {
+    kind: "component",
+    name: component.name,
+    from: before.get(component) ?? null,
+    to: status,
+  });
   console.log(`${chalk.green("✓")} ${component.name} → ${status}`);
   // An accepted divergence with no recorded reason is indistinguishable from a forgotten gap.
   if ((status === "upgrade" || status === "as-is") && !component.reference) {
@@ -116,12 +126,19 @@ export function planSetPageStatusCommand(dir: string, path: string, status: stri
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
+  const before = new Map(plan.pages.map((p) => [p, p.status]));
   const page = setPageStatus(plan, path, status as PageStatus);
   if (!page) {
     console.error(chalk.red(`No page matching "${path}" in the plan`));
     return 1;
   }
   savePlan(dir, plan);
+  emitStatusChange(dir, {
+    kind: "page",
+    name: page.path,
+    from: before.get(page) ?? null,
+    to: status,
+  });
   console.log(`${chalk.green("✓")} ${page.path} → ${status}`);
   return 0;
 }
@@ -231,9 +248,7 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
   console.log(`${chalk.green("✓")} merged into ${dir} — ${carried.length} decision(s) kept`);
   if (keptUncaptured.length) {
     console.log(
-      chalk.yellow(
-        `  kept although no longer in the capture: ${keptUncaptured.join(", ")}`,
-      ),
+      chalk.yellow(`  kept although no longer in the capture: ${keptUncaptured.join(", ")}`),
     );
   }
   return 0;
@@ -572,9 +587,7 @@ export async function planNotesCommand(
   }
   const cfg = studioConfigFromEnv();
   if (!cfg) {
-    console.error(
-      chalk.yellow(`Studio not configured — ${STUDIO_LOGIN_HINT}.`),
-    );
+    console.error(chalk.yellow(`Studio not configured — ${STUDIO_LOGIN_HINT}.`));
     return 1;
   }
 
@@ -648,11 +661,7 @@ export function planSetProvenanceCommand(dir: string, name: string, provenance: 
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const component = setComponentProvenance(
-    plan,
-    name,
-    provenance as (typeof PROVENANCES)[number],
-  );
+  const component = setComponentProvenance(plan, name, provenance as (typeof PROVENANCES)[number]);
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
     return 1;

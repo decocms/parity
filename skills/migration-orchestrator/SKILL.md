@@ -624,6 +624,18 @@ single `discovery` confirmation, never defaulted to something the user did not s
 Never load more than ONE skill reference per turn. The orchestrator passes the
 path of any extra reference in the agent prompt, not in its own context.
 
+## Dispatch target line
+
+Start every `porter`, `fixer`, `qa` and `reviewer` dispatch prompt with this exact
+first line (either field may be omitted; quote a value that has spaces):
+
+    target: component=<name> page=<path>
+
+The `emit-agent-lifecycle` hook reads only that line and puts `component`/`page`
+on `agent-start`, which is how the cockpit shows which agent is on which card.
+Use the plan's component name verbatim. Do not describe the target elsewhere
+expecting it to be parsed.
+
 ## Conventions discipline
 
 When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include

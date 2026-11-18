@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { emitStatusChange } from "../events.ts";
 import {
   type ComponentStatus,
   type PageStatus,
@@ -136,6 +137,7 @@ export function setComponent(
   if (!plan) throw new Error("no migration-plan.json");
   const note = decision.note?.trim() ?? "";
   // The note goes in with the status so `vanished`'s note requirement sees it.
+  const before = new Map(plan.components.map((x) => [x, x.status]));
   const c = setComponentStatus(plan, name, status as ComponentStatus, { note });
   if (!c) throw new Error(`no component "${name}" in the plan`);
   if (note || url || design) {
@@ -147,6 +149,11 @@ export function setComponent(
     });
   }
   savePlan(planDir, plan);
+  emitStatusChange(
+    planDir,
+    { kind: "component", name: c.name, from: before.get(c) ?? null, to: status },
+    "cockpit",
+  );
   return c;
 }
 
@@ -242,9 +249,15 @@ export function setPage(planDir: string, path: string, status: string) {
   }
   const plan = loadPlan(planDir);
   if (!plan) throw new Error("no migration-plan.json");
+  const before = new Map(plan.pages.map((x) => [x, x.status]));
   const p = setPageStatus(plan, path, status as PageStatus);
   if (!p) throw new Error(`no page "${path}" in the plan`);
   savePlan(planDir, plan);
+  emitStatusChange(
+    planDir,
+    { kind: "page", name: p.path, from: before.get(p) ?? null, to: status },
+    "cockpit",
+  );
   return p;
 }
 

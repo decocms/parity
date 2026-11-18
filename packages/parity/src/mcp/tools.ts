@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { emitStatusChange } from "../events.ts";
 import {
   type MigrationPlan,
   loadPlan,
@@ -210,12 +211,19 @@ export function createTools(ctx: ToolContext): ToolDef[] {
         const note = str(args, "note") ?? undefined;
         try {
           return mutate(ctx, (plan) => {
+            const before = new Map(plan.components.map((x) => [x, x.status]));
             const c = setComponentStatus(
               plan,
               name,
               status as Parameters<typeof setComponentStatus>[2],
               { note },
             );
+            if (c)
+              emitStatusChange(
+                ctx.planDir,
+                { kind: "component", name: c.name, from: before.get(c) ?? null, to: status },
+                "mcp",
+              );
             return c ? `${c.name} → ${status}` : null;
           });
         } catch (err) {
@@ -243,7 +251,14 @@ export function createTools(ctx: ToolContext): ToolDef[] {
           return fail(`invalid status "${status}". Use one of: ${allowed.join(", ")}`);
         }
         return mutate(ctx, (plan) => {
+          const before = new Map(plan.pages.map((x) => [x, x.status]));
           const p = setPageStatus(plan, path, status as Parameters<typeof setPageStatus>[2]);
+          if (p)
+            emitStatusChange(
+              ctx.planDir,
+              { kind: "page", name: p.path, from: before.get(p) ?? null, to: status },
+              "mcp",
+            );
           return p ? `${p.path} → ${status}` : null;
         });
       },

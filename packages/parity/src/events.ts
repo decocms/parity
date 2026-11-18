@@ -33,3 +33,20 @@ export function emitEvent(dir: string, type: string, data: Record<string, unknow
     /* an activity-log write must never break the command that emitted it */
   }
 }
+
+/**
+ * `status {kind, name, from, to, by}` — a plan row moved. Emitted by the callers
+ * of the plan setters (they have the `.parity` dir; the setters are pure), once
+ * per move, and never for a no-op: a card that "moves" to its own column is
+ * noise the board would animate. `from` is null for a row the call created.
+ * `by` is the agent type when the caller exported `PARITY_AGENT`, else the
+ * surface that made the change.
+ */
+export function emitStatusChange(
+  dir: string,
+  ev: { kind: "component" | "page"; name: string; page?: string; from: string | null; to: string },
+  surface = "cli",
+): void {
+  if (ev.from === ev.to) return;
+  emitEvent(dir, "status", { ...ev, by: process.env.PARITY_AGENT || surface });
+}

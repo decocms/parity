@@ -1056,6 +1056,12 @@ program
       .argument("<text>", "What the owner wants done")
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .option("--via <via>", "Where the task came from: cli | web | mcp", "cli")
+      .option("--component <name>", "The plan component this is about")
+      .option("--page <path>", "The page it is on, e.g. /cart")
+      .option("--selector <css>", "CSS selector of the element")
+      .option("--side <side>", "Which site the owner was looking at: prod | cand")
+      .option("--viewport <vp>", "desktop | mobile (or WxH)")
+      .option("--screenshot <path>", "Path to a screenshot of the spot")
       .option("--no-wake", "Do not type into the session's tmux pane to wake an idle session")
       .action((text, opts) => {
         process.exit(taskAddCommand(text, opts));

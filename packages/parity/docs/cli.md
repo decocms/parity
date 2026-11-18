@@ -59,8 +59,8 @@
 | `parity plan set-reference` | Point a component's comparison at a non-prod reference and record why it diverges — keeps an intentional improvement from being reported as a defect on every run |
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
-| `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed. Types: `phase-change`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
-| `parity task add\|ls` | The owner's inbox for a running migration. `add "<text>"` appends to `<dir>/inbox.jsonl` (`--dir` default `.parity/`, `--via cli\|web\|mcp`), prints the task id, and — if the session runs in tmux and its pane is verified idle — types `/parity:resume` into it (`--no-wake` skips). The autonomy Stop hook delivers each task once (`inbox.cursor`) and emits `task-status received`; the orchestrator then records `queued`/`deferred`/`in-progress`/`done`/`dropped` with `parity event task-status`. `ls [--json]` folds the latest status onto each task (`pending` = not yet delivered) |
+| `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed. Types: `phase-change`, `status`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
+| `parity task add\|ls` | The owner's inbox for a running migration. `add "<text>"` appends to `<dir>/inbox.jsonl` (`--dir` default `.parity/`, `--via cli\|web\|mcp`; optional context `--component`, `--page`, `--selector`, `--side prod\|cand`, `--viewport`, `--screenshot <path>`, which the delivery message repeats so the card can be precise), prints the task id, and — if the session runs in tmux and its pane is verified idle — types `/parity:resume` into it (`--no-wake` skips). The autonomy Stop hook delivers each task once (`inbox.cursor`) and emits `task-status received`; the orchestrator then records `queued`/`deferred`/`in-progress`/`done`/`dropped` with `parity event task-status`. `ls [--json]` folds the latest status onto each task (`pending` = not yet delivered) |
 | `parity cms login` | Sign into VTEX (browser SSO, no toolbelt needed) and remember the account and store — the session renews itself after that |
 | `parity cms whoami` | Account, store and session the next command will use — no request; exit 1 if a human has to log in |
 | `parity cms export` | Every entry of the store on one branch to a directory — the snapshot before a migration writes |
@@ -79,6 +79,12 @@
 
 `parity cms` is the standalone [`vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms) CLI (`@decocms/vtex-cms`)
 mounted under parity — same commands, same flags. Full reference lives there.
+
+### Events the UI reads
+
+- `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit` or `mcp`.
+- `agent-start {agent, id, task, page, component?, page?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is.
+- `task-status {task, status, …}` — see `parity task`.
 
 ### Missing selectors (#72)
 

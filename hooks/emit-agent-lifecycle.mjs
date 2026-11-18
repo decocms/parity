@@ -102,6 +102,18 @@ function capacity() {
   }
 }
 
+// The dispatch contract (SKILL.md): the prompt's FIRST line is exactly
+// `target: component=<name> page=<path>` (either may be omitted; quote a value with spaces). Nothing else in the
+// prompt is read — guessing a component out of prose would link agents to the wrong card.
+function target(prompt) {
+  const first = String(prompt ?? "").split("\n", 1)[0].trim();
+  const m = first.match(/^target:\s+(.*)$/);
+  if (!m) return {};
+  const out = {};
+  for (const [, k, v] of m[1].matchAll(/\b(component|page)=("[^"]*"|\S+)/g)) out[k] = v.replace(/^"|"$/g, "");
+  return out;
+}
+
 try {
   const ti = input.tool_input ?? {};
   const agent = str(ti.subagent_type) ?? str(input.agent_type) ?? "general-purpose";
@@ -111,6 +123,7 @@ try {
       id: str(input.tool_use_id),
       task: brief(ti.description || ti.prompt, 120),
       page: state.currentPage,
+      ...target(ti.prompt),
       model: str(ti.model),
       session: str(input.session_id),
       transcript: tilde(input.transcript_path),
