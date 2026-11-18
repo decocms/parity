@@ -44,7 +44,7 @@ describe("Studio board adapter", () => {
     library: [lib("A", "pending"), lib("B", "partial"), lib("C", "done"), lib("D", "skipped", { pages: ["/x"] }), lib("G", "pending", { scope: "global", pages: ["/x"] })],
     verified: new Map<string, "pass" | "fail" | "inconclusive" | null>([["C", "pass"]]),
     tasks: [task("1", "sent"), task("2", "deferred", { reason: "needs fixture" }), task("3", "in-progress", { agent: "parity:fixer" }), task("4", "done", { pr: 9 }), task("5", "dropped"), task("6", "sent", { component: "C" })],
-    hunter: [{ card: "login impossible", severity: "high", from: "hunter round 7" }, { severity: "low" }],
+    hunter: [{ title: "login impossible", severity: "high", from: "hunter round 7" }, { severity: "low" }],
     // B, D and G have an agent on them, C an open owner task, A nothing: only A stays off the board.
     events: [
       ...["B", "D", "G"].map((c) => ({ ts: "2026-01-01T00:00:30Z", type: "agent-start", id: `s-${c}`, agent: `parity:w${c}`, component: c })),
@@ -71,13 +71,18 @@ describe("Studio board adapter", () => {
   it("a component with no agent and no open finding is not a card; a failed check or a finding that names it is", () => {
     const base = { ...input(), library: [lib("Alpha", "pending"), lib("Bravo", "done"), lib("Charlie", "pending")], tasks: [], events: [] };
     expect(buildCards(base).filter((c) => c.kind === "component")).toEqual([]);
-    const withWork = buildCards({ ...base, verified: new Map([["Bravo", "fail" as const]]), hunter: [{ card: "charlie hero is cropped", severity: "high" }] });
+    const withWork = buildCards({ ...base, verified: new Map([["Bravo", "fail" as const]]), hunter: [{ title: "charlie hero is cropped", severity: "high" }] });
     expect(withWork.filter((c) => c.kind === "component").map((c) => c.title).sort()).toEqual(["Bravo", "Charlie"]);
   });
 
   it("a hunter card the queue marks closed sits in Done, so the lane is not empty once work closed", () => {
-    const cards = buildCards({ ...input(), hunter: [{ card: "fixed thing", status: "closed" }] });
+    const cards = buildCards({ ...input(), hunter: [{ title: "fixed thing", status: "done", pr: "31" }] });
     expect(cards.find((c) => c.kind === "hunter")?.lane).toBe("done");
+  });
+
+  it("queue statuses map to lanes", () => {
+    const lane = (status: string) => buildCards({ ...input(), hunter: [{ title: "x", status }] }).find((c) => c.kind === "hunter")?.lane;
+    expect([lane("in_progress"), lane("in_review"), lane("deferred"), lane("todo")]).toEqual(["in_progress", "in_review", "triage", "triage"]);
   });
 
   it("status events move a card, and an agent on it becomes its assignee", () => {

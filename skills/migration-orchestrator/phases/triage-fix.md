@@ -58,6 +58,16 @@ nothing for the stage, say so in the round file and do not invent work.
 the conservative answer is to stay in the stage, go on to `parity`, and park
 "advance the stage?" (`applied`: stayed). Otherwise advance to `fix`.
 
+### The queue in `migration.json`
+
+Write each new card as an object, never free text:
+`{"id": "R5-A", "title": "PLP sort does not reorder", "status": "todo", "severity": "high", "page": "plp", "component": "SortBy", "pr": "31", "reason": "…"}`.
+`status` is `todo | in_progress | in_review | done | deferred` (`reason` is required with
+`deferred`; `pr` once there is one). **Update the item in place** — change `status` (and set
+`pr`) — and never prefix the text with `CLOSED <date>:` or similar: the Work board and the
+hub read the fields. Older free-text `{card}` items (a `CLOSED <date>:` prefix reads as done)
+stay readable; do not rewrite them just to migrate the format.
+
 ### Fix mode — who fixes the cards
 
 `state.qa.fixMode` — the user's choice (`[ask:contract]`, in the contract message), never yours; default `plugin`, kept on resume:

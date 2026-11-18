@@ -656,6 +656,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   // resume re-enters `fix` with no other memory that QA ran.
   "gates": {},                    // { "<pr>": { review, qa, qaCycles, security } }
   "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top; `issue` is the card number
+  "queue": [],                    // cards: {id, title, status: todo|in_progress|in_review|done|deferred, severity, page?, component?, pr?, reason?} — update `status` in place (see triage-fix.md); old free-text `{card}` items stay readable
   "qa": { "fixMode": "plugin" },  // plugin (default) | board — who fixes filed cards; the user's choice
   "parity": { "lastScore": null, "target": 97, "reportPath": null }
 }
