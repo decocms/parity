@@ -15,6 +15,7 @@ import {
   setPageStatus,
   totalTouches,
 } from "../migrate/plan.ts";
+import { timeReport } from "../commands/time.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { designTools } from "./design-tools.ts";
 import { type ToolDef, fail, json, ok } from "./rpc.ts";
@@ -99,6 +100,13 @@ export function createTools(ctx: ToolContext): ToolDef[] {
           return fail(`migration.json is not valid JSON: ${(err as Error).message}`);
         }
       },
+    },
+    {
+      name: "TIME",
+      description:
+        "How long the migration took and why it stopped: wall, active and stopped time (by reason; `unknown` is a stop nobody recorded, never counted as work), per phase and round, work time by agent x outcome, tokens by agent and account label. `noData: true` means nothing was measured. Optional `round` scopes it to one round.",
+      inputSchema: { type: "object", properties: { round: { type: "number" } }, additionalProperties: false },
+      handler: (args) => json(timeReport(ctx.planDir, { round: typeof args.round === "number" ? args.round : undefined })),
     },
     {
       name: "PLAN_STATUS",

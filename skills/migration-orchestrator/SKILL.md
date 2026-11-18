@@ -721,6 +721,14 @@ on `agent-start`, which is how the cockpit shows which agent is on which card.
 Use the plan's component name verbatim. Do not describe the target elsewhere
 expecting it to be parsed.
 
+When the dispatch works a queue card (triage-fix: every `porter`/`fixer`/`qa`/`reviewer`
+dispatched for a card), add a second line right under it:
+
+    card: <card id>
+
+The hook puts it, with the round, on `agent-start`/`agent-stop` so `parity time` can
+say what a card cost. No card (a runner call, a sweep): omit the line; it is never guessed.
+
 When the line names a component, the prompt also carries the **card thread** under a
 `Card thread` heading: the output of `parity card ls <component> --dir <target.dir>/.parity`
 (newest first, last 10 entries, capped at ~2k chars; run it through runner). Tell the

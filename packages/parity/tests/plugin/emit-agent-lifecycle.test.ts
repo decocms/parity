@@ -87,7 +87,10 @@ describe("emit-agent-lifecycle hook", () => {
     const dir = migration();
     writeFileSync(
       join(dir, ".parity", "migration.json"),
-      JSON.stringify({ phase: "fix", currentPage: "none — all 12 plan pages closed (/ajuda/* closed)" }),
+      JSON.stringify({
+        phase: "fix",
+        currentPage: "none — all 12 plan pages closed (/ajuda/* closed)",
+      }),
     );
     fire(dir, pre(dir));
     expect(events(dir)[0].page).toBeUndefined();
@@ -193,6 +196,46 @@ describe("emit-agent-lifecycle hook", () => {
     expect(t.agents.total).toBe(1);
     expect(t.agents.finished).toBe(1);
     expect(t.agents.unmatched).toEqual([]);
+  });
+
+  it("stamps round and card on start and stop, and a background stop inherits them with a duration", () => {
+    const dir = migration();
+    writeFileSync(
+      join(dir, ".parity", "migration.json"),
+      JSON.stringify({ phase: "parity", round: 3, currentPage: "/cart" }),
+    );
+    fire(dir, pre(dir, { prompt: "target: component=hero\ncard: card-7\nport it" }));
+    fire(dir, pre(dir, { tool_use_id: "x", prompt: "no card here\ncard: late" }));
+    const [a, b] = events(dir);
+    expect(a).toMatchObject({ round: 3, card: "card-7", component: "hero" });
+    expect(b.card).toBe("late"); // within the first lines: read; prose further down is not
+    const second = pre(dir, { prompt: "a\nb\nc\nd\ncard: too-deep" });
+    fire(dir, second);
+    expect(events(dir)[2].card).toBeUndefined();
+    fire(dir, {
+      hook_event_name: "PostToolUse",
+      tool_name: "Agent",
+      tool_use_id: "toolu_1",
+      cwd: dir,
+      tool_input: { subagent_type: "porter" },
+      tool_response: { status: "async_launched", agentId: "bg9" },
+    });
+    // state moved on to round 4 before the agent finished: the stop reports the START's round.
+    writeFileSync(
+      join(dir, ".parity", "migration.json"),
+      JSON.stringify({ phase: "parity", round: 4 }),
+    );
+    fire(dir, { hook_event_name: "SubagentStop", agent_id: "bg9", agent_type: "porter", cwd: dir });
+    const stop = events(dir).at(-1);
+    expect(stop).toMatchObject({
+      type: "agent-stop",
+      id: "toolu_1",
+      agentId: "bg9",
+      round: 3,
+      card: "card-7",
+    });
+    expect(typeof stop.durationMs).toBe("number");
+    expect(stop.durationMs).toBeGreaterThanOrEqual(0);
   });
 
   it("records a failed agent call as ok:false", () => {

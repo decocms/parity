@@ -22,6 +22,10 @@ export interface Run {
   /** The Claude Code session that dispatched it, when the hook recorded one. */
   session?: string;
   phase?: string;
+  /** state.round when it was dispatched; absent on logs from before the hook recorded it. */
+  round?: number;
+  /** The card the dispatch named on a `card: <id>` line; absent, never guessed. */
+  card?: string;
   startMs: number;
   stopMs?: number;
   durationMs?: number;
@@ -139,6 +143,8 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
       component: str(e.component),
       session: str(e.session),
       phase: str(e.phase),
+      round: num(e.round),
+      card: str(e.card),
       startMs: ms(e),
     };
     runs.push(run);

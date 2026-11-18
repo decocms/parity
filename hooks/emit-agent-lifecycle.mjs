@@ -27,9 +27,9 @@
 // redacted task description.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { brief } from "./lib/redact.mjs";
 import { activeMigration, emit, pagePath } from "./lib/state.mjs";
 
@@ -114,6 +114,47 @@ function target(prompt) {
   return out;
 }
 
+// The dispatch contract: a `card: <id>` line among the prompt's first lines names the card the
+// agent works on. Absent when the dispatch has none — a card is never guessed out of prose.
+function card(prompt) {
+  for (const line of String(prompt ?? "").split("\n", 4)) {
+    const m = line.trim().match(/^card:\s+(\S.*)$/);
+    if (m) return brief(m[1], 80);
+  }
+  return undefined;
+}
+
+// A background agent's SubagentStop knows only agentId. Join it back to its start through the
+// log itself (`agent-backgrounded` / a foreground stop carry id + agentId), so the stop can carry
+// the same id, round, card and a duration. Bounded to the log's tail: a long run's log is large.
+function startOf(agentId) {
+  if (!agentId) return undefined;
+  try {
+    const fd = openSync(join(parityDir, "events.jsonl"), "r");
+    let text;
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, 8 * 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, size - len);
+      text = buf.toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+    const ev = text.split("\n").flatMap((l) => {
+      try {
+        return [JSON.parse(l)];
+      } catch {
+        return [];
+      }
+    });
+    const id = ev.find((e) => e.agentId === agentId && e.id && (e.type === "agent-backgrounded" || e.type === "agent-stop"))?.id;
+    return id ? { id, start: ev.find((e) => e.type === "agent-start" && e.id === id) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 try {
   const ti = input.tool_input ?? {};
   const agent = str(ti.subagent_type) ?? str(input.agent_type) ?? "general-purpose";
@@ -124,6 +165,8 @@ try {
       task: brief(ti.description || ti.prompt, 120),
       page: pagePath(state.currentPage),
       ...target(ti.prompt),
+      round: num(state.round),
+      card: card(ti.prompt),
       model: str(ti.model),
       session: str(input.session_id),
       transcript: tilde(input.transcript_path),
@@ -139,6 +182,8 @@ try {
         agent,
         id: str(input.tool_use_id),
         agentId: str(tr.agentId),
+        round: num(state.round),
+        card: card(ti.prompt),
         ...result(textOf(tr.content)),
         durationMs: num(tr.totalDurationMs),
         toolUses: num(tr.totalToolUseCount),
@@ -147,11 +192,18 @@ try {
       });
     }
   } else if (event === "PostToolUseFailure") {
-    emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), ok: false, signal: brief(input.error, 160) || undefined });
+    emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: brief(input.error, 160) || undefined });
   } else if (event === "SubagentStop") {
+    const from = startOf(str(input.agent_id));
+    const began = Date.parse(from?.start?.ts);
     emit(parityDir, "agent-stop", {
       agent: input.agent_type,
+      id: from?.id,
       agentId: str(input.agent_id),
+      // The stop carries the round/card the START recorded, not the state at stop time.
+      round: num(from?.start?.round),
+      card: str(from?.start?.card),
+      durationMs: Number.isFinite(began) ? Math.max(0, Date.now() - began) : undefined,
       ...result(input.last_assistant_message),
       agentTranscript: tilde(input.agent_transcript_path),
       source: "SubagentStop",

@@ -110,7 +110,7 @@ route** (you dispatch, never work). You:
    (auth/session/cart/checkout/server fn/cache/env/proxies), plus `security-test` and `login-test`
    for login/session, `checkout-test` for checkout; `benchmark` + `reviewer` for perf;
    `cms-writer` + a render check for CMS data. Re-emit `card-route` when you added a step;
-3. dispatch and run the steps in the route's order, under the admission, capacity and batching
+3. dispatch (each prompt: the `target:` line, then `card: <card id>`, per SKILL.md "Dispatch target line") and run the steps in the route's order, under the admission, capacity and batching
    rules; `agent` steps are dispatches, the rest go through `runner` as the catalog says;
 4. after the PR, the escalation below, the one moment a route changes besides step 2.
 
