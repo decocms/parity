@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +31,10 @@ function setup(state: unknown) {
   return { dir, pd };
 }
 const task = (pd: string, id: string, text: string) =>
-  appendFileSync(join(pd, "inbox.jsonl"), `${JSON.stringify({ id, ts: "x", text, from: "owner", via: "web" })}\n`);
+  appendFileSync(
+    join(pd, "inbox.jsonl"),
+    `${JSON.stringify({ id, ts: "x", text, from: "owner", via: "web" })}\n`,
+  );
 const fire = (dir: string, payload: object = {}, env: Record<string, string> = {}) =>
   execFileSync("node", [hook], {
     input: JSON.stringify({ hook_event_name: "Stop", cwd: dir, ...payload }),
@@ -33,9 +43,14 @@ const fire = (dir: string, payload: object = {}, env: Record<string, string> = {
   }).toString();
 const events = (pd: string) =>
   existsSync(join(pd, "events.jsonl"))
-    ? readFileSync(join(pd, "events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    ? readFileSync(join(pd, "events.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
     : [];
-const received = (pd: string) => events(pd).filter((e) => e.type === "task-status" && e.status === "received");
+const received = (pd: string) =>
+  events(pd).filter((e) => e.type === "task-status" && e.status === "received");
 
 describe("Stop hook — owner inbox delivery", () => {
   it("delivers once: block message carries the text, `received` is emitted, the cursor advances", () => {
@@ -62,6 +77,26 @@ describe("Stop hook — owner inbox delivery", () => {
     expect(received(pd)).toHaveLength(3);
   });
 
+  it("repeats the optional context in the delivery message; a plain item stays plain", () => {
+    const { dir, pd } = setup(autonomous());
+    appendFileSync(
+      join(pd, "inbox.jsonl"),
+      `${JSON.stringify({ id: "t-001", ts: "x", text: "fix this", from: "owner", via: "web", component: "header", page: "/", selector: "#h", side: "cand", viewport: "mobile", screenshot: "/tmp/s.png" })}\n`,
+    );
+    task(pd, "t-002", "plain");
+    const reason = JSON.parse(fire(dir)).reason as string;
+    for (const k of [
+      'component="header"',
+      'page="/"',
+      'selector="#h"',
+      'side="cand"',
+      'viewport="mobile"',
+      'screenshot="/tmp/s.png"',
+    ])
+      expect(reason).toContain(k);
+    expect(reason).toContain('[t-002] "plain".'); // no context braces on an old-shape line
+  });
+
   it("beats a background-work stop (a new task is new work) and keeps the loop judging on progress", () => {
     const { dir, pd } = setup(autonomous());
     const bg = { background_tasks: [{ id: "a1", type: "subagent", status: "running" }] };
@@ -71,12 +106,18 @@ describe("Stop hook — owner inbox delivery", () => {
     expect(out.decision).toBe("block");
     expect(out.reason).toContain("urgent");
     expect(events(pd).some((e) => e.type === "loop-stop" && e.round === 2)).toBe(true); // the earlier stop, not a new one
-    expect(JSON.parse(readFileSync(join(pd, "loop.json"), "utf8"))).toMatchObject({ continued: true, noProgress: 0 });
+    expect(JSON.parse(readFileSync(join(pd, "loop.json"), "utf8"))).toMatchObject({
+      continued: true,
+      noProgress: 0,
+    });
   });
 
   it("beats parked-only", () => {
     const { dir, pd } = setup(autonomous());
-    appendFileSync(join(pd, "events.jsonl"), `${JSON.stringify({ ts: "x", type: "run-parked" })}\n`);
+    appendFileSync(
+      join(pd, "events.jsonl"),
+      `${JSON.stringify({ ts: "x", type: "run-parked" })}\n`,
+    );
     expect(fire(dir)).toBe("");
     task(pd, "t-001", "new thing");
     expect(JSON.parse(fire(dir)).reason).toContain("new thing");
@@ -118,6 +159,9 @@ describe("Stop hook — owner inbox delivery", () => {
   it("records the pane for `parity task add` to wake", () => {
     const { dir, pd } = setup(autonomous());
     fire(dir, {}, { TMUX_PANE: "%9", TMUX: "/tmp/tmux-1/default,123,0" });
-    expect(JSON.parse(readFileSync(join(pd, "pane.json"), "utf8"))).toMatchObject({ pane: "%9", socket: "/tmp/tmux-1/default" });
+    expect(JSON.parse(readFileSync(join(pd, "pane.json"), "utf8"))).toMatchObject({
+      pane: "%9",
+      socket: "/tmp/tmux-1/default",
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { appendTask, readTasks } from "../task/inbox.ts";
+import { type TaskContext, appendTask, readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 
 /**
@@ -9,7 +9,7 @@ import { wakeSession } from "../task/wake.ts";
  * orchestrator, which queues it as an owner card and records `task-status`
  * events); `ls` folds those events back into one status per task.
  */
-export interface TaskOptions {
+export interface TaskOptions extends TaskContext {
   dir: string;
   wake?: boolean; // commander's `--no-wake` sets false
   via?: string;
@@ -22,11 +22,29 @@ export function taskAddCommand(text: string, opts: TaskOptions): number {
     return 1;
   }
   const dir = resolve(opts.dir);
-  const item = appendTask(dir, text.trim(), opts.via ?? "cli");
+  if (opts.side && opts.side !== "prod" && opts.side !== "cand") {
+    console.error(chalk.red(`--side must be prod or cand, got "${opts.side}"`));
+    return 1;
+  }
+  const { component, page, selector, side, viewport, screenshot } = opts;
+  const item = appendTask(dir, text.trim(), opts.via ?? "cli", {
+    component,
+    page,
+    selector,
+    side,
+    viewport,
+    screenshot,
+  });
   console.log(item.id);
   if (opts.wake !== false) {
     const w = wakeSession(dir);
-    console.error(chalk.dim(w === "woken" ? "woke the idle session" : `session not woken (${w}); the next turn end delivers it`));
+    console.error(
+      chalk.dim(
+        w === "woken"
+          ? "woke the idle session"
+          : `session not woken (${w}); the next turn end delivers it`,
+      ),
+    );
   }
   return 0;
 }
@@ -39,10 +57,16 @@ export function taskLsCommand(opts: TaskOptions): number {
   }
   if (!tasks.length) console.log("no tasks");
   for (const t of tasks) {
-    const extra = [t.round !== undefined ? `round ${t.round}` : "", t.pr ? `PR #${t.pr}` : "", t.reason ?? ""]
+    const extra = [
+      t.round !== undefined ? `round ${t.round}` : "",
+      t.pr ? `PR #${t.pr}` : "",
+      t.reason ?? "",
+    ]
       .filter(Boolean)
       .join(" — ");
-    console.log(`${t.id}  ${t.status.padEnd(11)} ${t.text}${extra ? chalk.dim(`  (${extra})`) : ""}`);
+    console.log(
+      `${t.id}  ${t.status.padEnd(11)} ${t.text}${extra ? chalk.dim(`  (${extra})`) : ""}`,
+    );
   }
   if (malformed) console.error(chalk.yellow(`${malformed} unreadable inbox line(s) skipped`));
   return 0;

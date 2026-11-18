@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 /**
  * The owner inbox, CLI side. `.parity/inbox.jsonl` is append-only; its readers
  * are this file and `hooks/lib/inbox.mjs` (the Stop hook that delivers it). The
@@ -6,7 +7,6 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
 
 export interface InboxItem {
   id: string;
@@ -14,7 +14,19 @@ export interface InboxItem {
   text: string;
   from: string;
   via: string;
+  /** Optional context a precise card can be made from (all additive; old lines lack them). */
+  component?: string;
+  page?: string;
+  selector?: string;
+  side?: "prod" | "cand";
+  viewport?: string;
+  /** Path to a screenshot of the spot. */
+  screenshot?: string;
 }
+
+export type TaskContext = Partial<
+  Pick<InboxItem, "component" | "page" | "selector" | "side" | "viewport" | "screenshot">
+>;
 
 export interface TaskStatus {
   task: string;
@@ -29,8 +41,23 @@ export interface TaskStatus {
 export const newTaskId = (now = Date.now()) =>
   `t-${now.toString(36).padStart(9, "0")}${randomBytes(3).toString("hex").slice(0, 4)}`;
 
-export function appendTask(dir: string, text: string, via = "cli"): InboxItem {
-  const item: InboxItem = { id: newTaskId(), ts: new Date().toISOString(), text, from: "owner", via };
+export function appendTask(
+  dir: string,
+  text: string,
+  via = "cli",
+  context: TaskContext = {},
+): InboxItem {
+  const given = Object.fromEntries(
+    Object.entries(context).filter(([, v]) => typeof v === "string" && v),
+  );
+  const item: InboxItem = {
+    id: newTaskId(),
+    ts: new Date().toISOString(),
+    text,
+    from: "owner",
+    via,
+    ...given,
+  };
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(item)}\n`);
   return item;

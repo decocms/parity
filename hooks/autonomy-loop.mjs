@@ -38,9 +38,16 @@ const done = () => process.exit(0);
 // asks for bookkeeping, not for the loop.
 const INBOX_OVER = new Set(["background-work", "parked-only", "stalled", "no-progress", "not-autonomous"]);
 
+// Optional context the owner pinned (component, page, selector…) so the card can be precise.
+const CONTEXT_KEYS = ["component", "page", "selector", "side", "viewport", "screenshot"];
+const itemContext = (i) => {
+  const parts = CONTEXT_KEYS.filter((k) => typeof i[k] === "string" && i[k]).map((k) => `${k}=${JSON.stringify(i[k])}`);
+  return parts.length ? ` {${parts.join(", ")}}` : "";
+};
+
 const inboxMessage = (items, parityDir) =>
   [
-    `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}`).join("; ")}.`,
+    `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}${itemContext(i)}`).join("; ")}.`,
     "Add each to the queue as an OWNER card (high priority, phases/triage-fix.md), decide the round it goes in (this one, or later with a written reason and a target round or condition),",
     `and record it through runner: \`parity event task-status --dir ${parityDir} --data '{"task":"<id>","status":"queued|deferred|in-progress|done|dropped","round":<n>,"reason":"<why>"}'\`.`,
     "`received` is already recorded. Never drop a task silently.",
