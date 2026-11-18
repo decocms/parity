@@ -236,3 +236,31 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   if (m < 1440) return `${Math.floor(m / 60)}h ${m % 60}m`;
   return `${Math.floor(m / 1440)}d`;
 }
+
+/** One card of the home grid (`GET /api/migrations`, never scoped). */
+export interface MigrationCard {
+  id: string;
+  name: string;
+  kind: "local" | "remote";
+  reachable: boolean;
+  site: string | null;
+  state: { phase?: string; round?: number; budget?: { fixRounds?: number; used?: number } } | null;
+  runState: HubOverview["runState"] | null;
+  scores: Array<{ score?: number }>;
+  phases: PhaseStep[];
+  counts: { openQuestions?: number; tasks?: Record<string, number> } | null;
+  agents: number;
+}
+
+export async function loadMigrations(): Promise<MigrationCard[] | null> {
+  try {
+    const r = await fetch("/api/migrations");
+    return r.ok ? ((await r.json()) as MigrationCard[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Owner tasks the run has not finished with: what "waiting on the owner's side" means on a card. */
+export const pendingTasks = (tasks: Record<string, number> | undefined): number =>
+  Object.entries(tasks ?? {}).reduce((n, [k, v]) => (k === "done" || k === "dropped" ? n : n + v), 0);

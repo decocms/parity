@@ -1922,7 +1922,13 @@ program
   .description(
     "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
   )
-  .option("--dir <dir>", "The target repo's .parity/ directory", ".parity")
+  .option(
+    "--dir <dir>",
+    "A target repo's .parity/ directory; repeat for several migrations (`name=path` names one). Default: .parity when there is no --config",
+    (v: string, prev: string[]) => [...prev, v],
+    [] as string[],
+  )
+  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}). Default: ~/.config/parity/hub.json when no --dir is given")
   .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
@@ -1933,6 +1939,7 @@ program
     process.exit(
       await hubCommand({
         dir: opts.dir,
+        config: opts.config,
         output: opts.output,
         host: opts.host,
         port: opts.port,
