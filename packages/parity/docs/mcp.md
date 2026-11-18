@@ -41,6 +41,33 @@ disagree with the first one is worse than no second surface at all.
 | `SET_PAGE_STATUS` | flip a page's readiness ⚠️ writes |
 | `SET_PROVENANCE` | record `library` vs `built` ⚠️ writes |
 | `TOUCH` | count one human intervention on a page ⚠️ writes |
+| `DESIGN_PAGES` | the design file's pages and top-level frames (id, name, size) |
+| `DESIGN_NODE` | one node's properties and children (`id`, optional `depth`) |
+| `DESIGN_SEARCH` | nodes by name or text (`query`, `type`, `under`) |
+| `DESIGN_TEXTS` | every text string under a node: the initial CMS content for a frame |
+| `DESIGN_TOKENS` | styles and variables, resolved |
+| `DESIGN_RENDER` | a node as a PNG, returned as MCP **image content** (`id`, `scale` 0.25-4, `layer`) |
+
+## Design tools
+
+The `DESIGN_*` tools read the migration's Figma file, `<dir>/design/source.fig` (put there by
+`parity design import` or the hub wizard), through the same provider as [`parity design`](./design.md).
+They are read only and never need `--allow-writes`. A migration with no design answers with an
+error that names `parity design import`, never an empty list. `DESIGN_RENDER` is cached under
+`<dir>/design/renders/`; `id` must look like a node id (`1:23`).
+
+`--design-remote` (or `PARITY_DESIGN_REMOTE=1`) reads a hosted figma-file instead:
+`PARITY_FIGMA_MCP_URL` / `PARITY_FIGMA_MCP_TOKEN` for the server, and the hosted file id from
+`PARITY_FIGMA_FILE` or `source.design.remote.fileId` in `migration.json`. On the hub, every
+`DESIGN_*` tool takes the optional `migration` argument like the others.
+
+**Agents can also talk to the hosted figma-file directly.** The plugin's `.mcp.json` has an optional
+`figma-file` entry (`type: http`, `url` from `PARITY_FIGMA_MCP_URL`, default
+`https://sites-figma-file.deco.site/api/mcp`, and `Authorization: Bearer ${PARITY_FIGMA_MCP_TOKEN}`;
+Claude Code expands `${VAR}` and `${VAR:-default}` in `.mcp.json` from the environment). It is only
+useful once a file has been published (`parity design import --remote-publish`, or the wizard's "also
+publish" box) and the token is set; without a token the server shows as unauthenticated and nothing
+depends on it. The local `DESIGN_*` tools need none of this.
 
 ## Writes are off by default
 

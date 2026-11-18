@@ -6,6 +6,8 @@ import {
   judgePair,
 } from "../../src/commands/heatmap.ts";
 import {
+  type DesignCompare,
+  auditDesignNodes,
   type Comparer,
   applyDerivedLiveTypes,
   collectTouchedRoutes,
@@ -592,5 +594,146 @@ describe("routes the run touched", () => {
       console.log = log;
       tmp.cleanup();
     }
+  });
+});
+
+describe("design nodes", () => {
+  const ok = (over: object = {}) => ({
+    verdict: "identical" as const,
+    compared: 5000,
+    width: 100,
+    height: 50,
+    diff: 0,
+    edge: 3,
+    real: 0,
+    edgeText: 0,
+    realText: 0,
+    pct: 0,
+    ...over,
+  });
+  const designed = (names: string[]): MigrationPlan => {
+    const plan = mkPlan();
+    for (const c of plan.components)
+      if (names.includes(c.name))
+        c.reference = { url: "", selector: null, note: "from the design", designNode: { file: "/d/source.fig", nodeId: "1:2" } };
+    return plan;
+  };
+  const o = { cand: "http://cand.test", outDir: "/tmp/x", waitMs: 0 };
+
+  it("maps approve's verdicts through, and inconclusive stays inconclusive", async () => {
+    const compare: DesignCompare = async (a) => {
+      if (a.prefix.includes("hero")) return ok();
+      if (a.prefix.includes("shelf")) return ok({ verdict: "differs", real: 40, pct: 0.8 });
+      return ok({ verdict: "inconclusive", compared: 0, reason: "size mismatch: design 100x50 vs candidate 90x50" });
+    };
+    const rows = await auditDesignNodes(designed(["hero", "shelf", "footer"]), o, compare);
+    expect(rows.map((r) => [r.name, r.verdict])).toEqual([
+      ["hero", "identical"],
+      ["shelf", "differs"],
+      ["footer", "inconclusive"],
+    ]);
+    expect(rows[1]).toMatchObject({ diffPct: 0.8, reason: "40 real error px of 5000 compared" });
+    expect(rows[2]?.reason).toContain("size mismatch");
+    expect(rows[2]?.diffPct).toBeNull();
+  });
+
+  it("an identical verdict with nothing compared is not a pass", async () => {
+    const rows = await auditDesignNodes(designed(["hero"]), o, async () => ok({ compared: 0 }));
+    expect(rows[0]).toMatchObject({ verdict: "inconclusive", reason: "no pixels were compared" });
+  });
+
+  it("a throwing compare, a component on no page and one with no selector are inconclusive, not failures", async () => {
+    const boom = await auditDesignNodes(designed(["hero"]), o, async () => {
+      throw new Error("no such .fig");
+    });
+    expect(boom[0]).toMatchObject({ verdict: "inconclusive", reason: "no such .fig" });
+    const plan = designed(["ghost", "orphan"]);
+    let called = 0;
+    const rows = await auditDesignNodes(plan, o, async () => {
+      called++;
+      return ok();
+    });
+    expect(called).toBe(0);
+    expect(rows.map((r) => r.verdict)).toEqual(["inconclusive", "inconclusive"]);
+  });
+
+  it("a design LINK is not diffed: only a structured node is judged", async () => {
+    const plan = mkPlan();
+    const hero = plan.components.find((c) => c.name === "hero") as PlanComponent;
+    hero.reference = { url: "", selector: null, note: "n", design: "https://figma.example/file/abc" };
+    let called = 0;
+    const rows = await auditDesignNodes(plan, o, async () => {
+      called++;
+      return ok();
+    });
+    expect(rows).toEqual([]);
+    expect(called).toBe(0);
+  });
+
+  describe("through planAuditCommand", () => {
+    let tmp: ReturnType<typeof makeTmpDir>;
+    const log = console.log;
+    beforeEach(() => {
+      tmp = makeTmpDir("plan-audit-design-");
+      console.log = () => undefined;
+    });
+    afterEach(() => {
+      console.log = log;
+      tmp.cleanup();
+    });
+    const run = (extra: Record<string, unknown>, deps: Parameters<typeof planAuditCommand>[1]) =>
+      planAuditCommand({ cand: "http://cand.test", dir: tmp.path, viewports: "desktop", ...extra }, deps);
+
+    it("needs no prod: records `against: design` and exits by the verdict", async () => {
+      savePlan(tmp.path, designed(["hero"]));
+      const code = await run({ only: ["hero"] }, { designCompare: async () => ok() });
+      expect(code).toBe(0);
+      const v = loadPlan(tmp.path)?.components.find((c) => c.name === "hero")?.verified;
+      expect(v).toMatchObject({ verdict: "pass", against: "design", viewport: "design", diffPct: 0 });
+      savePlan(tmp.path, designed(["hero"]));
+      expect(await run({ only: ["hero"] }, { designCompare: async () => ok({ verdict: "differs", real: 9, pct: 0.2 }) })).toBe(1);
+      expect(loadPlan(tmp.path)?.components.find((c) => c.name === "hero")?.verified?.verdict).toBe("fail");
+    });
+
+    it("an all-inconclusive design run exits 2 and records inconclusive", async () => {
+      savePlan(tmp.path, designed(["hero"]));
+      const code = await run(
+        { only: ["hero"] },
+        { designCompare: async () => ok({ verdict: "inconclusive", compared: 0, reason: "an image is empty" }) },
+      );
+      expect(code).toBe(2);
+      expect(loadPlan(tmp.path)?.components.find((c) => c.name === "hero")?.verified).toMatchObject({
+        verdict: "inconclusive",
+        against: "design",
+      });
+    });
+
+    it("no prod and no design node is an error, not an empty pass", async () => {
+      savePlan(tmp.path, mkPlan());
+      expect(await run({}, { designCompare: async () => ok() })).toBe(2);
+    });
+
+    it("with prod, design components are skipped by the prod pass", async () => {
+      savePlan(tmp.path, designed(["hero"]));
+      const prodSeen: string[] = [];
+      const code = await run(
+        { prod: "https://prod.test", only: ["hero", "shelf"], scanPages: 0, render: false },
+        {
+          sitemapPaths: async () => [],
+          fetchHtml: async () => "<p></p>",
+          designCompare: async () => ok(),
+          compare: async (_b, a) => {
+            prodSeen.push(a.prefix);
+            return res({});
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(prodSeen.some((p) => p.includes("hero"))).toBe(false);
+      expect(prodSeen.some((p) => p.includes("shelf"))).toBe(true);
+      const plan = loadPlan(tmp.path);
+      expect(plan?.components.find((c) => c.name === "hero")?.verified?.against).toBe("design");
+      expect(plan?.components.find((c) => c.name === "shelf")?.verified?.against).toBe("prod");
+    });
   });
 });

@@ -1,10 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openDesign } from "../design/provider.ts";
+import { McpHttpClient, publishFig, remoteConfig } from "../design/remote.ts";
+import { openFigBlob } from "../design/fig/zip.ts";
 import { dirExists } from "../hub/data.ts";
 import { intakeGaps } from "../intake/gaps.ts";
 import { type LaunchOptions, type LaunchResult, launchMigration } from "../intake/launch.ts";
@@ -89,6 +93,10 @@ export interface HubOptions {
   launchRoot?: string;
   /** Where "Save draft" writes intake files (default ~/.config/parity/drafts). */
   draftsDir?: string;
+  /** Upload cap for `POST /api/intake/design`, in bytes (default 2 GB, or PARITY_HUB_MAX_DESIGN_MB). */
+  maxDesignBytes?: number;
+  /** Test seam: publish an uploaded .fig to the hosted figma-file. Default: the PARITY_FIGMA_MCP_* config. */
+  publishDesign?: (path: string, name: string) => Promise<{ fileId: string; images: number; skippedImages: string[] }>;
   /** A hub.json to append launched migrations to, so they survive a restart. */
   configPath?: string;
   /** Test seams: the launcher and the site directories. */
@@ -113,6 +121,19 @@ const STATIC_MIME: Record<string, string> = {
 
 export const isLoopback = (host: string) =>
   host === "127.0.0.1" || host === "localhost" || host === "::1" || host.startsWith("127.");
+
+const slugOf = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+
+/** A .fig is a zip (`PK\x03\x04`) or, bare, a fig-kiwi canvas. Anything else is refused before it is stored. */
+const isFigMagic = (b: Buffer) =>
+  (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) || b.subarray(0, 8).toString("latin1") === "fig-kiwi";
+
+const NOT_FIG = "not a Figma .fig file (expected a zip or fig-kiwi): use File > Save local copy in Figma";
 
 const sha = (s: string) => createHash("sha256").update(s).digest();
 const safeEq = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
@@ -325,8 +346,97 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const isAdmin = (req: IncomingMessage) =>
     !!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken);
 
+  const maxDesign = opts.maxDesignBytes ?? (Number(process.env.PARITY_HUB_MAX_DESIGN_MB) || 2048) * 1024 * 1024;
+  const publisher =
+    opts.publishDesign ??
+    (async (path: string, name: string) => {
+      const { url, token } = remoteConfig();
+      if (!token) throw new Error("no remote figma-file configured: set PARITY_FIGMA_MCP_TOKEN (and PARITY_FIGMA_MCP_URL) on the hub host");
+      return publishFig(new McpHttpClient(url, token), await openFigBlob(path), name);
+    });
+
+  /**
+   * `POST /api/intake/design?name=<slug>[&publish=1]`: a Figma .fig, streamed to disk. The body is
+   * never held in memory (files run to gigabytes): chunks go straight to `<drafts>/<slug>.fig.part`,
+   * which only becomes `<slug>.fig` once the magic, the size cap and a real index (pages and frames)
+   * all pass. Same gate as launching (admin token): it writes arbitrary-size files on the hub host.
+   */
+  async function uploadDesign(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const refuse = (status: number, error: string) => sendJson(res, status, { error }, { connection: "close" });
+    if (!adminToken) return refuse(403, "uploading is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)");
+    if (!isAdmin(req)) return refuse(403, "the admin token is required to upload (x-parity-admin)");
+    if (!/^application\/octet-stream/i.test(req.headers["content-type"] ?? "")) {
+      return refuse(415, "content-type must be application/octet-stream");
+    }
+    const slug = slugOf(url.searchParams.get("name") ?? "");
+    if (!slug) return refuse(400, "?name=<slug> is required (letters, digits, dashes)");
+    const declared = Number(req.headers["content-length"]);
+    if (declared > maxDesign) return refuse(413, `file is larger than the ${Math.round(maxDesign / 1048576)} MB limit`);
+
+    mkdirSync(draftsDir, { recursive: true });
+    const file = join(draftsDir, `${slug}.fig`);
+    const part = `${file}.part`;
+    const out = createWriteStream(part);
+    let size = 0;
+    let head = Buffer.alloc(0);
+    let checked = false;
+    const bail = async (status: number, error: string) => {
+      // Wait for the close: the file is opened asynchronously and a destroy before that would leave it behind.
+      await new Promise<void>((closed) => {
+        out.once("close", () => closed());
+        out.destroy();
+      });
+      try {
+        unlinkSync(part);
+      } catch {
+        /* never created */
+      }
+      return refuse(status, error);
+    };
+    try {
+      // destroyOnReturn:false — breaking out must not kill the socket we still have to answer on.
+      for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > maxDesign) return bail(413, `file is larger than the ${Math.round(maxDesign / 1048576)} MB limit`);
+        if (!checked) {
+          head = Buffer.concat([head, chunk.subarray(0, 8 - head.length)]);
+          if (head.length >= 8) {
+            if (!isFigMagic(head)) return bail(415, NOT_FIG);
+            checked = true;
+          }
+        }
+        if (!out.write(chunk)) await once(out, "drain");
+      }
+      if (!checked && !isFigMagic(head)) return bail(415, NOT_FIG);
+      await new Promise<void>((done, fail_) => out.end((e?: Error | null) => (e ? fail_(e) : done())));
+    } catch (e) {
+      return bail(400, `upload failed: ${(e as Error).message}`);
+    }
+    renameSync(part, file);
+
+    let pages: Awaited<ReturnType<Awaited<ReturnType<typeof openDesign>>["pages"]>>;
+    try {
+      pages = await (await openDesign({ local: file })).pages();
+      if (!pages.some((p) => p.frames.length)) throw new Error("the file has no pages with frames");
+    } catch (e) {
+      unlinkSync(file); // never leave a file the pipeline would choke on later
+      return sendJson(res, 422, { error: `cannot read this .fig: ${(e as Error).message}` });
+    }
+    let published: { fileId: string; images: number; skippedImages: string[] } | null = null;
+    let publishError: string | undefined;
+    if (url.searchParams.get("publish") === "1") {
+      try {
+        published = await publisher(file, `${slug}.fig`);
+      } catch (e) {
+        publishError = (e as Error).message;
+      }
+    }
+    return sendJson(res, 200, { path: file, name: slug, size, pages, published, ...(publishError ? { publishError } : {}) });
+  }
+
   async function intake(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
     const method = req.method ?? "GET";
+    if (method === "POST" && path === "/api/intake/design") return uploadDesign(req, res, url);
     let body: unknown;
     if (method === "POST") {
       if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
@@ -348,6 +458,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           ? { enabled: true }
           : { enabled: false, note: "set PARITY_FLEET_URL and PARITY_FLEET_TOKEN on the hub host to search the deco fleet" },
         web: { enabled: true, note: "a guess from the brand name: www.<brand>.com.br and .com are probed" },
+        design: { upload: Boolean(adminToken), maxBytes: maxDesign, publish: Boolean(remoteConfig().token || opts.publishDesign) },
       });
     }
     if (route === "GET sites") {
@@ -360,11 +471,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (route === "POST draft") {
       const { intake: parsed, errors } = parseIntake(obj.intake);
       if (!parsed) return sendJson(res, 400, { errors });
-      const slug = String(obj.name ?? parsed.site.brand ?? new URL(parsed.site.prodUrl).hostname)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 60);
+      // A design-only intake has no prodUrl (and no brand is allowed): name it after the design file.
+      const slug = slugOf(String(obj.name ?? parsed.site.brand ?? (parsed.site.prodUrl ? new URL(parsed.site.prodUrl).hostname : "design")));
       if (!slug) return sendJson(res, 400, { error: "cannot derive a name for the draft" });
       mkdirSync(draftsDir, { recursive: true });
       const file = join(draftsDir, `${slug}.intake.json`);

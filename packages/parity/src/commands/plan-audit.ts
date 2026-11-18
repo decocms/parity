@@ -3,6 +3,9 @@ import { join } from "node:path";
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import type { Browser } from "playwright";
+import { type ApproveResult, approve } from "../design/approve.ts";
+import { openDesign } from "../design/provider.ts";
+import { captureCandidate } from "./design.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { scrollFullPage } from "../engine/collect.ts";
@@ -43,7 +46,8 @@ export type AuditOrder = "never-verified" | "touched" | "rotation";
 const ORDERS: AuditOrder[] = ["never-verified", "touched", "rotation"];
 
 export interface AuditOptions {
-  prod: string;
+  /** Absent only when every component to audit has a design node (a new site has no prod). */
+  prod?: string;
   cand: string;
   dir: string;
   limit?: number;
@@ -358,6 +362,114 @@ export function recordInherited(
 }
 
 export type Comparer = (browser: Browser, args: CompareArgs) => Promise<HeatmapViewportResult>;
+
+/** One component's candidate element against its design node. Injected like `Comparer`. */
+export type DesignCompare = (a: {
+  file: string;
+  nodeId: string;
+  candUrl: string;
+  selector: string;
+  outDir: string;
+  prefix: string;
+  waitMs: number;
+}) => Promise<ApproveResult & { evidence?: string[] }>;
+
+const SCALE = 2;
+const none = (reason: string): ApproveResult => ({
+  verdict: "inconclusive",
+  reason,
+  compared: 0,
+  width: 0,
+  height: 0,
+  diff: 0,
+  edge: 0,
+  real: 0,
+  edgeText: 0,
+  realText: 0,
+  pct: 0,
+});
+
+/** Render the node at 2x, screenshot the candidate element at the same size and ratio, approve. */
+export const compareDesignNode: DesignCompare = async (a) => {
+  const design = await (await openDesign({ local: a.file })).render(a.nodeId, { scale: SCALE });
+  const candPath = join(a.outDir, `${a.prefix}-cand.png`);
+  const err = await captureCandidate({
+    url: a.candUrl,
+    width: Math.round(design.width / SCALE),
+    height: Math.round(design.height / SCALE),
+    scale: SCALE,
+    selector: a.selector,
+    waitMs: a.waitMs,
+    outPath: candPath,
+  });
+  // No candidate picture is nothing compared, never a pass.
+  if (err || !existsSync(candPath)) return none(`candidate capture failed: ${err ?? "no screenshot written"}`);
+  const designPath = join(a.outDir, `${a.prefix}-design.png`);
+  writeFileSync(designPath, design.png);
+  const r = approve(design.png, readFileSync(candPath));
+  const evidence = [designPath, candPath];
+  if (r.heatmap) {
+    const hp = join(a.outDir, `${a.prefix}-approve.png`);
+    writeFileSync(hp, r.heatmap);
+    evidence.push(hp);
+  }
+  const { heatmap: _h, ...rest } = r;
+  return { ...rest, evidence };
+};
+
+/**
+ * Components whose reference carries a `designNode`: judged against the rendered node, not prod.
+ * A reference that is only a design LINK (`reference.design`) is not here — a link has nothing
+ * to render, and loading it as a page would diff the candidate against Figma's app shell.
+ * Whatever approve cannot judge (size mismatch, no capture, missing file) stays `inconclusive`.
+ */
+export async function auditDesignNodes(
+  plan: MigrationPlan,
+  o: { cand: string; outDir: string; waitMs: number; only?: string[]; skip?: ReadonlySet<string>; limit?: number },
+  compare: DesignCompare,
+): Promise<AuditRow[]> {
+  const only = o.only?.length ? new Set(o.only.map(norm)) : null;
+  const rows: AuditRow[] = [];
+  const designed = plan.components.filter(
+    (c) => c.reference?.designNode && (!only || only.has(norm(c.name))) && !o.skip?.has(norm(c.name)),
+  );
+  for (const c of o.limit ? designed.slice(0, o.limit) : designed) {
+    const dn = c.reference?.designNode as { file: string; nodeId: string };
+    const t0 = Date.now();
+    const page = pickPage(plan, c)?.path ?? null;
+    const selector = locate(c)?.cand ?? null;
+    let r: ApproveResult & { evidence?: string[] };
+    if (!page || !selector)
+      r = none(!page ? "on no captured page" : "no selector or section type for the candidate element");
+    else
+      r = await compare({
+        file: dn.file,
+        nodeId: dn.nodeId,
+        candUrl: new URL(page, o.cand).toString(),
+        selector,
+        outDir: o.outDir,
+        prefix: `design-${norm(c.name).slice(0, 40)}`,
+        waitMs: o.waitMs,
+      }).catch((e: Error) => none(e.message));
+    // Belt over approve: a pass needs pixels behind it.
+    const verdict: HeatmapVerdict = r.verdict === "identical" && r.compared === 0 ? "inconclusive" : r.verdict;
+    rows.push({
+      name: c.name,
+      verdict,
+      page: page ?? "",
+      viewport: "design",
+      diffPct: verdict === "inconclusive" ? null : r.pct,
+      ...(verdict === "differs"
+        ? { reason: `${r.real} real error px of ${r.compared} compared` }
+        : r.reason || r.compared === 0
+          ? { reason: r.reason ?? "no pixels were compared" }
+          : {}),
+      evidence: r.evidence ?? [],
+      seconds: (Date.now() - t0) / 1000,
+    });
+  }
+  return rows;
+}
 
 /** Run `fn` over `items`, at most `n` at a time, stopping to start new ones at `deadline`. */
 async function pool<T>(
@@ -706,6 +818,7 @@ export async function planAuditCommand(
   deps: {
     sitemapPaths?: () => Promise<string[]>;
     compare?: Comparer;
+    designCompare?: DesignCompare;
     now?: () => Date;
     fetchHtml?: (path: string) => Promise<string | null>;
     /** The rendered DOM of a prod page after the scroll; null = could not render. */
@@ -746,11 +859,32 @@ export async function planAuditCommand(
     writeFileSync(runFile, JSON.stringify({ startedAt }), "utf8");
   }
 
+  // Design-node components are judged against the design, never against prod: the prod pass below
+  // skips them, and a plan whose only work is design nodes needs no prod at all.
+  const designRows = await auditDesignNodes(
+    plan,
+    { cand: opts.cand, outDir, waitMs: Number.parseInt(opts.wait ?? "2000", 10), only: opts.only, skip, limit: opts.limit },
+    deps.designCompare ?? compareDesignNode,
+  );
+  for (const row of designRows) {
+    recordRow(plan, row, now().toISOString());
+    skip.add(norm(row.name));
+  }
+  if (designRows.length) savePlan(opts.dir, plan);
+  if (!opts.prod) {
+    if (designRows.length === 0) {
+      console.error(chalk.red("--prod is required unless components in the plan have a design node (plan set-reference --design-node)."));
+      return 2;
+    }
+    return reportDesignOnly(designRows, opts.json);
+  }
+  const prodUrl = opts.prod;
+
   const fetchHtml =
     deps.fetchHtml ??
     (async (path: string) => {
       try {
-        const r = await fetch(new URL(path, opts.prod), { signal: AbortSignal.timeout(20_000) });
+        const r = await fetch(new URL(path, prodUrl), { signal: AbortSignal.timeout(20_000) });
         return r.ok ? await r.text() : null;
       } catch {
         return null;
@@ -761,7 +895,7 @@ export async function planAuditCommand(
   // (said in the summary), never a failed audit.
   const toPath = (u: string) => {
     try {
-      const x = new URL(u, opts.prod);
+      const x = new URL(u, prodUrl);
       return x.pathname + x.search || "/";
     } catch {
       return null;
@@ -780,7 +914,7 @@ export async function planAuditCommand(
   }
   const sitemapPaths = await (deps.sitemapPaths
     ? deps.sitemapPaths()
-    : resolveSitemapUrls(opts.prod).then((us) => us.flatMap((u) => toPath(u) ?? []))
+    : resolveSitemapUrls(prodUrl).then((us) => us.flatMap((u) => toPath(u) ?? []))
   ).catch(() => [] as string[]);
   const touchedRoutes = collectTouchedRoutes(opts.dir);
   const scan = selectScanPages(
@@ -809,7 +943,7 @@ export async function planAuditCommand(
     opts.render === false
       ? undefined
       : (deps.renderHtml ??
-        (browser ? (path: string) => renderPage(browser, new URL(path, opts.prod).toString()) : undefined));
+        (browser ? (path: string) => renderPage(browser, new URL(path, prodUrl).toString()) : undefined));
   const discovery = await discoverEdges(plan, fetchHtml, scan.paths, pageIndex, now().getTime(), {
     renderHtml: render && (async (path) => goldenDom.get(path) ?? (await render(path))),
     parallel: 2,
@@ -839,7 +973,7 @@ export async function planAuditCommand(
     extraPages: discovery.extraPages,
   });
   const unauditable = unplaced.filter((u) => !parents.has(u.name));
-  if (targets.length === 0) {
+  if (targets.length === 0 && designRows.length === 0) {
     await browser?.close().catch(() => undefined);
     // An empty selection is not a clean audit.
     console.error(
@@ -850,8 +984,8 @@ export async function planAuditCommand(
     return 2;
   }
 
-  const rows: AuditRow[] = [];
-  const prodBase = (t: AuditTarget) => t.component.reference?.url || opts.prod;
+  const rows: AuditRow[] = [...designRows];
+  const prodBase = (t: AuditTarget) => t.component.reference?.url || prodUrl;
   const deadline = opts.maxMinutes
     ? Date.now() + opts.maxMinutes * 60_000
     : Number.POSITIVE_INFINITY;
@@ -923,6 +1057,22 @@ export async function planAuditCommand(
 
   if (opts.json) console.log(JSON.stringify(summary));
   else printSummary(summary);
+  if (counts.differs > 0) return 1;
+  return counts.identical > 0 ? 0 : 2;
+}
+
+/** The summary for a run that had only design nodes to judge: no prod, so no edge scan to report. */
+function reportDesignOnly(rows: readonly AuditRow[], json?: boolean): number {
+  const counts = { identical: 0, differs: 0, inconclusive: 0 };
+  for (const r of rows) counts[r.verdict]++;
+  if (json) console.log(JSON.stringify({ ...counts, audited: rows.length, rows }));
+  else {
+    console.log(
+      `\n${chalk.bold("plan audit (design)")} — ${rows.length} audited: ${chalk.green(`${counts.identical} identical`)}, ${chalk.red(`${counts.differs} differs`)}, ${chalk.yellow(`${counts.inconclusive} inconclusive`)}`,
+    );
+    for (const r of rows)
+      console.log(`  ${r.verdict === "identical" ? "=" : r.verdict === "differs" ? "≠" : "?"} ${r.name} ${chalk.gray(`${r.page} ${r.diffPct === null ? "" : `${r.diffPct.toFixed(3)}% `}${r.reason ? `— ${r.reason}` : ""}`)}`);
+  }
   if (counts.differs > 0) return 1;
   return counts.identical > 0 ? 0 : 2;
 }

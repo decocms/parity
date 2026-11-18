@@ -104,6 +104,7 @@ Full reference: [`packages/parity/docs/`](./packages/parity/docs/) —
 [`cli.md`](./packages/parity/docs/cli.md) (every command),
 [`checks.md`](./packages/parity/docs/checks.md) (every check),
 [`migrate.md`](./packages/parity/docs/migrate.md) (capture + the plan contract),
+[`design.md`](./packages/parity/docs/design.md) (a Figma file as the design source),
 [`reports.md`](./packages/parity/docs/reports.md),
 [`config.md`](./packages/parity/docs/config.md). The CMS CLI: [`@decocms/vtex-cms`](https://www.npmjs.com/package/@decocms/vtex-cms). The catalog CLI: [`packages/catalog/README.md`](./packages/catalog/README.md).
 

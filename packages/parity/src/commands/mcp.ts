@@ -27,6 +27,8 @@ export interface McpOptions {
   candUrl?: string;
   /** Allow the mutating tools to run. Off by default. */
   allowWrites?: boolean;
+  /** DESIGN_* tools read the hosted figma-file (PARITY_FIGMA_MCP_*, PARITY_FIGMA_FILE) instead of design/source.fig. */
+  designRemote?: boolean;
 }
 
 export async function mcpCommand(opts: McpOptions): Promise<number> {
@@ -35,6 +37,7 @@ export async function mcpCommand(opts: McpOptions): Promise<number> {
     planDir: resolve(opts.dir),
     output: resolve(opts.output),
     candUrl: opts.candUrl,
+    designRemote: opts.designRemote,
   });
 
   const write = (res: JsonRpcResponse) => process.stdout.write(`${JSON.stringify(res)}\n`);

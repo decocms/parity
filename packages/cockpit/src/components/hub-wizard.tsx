@@ -6,6 +6,7 @@ import {
   type Detection,
   type Gaps,
   type SiteEntry,
+  type DesignUploaded,
   type TargetInfo,
   intakeCapabilities,
   intakeDetect,
@@ -15,13 +16,14 @@ import {
   intakeSites,
   intakeTargets,
   intakeValidate,
+  uploadDesign,
 } from "../lib/hub.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
 import { Section, hscroll } from "./hub-parts.tsx";
 
 const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
 const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
-const slugOf = (f: Form) => (f.brand || (() => { try { return new URL(f.prodUrl).hostname.replace(/^www\./, ""); } catch { return "site"; } })()).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site";
+const slugOf = (f: Form) => (f.brand || (() => { try { return new URL(f.prodUrl).hostname.replace(/^www\./, ""); } catch { return f.designName.replace(/\.fig$/i, "") || "site"; } })()).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site";
 
 function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -33,6 +35,81 @@ function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; 
   );
 }
 const Rec = () => <Badge variant="outline" className="ml-1.5 text-[9px] text-success">recommended</Badge>;
+
+/**
+ * A Figma .fig as a migration source: stage it on the hub host (streamed, with progress), then show
+ * what is in it so the person can pick frames and say whether it is a new site or a redesign.
+ * Shown on the Site step (a design with no live site) and on Kind and code.
+ */
+function DesignUpload({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
+  const [progress, setProgress] = useState<number | null>(null);
+  const [up, setUp] = useState<DesignUploaded | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const can = caps?.design?.upload ?? false;
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setErr(null);
+    setUp(null);
+    setProgress(0);
+    const name = file.name.replace(/\.fig$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "design";
+    const r = await uploadDesign(file, name, f.adminToken, f.designPublish, setProgress);
+    setProgress(null);
+    if ("error" in r) return setErr(r.error);
+    setUp(r);
+    set({ designFile: r.path, designName: file.name, designFrames: [], designPages: r.pages, designRemoteId: r.published?.fileId ?? "" });
+  }
+  const toggle = (id: string) => set({ designFrames: f.designFrames.includes(id) ? f.designFrames.filter((x) => x !== id) : [...f.designFrames, id] });
+  return (
+    <div className="space-y-3 rounded-xl border border-border bg-card p-3">
+      {!can && <p className="text-xs text-muted-foreground">Uploading is off on this hub (no admin token configured).</p>}
+      <Field label="Admin token" hint="Uploading writes a file on the hub host, so it takes the same admin token as launching.">
+        <input type="password" value={f.adminToken} onChange={(e) => set({ adminToken: e.target.value })} className={INPUT} aria-label="Admin token for the upload" autoComplete="off" />
+      </Field>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={f.designPublish} disabled={!caps?.design?.publish} onChange={(e) => set({ designPublish: e.target.checked })} />
+        <span>Also publish to the remote figma-file<span className="block text-[11px] text-muted-foreground">{caps?.design?.publish ? "Agents can then read it through the hosted figma-file MCP. Tick before choosing the file." : "Off: the hub host has no PARITY_FIGMA_MCP_TOKEN."}</span></span>
+      </label>
+      <Field label="Figma file (.fig)" hint="In Figma: File > Save local copy. The file stays on the hub host.">
+        <input type="file" accept=".fig" disabled={!can || !f.adminToken || progress !== null} onChange={(e) => void pick(e.target.files?.[0])} aria-label="Figma file" className="block w-full text-sm" />
+      </Field>
+      {progress !== null && (
+        <div role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-muted">
+          <div className="h-full bg-brand transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
+      )}
+      {err && <p role="alert" className="text-xs text-destructive">{err}</p>}
+      {f.designFile && f.designPages.length > 0 && (
+        <div className="space-y-2 text-sm">
+          <p role="status" className="text-success">{f.designName}: {f.designPages.length} page(s), {f.designPages.reduce((n, p) => n + p.frames.length, 0)} frame(s) on the hub host.{f.designRemoteId ? ` Published as ${f.designRemoteId}.` : ""}</p>
+          {up?.publishError && <p className="text-xs text-warning">Not published: {up.publishError}</p>}
+          <div className="max-h-60 space-y-2 overflow-auto rounded-lg border border-border p-2">
+            <p className="text-[11px] text-muted-foreground">Pick the frames to migrate; none picked means all of them.</p>
+            {f.designPages.map((p) => (
+              <fieldset key={p.id}>
+                <legend className="text-xs font-semibold">{p.name ?? p.id}</legend>
+                {p.frames.map((fr) => (
+                  <label key={fr.id} className="flex items-center gap-2 py-0.5 text-xs">
+                    <input type="checkbox" checked={f.designFrames.includes(fr.id)} onChange={() => toggle(fr.id)} />
+                    <span className="min-w-0 flex-1 truncate">{fr.name ?? fr.id}</span>
+                    {fr.width ? <span className="font-mono text-[10px] text-muted-foreground">{fr.width}×{fr.height}</span> : null}
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+          <Field label="What the design is">
+            <select value={f.designMode} onChange={(e) => set({ designMode: e.target.value as Form["designMode"] })} className={INPUT} aria-label="Design mode">
+              <option value="">not stated (discovery asks)</option>
+              <option value="new-site">a new site</option>
+              <option value="redesign">a redesign of the live site</option>
+            </select>
+          </Field>
+        </div>
+      )}
+      {f.designFile && <p className="text-xs text-muted-foreground">Staged: {f.designName}. <button type="button" className="underline" onClick={() => { setUp(null); set({ designFile: "", designName: "", designFrames: [], designPages: [], designRemoteId: "", designMode: "" }); }}>remove</button></p>}
+    </div>
+  );
+}
 
 /** Step 1: brand or URL, autocomplete, and the detection with its evidence — every signal editable below. */
 function SiteStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
@@ -108,6 +185,10 @@ function SiteStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; 
           {det.note && <p className="mt-2 text-[11px] text-muted-foreground">{det.note}</p>}
         </div>
       )}
+      <details className="rounded-xl border border-border p-3" open={Boolean(f.designFile)}>
+        <summary className="cursor-pointer text-sm font-medium">No live site? Start from a Figma file</summary>
+        <div className="mt-3"><DesignUpload f={f} set={set} caps={caps} /></div>
+      </details>
       <Field label="Source stack (detected, editable)">
         <select value={f.stack} onChange={(e) => set({ stack: e.target.value })} className={INPUT} aria-label="Source stack">
           <option value="">not stated</option>
@@ -118,7 +199,7 @@ function SiteStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; 
   );
 }
 
-function KindStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
+function KindStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
   return (
     <div className="space-y-3">
       <fieldset className="space-y-1.5">
@@ -137,6 +218,10 @@ function KindStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
             <input type="radio" name="code" checked={f.codeAccess === v} onChange={() => set({ codeAccess: v })} />{l}
           </label>
         ))}
+      </fieldset>
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">Design (Figma file){f.designFile ? ` — ${f.designName}` : " — optional"}</legend>
+        <DesignUpload f={f} set={set} caps={caps} />
       </fieldset>
       {f.codeAccess === "repo" && <Field label="Source repo" hint="owner/name, a git URL or a local path. Cloned read-only."><input value={f.sourceRepo} onChange={(e) => set({ sourceRepo: e.target.value })} className={`${INPUT} font-mono`} aria-label="Source repo" /></Field>}
     </div>
@@ -194,12 +279,13 @@ function BudgetStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
   );
 }
 
-function ReviewStep({ f, targets, caps }: { f: Form; targets: TargetInfo[]; caps: Capabilities | null }) {
+function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>) => void; targets: TargetInfo[]; caps: Capabilities | null }) {
   const intake = useMemo(() => buildIntake(f, slugOf(f)), [f]);
   const [gaps, setGaps] = useState<Gaps | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [who, setWho] = useState("");
-  const [admin, setAdmin] = useState("");
+  const admin = f.adminToken;
+  const setAdmin = (v: string) => set({ adminToken: v });
   const [msg, setMsg] = useState<{ ok: boolean; text: string; id?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -228,6 +314,7 @@ function ReviewStep({ f, targets, caps }: { f: Form; targets: TargetInfo[]; caps
         {gaps ? (
           gaps.ask.length ? <ul className="list-disc space-y-0.5 pl-4 text-sm">{gaps.ask.map((a) => <li key={a}>{a}</li>)}</ul> : <p className="text-sm text-muted-foreground">Nothing: the run goes straight to work.</p>
         ) : <p className="text-sm text-muted-foreground">Checking…</p>}
+        {gaps?.notApplicable?.length ? <p className="mt-1 text-xs text-muted-foreground">Does not apply here: {gaps.notApplicable.join(", ")}.</p> : null}
         {gaps && !gaps.sendContract && <p className="mt-1 text-xs text-muted-foreground">No contract message will be sent: it was confirmed here.</p>}
       </Section>
       {errors.length > 0 && <div role="alert" className="rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-sm"><b>Not valid yet</b><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
@@ -276,11 +363,11 @@ export function Wizard() {
         </ol>
         <h2 className="text-sm font-semibold">{STEPS[step]}</h2>
         {step === 0 && <SiteStep f={f} set={set} caps={caps} />}
-        {step === 1 && <KindStep f={f} set={set} />}
+        {step === 1 && <KindStep f={f} set={set} caps={caps} />}
         {step === 2 && <TargetStep f={f} set={set} targets={targets} />}
         {step === 3 && <ScopeStep f={f} set={set} />}
         {step === 4 && <BudgetStep f={f} set={set} />}
-        {step === 5 && <ReviewStep f={f} targets={targets} caps={caps} />}
+        {step === 5 && <ReviewStep f={f} set={set} targets={targets} caps={caps} />}
         {problem && step < 5 && <p className="text-xs text-warning">{problem}</p>}
         <div className="flex justify-between pt-2">
           <Button variant="ghost" size="sm" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>

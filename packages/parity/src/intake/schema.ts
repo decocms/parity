@@ -6,7 +6,9 @@ import { listTargets } from "../migrate/targets/index.ts";
  * written up front by a UI wizard or the launcher.
  *
  * Two rules shape this file:
- *  - Every field except `site.prodUrl` is optional AND has no default. Absence
+ *  - Every field except `site.prodUrl` is optional AND has no default. `prodUrl` is
+ *    required unless `source.design` is present (a new site from a design has no
+ *    legacy site to point at). Absence
  *    means "not answered", and discovery asks exactly the absent items (see
  *    `intakeGaps`). A default here would turn "nobody said" into "somebody
  *    chose", which is how an unconfirmed `decisions: "delegated"` would slip in.
@@ -28,12 +30,42 @@ const IntakeSchema = z.object({
   site: z.object({
     prodUrl: z
       .url()
-      .describe("The legacy live site being replaced (never the target's own staging)."),
+      .optional()
+      .describe(
+        "The legacy live site being replaced (never the target's own staging). Required unless source.design is set.",
+      ),
     brand: z.string().optional().describe("Brand / store name."),
     client: z.string().optional().describe("Client or org that owns the site."),
   }),
   source: z
     .object({
+      design: z
+        .object({
+          file: z
+            .string()
+            .min(1)
+            .describe(
+              "Absolute path of the .fig (the hub wizard stages the upload there). The launcher copies it to <target>/.parity/design/source.fig and imports it.",
+            ),
+          frames: z
+            .array(z.string())
+            .optional()
+            .describe("Frame node ids (or names) in scope; absent = every frame."),
+          mode: z
+            .enum(["new-site", "redesign"])
+            .optional()
+            .describe(
+              "new-site: the design is the whole spec, no legacy site. redesign: a legacy site exists (site.prodUrl) and the design is what it should become.",
+            ),
+          remote: z
+            .object({ fileId: z.string().min(1) })
+            .optional()
+            .describe("The same file published to a hosted figma-file MCP."),
+        })
+        .optional()
+        .describe(
+          "Figma as the source (a .fig file). Answers `source`: there is no repo to ask for.",
+        ),
       stack: z
         .enum([
           "deco-fresh",
@@ -158,7 +190,12 @@ const IntakeSchema = z.object({
     })
     .optional(),
   notes: z.string().optional(),
-}).refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
+})
+  .refine((i) => i.site.prodUrl !== undefined || i.source?.design !== undefined, {
+    path: ["site", "prodUrl"],
+    message: "required unless source.design is set",
+  })
+  .refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
   path: ["source", "repo"],
   message: "source.repo only when there is code (codeAccess is none)",
 });

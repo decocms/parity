@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { planSetStatusCommand, planStatusCommand } from "../../src/commands/plan.ts";
+import { planSetReferenceCommand, planSetStatusCommand, planStatusCommand } from "../../src/commands/plan.ts";
 import { type MigrationPlan, loadPlan, savePlan } from "../../src/migrate/plan.ts";
 
 function planWith(): MigrationPlan {
@@ -107,5 +107,38 @@ describe("parity plan status", () => {
       true,
     );
     expect(lines.some((l) => l.includes("Footer") && l.includes("skipped"))).toBe(true);
+  });
+});
+
+describe("parity plan set-reference --design-node", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "plan-ref-"));
+    savePlan(dir, planWith());
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+  const ref = () => loadPlan(dir)?.components[0]?.reference;
+
+  it("records the node, with no reference site", () => {
+    const fig = join(dir, "source.fig");
+    writeFileSync(fig, "x");
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "from the design", designNode: `${fig}#12:34` })).toBe(0);
+    expect(ref()).toEqual({ url: "", selector: null, note: "from the design", designNode: { file: fig, nodeId: "12:34" } });
+  });
+
+  it("refuses a malformed value or a missing file, and writes nothing", () => {
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: "no-hash" })).toBe(1);
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: "/nope/x.fig#1:2" })).toBe(1);
+    expect(ref()).toBeUndefined();
+  });
+
+  it("without --design-node the reference is the prod url, as before", () => {
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n" })).toBe(0);
+    expect(ref()).toEqual({ url: "https://shop.example", selector: null, note: "n" });
   });
 });

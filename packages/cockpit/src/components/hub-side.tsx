@@ -5,6 +5,7 @@ import { foldActive, foldStatuses } from "../lib/fold.ts";
 import { type HubEvent, type LibComponent, type OwnerTask, type Preview, addTask, shotUrl, takeShot } from "../lib/hub.ts";
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { ComparePanes, type TaskPick } from "./compare-panes.tsx";
+import { DesignPane, useDesignPages } from "./design-pane.tsx";
 import { Empty } from "./hub-parts.tsx";
 
 const join = (origin: string, path: string) => {
@@ -45,7 +46,7 @@ interface Draft extends TaskPick {
 function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDone, onClose }: {
   draft: Draft;
   page: string;
-  prodUrl: string;
+  prodUrl: string | null;
   candUrl: string;
   library: LibComponent[];
   events: HubEvent[];
@@ -108,7 +109,7 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
       <Button variant="brand" size="sm" disabled={!text.trim() || busy || draft.shot.state === "taking"} onClick={submit}>
         {busy ? "Sending…" : "Create task"}
       </Button>
-      <p className="text-[10px] text-muted-foreground">Goes to the run's inbox; the orchestrator decides when and reports back under Tasks. prod {new URL(prodUrl).host} · cand {new URL(candUrl).host}</p>
+      <p className="text-[10px] text-muted-foreground">Goes to the run's inbox; the orchestrator decides when and reports back under Tasks. prod {prodUrl ? new URL(prodUrl).host : "none (design)"} · cand {new URL(candUrl).host}</p>
     </aside>
   );
 }
@@ -132,6 +133,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [nonce, setNonce] = useState(0);
+  const design = useDesignPages();
+  const hasDesign = (design?.length ?? 0) > 0;
   const seq = useRef(0);
   const libRef = useRef(library);
   libRef.current = library;
@@ -161,7 +164,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
     [prodAt, candAt],
   );
 
-  if (!prodUrl) return <Empty>The hub has no production URL to compare against.</Empty>;
+  // Only when there is neither a production site nor a design is there nothing to compare against.
+  if (!prodUrl && !hasDesign) return <Empty>The hub has no production URL or design file to compare against.</Empty>;
   if (!candUrl)
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
@@ -191,6 +195,12 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
           <ComparePanes key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={noop} resolve={resolve} onTaskPick={onTaskPick} />
         </div>
+        {/* The design is a third pane beside prod and candidate, or stands in for prod when there is none. */}
+        {hasDesign && design && (
+          <div className={`flex min-h-[40%] min-w-0 flex-col p-2 md:min-h-0 ${prodUrl ? "md:w-[34%]" : "md:w-1/2"}`}>
+            <DesignPane pages={design} />
+          </div>
+        )}
         {draft && (
           <TaskPanel
             key={seq.current}

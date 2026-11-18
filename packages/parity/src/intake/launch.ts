@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { paneState } from "../task/wake.ts";
+import { designImportCommand } from "../commands/design.ts";
 import { type Intake, parseIntake } from "./schema.ts";
 
 /**
@@ -65,12 +66,16 @@ export function cloneUrl(repo: string): string {
 }
 
 export function slugFor(intake: Intake, name?: string): string {
-  const raw = name ?? intake.site.brand ?? new URL(intake.site.prodUrl).hostname.replace(/^www\./, "");
+  // A design-only site has no hostname; the brand is then the only name there is.
+  const raw =
+    name ??
+    intake.site.brand ??
+    (intake.site.prodUrl ? new URL(intake.site.prodUrl).hostname.replace(/^www\./, "") : "");
   const slug = raw
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  if (!slug) throw new Error(`cannot derive a slug from "${raw}"; pass --name`);
+  if (!slug) throw new Error(`cannot derive a slug from "${raw}"; pass --name (or set site.brand)`);
   return slug;
 }
 
@@ -100,7 +105,13 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
   const written: Intake = {
     ...intake,
     version: 1,
-    source: { ...intake.source, ...(intake.source?.repo ? { dir: sourceDir } : {}) },
+    source: {
+      ...intake.source,
+      ...(intake.source?.repo ? { dir: sourceDir } : {}),
+      ...(intake.source?.design
+        ? { design: { ...intake.source.design, file: join(targetDir, ".parity", "design", "source.fig") } }
+        : {}),
+    },
     target: { ...intake.target, dir: targetDir },
     ...(opts.confirmAs
       ? {
@@ -127,6 +138,13 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
         { what: "init an empty target (repo-setup creates the remote)", cmd: ["git", "init", "-q", targetDir] },
     { what: "write .parity/intake.json", cmd: ["write", join(targetDir, ".parity", "intake.json")] },
   );
+  // The staged upload becomes the migration's own copy; the intake keeps pointing at it afterwards,
+  // so a re-read finds the file where the pipeline (and `parity design`) look.
+  const design = intake.source?.design;
+  if (design) {
+    if (!exec.exists(design.file)) throw new Error(`source.design.file not found: ${design.file}`);
+    steps.push({ what: "import the design (.fig)", cmd: ["design-import", design.file, join(targetDir, ".parity")] });
+  }
   const claude = [
     "claude",
     "--model",
@@ -184,6 +202,10 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
       const file = step.cmd[1] as string;
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, `${JSON.stringify(plan.intake, null, 2)}\n`);
+    } else if (step.cmd[0] === "design-import") {
+      // In process, not a subprocess: no PATH assumption, and the error text reaches the caller.
+      if ((await designImportCommand(step.cmd[1] as string, { dir: step.cmd[2] })) !== 0)
+        throw new Error(`${step.what} failed: ${step.cmd[1]}`);
     } else if (step.what.startsWith("send ")) {
       return { plan, migrate: await sendWhenIdle(exec, plan.session) };
     } else {

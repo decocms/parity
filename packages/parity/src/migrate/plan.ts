@@ -82,6 +82,12 @@ export interface ComponentReference {
    * written before it still load.
    */
   design?: string | null;
+  /**
+   * A node in an imported `.fig`: the structured counterpart of `design`. `plan audit` renders it
+   * and judges the candidate's element against it (`parity design`'s approve), so it is the one
+   * design reference that IS diffed. `file` is a path to the `.fig`.
+   */
+  designNode?: { file: string; nodeId: string };
 }
 
 /**
@@ -99,7 +105,7 @@ export type VerificationVerdict = "pass" | "fail" | "inconclusive" | "inherited"
 export interface ComponentVerification {
   at: string;
   verdict: VerificationVerdict;
-  against: "prod" | "reference";
+  against: "prod" | "reference" | "design";
   note?: string;
   /**
    * What `parity plan audit` measured, so a verdict says WHERE it was read. All optional and
@@ -592,6 +598,7 @@ export function setComponentStatus(
         selector: c.reference?.selector ?? null,
         note: given,
         ...(c.reference?.design ? { design: c.reference.design } : {}),
+        ...(c.reference?.designNode ? { designNode: c.reference.designNode } : {}),
       };
     }
     return c;
@@ -1150,7 +1157,11 @@ export function setComponentVerified(
   const component = plan.components.find((c) => key(c.name) === k);
   if (!component) return null;
   // What it was checked against follows from the row, so a caller cannot get the pair wrong.
-  const against: ComponentVerification["against"] = component.reference?.url ? "reference" : "prod";
+  const against: ComponentVerification["against"] = component.reference?.designNode
+    ? "design"
+    : component.reference?.url
+      ? "reference"
+      : "prod";
   component.verified = { at, verdict, against, ...(note ? { note } : {}), ...detail };
   return component;
 }

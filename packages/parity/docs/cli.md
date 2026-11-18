@@ -48,6 +48,7 @@
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
+| `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
 | `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
@@ -60,7 +61,7 @@
 | `parity studio take <task>` | Move a triage/todo task to `in_progress` and comment who took it. Dry run unless `--yes`; refuses a column with a board automation unless `--allow-automation` |
 | `parity studio move <task> <column>` | Move a task to any column the board has (`--comment` says why). Same guards as `take` |
 | `parity studio comment <task> <body>` | Comment on a task, prefixed `[parity]` so `plan notes` never reads it back as client input |
-| `parity plan set-reference` | Point a component's comparison at a non-prod reference and record why it diverges — keeps an intentional improvement from being reported as a defect on every run |
+| `parity plan set-reference` | Point a component's comparison at a non-prod reference (a site, or `--design-node <file.fig>#<nodeId>`) and record why it diverges — keeps an intentional improvement from being reported as a defect on every run |
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity site index` | Background crawl of the prod sitemap (plus routes the run touched), rendered DOM read with the same reader as `plan audit`, into `<dir>/site-index.json` (page -> sections, server vs rendered-only; component -> pages, `reach`). Resumable, `--rate` pages/min (default 6), `--parallel 1-2`, `--max-pages`, honours robots.txt, never logs in. One per migration (a live pid refuses a second). Merges page->component edges and `reach` into the plan additively; a page that cannot be read is `unreadable`, never evidence of absence. Components never seen after a COMPLETE (unbounded, no unreadable, no robots-blocked page) crawl are listed as `legacyCandidates`, never decided. Emits `index-start` / `index-progress {scanned,total,located,unseen}` / `index-complete`. `--status` prints one JSON line; `--stop` signals it |
 | `parity plan audit` | Measure inventory components on prod and the candidate (heatmap engine scoped to each element), locate edge-less ones on prod pages (each page is read twice: server HTML and the rendered DOM after the autoscroll, so sections a page defers count, reported as `locatedRenderedOnly`; pages come from the plan, `--golden`, routes the run touched — events, rounds, qa/sweep files, card queue — then a sitemap sample, bounded by `--scan-pages`/`--scan-minutes`; a page that fails to render is `unreadable`, never evidence of absence; `--no-render` = server only), record verdicts the way `plan verify` does. A row with no `liveType`/selector gets `site/sections/...` derived from its file (a key on no scanned prod page is unauditable, never identical); plain components inherit from the nearest importing section measured this run (`inherited`, never settles a row) or are reported `not-locatable` |
@@ -2279,6 +2280,19 @@ parity plan set-reference ProductCard --note "prod A/B: following variant B (_ab
 
 Without `--url` the reference stays prod; the note is what carries the pin.
 
+A component built from a Figma frame points at its node instead:
+
+```bash
+parity plan set-reference ProductCard --note "from the design" --design-node .parity/design/source.fig#12:34
+```
+
+`plan audit` renders that node (2x) and judges the candidate's element against it with the same
+edge-tolerant `approve` judge as `parity design diff`: identical = pass, differs = fail,
+`inconclusive` (size mismatch, no capture, no selector, no page) stays inconclusive. The verdict is
+recorded with `against: "design"`, such a component is skipped by the prod pass, and `--prod` is
+optional when every component to audit has a design node. A design LINK (`reference.design`, a
+string) is still never diffed: only a structured node is.
+
 ### Parallel migrations on one repo (scopes)
 
 Every command takes a run dir (`--dir` / `--plan-dir`), so each owner keeps a
@@ -2652,6 +2666,30 @@ recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--sc
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
 
+## `parity design` — a Figma file as the design source
+
+Reads a `.fig` (Figma: File > Save local copy) with no Figma account or API, and judges a
+candidate page against a frame. Full reference: [`design.md`](./design.md).
+
+```
+parity design import <file.fig> [--dir .parity] [--remote-publish]   # -> .parity/design/source.fig + index.json
+parity design pages | tokens                                         # [--dir --file --remote --json]
+parity design inspect <node>                  # resolved tree: the values Figma draws (local only)
+parity design search <query> [--type TEXT|FRAME|SYMBOL|INSTANCE] [--under <node>]
+parity design render <node> [--layer <name>] [--scale 2] [--out f.png]
+parity design assets [--out dir] [--node <id>] [--only icons,images,fonts]   # exit 2 when nothing exported
+parity design plan [--dir .parity] [--target <name>]   # migration-plan.json from the design (no live URL needed)
+parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH] [--scale 2] [--out-dir d]
+```
+
+`diff` exits 0 `identical`, 1 `differs`, 2 `inconclusive` (capture failed, sizes differ beyond
+2 device px, an empty image): never a pass for a comparison that did not happen. It is
+edge-tolerant, so antialiasing differences between Figma's renderer and Chrome's do not count,
+while a moved element, a wrong colour or a missing glyph do. Artifacts land in
+`parity-output/design/<frame>/` (`design.png`, `cand.png`, `approve.png` heatmap, `result.json`).
+`--remote` (or `PARITY_DESIGN_REMOTE=1`) with `--file <hosted id>` reads the hosted server
+(`PARITY_FIGMA_MCP_URL`, `PARITY_FIGMA_MCP_TOKEN`, or `~/.parity-figma.env`).
+
 ## `parity intake` — the answers up front
 
 `.parity/intake.json` (in the target repo, beside `migration.json`) holds what `discovery`
@@ -2659,7 +2697,7 @@ would otherwise ask in chat: site, source, target, scope, budget, autonomy, test
 A UI wizard or `parity migrate new` writes it; discovery reads it first and asks only
 what is missing (`skills/migration-orchestrator/phases/discovery.md`, "Read the intake first").
 
-Only `site.prodUrl` is required, and nothing has a default: an absent field means "not
+Only `site.prodUrl` is required (unless `source.design` is set, see below), and nothing has a default: an absent field means "not
 answered". `autonomy.confirmedBy` (`{who, at}`, written by the UI or launcher once a
 person confirmed the contract summary) replaces the contract message; without it
 discovery sends the message with the answered lines shown as settled. The source gate is
@@ -2669,7 +2707,7 @@ never replaced: no `source.repo`/`source.dir`/`source.codeAccess` still asks tha
 parity intake validate <file> [--json]   # exit 1 + path: message lines when invalid
 parity intake schema                     # JSON Schema (draft 2020-12) for a wizard to render
 parity intake targets                    # [{id, label, platformLogin}] - the registered targets
-parity intake gaps <file>                # {confirmed, answered, defaulted, ask, sendContract}
+parity intake gaps <file>                # {confirmed, answered, defaulted, ask, notApplicable, sendContract}
 parity intake detect --url <prodUrl> [--json]
 ```
 
@@ -2684,6 +2722,14 @@ Framework to FastStore or deco TanStack, often with no code access), `commerce-b
 `new-site`. `source.codeAccess` is `repo` (give `source.repo`) or `none`: with `none` discovery
 does not look for a repo and uses the live-capture path (`parity capture`); a repo next to
 `none` is invalid.
+
+`source.design` (`{file, frames?, mode?, remote?}`) makes a Figma file the source. It answers `source`
+(there is no repo to ask for), and makes `site.prodUrl` optional: a new site from a design has no
+legacy site, so `gaps` lists `prod-url` under `notApplicable` instead of asking (`mode: "redesign"`
+still has one, and still asks for it). `file` is the absolute path of the staged `.fig`; `parity migrate
+new` copies it to `<target>/.parity/design/source.fig` and runs `parity design import` in process, and the
+intake it writes points at that copy. With no `prodUrl` the slug comes from `site.brand` (or `--name`).
+The migration then reads the design through the `figma` source ([`design.md`](./design.md)).
 
 `detect` researches the live site with GETs only (home, `/login`, `/account`, `/checkout`,
 `sitemap.xml`) and reports, each with its evidence under `evidence.<field>`: `platform`

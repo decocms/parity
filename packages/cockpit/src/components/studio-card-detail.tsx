@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { DesignImage } from "./design-pane.tsx";
 import { type CardDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">not measured yet</span>;
@@ -267,6 +268,11 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
                     </div>
                   ))}
                 </div>
+              </Collapsible>
+            )}
+            {c.reference?.designNode?.nodeId && (
+              <Collapsible title="Design" right={c.reference.designNode.nodeId}>
+                <DesignImage node={c.reference.designNode.nodeId} alt={`${c.name} in the design`} className="max-h-72 w-full rounded-md border border-border object-contain" />
               </Collapsible>
             )}
             <Collapsible title="Prod × cand"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} /></Collapsible>

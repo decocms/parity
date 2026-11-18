@@ -22,7 +22,7 @@ export interface CardDetail {
   selector: string | null;
   pages: string[];
   verification: { at: string; verdict: string; against: string; note?: string } | null;
-  reference: { url?: string; selector?: string | null; design?: string | null } | null;
+  reference: { url?: string; selector?: string | null; design?: string | null; designNode?: { file: string; nodeId: string } | null } | null;
   /** Agents working on it now, with when each started. */
   activeAgents: Array<{ agent: string; since: string; ageMin: number }>;
   bench: Array<{
@@ -202,7 +202,15 @@ export function componentCard(dir: string, output: string, name: string, now = D
     selector: c.reference?.selector ?? c.selector ?? null,
     pages: plan.pages.filter((p) => p.components?.includes(name)).map((p) => p.path),
     verification: c.verified ? { at: c.verified.at, verdict: c.verified.verdict, against: c.verified.against, note: c.verified.note } : null,
-    reference: c.reference ? { url: c.reference.url, selector: c.reference.selector, design: c.reference.design } : null,
+    reference: c.reference
+      ? {
+          url: c.reference.url,
+          selector: c.reference.selector,
+          design: c.reference.design,
+          // Added to ComponentReference by the Figma source; absent in older plans.
+          designNode: (c.reference as { designNode?: { file: string; nodeId: string } }).designNode ?? null,
+        }
+      : null,
     activeAgents: active.map((a) => ({ agent: a.agent, since: a.startedAt, ageMin: a.ageMin })),
     bench,
     related,

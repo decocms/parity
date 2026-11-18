@@ -39,8 +39,8 @@ export const RpcError = {
 } as const;
 
 export interface ToolResult {
-  /** MCP content blocks. Text only — every payload here is JSON or a table. */
-  content: Array<{ type: "text"; text: string }>;
+  /** MCP content blocks: text (JSON or a table), plus images for the DESIGN_RENDER tool. */
+  content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
   isError?: boolean;
 }
 
@@ -60,6 +60,12 @@ export const ok = (text: string): ToolResult => ({ content: [{ type: "text", tex
 export const fail = (text: string): ToolResult => ({
   content: [{ type: "text", text }],
   isError: true,
+});
+export const image = (png: Uint8Array, text: string): ToolResult => ({
+  content: [
+    { type: "image", data: Buffer.from(png).toString("base64"), mimeType: "image/png" },
+    { type: "text", text },
+  ],
 });
 /** JSON payload, pretty-printed: an agent reads it, a human also reads it. */
 export const json = (value: unknown): ToolResult => ok(JSON.stringify(value, null, 2));

@@ -343,10 +343,33 @@ export interface Gaps {
   answered: Array<{ item: string }>;
   defaulted: string[];
   ask: string[];
+  /** Items that do not apply to this intake (e.g. `prod-url` on a design-only new site); never asked. */
+  notApplicable?: string[];
   sendContract: boolean;
+}
+export interface DesignFrameInfo {
+  id: string;
+  name?: string;
+  type: string;
+  width?: number;
+  height?: number;
+}
+export interface DesignPageInfo {
+  id: string;
+  name?: string;
+  frames: DesignFrameInfo[];
+}
+export interface DesignUploaded {
+  path: string;
+  name: string;
+  size: number;
+  pages: DesignPageInfo[];
+  published: { fileId: string; images: number; skippedImages: string[] } | null;
+  publishError?: string;
 }
 export interface Capabilities {
   launch: boolean;
+  design?: { upload: boolean; maxBytes: number; publish: boolean };
   fleet: { enabled: boolean; note?: string };
   web: { enabled: boolean; note?: string };
 }
@@ -374,6 +397,37 @@ export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path
 export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
   intakeCall<{ id: string; session: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
 
+/**
+ * Streams a .fig to the hub. XMLHttpRequest, not fetch: it is the one API that reports upload
+ * progress, and a form submit is out (the page's CSP says `form-action 'none'`). The File is sent
+ * as is, so the browser streams it from disk instead of reading it into memory.
+ */
+export function uploadDesign(file: File, name: string, admin: string, publish: boolean, onProgress: (fraction: number) => void): Promise<DesignUploaded | { error: string }> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/intake/design?name=${encodeURIComponent(name)}${publish ? "&publish=1" : ""}`);
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.setRequestHeader("x-parity-admin", admin);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onerror = () => resolve({ error: "the upload was interrupted (the file may be over the hub's size limit)" });
+    xhr.onload = () => {
+      let j: Record<string, unknown> = {};
+      try {
+        j = JSON.parse(xhr.responseText);
+      } catch {
+        /* not JSON */
+      }
+      resolve(xhr.status === 200 ? (j as unknown as DesignUploaded) : { error: String(j.error ?? `HTTP ${xhr.status}`) });
+    };
+    xhr.send(file);
+  });
+}
+
+/** The migration's design pages and top-level frames (`GET /api/design/pages`); null = no design. */
+export const loadDesignPages = () => get<{ kind: "local" | "remote"; pages: DesignPageInfo[] }>("/api/design/pages");
+/** A frame rendered by the hub (cached PNG). Empty inside a host: the bridge cannot carry an image. */
+export const designFrameUrl = (node: string, scale = 1) => (canShots() ? `${base()}/api/design/frame?node=${encodeURIComponent(node)}&scale=${scale}` : "");
+
 /** A queue item as the hub's CARDS tool normalizes it (free-text CLOSED-prefixed items included). */
 export interface HunterQueueItem {
   id?: string;
@@ -399,7 +453,7 @@ export interface CardDetail {
   selector: string | null;
   pages: string[];
   verification: { at: string; verdict: string; against: string; note?: string } | null;
-  reference: { url?: string; selector?: string | null; design?: string | null } | null;
+  reference: { url?: string; selector?: string | null; design?: string | null; designNode?: { file: string; nodeId: string } | null } | null;
   activeAgents: Array<{ agent: string; since: string; ageMin: number }>;
   bench: Array<{
     file: string;
