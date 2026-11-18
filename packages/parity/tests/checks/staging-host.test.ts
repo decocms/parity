@@ -406,8 +406,10 @@ describe("html-structural-diff on a staging host", () => {
         own,
       );
       const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
-      expect(live(r)[0]?.summary).toMatch(/scripts: 9→4/);
-      expect(live(r)[0]?.severity).toBe("high");
+      // A script drop is bundling, so it is no longer a live finding even for first-party src.
+      expect(live(r)).toEqual([]);
+      const info = r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"));
+      expect(info?.summary).toMatch(/scripts: 9→4/);
     });
 
     it("inline scripts cand has MORE of are still counted", () => {
@@ -415,10 +417,11 @@ describe("html-structural-diff on a staging host", () => {
       expect(live(htmlStructuralDiff(makeContext({ prodPages, candPages }))).length).toBe(2);
     });
 
-    it("--cand-is-production: unchanged behaviour, the raw count is a finding", () => {
+    it("--cand-is-production: unchanged behaviour, the raw count is reported (a drop as info)", () => {
       const { prodPages, candPages } = pairWith(LOCAL, own + injected, own);
       const r = htmlStructuralDiff(withFlag(makeContext({ prodPages, candPages })));
-      expect(live(r)[0]?.summary).toMatch(/scripts: 78→4/);
+      const info = r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"));
+      expect(info?.summary).toMatch(/scripts: 78→4/);
     });
   });
 
@@ -427,8 +430,11 @@ describe("html-structural-diff on a staging host", () => {
     const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
     expect(r.issues.some((i) => i.id === "html-structural:staging-vendors")).toBe(false);
     expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(
-      /scripts: 6→2.*iframes: 4→0/,
+      /iframes: 4→0/,
     );
+    expect(
+      r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"))?.summary,
+    ).toMatch(/scripts: 6→2/);
   });
 });
 

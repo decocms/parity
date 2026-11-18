@@ -180,16 +180,19 @@ describe("html-structural-diff: tag-manager vendor scripts", () => {
         [],
       ),
     );
-    expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(
-      /scripts: 5→0/,
-    );
+    // Inline scripts stay counted (not attributed away); the remaining drop is info, not high.
+    expect(
+      r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"))?.summary,
+    ).toMatch(/scripts: 5→0/);
   });
 
   it("false-positive guard: container present on cand -> the script delta counts", () => {
     const r = htmlStructuralDiff(
       build(PREVIEW, page(vendorScripts), page(""), [GTM, ...vendorUrls], [GTM]),
     );
-    expect(r.issues.filter((i) => i.id.startsWith("html-structural:counts:")).length).toBe(2);
+    expect(
+      r.issues.filter((i) => i.id.startsWith("html-structural:scripts-informational:")).length,
+    ).toBe(2);
     expect(r.issues.some((i) => i.id === "html-structural:tag-manager-scripts")).toBe(false);
   });
 });
