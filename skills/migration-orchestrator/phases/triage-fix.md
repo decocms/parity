@@ -62,6 +62,8 @@ the conservative answer is to stay in the stage, go on to `parity`, and park
 
 Write each new card as an object, never free text:
 `{"id": "R5-A", "title": "PLP sort does not reorder", "status": "todo", "severity": "high", "page": "plp", "component": "SortBy", "pr": "31", "reason": "…"}`.
+The triager's route rides on the card (see "Route per card"; copy it, do not recompute): `"kind": "style", "route":
+[{"step":"fixer","agent":"fixer","reason":"…"},{"step":"gate","reason":"…"},{"step":"deterministic","reason":"…"},{"step":"merge","reason":"…"}], "routeReason": "CSS only, one component"`.
 `status` is `todo | in_progress | in_review | done | deferred` (`reason` is required with
 `deferred`; `pr` once there is one). **Update the item in place** — change `status` (and set
 `pr`) — and never prefix the text with `CLOSED <date>:` or similar: the Work board and the
@@ -78,6 +80,63 @@ stay readable; do not rewrite them just to migrate the format.
   monitor and verify. See "Board mode" at the end of this file; "fix" below does
   not apply except the specialist routing and the merge gate's evidence rule.
 
+### Route per card — the triager plans it, you execute it
+
+Every card used to run the full chain (fixer, build, reviewer, qa, security, merge); a 25 px CSS
+nudge took ~20 minutes and four agents. **The `triager` owns the route**: it reads the finding,
+locates the file and composes the route from a step catalog, each step with its reason
+(`agents/triager.md`, "Route per card": the catalog, the policies, the examples). A route is
+`[{step, agent?, reason}]`; `kind` is only a label. **You never classify, compose or shorten a
+route** (you dispatch, never work). You:
+1. copy `kind`, `route` and `routeReason` verbatim onto the queue item, and emit through `runner`
+   `parity event card-route --dir <target.dir>/.parity --data '{"card":"<id>","kind":"<kind>","component":"<name>","route":[{step,agent?,reason}…],"reason":"<routeReason>"}'`
+   (the full route, not step names);
+2. **verify the policy floor** and ADD what is missing, with `reason: "policy: <row>"` (never remove
+   or reorder what the triager wrote): `gate` plus a step that measures the change on every route;
+   `build` + `reviewer` when the change is logic; `reviewer` + `security` on the sensitive list
+   (auth/session/cart/checkout/server fn/cache/env/proxies), plus `security-test` and `login-test`
+   for login/session, `checkout-test` for checkout; `benchmark` + `reviewer` for perf;
+   `cms-writer` + a render check for CMS data. Re-emit `card-route` when you added a step;
+3. dispatch and run the steps in the route's order, under the admission, capacity and batching
+   rules; `agent` steps are dispatches, the rest go through `runner` as the catalog says;
+4. after the PR, the escalation below, the one moment a route changes besides step 2.
+
+A card with no `route` (older runs, free text, a triager that returned none) runs `fixer → build →
+reviewer → qa → merge` (+ `security` per 3c), the full chain it ran before: a default for missing
+data, not a classification.
+
+**The `deterministic` step** runs against **the PR's preview** (never localhost, same reason as
+3b): `parity heatmap --prod <prod_url><page> --cand <preview><page> --selector '<component selector>' --json`
+`identical`, or, when the card is about one measured value, the `parity probe` that proves the
+candidate's value now equals prod's. `differs` (exit 1) goes back to the `fixer` with the diff, max
+2 cycles like any gate. **`inconclusive` (exit 2) adds `qa` to the route** (reason: "deterministic
+check inconclusive"): nothing was measured, and that is never a pass. It is the same zero-tolerance
+engine `qa` runs, minus the agent that narrates it.
+
+**Escalation after the PR is automatic, recorded, and only adds.** Before the merge, run
+`gh pr diff <pr> --name-only` and the changed lines (`gh pr diff <pr>`, `+`/`-` lines only) through
+`runner`. When the diff shows a surface the route does not cover, add the policy's steps for that
+surface, each with `reason: "escalation: <what the diff showed>"`: it touches logic (JS/TS
+behaviour, a loader, a route) on a route with no `reviewer`; any sensitive path or content (the 3c
+list) on a route with no `security`; a login/session/checkout path with no `security-test` /
+`login-test` / `checkout-test`; a CMS or perf surface the route did not name; more than
+`budget.maxPrLines` lines (default 40) on a route without `reviewer`; a new dependency or a changed
+exported signature. Emit `card-route` again with the longer route and run the added steps before
+merging. A route never shrinks after the fact: a card that grew heavier stays heavy even if a
+rework shrinks the diff.
+
+**Batching.** Cards on the same component or page whose routes are the visual-only one (`gate` +
+`deterministic`, no agent evidence step) may go to ONE `fixer` as a batch: one branch, one PR, **at
+most 4 cards**, each card's `deterministic` check run separately (one `--selector` each) and
+recorded separately. Every other card is one card per agent. A batch is upgraded as a whole when
+its diff trips an escalation rule.
+
+**What "approved" means** is the route's own: every step on it resolved, none skipped, and the
+route includes at least one step that measured the change. A visual-only route is approved by
+`gate` passed and `deterministic` identical (no `reviewer`, no `qa` agent); a logic route by
+`reviewer` approved and `qa` identical; the sensitive ones add `security` (and the active tests
+their policy requires) approved; perf by `benchmark` not regressed and `reviewer` approved.
+
 ### fix
 Two modes, chosen by `budget.stackPrs` (see "PR mode" below). Default is **merge
 mode**. In both, the review gate is identical — only the base branch and the
@@ -93,8 +152,10 @@ scratch, usually worse:
 - **A Lighthouse opportunity** (`render-blocking-resources`, `lcp-lazy-loaded`,
   `unused-javascript`, …) → `perf-optimizer` in the `performance` phase, not a
   `fixer` in this one. If such an issue is open here, defer it and say so.
-Everything else is the `fixer`'s. The review + merge gates below are identical
-whichever specialist produced the branch.
+Everything else is the `fixer`'s. Which gates run after the branch exists is the card's
+**route** (previous section); steps 3, 3b and 3c below are the `logic` / `sensitive` route, and
+a card whose route omits one records it as `"skipped"` (with the reason) in `state.gates`, never
+silently.
 
 **Admission before every parallel agent.** "Up to 5 per round" is a ceiling, not a
 target. Before dispatching EACH additional `fixer` (or `fallbacker` / `perf-optimizer`)
@@ -138,7 +199,11 @@ round, each admitted as above; get their numbers by matching the titles `parity 
 `parity studio tasks --repo <target.repo> --search "[QA]" --json`, via `runner`):
 1. Spawn `fixer` with the card (`card: {number, title, body}`) and
    `base_branch: <target default branch>` → it creates a commit + PR off `main`.
-2. Run `runner` with the build command to catch regressions.
+2. Run `runner` with the build command to catch regressions (`style` / `content` /
+   `cls-fallback` routes: the pre-commit `parity gate` the fixer already ran is the regression
+   check; run the build only when the escalation check below upgrades the card).
+2b. **Escalation check**, before any gate (see "Route per card"). Then follow the card's route:
+   the `deterministic` step for a lighter route, 3 / 3b / 3c for the others.
 3. **Review gate (code).** Spawn `reviewer` with the PR number + conventions. If
    `approved: false`, re-spawn the `fixer` with the `blockers` and repeat (max 2
    review cycles per issue, then the issue escalates: see "When a gate escalates").
@@ -169,7 +234,13 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    failure a client notices. A `qa` verdict of `inconclusive` is NOT a pass —
    it means nothing was measured, and it blocks exactly like a rejection.
 
-   **Record the gates in `state.gates[<pr>]`** as they resolve. Without it a
+   **Record the gates in `state.gates[<pr>]`** as they resolve, with the route:
+   `{route: [...], review, qa, security, steps}`. `steps` holds the result of every route step
+   that is not an agent gate (`{"security-test": "passed", "login-test": "passed", …}`). On a lighter
+   route `review` and `security` are `"skipped"` and `qa` is the object the deterministic step produced:
+   `qa: {mode: "deterministic", command: "<the exact parity heatmap/probe command>", verdict: "identical"}`
+   (a batch: one such object per card in `qa.checks`, `verdict` identical only when all are).
+   An agent `qa` stays the string it was (`"identical"`). Without it a
    compaction or a `/parity:resume` re-enters `fix` with no memory of whether
    QA ran, and "only a PR approved by BOTH gates merges" becomes a claim with no
    evidence — where the path of least resistance is to merge.
@@ -241,9 +312,13 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    `phases/pages.md`; everything else is parked (`applied`: "PR left open, issue
    excluded"). An escalation with no stated exit stalls the phase, and a "escalate to
    the user" that waits for a reply stalls the run.
-4. **Merge gate.** Merge only when `state.gates[<pr>].review === "approved"`
-   **and** `state.gates[<pr>].qa === "identical"` **and**
-   `state.gates[<pr>].security` is `"approved"`, `"skipped"` or `"off"`:
+4. **Merge gate.** Merge only when the PR is approved **for its route** (every step of the recorded route resolved). Logic / sensitive
+   routes: `state.gates[<pr>].review === "approved"` **and** `qa === "identical"` **and**
+   `security` is `"approved"`, `"skipped"` or `"off"`. Lighter routes: `route` has no
+   `reviewer`/`qa` step **and** `qa.mode === "deterministic"` with `qa.verdict === "identical"`
+   (every check of a batch) **and** the escalation check ran with no upgrade. A PR with no
+   `state.gates[<pr>].route`, or one whose recorded route is shorter than the diff warrants, does
+   not merge: only evidence merges.
    - `gh pr merge <pr> --squash --auto` when auto-merge is enabled.
    - Merging into the target's default branch after the three gates is a contract item
      (`[ask:contract]`, merge mode). If branch protection blocks auto-merge,
@@ -257,7 +332,7 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    worktree is dead weight. Never add `--force`: git refuses a worktree with uncommitted
    changes, so keep it, name it in the round summary and leave it to the user.
 6. **Close the card on evidence**, via `runner`:
-   `parity studio move <card> done --comment "<pr url> — review: <…>, qa: <…>, security: <…>" --yes`.
+   `parity studio move <card> done --comment "<pr url> — route: <kind>, review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.
    A card that came from an owner task also closes the task:
    `parity event task-status --dir <target.dir>/.parity --data '{"task":"<id>","status":"done","pr":<n>,"agent":"fixer"}'`.
@@ -278,6 +353,10 @@ escalated issues). When the fixer returns `oversize`,
 split by page/topic into a new branch (stacked on the previous one when
 `stackPrs`) instead of growing the open PR. Each fix round is its own commit
 range, mapped to one card.
+
+The round file also carries **minutes per card by kind**: `parity timeline --dir <target.dir>/.parity --round <round> --json`
+(`agents.minutesPerCard`, joined from the `card-route` events), one line (`style 5.0 min (3), logic 24.0 min (2)`), and the
+number of upgrades. That is how a route's saving is checked, not assumed.
 
 Increment `round`. Advance to `parity` only once this round's fixes are merged.
 

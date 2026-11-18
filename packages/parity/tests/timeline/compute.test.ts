@@ -113,3 +113,29 @@ describe("filters and parsing", () => {
     expect(r.events).toHaveLength(1);
   });
 });
+
+describe("minutesPerCard by kind", () => {
+  it("joins card-route kinds to agent runs by component; uses the latest kind; skips cards with no finished run", () => {
+    const t = computeTimeline([
+      ev(0, "card-route", { card: "R1", kind: "style", component: "Header", route: ["fixer"] }),
+      ev(0, "card-route", { card: "R2", kind: "logic", component: "Cart" }),
+      ev(0, "card-route", { card: "R3", kind: "style", component: "Footer" }),
+      ev(1, "agent-start", { agent: "fixer", id: "a", component: "Header" }),
+      ev(6, "agent-stop", { agent: "fixer", id: "a" }),
+      ev(1, "agent-start", { agent: "fixer", id: "b", component: "Cart" }),
+      ev(21, "agent-stop", { agent: "fixer", id: "b" }),
+      ev(22, "agent-start", { agent: "qa", id: "c", component: "Cart" }),
+      ev(32, "agent-stop", { agent: "qa", id: "c" }),
+    ]);
+    expect(t.agents.minutesPerCard).toEqual([
+      { kind: "style", cards: 1, minutesPerCard: 5 },
+      { kind: "logic", cards: 1, minutesPerCard: 30 },
+    ]);
+  });
+
+  it("is empty when no card-route was recorded", () => {
+    expect(
+      computeTimeline([ev(0, "phase-change", { phase: "fix" })]).agents.minutesPerCard,
+    ).toEqual([]);
+  });
+});

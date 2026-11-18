@@ -1122,6 +1122,7 @@ Totals print how many events they come from.
 | `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
 | `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit` |
 
 Pairing and its limits. Claude Code documents `PreToolUse`/`PostToolUse` on the `Agent` tool and

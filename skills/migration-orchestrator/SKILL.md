@@ -95,6 +95,13 @@ on that plan row (`parity plan set-status <name> as-is --note "<YYYY-MM-DD>:
 <decision>"`) — the plan is committed, the state file is not. Without a dated
 entry the next fixer "fixes" the kept bug, or the next reviewer reopens it.
 
+**The triager plans each card's route; you only execute it.** Triage returns `kind` (a label),
+`route: [{step, agent?, reason}]` and `routeReason` per card, composed from the triager's step catalog
+under its policies (`agents/triager.md`). You dispatch in that order, run admission and batching,
+verify the policy floor and only ADD a missing step, add steps after the PR when a runner-run diff
+check shows a surface the route did not cover (never remove), merge with the route's evidence and
+record it in `state.gates`. You never classify, compose or shorten a route.
+
 **Three gates, and they are not the same gate.** `reviewer` reads the diff — does
 this code obey the target's conventions and pass its lint/type gate. `qa` looks
 at the rendered result — is it pixel-identical to prod, at every viewport. A PR
@@ -111,7 +118,7 @@ gates the `parity qa file --json` dry run, and `parity qa file --yes` puts them
 on the deco Studio board — not GitHub issues. Who fixes them is
 `state.qa.fixMode`, set only by the user:
 
-- `plugin` (default) — this plugin's `fixer`, behind `reviewer` + `qa` + `security`.
+- `plugin` (default) — this plugin's `fixer`, behind the gates its card's route calls for (`phases/triage-fix.md`, "Route per card": `reviewer` + `qa` + `security` for logic, a deterministic check for visual-only cards).
 - `board` (orchestrator-only) — the board's Super Agent fixes (cards assigned to
   `super-agent`); you monitor the run, verify the PR preview with the card's own
   check and the `qa` gate, and ship through the board.
@@ -654,7 +661,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "budget": { "fixRounds": 10, "used": 0, "stackPrs": false, "securityGate": "sensitive", "maxPrFiles": 25, "maxPrLines": 800, "maxParallel": 5 },  // securityGate: sensitive | always | off; maxPr*: PR size cap, generated files excluded, null = off; maxParallel (optional, default 5): ceiling on parallel agents, passed as `parity capacity --max` before each additional dispatch
   // Per-PR gate outcomes. All gates must be recorded before a merge, because a
   // resume re-enters `fix` with no other memory that QA ran.
-  "gates": {},                    // { "<pr>": { review, qa, qaCycles, security } }
+  "gates": {},                    // { "<pr>": { route, review, qa, qaCycles, security, steps } } — qa is "identical" or {mode:"deterministic",command,verdict} on a light route
   "stack": [],                    // stack mode only: [{issue, pr, branch, base}] bottom→top; `issue` is the card number
   "queue": [],                    // cards: {id, title, status: todo|in_progress|in_review|done|deferred, severity, page?, component?, pr?, reason?} — update `status` in place (see triage-fix.md); old free-text `{card}` items stay readable
   "qa": { "fixMode": "plugin" },  // plugin (default) | board — who fixes filed cards; the user's choice

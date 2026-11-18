@@ -321,6 +321,31 @@ export function computeTimeline(
       ok: r.ok,
     }));
 
+  // Minutes per card by kind: what a route costs, so "style cards skip the agents" is measurable.
+  // The kind is the last `card-route` event per card; a run belongs to a card through its
+  // `component` (agent-start target) or the card id. Cards with no finished run are not
+  // counted, never averaged in as 0 minutes.
+  const cardKind = new Map<string, { kind: string; component?: string }>();
+  for (const e of events)
+    if (e.type === "card-route" && str(e.card) && str(e.kind))
+      cardKind.set(e.card as string, { kind: e.kind as string, component: str(e.component) });
+  const kindAcc = new Map<string, { cards: Set<string>; ms: number }>();
+  for (const [card, k] of cardKind) {
+    const mine = finished.filter(
+      (r) => r.component === card || (k.component && r.component === k.component),
+    );
+    if (!mine.length) continue;
+    const a = kindAcc.get(k.kind) ?? { cards: new Set<string>(), ms: 0 };
+    a.cards.add(card);
+    a.ms += mine.reduce((s, r) => s + (r.durationMs as number), 0);
+    kindAcc.set(k.kind, a);
+  }
+  const minutesPerCard = [...kindAcc].map(([kind, a]) => ({
+    kind,
+    cards: a.cards.size,
+    minutesPerCard: a.ms / 6e4 / a.cards.size,
+  }));
+
   // Concurrency over matched runs only; unmatched ones have no end to draw.
   let concurrency = null as null | {
     zeroMs: number;
@@ -433,6 +458,7 @@ export function computeTimeline(
       orphanStops,
       total: runs.length,
       finished: finished.length,
+      minutesPerCard,
     },
     concurrency,
     measure,
