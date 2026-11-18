@@ -22,7 +22,8 @@ After `build-green`, before the page is closed. Per page, inside the page loop â
 not as one bulk import at the end. A page whose content is live can be shown to
 someone; a hundred pages of half-migrated content cannot.
 
-Skip it entirely when the target renders standalone from props and has no
+Skip it entirely when the intake says `scope.cmsContent: false` (the user opted out; say so in one
+line), or when the target renders standalone from props and has no
 separate CMS to fill (`tanstack-deco` with content in the repo). Say so in one
 line rather than silently skipping.
 

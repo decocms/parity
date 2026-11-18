@@ -46,6 +46,7 @@
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
+| `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
 | `parity plan status` | Migration inventory: components settled vs remaining, pages done vs awaiting CMS content (`--dir`, `--json`). Read this before triaging — see `docs/migrate.md` |
@@ -2624,3 +2625,42 @@ viewports): cand alone at the gate's depth ~4 s per call; links/images/text/cons
 recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--scroll full` (a feed: the
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
+
+
+## `parity intake` — the answers up front
+
+`.parity/intake.json` (in the target repo, beside `migration.json`) holds what `discovery`
+would otherwise ask in chat: site, source, target, scope, budget, autonomy, test accounts.
+A UI wizard or `parity migrate new` writes it; discovery reads it first and asks only
+what is missing (`skills/migration-orchestrator/phases/discovery.md`, "Read the intake first").
+
+Only `site.prodUrl` is required, and nothing has a default: an absent field means "not
+answered". `autonomy.confirmedBy` (`{who, at}`, written by the UI or launcher once a
+person confirmed the contract summary) replaces the contract message; without it
+discovery sends the message with the answered lines shown as settled. The source gate is
+never replaced: no `source.repo`/`source.dir`/`source.liveOnly` still asks that one line.
+
+```
+parity intake validate <file> [--json]   # exit 1 + path: message lines when invalid
+parity intake schema                     # JSON Schema (draft 2020-12) for a wizard to render
+parity intake targets                    # [{id, label, platformLogin}] - the registered targets
+parity intake gaps <file>                # {confirmed, answered, defaulted, ask, sendContract}
+parity intake detect --url <prodUrl> [--json]
+```
+
+`targets` collapses aliases (`faststore` is `faststore-v4`); `platformLogin: true` means the
+target keeps the commerce platform's own login/checkout, so a prod login that stays
+`platform` is expected there. `detect` reuses the migration's own fingerprint
+(`classifyLiveStack`, `detectPlatform`, the `$_TSR` marker) and returns `platform`
+(`vtex-io | deco-fresh | deco-tanstack | faststore | shopify | other`), `commerce`, the VTEX
+account and deco site name when the page shows them (best effort: absent means not visible),
+and the suggested source playbook and target. A site already on `deco-tanstack` gets no
+suggested target.
+
+For a hub that mounts the wizard backend, `src/server/intake-routes.ts` exposes the same
+over `GET /api/intake/{schema,targets,detect?url=}` and `POST /api/intake/validate`
+(transport-agnostic `intakeApi`; the hub supplies auth).
+
+Brand autocomplete (typing a brand and getting the deco site) is not implemented here: the
+UI is meant to query deco's control plane `SITE_LIST` / `SITE_FLEET_LIST` through the hub,
+which holds the login. `src/intake/site-directory.ts` types that seam (`SiteDirectory`).

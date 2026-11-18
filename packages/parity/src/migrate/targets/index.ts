@@ -19,6 +19,9 @@ export interface TargetTheme {
 }
 
 export interface Target {
+  /** Canonical id: what a UI offers and `.parity/intake.json` records. Aliases in `TARGETS` resolve to it. */
+  id: string;
+  label: string;
   playbook: string;
   /** Absent = this target has no deterministic starter theme. Say why in a comment when so. */
   theme?: TargetTheme;
@@ -31,6 +34,8 @@ export interface Target {
 }
 
 const FASTSTORE_V4: Target = {
+  id: "faststore-v4",
+  label: "FastStore v4 (VTEX)",
   playbook: faststoreV4,
   // `@faststore/cli` mandates the `--fs-*` SCSS token contract, so the output is SCSS.
   theme: { filename: "custom-theme.scss", build: buildFastStoreTheme },
@@ -38,12 +43,16 @@ const FASTSTORE_V4: Target = {
 };
 
 const FASTSTORE_NEXT: Target = {
+  id: "faststore-deco-file",
+  label: "FastStore + decofile",
   playbook: faststoreNext,
   theme: { filename: "theme.css", build: buildFastStoreNextTheme },
   platformLogin: true,
 };
 
 const TANSTACK_DECO: Target = {
+  id: "tanstack-deco",
+  label: "deco on TanStack Start",
   playbook: tanstackDeco,
   theme: { filename: "theme.css", build: buildTanstackDecoTheme },
 };
@@ -86,4 +95,11 @@ export const TARGET_NAMES = Object.keys(TARGETS);
 /** Does this target keep the platform's login? Unknown/absent target: no (never guess it expected). */
 export function targetUsesPlatformLogin(target: string | undefined): boolean {
   return !!target && TARGETS[target]?.platformLogin === true;
+}
+
+/** One entry per target (aliases collapsed), for a picker. `platformLogin`: it keeps the commerce platform's login/checkout. */
+export function listTargets(): Array<{ id: string; label: string; platformLogin: boolean }> {
+  const seen = new Map<string, Target>();
+  for (const t of Object.values(TARGETS)) seen.set(t.id, t);
+  return [...seen.values()].map((t) => ({ id: t.id, label: t.label, platformLogin: t.platformLogin === true }));
 }
