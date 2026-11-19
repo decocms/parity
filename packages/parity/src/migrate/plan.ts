@@ -151,6 +151,12 @@ export interface PlanPage {
   kindEvidence?: string;
   /** The route template this page stands for, when pages were discovered from links. */
   template?: string;
+  /** `site-index` = added from the crawl, standing for a whole template, not read off the page itself. */
+  from?: "site-index";
+  /** For a `from: "site-index"` page: how many crawled pages share its template. */
+  templateInstances?: number;
+  /** A few other paths of that template (the representative is `path`). */
+  samples?: string[];
   /**
    * Component name to how many live sections of that type THIS page holds, only where more than
    * one (a row of identical blog cards is one component, N times). Absent = once.
@@ -215,6 +221,11 @@ export interface PlanComponent {
    * `data-section`): the page's own statement of what it is.
    */
   liveType?: string;
+  /**
+   * Other section keys prod declares for this component (the v7 names a framework upgrade keeps).
+   * The site index looks a page up by `liveType` or any of these.
+   */
+  aliases?: string[];
   /**
    * The DOM-detected name this source row was joined to (a source section `BannerCaroussel`
    * rendering the live `hero-banner`): one component, one row, both names. Absent = no join.
@@ -432,6 +443,7 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: c.file,
       selector: lv?.selector ?? null,
+      ...(c.aliases?.length ? { aliases: c.aliases } : {}),
       ...(lv?.extra ?? {}),
       ...(k !== sk && lv ? { liveName: lv.role } : {}),
       ...(lv?.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),

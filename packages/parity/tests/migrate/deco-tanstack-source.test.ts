@@ -98,6 +98,18 @@ describe("deco-tanstack source", () => {
     expect(notes).not.toMatch(/v7:/);
   });
 
+  it("v8 inventory records the v7 names the block map keeps as aliases", () => {
+    const dir = site({
+      "package.json": pkg({ "@decocms/blocks": "^8.4.0" }),
+      "src/sections/Redesign/Footer.tsx": "",
+      "src/sections/Shelf.tsx": "",
+      ".deco/index.ts": `export const blocks = { "site/sections/Redesign/Footer.tsx": () => import("../src/sections/Redesign/Footer.tsx") };`,
+    });
+    const inv = getSource("deco-tanstack")!.inventory(dir).components;
+    expect(inv.find((c) => c.name === "Redesign/Footer")?.aliases).toEqual(["site/sections/Redesign/Footer.tsx"]);
+    expect(inv.find((c) => c.name === "Shelf")?.aliases).toBeUndefined();
+  });
+
   it("an empty repo yields no components (floor: the fixtures above did find some)", () => {
     expect(getSource("deco-tanstack")!.inventory(site({ "package.json": pkg({ "@decocms/blocks": "^8.4.0" }) })).components).toEqual([]);
   });

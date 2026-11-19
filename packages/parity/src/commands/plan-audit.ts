@@ -23,6 +23,7 @@ import {
   savePlan,
   setComponentVerified,
 } from "../migrate/plan.ts";
+import { deriveLiveType } from "../migrate/site-index.ts";
 import { getPackageVersion } from "../util/version.ts";
 import {
   type CompareArgs,
@@ -97,16 +98,7 @@ export interface AuditRow {
   seconds: number;
 }
 
-/**
- * The deco runtime keys a section by its path in the site, rooted at `site/` (confirmed on prod:
- * `site/sections/Redesign/Header.tsx`). Only `sections/` files get a `data-manifest-key`; a plain
- * component, loader or util returns null and cannot be found by key. The path may be source
- * (`sections/X.tsx`) or target (`src/sections/X.tsx`): everything before `sections/` is dropped.
- */
-export function deriveLiveType(file: string | null | undefined): string | null {
-  const m = /(?:^|\/)(sections\/.+\.[jt]sx?)$/.exec((file ?? "").replace(/\\/g, "/"));
-  return m ? `site/${m[1]}` : null;
-}
+export { deriveLiveType };
 
 /**
  * Give selector-less rows without a declared type the key their file implies, labelled as derived.

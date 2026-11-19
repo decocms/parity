@@ -25,6 +25,12 @@ export interface SourceComponent {
   role: string;
   /** "global" (header/footer/every page) vs "page" (route-specific), if known. */
   scope: "global" | "page" | null;
+  /**
+   * Other section keys the live site knows this component by. A framework upgrade keeps the old
+   * names (v8's `.deco/index.ts` registers each block under its v7 name), so prod pages still say
+   * the old one.
+   */
+  aliases?: string[];
 }
 
 /** What reading the source repo yields, before any live capture. */

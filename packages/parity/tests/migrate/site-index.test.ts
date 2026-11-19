@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { robotsAllows, siteIndexCommand } from "../../src/commands/site-index.ts";
+import { robotsAllows, siteIndexCommand, siteIndexRemerge } from "../../src/commands/site-index.ts";
 import { parseRobots } from "../../src/diff/robots.ts";
 import {
   type MigrationPlan,
@@ -80,13 +80,14 @@ describe("site index", () => {
     expect(idx.legacyCandidates).toEqual(["Legacy"]);
     const plan = loadPlan(dir)!;
     expect(plan.components.find((c) => c.name === "Hero")?.reach).toBe(1);
-    // Edges are merged onto plan pages, never invented for pages the plan lacks.
+    // Edges are merged onto plan pages; pages the crawl found are added only as templates.
     expect(plan.pages.find((p) => p.path === "/a")?.components).toEqual([
       "Header",
       "Shelf",
       "Footer",
     ]);
-    expect(plan.pages.map((p) => p.path)).toEqual(["/", "/a"]);
+    expect(plan.pages.slice(0, 2).map((p) => p.path)).toEqual(["/", "/a"]);
+    expect(plan.pages.slice(2).every((p) => p.from === "site-index")).toBe(true);
     // The crawler decides nothing: the legacy row keeps its status.
     expect(plan.components.find((c) => c.name === "Legacy")?.status).toBe("pending");
     const events = readFileSync(join(dir, "events.jsonl"), "utf8");
@@ -201,6 +202,140 @@ describe("site index", () => {
       await siteIndexCommand({ ...opts, dir: empty }, { ...deps, sitemapPaths: async () => [] }),
     ).toBe(2);
     expect(existsSync(join(empty, "site-index.json"))).toBe(false);
+  });
+});
+
+describe("v8 plan over a v7 prod (names changed, pages did not)", () => {
+  // The plan after a framework upgrade: kebab block-map names, no declared type on most rows.
+  const v8Plan = () =>
+    planOf(
+      [
+        // a row the capture named by the page's own key (declared type, kebab name)
+        comp("redesign-footer", { file: null, liveType: "site/sections/Redesign/Footer.tsx" }),
+        // a source row by file only: its key is implied by the path
+        comp("Hero", { liveType: undefined, file: "src/sections/Hero.tsx" }),
+        // a renamed section: the block map keeps the v7 key as an alias
+        comp("product-shelf", { liveType: undefined, file: "src/sections/Shelf.tsx", aliases: ["site/sections/Product/ProductShelf.tsx"] }),
+        comp("Orphan", { liveType: undefined, file: "src/sections/Orphan.tsx" }),
+        // nothing to look for: not a section, no selector
+        comp("util", { liveType: undefined, file: "src/lib/util.ts" }),
+      ],
+      ["/", "/a"],
+    );
+  const pages: Record<string, string[]> = {
+    "/": ["Redesign/Footer", "Hero"],
+    "/a": ["Redesign/Footer", "Product/ProductShelf"],
+  };
+  const crawl = async (dir: string) =>
+    siteIndexCommand(
+      { dir, prod: "https://prod.test", every: 1 },
+      {
+        sitemapPaths: async () => Object.keys(pages),
+        robots: async () => null,
+        fetchHtml: async (p) => sec(...(pages[p] ?? [])),
+        renderHtml: async (p) => sec(...(pages[p] ?? [])),
+        sleep: async () => undefined,
+      },
+    );
+
+  it("matches by declared type, alias and file-derived key; counts what it cannot look for", async () => {
+    const dir = makeTmpDir("si").path;
+    savePlan(dir, v8Plan());
+    await crawl(dir);
+    const idx = loadSiteIndex(dir)!;
+    expect(idx.complete).toBe(true);
+    expect(idx.components["redesign-footer"]?.reach).toBe(2);
+    expect(idx.components.Hero?.reach).toBe(1);
+    expect(idx.components["product-shelf"]?.reach).toBe(1);
+    expect(idx.components.Orphan?.reach).toBe(0);
+    const s = siteIndexSummary(dir)!;
+    // Floor: the counts are out of the whole plan, and the unfindable row is not "located".
+    expect(s.planned).toBe(5);
+    expect(s).toMatchObject({ located: 3, unseen: 2, unlocatable: 1 });
+    expect(idx.legacyCandidates).toEqual(["Orphan"]); // the unfindable row is never a legacy claim
+    expect(loadPlan(dir)!.pages.find((p) => p.path === "/a")?.components).toEqual([
+      "redesign-footer",
+      "product-shelf",
+    ]);
+  });
+
+  it("--remerge re-applies the index to a changed plan without crawling", async () => {
+    const dir = makeTmpDir("si").path;
+    // The crawl ran against a plan that could only find one row (the old behaviour's view).
+    savePlan(dir, planOf([comp("redesign-footer", { file: null })], ["/", "/a"]));
+    await crawl(dir);
+    savePlan(dir, v8Plan());
+    expect(siteIndexRemerge(dir)).toBe(0);
+    const s = siteIndexSummary(dir)!;
+    expect(s).toMatchObject({ planned: 5, located: 3, unseen: 2 });
+    expect(loadPlan(dir)!.components.find((c) => c.name === "Hero")?.reach).toBe(1);
+  });
+
+  it("--remerge refuses with no index", () => {
+    const dir = makeTmpDir("si").path;
+    savePlan(dir, v8Plan());
+    expect(siteIndexRemerge(dir)).toBe(2);
+  });
+});
+
+describe("discovered pages join the plan, one per template", () => {
+  // 50 crawled pages in 4 templates: home, category (20, two section orders would split), search, product (28).
+  const pagesOf = (): Record<string, string[]> => {
+    const p: Record<string, string[]> = { "/": ["Header", "Hero", "Footer"], "/busca": ["Header", "Shelf", "Footer"] };
+    for (let i = 0; i < 20; i++) p[`/cat-${i}`] = ["Header", "Shelf", "Hero", "Footer"];
+    for (let i = 0; i < 28; i++) p[`/produto-${i}/p`] = ["Header", "Hero", "Shelf", "Footer"];
+    return p;
+  };
+  const run = async (dir: string) => {
+    const pages = pagesOf();
+    await siteIndexCommand(
+      { dir, prod: "https://prod.test", every: 5 },
+      {
+        sitemapPaths: async () => Object.keys(pages),
+        robots: async () => null,
+        fetchHtml: async (p) => sec(...(pages[p] ?? [])),
+        renderHtml: async (p) => sec(...(pages[p] ?? [])),
+        sleep: async () => undefined,
+      },
+    );
+  };
+  const seedPlan = (dir: string) => {
+    const plan = planOf([comp("Header"), comp("Hero"), comp("Shelf"), comp("Footer")], ["/"]);
+    (plan.pages[0] as { status: string; kind: string }).status = "done";
+    (plan.pages[0] as { kind: string }).kind = "home";
+    savePlan(dir, plan);
+  };
+
+  it("50 pages, 3 new templates: one plan page each, milestone kinds first, existing page untouched", async () => {
+    const dir = makeTmpDir("si").path;
+    seedPlan(dir);
+    await run(dir);
+    const pages = loadPlan(dir)!.pages;
+    expect(Object.keys(pagesOf())).toHaveLength(50);
+    expect(pages.map((p) => [p.path, p.kind])).toEqual([
+      ["/", "home"],
+      ["/cat-0", "plp"],
+      ["/produto-0/p", "pdp"],
+      ["/busca", "search"],
+    ]);
+    expect(pages[0]).toMatchObject({ status: "done" });
+    expect(pages[0]?.from).toBeUndefined();
+    expect(pages[1]).toMatchObject({ from: "site-index", templateInstances: 20, status: "pending" });
+    expect(pages[1]?.samples).toEqual(["/cat-1", "/cat-2", "/cat-3"]);
+    expect(pages[2]?.templateInstances).toBe(28);
+    expect(pages[2]?.components).toEqual(["Header", "Hero", "Shelf", "Footer"]);
+  });
+
+  it("--remerge adds them without crawling, and a second one adds nothing", async () => {
+    const dir = makeTmpDir("si").path;
+    savePlan(dir, planOf([comp("Header")], ["/"]));
+    await run(dir);
+    seedPlan(dir); // the plan lost the discovered pages
+    expect(siteIndexRemerge(dir)).toBe(0);
+    const once = JSON.stringify(loadPlan(dir)!.pages);
+    expect(loadPlan(dir)!.pages).toHaveLength(4);
+    siteIndexRemerge(dir);
+    expect(JSON.stringify(loadPlan(dir)!.pages)).toBe(once);
   });
 });
 

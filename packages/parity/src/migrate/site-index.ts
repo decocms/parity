@@ -1,5 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { classifyPath } from "../engine/sitemap-discover.ts";
+import { DEFAULT_MILESTONE } from "./milestones.ts";
 import type { MigrationPlan, PlanComponent } from "./plan.ts";
 import { segmentOf } from "./progress.ts";
 
@@ -45,7 +48,7 @@ export interface SiteIndex {
   /** Every queued page was read. The only state in which "never seen" is a finding. */
   complete: boolean;
   /** Per component: where it was seen. `pages` is capped, `reach` is the true count. */
-  components: Record<string, { reach: number; pages: string[] }>;
+  components: Record<string, { reach: number; pages: string[]; keyless?: true }>;
   /** Set only when `complete`: components nothing on the site renders. The owner's call, never made here. */
   legacyCandidates: string[];
   /** The live process, so a second one is not started and a resume knows whether to restart. */
@@ -74,16 +77,35 @@ export function saveSiteIndex(dir: string, index: SiteIndex): void {
   renameSync(`${p}.tmp`, p);
 }
 
-/** The key a component is looked up by on a page: its section type, else its selector. */
-function keyOf(c: Pick<PlanComponent, "liveType" | "selector">): string | null {
-  if (c.liveType) return c.liveType;
-  return c.selector ? `sel:${c.selector}` : null;
+/**
+ * The deco runtime keys a section by its path in the site, rooted at `site/` (confirmed on prod:
+ * `site/sections/Redesign/Header.tsx`). Only `sections/` files get a `data-manifest-key`; a plain
+ * component, loader or util returns null and cannot be found by key. The path may be source
+ * (`sections/X.tsx`) or target (`src/sections/X.tsx`): everything before `sections/` is dropped.
+ */
+export function deriveLiveType(file: string | null | undefined): string | null {
+  const m = /(?:^|\/)(sections\/.+\.[jt]sx?)$/.exec((file ?? "").replace(/\\/g, "/"));
+  return m ? `site/${m[1]}` : null;
+}
+
+/**
+ * Every key a component can be looked up by on a page. After a framework upgrade the plan names
+ * components by the new block map (`redesign-footer`) while prod pages still declare the old
+ * section key, so a row answers to its declared type, its recorded aliases, and the key its file
+ * implies. A selector is only the fallback for a row with none of those.
+ */
+function keysOf(c: Pick<PlanComponent, "liveType" | "aliases" | "file" | "selector">): string[] {
+  const keys = [c.liveType, ...(c.aliases ?? []), deriveLiveType(c.file)].filter(Boolean) as string[];
+  if (keys.length) return [...new Set(keys)];
+  return c.selector ? [`sel:${c.selector}`] : [];
 }
 
 /** Selectors to count on each page: the keys of components that declare no section type. */
 export const selectorsOf = (plan: MigrationPlan): string[] => [
   ...new Set(
-    plan.components.filter((c) => !c.liveType && c.selector).map((c) => c.selector as string),
+    plan.components
+      .filter((c) => c.selector && !keysOf(c).some((k) => !k.startsWith("sel:")))
+      .map((c) => c.selector as string),
   ),
 ];
 
@@ -104,9 +126,14 @@ export function refresh(index: SiteIndex, plan: MigrationPlan | null): SiteIndex
       seen.set(s.key, [...(seen.get(s.key) ?? []), path]);
   index.components = {};
   for (const c of plan?.components ?? []) {
-    const k = keyOf(c);
-    if (!k) continue;
-    const at = seen.get(k) ?? [];
+    const keys = keysOf(c);
+    // A row with nothing to look for still gets an entry: leaving it out is what made 24 of 216
+    // read as "all components, none unseen".
+    if (!keys.length) {
+      index.components[c.name] = { reach: 0, pages: [], keyless: true };
+      continue;
+    }
+    const at = [...new Set(keys.flatMap((k) => seen.get(k) ?? []))];
     index.components[c.name] = { reach: at.length, pages: at.slice(0, MAX_PAGES_LISTED) };
   }
   // Complete = the sitemap was cut whole (not bounded by --max-pages), nothing left to read, and no
@@ -129,7 +156,7 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
   return plan.components
     .filter((c) => {
       const row = index.components[c.name];
-      if (!row || row.reach > 0) return false;
+      if (!row || row.keyless || row.reach > 0) return false;
       const s = segmentOf({ status: c.status, verdict: c.verified?.verdict ?? null });
       return (s === "notStarted" || s === "unmeasured") && !c.verified?.page;
     })
@@ -142,8 +169,10 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
  * plan does not have, and edges already there are untouched. Returns whether anything changed.
  */
 export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boolean {
-  let changed = false;
-  const keyByName = new Map(plan.components.map((c) => [c.name, keyOf(c)]));
+  const byKey = new Map<string, PlanComponent[]>();
+  for (const c of plan.components)
+    for (const k of keysOf(c)) byKey.set(k, [...(byKey.get(k) ?? []), c]);
+  let changed = discoverPages(plan, index, byKey);
   for (const c of plan.components) {
     const row = index.components[c.name];
     if (row && c.reach !== row.reach) {
@@ -155,8 +184,7 @@ export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boole
     const ip = index.pages[page.path];
     if (!ip) continue;
     for (const s of ip.sections) {
-      for (const c of plan.components) {
-        if (keyByName.get(c.name) !== s.key) continue;
+      for (const c of byKey.get(s.key) ?? []) {
         if (page.components?.includes(c.name)) continue;
         page.components = [...(page.components ?? []), c.name];
         if (s.n > 1) page.instances = { ...page.instances, [c.name]: s.n };
@@ -167,13 +195,83 @@ export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boole
   return changed;
 }
 
+const SAMPLES = 3;
+
+/**
+ * Add the crawled pages the plan lacks, one plan page per TEMPLATE: pages of one kind whose plan
+ * components appear in the same order are the same page to port, so a thousand-page crawl adds a
+ * handful of rows, not a thousand. The representative is the shortest path (the least specific
+ * URL); the rest are `templateInstances` and a few `samples`.
+ *
+ * Merge, never overwrite: a template any existing plan page already belongs to is skipped, pages
+ * the plan had keep their status and decisions, and only rows this function added (`from:
+ * "site-index"`) are refreshed on a rerun. Added pages go after the existing ones, the milestone's
+ * kinds first, then by instances.
+ * ponytail: the template key counts only sections the plan knows, so lazy/analytics wrappers don't
+ * split a template; a plan with no locatable components collapses to one page per kind.
+ */
+function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string, PlanComponent[]>) {
+  const groups = new Map<string, { kind: string; paths: string[]; key: string }>();
+  const planned = new Set(plan.pages.map((p) => p.path));
+  for (const [path, ip] of Object.entries(index.pages)) {
+    const kind = ip.kind || classifyPath(path);
+    const names = ip.sections.flatMap((s) => (byKey.get(s.key) ?? []).map((c) => c.name));
+    const key = `${kind}|${[...new Set(names)].join(",")}`;
+    const g = groups.get(key) ?? { kind, paths: [], key };
+    g.paths.push(path);
+    groups.set(key, g);
+  }
+  const rank = (kind: string) => {
+    const i = DEFAULT_MILESTONE.pages.indexOf(kind);
+    return i < 0 ? DEFAULT_MILESTONE.pages.length : i;
+  };
+  const added = new Map(plan.pages.filter((p) => p.from === "site-index").map((p) => [p.template, p]));
+  const fresh = [...groups.values()]
+    .map((g) => ({ ...g, paths: g.paths.sort((a, b) => a.length - b.length || a.localeCompare(b)) }))
+    .filter((g) => added.has(templateId(g.key)) || !g.paths.some((p) => planned.has(p)))
+    .sort((a, b) => rank(a.kind) - rank(b.kind) || b.paths.length - a.paths.length);
+  let changed = false;
+  for (const g of fresh) {
+    const template = templateId(g.key);
+    const rep = g.paths[0] as string;
+    const had = added.get(template);
+    const samples = g.paths.slice(1, 1 + SAMPLES);
+    if (had) {
+      if (had.templateInstances !== g.paths.length || had.samples?.join() !== samples.join()) {
+        had.templateInstances = g.paths.length;
+        had.samples = samples;
+        changed = true;
+      }
+      continue;
+    }
+    plan.pages.push({
+      path: rep,
+      kind: g.kind,
+      status: "pending",
+      template,
+      from: "site-index",
+      templateInstances: g.paths.length,
+      samples,
+    });
+    changed = true;
+  }
+  return changed;
+}
+
+const templateId = (key: string) =>
+  `${key.split("|")[0]}#${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
+
 export interface IndexProgress {
   scanned: number;
   total: number;
   /** Components seen on at least one page. */
   located: number;
-  /** Locatable components not (yet) seen on any page: not "absent" until the crawl is complete. */
+  /** Plan components not (yet) seen on any page: not "absent" until the crawl is complete. */
   unseen: number;
+  /** Plan components the index looks for, `located + unseen`: what the two numbers are out of. */
+  planned: number;
+  /** Of `unseen`, those with no section key or selector to look for (never findable, not absent). */
+  unlocatable: number;
 }
 
 export function progressOf(index: SiteIndex): IndexProgress {
@@ -183,6 +281,8 @@ export function progressOf(index: SiteIndex): IndexProgress {
     total: index.queue.length,
     located: rows.filter((r) => r.reach > 0).length,
     unseen: rows.filter((r) => r.reach === 0).length,
+    planned: rows.length,
+    unlocatable: rows.filter((r) => r.keyless).length,
   };
 }
 
@@ -231,4 +331,14 @@ export function siteIndexSummary(dir: string, now = Date.now()) {
       .filter(([, r]) => r.reach === 1)
       .map(([n]) => n),
   };
+}
+
+/**
+ * Re-apply an index already on disk to the plan, without crawling: the plan's components may have
+ * changed (or been matched by a better rule) since the pages were read. Same write the crawler
+ * does on each flush.
+ */
+export function remerge(index: SiteIndex, plan: MigrationPlan): void {
+  refresh(index, plan);
+  mergeIndexIntoPlan(plan, index);
 }

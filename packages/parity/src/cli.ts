@@ -58,7 +58,7 @@ import { fixCommand } from "./commands/fix.ts";
 import { gateCommand } from "./commands/gate.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
 import { planAuditCommand, splitNames } from "./commands/plan-audit.ts";
-import { siteIndexCommand, siteIndexStatus, siteIndexStop } from "./commands/site-index.ts";
+import { siteIndexCommand, siteIndexRemerge, siteIndexStatus, siteIndexStop } from "./commands/site-index.ts";
 import { htmlCommand } from "./commands/html.ts";
 import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
@@ -1210,8 +1210,10 @@ program
       .option("--every <n>", "Flush, merge the plan and emit index-progress every N pages", (v) => Number(v), 10)
       .option("--status", "Print the index state as one JSON line and exit")
       .option("--stop", "Stop the running crawler (it flushes first) and exit")
+      .option("--remerge", "Re-apply the index on disk to the plan (section keys, aliases, file-derived keys) without crawling, and exit")
       .action(async (opts) => {
         if (opts.status) process.exit(siteIndexStatus(opts.dir));
+        if (opts.remerge) process.exit(siteIndexRemerge(opts.dir));
         if (opts.stop) process.exit(siteIndexStop(opts.dir));
         if (!opts.prod) {
           console.error("--prod <url> is required");
