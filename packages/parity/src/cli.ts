@@ -1233,17 +1233,18 @@ program
       )
       .option("--dir <path>", "The target's .parity/ (holds migration-plan.json, events.jsonl)", ".parity")
       .option("--prod <url>", "Prod base URL (optional when site-index.json exists: a resume reads it from there)")
-      .option("--max-pages <n>", "Bound the crawl to the first N pages of the scan list (a bounded crawl never reports legacy candidates)", (v) => Number(v))
+      .option("--max-pages <n>", "Bound the crawl to the first N pages of the scan list (a bounded crawl never reports legacy candidates). Stored in site-index.json: a resume stays bounded unless --full", (v) => Number(v))
+      .option("--full", "On a resume, drop the stored --max-pages bound and crawl the whole scan list")
       .option("--rate <pages/min>", "Pages started per minute across all workers (default 6)", (v) => Number(v), 6)
       .option("--parallel <n>", "Pages in flight, 1-2", (v) => Number(v), 1)
       .option("--every <n>", "Flush, merge the plan and emit index-progress every N pages", (v) => Number(v), 10)
       .option("--status", "Print the index state as one JSON line and exit")
-      .option("--stop", "Stop the running crawler (it flushes first) and exit")
+      .option("--stop", "Stop the running crawler (SIGTERM, flushes first; SIGKILL after 20 s if it is hung) and exit")
       .option("--remerge", "Re-apply the index on disk to the plan (section keys, aliases, file-derived keys) without crawling, and exit")
       .action(async (opts) => {
         if (opts.status) process.exit(siteIndexStatus(opts.dir));
         if (opts.remerge) process.exit(siteIndexRemerge(opts.dir));
-        if (opts.stop) process.exit(siteIndexStop(opts.dir));
+        if (opts.stop) process.exit(await siteIndexStop(opts.dir));
         process.exit(await siteIndexCommand(opts));
       }),
   );

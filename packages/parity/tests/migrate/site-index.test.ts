@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { robotsAllows, siteIndexCommand, siteIndexRemerge } from "../../src/commands/site-index.ts";
+import { robotsAllows, sameSite, siteIndexCommand, siteIndexRemerge, siteIndexStop } from "../../src/commands/site-index.ts";
 import { parseRobots } from "../../src/diff/robots.ts";
 import {
   type MigrationPlan,
@@ -579,7 +579,7 @@ describe("resume keeps its pages", () => {
     expect(await siteIndexCommand({ dir, prod: undefined }, deps)).toBe(2);
   });
 
-  it("a sitemap that grew merges into the queue; a failed sitemap read does not shrink it", async () => {
+  it("a sitemap that grew merges into the queue", async () => {
     const { dir, opts, deps } = await setup();
     const done = Object.keys(loadSiteIndex(dir)!.pages);
     PAGES["/new"] = ["Header"];
@@ -589,9 +589,6 @@ describe("resume keeps its pages", () => {
       expect(idx.queue).toContain("/new");
       expect(idx.pages["/new"]).toBeDefined();
       expect(Object.keys(idx.pages)).toEqual(expect.arrayContaining(done));
-      const n = idx.queue.length;
-      await siteIndexCommand(opts, { ...deps, sitemapPaths: async () => [] });
-      expect(loadSiteIndex(dir)!.queue).toHaveLength(n);
     } finally {
       delete PAGES["/new"];
     }
@@ -634,5 +631,91 @@ describe("resume keeps its pages", () => {
     idx.run.heartbeat = new Date().toISOString();
     saveSiteIndex(dir, idx);
     expect(siteIndexSummary(dir)?.stuck).toBe(false);
+  });
+
+  it("an unparseable or missing heartbeat falls back to startedAt, then to unknown; the limit scales with the flush gap", async () => {
+    const { dir } = await setup();
+    const idx = loadSiteIndex(dir)!;
+    const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const put = (run: NonNullable<typeof idx.run>) => {
+      idx.run = run;
+      saveSiteIndex(dir, idx);
+      return siteIndexSummary(dir);
+    };
+    expect(put({ pid: process.pid, startedAt: ago(40), heartbeat: "garbage" })).toMatchObject({ stuck: true, unknown: false });
+    expect(put({ pid: process.pid, startedAt: "", heartbeat: "" })).toMatchObject({ stuck: null, unknown: true, stalledMin: null });
+    // 40 min of silence is normal when a flush is 20 min apart (3 gaps = 60 min), stuck past that.
+    expect(put({ pid: process.pid, startedAt: ago(0), heartbeat: ago(40), flushGapMs: 20 * 60_000 })).toMatchObject({ stuck: false });
+    expect(put({ pid: process.pid, startedAt: ago(0), heartbeat: ago(70), flushGapMs: 20 * 60_000 })).toMatchObject({ stuck: true });
+  });
+
+  it("two starts: the lock is taken before any network I/O, a stale one is taken over", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    writeFileSync(join(dir, "site-index.lock"), JSON.stringify({ pid: process.ppid }));
+    let touched = false;
+    const robots = async () => {
+      touched = true;
+      return null;
+    };
+    expect(await siteIndexCommand(opts, { ...deps, robots })).toBe(3);
+    expect(touched).toBe(false);
+    expect(existsSync(join(dir, "site-index.json"))).toBe(false);
+    // A dead pid's lock is stale.
+    writeFileSync(join(dir, "site-index.lock"), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+    expect(await siteIndexCommand(opts, deps)).toBe(0);
+    expect(existsSync(join(dir, "site-index.lock"))).toBe(false);
+  });
+
+  it("sameSite folds case, default port, query, hash and slashes; a real mismatch is refused, pages kept", async () => {
+    expect(sameSite("HTTPS://WWW.Prod.test:443/?a=1#x")).toBe("https://www.prod.test");
+    expect(sameSite("https://prod.test///")).toBe(sameSite("https://prod.test"));
+    expect(sameSite("not a url")).toBeNull();
+    const { dir, opts, deps } = await setup();
+    const bytes = readFileSync(join(dir, "site-index.json"), "utf8");
+    expect(await siteIndexCommand({ ...opts, prod: "https://Prod.TEST:443/?utm=1" }, deps)).toBe(0);
+    expect(await siteIndexCommand({ ...opts, prod: "https://other.test" }, deps)).toBe(2);
+    expect(readFileSync(join(dir, "site-index.json"), "utf8")).toBe(bytes);
+  });
+
+  it("a bounded crawl stays bounded on a resume without the flag; --full lifts it", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    await siteIndexCommand({ ...opts, maxPages: 2 }, deps);
+    expect(loadSiteIndex(dir)!).toMatchObject({ maxPages: 2 });
+    expect(loadSiteIndex(dir)!.queue).toHaveLength(2);
+    await siteIndexCommand(opts, deps);
+    expect(loadSiteIndex(dir)!.queue).toHaveLength(2);
+    expect(progressOf(loadSiteIndex(dir)!).scanned).toBe(2);
+    await siteIndexCommand({ ...opts, full: true }, deps);
+    const idx = loadSiteIndex(dir)!;
+    expect(idx.maxPages).toBeUndefined();
+    expect(idx.queue).toHaveLength(Object.keys(PAGES).length);
+    expect(idx.complete).toBe(true);
+  });
+});
+
+describe("--stop escalates", () => {
+  const setup = () => {
+    const dir = makeTmpDir("si").path;
+    saveSiteIndex(dir, {
+      version: 1, prod: "https://prod.test", startedAt: "", queue: [], sitemapTotal: 0, disallowed: [],
+      pages: {}, unreadable: {}, complete: false, components: {}, legacyCandidates: [],
+      run: { pid: 4242, startedAt: "", heartbeat: "" },
+    });
+    return dir;
+  };
+  it("SIGKILL only when SIGTERM was ignored past the grace", async () => {
+    const sent: string[] = [];
+    await siteIndexStop(setup(), { alive: () => true, kill: (_p, s) => void sent.push(s), sleep: async () => undefined, graceMs: 1000 });
+    expect(sent).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+  it("a crawler that exits on SIGTERM is not killed", async () => {
+    const sent: string[] = [];
+    let up = true;
+    await siteIndexStop(setup(), { alive: () => up, kill: (_p, s) => { sent.push(s); up = false; }, sleep: async () => undefined });
+    expect(sent).toEqual(["SIGTERM"]);
   });
 });

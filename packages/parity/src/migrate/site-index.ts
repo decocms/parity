@@ -53,8 +53,14 @@ export interface SiteIndex {
   legacyCandidates: string[];
   /** Crawled templates with no plan component located on them: not added to the plan (nothing to port from), counted here. */
   unlocatedTemplates?: number;
-  /** The live process, so a second one is not started and a resume knows whether to restart. */
-  run?: { pid: number; startedAt: string; heartbeat: string };
+  /** The `--max-pages` cut, kept so a resume without the flag stays bounded instead of becoming a full crawl. */
+  maxPages?: number;
+  /**
+   * The live process, so a second one is not started and a resume knows whether to restart.
+   * `flushGapMs` is how long a healthy crawler goes between heartbeats (`--every` pages at the
+   * crawl rate): the heartbeat only moves on a flush, so "stuck" has to scale with it.
+   */
+  run?: { pid: number; startedAt: string; heartbeat: string; flushGapMs?: number };
 }
 
 const MAX_PAGES_LISTED = 50;
@@ -396,14 +402,28 @@ export function siteIndexSummary(dir: string, now = Date.now()) {
   // a per-run window if the ETA misleads after restarts.
   const etaMin =
     running && p.scanned > 0 && mins > 0 && left > 0 ? Math.ceil(left / (p.scanned / mins)) : null;
-  // A live pid that has not flushed in a long while is hung (a render that never returns), not slow:
-  // the heartbeat moves every `--every` pages, ~100s at the default rate.
-  const stalledMin = running && index.run ? (now - Date.parse(index.run.heartbeat)) / 60_000 : 0;
+  // A live pid that has not flushed in a long while is hung (a render that never returns), not slow.
+  // The heartbeat moves only on a flush, every `--every` pages, so the limit is 3 flush gaps when
+  // that is longer than the fixed floor. A missing or unparseable heartbeat falls back to startedAt;
+  // with neither, nothing can be said: `unknown`, never a healthy `false`.
+  let stalledMin: number | null = 0;
+  let stuck: boolean | null = false;
+  if (running && index.run) {
+    const at = [index.run.heartbeat, index.run.startedAt].map((t) => Date.parse(t)).find((t) => !Number.isNaN(t));
+    if (at === undefined) {
+      stalledMin = null;
+      stuck = null;
+    } else {
+      stalledMin = (now - at) / 60_000;
+      stuck = stalledMin > Math.max(STUCK_MIN, (3 * (index.run.flushGapMs ?? 0)) / 60_000);
+    }
+  }
   return {
     ...p,
     running,
-    stuck: stalledMin > STUCK_MIN,
-    stalledMin: Math.round(stalledMin),
+    stuck,
+    unknown: stuck === null,
+    stalledMin: stalledMin === null ? null : Math.round(stalledMin),
     complete: index.complete,
     bounded: index.sitemapTotal > index.queue.length,
     unreadable: Object.keys(index.unreadable).filter((u) => !(u in index.pages)).length,

@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import chalk from "chalk";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { type ParsedRobots, fetchRobots, parseRobots } from "../diff/robots.ts";
@@ -43,6 +44,8 @@ export interface SiteIndexOptions {
   /** Optional on a resume: the site-index.json knows it. */
   prod?: string;
   maxPages?: number;
+  /** On a resume: drop the stored `--max-pages` bound and crawl the whole scan list. */
+  full?: boolean;
   /** Pages started per minute, across all workers. Default 6. */
   rate?: number;
   /** Pages in flight, 1 or 2. */
@@ -112,7 +115,58 @@ async function readPage(
   return { kind: classifyPath(path), scannedAt: at, sections };
 }
 
-const sameSite = (u: string) => u.trim().replace(/\/+$/, "");
+/**
+ * One crawl per site, however the URL is spelled: host case, a default port, a query or fragment
+ * and trailing slashes are not a different site. null = not a URL.
+ */
+export const sameSite = (u: string): string | null => {
+  try {
+    const x = new URL(u.trim());
+    return `${x.origin}${x.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+};
+
+const LOCK = "site-index.lock";
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+const readLockPid = (dir: string): number | null => {
+  try {
+    return (JSON.parse(readFileSync(join(dir, LOCK), "utf8")) as { pid?: number }).pid ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Take the per-migration lock with O_EXCL before any network I/O: the pid in site-index.json is
+ * written only after robots, sitemap and the browser launch, and two near-simultaneous starts both
+ * passed `isRunning` in that gap. A lock held by a dead pid (or ours) is stale and taken over.
+ */
+function claimLock(dir: string): boolean {
+  const body = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+  for (let i = 0; i < 2; i++) {
+    try {
+      writeFileSync(join(dir, LOCK), body, { flag: "wx" });
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const pid = readLockPid(dir);
+      if (pid && pid !== process.pid && alive(pid)) return false;
+      try {
+        unlinkSync(join(dir, LOCK));
+      } catch {}
+    }
+  }
+  return false;
+}
 
 const toPath = (u: string, base: string) => {
   try {
@@ -127,6 +181,26 @@ export async function siteIndexCommand(
   opts: SiteIndexOptions,
   deps: SiteIndexDeps = {},
 ): Promise<number> {
+  mkdirSync(opts.dir, { recursive: true });
+  if (!claimLock(opts.dir)) {
+    console.error(
+      chalk.red(
+        `A site index crawl is already running (pid ${readLockPid(opts.dir) ?? "?"}). One per migration.`,
+      ),
+    );
+    return 3;
+  }
+  try {
+    return await crawl(opts, deps);
+  } finally {
+    // Only our own lock: a failed claim never reaches here.
+    try {
+      unlinkSync(join(opts.dir, LOCK));
+    } catch {}
+  }
+}
+
+async function crawl(opts: SiteIndexOptions, deps: SiteIndexDeps): Promise<number> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const every = Math.max(1, opts.every ?? 10);
@@ -137,9 +211,23 @@ export async function siteIndexCommand(
   let index = loadSiteIndex(opts.dir);
   // The restart command may omit --prod (the state knows it), and "https://x.com" is the crawl that
   // "https://x.com/" started: a string compare reset a 1000-page crawl to zero over a slash.
-  const prod = sameSite(opts.prod ?? index?.prod ?? "");
-  if (!prod) {
+  const given = opts.prod ?? index?.prod;
+  if (!given) {
     console.error(chalk.red("--prod <url> is required (no site-index.json to read it from)."));
+    return 2;
+  }
+  const prod = sameSite(given);
+  if (!prod) {
+    console.error(chalk.red(`--prod ${given} is not a URL.`));
+    return 2;
+  }
+  // A different site is refused, not restarted: starting over would wipe the pages already read.
+  if (index && sameSite(index.prod) !== prod) {
+    console.error(
+      chalk.red(
+        `site-index.json belongs to ${index.prod}, not ${prod}. Delete it to start a new crawl; refusing to overwrite its pages.`,
+      ),
+    );
     return 2;
   }
   if (index?.run && index.run.pid !== process.pid && isRunning(index)) {
@@ -171,22 +259,24 @@ export async function siteIndexCommand(
       Number.POSITIVE_INFINITY,
     ).paths;
   };
-  if (index && sameSite(index.prod) === prod && !opts.maxPages) {
+  if (index) {
     // A resume: the sitemap moves a little between runs. Append what is new, never touch `pages`
-    // or `unreadable`. A failed sitemap read (empty list) must not shrink the crawl.
+    // or `unreadable`; the queue only grows, so a failed sitemap read cannot shrink the crawl.
+    // The `--max-pages` cut is kept: a resume without the flag must not turn a bounded crawl into
+    // a full one. `--full` lifts it, an explicit `--max-pages` replaces it.
+    if (opts.full) index.maxPages = undefined;
+    else if (opts.maxPages) index.maxPages = opts.maxPages;
+    const cap = index.maxPages ?? Number.POSITIVE_INFINITY;
     const all = await scanList();
-    if (all.length > 0) {
-      const have = new Set(index.queue);
-      const gone = new Set(index.disallowed);
-      for (const p of all) {
-        if (have.has(p) || gone.has(p)) continue;
-        if (robotsAllows(robots, p)) index.queue.push(p);
-        else index.disallowed.push(p);
-      }
-      index.sitemapTotal = Math.max(index.sitemapTotal, index.queue.length + index.disallowed.length);
+    const have = new Set(index.queue);
+    const gone = new Set(index.disallowed);
+    for (const p of all) {
+      if (have.has(p) || gone.has(p)) continue;
+      if (!robotsAllows(robots, p)) index.disallowed.push(p);
+      else if (index.queue.length < cap) index.queue.push(p);
     }
-  }
-  if (!index || sameSite(index.prod) !== prod) {
+    index.sitemapTotal = Math.max(index.sitemapTotal, all.length);
+  } else {
     const all = await scanList();
     if (all.length === 0) {
       // Nothing to crawl is not a finished crawl.
@@ -197,6 +287,7 @@ export async function siteIndexCommand(
     index = {
       version: 1,
       prod,
+      maxPages: opts.maxPages,
       startedAt: new Date(now()).toISOString(),
       queue: allowed.slice(0, opts.maxPages ?? allowed.length),
       // The whole list, robots-blocked pages included: a cut or a block means the crawl is bounded.
@@ -243,6 +334,7 @@ export async function siteIndexCommand(
     pid: process.pid,
     startedAt: new Date(now()).toISOString(),
     heartbeat: new Date(now()).toISOString(),
+    flushGapMs: every * gap,
   };
   // Claim the file now: until the first flush (every N pages, minutes at 6/min) a live crawler was
   // invisible to --status, so a resume started a second one over it.
@@ -352,14 +444,37 @@ export function siteIndexStatus(dir: string): number {
   return 0;
 }
 
-/** `--stop`: SIGTERM the recorded crawler; it flushes and exits on its own. */
-export function siteIndexStop(dir: string): number {
+export interface StopDeps {
+  alive?: (pid: number) => boolean;
+  kill?: (pid: number, sig: NodeJS.Signals) => void;
+  sleep?: (ms: number) => Promise<void>;
+  graceMs?: number;
+}
+
+/**
+ * `--stop`: SIGTERM the recorded crawler; it flushes and exits on its own. That signal only sets a
+ * flag checked between pages, so a crawler hung inside a read never sees it: after a grace period
+ * a pid still alive gets SIGKILL (the index on disk is the last flush; a resume loses at most
+ * `--every` pages).
+ */
+export async function siteIndexStop(dir: string, deps: StopDeps = {}): Promise<number> {
+  const isAlive = deps.alive ?? alive;
+  const kill = deps.kill ?? ((pid, sig) => process.kill(pid, sig));
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const grace = deps.graceMs ?? 20_000;
   const idx = loadSiteIndex(dir);
-  if (!idx?.run || !isRunning(idx)) {
+  const pid = idx?.run?.pid ?? readLockPid(dir);
+  if (!pid || !isAlive(pid)) {
     console.log("no site index crawl is running");
     return 0;
   }
-  process.kill(idx.run.pid, "SIGTERM");
-  console.log(`stopped site index crawl (pid ${idx.run.pid})`);
+  kill(pid, "SIGTERM");
+  for (let waited = 0; waited < grace && isAlive(pid); waited += 500) await sleep(500);
+  if (isAlive(pid)) {
+    kill(pid, "SIGKILL");
+    console.log(`site index crawl (pid ${pid}) ignored SIGTERM for ${grace / 1000}s: killed`);
+    return 0;
+  }
+  console.log(`stopped site index crawl (pid ${pid})`);
   return 0;
 }
