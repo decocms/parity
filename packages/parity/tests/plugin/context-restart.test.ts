@@ -82,6 +82,7 @@ describe("decideRestart — drain then restart", () => {
   it("above the threshold with an agent in flight: starts the drain, restarts nothing", () => {
     const r = d();
     expect(r).toMatchObject({ action: "drain", loop: { drainForRestart: true, drainTurns: 0 } });
+    expect(r.loop.drainAt).toBeGreaterThan(Date.now() - 5000); // always set: the forced restart's freshness anchor
   });
   it("false-positive fixture: a small context never drains", () => {
     expect(d({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "agents-running" });
@@ -112,15 +113,75 @@ describe("decideRestart — drain then restart", () => {
     ).toBe("drained");
   });
   it("hard cap: far above the threshold after enough drain turns, restart with agents in flight", () => {
-    const loop = { drainForRestart: true, drainTurns: 2, drainAt: T };
+    const now = Date.now();
+    const loop = { drainForRestart: true, drainTurns: 2, drainAt: now - 1000 };
+    const handoverMtimeMs = now; // written after the drain began
     expect(d({ loop, contextNow: 200_000 }).reason).toBe("draining"); // not 1.5x yet
-    expect(d({ loop, contextNow: 240_000 })).toMatchObject({
+    expect(d({ loop, contextNow: 240_000, handoverMtimeMs })).toMatchObject({
       action: "restart",
       reason: "drain-cap",
       loop: { drainForRestart: false },
     });
     // fewer than N turns: keep draining
     expect(d({ loop: { ...loop, drainTurns: 0 }, contextNow: 240_000 }).reason).toBe("draining");
+  });
+  it("forced restart needs a handover written after the drain began: a stale one or no drainAt is not fresh", () => {
+    const now = Date.now();
+    const forced = { drainForRestart: true, drainTurns: 2 };
+    const f = (loop: object, handoverMtimeMs: number | null) =>
+      d({ loop: { ...forced, ...loop }, contextNow: 240_000, handoverMtimeMs });
+    expect(f({ drainAt: now - 1000 }, now - 60_000).action).toBe("block"); // older than the drain
+    expect(f({ drainAt: now - 1000, handoverAskedRound: 3 }, now - 60_000)).toMatchObject({
+      action: "skip",
+      reason: "handover-stale",
+    });
+    expect(f({}, now).action).toBe("block"); // no drainAt: nothing to be newer than
+    expect(f({ drainAt: now - 1000 }, now).action).toBe("restart");
+  });
+  it("deadlock path: a drain flag found in a skipped round, or one that did not advance, is cleared", () => {
+    const cleared = { drainForRestart: false, drainTurns: 0 };
+    const drained = [{ type: "commit", ts: at(0) }, ...stops]; // nothing in flight
+    expect(d({ events: drained, loop: { drainForRestart: true, skippedRound: 3 } })).toMatchObject({
+      action: "none",
+      reason: "skipped-this-round",
+      loop: cleared,
+    });
+    expect(d({ loop: { drainForRestart: true, restartRound: 3 } })).toMatchObject({
+      reason: "round-not-advanced",
+      loop: cleared,
+    });
+    expect(d({ resumerWaiting: true, loop: { drainForRestart: true } })).toMatchObject({
+      reason: "usage-limit-pause",
+      loop: cleared,
+    });
+  });
+  it("a skipped round never starts a drain", () => {
+    expect(d({ loop: { skippedRound: 3 } })).toMatchObject({ action: "none", reason: "skipped-this-round" });
+  });
+  it("early returns that keep the drain count the turn, and the timeout clears it", () => {
+    const loop = { drainForRestart: true, drainTurns: 4, drainAt: Date.now() - 1000 };
+    expect(d({ contextNow: null, loop })).toMatchObject({ reason: "agents-running", loop: { drainTurns: 5 } });
+    const drained = [{ type: "commit", ts: at(0) }, ...stops];
+    expect(d({ events: drained, jobsLive: true, loop })).toMatchObject({
+      reason: "job-running",
+      loop: { drainTurns: 5 },
+    });
+    const timedOut = d({ contextNow: null, loop: { ...loop, drainTurns: 12 } });
+    expect(timedOut).toMatchObject({
+      action: "skip",
+      reason: "drain-timeout",
+      loop: { drainForRestart: false, drainTurns: 0, skippedRound: 3 },
+    });
+    expect(d({ contextNow: null, loop: { ...loop, drainAt: Date.now() - 31 * 60_000 } }).reason).toBe(
+      "drain-timeout",
+    );
+  });
+  it("context mode, nothing in flight, above the threshold, mid-round: restarts at once", () => {
+    const s = state({ phase: "fix" }, { contextRestart: { mode: "context", contextTokens: 150000 } });
+    const go = (p: Record<string, unknown>) => run({ state: s, loop: { restartRound: 1 }, ...p });
+    expect(go({})).toMatchObject({ action: "restart", reason: "round-boundary" });
+    expect(go({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "mid-round" });
+    expect(go({ contextNow: null })).toMatchObject({ action: "none", reason: "mid-round" });
   });
   it("falling back under the threshold, or a skipped restart, clears the flag", () => {
     const loop = { drainForRestart: true };
@@ -457,6 +518,51 @@ describe("the Stop hook, end to end with fake binaries", () => {
       reason: "dialog-open",
     });
     expect(existsSync(log)).toBe(false);
+  });
+
+  describe("a drain, through the real hook", () => {
+    const busy = () => [
+      { ts: new Date(Date.now() - 60_000).toISOString(), type: "commit" },
+      { ts: new Date(Date.now() - 59_000).toISOString(), type: "round-summary", round: 2 },
+      { ts: new Date().toISOString(), type: "agent-start", id: "x", session: "s1" },
+    ];
+    const ctxState = () => state({ phase: "fix" }, { contextRestart: { mode: "context", contextTokens: 150000 } });
+    const stop = (dir: string, extra: object) => {
+      const tp = join(dir, "t.jsonl");
+      writeFileSync(
+        tp,
+        `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 200000 } } })}\n`,
+      );
+      return execFileSync("node", [hook], {
+        input: JSON.stringify({ hook_event_name: "Stop", cwd: dir, session_id: "s1", transcript_path: tp, ...extra }),
+        cwd: dir,
+        env: { PATH: process.env.PATH ?? "" },
+      }).toString();
+    };
+    const loopOf = (pd: string) => JSON.parse(readFileSync(join(pd, "loop.json"), "utf8"));
+
+    it("background-work stop: the drain block marks the loop continued, so the re-entry is not foreign", () => {
+      const { dir, pd } = setup(ctxState(), { events: busy() });
+      const bg = { background_tasks: [{ id: "b1", status: "running" }] };
+      const out = JSON.parse(stop(dir, bg));
+      expect(out.reason).toContain("parity context drain");
+      expect(loopOf(pd)).toMatchObject({ drainForRestart: true, continued: true });
+      // the re-entry of our own block: still draining, not "foreign-reentry"
+      stop(dir, { ...bg, stop_hook_active: true });
+      expect(events(pd).filter((e) => e.reason === "foreign-reentry")).toEqual([]);
+    });
+
+    it("while draining, a continuation carries the drain instruction, never 'then dispatch'", () => {
+      const { dir, pd } = setup(ctxState(), { events: busy() });
+      writeFileSync(
+        join(pd, "loop.json"),
+        JSON.stringify({ restartRound: 1, drainForRestart: true, drainTurns: 0, drainAt: Date.now() }),
+      );
+      const out = JSON.parse(stop(dir, {}));
+      expect(out.reason).toContain("parity context drain");
+      expect(out.reason).not.toContain("then dispatch");
+      expect(loopOf(pd).drainTurns).toBe(1);
+    });
   });
 
   it("neither tmux nor a claude binary: skip event, the loop continues as before", () => {

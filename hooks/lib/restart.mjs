@@ -26,6 +26,9 @@ export const HANDOVER = "rounds/handover.md";
 // threshold for DRAIN_HARD_TURNS stops, restart anyway: their work lives in worktrees/PRs.
 export const DRAIN_HARD_FACTOR = 1.5;
 export const DRAIN_HARD_TURNS = 3;
+// A drain that has not ended after this many stops, or this long, is abandoned (skip, flag cleared).
+export const DRAIN_MAX_TURNS = 12;
+export const DRAIN_MAX_MS = 30 * 60_000;
 // Events that make an already written handover out of date.
 export const HANDOVER_STALE_EVENTS = new Set(["commit", "phase-change", "score"]);
 
@@ -82,7 +85,13 @@ export function lastWorkEventMs(events) {
  * @param {number|null} p.handoverMtimeMs null = no handover file
  * @param {number|null} p.contextNow      main thread context entering its last turn, null = unreadable
  * @param {{tmux:boolean, headless:boolean}} p.env  which restart paths this environment offers
- * @returns {{action:"none"|"block"|"restart"|"skip", reason:string, via?:string, loop?:object}}
+ * @returns {{action:"none"|"drain"|"block"|"restart"|"skip", reason:string, via?:string, loop?:object}}
+ *   `loop` is merged into loop.json. Reasons: off, usage-limit-pause, round-not-advanced,
+ *   skipped-this-round, drain-timeout (skip), drain-started (drain), draining, below-threshold,
+ *   mid-round, agents-running, job-running, context-unreadable (skip), handover-requested (block),
+ *   handover-missing / handover-stale / no-tmux-and-no-claude-binary (skip), and for a restart
+ *   round-boundary | drained | drain-cap. While `loop.drainForRestart` was set, every "none" either
+ *   clears it or (draining, agents-running, job-running) counts the turn in `drainTurns`.
  */
 export function decideRestart({
   state,
@@ -105,64 +114,79 @@ export function decideRestart({
   const fwup = state.kind === "framework-upgrade";
   const round = fwup ? events.filter((e) => e.type === "agent-stop").length : (state.round ?? 0);
   const prev = loop ?? {};
-  const none = (reason) => ({ action: "none", reason });
+  const draining = prev.drainForRestart === true;
+  // Any give-up or restart ends the drain: a flag left set would block admission for ever.
+  const undrain = { drainForRestart: false, drainTurns: 0 };
+  // Every return while draining either clears the flag or counts the turn: an early
+  // return that did neither left it set for ever (a drain begun in a round that was
+  // already skipped, a pause, a round that did not advance).
+  const turns = (prev.drainTurns ?? 0) + 1;
+  const none = (reason, keepDraining = false) => ({
+    action: "none",
+    reason,
+    ...(draining ? { loop: keepDraining ? { drainTurns: turns } : undrain } : {}),
+  });
+  const skip = (reason) => ({ action: "skip", reason, loop: { skippedRound: round, ...undrain } });
 
   if (cfg.mode === "off") return none("off");
   if (resumerWaiting) return none("usage-limit-pause");
   // At most one restart per round: the round recorded at the last restart.
   if (round <= (prev.restartRound ?? 0)) return none("round-not-advanced");
+  // Already gave up this round: stay quiet, the run continues as before. Checked BEFORE a
+  // drain can start, or the flag would be set in a round no restart will ever come in.
+  if (prev.skippedRound === round) return none("skipped-this-round");
+  // A drain that outlives its turn or wall-clock budget is abandoned, not waited on for ever
+  // (a pause, a long job or an unreadable context all return early below).
+  if (draining && (turns > DRAIN_MAX_TURNS || (Number.isFinite(prev.drainAt) && Date.now() - prev.drainAt > DRAIN_MAX_MS)))
+    return skip("drain-timeout");
 
   const thresholded = cfg.mode === "context" || fwup;
-  const draining = prev.drainForRestart === true;
   const inflight = agentsInFlight(events, sessionId);
-  // Any give-up or restart ends the drain: a flag left set would block admission for ever.
-  const undrain = { drainForRestart: false, drainTurns: 0 };
+  const hot = thresholded && contextNow !== null && contextNow >= cfg.contextTokens;
   let forced = false;
   if (thresholded && contextNow !== null) {
-    if (contextNow < cfg.contextTokens) {
-      if (draining) return { action: "none", reason: "below-threshold", loop: undrain };
+    if (!hot) {
+      if (draining) return none("below-threshold");
     } else if (inflight > 0) {
+      // drainAt is always set here: the forced restart's freshness is measured from it.
       if (!draining)
         return {
           action: "drain",
           reason: "drain-started",
           loop: { drainForRestart: true, drainTurns: 0, drainAt: Date.now() },
         };
-      const turns = (prev.drainTurns ?? 0) + 1;
       forced = contextNow > cfg.contextTokens * DRAIN_HARD_FACTOR && turns >= DRAIN_HARD_TURNS;
       if (!forced) return { action: "none", reason: "draining", loop: { drainTurns: turns } };
     }
   }
-  // A drain started mid-round must be able to finish there: the restarted session resumes from disk.
-  if (!fwup && state.phase !== "triage" && !draining) return none("mid-round");
-  if (inflight > 0 && !forced) return none("agents-running");
-  if (jobsLive) return none("job-running");
-  // Already gave up this round: stay quiet, the run continues as before.
-  if (prev.skippedRound === round) return none("skipped-this-round");
+  // A drain started mid-round must be able to finish there: the restarted session resumes
+  // from disk. So does a context-mode run that is above the threshold with nothing in flight.
+  if (!fwup && state.phase !== "triage" && !draining && !(hot && inflight === 0)) return none("mid-round");
+  if (inflight > 0 && !forced) return none("agents-running", true);
+  if (jobsLive) return none("job-running", true);
 
   if (thresholded) {
-    if (contextNow === null)
-      return { action: "skip", reason: "context-unreadable", loop: { skippedRound: round, ...undrain } };
+    if (contextNow === null) return skip("context-unreadable");
     if (contextNow < cfg.contextTokens) return none("below-threshold");
   }
 
-  // A forced restart cannot wait for a handover newer than agents' commits that are still landing.
-  const fresh =
-    handoverMtimeMs !== null &&
-    handoverMtimeMs >= (forced ? (prev.drainAt ?? 0) : lastWorkEventMs(events));
+  // A forced restart cannot wait for a handover newer than agents' commits that are still
+  // landing, so it needs one written after the drain began (never a stale one: no drainAt
+  // means no freshness).
+  const since = forced ? (Number.isFinite(prev.drainAt) ? prev.drainAt : Number.POSITIVE_INFINITY) : lastWorkEventMs(events);
+  const fresh = handoverMtimeMs !== null && handoverMtimeMs >= since;
   if (!fresh) {
     if (prev.handoverAskedRound !== round)
-      return { action: "block", reason: "handover-requested", loop: { handoverAskedRound: round } };
-    return {
-      action: "skip",
-      reason: handoverMtimeMs === null ? "handover-missing" : "handover-stale",
-      loop: { skippedRound: round, ...undrain },
-    };
+      return {
+        action: "block",
+        reason: "handover-requested",
+        loop: { handoverAskedRound: round, ...(draining ? { drainTurns: turns } : {}) },
+      };
+    return skip(handoverMtimeMs === null ? "handover-missing" : "handover-stale");
   }
 
   const via = env.tmux ? "tmux" : env.headless ? "headless" : null;
-  if (!via)
-    return { action: "skip", reason: "no-tmux-and-no-claude-binary", loop: { skippedRound: round, ...undrain } };
+  if (!via) return skip("no-tmux-and-no-claude-binary");
   return {
     action: "restart",
     reason: forced ? "drain-cap" : draining ? "drained" : "round-boundary",
