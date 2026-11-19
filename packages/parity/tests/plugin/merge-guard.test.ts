@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,7 +12,13 @@ const REPO = "deco-sites/acme";
 const SHA = "abc123";
 
 /** A run on branch v8 whose log has `events`, and a fake `gh` that answers `pr view` with `view`. */
-function run(command: string, events: object[], view: object = { state: "OPEN", baseRefName: "v8", headRefOid: SHA }) {
+/** `parity`: a fake `route check` that exits `code`, printing `out`; on 0/1 it appends a route-check event like the real one. */
+function run(
+  command: string,
+  events: object[],
+  view: object = { state: "OPEN", baseRefName: "v8", headRefOid: SHA },
+  parity: { code: number; out?: object } = { code: 2 },
+) {
   const dir = mkdtempSync(join(tmpdir(), "parity-merge-"));
   mkdirSync(join(dir, ".parity"));
   writeFileSync(
@@ -23,14 +29,31 @@ function run(command: string, events: object[], view: object = { state: "OPEN", 
   const bin = mkdtempSync(join(tmpdir(), "gh-"));
   writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(view)}'\n`);
   chmodSync(join(bin, "gh"), 0o755);
+  const ev = join(dir, ".parity", "events.jsonl");
+  const line = JSON.stringify({ type: "route-check", pr: "107", headSha: SHA, verdict: parity.code === 0 ? "ok" : "missing" });
+  writeFileSync(
+    join(bin, "parity"),
+    `#!/bin/sh\n${parity.code < 2 ? `echo '${line}' >> ${ev}\n` : ""}echo '${JSON.stringify(parity.out ?? {})}'\nexit ${parity.code}\n`,
+  );
+  chmodSync(join(bin, "parity"), 0o755);
   const stdout = execFileSync("node", [script], {
     input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: dir }),
     cwd: dir,
     encoding: "utf8",
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
+  last = { stdout, events: readFileSync(ev, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) };
   return stdout ? JSON.parse(stdout).hookSpecificOutput.permissionDecision : undefined;
 }
+let last: { stdout: string; events: object[] } = { stdout: "", events: [] };
+const reason = (c: string, p: { code: number; out?: object } = { code: 2 }) => {
+  run(c, [], undefined, p);
+  return JSON.parse(last.stdout).hookSpecificOutput.permissionDecisionReason as string;
+};
+const eventsOf = (c: string, p: { code: number }) => {
+  run(c, [], undefined, p);
+  return last.events;
+};
 const ok = (pr: string, verdict = "ok", headSha: string | undefined = SHA) => ({ type: "route-check", card: "C", pr, headSha, missing: [], verdict });
 const M = `--repo ${REPO}`;
 
@@ -69,7 +92,20 @@ describe("merge guard (PreToolUse Bash)", () => {
     expect(run("grep -rn 'gh pr merge --admin' skills", [ok("107")])).toBeUndefined();
   });
   it("needs an explicit --repo: without it gh merges the cwd's repo, not target.repo", () => {
-    expect(run("gh pr merge 107 --squash", [ok("107")])).toBeUndefined();
+    expect(run("gh pr merge 107 --squash", [ok("107")])).toBe("deny");
+    expect(reason("gh pr merge 107 --squash")).toContain(`gh pr merge 107 --squash --repo ${REPO}`);
+  });
+  it("runs the route check itself when none is recorded: ok allows and the event is written", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 0, out: { verdict: "ok", missing: [] } })).toBe("allow");
+    expect(eventsOf(`gh pr merge 107 --squash ${M}`, { code: 0 })).toContainEqual(expect.objectContaining({ type: "route-check", verdict: "ok", headSha: SHA }));
+  });
+  it("denies with the missing steps when the route check finds some", () => {
+    const p = { code: 1, out: { verdict: "missing", missing: [{ step: "reviewer" }, { step: "qa" }] } };
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, p)).toBe("deny");
+    expect(reason(`gh pr merge 107 --squash ${M}`, p)).toMatch(/reviewer, qa/);
+  });
+  it("gives no decision when the route check cannot judge (exit 2)", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 2 })).toBeUndefined();
   });
   it("trusts a route-check only for the head it checked", () => {
     expect(run(`gh pr merge 107 ${M}`, [ok("107", "ok", "old")])).toBeUndefined(); // pushed since

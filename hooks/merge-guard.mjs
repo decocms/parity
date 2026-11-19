@@ -10,8 +10,9 @@
 // Allowed only when ALL hold, otherwise no decision at all (the normal permission flow runs):
 //   - the command is a single `gh pr merge <n>` with only --squash|--merge|--rebase,
 //     --delete-branch and --repo <state.target.repo>; no chaining, substitution or redirect
-//   - `--repo <state.target.repo>` is explicit (gh would otherwise merge PR <n> of the cwd's repo)
-//   - the latest `route-check` event for PR <n> has verdict "ok" and its `headSha` is the PR's current head
+//   - `--repo <state.target.repo>` is explicit (gh would otherwise merge PR <n> of the cwd's repo); missing is denied with the exact command
+//   - the latest `route-check` event for PR <n> is ok for the PR's current head; if there is none the hook RUNS
+//     `parity route check` (ok allows, missing steps deny with the list, cannot-judge gives no decision)
 //   - GitHub says PR <n> is OPEN and its base is state.target.branch
 // `--admin` and `--auto` are denied outright: one bypasses the gates, the other defers the merge
 // to checks this run did not look at. Fails open to "no decision", never to allow.
@@ -69,36 +70,53 @@ for (let i = 0; i < rest.length; i++) {
   else defer(); // any other flag or argument: not ours to approve
 }
 if (!n) defer();
-// `gh pr merge 107` merges PR 107 of the CWD's repo, not target.repo: without an explicit --repo the
-// route-check/PR lookup below would be about a different PR than the one gh merges.
-if (!target_repo || target_repo.toLowerCase() !== repo.toLowerCase()) defer();
+// `gh pr merge 107` merges PR 107 of the CWD's repo, not target.repo: the route check and PR lookup below would be
+// about a different PR than the one gh merges. Say the exact command instead of leaving it to the classifier.
+if (!target_repo)
+  out("deny", `parity merge guard: add --repo; use exactly \`gh pr merge ${n} --squash --repo ${repo}\`.`);
+if (target_repo.toLowerCase() !== repo.toLowerCase()) defer();
 
-// The latest route-check for this PR decides: a later `missing` revokes an earlier ok.
-let verdict;
-let checkedSha;
+let pr;
 try {
-  const log = readFileSync(join(dirname(active.file), "events.jsonl"), "utf8").split("\n");
-  for (const l of log) {
-    try {
-      const e = JSON.parse(l);
-      if (e.type === "route-check" && String(e.pr) === n) {
-        verdict = e.verdict;
-        checkedSha = e.headSha;
-      }
-    } catch {}
-  }
+  const r = spawnSync("gh", ["pr", "view", n, "--repo", repo, "--json", "baseRefName,state,headRefOid"], { encoding: "utf8", timeout: 15000 });
+  pr = JSON.parse(r.stdout);
 } catch {
   defer();
 }
-// The ok was for one head commit: a push after the check makes it say nothing about what would merge.
-if (verdict !== "ok" || typeof checkedSha !== "string" || !checkedSha) defer();
+if (pr?.state !== "OPEN" || pr.baseRefName !== base || !pr.headRefOid) defer();
 
-try {
-  const r = spawnSync("gh", ["pr", "view", n, "--repo", repo, "--json", "baseRefName,state,headRefOid"], { encoding: "utf8", timeout: 15000 });
-  const pr = JSON.parse(r.stdout);
-  if (pr.state !== "OPEN" || pr.baseRefName !== base || pr.headRefOid !== checkedSha) defer();
-} catch {
-  defer();
+// The latest route-check for this PR decides: a later `missing` revokes an earlier ok. The ok is for one
+// head commit: a push after the check makes it say nothing about what would merge.
+const checked = () => {
+  let verdict;
+  let sha;
+  try {
+    for (const l of readFileSync(join(dirname(active.file), "events.jsonl"), "utf8").split("\n")) {
+      try {
+        const e = JSON.parse(l);
+        if (e.type === "route-check" && String(e.pr) === n) [verdict, sha] = [e.verdict, e.headSha];
+      } catch {}
+    }
+  } catch {}
+  return verdict === "ok" && sha === pr.headRefOid;
+};
+
+if (!checked()) {
+  // The policy must not depend on the orchestrator remembering to run the check (it stopped after a context
+  // restart and every merge stalled): the guard runs it. The command emits the route-check event itself.
+  const r = spawnSync("parity", ["route", "check", "--dir", active.file.replace(/migration\.json$/, ""), "--pr", n, "--json"], {
+    encoding: "utf8",
+    timeout: 60000,
+    cwd: dirname(dirname(active.file)),
+  });
+  if (r.status === 1) {
+    let missing = [];
+    try {
+      missing = JSON.parse(r.stdout).missing.map((m) => m.step);
+    } catch {}
+    out("deny", `parity merge guard: the route for PR #${n} lacks required steps: ${missing.join(", ") || "see \`parity route check\`"}. Add and run them (reason: "escalation: route-check"), then merge again.`);
+  }
+  if (r.status !== 0) defer(); // exit 2 (cannot judge), a timeout or no `parity` on PATH: no decision, never an allow
 }
 
 out("allow", `parity merge guard: route-check ok for PR #${n} and it targets ${base} of ${repo}.`);

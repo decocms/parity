@@ -1316,7 +1316,7 @@ program
   .addCommand(
     new Command("check")
       .requiredOption("--dir <dir>", "The target's .parity/")
-      .requiredOption("--card <id>", "Queue card id (or title)")
+      .option("--card <id>", "Queue card id (or title); with --pr defaults to the queue card that carries the PR")
       .option("--pr <n>", "PR number: reads `gh pr diff` and checks state.gates[<n>]")
       .option("--diff-files <file>", "A unified diff or a file list; `-` reads stdin")
       .option("--json", "Emit JSON", false)

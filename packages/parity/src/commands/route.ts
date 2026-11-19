@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { parseQueue, type RouteStep } from "../hub/queue.ts";
+import { parseQueue, prNumbers, type RouteStep } from "../hub/queue.ts";
 import { queueOf } from "../hub/queue-overlay.ts";
 
 /**
@@ -141,7 +141,8 @@ const readJson = (p: string): Json | null => {
 
 export interface RouteCheckOptions {
   dir: string;
-  card: string;
+  /** Optional with --pr: the card is the queue row that carries that PR (the merge guard has only the PR). */
+  card?: string;
   pr?: string;
   diffFiles?: string;
   json?: boolean;
@@ -163,9 +164,11 @@ function headOf(pr: string): string | undefined {
 export function routeCheckCommand(opts: RouteCheckOptions): number {
   const dir = resolve(opts.dir);
   const state = readJson(join(dir, "migration.json"));
-  const q = parseQueue(queueOf(dir, state)).find(
-    (c) => c.id === opts.card || c.title === opts.card,
-  );
+  const rows = parseQueue(queueOf(dir, state));
+  const q = opts.card
+    ? rows.find((c) => c.id === opts.card || c.title === opts.card)
+    : rows.find((c) => opts.pr && prNumbers(c.pr).includes(Number(opts.pr)));
+  const card = opts.card ?? q?.id ?? `pr-${opts.pr}`;
   let route = q?.route;
   if (!route?.length) {
     // The route is re-emitted when a step is added: the latest `card-route` wins.
@@ -174,7 +177,7 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
       for (const l of readFileSync(ev, "utf8").split("\n")) {
         try {
           const e = JSON.parse(l);
-          if (e.type === "card-route" && e.card === opts.card && Array.isArray(e.route))
+          if (e.type === "card-route" && e.card === card && Array.isArray(e.route))
             route = e.route
               .map((s: unknown) => (typeof s === "string" ? { step: s } : s))
               .filter((s: RouteStep) => s?.step);
@@ -201,7 +204,7 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   ) => {
     // The head this verdict is about: the merge guard (hooks/merge-guard.mjs) only trusts an ok for the head still on the PR.
     emitEvent(dir, "route-check", {
-      card: opts.card,
+      card,
       pr: opts.pr ?? null,
       headSha: opts.pr ? headOf(opts.pr) : undefined,
       missing: missing.map((m) => m.step),
@@ -209,11 +212,11 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
     });
     if (opts.json)
       console.log(
-        JSON.stringify({ card: opts.card, pr: opts.pr ?? null, verdict, missing, note }, null, 2),
+        JSON.stringify({ card, pr: opts.pr ?? null, verdict, missing, note }, null, 2),
       );
-    else if (verdict === "ok") console.log(`${chalk.green("✓")} route ok for ${opts.card}`);
+    else if (verdict === "ok") console.log(`${chalk.green("✓")} route ok for ${card}`);
     else if (verdict === "inconclusive")
-      console.log(`${chalk.yellow("?")} cannot judge ${opts.card}: ${note}`);
+      console.log(`${chalk.yellow("?")} cannot judge ${card}: ${note}`);
     else for (const m of missing) console.log(`${chalk.red("✗")} ${m.step}: ${m.state} (${m.why})`);
     return verdict === "ok" ? 0 : verdict === "missing" ? 1 : 2;
   };
