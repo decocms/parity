@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   diffBreadcrumbSchema,
+  diffJsonLdShape,
   diffOrganizationSchema,
   diffProductSchema,
   extractJsonLd,
+  jsonLdEntities,
 } from "../../src/diff/jsonld.ts";
 
 function html(ld: unknown): string {
@@ -168,5 +170,46 @@ describe("diffOrganizationSchema", () => {
     const d = diffOrganizationSchema(prod, cand);
     expect(d.prodPresent).toBe(true);
     expect(d.candPresent).toBe(false);
+  });
+});
+
+describe("diffJsonLdShape", () => {
+  const ents = (ld: unknown) => jsonLdEntities(html(ld));
+  const graph = {
+    "@graph": [
+      { "@type": "BreadcrumbList", itemListElement: [] },
+      { "@type": "Product", name: "A", sku: "1", brand: "B" },
+    ],
+  };
+
+  it("floor: the fixture parses to entities in document order", () => {
+    expect(ents(graph).map((e) => e.types[0])).toEqual(["BreadcrumbList", "Product"]);
+  });
+
+  it("false positive: same graph with keys reordered inside an object is clean", () => {
+    const reordered = {
+      "@graph": [
+        { itemListElement: [], "@type": "BreadcrumbList" },
+        { brand: "B", sku: "1", name: "A", "@type": "Product" },
+      ],
+    };
+    expect(diffJsonLdShape(ents(graph), ents(reordered))).toEqual({
+      missingTypes: [],
+      orderOnly: false,
+      missingKeys: [],
+    });
+  });
+
+  it("flags a missing type, a missing key and an order-only difference separately", () => {
+    const noBreadcrumb = { "@type": "Product", name: "A", sku: "1" };
+    const d = diffJsonLdShape(ents(graph), ents(noBreadcrumb));
+    expect(d.missingTypes).toEqual(["BreadcrumbList"]);
+    expect(d.missingKeys).toEqual([{ type: "Product", key: "brand" }]);
+    const swapped = { "@graph": [...graph["@graph"]].reverse() };
+    expect(diffJsonLdShape(ents(graph), ents(swapped)).orderOnly).toBe(true);
+  });
+
+  it("no JSON-LD on prod means nothing to judge", () => {
+    expect(diffJsonLdShape([], ents(graph)).missingKeys).toEqual([]);
   });
 });

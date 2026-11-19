@@ -55,6 +55,77 @@ function collectByType(obj: JsonLdObject, out: Map<string, JsonLdObject[]>): voi
   }
 }
 
+/** One JSON-LD entity with the types it declares, in document order (`@graph` members included). */
+export interface JsonLdEntity {
+  types: string[];
+  obj: JsonLdObject;
+}
+
+export function jsonLdEntities(html: string): JsonLdEntity[] {
+  const out: JsonLdEntity[] = [];
+  const walk = (obj: JsonLdObject) => {
+    const t = obj["@type"];
+    const types = (Array.isArray(t) ? t : [t]).filter((x): x is string => typeof x === "string");
+    if (types.length > 0) out.push({ types, obj });
+    const graph = obj["@graph"];
+    if (Array.isArray(graph))
+      for (const g of graph) if (g && typeof g === "object") walk(g as JsonLdObject);
+  };
+  try {
+    const $ = cheerio.load(html);
+    $('script[type="application/ld+json"]').each((_, el) => {
+      try {
+        const parsed = JSON.parse($(el).text()) as JsonLdObject | JsonLdObject[];
+        for (const item of Array.isArray(parsed) ? parsed : [parsed])
+          if (item && typeof item === "object") walk(item);
+      } catch {
+        /* invalid JSON-LD */
+      }
+    });
+  } catch {
+    /* ignore */
+  }
+  return out;
+}
+
+export interface JsonLdShapeDiff {
+  /** Types prod declares that cand never does. */
+  missingTypes: string[];
+  /** Same multiset of types, different order — crawlers read the graph, not its order. */
+  orderOnly: boolean;
+  /** Per type present on both sides: keys prod's first entity has and cand's lacks. Key order is ignored. */
+  missingKeys: Array<{ type: string; key: string }>;
+}
+
+/**
+ * Compares the shape of two JSON-LD graphs: which types exist, in what sequence, and which keys each
+ * type carries. Key order inside an object never counts (sets, not lists). Values are not compared —
+ * `diffProductSchema` owns those. No entities on prod = nothing to judge, so every field stays empty.
+ */
+export function diffJsonLdShape(prod: JsonLdEntity[], cand: JsonLdEntity[]): JsonLdShapeDiff {
+  const out: JsonLdShapeDiff = { missingTypes: [], orderOnly: false, missingKeys: [] };
+  if (prod.length === 0) return out;
+  const prodSeq = prod.flatMap((e) => e.types);
+  const candSeq = cand.flatMap((e) => e.types);
+  out.missingTypes = [...new Set(prodSeq.filter((t) => !candSeq.includes(t)))];
+  out.orderOnly =
+    out.missingTypes.length === 0 &&
+    prodSeq.length === candSeq.length &&
+    prodSeq.some((t, i) => t !== candSeq[i]);
+  const keysOf = (es: JsonLdEntity[], type: string) =>
+    new Set(
+      Object.keys(es.find((e) => e.types.includes(type))?.obj ?? {}).filter(
+        (k) => !k.startsWith("@"),
+      ),
+    );
+  for (const type of new Set(prodSeq)) {
+    if (!candSeq.includes(type)) continue;
+    const c = keysOf(cand, type);
+    for (const key of keysOf(prod, type)) if (!c.has(key)) out.missingKeys.push({ type, key });
+  }
+  return out;
+}
+
 export interface ProductSchemaDiff {
   bothPresent: boolean;
   prodOnly: boolean;

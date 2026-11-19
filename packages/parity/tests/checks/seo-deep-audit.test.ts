@@ -157,6 +157,36 @@ describe("seoDeepAudit", () => {
     expect(r.issues.find((i) => i.id.includes("jsonld-product-missing"))?.severity).toBe("high");
   });
 
+  it("JSON-LD key order is not a finding; a lost key is one issue per key", async () => {
+    ({ restore } = mockFetch({
+      "/robots.txt": { status: 404, body: "" },
+      "/sitemap.xml": { status: 404, body: "" },
+    }));
+    const run = async (candLd: string) => {
+      const candHtml = HTML_OK.replace(
+        /<script type="application\/ld\+json">[^<]+<\/script>/,
+        `<script type="application/ld+json">${candLd}</script>`,
+      );
+      return seoDeepAudit(
+        makeContext({
+          prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", html: HTML_OK })],
+          candPages: [makePageCapture({ url: "https://x.com/", side: "cand", html: candHtml })],
+        }),
+      );
+    };
+    const reordered = await run(
+      '{"description":"d","brand":"b","image":"i","offers":{"availability":"InStock","priceCurrency":"BRL","price":100},"sku":"1","name":"P","@type":"Product"}',
+    );
+    expect(reordered.issues.filter((i) => i.id.startsWith("seo:jsonld"))).toEqual([]);
+    const lost = await run(
+      '{"@type":"Product","name":"P","sku":"1","offers":{"price":100,"priceCurrency":"BRL","availability":"InStock"},"image":"i"}',
+    );
+    expect(lost.issues.filter((i) => i.id.startsWith("seo:jsonld-key")).map((i) => i.id)).toEqual([
+      "seo:jsonld-key:Product.brand:/::mobile",
+      "seo:jsonld-key:Product.description:/::mobile",
+    ]);
+  });
+
   it("data.seo carries SeoSummary structure (pages, robotsTxt, sitemap)", async () => {
     ({ restore } = mockFetch({
       "/robots.txt": { status: 200, body: ROBOTS_OK },
