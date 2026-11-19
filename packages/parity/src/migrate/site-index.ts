@@ -61,6 +61,9 @@ const MAX_PAGES_LISTED = 50;
 /** A page that fails this many reads stops being retried: it is reported, and it blocks `complete`. */
 export const MAX_ATTEMPTS = 3;
 
+/** Minutes without a heartbeat after which a live crawler is reported stuck. */
+const STUCK_MIN = 15;
+
 export function loadSiteIndex(dir: string): SiteIndex | null {
   const p = join(dir, SITE_INDEX_FILE);
   if (!existsSync(p)) return null;
@@ -393,9 +396,14 @@ export function siteIndexSummary(dir: string, now = Date.now()) {
   // a per-run window if the ETA misleads after restarts.
   const etaMin =
     running && p.scanned > 0 && mins > 0 && left > 0 ? Math.ceil(left / (p.scanned / mins)) : null;
+  // A live pid that has not flushed in a long while is hung (a render that never returns), not slow:
+  // the heartbeat moves every `--every` pages, ~100s at the default rate.
+  const stalledMin = running && index.run ? (now - Date.parse(index.run.heartbeat)) / 60_000 : 0;
   return {
     ...p,
     running,
+    stuck: stalledMin > STUCK_MIN,
+    stalledMin: Math.round(stalledMin),
     complete: index.complete,
     bounded: index.sitemapTotal > index.queue.length,
     unreadable: Object.keys(index.unreadable).filter((u) => !(u in index.pages)).length,

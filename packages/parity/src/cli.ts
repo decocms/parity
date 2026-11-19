@@ -1230,7 +1230,7 @@ program
         "Crawl the prod sitemap (plus routes the run touched) slowly, read each page's rendered DOM, and map components to pages in <dir>/site-index.json. Resumable (state on disk), rate-limited, honours robots.txt, never logs in. Merges discovered page->component edges and each component's `reach` into migration-plan.json additively; components never seen after a COMPLETE crawl are listed as legacy candidates for the owner, never decided. Emits index-progress events. `--status` prints one JSON line; `--stop` signals the running crawler.",
       )
       .option("--dir <path>", "The target's .parity/ (holds migration-plan.json, events.jsonl)", ".parity")
-      .option("--prod <url>", "Prod base URL")
+      .option("--prod <url>", "Prod base URL (optional when site-index.json exists: a resume reads it from there)")
       .option("--max-pages <n>", "Bound the crawl to the first N pages of the scan list (a bounded crawl never reports legacy candidates)", (v) => Number(v))
       .option("--rate <pages/min>", "Pages started per minute across all workers (default 6)", (v) => Number(v), 6)
       .option("--parallel <n>", "Pages in flight, 1-2", (v) => Number(v), 1)
@@ -1242,10 +1242,6 @@ program
         if (opts.status) process.exit(siteIndexStatus(opts.dir));
         if (opts.remerge) process.exit(siteIndexRemerge(opts.dir));
         if (opts.stop) process.exit(siteIndexStop(opts.dir));
-        if (!opts.prod) {
-          console.error("--prod <url> is required");
-          process.exit(2);
-        }
         process.exit(await siteIndexCommand(opts));
       }),
   );

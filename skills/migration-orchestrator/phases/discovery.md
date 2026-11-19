@@ -270,8 +270,12 @@ crawl, one per migration, that never blocks a phase:
 
 **On resume** (`/parity:resume` step 4, before dispatching): `runner` runs
 `parity site index --dir <target.dir>/.parity --status`. `started: false` and the phase is past
-discovery: start it as in step 1. `running: false` with `complete: false`: start it again (it
-resumes from the file). `complete: true`: leave it. **At `done` / go-live**: `runner` runs
+discovery: start it as in step 1. `running: false` with `complete: false`: start it again with
+the same command, **always with `--prod <source.prodUrl>`** read from `state.source.prodUrl`
+(it resumes from the file and merges sitemap changes into the queue; a second start while one
+is live exits 3 and touches nothing). `running: true`: do **not** restart it, even if `scanned`
+looks flat. `running: true, stuck: true` (no heartbeat for 15+ min): report it to the owner and
+`--stop` it; restart only once `--status` says `running: false`. `complete: true`: leave it. **At `done` / go-live**: `runner` runs
 `parity site index --dir <target.dir>/.parity --stop` first, so no detached job outlives the run.
 
 ### Run contract — the one confirmation

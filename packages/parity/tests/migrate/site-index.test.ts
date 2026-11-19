@@ -543,3 +543,96 @@ describe("review fixes: duplicates, keys, ids, namespace, keyless, unlocated", (
     expect(progressOf(idx)).toMatchObject({ located: 1, unseen: 1, unlocatable: 1, planned: 3 });
   });
 });
+
+describe("resume keeps its pages", () => {
+  const setup = async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    await siteIndexCommand({ ...opts, maxPages: undefined }, deps);
+    return { dir, opts, deps };
+  };
+
+  it("a trailing slash, or no --prod at all, is the same crawl; scanned pages survive", async () => {
+    const { dir, opts, deps } = await setup();
+    const idx = loadSiteIndex(dir)!;
+    idx.prod = `${opts.prod.replace(/\/+$/, "")}/`;
+    const before = Object.keys(idx.pages).length;
+    expect(before).toBeGreaterThan(0);
+    saveSiteIndex(dir, idx);
+    const calls: string[] = [];
+    const d = {
+      ...deps,
+      renderHtml: async (p: string) => {
+        calls.push(p);
+        return deps.renderHtml(p);
+      },
+    };
+    expect(await siteIndexCommand({ ...opts, prod: undefined }, d)).toBe(0);
+    expect(calls).toEqual([]);
+    expect(Object.keys(loadSiteIndex(dir)!.pages)).toHaveLength(before);
+  });
+
+  it("no --prod and no state is an error, not a crawl", async () => {
+    const dir = makeTmpDir("si").path;
+    const { deps } = base(dir);
+    expect(await siteIndexCommand({ dir, prod: undefined }, deps)).toBe(2);
+  });
+
+  it("a sitemap that grew merges into the queue; a failed sitemap read does not shrink it", async () => {
+    const { dir, opts, deps } = await setup();
+    const done = Object.keys(loadSiteIndex(dir)!.pages);
+    PAGES["/new"] = ["Header"];
+    try {
+      await siteIndexCommand(opts, { ...deps, sitemapPaths: async () => [...Object.keys(PAGES)] });
+      const idx = loadSiteIndex(dir)!;
+      expect(idx.queue).toContain("/new");
+      expect(idx.pages["/new"]).toBeDefined();
+      expect(Object.keys(idx.pages)).toEqual(expect.arrayContaining(done));
+      const n = idx.queue.length;
+      await siteIndexCommand(opts, { ...deps, sitemapPaths: async () => [] });
+      expect(loadSiteIndex(dir)!.queue).toHaveLength(n);
+    } finally {
+      delete PAGES["/new"];
+    }
+  });
+
+  it("the live pid is on disk from the first moment, so --status sees it and a second start exits 3", async () => {
+    const dir = makeTmpDir("si").path;
+    seed(dir);
+    const { opts, deps } = base(dir);
+    let seen: ReturnType<typeof siteIndexSummary> = null;
+    let second = -1;
+    await siteIndexCommand(opts, {
+      ...deps,
+      renderHtml: async (p: string) => {
+        seen ??= siteIndexSummary(dir);
+        return deps.renderHtml(p);
+      },
+    });
+    expect(seen).toMatchObject({ running: true, stuck: false });
+    // A foreign live pid in the file: the second start must leave the file byte-identical.
+    const idx = loadSiteIndex(dir)!;
+    idx.run = { pid: process.ppid, startedAt: "", heartbeat: "" };
+    saveSiteIndex(dir, idx);
+    const bytes = readFileSync(join(dir, "site-index.json"), "utf8");
+    second = await siteIndexCommand(opts, deps);
+    expect(second).toBe(3);
+    expect(readFileSync(join(dir, "site-index.json"), "utf8")).toBe(bytes);
+  });
+
+  it("a live crawler with an old heartbeat is stuck; a fresh one is not", async () => {
+    const { dir } = await setup();
+    const idx = loadSiteIndex(dir)!;
+    idx.run = {
+      pid: process.pid,
+      startedAt: "",
+      heartbeat: new Date(Date.now() - 40 * 60_000).toISOString(),
+    };
+    saveSiteIndex(dir, idx);
+    expect(siteIndexSummary(dir)).toMatchObject({ running: true, stuck: true, stalledMin: 40 });
+    idx.run.heartbeat = new Date().toISOString();
+    saveSiteIndex(dir, idx);
+    expect(siteIndexSummary(dir)?.stuck).toBe(false);
+  });
+});
