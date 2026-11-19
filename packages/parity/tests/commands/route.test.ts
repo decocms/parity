@@ -48,6 +48,24 @@ function run(route: unknown[] | undefined, diff: string, gates?: unknown) {
 }
 
 describe("parity route check", () => {
+  it("without --card the card is the queue row carrying the PR (the merge guard has only the PR)", () => {
+    writeFileSync(
+      join(tmp.path, "migration.json"),
+      JSON.stringify({
+        queue: [{ id: "c9", title: "t", pr: "107", route: STYLE_ROUTE }],
+        gates: { "107": { steps: { gate: "passed" }, qa: { mode: "deterministic", verdict: "identical" } } },
+      }),
+    );
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, cssDiff);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "log");
+    const code = routeCheckCommand({ dir: tmp.path, pr: "107", diffFiles: f, json: true });
+    expect(code, String(logged.mock.calls)).toBe(0);
+    const ev = readFileSync(join(tmp.path, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(ev.at(-1)).toMatchObject({ card: "c9", verdict: "ok" });
+  });
+
   it("css-only diff on a style route is ok", () => {
     const { code, ev } = run(STYLE_ROUTE, cssDiff);
     expect(code).toBe(0);
