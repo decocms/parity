@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { readInbox } from "./lib/inbox.mjs";
-import { applyOp, confirms, diffOverlay, ghOps, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms } from "./lib/queue-ops.mjs";
+import { applyOp, confirms, diffOverlay, ghOps, launchSync, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 const TASK = { todo: "queued", in_progress: "in-progress", in_review: "in-progress", done: "done" };
@@ -67,6 +67,8 @@ function main() {
     return ok ?? (o.op === "create" || ttyConfirms(o, output));
   });
   if (!ops.length) return;
+  // The merge is confirmed: let the full sync (listing, other cards) catch up now, detached, not at some later Stop.
+  if (ops.some((o) => o.op === "merge")) launchSync(parityDir);
 
   const events = [];
   try {

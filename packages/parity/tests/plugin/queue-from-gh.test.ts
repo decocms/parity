@@ -191,6 +191,12 @@ describe("queue-from-gh hook", () => {
     // the settled state is shared with the hub and `queue sync`
     expect(JSON.parse(readFileSync(join(dir, ".parity", "pr-state.json"), "utf8")).prs["63"].info).toMatchObject({ state: "merged" });
   });
+  it("a confirmed merge kicks a detached sync (it claims the lock); a close or an unconfirmed merge does not", () => {
+    const lock = (r: { dir: string }) => existsSync(join(r.dir, ".parity", "queue-sync.lock"));
+    expect(lock(run("gh pr merge 63 --squash", ""))).toBe(true);
+    expect(lock(run("gh pr merge 63 --auto", "", { state: "OPEN", mergedAt: null }))).toBe(false);
+    expect(lock(run("gh pr close 63", "", { state: "CLOSED", mergedAt: null }))).toBe(false);
+  });
   it("a merge the view says did not happen (--auto, refused) changes nothing", () => {
     const { state, ev } = run("gh pr merge 63 --auto", "", { state: "OPEN", mergedAt: null });
     expect(state.queue[0].status).toBe("in_review");

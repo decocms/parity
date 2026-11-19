@@ -268,3 +268,29 @@ describe("parity watch: stuck agents", () => {
     expect(openHalts(readEvents(idle.dir))).toEqual([]);
   });
 });
+
+describe("parity watch starts the queue sync (the Stop hook rarely fires in a busy run)", () => {
+  it("launches when the last sync is 5+ minutes old or absent, not before, and not without a migration", () => {
+    const s = setup();
+    const launches: string[] = [];
+    const d = (at: number) => deps({ at, launchSync: (dir) => launches.push(dir) > 0 });
+    expect(run(s, d(T0)).notes).toContain("queue sync started"); // never synced
+    expect(launches).toHaveLength(1);
+    writeFileSync(join(s.dir, "pr-state.json"), JSON.stringify({ syncedAt: T0 }));
+    run(s, d(T0 + 4 * MIN));
+    expect(launches).toHaveLength(1); // throttled
+    run(s, d(T0 + 5 * MIN));
+    expect(launches).toHaveLength(2);
+    const bare = mkdtempSync(join(tmpdir(), "parity-watch-bare-"));
+    mkdirSync(join(bare, ".parity"));
+    run({ target: bare, dir: join(bare, ".parity") }, d(T0));
+    expect(launches).toHaveLength(2); // no migration.json: nothing to sync
+  });
+
+  it("the real launcher is lock-guarded: a live lock refuses a second start", async () => {
+    const { launchQueueSync } = await import("../../src/hub/queue-sync-launch.ts");
+    const s = setup();
+    writeFileSync(join(s.dir, "queue-sync.lock"), JSON.stringify({ pid: process.pid, start: Date.now() }));
+    expect(launchQueueSync(s.dir, "/nonexistent-parity")).toBe(false);
+  });
+});

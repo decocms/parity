@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
+import { launchQueueSync } from "../hub/queue-sync-launch.ts";
+import { readDiskCache } from "../hub/pr-state.ts";
 import {
   type HaltReason,
   PROGRESS_EVENTS,
@@ -41,6 +43,8 @@ export interface WatchDeps {
   pane(session: string): string | null;
   uptimeMs(): number;
   now(): number;
+  /** Start a detached `parity queue sync` (lock-guarded); absent = never sync from this step. */
+  launchSync?(dir: string): boolean;
 }
 
 export interface WatchOptions {
@@ -87,7 +91,11 @@ const realDeps: WatchDeps = {
   },
   uptimeMs: () => uptime() * 1000,
   now: () => Date.now(),
+  launchSync: (dir) => launchQueueSync(dir),
 };
+
+/** The queue catches up with GitHub at least this often, whether or not the orchestrator's Stop ever fires. */
+export const SYNC_EVERY_MS = 5 * 60 * 1000;
 
 const under = (cwd: string, target: string) => cwd === target || cwd.startsWith(`${target}/`);
 
@@ -294,6 +302,11 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
     const explained = openHalts(readEvents(dir)).some((h) => EXPLAINS_ABSENCE.includes(h.reason));
     if (!explained) open("crash", `no claude session in ${target}, phase ${phase}`);
   }
+
+  // A busy run's Stop hook almost never fires; this does not depend on the session. `syncedAt` is
+  // written by a finished sync only, and the lock keeps a slow one from being started twice.
+  if (existsSync(join(dir, "migration.json")) && now - (readDiskCache(dir).syncedAt ?? 0) >= SYNC_EVERY_MS && deps.launchSync?.(dir))
+    note("queue sync started");
 
   try {
     writeFileSync(watchFile, `${JSON.stringify(w, null, 2)}\n`);
