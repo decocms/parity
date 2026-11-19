@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs, no types
-import { applyOp, confirms, ghOps, prNumbers as hookPrNumbers, ttyConfirms } from "../../../../hooks/lib/queue-ops.mjs";
+import { applyOp, confirms, ghOps, launchSync, prNumbers as hookPrNumbers, ttyConfirms } from "../../../../hooks/lib/queue-ops.mjs";
 import { prNumbers } from "../../src/hub/queue.ts";
 import { queueOf } from "../../src/hub/queue-overlay.ts";
 
@@ -216,5 +216,43 @@ describe("queue-from-gh hook", () => {
     // the orchestrator's whole-state write, with its stale queue
     writeFileSync(f, JSON.stringify({ phase: "fix", queue: [{ id: "A", status: "in_review", pr: "63" }] }));
     expect(queueOf(join(dir, ".parity"), JSON.parse(readFileSync(f, "utf8")))[0]).toMatchObject({ status: "done" });
+  });
+});
+
+describe("launchSync (the Stop hook never waits on, or kills, the sync)", () => {
+  const withFakeParity = (script: string) => {
+    const bin = mkdtempSync(join(tmpdir(), "fake-parity-"));
+    writeFileSync(join(bin, "parity"), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, "parity"), 0o755);
+    const old = process.env.PATH;
+    process.env.PATH = `${bin}:${old}`;
+    return () => { process.env.PATH = old; };
+  };
+  const waitFor = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); };
+
+  it("returns at once while the sync runs on, and a second launch is refused by the lock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "launch-"));
+    const restore = withFakeParity(`echo started >> "${dir}/runs"; sleep 2; echo done > "${dir}/finished"`);
+    try {
+      const t0 = Date.now();
+      expect(launchSync(dir)).toBe(true);
+      expect(Date.now() - t0).toBeLessThan(1000); // did not wait for the 2 s sync
+      expect(existsSync(join(dir, "finished"))).toBe(false);
+      expect(launchSync(dir)).toBe(false); // lock held by the live child
+      await waitFor(() => existsSync(join(dir, "finished")));
+      expect(readFileSync(join(dir, "runs"), "utf8")).toBe("started\n"); // one run, not two
+      expect(launchSync(dir)).toBe(true); // child gone: the lock is free again
+    } finally { restore(); }
+  });
+
+  it("a stale lock (old, or its pid dead) does not block", () => {
+    const dir = mkdtempSync(join(tmpdir(), "launch-stale-"));
+    const restore = withFakeParity("exit 0");
+    try {
+      writeFileSync(join(dir, "queue-sync.lock"), JSON.stringify({ pid: process.pid, start: Date.now() - 6 * 60_000 }));
+      expect(launchSync(dir)).toBe(true);
+      writeFileSync(join(dir, "queue-sync.lock"), JSON.stringify({ pid: 2 ** 22 + 1, start: Date.now() }));
+      expect(launchSync(dir)).toBe(true);
+    } finally { restore(); }
   });
 });

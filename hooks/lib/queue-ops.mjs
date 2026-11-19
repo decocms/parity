@@ -1,4 +1,5 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // A `gh pr merge|create|close` that succeeded moves the queue card that carries that PR, at
@@ -207,4 +208,35 @@ export function patchOverlay(dir, patches) {
   const file = join(dir, "queue-sync.json");
   writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
   renameSync(`${file}.${process.pid}.tmp`, file);
+}
+
+const LOCK_STALE_MS = 5 * 60_000;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+
+/**
+ * Start `parity queue sync` DETACHED and return at once. The Stop hook's own budget (20 s) killed a
+ * first sync mid-way — after it emitted its events, before it wrote — so the sync must outlive the
+ * hook. `.parity/queue-sync.lock` (`{pid, start}`, claimed with O_EXCL) keeps two from running at
+ * once; it is live while its pid is and it is under 5 minutes old, so a killed sync cannot wedge it.
+ * Returns false when another sync holds the lock or `parity` cannot be started.
+ */
+export function launchSync(dir) {
+  const lock = join(dir, "queue-sync.lock");
+  const claim = () => writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() }), { flag: "wx" });
+  try {
+    try { claim(); } catch (e) {
+      if (e.code !== "EEXIST") return false;
+      const l = (() => { try { return JSON.parse(readFileSync(lock, "utf8")); } catch { return {}; } })();
+      if (Date.now() - Number(l.start) < LOCK_STALE_MS && alive(Number(l.pid))) return false;
+      unlinkSync(lock);
+      claim();
+    }
+    const child = spawn("parity", ["queue", "sync", "--dir", dir], { detached: true, stdio: "ignore" });
+    child.on("error", () => { try { unlinkSync(lock); } catch {} });
+    child.unref();
+    if (child.pid) writeFileSync(lock, JSON.stringify({ pid: child.pid, start: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
 }
