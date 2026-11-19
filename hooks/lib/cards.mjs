@@ -11,7 +11,7 @@ export function agentOn(events, component, sessionId) {
   const stoppedAgentIds = new Set();
   const agentIdOf = new Map();
   for (const e of events) {
-    if (e.type === "agent-stop") {
+    if (e.type === "agent-stop" || e.type === "agent-orphaned") {
       if (e.id) stoppedIds.add(e.id);
       if (e.agentId) stoppedAgentIds.add(e.agentId);
     } else if (e.type === "agent-backgrounded" && e.id && e.agentId) agentIdOf.set(e.id, e.agentId);

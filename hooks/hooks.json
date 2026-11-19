@@ -22,6 +22,10 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/require-runner.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/merge-guard.mjs\""
           }
         ]
       },
@@ -80,6 +84,17 @@
       }
     ],
     "PostToolUseFailure": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
       {
         "matcher": "Agent|Task",
         "hooks": [

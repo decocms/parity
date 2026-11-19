@@ -4,6 +4,7 @@ import { type ToolDef, fail, json } from "../mcp/rpc.ts";
 import { type ToolContext, createTools } from "../mcp/tools.ts";
 import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
+import { wakeSession } from "../task/wake.ts";
 import { componentCard } from "./card.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
@@ -177,7 +178,8 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       },
       handler: (a) => {
         const r = answerQuestion(dir, str(a, "id"), str(a, "answer"));
-        return r.ok ? json({ ok: true, id: str(a, "id") }) : fail(r.error);
+        // Like `parity task add`: an idle session has no Stop to deliver the answer on, so it is nudged.
+        return r.ok ? json({ ok: true, id: str(a, "id"), wake: wakeSession(dir) }) : fail(r.error);
       },
     },
     {

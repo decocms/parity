@@ -251,6 +251,24 @@ describe("emit-agent-lifecycle hook", () => {
     expect(events(dir)[0]).toMatchObject({ type: "agent-stop", ok: false, signal: "boom" });
   });
 
+  it("a denied dispatch closes its start: PermissionDenied, and a PostToolUse with no agent", () => {
+    for (const hook of [
+      { hook_event_name: "PermissionDenied" },
+      { hook_event_name: "PostToolUse", tool_response: { content: [] } },
+    ]) {
+      const dir = migration();
+      fire(dir, { ...hook, tool_name: "Agent", tool_use_id: "toolu_9", cwd: dir, tool_input: { subagent_type: "runner" } });
+      expect(events(dir)[0]).toMatchObject({ type: "agent-stop", id: "toolu_9", ok: false, signal: "denied" });
+    }
+  });
+
+  it("a completed or backgrounded agent is never marked denied", () => {
+    const dir = migration();
+    fire(dir, { hook_event_name: "PostToolUse", tool_name: "Agent", tool_use_id: "t1", cwd: dir, tool_input: {}, tool_response: { status: "completed", agentId: "a1" } });
+    fire(dir, { hook_event_name: "PostToolUse", tool_name: "Agent", tool_use_id: "t2", cwd: dir, tool_input: {}, tool_response: { status: "async_launched", agentId: "a2" } });
+    expect(events(dir).map((e) => e.signal)).toEqual([undefined, undefined]);
+  });
+
   it("includes capacity when `parity capacity` is on PATH", () => {
     const dir = migration();
     const bin = mkdtempSync(join(tmpdir(), "bin-"));

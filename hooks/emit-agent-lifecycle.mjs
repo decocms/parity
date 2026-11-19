@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse / PostToolUse / PostToolUseFailure on the Agent tool, and
+// PreToolUse / PostToolUse / PostToolUseFailure / PermissionDenied on the Agent tool, and
 // SubagentStop — records when each agent started and stopped, so
 // `parity timeline` can answer "where did the time go".
 //
@@ -197,7 +197,10 @@ try {
     });
   } else if (event === "PostToolUse") {
     const tr = input.tool_response && typeof input.tool_response === "object" ? input.tool_response : {};
-    if (tr.status === "async_launched") {
+    if (!str(tr.agentId) && !str(tr.status)) {
+      // A PostToolUse that carries neither: the dispatch was refused, no agent ever ran.
+      emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
+    } else if (tr.status === "async_launched") {
       emit(parityDir, "agent-backgrounded", { agent, id: str(input.tool_use_id), agentId: str(tr.agentId) });
     } else {
       emit(parityDir, "agent-stop", {
@@ -213,6 +216,9 @@ try {
         lastRequestTokens: num(tr.totalTokens),
       });
     }
+  } else if (event === "PermissionDenied") {
+    // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.
+    emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
   } else if (event === "PostToolUseFailure") {
     emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: brief(input.error, 160) || undefined });
   } else if (event === "SubagentStop") {

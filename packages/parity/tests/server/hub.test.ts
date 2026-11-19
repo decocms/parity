@@ -239,6 +239,8 @@ describe("parity hub server", () => {
         })
       ).json();
       expect(ans.result.isError).toBeUndefined();
+      // no pane.json in this dir: the wake is reported, never thrown
+      expect(JSON.parse(ans.result.content[0].text).wake).toBe("no-pane");
       const last =
         readFileSync(join(dir, "questions.jsonl"), "utf8").trim().split("\n").pop() ?? "";
       expect(JSON.parse(last)).toMatchObject({

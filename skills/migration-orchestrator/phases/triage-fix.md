@@ -347,7 +347,13 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    (every check of a batch) **and** the escalation check ran with no upgrade. A PR with no
    `state.gates[<pr>].route`, or one whose recorded route is shorter than the diff warrants, does
    not merge: only evidence merges.
-   - `gh pr merge <pr> --squash --auto` when auto-merge is enabled.
+   - `gh pr merge <pr> --squash` (plain, `--repo <target.repo>` and `--delete-branch` allowed),
+     via `runner`, after `parity route check --pr <pr>` wrote a `route-check` `ok` for it.
+     Merges go through `hooks/merge-guard.mjs`: it approves exactly that command, on its own,
+     when the latest `route-check` for the PR is `ok` and the PR is open against
+     `state.target.branch`; a chained command, another repo or a missing/failed `route-check`
+     gets no decision and the normal permission flow runs. `--admin` and `--auto` are denied.
+     A merge the classifier still refuses is `[ask:hard-stop]` below, not a retry with other flags.
    - Merging into the target's default branch after the three gates is a contract item
      (`[ask:contract]`, merge mode). If branch protection blocks auto-merge,
      `[ask:hard-stop]` park "merge PR #n" (`blocks`: this issue) and exclude the

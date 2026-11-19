@@ -24,6 +24,7 @@ import { lastContextTokens } from "./lib/context.mjs";
 import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { settleWaitingOwner } from "./lib/halts.mjs";
 import { decide } from "./lib/loop.mjs";
+import { findOrphans } from "./lib/orphans.mjs";
 import { CLAUDE } from "./lib/spawn-claude.mjs";
 import { DRAIN_INSTRUCTION, HANDOVER, HANDOVER_INSTRUCTION, SUMMARY_INSTRUCTION, decideRestart, restartConfig, summaryDue } from "./lib/restart.mjs";
 import { readQuestions, openQuestions } from "./lib/questions.mjs";
@@ -199,6 +200,13 @@ try {
       .filter(Boolean);
   } catch {
     /* no log yet */
+  }
+
+  // A dispatch that never became an agent (denied after PreToolUse) would count as in flight
+  // forever; at the main thread's Stop nothing foreground can still be running (lib/orphans.mjs).
+  for (const o of findOrphans(events, input.session_id)) {
+    emit(parityDir, "agent-orphaned", { agent: o.agent, id: o.id, card: o.card, signal: "no stop, no agentId at Stop" });
+    events.push({ type: "agent-orphaned", id: o.id, ts: new Date().toISOString() });
   }
 
   // Progress that bypassed `emit` (agent-stop comes from the lifecycle hook) still
