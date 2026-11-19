@@ -1,0 +1,113 @@
+# Phase: framework-upgrade
+
+Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
+Not a registered skill — no always-on cost.
+
+## What this phase is for
+
+Moves a deco TanStack site from `@decocms/blocks` 7 to 8. It runs **once**, in two
+situations, and in both it replaces hand-porting with the script `decocms/blocks`
+ships for exactly this:
+
+| Situation | Where it runs |
+|---|---|
+| `state.kind === "framework-upgrade"` (a site already on deco TanStack v7, `source.framework {name:"deco-tanstack", from:7, to:8}`) | right after `repo-setup`, **instead of** `transpile` / `migrate-script` / `porting` |
+| a Fresh / VTEX IO / Wake / Figma → `tanstack-deco` migration | after `build-green`, only when the target's `frameworkMajor` (from `parity migrate` / the target registry) is below 8. Until `decocms/blocks` ships a native v8 scaffold, this is how new migrations land on v8; once `frameworkMajor` is 8 the phase is a no-op: say so in one line and go on |
+
+`state.framework = {from, to, scriptRef}` is its record. A resume that finds `scriptRef`
+set and the `framework-upgrade` commit on the branch skips to the manual-step cards.
+
+The v8 rules live in the blocks skill and `skills/target-tanstack-deco/SKILL.md`; this phase
+sequences them. The script's output is **never edited by hand**: a wrong output is a card.
+
+## Intake fields
+
+`upgrade.vtexInvoke` (`keep` | `v8`, default `v8`) and `upgrade.content` (`hosted` | `bundled`,
+default `hosted`) are contract items (`phases/discovery.md`). A missing field takes its default
+and the default is shown in the contract message.
+
+## Steps (every shell command through `runner`; long ones detached, see the router)
+
+1. **Branch.** In `target.dir`, from the frozen `main`: `git switch -c v8` inside a worktree
+   (`git worktree add .parity/worktrees/v8 -b v8 <main>`), never by moving the workspace
+   branch. The v7 `main` is not touched again by this migration. A resumed run reuses `v8`.
+2. **Dependencies.** In the worktree: `bun add @decocms/blocks@^8.4` (never `^8`: `8.0.0` is an
+   accidental v7 build), the v8 binding and `@decocms/compat-v7` at the same version, with the
+   package manager of `conventions.packageManager`. **Keep the v7 `@decocms/apps-*`
+   installed**: the script vendors the app loaders the content calls out of `node_modules`.
+   The versions are the `tanstack-deco` target's pinned `DECO_V8_VERSIONS`
+   (`packages/parity/src/migrate/targets/index.ts`, `@decocms/blocks ^8.4` and its siblings),
+   never a `latest` resolved on the day.
+3. **Obtain the script, pinned.** Shallow-clone `decocms/blocks` at a tag, once:
+   `git clone --depth 1 --branch <tag> https://github.com/decocms/blocks .parity/blocks-ref`.
+   `<tag>` is the `blocks-v8.x` release matching the installed `@decocms/blocks`
+   (`gh api repos/decocms/blocks/releases --jq '.[0].tag_name'` when none is recorded).
+   Write `state.framework.scriptRef = "<tag>@<sha>"` before running it; a resume reuses the
+   recorded ref and never re-resolves the tag. The scripts are at
+   `.parity/blocks-ref/.agents/skills/deco-v7-to-v8-migration/scripts/`; run `bun install` in
+   the clone so `@decocms/blocks` resolves to v8 there.
+4. **Clean tree, then run it.** `git status --porcelain` must be empty. Then:
+   `bun .parity/blocks-ref/.agents/skills/deco-v7-to-v8-migration/scripts/main.ts --root <worktree> --vtex-invoke <upgrade.vtexInvoke>`
+   (add `--decofile <file>` only when the site has no `.deco/blocks` and serves `/.decofile`).
+   Without a `--vtex-invoke` the script stops listing the keys: that is the contract item above,
+   not a question. Save its report to `.parity/framework-upgrade-report.md` (it is the card
+   source; `.parity` is not committed).
+5. **Commit the output unedited, on its own**: `chore: run the v7-to-v8 migration`. No manual
+   change shares this commit. Emit `parity event commit` as usual.
+6. **Cards from the report.** Parse "Left to do" into one card per item through the
+   board path in `phases/triage-fix.md` (`parity qa file`, owner `migration`), titled
+   `<item> — <file>`; the card carries the report line verbatim and the blocks reference to read
+   (`references/manual-steps.md` step number). Route by what the item is:
+
+   | Item | Route |
+   |---|---|
+   | dependency list, removed v7 packages, lockfile, CI jobs, `package.json` scripts | `builder` |
+   | page setup (`src/cms.ts`, `open-page.server.ts`, `page.functions.ts`, `routes/$.tsx`), worker entry from `examples/tanstack-worker-smoke`, `imageUrl` | `porter` |
+   | invoke stubs in `src/migration-stubs.ts` → typed, validated server functions | `porter` (VTEX: `reviewer` + `security` on the diff) |
+   | content `deco check` rejects (unknown fields, v7 app blocks, secrets blocks) | `fixer` |
+   | a v7 import the codemod reported by name | `fixer` |
+   | telemetry / analytics / draft hosts | `porter` |
+
+   Dispatch every one with the **target repo's** `conventions.rules` + `gates`, the target playbook
+   path (`skills/target-tanstack-deco/SKILL.md`) and the blocks reference path as extra
+   reference paths in the prompt (never load more than one reference yourself).
+7. **Content.** `upgrade.content: hosted` needs `DECO_SITE` and `DECO_SITE_TOKEN`. Check by name
+   through `runner` (`test -n "$DECO_SITE_TOKEN"`; never print the value). Absent: continue with
+   **bundled** content (`.deco/blocks` as the script left it) and park
+   `[ask:hard-stop]` "site token for hosted content" (`kind: credential`, `blocks`: only the
+   switch to hosted; the run goes on). It becomes a card the round the token appears. Record
+   `decisions` `{what:"content", chose:"bundled", why:"no site token", reversible:true}`.
+8. **Build green for v8.** All of, through `runner`, in the worktree:
+   - `bunx deco schema && bunx deco content && bunx deco check` — 0 errors
+   - the typecheck and build scripts — exit 0
+   - `.deco/schema.gen.json` carries the top-level `"blocksMajor": 8` (Studio treats anything
+     else as v7; `deco check` fails without it)
+   - `bun .parity/blocks-ref/.agents/skills/deco-v7-to-v8-migration/scripts/checkContentReads.ts --root .`
+     — 0 `client.list()` calls
+   A red gate is a `builder` dispatch, capped at 3 attempts, then `[ask:judgement]`: park it with
+   the last error as the router's `build-green` does. A type-error count is reported **against the
+   v7 commit's**, per touched file; never "0 errors" claimed over v7's own.
+9. **Record and emit.** `parity event phase-change --data '{"phase":"build-green","framework":
+   {"from":7,"to":8,"scriptRef":"<tag>@<sha>"},"cards":<n>,"routed":{"builder":<n>,"porter":<n>,"fixer":<n>}}'`
+   and put the script tag, the commit SHA and the card counts in the round file. Then advance to
+   `build-green` (already satisfied when step 8 passed: say so) → the normal loop.
+
+## The loop that follows
+
+The reference is **the live v7 site**: same content, same store, so prod and the v7 deploy are
+both references and differences are v8 differences. v8 changes that are deliberate
+(`references/parity.md` in the blocks skill) are **recorded decisions, never silent**: each
+approved difference gets a `decision` event, a `state.decisions` entry and its rule in the final
+report; an explained but unapproved one stays `pending` and is listed.
+
+Known v8 differences the checks must not read as defects (the CLI side encodes them in
+`src/diff/expected-divergence.ts`; the cards here say it out loud):
+
+- no async rendering: sections formerly under `Lazy`/`Deferred` render in the first SSR HTML, so
+  `/deco/render`-based checks are `inconclusive`, not failed
+- no `/deco/invoke` and no `/deco/meta`: invoke is a server function per key, the schema is
+  `.deco/schema.gen.json`
+- 302 → 307 on temporary redirects
+
+Deferred work (an invoke stub left, a hosted-content switch waiting on a token) is **named** in
+the round summary and the final report, never dropped.

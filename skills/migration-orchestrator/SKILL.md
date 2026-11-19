@@ -552,6 +552,9 @@ file**, by explicit path, on entry to that phase.
 SETUP, once:
 discovery → reconcile → repo-setup → template-bootstrap → workflows
 → transpile → [migrate-script | porting] → build-green → content → nav-strategy
+framework-upgrade (once) — kind framework-upgrade: right after repo-setup, INSTEAD of
+  transpile/porting. Fresh / VTEX IO / Wake / Figma → tanstack-deco: right after build-green,
+  when the target's `frameworkMajor` < 8 (no-op once blocks ships a native v8 scaffold)
 
 ONE LOOP of rounds, until readiness passes or the round budget is spent:
   triage → fix → parity (verify) ─┐
@@ -588,6 +591,7 @@ the old phase stood for. `phase: "go-live"` runs `phases/parity.md`, "Go-live".
 | `repo-setup`, `template-bootstrap` | `skills/migration-orchestrator/phases/repo-setup.md` |
 | `workflows` | `skills/migration-orchestrator/phases/workflows.md` |
 | `transpile` | `skills/migration-orchestrator/phases/transpile.md` |
+| `framework-upgrade` | `skills/migration-orchestrator/phases/framework-upgrade.md` |
 | `migrate-script`, `porting`, `build-green`, `nav-strategy` | `skills/migration-orchestrator/phases/porting.md` |
 | `content` | `skills/migration-orchestrator/phases/content.md` |
 | `catalog` | `skills/migration-orchestrator/phases/catalog.md` |
@@ -600,6 +604,11 @@ Two cross-phase concerns have their own file, loaded when they apply:
 | --- | --- |
 | `state.stage` semantics and the page loop | `skills/migration-orchestrator/phases/pages.md` |
 | Which parity command to run | `skills/parity-validation/SKILL.md` |
+
+**`framework-upgrade` is not a porting path.** `kind: "framework-upgrade"` (a deco TanStack v7 site
+to v8) skips `transpile` and `porting` entirely: the blocks script does the mechanical move and
+its report becomes cards. A `tanstack-deco` target whose `frameworkMajor` is below 8 runs the same
+phase after `build-green`, so a new migration lands on v8.
 
 **Decision at the porting fork** — `transpile` makes it, and the pair table is
 in `phases/transpile.md`. In short: a mechanical transpiler exists for
@@ -665,7 +674,8 @@ single `discovery` confirmation, never defaulted to something the user did not s
   // load's log, and whether the full scope verified. Each run is its own rollback unit.
   "catalog": { "runs": [], "job": null, "verified": false },
   "autonomy": { "mode": "supervised", "confirmedAt": null, "confirmedBy": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
-  "kind": null,                   // framework | storefront-replatform | commerce-backend-swap | new-site — from the intake or the fingerprint (phases/discovery.md)
+  "framework": null,              // { from, to, scriptRef } — set by `framework-upgrade`: the majors and the blocks tag@sha the script was taken from; scriptRef is written before the script runs and never re-resolved on a resume
+  "kind": null,                   // framework | framework-upgrade | storefront-replatform | commerce-backend-swap | new-site — from the intake or the fingerprint (phases/discovery.md)
   "intake": null,                 // { path, confirmedBy } when `.parity/intake.json` seeded discovery (see phases/discovery.md "Read the intake first"); null = chat only
   "provenance": {},               // { "<contract item>": "intake" | "chat" | "detected" | "default" } — where each answer came from, written with the field it explains
   "accounts": { "loginTest": null },  // create | env | none — from the intake; null = not stated

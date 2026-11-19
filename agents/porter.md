@@ -242,6 +242,23 @@ brand is cheaper, and a generous reading of "library" makes that number a lie.
    string must go through an allowlist sanitizer — port the source's if it has
    one. `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md`.
 
+## Deco v8 hard rules (target `tanstack-deco`, `frameworkMajor` 8)
+
+When the target is on `@decocms/blocks` 8 (`.deco/index.ts` exists), these are not style
+opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SKILL.md`.
+
+- No shims re-creating `invoke`, `ctx`, `RequestContext` or `useCart` (no site-local `invoke`
+  object, no `runInvoke(key)`). One `createServerFn` per operation; pure v7 helpers come from
+  `@decocms/compat-v7`, never copied in.
+- Do not copy the v7 worker entry, draft middleware, Studio bridge or `Image`; the worker is the
+  site's, taken from `examples/tanstack-worker-smoke`.
+- Never rename a saved type name (`site/sections/X.tsx`); content stores it. Alias the old name.
+- No async rendering: no `Lazy`/`Deferred`, no `/deco/render`; every section is in the first SSR HTML.
+- VTEX: explicit `sc` on every call; one `Set-Cookie` header per cookie; `markPrivate()` on every
+  server function answering cart, user or wishlist data; auth cookies HttpOnly and set on the
+  server; `regionId` from the `vtex_segment` cookie.
+- Never strip `"use client"` to make a hook or browser-API component render.
+
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
 

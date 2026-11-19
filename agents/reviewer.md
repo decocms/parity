@@ -46,6 +46,14 @@ or
   `migration.json`), every changed file outside `include` or inside `exclude` is a
   blocker — two owners share the repo and a shared Header/Footer edit lands on
   the other one. Ignore this when no `scope` was passed.
+- **Deco v8 rules are blockers** when the target has `.deco/index.ts` (one blocker each, file +
+  line): a shim re-creating `invoke` / `ctx` / `RequestContext` / `useCart` or a `runInvoke(key)`
+  dispatcher; a copied v7 worker entry or `Image`; a renamed saved type name; `Lazy`/`Deferred`
+  wrappers or a `/deco/render` call; a VTEX call without explicit `sc`; comma-joined `Set-Cookie`;
+  a server function answering cart/user/wishlist data without `markPrivate()`; an auth cookie
+  that is not HttpOnly or is written by client code; `regionId` read from anywhere but the
+  `vtex_segment` cookie; a stripped `"use client"`. Layout:
+  `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SKILL.md`.
 - **Approve** unless a `conventions.rules` entry is violated, a gate fails or a
   file is out of `scope`.
 - One blocker per violation — be specific (file + line + fix).
