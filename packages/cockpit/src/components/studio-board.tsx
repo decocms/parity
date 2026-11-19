@@ -90,7 +90,8 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
   const P = PRIORITY_ICON[c.priority];
   const b = c.badge ? BADGE[c.badge] : null;
   const attention = c.badge === "failed";
-  const Wrap = onOpen && c.kind === "component" ? "button" : "div";
+  // Every card opens: queue cards (upgrade batches, hunter findings, drift) resolve in the hub too.
+  const Wrap = onOpen ? "button" : "div";
   return (
     <Wrap
       data-card-id={c.id}
@@ -148,7 +149,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
               const P = PRIORITY_ICON[c.priority];
               const b = c.badge ? BADGE[c.badge] : null;
               return (
-                <li key={c.id} onClick={c.kind === "component" ? () => onOpen?.(c) : undefined} className={`flex items-center gap-2 px-3 py-2 text-sm ${c.kind === "component" && onOpen ? "cursor-pointer hover:bg-accent/40" : ""}`}>
+                <li key={c.id} onClick={onOpen ? () => onOpen(c) : undefined} className={`flex items-center gap-2 px-3 py-2 text-sm ${onOpen ? "cursor-pointer hover:bg-accent/40" : ""}`}>
                   <T.Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={T.label} />
                   <span className={`min-w-0 flex-1 truncate ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
