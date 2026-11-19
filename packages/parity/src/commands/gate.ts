@@ -22,6 +22,7 @@ import { loadGolden } from "../engine/golden.ts";
 import { loadParityIgnore } from "../ignore/parser.ts";
 import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
+import { emitEvent } from "../events.ts";
 import { emitMeasure } from "../measure-event.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList } from "../util/pages.ts";
@@ -863,16 +864,22 @@ export async function gateCommand(
   deps: GateDeps = { capture: captureGate },
 ): Promise<number> {
   const startedAt = Date.now();
-  const meta: { pages?: number; viewports?: number } = {};
+  const meta: GateMeta = {};
   const exit = await gateCommandInner(flags, deps, meta);
-  emitMeasure(resolve(flags.dir ?? ".parity"), { command: "gate", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  const dir = resolve(flags.dir ?? ".parity");
+  emitMeasure(dir, { command: "gate", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
+  // A gate that could not judge for want of a baseline is never silent: `parity time` counts
+  // the commits that went in under it and the round summary says so.
+  if (meta.baseline === "missing" && existsSync(dir)) emitEvent(dir, "gate-no-baseline", { cand: flags.cand });
   return exit;
 }
+
+type GateMeta = { pages?: number; viewports?: number; baseline?: "recorded" | "missing" };
 
 async function gateCommandInner(
   flags: GateFlags,
   deps: GateDeps,
-  meta: { pages?: number; viewports?: number },
+  meta: GateMeta,
 ): Promise<number> {
   if (!flags.cand) return fail(flags, "no_cand", "--cand <url> is required");
   try {
@@ -897,6 +904,7 @@ async function gateCommandInner(
   if ("error" in read) return fail(flags, "baseline_unreadable", read.error);
   const baseline = "baseline" in read ? read.baseline : null;
   if (!baseline && !flags.updateBaseline) {
+    meta.baseline = "missing";
     return fail(
       flags,
       "no_baseline",
@@ -957,6 +965,7 @@ async function gateCommandInner(
     }
     const entries = Object.fromEntries(cap.observations.map((o) => [o.key, o.entry as GateEntry]));
     const file = writeBaseline(dir, flags.cand, entries, baseline);
+    meta.baseline = "recorded";
     // A baseline can record a page that is already broken; say so rather than bless it quietly.
     const broken = cap.observations.filter(
       (o) => o.entry && (!is2xx(o.entry.status) || o.entry.errors.length > 0),

@@ -15,6 +15,8 @@ export function emitMeasure(
     viewports?: number;
     score?: number;
     exit: number;
+    /** gate only: this run wrote the baseline (`recorded`) or found none (`missing`). */
+    baseline?: "recorded" | "missing";
   },
 ): void {
   if (existsSync(dir)) emitEvent(dir, "measure", data);
