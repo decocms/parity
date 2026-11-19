@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isStop } from "../halts.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
@@ -148,7 +149,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
   // Timeline: what the log says happened to this component, oldest first.
   const timeline: CardDetail["timeline"] = [];
   const stops = new Map<string, (typeof events)[number]>();
-  for (const e of events) if (e.type === "agent-stop" && typeof e.id === "string") stops.set(e.id, e);
+  for (const e of events) if (isStop(e) && typeof e.id === "string") stops.set(e.id, e);
   for (const e of events) {
     if (e.type === "status" && e.kind === "component" && e.name === name) {
       timeline.push({ ts: e.ts, kind: "status", text: `${e.from ?? "?"} → ${e.to}`, by: typeof e.by === "string" ? e.by : undefined });
@@ -165,7 +166,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
       timeline.push({ ts: e.ts, kind: "decision", text: String(e.text).slice(0, 240) });
     } else if (e.type === "commit" && (e.component === name || mentions(e.message, e.cmd))) {
       timeline.push({ ts: e.ts, kind: "commit", text: String(e.message ?? e.cmd ?? "commit").slice(0, 160) });
-    } else if (e.component === name && e.type !== "agent-stop") {
+    } else if (e.component === name && !isStop(e)) {
       timeline.push({ ts: e.ts, kind: "event", text: e.type });
     }
   }
@@ -334,7 +335,7 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
   const events = readEvents(dir);
   const mine = (e: Record<string, unknown>) => (q.id !== undefined && e.card === q.id) || e.task === q.title;
   const stops = new Map<string, (typeof events)[number]>();
-  for (const e of events) if (e.type === "agent-stop" && typeof e.id === "string") stops.set(e.id, e);
+  for (const e of events) if (isStop(e) && typeof e.id === "string") stops.set(e.id, e);
   const timeline: CardDetail["timeline"] = [];
   const activeAgents: CardDetail["activeAgents"] = [];
   const runs: QueueDetail["runs"] = [];

@@ -11,7 +11,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROGRESS_EVENTS } from "./loop.mjs";
+import { isProgress } from "./loop.mjs";
 
 // What a stop means "waiting for the owner" rather than "finished" or "waiting
 // for an agent". `blocked` is a work blocker the loop can still route around.
@@ -98,7 +98,7 @@ export function closeHalt(dir, haltId, detail) {
 export function settleWaitingOwner(dir, events = readEvents(dir)) {
   for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner" || x.reason === "stuck")) {
     // By position, not timestamp: two events can share a millisecond.
-    const p = events.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
+    const p = events.slice(h.idx + 1).find(isProgress);
     if (p) endHalt(dir, h, undefined, Date.parse(p.ts));
   }
 }
@@ -111,7 +111,7 @@ export function afterEmit(dir, type, data) {
       (type === "loop-stop" && OWNER_LOOP_STOPS.has(data.reason)) ||
       (type === "run-parked" && OWNER_PARKED.has(data.reason));
     if (owner) startHalt(dir, "waiting-owner", { detail: `${type}: ${data.reason}` });
-    else if (PROGRESS_EVENTS.has(type)) settleWaitingOwner(dir);
+    else if (isProgress({ type, ...data })) settleWaitingOwner(dir);
   } catch {
     /* fail open */
   }

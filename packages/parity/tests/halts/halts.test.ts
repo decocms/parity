@@ -12,11 +12,11 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { runState } from "../../src/hub/data.ts";
-import { PROGRESS_EVENTS, openHalts, readEvents, startHalt } from "../../src/halts.ts";
+import { PROGRESS_EVENTS, isProgress, isStop, openHalts, readEvents, startHalt } from "../../src/halts.ts";
 // @ts-expect-error plain .mjs hook modules, no types
 import { emit } from "../../../../hooks/lib/state.mjs";
 // @ts-expect-error plain .mjs hook modules, no types
-import { PROGRESS_EVENTS as HOOK_PROGRESS } from "../../../../hooks/lib/loop.mjs";
+import { PROGRESS_EVENTS as HOOK_PROGRESS, isProgress as hookIsProgress, isStop as hookIsStop } from "../../../../hooks/lib/loop.mjs";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const parityDir = () => {
@@ -206,6 +206,24 @@ describe("the two copies agree", () => {
   it("progress events are identical in the CLI and the hooks, and not empty", () => {
     expect(HOOK_PROGRESS.size).toBeGreaterThan(0);
     expect([...PROGRESS_EVENTS].sort()).toEqual([...HOOK_PROGRESS].sort());
+  });
+
+  it("a denied or orphaned stop closes a start but is not progress, in both copies", () => {
+    const cases: Array<[Record<string, unknown>, boolean]> = [
+      [{ type: "agent-stop", ok: true }, true],
+      [{ type: "agent-stop" }, true],
+      [{ type: "agent-stop", ok: false, signal: "boom" }, true],
+      [{ type: "agent-stop", ok: false, signal: "denied" }, false],
+      [{ type: "agent-stop", ok: false, signal: "orphaned" }, false],
+      [{ type: "agent-orphaned" }, false],
+      [{ type: "commit" }, true],
+    ];
+    expect(cases.length).toBeGreaterThan(0);
+    for (const [e, want] of cases) {
+      expect(isProgress(e as { type: string }), JSON.stringify(e)).toBe(want);
+      expect(hookIsProgress(e), JSON.stringify(e)).toBe(want);
+    }
+    for (const t of ["agent-stop", "agent-orphaned"]) expect([isStop({ type: t }), hookIsStop({ type: t })]).toEqual([true, true]);
   });
 
   it("hooks and CLI read the same open halts from one log", () => {

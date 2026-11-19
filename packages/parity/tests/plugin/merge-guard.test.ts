@@ -9,9 +9,10 @@ const script = resolve(root, "hooks", "merge-guard.mjs");
 const orphans = await import(resolve(root, "hooks", "lib", "orphans.mjs"));
 
 const REPO = "deco-sites/acme";
+const SHA = "abc123";
 
 /** A run on branch v8 whose log has `events`, and a fake `gh` that answers `pr view` with `view`. */
-function run(command: string, events: object[], view: object = { state: "OPEN", baseRefName: "v8" }) {
+function run(command: string, events: object[], view: object = { state: "OPEN", baseRefName: "v8", headRefOid: SHA }) {
   const dir = mkdtempSync(join(tmpdir(), "parity-merge-"));
   mkdirSync(join(dir, ".parity"));
   writeFileSync(
@@ -30,26 +31,27 @@ function run(command: string, events: object[], view: object = { state: "OPEN", 
   });
   return stdout ? JSON.parse(stdout).hookSpecificOutput.permissionDecision : undefined;
 }
-const ok = (pr: string, verdict = "ok") => ({ type: "route-check", card: "C", pr, missing: [], verdict });
+const ok = (pr: string, verdict = "ok", headSha: string | undefined = SHA) => ({ type: "route-check", card: "C", pr, headSha, missing: [], verdict });
+const M = `--repo ${REPO}`;
 
 describe("merge guard (PreToolUse Bash)", () => {
   it("allows a plain merge of a PR whose latest route-check is ok", () => {
-    expect(run("gh pr merge 107 --squash", [ok("107")])).toBe("allow");
+    expect(run(`gh pr merge 107 --squash ${M}`, [ok("107")])).toBe("allow");
     expect(run(`gh pr merge 107 --squash --repo ${REPO} --delete-branch`, [ok("107")])).toBe("allow");
   });
   it("gives no decision without a route-check, or with a failed / revoked one", () => {
-    expect(run("gh pr merge 107 --squash", [])).toBeUndefined();
-    expect(run("gh pr merge 107 --squash", [ok("108")])).toBeUndefined();
-    expect(run("gh pr merge 107 --squash", [ok("107", "missing")])).toBeUndefined();
-    expect(run("gh pr merge 107 --squash", [ok("107"), ok("107", "inconclusive")])).toBeUndefined();
+    expect(run(`gh pr merge 107 --squash ${M}`, [])).toBeUndefined();
+    expect(run(`gh pr merge 107 --squash ${M}`, [ok("108")])).toBeUndefined();
+    expect(run(`gh pr merge 107 --squash ${M}`, [ok("107", "missing")])).toBeUndefined();
+    expect(run(`gh pr merge 107 --squash ${M}`, [ok("107"), ok("107", "inconclusive")])).toBeUndefined();
   });
   it("gives no decision when the PR does not target the run's base branch, or is not open", () => {
-    expect(run("gh pr merge 107", [ok("107")], { state: "OPEN", baseRefName: "main" })).toBeUndefined();
-    expect(run("gh pr merge 107", [ok("107")], { state: "MERGED", baseRefName: "v8" })).toBeUndefined();
+    expect(run(`gh pr merge 107 ${M}`, [ok("107")], { state: "OPEN", baseRefName: "main", headRefOid: SHA })).toBeUndefined();
+    expect(run(`gh pr merge 107 ${M}`, [ok("107")], { state: "MERGED", baseRefName: "v8", headRefOid: SHA })).toBeUndefined();
   });
   it("gives no decision for a chained, substituted or redirected command", () => {
     for (const c of [
-      "gh pr merge 107 && rm -rf x",
+      `gh pr merge 107 ${M} && rm -rf x`,
       "gh pr merge 107; echo hi",
       "gh pr merge 107 | cat",
       "gh pr merge $(echo 107)",
@@ -59,9 +61,19 @@ describe("merge guard (PreToolUse Bash)", () => {
     ])
       expect(run(c, [ok("107")]), c).toBeUndefined();
   });
-  it("denies --admin and --auto", () => {
+  it("denies --admin and --auto on a real merge command only", () => {
     expect(run("gh pr merge 107 --squash --admin", [ok("107")])).toBe("deny");
     expect(run("gh pr merge 107 --squash --auto", [ok("107")])).toBe("deny");
+    // a commit message, grep or echo that merely mentions the command is none of the guard's business
+    expect(run(`git commit -m "docs: never gh pr merge 107 --auto"`, [ok("107")])).toBeUndefined();
+    expect(run("grep -rn 'gh pr merge --admin' skills", [ok("107")])).toBeUndefined();
+  });
+  it("needs an explicit --repo: without it gh merges the cwd's repo, not target.repo", () => {
+    expect(run("gh pr merge 107 --squash", [ok("107")])).toBeUndefined();
+  });
+  it("trusts a route-check only for the head it checked", () => {
+    expect(run(`gh pr merge 107 ${M}`, [ok("107", "ok", "old")])).toBeUndefined(); // pushed since
+    expect(run(`gh pr merge 107 ${M}`, [ok("107", "ok", "")])).toBeUndefined(); // no head recorded
   });
   it("gives no decision for another repo", () => {
     expect(run("gh pr merge 107 --repo other/repo", [ok("107")])).toBeUndefined();
@@ -90,6 +102,7 @@ describe("phantom agents", () => {
       start("other", 600_000, { session: "s2" }),
     ];
     expect(orphans.findOrphans(ev, "s1").map((e: { id: string }) => e.id)).toEqual(["a"]);
-    expect(orphans.findOrphans([...ev, { type: "agent-orphaned", id: "a" }], "s1")).toEqual([]);
+    expect(orphans.findOrphans([...ev, { type: "agent-orphaned", id: "a" }], "s1")).toEqual([]); // old logs
+    expect(orphans.findOrphans([...ev, { type: "agent-stop", id: "a", ok: false, signal: "orphaned" }], "s1")).toEqual([]);
   });
 });
