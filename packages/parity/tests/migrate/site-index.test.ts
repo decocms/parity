@@ -13,6 +13,7 @@ import { measureComponents, planRows } from "../../src/migrate/progress.ts";
 import {
   loadSiteIndex,
   mergeIndexIntoPlan,
+  refresh as refreshForTest,
   saveSiteIndex,
   siteIndexSummary,
 } from "../../src/migrate/site-index.ts";
@@ -378,5 +379,85 @@ describe("progress inheritance", () => {
     expect(pct("/a")).toBe(100); // every page with the Header moves
     expect(pct("/b")).toBe(100);
     expect(pct("/")).toBe(50); // Hero still open
+  });
+});
+
+describe("templates are keyed on required sections, not the exact list", () => {
+  const OPT = ["Banner", "SeoText", "Carousel", "Campaign"];
+  const names = ["Header", "Footer", "Breadcrumb", "Grid", "Filters", ...OPT];
+  const indexOf = (pages: Record<string, string[]>) =>
+    ({
+      version: 1,
+      prod: "https://prod.test",
+      startedAt: "",
+      queue: Object.keys(pages),
+      sitemapTotal: Object.keys(pages).length,
+      disallowed: [],
+      unreadable: {},
+      complete: true,
+      components: {},
+      legacyCandidates: [],
+      pages: Object.fromEntries(
+        Object.entries(pages).map(([p, ts]) => [
+          p,
+          { kind: "plp", scannedAt: "", sections: ts.map((t) => ({ key: `site/sections/${t}.tsx`, n: 1, where: "server" })) },
+        ]),
+      ),
+    }) as unknown as Parameters<typeof mergeIndexIntoPlan>[1];
+  const plp = (i: number, withFilters = true) => [
+    "Header",
+    "Breadcrumb",
+    ...(withFilters ? ["Filters"] : []),
+    "Grid",
+    // each optional section on ~25% of pages, in a pattern that yields many distinct lists
+    ...OPT.filter((_, j) => (i >> j) % 4 === 0 || (i + j) % 5 === 0),
+    "Footer",
+  ];
+  const build = () => {
+    const pages: Record<string, string[]> = {};
+    for (let i = 0; i < 57; i++) pages[`/cat-${i}`] = plp(i);
+    for (let i = 0; i < 4; i++) pages[`/landing-${i}`] = plp(i, false);
+    return pages;
+  };
+  const planWith = () => {
+    const plan = planOf(names.map((n) => comp(n)), ["/"]);
+    (plan.pages[0] as { kind: string; status: string }).kind = "home";
+    (plan.pages[0] as { status: string }).status = "done";
+    return plan;
+  };
+
+  it("57 varying PLPs fold to few templates; a no-filters layout stays apart; existing rows untouched", () => {
+    const pages = build();
+    const distinct = new Set(Object.values(pages).map((s) => s.join()));
+    expect(distinct.size).toBeGreaterThan(8); // the old key would have made this many rows
+    const plan = planWith();
+    const before = JSON.stringify(plan.pages[0]);
+    const idx = indexOf(pages);
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    const added = plan.pages.filter((p) => p.from === "site-index");
+    expect(added.length).toBeLessThanOrEqual(3);
+    expect(added.length).toBe(2);
+    const main = added.find((p) => p.components?.includes("Filters"));
+    expect(main?.templateInstances).toBe(57);
+    expect(main?.variants?.length).toBeGreaterThan(8);
+    expect(main?.variants?.reduce((n, v) => n + v.instances, 0)).toBe(57);
+    expect(added.find((p) => !p.components?.includes("Filters"))?.templateInstances).toBe(4);
+    expect(JSON.stringify(plan.pages[0])).toBe(before);
+  });
+
+  it("re-merge drops stale pending site-index rows only, keeps human and advanced rows", () => {
+    const idx = indexOf(build());
+    const plan = planWith();
+    plan.pages.push({ path: "/old-a", kind: "plp", status: "pending", template: "plp#deadbeef", from: "site-index" });
+    plan.pages.push({ path: "/old-b", kind: "plp", status: "done", template: "plp#cafe0000", from: "site-index" });
+    plan.pages.push({ path: "/human", kind: "plp", status: "pending" } as never);
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    const paths = plan.pages.map((p) => p.path);
+    expect(paths).not.toContain("/old-a");
+    expect(paths).toContain("/old-b");
+    expect(paths).toContain("/human");
+    expect(plan.pages[0]?.path).toBe("/");
   });
 });

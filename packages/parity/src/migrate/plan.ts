@@ -157,6 +157,8 @@ export interface PlanPage {
   templateInstances?: number;
   /** A few other paths of that template (the representative is `path`). */
   samples?: string[];
+  /** For a `from: "site-index"` page: the exact section lists its crawled pages had (optional sections vary), most common first. */
+  variants?: { sections: string[]; instances: number; sample: string }[];
   /**
    * Component name to how many live sections of that type THIS page holds, only where more than
    * one (a row of identical blog cards is one component, N times). Absent = once.
