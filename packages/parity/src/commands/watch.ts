@@ -6,7 +6,9 @@ import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import {
   type HaltReason,
+  PROGRESS_EVENTS,
   closeReasons,
+  endHalt,
   haltIntervals,
   openHalts,
   readEvents,
@@ -63,6 +65,7 @@ export const GAP_MS = 5 * 60 * 1000;
 const HEARTBEAT_EVERY_MS = 55 * 1000;
 /** Halts that already explain "no session": do not stack a crash on top of them. */
 const EXPLAINS_ABSENCE = ["usage-limit", "waiting-owner", "ci"];
+const LIMIT_SCREEN = /usage limit reached|limit resets/i;
 const AUTH_ERROR = /not logged in|please run \/login|invalid api key|oauth token/i;
 
 interface WatchFile {
@@ -174,7 +177,34 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
       return false;
     }
   })();
-  if (!resumerAlive) close(["usage-limit"], "resumer gone");
+  // A usage-limit halt is closed by evidence the run MOVED, never by the resumer's absence: the
+  // resumer is optional (no token dir in the session env), and Claude Code resumes by itself at
+  // the reset. Closing on "resumer gone" cut a 31 min stall to 10 in `parity time`.
+  const events0 = readEvents(dir);
+  for (const h of openHalts(events0).filter((x) => x.reason === "usage-limit")) {
+    const p = events0.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
+    if (p) {
+      endHalt(dir, h, "run moved", Date.parse(p.ts));
+      res.closed.push("usage-limit");
+      continue;
+    }
+    if (resumerAlive) continue;
+    const resetMs = Date.parse(h.resetAt ?? "");
+    const paneText = opts.tmux ? deps.pane(opts.tmux) : null;
+    if (paneText !== null && LIMIT_SCREEN.test(paneText)) {
+      note("usage limit still on screen: halt kept open");
+    } else if (resetMs && now > resetMs) {
+      // The limit is over and nothing moved: the rest of the stall is not a usage limit. Keep the
+      // minutes, relabelled, from the reset on (the live-session branch below ends it on a heartbeat).
+      endHalt(dir, h, "reset passed, no progress", resetMs);
+      startHalt(dir, "crash", {
+        detail: "limit reset and the run did not resume",
+        since: resetMs,
+      });
+      res.closed.push("usage-limit");
+      res.opened.push("crash");
+    }
+  }
   settleWaitingOwner(dir);
 
   res.live = deps.live(target);

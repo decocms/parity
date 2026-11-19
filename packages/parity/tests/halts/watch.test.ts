@@ -163,21 +163,57 @@ describe("parity watch", () => {
     expect(readEvents(s.dir)[0]).not.toHaveProperty("downSince");
   });
 
-  it("a usage-limit halt whose resumer died (reboot) is closed, not left running", () => {
-    const s = setup();
+  const line = (o: object) => `${JSON.stringify(o)}\n`;
+  const deadResumer = (s: { dir: string }, resetAt?: number) => {
     writeFileSync(
       join(s.dir, "events.jsonl"),
-      `${JSON.stringify({ ts: new Date(T0).toISOString(), type: "halt-start", haltId: "h1", reason: "usage-limit" })}\n`,
+      line({
+        ts: new Date(T0).toISOString(),
+        type: "halt-start",
+        haltId: "h1",
+        reason: "usage-limit",
+        ...(resetAt ? { resetAt: new Date(resetAt).toISOString() } : {}),
+      }),
     );
     writeFileSync(
       join(s.dir, "paused.json"),
       JSON.stringify({ at: new Date(T0).toISOString(), pid: 2 ** 22 - 3 }),
     );
-    run(s, deps({ at: T0 + 5 * MIN }));
-    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({
-      reason: "usage-limit",
-      detail: "resumer gone",
+  };
+
+  it("a dead resumer does not end a usage-limit halt; the next progress does, to its timestamp", () => {
+    const s = setup();
+    deadResumer(s);
+    run(s, deps({ at: T0 + 10 * MIN }));
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toEqual(["usage-limit"]);
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      readFileSync(join(s.dir, "events.jsonl"), "utf8") +
+        line({ ts: new Date(T0 + 31 * MIN).toISOString(), type: "agent-stop" }),
+    );
+    run(s, deps({ at: T0 + 32 * MIN }));
+    const end = readEvents(s.dir).find((e) => e.type === "halt-end");
+    expect(end).toMatchObject({ reason: "usage-limit", durationMs: 31 * MIN });
+  });
+
+  it("a limit still on the pane keeps the halt open even after the reset", () => {
+    const s = setup();
+    deadResumer(s, T0 + 5 * MIN);
+    run(s, deps({ at: T0 + 10 * MIN, pane: () => "Usage limit reached · resets 9am" }), {
+      tmux: "m",
     });
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toEqual(["usage-limit"]);
+  });
+
+  it("reset passed, no progress, resumer gone: usage-limit ends at the reset, the rest is a crash from then", () => {
+    const s = setup();
+    deadResumer(s, T0 + 5 * MIN);
+    run(s, deps({ at: T0 + 20 * MIN, live: () => false }));
+    expect(haltIntervals(readEvents(s.dir), T0 + 20 * MIN)).toEqual([
+      { reason: "usage-limit", startMs: T0, endMs: T0 + 5 * MIN },
+      { reason: "crash", startMs: T0 + 5 * MIN, endMs: T0 + 20 * MIN },
+    ]);
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toEqual(["crash"]);
   });
 
   it("an owner wait ends at the progress event's time, found on a later pass", () => {
