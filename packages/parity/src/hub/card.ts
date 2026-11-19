@@ -6,6 +6,7 @@ import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents 
 import { gateEntries } from "./loop.ts";
 import { type PrInfo, peekPr, prCtx, warmPr } from "./pr-state.ts";
 import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
+import { queueOf } from "./queue-overlay.ts";
 
 /**
  * Everything the board knows about ONE component, for its detail panel. A field with nothing behind
@@ -220,7 +221,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
       if (mentions(i.summary, i.title)) related.push({ source: "qa", id: String(i.id ?? ""), severity: String(i.severity ?? ""), title: String(i.summary ?? i.title ?? ""), detail: file });
     }
   }
-  const queue = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue);
+  const queue = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json"))));
   for (const q of queue) {
     if (mentions(q.title)) related.push({ source: "queue", id: q.id, severity: q.severity ?? "", title: q.title.slice(0, 200), detail: q.status });
   }
@@ -303,7 +304,7 @@ function gatesFor(dir: string, q: QueueCard): GateView[] {
 
 /** Fetch the card's PR once (bounded) so the sync `queueCard` can read it from the cache. */
 export async function warmCardPr(dir: string, name: string): Promise<void> {
-  const q = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue).find((x) => x.id === name || x.title === name);
+  const q = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json")))).find((x) => x.id === name || x.title === name);
   const ctx = prCtx(dir);
   await Promise.all(prNumbers(q?.pr, ctx.repo).map((n) => warmPr(ctx, n)));
 }
@@ -315,7 +316,7 @@ export async function warmCardPr(dir: string, name: string): Promise<void> {
  */
 export async function warmQueuePrs(dir: string): Promise<void> {
   const ctx = prCtx(dir);
-  const ns = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue)
+  const ns = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json"))))
     .flatMap((q) => prNumbers(q.pr, ctx.repo));
   await Promise.all([...new Set(ns)].map((n) => warmPr(ctx, n)));
 }
@@ -327,7 +328,7 @@ export async function warmQueuePrs(dir: string): Promise<void> {
  * the log says the agents did: no bench or verification of its own, and the panel hides those.
  */
 export function queueCard(dir: string, name: string, now = Date.now()): CardDetail | null {
-  const queue = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue);
+  const queue = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json"))));
   const q = queue.find((x) => x.id === name || x.title === name);
   if (!q) return null;
   const events = readEvents(dir);

@@ -1,3 +1,6 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 // A `gh pr merge|create|close` that succeeded moves the queue card that carries that PR, at
 // once, so the board never waits for an orchestrator to remember. Pure parsing here; the hook
 // (queue-from-gh.mjs) does the I/O. The CLI's `parity queue sync` is the safety net for anything
@@ -145,4 +148,63 @@ export function applyOp(queue, { op, n }, { merged = new Set(), card, repo } = {
     return move("todo", { prState: "closed", note: CLOSED_NOTE });
   }
   return null;
+}
+
+// ---- the sync overlay: `.parity/queue-sync.json` (mirror of packages/parity/src/hub/queue-overlay.ts) ----
+// The orchestrator rewrites all of migration.json once per cycle, so a queue patched there by the hook is
+// lost; the hook writes only this file and every reader merges it over the queue.
+const FIELDS = ["pr", "status", "prState", "mergedAt", "note"];
+const isRow = (r) => !!r && typeof r === "object" && !Array.isArray(r);
+
+export function readOverlay(dir) {
+  try {
+    const c = JSON.parse(readFileSync(join(dir, "queue-sync.json"), "utf8")).cards;
+    return isRow(c) ? c : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A copy of `queue` with the overlay applied (the same merge as `mergeQueue` in the package). */
+export function mergeQueue(queue, overlay) {
+  return (Array.isArray(queue) ? queue : []).map((r) => {
+    const p = isRow(r) ? overlay[idOf(r)] : undefined;
+    if (!p) return r;
+    const o = { ...r };
+    for (const [k, v] of Object.entries(p)) {
+      if (v === undefined) continue;
+      if (k === "pr") {
+        const b = String(o.pr ?? "").trim();
+        if (b && !/\d/.test(b)) continue; // free text is the orchestrator's own
+        const add = String(v ?? "").split(/[\s,;]+/).filter((t) => t && !new RegExp(`(?<!\\d)${t.replace(/\D/g, "") || "x"}(?!\\d)`).test(b));
+        o.pr = b ? [b, ...add].join(",") : String(v ?? "").trim();
+      } else if (v === null) delete o[k];
+      else o[k] = v;
+    }
+    return o;
+  });
+}
+
+/** Patches that turn `before` into `after` (same rows, mutated in between). */
+export function diffOverlay(before, after) {
+  const out = {};
+  after.forEach((a, i) => {
+    const b = before[i];
+    if (!isRow(a) || !isRow(b)) return;
+    for (const k of FIELDS) {
+      if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
+      const id = idOf(a);
+      if (id) out[id] = { ...out[id], [k]: a[k] === undefined ? null : a[k] };
+    }
+  });
+  return out;
+}
+
+export function patchOverlay(dir, patches) {
+  if (!Object.keys(patches).length) return;
+  const cards = readOverlay(dir);
+  for (const [id, p] of Object.entries(patches)) cards[id] = { ...cards[id], ...p };
+  const file = join(dir, "queue-sync.json");
+  writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
+  renameSync(`${file}.${process.pid}.tmp`, file);
 }

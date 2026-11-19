@@ -21,6 +21,7 @@ export type HaltReason =
   | "waiting-owner"
   | "ci"
   | "crash"
+  | "stuck"
   | "unknown";
 
 export interface OpenHalt {
@@ -179,9 +180,12 @@ export function closeReasons(dir: string, reasons: string[], detail?: string): s
   return closed;
 }
 
-/** Closing waits for the next progress event, measured to THAT event's timestamp. */
+/**
+ * Closing waits for the next progress event, measured to THAT event's timestamp. `stuck` (agents in
+ * flight, nothing moving; opened by `parity watch`) closes the same way: only evidence of movement ends it.
+ */
 export function settleWaitingOwner(dir: string, events = readEvents(dir)): void {
-  for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner")) {
+  for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner" || x.reason === "stuck")) {
     const p = events.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
     if (p) endHalt(dir, h, undefined, Date.parse(p.ts));
   }

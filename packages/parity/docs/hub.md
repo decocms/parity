@@ -417,4 +417,6 @@ note; no PR, or a PR `gh` cannot answer for -> the queue's own status. A merge r
 hook (`pr-merged` event) counts even when `gh` is down. When the derived lane differs, the card
 carries `queueStatus` and shows "fila desatualizada: <status>" (never hidden). The board re-reads
 `CARDS` on every new event and every minute. `parity queue sync` writes the same derivation back
-into `migration.json` (see `cli.md`).
+into `.parity/queue-sync.json`, an overlay the board merges over `migration.json`'s queue (so the
+orchestrator's whole-state write cannot undo a PR link; see `cli.md`). An open `stuck` halt (agents in
+flight, no progress for 20 min) shows as "travado".

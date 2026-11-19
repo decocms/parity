@@ -6,6 +6,7 @@ import { loadSiteIndex } from "../migrate/site-index.ts";
 import { listRuns } from "../storage/fs.ts";
 import { readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
+import { queueOf } from "./queue-overlay.ts";
 
 /**
  * Go-live readiness: every item is read from a file the run left on disk, never from an agent's
@@ -84,7 +85,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const min = opts.minIdentical ?? 90;
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
-  const queue = parseQueue(state?.queue);
+  const queue = parseQueue(queueOf(dir, state));
   const runs = recentRuns(output);
   const full = runs.filter((x) => !x.r.partial);
   const items: ReadinessItem[] = [];

@@ -96,7 +96,7 @@ export function closeHalt(dir, haltId, detail) {
 // a hook that bypasses `emit` (agent-stop) is only noticed on the next Stop or
 // watch pass, and the owner's wait must not grow by that delay.
 export function settleWaitingOwner(dir, events = readEvents(dir)) {
-  for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner")) {
+  for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner" || x.reason === "stuck")) {
     // By position, not timestamp: two events can share a millisecond.
     const p = events.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
     if (p) endHalt(dir, h, undefined, Date.parse(p.ts));

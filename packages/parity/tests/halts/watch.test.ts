@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,5 +232,39 @@ describe("parity watch", () => {
     const end = readEvents(s.dir).find((e) => e.type === "halt-end");
     expect(end?.durationMs).toBe(30 * MIN);
     expect(readFileSync(join(s.dir, "watch.json"), "utf8")).toContain("lastHeartbeat");
+  });
+});
+
+describe("parity watch: stuck agents", () => {
+  const ev = (at: number, type: string, extra = {}) => `${JSON.stringify({ ts: new Date(at).toISOString(), type, ...extra })}\n`;
+  const append = (s: { dir: string }, text: string) =>
+    writeFileSync(join(s.dir, "events.jsonl"), (existsSync(join(s.dir, "events.jsonl")) ? readFileSync(join(s.dir, "events.jsonl"), "utf8") : "") + text);
+
+  it("opens a stuck halt naming the oldest agent in flight, and the next progress event closes it", () => {
+    const s = setup();
+    append(s, ev(T0, "agent-start", { id: "a1", agent: "parity:runner", task: "Serve v8 build, probe centenario" }));
+    run(s, deps({ at: T0 + 19 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]); // under the threshold
+    run(s, deps({ at: T0 + 21 * MIN }));
+    const [h] = openHalts(readEvents(s.dir));
+    expect(h).toMatchObject({ reason: "stuck" });
+    expect(h?.detail).toContain("Serve v8 build");
+    run(s, deps({ at: T0 + 22 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toHaveLength(1); // still one, not stacked
+    append(s, ev(T0 + 40 * MIN, "agent-stop", { id: "a1" }));
+    run(s, deps({ at: T0 + 41 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({ reason: "stuck", durationMs: 19 * MIN });
+  });
+
+  it("is not stuck while progress keeps arriving, or when nothing is in flight (false-positive fixture)", () => {
+    const s = setup();
+    append(s, ev(T0, "agent-start", { id: "a1", agent: "porter", task: "t" }) + ev(T0 + 25 * MIN, "commit"));
+    run(s, deps({ at: T0 + 30 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    const idle = setup();
+    append(idle, ev(T0, "agent-start", { id: "a1" }) + ev(T0 + MIN, "agent-stop", { id: "a1" }));
+    run(idle, deps({ at: T0 + 90 * MIN }));
+    expect(openHalts(readEvents(idle.dir))).toEqual([]);
   });
 });

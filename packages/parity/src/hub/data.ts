@@ -6,6 +6,7 @@ import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
 import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
+import { queueOf } from "./queue-overlay.ts";
 import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
@@ -121,6 +122,7 @@ const HALT_SENTENCES: Record<string, string> = {
   "waiting-owner": "waiting for the owner",
   ci: "waiting for CI",
   crash: "no session is running",
+  stuck: "travado: um agente não termina e nada avança",
   unknown: "stopped for a reason nobody recorded",
 };
 
@@ -526,7 +528,7 @@ export function cards(dir: string) {
   const ctx = prCtx(dir);
   // A merge the hook saw is evidence even while `gh` is unreachable.
   const seenMerged = mergedSeen(dir);
-  const queue = parseQueue(state?.queue).map((c) => {
+  const queue = parseQueue(queueOf(dir, state)).map((c) => {
     const ns = prNumbers(c.pr, ctx.repo);
     if (!ns.length) return c;
     const ps = ns.map((n) => {
@@ -592,7 +594,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     agents: agents.running,
     lostAgents: agents.lost.length,
     counts: {
-      queue: parseQueue(state?.queue).length,
+      queue: parseQueue(queueOf(dir, state)).length,
       openQuestions: openQuestions(dir).length,
       tasks: byStatus,
     },
@@ -837,7 +839,7 @@ export function hubOverview(dir: string, output = join(dir, "parity-output"), no
       dir,
       events,
       state,
-      queue: parseQueue(state?.queue),
+      queue: parseQueue(queueOf(dir, state)),
       agents: base.agents,
       summaries,
       setupSteps: phases,

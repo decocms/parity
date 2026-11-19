@@ -10,6 +10,7 @@ import {
   provenanceCounts,
   totalTouches,
 } from "../migrate/plan.ts";
+import { queueOf } from "../hub/queue-overlay.ts";
 import { planRows } from "../migrate/progress.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 
@@ -128,9 +129,9 @@ export function cockpitApi(
       };
 
     case "/api/state": {
-      const state = readJson(join(ctx.planDir, "migration.json"));
+      const state = readJson(join(ctx.planDir, "migration.json")) as { queue?: unknown } | null;
       return state
-        ? { status: 200, body: state }
+        ? { status: 200, body: Array.isArray(state.queue) ? { ...state, queue: queueOf(ctx.planDir, state) } : state }
         : notFound("no migration.json — no migration has been started here");
     }
 

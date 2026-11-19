@@ -203,7 +203,7 @@ export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
 export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
 /** `GET /api/time` (src/timeline/time.ts). Only the fields the panel reads. */
-export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "unknown";
+export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "stuck" | "unknown";
 export type TimeReport =
   | { noData: true; reason: string }
   | {

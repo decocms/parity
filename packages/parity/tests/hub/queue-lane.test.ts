@@ -6,6 +6,7 @@ import { cards } from "../../src/hub/data.ts";
 import { mergedSeen, setGhRunner } from "../../src/hub/pr-state.ts";
 import { deriveLane, prNumbers } from "../../src/hub/queue.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { queueOf as mergedQueue } from "../../src/hub/queue-overlay.ts";
 
 afterEach(() => setGhRunner());
 
@@ -89,7 +90,7 @@ const events = (dir: string) => {
   }
 };
 const queueOf = (dir: string) =>
-  JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).queue;
+  mergedQueue(dir, JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))) as any;
 
 describe("hub CARDS follows the PRs", () => {
   it("a merged PR sits in done and the lagging status stays visible", async () => {

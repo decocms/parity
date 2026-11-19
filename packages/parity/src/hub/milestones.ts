@@ -9,6 +9,7 @@ import { computeTime } from "../timeline/time.ts";
 import { type Estimate, estimateMilestone } from "./estimate.ts";
 import { readJson } from "./data.ts";
 import { parseQueue } from "./queue.ts";
+import { queueOf } from "./queue-overlay.ts";
 import { readiness } from "./readiness.ts";
 
 const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
@@ -33,7 +34,7 @@ export function milestonesReport(dir: string, o: { output?: string; capacity?: C
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(d, "migration.json"));
   const capacity = o.capacity ?? machineCapacity(d, state?.budget?.maxParallel);
-  const queue = parseQueue(state?.queue);
+  const queue = parseQueue(queueOf(d, state));
   const evFile = join(d, "events.jsonl");
   const t = existsSync(evFile) ? computeTime(parseEvents(readFileSync(evFile, "utf8")).events) : null;
   const work = t && !t.noData ? t.work : [];

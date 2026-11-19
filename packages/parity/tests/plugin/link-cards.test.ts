@@ -8,6 +8,7 @@ import { linkCards } from "../../../../hooks/lib/queue-ops.mjs";
 import { queueSync } from "../../src/commands/queue.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { linkPrCards } from "../../src/hub/queue.ts";
+import { queueOf } from "../../src/hub/queue-overlay.ts";
 
 afterEach(() => setGhRunner());
 
@@ -74,7 +75,7 @@ describe("parity queue sync links PRs the run opened", () => {
     });
     await queueSync(dir);
     expect(seen.find((a) => a[1] === "list")).toContain("created:>=2026-11-19");
-    const q = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).queue;
+    const q = queueOf(dir, JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))) as Array<{ id: string; pr?: string; status: string }>;
     expect(q.map((r: { id: string; pr?: string; status: string }) => `${r.id}:${r.pr}:${r.status}`)).toEqual([
       "CHECK-ZERO-4:86:done",
       "F-THUMB:90:in_review",
@@ -115,7 +116,7 @@ describe("parity queue sync on a real run's titles", () => {
     return dir;
   };
   const prOf = (dir: string) =>
-    Object.fromEntries(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).queue.map((r: { id: string; pr?: string }) => [r.id, r.pr]));
+    Object.fromEntries((queueOf(dir, JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))) as Array<{ id: string; pr?: string }>).map((r: { id: string; pr?: string }) => [r.id, r.pr]));
   const want = { "CHECK-ZERO": "95,93,86", "P-HOME": "87", "P-HOME2": "92", "F-THUMB": "90", "S-MAP": "90", "P-PDP": "87" };
   it("a dry run reports the links and writes nothing", async () => {
     const dir = setup();
@@ -149,7 +150,7 @@ describe("queue-from-gh hook links by title", () => {
       cwd: dir,
       env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
     });
-    const q = JSON.parse(readFileSync(f, "utf8")).queue;
+    const q = queueOf(join(dir, ".parity"), JSON.parse(readFileSync(f, "utf8"))) as Array<{ id: string; pr?: string; status: string }>;
     expect(q.map((r: { id: string; pr?: string; status: string }) => `${r.id}:${r.pr}:${r.status}`)).toEqual(["F-THUMB:90:done", "S-MAP:90:done", "P-HOME:undefined:todo"]);
     const ev = readFileSync(join(dir, ".parity", "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     expect(ev.filter((e) => e.type === "card-pr-linked").map((e) => `${e.card}:${e.by}:${e.via}`)).toEqual(["F-THUMB:hook:merge:exact", "S-MAP:hook:merge:exact"]);

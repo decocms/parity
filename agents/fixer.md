@@ -181,6 +181,13 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
   server; `regionId` from the `vtex_segment` cookie.
 - Never strip `"use client"` to make a hook or browser-API component render.
 
+## Servers are detached, waits are bounded
+
+Never start a dev/preview server (`vite preview|dev`, `wrangler dev`, `bun run dev|preview`) in
+the foreground: it never exits and blocks you (the hook denies it). Run it with `nohup … > <log> 2>&1 &`
+and a pidfile, probe it separately, and bound every readiness wait
+(`timeout 120 bash -c 'until curl -sf <url>; do sleep 2; done'`), reporting failure instead of waiting.
+
 ## Leave nothing running
 
 - **Never symlink `node_modules`** from another checkout, and never commit one

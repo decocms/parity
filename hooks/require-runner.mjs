@@ -78,7 +78,50 @@ function checkoutOf(dir) {
   return null;
 }
 
+// A server that never exits, run in the foreground, parks the runner (and the orchestrator waiting
+// on it) until someone notices: `bunx vite preview` held a run ~50 min. Heartbeats kept `parity
+// watch` happy the whole time, so only the command itself can be refused.
+const SERVE_SCRIPTS = /^(dev|preview|serve|start)(:.*)?$/;
+const PKG_MANAGERS = new Set(["bun", "npm", "pnpm", "yarn"]);
+function isServer(words) {
+  const [bin, ...a] = words;
+  if (!bin) return false;
+  const name = bin.split("/").pop().replace(/@.*$/, "");
+  if (SERVE_SCRIPTS.test(name)) return true; // `bun run dev` after unwrap
+  if (PKG_MANAGERS.has(name)) return SERVE_SCRIPTS.test(a[0] ?? "");
+  if (name === "vite") return !a[0] || a[0].startsWith("-") || ["dev", "preview", "serve"].includes(a[0]);
+  if (name === "wrangler") return a[0] === "dev";
+  if (["next", "astro", "nuxt"].includes(name)) return ["dev", "start", "preview"].includes(a[0]);
+  if (["http-server", "live-server", "serve"].includes(name)) return true;
+  return (name.startsWith("python") && a.join(" ").includes("http.server")) || (name === "php" && a[0] === "-S");
+}
+
+// Reason string when `cmd` would block the shell forever, else null. `timeout …`, `nohup`, `setsid`,
+// `tmux` and a trailing `&` all make it safe. ponytail: no subshells; `bash -c '…'` hides its body.
+function blocksForever(cmd) {
+  const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/[0-9]*>&[0-9-]|&>/g, " ");
+  const hasTimeout = /\btimeout\b/.test(bare);
+  // `until curl …; do sleep 2; done` against a server that never came up stalled a run 4.5 h.
+  for (const m of bare.matchAll(/\b(until|while)\b([^;\n]*)[;\n]\s*do\b/g)) {
+    if (!hasTimeout && /curl|wget|\bnc\b|lsof|\/dev\/tcp|\btrue\b|^\s*:\s*$/.test(m[2]) && !/-lt|-le|SECONDS/.test(m[2]))
+      return "an unbounded `until`/`while` wait loop never ends if what it waits for never happens. Bound it: `timeout 60 bash -c 'until curl -sf http://localhost:PORT/; do sleep 2; done'`, and report failure when it times out";
+  }
+  const parts = bare.split(/(&&|\|\||;|\n|&)/);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i + 1] === "&") continue; // backgrounded
+    for (const piece of parts[i].split("|")) {
+      const w = piece.trim().split(/\s+/).filter(Boolean);
+      if (w.some((x) => ["nohup", "setsid", "tmux", "timeout"].includes(x.split("/").pop()))) continue;
+      if (isServer(unwrap(w)))
+        return `\`${w.join(" ")}\` is a server that never exits; in the foreground it blocks this shell forever. Start it detached with a pidfile and probe it separately: \`nohup <cmd> > .parity/jobs/<name>.log 2>&1 & echo $! > .parity/jobs/<name>.pid\` (or \`tmux new -d -s <name> '<cmd>'\`), then \`timeout 60 bash -c 'until curl -sf http://localhost:PORT/; do sleep 2; done'\`; stop it with \`kill $(cat <pidfile>)\``;
+    }
+  }
+  return null;
+}
+
 function guardrail(cmd, cwd, workspace) {
+  const blocked = blocksForever(cmd);
+  if (blocked) return blocked;
   let here = cwd;
   for (const raw of segments(cmd)) {
     const words = unwrap(raw);
