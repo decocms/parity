@@ -267,6 +267,13 @@ describe("framework-upgrade phase", () => {
     expect(phase).toMatch(/\[ask:hard-stop\][^\n]*site token/);
   });
 
+  it("runs the manual-step cards as a parallel wave under the triage-fix admission", () => {
+    expect(phase).toContain("parallel wave");
+    expect(phase).toContain("Admission before every parallel agent");
+    expect(phase).toMatch(/two cards touching the same file never run together/);
+    expect(phase).toMatch(/Rebase on the current/);
+  });
+
   it("has a source playbook that is listed in the knowledge map, and v8 rules in the agents", () => {
     expect(existsSync(resolve(root, "skills", "source-deco-tanstack", "SKILL.md"))).toBe(true);
     expect(read("skills", "knowledge-map", "SKILL.md")).toContain("source-deco-tanstack");

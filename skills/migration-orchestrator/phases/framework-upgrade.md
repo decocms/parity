@@ -75,6 +75,24 @@ and the default is shown in the contract message.
    Dispatch every one with the **target repo's** `conventions.rules` + `gates`, the target playbook
    path (`skills/target-tanstack-deco/SKILL.md`) and the blocks reference path as extra
    reference paths in the prompt (never load more than one reference yourself).
+   **The cards run as a parallel wave, not one at a time.** A live upgrade averaged 1.46
+   concurrent agents (max 4, on a 4-slot machine) over ~100 runs while 16 cards sat in `todo`.
+   Same admission as `phases/triage-fix.md` ("Admission before every parallel agent",
+   route + `parity route check` before every merge, one branch/PR per card); only the order is new:
+   - **Order, once, at creation.** *Blocking* cards land first and alone: dependency list /
+     `package.json`, page setup and worker entry (what the rest builds on). The final removal of the
+     v7 packages is LAST, after every other card merged. Everything else is *independent*
+     (vendored loaders, invoke stubs → server functions, content fixes, SEO, images…). Group by the
+     files each card touches: two cards touching the same file never run together; one goes first
+     and the other waits for its merge.
+   - **Wave.** After the blocking cards merge, dispatch independent cards concurrently, each in its
+     own worktree (`.parity/worktrees/<card>`), branch and PR, re-measuring `parity capacity` before
+     each start; fill the free slots, never queue past `admit`.
+   - **Merge.** Rebase on the current `v8` before each merge and re-run the gate. A failing build on
+     `v8` after a merge pauses new admissions until a `builder` fixes it.
+   - **Round file** names each card that was serialized and why (blocking, shared file with `<card>`,
+     last-removal, capacity denied, input unreadable).
+
 7. **Content.** `upgrade.content: hosted` needs `DECO_SITE` and `DECO_SITE_TOKEN`. Check by name
    through `runner` (`test -n "$DECO_SITE_TOKEN"`; never print the value). Absent: continue with
    **bundled** content (`.deco/blocks` as the script left it) and park
