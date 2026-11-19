@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,7 +17,7 @@ function run(
   command: string,
   events: object[],
   view: object = { state: "OPEN", baseRefName: "v8", headRefOid: SHA },
-  parity: { code: number; out?: object } = { code: 2 },
+  parity: { code: number; out?: object; headSha?: string | null } = { code: 2 },
 ) {
   const dir = mkdtempSync(join(tmpdir(), "parity-merge-"));
   mkdirSync(join(dir, ".parity"));
@@ -25,15 +25,15 @@ function run(
     join(dir, ".parity", "migration.json"),
     JSON.stringify({ phase: "framework-upgrade", target: { repo: REPO, branch: "v8" } }),
   );
-  writeFileSync(join(dir, ".parity", "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));
+  writeFileSync(join(dir, ".parity", "events.jsonl"), events.map((e) => `${JSON.stringify(e)}\n`).join(""));
   const bin = mkdtempSync(join(tmpdir(), "gh-"));
   writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(view)}'\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const ev = join(dir, ".parity", "events.jsonl");
-  const line = JSON.stringify({ type: "route-check", pr: "107", headSha: SHA, verdict: parity.code === 0 ? "ok" : "missing" });
+  const line = JSON.stringify({ type: "route-check", pr: "107", ...(parity.headSha === null ? {} : { headSha: parity.headSha ?? SHA }), verdict: parity.code === 0 ? "ok" : "missing" });
   writeFileSync(
     join(bin, "parity"),
-    `#!/bin/sh\n${parity.code < 2 ? `echo '${line}' >> ${ev}\n` : ""}echo '${JSON.stringify(parity.out ?? {})}'\nexit ${parity.code}\n`,
+    `#!/bin/sh\necho "$@" > ${join(bin, "args")}\n${parity.code < 2 ? `echo '${line}' >> ${ev}\n` : ""}echo '${JSON.stringify(parity.out ?? {})}'\nexit ${parity.code}\n`,
   );
   chmodSync(join(bin, "parity"), 0o755);
   const stdout = execFileSync("node", [script], {
@@ -42,10 +42,10 @@ function run(
     encoding: "utf8",
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
-  last = { stdout, events: readFileSync(ev, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) };
+  last = { stdout, args: existsSync(join(bin, "args")) ? readFileSync(join(bin, "args"), "utf8").trim() : "", events: readFileSync(ev, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) };
   return stdout ? JSON.parse(stdout).hookSpecificOutput.permissionDecision : undefined;
 }
-let last: { stdout: string; events: object[] } = { stdout: "", events: [] };
+let last: { stdout: string; args: string; events: object[] } = { stdout: "", args: "", events: [] };
 const reason = (c: string, p: { code: number; out?: object } = { code: 2 }) => {
   run(c, [], undefined, p);
   return JSON.parse(last.stdout).hookSpecificOutput.permissionDecisionReason as string;
@@ -103,6 +103,20 @@ describe("merge guard (PreToolUse Bash)", () => {
     const p = { code: 1, out: { verdict: "missing", missing: [{ step: "reviewer" }, { step: "qa" }] } };
     expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, p)).toBe("deny");
     expect(reason(`gh pr merge 107 --squash ${M}`, p)).toMatch(/reviewer, qa/);
+  });
+  it("a stale ok is re-checked: the spawned check exits 0 with the matching head -> allow, --repo passed", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [ok("107", "ok", "old")], undefined, { code: 0 })).toBe("allow");
+    expect(last.args).toContain(`--repo ${REPO}`);
+  });
+  it("exit 0 from the check is not enough: no or other headSha in the event -> no decision", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 0, headSha: null })).toBeUndefined();
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 0, headSha: "other" })).toBeUndefined();
+  });
+  it("exit 1 that is not a `missing` verdict (usage error, crash) gives no decision", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 1, out: { error: "usage" } })).toBeUndefined();
+  });
+  it("the suggested command for a missing --repo keeps the strategy and --delete-branch", () => {
+    expect(reason("gh pr merge 107 --rebase --delete-branch")).toContain(`gh pr merge 107 --rebase --delete-branch --repo ${REPO}`);
   });
   it("gives no decision when the route check cannot judge (exit 2)", () => {
     expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 2 })).toBeUndefined();

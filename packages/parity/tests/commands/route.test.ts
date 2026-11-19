@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
@@ -64,6 +64,36 @@ describe("parity route check", () => {
     expect(code, String(logged.mock.calls)).toBe(0);
     const ev = readFileSync(join(tmp.path, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(ev.at(-1)).toMatchObject({ card: "c9", verdict: "ok" });
+  });
+
+  it("neither --card nor --pr is a usage error and emits no event", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [] }));
+    expect(routeCheckCommand({ dir: tmp.path, json: true })).toBe(64);
+    expect(existsSync(join(tmp.path, "events.jsonl"))).toBe(false);
+  });
+
+  it("cards sharing a PR are judged together (routes unioned); a URL of another repo or a digit run in a URL is not a match", () => {
+    writeFileSync(
+      join(tmp.path, "migration.json"),
+      JSON.stringify({
+        target: { repo: "o/r" },
+        queue: [
+          { id: "a", title: "a", pr: "https://github.com/o/r/pull/107", route: ["fixer", "gate", "merge"].map(step) },
+          { id: "b", title: "b", pr: "107", route: ["qa"].map(step) },
+          { id: "c", title: "c", pr: "https://github.com/x/y/pull/107", route: ["deterministic"].map(step) },
+        ],
+      }),
+    );
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, cssDiff);
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    routeCheckCommand({ dir: tmp.path, pr: "107", diffFiles: f, json: true });
+    const out = JSON.parse(String(logged.mock.calls.at(-1)?.[0]));
+    expect(out.card).toBe("a");
+    // the measure step is b's `qa` (union), not c's `deterministic` (other repo): on a route, so not-recorded
+    expect(out.missing).toContainEqual(expect.objectContaining({ step: "qa", state: "not-recorded" }));
+    expect(out.missing.map((m: { step: string }) => m.step)).not.toContain("deterministic");
   });
 
   it("css-only diff on a style route is ok", () => {

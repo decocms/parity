@@ -144,15 +144,21 @@ export interface RouteCheckOptions {
   /** Optional with --pr: the card is the queue row that carries that PR (the merge guard has only the PR). */
   card?: string;
   pr?: string;
+  /** `owner/name` the PR lives in; default `state.target.repo`. Without it `gh` resolves the cwd's repo: a different PR. */
+  repo?: string;
   diffFiles?: string;
   json?: boolean;
 }
 
-function headOf(pr: string): string | undefined {
+// Each gh call is bounded: the merge guard runs this under a hook timeout, and a hung gh must not eat it whole.
+const GH_TIMEOUT = 30000;
+const repoArgs = (repo?: string) => (repo ? ["--repo", repo] : []);
+
+function headOf(pr: string, repo?: string): string | undefined {
   try {
-    const out = execFileSync("gh", ["pr", "view", pr, "--json", "headRefOid"], {
+    const out = execFileSync("gh", ["pr", "view", pr, ...repoArgs(repo), "--json", "headRefOid"], {
       encoding: "utf8",
-      timeout: 15000,
+      timeout: GH_TIMEOUT,
     });
     const sha = (JSON.parse(out) as { headRefOid?: unknown }).headRefOid;
     return typeof sha === "string" && sha ? sha : undefined;
@@ -164,12 +170,23 @@ function headOf(pr: string): string | undefined {
 export function routeCheckCommand(opts: RouteCheckOptions): number {
   const dir = resolve(opts.dir);
   const state = readJson(join(dir, "migration.json"));
+  // No subject, no event: a bare `route check` would otherwise log a verdict about nothing.
+  if (!opts.card && !opts.pr) {
+    console.error(chalk.red("usage: parity route check needs --card or --pr"));
+    return 64;
+  }
+  const repo = opts.repo ?? (typeof state?.target?.repo === "string" ? state.target.repo : undefined);
   const rows = parseQueue(queueOf(dir, state));
-  const q = opts.card
-    ? rows.find((c) => c.id === opts.card || c.title === opts.card)
-    : rows.find((c) => opts.pr && prNumbers(c.pr).includes(Number(opts.pr)));
+  // Several cards can carry one PR (a bundle): the merge is judged against all of them, never the first.
+  const matches = opts.card
+    ? rows.filter((c) => c.id === opts.card || c.title === opts.card).slice(0, 1)
+    : rows.filter((c) => opts.pr && prNumbers(c.pr, repo).includes(Number(opts.pr)));
+  const q = matches[0];
   const card = opts.card ?? q?.id ?? `pr-${opts.pr}`;
-  let route = q?.route;
+  const union: RouteStep[] = [];
+  for (const m of matches)
+    for (const s of m.route ?? []) if (!union.some((u) => u.step === s.step)) union.push(s);
+  let route: RouteStep[] | undefined = union;
   if (!route?.length) {
     // The route is re-emitted when a step is added: the latest `card-route` wins.
     const ev = join(dir, "events.jsonl");
@@ -188,7 +205,7 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   if (opts.diffFiles) text = readFileSync(opts.diffFiles === "-" ? 0 : opts.diffFiles, "utf8");
   else if (opts.pr) {
     try {
-      text = execFileSync("gh", ["pr", "diff", opts.pr], { encoding: "utf8", maxBuffer: 64 << 20 });
+      text = execFileSync("gh", ["pr", "diff", opts.pr, ...repoArgs(repo)], { encoding: "utf8", maxBuffer: 64 << 20, timeout: GH_TIMEOUT });
     } catch (e) {
       console.error(
         chalk.red(`gh pr diff ${opts.pr} failed: ${(e as Error).message.split("\n")[0]}`),
@@ -206,7 +223,7 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
     emitEvent(dir, "route-check", {
       card,
       pr: opts.pr ?? null,
-      headSha: opts.pr ? headOf(opts.pr) : undefined,
+      headSha: opts.pr ? headOf(opts.pr, repo) : undefined,
       missing: missing.map((m) => m.step),
       verdict,
     });
