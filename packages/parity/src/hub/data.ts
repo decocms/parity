@@ -6,6 +6,7 @@ import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
 import { parseQueue } from "./queue.ts";
+import { peekPr, prCtx, prNumber } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
@@ -521,7 +522,15 @@ export function cards(dir: string) {
         })),
       };
     });
-  return { queue: parseQueue(state?.queue), qa };
+  // The PR badge colour comes from GitHub, cached: a cold cache answers `unknown` and fills in on the next poll.
+  const ctx = prCtx(dir);
+  const queue = parseQueue(state?.queue).map((c) => {
+    const n = prNumber(c.pr);
+    if (!n) return c;
+    const p = peekPr(ctx, n);
+    return { ...c, prState: p.state, prUrl: p.url, prAt: p.mergedAt };
+  });
+  return { queue, qa };
 }
 
 // --- overview ------------------------------------------------------------

@@ -136,7 +136,7 @@ export function sourceOfCard(c: { id?: string; from?: string }): SourceId | stri
 
 /** Gates are keyed `gates`, `gates20`, `gates26b`…: every object that names a PR or a card. */
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
-function gateEntries(state: Record<string, any> | null): Array<Record<string, any>> {
+export function gateEntries(state: Record<string, any> | null): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = [];
   for (const [k, v] of Object.entries(state ?? {})) {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;

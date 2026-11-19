@@ -10,8 +10,9 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { PR_CLS, PR_WORD } from "../lib/studio-board.ts";
 import { DesignImage } from "./design-pane.tsx";
-import { type CardDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
+import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">not measured yet</span>;
 
@@ -222,6 +223,107 @@ function Conversation({ c, onSent }: { c: CardDetail; onSent: () => void }) {
   );
 }
 
+const dur = (ms?: number) => (ms === undefined ? "—" : ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)}m`);
+
+function QueueHeader({ c, q, status }: { c: CardDetail; q: QueueDetail; status: string }) {
+  return (
+    <div className="space-y-2">
+      <h2 className="min-w-0 break-words text-base font-semibold">{c.name}</h2>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {q.id && <Badge variant="outline" className="font-mono text-[10px]">{q.id}</Badge>}
+        {q.kind && <Badge variant="outline" className="text-[10px]">{q.kind}</Badge>}
+        {q.severity && <Badge variant="outline" className="text-[10px]">{q.severity}</Badge>}
+        {q.round !== undefined && <Badge variant="outline" className="text-[10px]">round {q.round}</Badge>}
+        <Badge variant="outline" className="text-[10px]">{status}</Badge>
+        {c.pages.map((p) => <span key={p} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{p}</span>)}
+      </div>
+      {c.activeAgents.map((a) => (
+        <span key={`${a.agent}-${a.since}`} className="flex items-center gap-1.5 text-xs">
+          <AgentAvatar agent={a.agent} size="lg" />
+          {agentName(a.agent)} working · since {ago(a.since)} ago
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function PrBlock({ pr }: { pr: NonNullable<QueueDetail["pr"]> }) {
+  const st: PrState = pr.state;
+  const ck = pr.checks;
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <a href={pr.url} target="_blank" rel="noopener noreferrer" className={`rounded-md border px-1.5 py-0.5 text-xs font-medium ${PR_CLS[st]}`}>PR #{pr.number}</a>
+        <span className="text-xs">{PR_WORD[st]}{st === "merged" && pr.mergedAt ? ` · ${ago(pr.mergedAt)} ago` : ""}</span>
+        {pr.mergeSha && <span className="font-mono text-[11px] text-muted-foreground">{pr.mergeSha.slice(0, 7)}</span>}
+      </div>
+      {pr.title && <p>{pr.title}</p>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">Diff</dt>
+        <dd>{pr.additions === undefined ? NOT_MEASURED : <><span className="text-success">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions ?? 0}</span> · {pr.files ?? "?"} file(s)</>}</dd>
+        <dt className="text-muted-foreground">CI</dt>
+        <dd>{ck ? `${ck.pass} passing${ck.fail ? `, ${ck.fail} failing` : ""}${ck.pending ? `, ${ck.pending} pending` : ""}` : NOT_MEASURED}</dd>
+        {pr.gates.map((g, i) => (
+          <div key={i} className="contents">
+            <dt className="text-muted-foreground">Gates{pr.gates.length > 1 ? ` ${i + 1}` : ""}</dt>
+            <dd>
+              reviewer {g.reviewer ?? "—"} · qa {g.qa ?? "—"} · security {g.security ?? "—"}{g.cycles ? ` · ${g.cycles} cycle(s)` : ""}
+              {g.steps && Object.keys(g.steps).length > 0 && <span className="block text-muted-foreground">{Object.entries(g.steps).map(([k, v]) => `${k}: ${v}`).join(" · ")}</span>}
+            </dd>
+          </div>
+        ))}
+        {!pr.gates.length && <><dt className="text-muted-foreground">Gates</dt><dd>{NOT_MEASURED}</dd></>}
+      </dl>
+    </div>
+  );
+}
+
+/** A queue card is a unit of work, not a page region: PR, problem, what was done, route, runs. */
+function QueueBody({ c, q, prodUrl, candUrl, onSide, reload, onChanged }: { c: CardDetail; q: QueueDetail; prodUrl: string | null; candUrl: string | null; onSide: () => void; reload: () => void; onChanged: () => void }) {
+  return (
+    <>
+      <Collapsible title="Pull request">{q.pr ? <PrBlock pr={q.pr} /> : <p className="text-sm text-muted-foreground">No PR on this card.</p>}</Collapsible>
+      <Collapsible title="O problema">
+        <div className="space-y-2 text-sm">
+          {q.problem.body ? <p className="whitespace-pre-wrap">{q.problem.body}</p> : NOT_MEASURED}
+          {q.problem.source && <p className="text-xs text-muted-foreground">From {q.problem.source}</p>}
+          {q.problem.files.length > 0 && <div className="flex flex-wrap gap-1">{q.problem.files.map((f) => <span key={f} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">{f}</span>)}</div>}
+        </div>
+      </Collapsible>
+      <Collapsible title="O que foi feito">
+        <div className="space-y-2 text-sm">
+          {q.done.commits.map((k, i) => <p key={i} className="text-xs"><span className="font-mono text-muted-foreground">{k.sha?.slice(0, 7) ?? "commit"}</span> {k.message}</p>)}
+          {q.done.notes.map((n, i) => <p key={`n${i}`} className="rounded-lg bg-muted/60 p-2 text-xs"><b>{agentName(n.agent)}</b>{n.ok === false ? " (failed)" : ""}: {n.note}</p>)}
+          {q.done.deferred.map((d, i) => <p key={`d${i}`} className="text-xs text-warning">Deferred: {d}</p>)}
+          {!q.done.commits.length && !q.done.notes.length && !q.done.deferred.length && <p>{NOT_MEASURED}</p>}
+        </div>
+      </Collapsible>
+      <Collapsible title="Route" right={q.route.check ? `check: ${q.route.check.verdict}` : undefined}>
+        {q.route.steps.length ? (
+          <ol className="space-y-1 text-xs">
+            {q.route.steps.map((s, i) => (
+              <li key={i} className="flex items-start gap-2"><span className={s.ran ? "text-success" : "text-muted-foreground"}>{s.ran ? "✓" : "○"}</span><span><b>{s.step}</b>{s.agent ? ` · ${s.agent}` : ""}{s.reason ? <span className="text-muted-foreground"> — {s.reason}</span> : null}</span></li>
+            ))}
+          </ol>
+        ) : <p className="text-sm">{NOT_MEASURED}</p>}
+        {q.route.reason && <p className="mt-2 text-xs text-muted-foreground">{q.route.reason}</p>}
+        {q.route.check && q.route.check.missing.length > 0 && <p className="mt-1 text-xs text-warning">Missing: {q.route.check.missing.join(", ")}</p>}
+      </Collapsible>
+      <Collapsible title="Agents" right={`${q.runs.length} run(s)`}>
+        {q.runs.length ? (
+          <ul className="space-y-1 text-xs">
+            {q.runs.map((r, i) => (
+              <li key={i} className="flex items-center gap-2"><AgentAvatar agent={r.agent} size="sm" />{agentName(r.agent)}<span className="text-muted-foreground">{dur(r.durationMs)}{r.lastRequestTokens ? ` · ${r.lastRequestTokens.toLocaleString()} tok (last request)` : ""}{r.ok === false ? " · failed" : ""} · {ago(r.ts)} ago</span></li>
+            ))}
+          </ul>
+        ) : <p className="text-sm">{NOT_MEASURED}</p>}
+      </Collapsible>
+      {q.visual && <Collapsible title="Prod × cand"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={onSide} /></Collapsible>}
+      <Collapsible title="Conversation and history" right={`${c.thread.length} comment(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>
+    </>
+  );
+}
+
 export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSide, onChanged }: {
   name: string;
   /** The live status (plan + `status` events); the API's is the plan file's, which can lag. */
@@ -255,8 +357,9 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
         {c === "missing" && <p className="text-sm">No component “{name}” in the plan.</p>}
         {c && c !== "missing" && (
           <>
-            <Header c={status ? { ...c, status } : c} />
-            {c.questions.length > 0 && (
+            {c.queue ? <QueueHeader c={c} q={c.queue} status={status ?? c.status} /> : <Header c={status ? { ...c, status } : c} />}
+            {c.queue && <QueueBody c={c} q={c.queue} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} reload={reload} onChanged={onChanged} />}
+            {!c.queue && c.questions.length > 0 && (
               <Collapsible title="Waiting on you" right={`${c.questions.length}`}>
                 <div className="space-y-3">
                   {c.questions.map((q) => (
@@ -270,14 +373,18 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
                 </div>
               </Collapsible>
             )}
-            {c.reference?.designNode?.nodeId && (
+            {!c.queue && c.reference?.designNode?.nodeId && (
               <Collapsible title="Design" right={c.reference.designNode.nodeId}>
                 <DesignImage node={c.reference.designNode.nodeId} alt={`${c.name} in the design`} className="max-h-72 w-full rounded-md border border-border object-contain" />
               </Collapsible>
             )}
-            <Collapsible title="Prod × cand"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} /></Collapsible>
-            <Collapsible title="What is wrong"><Wrong c={c} /></Collapsible>
-            <Collapsible title="Conversation and history" right={`${c.thread.length} comment(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>
+            {!c.queue && (
+              <>
+                <Collapsible title="Prod × cand"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} /></Collapsible>
+                <Collapsible title="What is wrong"><Wrong c={c} /></Collapsible>
+                <Collapsible title="Conversation and history" right={`${c.thread.length} comment(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>
+              </>
+            )}
           </>
         )}
       </div>

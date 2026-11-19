@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
-import { parseQueue } from "./queue.ts";
+import { gateEntries } from "./loop.ts";
+import { type PrInfo, peekPr, prCtx, prNumber, warmPr } from "./pr-state.ts";
+import { type QueueCard, parseQueue } from "./queue.ts";
 
 /**
  * Everything the board knows about ONE component, for its detail panel. A field with nothing behind
@@ -49,6 +51,41 @@ export interface CardDetail {
     task?: { id: string; status: string };
   }>;
   hasShot: boolean;
+  /** Only on a queue card (a kind of its own: the panel switches layout on it). */
+  queue?: QueueDetail;
+}
+
+export interface QueueDetail {
+  id?: string;
+  kind?: string;
+  severity?: string;
+  round?: number;
+  from?: string;
+  /** Has a page or component to look at: only then does "Prod × cand" mean anything. */
+  visual: boolean;
+  pr: (PrInfo & { gates: GateView[] }) | null;
+  problem: { body: string | null; source: string | null; files: string[] };
+  done: {
+    commits: Array<{ ts: string; message: string; sha?: string }>;
+    /** The agent's own closing note (`signal` of its agent-stop). */
+    notes: Array<{ ts: string; agent: string; note: string; ok?: boolean }>;
+    deferred: string[];
+  };
+  route: {
+    reason: string | null;
+    steps: Array<{ step: string; agent?: string; reason?: string; ran: boolean }>;
+    check: { ts: string; verdict: string; missing: string[] } | null;
+  };
+  runs: Array<{ agent: string; ts: string; durationMs?: number; ok?: boolean; lastRequestTokens?: number }>;
+}
+
+export interface GateView {
+  reviewer?: string;
+  qa?: string;
+  security?: string;
+  cycles?: number;
+  steps?: Record<string, string>;
+  mergeSha?: string;
 }
 
 /** `Redesign/RedesignHeader` -> `redesign-redesignheader`: the file a card's thread lives in. */
@@ -56,6 +93,44 @@ const cardSlug = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 const lc = (s: unknown) => (typeof s === "string" ? s.toLowerCase() : "");
+
+/**
+ * The thread: `.parity/cards/<slug>.jsonl` lines plus `card-comment` events, one row per
+ * (ts, text), with the owner task a comment became looked up by its text.
+ */
+function readThread(dir: string, events: ReturnType<typeof readEvents>, name: string): CardDetail["thread"] {
+  const tasks = listTasks(dir, events).filter((t) => t.component === name);
+  const thread = new Map<string, CardDetail["thread"][number]>();
+  const addRow = (r: Record<string, unknown>) => {
+    if (typeof r.text !== "string" || typeof r.ts !== "string") return;
+    const key = `${r.ts}|${r.text}`;
+    const prev = thread.get(key);
+    const task = tasks.find((t) => t.text === r.text);
+    thread.set(key, {
+      ts: r.ts,
+      text: r.text,
+      who: typeof r.agent === "string" && r.agent ? r.agent : typeof r.from === "string" ? r.from : "owner",
+      relayed: typeof r.relayed === "boolean" ? r.relayed : prev?.relayed,
+      agent: typeof r.agent === "string" ? r.agent : prev?.agent,
+      task: task ? { id: task.id, status: task.status } : prev?.task,
+    });
+  };
+  const file = join(dir, "cards", `${cardSlug(name)}.jsonl`);
+  try {
+    for (const l of readFileSync(file, "utf8").split("\n")) {
+      if (!l.trim()) continue;
+      try {
+        addRow(JSON.parse(l) as Record<string, unknown>);
+      } catch {
+        /* torn line */
+      }
+    }
+  } catch {
+    /* no thread yet */
+  }
+  for (const e of events) if (e.type === "card-comment" && e.component === name) addRow(e as unknown as Record<string, unknown>);
+  return [...thread.values()].sort((a, b) => a.ts.localeCompare(b.ts));
+}
 
 export function componentCard(dir: string, output: string, name: string, now = Date.now()): CardDetail | null {
   const plan = loadPlan(dir);
@@ -161,38 +236,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
       return "";
     }
   })();
-  // The thread: `.parity/cards/<slug>.jsonl` lines plus `card-comment` events, one row per
-  // (ts, text), with the owner task a comment became looked up by its text.
-  const tasks = listTasks(dir, events).filter((t) => t.component === name);
-  const thread = new Map<string, CardDetail["thread"][number]>();
-  const addRow = (r: Record<string, unknown>) => {
-    if (typeof r.text !== "string" || typeof r.ts !== "string") return;
-    const key = `${r.ts}|${r.text}`;
-    const prev = thread.get(key);
-    const task = tasks.find((t) => t.text === r.text);
-    thread.set(key, {
-      ts: r.ts,
-      text: r.text,
-      who: typeof r.agent === "string" && r.agent ? r.agent : typeof r.from === "string" ? r.from : "owner",
-      relayed: typeof r.relayed === "boolean" ? r.relayed : prev?.relayed,
-      agent: typeof r.agent === "string" ? r.agent : prev?.agent,
-      task: task ? { id: task.id, status: task.status } : prev?.task,
-    });
-  };
-  const file = join(dir, "cards", `${cardSlug(name)}.jsonl`);
-  try {
-    for (const l of readFileSync(file, "utf8").split("\n")) {
-      if (!l.trim()) continue;
-      try {
-        addRow(JSON.parse(l) as Record<string, unknown>);
-      } catch {
-        /* torn line */
-      }
-    }
-  } catch {
-    /* no thread yet */
-  }
-  for (const e of events) if (e.type === "card-comment" && e.component === name) addRow(e as unknown as Record<string, unknown>);
+  const thread = readThread(dir, events, name);
 
   return {
     name,
@@ -216,15 +260,57 @@ export function componentCard(dir: string, output: string, name: string, now = D
     related,
     timeline,
     questions,
-    thread: [...thread.values()].sort((a, b) => a.ts.localeCompare(b.ts)),
+    thread,
     hasShot: Boolean(host) && existsSync(join(dir, host)),
   };
 }
 
+const FILE_RE = /[\w@./-]+\.(?:tsx?|jsx?|mjs|css|json|md|ya?ml)\b/g;
+
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+type Free = Record<string, any>;
+
+/** `gates[<pr>]` for this card: a map keyed by PR number, or a flat entry that names the PR or the card. */
+function gatesFor(dir: string, q: QueueCard): GateView[] {
+  const state = readJson<Record<string, unknown>>(join(dir, "migration.json")) as Free | null;
+  const verdict = (v: unknown) =>
+    typeof v === "string" ? v : v && typeof v === "object" && typeof (v as { verdict?: unknown }).verdict === "string" ? (v as { verdict: string }).verdict : undefined;
+  const out: GateView[] = [];
+  const add = (g: Free) => {
+    const steps = g.steps && typeof g.steps === "object" ? Object.fromEntries(Object.entries(g.steps).map(([k, v]) => [k, verdict(v) ?? JSON.stringify(v)])) : undefined;
+    out.push({
+      reviewer: verdict(g.review ?? g.reviewer),
+      qa: verdict(g.qa),
+      security: verdict(g.security),
+      cycles: typeof (g.cycles ?? g.qaCycles) === "number" ? (g.cycles ?? g.qaCycles) : undefined,
+      steps,
+      mergeSha: typeof (g.mergeSha ?? g.sha) === "string" ? (g.mergeSha ?? g.sha) : undefined,
+    });
+  };
+  for (const [k, v] of Object.entries(state ?? {})) {
+    if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
+    if ("pr" in v || "card" in v || "branch" in v) {
+      if ((q.pr && String((v as Free).pr) === q.pr) || (q.id && (v as Free).card === q.id)) add(v as Free);
+    } else {
+      for (const [pr, g] of Object.entries(v as Free))
+        if (g && typeof g === "object" && ((q.pr && pr === q.pr) || (q.id && g.card === q.id))) add(g);
+    }
+  }
+  return out;
+}
+
+/** Fetch the card's PR once (bounded) so the sync `queueCard` can read it from the cache. */
+export async function warmCardPr(dir: string, name: string): Promise<void> {
+  const q = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue).find((x) => x.id === name || x.title === name);
+  const n = prNumber(q?.pr);
+  if (n) await warmPr(prCtx(dir), n);
+}
+
 /**
  * A queue card that is not a plan component (framework-upgrade batches, hunter findings, drift
- * items): the board lists it, so opening it must not 404. Matched by `id` or exact `title`; the
- * detail is what the queue and the log know about it — no bench, no verification of its own.
+ * items): the board lists it, so opening it must not 404. Matched by `id` or exact `title`. Its
+ * detail is the queue row, its PR (GitHub, cached), the gates and route the run recorded, and what
+ * the log says the agents did: no bench or verification of its own, and the panel hides those.
  */
 export function queueCard(dir: string, name: string, now = Date.now()): CardDetail | null {
   const queue = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue);
@@ -236,19 +322,53 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
   for (const e of events) if (e.type === "agent-stop" && typeof e.id === "string") stops.set(e.id, e);
   const timeline: CardDetail["timeline"] = [];
   const activeAgents: CardDetail["activeAgents"] = [];
+  const runs: QueueDetail["runs"] = [];
+  const notes: QueueDetail["done"]["notes"] = [];
+  const commits: QueueDetail["done"]["commits"] = [];
+  const deferred: string[] = q.status === "deferred" && q.reason ? [q.reason] : [];
+  let routeEvent: QueueCard["route"];
+  let check: QueueDetail["route"]["check"] = null;
+  const pr = q.pr;
   for (const e of events) {
-    if (e.type === "agent-start" && mine(e as unknown as Record<string, unknown>)) {
+    const m = e as unknown as Record<string, unknown>;
+    if (e.type === "agent-start" && mine(m)) {
       const stop = typeof e.id === "string" ? stops.get(e.id) : undefined;
       const agent = typeof e.agent === "string" ? e.agent : "agent";
       timeline.push({ ts: e.ts, kind: "agent", text: `${agent} ${stop ? "finished" : "started"}`, by: agent, ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined });
       if (!stop) activeAgents.push({ agent, since: e.ts, ageMin: Math.round((now - Date.parse(e.ts)) / 60000) });
-    } else if (e.type === "commit" && typeof e.message === "string" && q.id && e.message.includes(q.id)) {
-      timeline.push({ ts: e.ts, kind: "commit", text: e.message.slice(0, 160) });
+      runs.push({
+        agent,
+        ts: e.ts,
+        durationMs: typeof stop?.durationMs === "number" ? stop.durationMs : undefined,
+        ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined,
+        lastRequestTokens: typeof stop?.lastRequestTokens === "number" ? stop.lastRequestTokens : undefined,
+      });
+      const note = stop && (typeof stop.signal === "string" ? stop.signal : typeof stop.note === "string" ? stop.note : undefined);
+      if (stop && note) notes.push({ ts: stop.ts, agent, note, ok: typeof stop.ok === "boolean" ? stop.ok : undefined });
+    } else if (e.type === "commit" && typeof e.message === "string") {
+      // Named by the card id, or by the PR it carried (`(#58)` as GitHub squash titles do).
+      if ((q.id && e.message.includes(q.id)) || (pr && (m.pr === Number(pr) || new RegExp(`#${pr}\\b`).test(e.message)))) {
+        timeline.push({ ts: e.ts, kind: "commit", text: e.message.slice(0, 160) });
+        commits.push({ ts: e.ts, message: e.message, sha: typeof m.sha === "string" ? m.sha : undefined });
+      }
+    } else if (e.type === "card-route" && mine(m) && Array.isArray(e.route)) {
+      // Re-emitted when a step is added: the latest wins.
+      const steps = (e.route as unknown[]).flatMap((s) => (s && typeof s === "object" && typeof (s as { step?: unknown }).step === "string" ? [s as { step: string; agent?: string; reason?: string }] : []));
+      if (steps.length) routeEvent = steps;
+    } else if (e.type === "route-check" && mine(m)) {
+      check = { ts: e.ts, verdict: String(e.verdict ?? "?"), missing: Array.isArray(e.missing) ? e.missing.map(String) : [] };
+    } else if (/defer/.test(e.type) && mine(m)) {
+      deferred.push(String(e.reason ?? e.text ?? e.type));
     }
   }
-  const detail = [q.reason, q.route?.map((r) => r.agent ?? r.step).join(" → "), q.pr ? `PR #${q.pr}` : undefined]
-    .filter(Boolean)
-    .join(" · ");
+  const planned = q.route?.length ? q.route : (routeEvent ?? []);
+  const ranAgent = (a?: string) => !!a && runs.some((r) => r.agent === a || r.agent.endsWith(`:${a}`) || r.agent.endsWith(a));
+  const ctx = prCtx(dir);
+  const n = prNumber(pr);
+  const info = n ? peekPr(ctx, n) : null;
+  const gates = gatesFor(dir, q);
+  const prBlock = info ? { ...info, mergeSha: info.mergeSha ?? gates.find((g) => g.mergeSha)?.mergeSha, gates } : null;
+  const files = [...new Set(`${q.title}\n${q.reason ?? ""}`.match(FILE_RE) ?? [])].slice(0, 20);
   return {
     name: q.title,
     scope: "card",
@@ -260,10 +380,23 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
     reference: null,
     activeAgents,
     bench: [],
-    related: [{ source: "queue", id: q.id, severity: q.severity ?? "", title: q.title.slice(0, 200), detail }],
+    related: [],
     timeline: timeline.sort((a, b) => a.ts.localeCompare(b.ts)),
     questions: [],
-    thread: [],
+    thread: readThread(dir, events, q.title),
     hasShot: false,
+    queue: {
+      id: q.id,
+      kind: q.kind,
+      severity: q.severity,
+      round: q.round,
+      from: q.from,
+      visual: Boolean(q.page || q.component),
+      pr: prBlock,
+      problem: { body: q.reason ?? null, source: [q.from, q.id].filter(Boolean).join(" · ") || null, files },
+      done: { commits, notes, deferred: [...new Set(deferred)] },
+      route: { reason: q.routeReason ?? null, steps: planned.map((s) => ({ ...s, ran: ranAgent(s.agent) || ranAgent(s.step) })), check },
+      runs,
+    },
   };
 }

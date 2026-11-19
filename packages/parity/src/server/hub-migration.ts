@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
-import { componentCard } from "../hub/card.ts";
+import { componentCard, warmCardPr } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, requestBudget, roundText } from "../hub/data.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
@@ -141,6 +141,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     }
     if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams);
     if (req.method === "GET" || req.method === "HEAD") {
+      // The one read that may wait on GitHub (bounded): the card's PR state.
+      if (path === "/api/card") await warmCardPr(opts.dir, url.searchParams.get("name") ?? "");
       const r = readRoute(path, url.searchParams);
       if (r) return sendJson(res, r.status, r.body);
       if (path === "/api/plan/component/shot") {
