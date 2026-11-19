@@ -46,7 +46,7 @@ describe("linkCards / linkPrCards", () => {
       expect(got).toEqual(["A-1"]);
       expect(q.map((r) => r.pr)).toEqual(["5,9", "9", "see issue"]);
       const u = [{ id: "A-1", pr: "5" }, { id: "A-2" }];
-      expect(link(u, { n: 9, number: 9, title: "A-1 A-2" }, { onlyUnlinked: true }).map((l: { card: string }) => l.card)).toEqual(["A-2"]);
+      expect(link(u, { n: 9, number: 9, title: "A-1 A-2" }, { only: new Set(["A-2"]) }).map((l: { card: string }) => l.card)).toEqual(["A-2"]);
     }
   });
 });
@@ -90,6 +90,46 @@ describe("parity queue sync links PRs the run opened", () => {
     const before = readFileSync(join(dir, "migration.json"), "utf8");
     await queueSync(dir);
     expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("parity queue sync on a real run's titles", () => {
+  const prs = [
+    [95, "fwup CHECK-ZERO-7: widen legacy saved shapes", "fwup/check-zero-7"],
+    [93, "fwup CHECK-ZERO-6: widen Redesign saved shapes", "fwup/check-zero-6"],
+    [92, "fwup P-HOME2: trim ProductShelf hydration payload", "fwup/p-home2"],
+    [90, "fwup F-THUMB+S-MAP: thumbnail import and sitemap", "fwup/f-thumb-s-map"],
+    [87, "fwup P-HOME/P-PDP: slim the shelf", "fwup/p-home"],
+    [86, "fwup CHECK-ZERO-4: widen shapes", "fwup/check-zero-4"],
+  ].map(([number, title, headRefName]) => ({ number, title, headRefName, state: "MERGED", mergedAt: "2026-11-19T12:00:00Z" }));
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "parity-link-live-"));
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ target: { repo: "o/r" }, queue: rows("CHECK-ZERO", "P-HOME", "P-HOME2", "F-THUMB", "S-MAP", "P-PDP") }));
+    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ ts: "2026-11-19T03:18:02.478Z", type: "heartbeat" })}\n`);
+    setGhRunner(async (args) => {
+      if (args[1] === "list") return JSON.stringify(prs);
+      const v = prs.find((p) => String(p.number) === args[2]);
+      if (!v) throw new Error("gh down");
+      return JSON.stringify(v);
+    });
+    return dir;
+  };
+  const prOf = (dir: string) =>
+    Object.fromEntries(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).queue.map((r: { id: string; pr?: string }) => [r.id, r.pr]));
+  const want = { "CHECK-ZERO": "95,93,86", "P-HOME": "87", "P-HOME2": "92", "F-THUMB": "90", "S-MAP": "90", "P-PDP": "87" };
+  it("a dry run reports the links and writes nothing", async () => {
+    const dir = setup();
+    const before = readFileSync(join(dir, "migration.json"), "utf8");
+    let links: Array<{ card: string }> = [];
+    const changes = await queueSync(dir, { dryRun: true, onLinks: (l) => (links = l) });
+    expect(links.length).toBe(8);
+    expect(changes.map((c) => `${c.card}:${c.to}`).sort()).toEqual(["CHECK-ZERO:done", "F-THUMB:done", "P-HOME2:done", "P-HOME:done", "P-PDP:done", "S-MAP:done"]);
+    expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe(before);
+  });
+  it("a real run gives every card all its PRs, P-HOME2 is not P-HOME", async () => {
+    const dir = setup();
+    await queueSync(dir);
+    expect(prOf(dir)).toEqual(want);
   });
 });
 

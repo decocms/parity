@@ -78,10 +78,10 @@ export function prNumbers(pr, repo) {
  * ends the search for that token; only with no exact card does the longest id that is a prefix at a
  * hyphen boundary match (title CHECK-ZERO-4, no such card, card CHECK-ZERO), and `via` says so.
  * An id needs a digit or hyphen: a bare word card ("A", "home") would match ordinary prose.
- * `onlyUnlinked` (queue sync) leaves cards that already carry a PR alone. Mutates; mirror of
+ * `only` (queue sync: the ids that had no PR when the pass began) leaves every other card alone, while an eligible card still collects all its PRs. Mutates; mirror of
  * `linkPrCards` in packages/parity/src/hub/queue.ts.
  */
-export function linkCards(queue, { n, title, headRefName }, { repo, onlyUnlinked = false } = {}) {
+export function linkCards(queue, { n, title, headRefName }, { repo, only } = {}) {
   const rows = (Array.isArray(queue) ? queue : []).filter(
     (o) => o && typeof o === "object" && /[\d-]/.test(String(o.id ?? "")) && String(o.id).trim(),
   );
@@ -103,7 +103,7 @@ export function linkCards(queue, { n, title, headRefName }, { repo, onlyUnlinked
     if (!via) return;
     const raw = String(o.pr ?? "").trim();
     const own = prNumbers(raw, repo);
-    if (own.includes(n) || (raw && !own.length) || (onlyUnlinked && raw)) return; // unreadable `pr` is never overwritten
+    if (own.includes(n) || (raw && !own.length) || (only && !only.has(String(o.id)))) return; // unreadable `pr` is never overwritten
     o.pr = [...own, n].join(",");
     linked.push({ card: String(o.id), via });
   });
