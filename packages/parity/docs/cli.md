@@ -1172,6 +1172,7 @@ Totals print how many events they come from.
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
 | `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
+| `stale-process` | `agent`, `agentId`, `pid`, `port`, `cwd`, `command?`: a listener left running in a stopped agent's linked worktree |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit`, `baseline?` (gate only: `recorded` when the run wrote the baseline, `missing` when there was none) |
 
 Pairing and its limits. Claude Code documents `PreToolUse`/`PostToolUse` on the `Agent` tool and
@@ -1258,6 +1259,16 @@ one measured machine, so each has a flag: `--max`, `--per-agent-gb`, `--reserve-
 `--per-agent-cores`, `--reserve-cores`, `--swap-threshold`, `--swap-cap`,
 `--per-agent-disk-gb`, `--reserve-disk-gb`. Other flags: `--dir` (volume whose free disk is
 measured, default cwd), `--running <n>`, `--json`.
+
+**Stray listeners.** `--strays` adds a `strays` block: TCP listeners (via `lsof`) whose process runs
+inside a linked git worktree of `--dir` (the main checkout is excluded: the orchestrator's candidate
+server lives there). `stray: true` = no agent without a stop younger than 2 h in `.parity/events.jsonl`,
+so nothing can own it; `null` = agents are live and the owner cannot be told apart; `status: "unknown"`
+= `lsof` or the worktree list could not be read, never "none". It does not change the exit code.
+`--under <path>` limits the roots to one directory and treats every listener there as stray: the
+`SubagentStop` hook (`emit-agent-lifecycle.mjs`) runs it on the stopped agent's linked worktree and logs
+`stale-process {agent, agentId, pid, port, cwd, command?}` per listener, the check behind the agents'
+"Leave nothing running" rule.
 
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them

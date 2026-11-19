@@ -1,4 +1,13 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  findStrays,
+  liveAgentsFromLog,
+  parseListeners,
+  strayReport,
+} from "../../src/commands/capacity-strays.ts";
 import {
   type CapacityInputs,
   type Probe,
@@ -283,5 +292,72 @@ describe("registration", () => {
   it("is mounted on the program", async () => {
     const { program } = await import("../../src/cli.ts");
     expect(program.commands.map((c) => c.name())).toContain("capacity");
+  });
+});
+
+describe("stray listeners", () => {
+  // lsof -F shapes, as printed on macOS and Linux.
+  const LISTEN = ["p100", "cnode", "n*:3000", "p200", "cnext-server", "n[::1]:5173", "n127.0.0.1:5174", "p300", "cpostgres", "n*:5432"].join("\n");
+  const CWD = ["p100", "n/repo/wt/fix-a/app", "p200", "n/repo/wt/fix-b", "p300", "n/var/db"].join("\n");
+  const run = (live: boolean) => (cmd: string, args: string[]) =>
+    cmd === "git"
+      ? "worktree /repo\n\nworktree /repo/wt/fix-a\n\nworktree /repo/wt/fix-b\n"
+      : args.includes("-Fpcn")
+        ? LISTEN
+        : live
+          ? CWD
+          : CWD;
+
+  it("parses ports and cwds, one entry per pid x port", () => {
+    expect(parseListeners(LISTEN, CWD).map((l) => [l.pid, l.port, l.cwd])).toEqual([
+      [100, 3000, "/repo/wt/fix-a/app"],
+      [200, 5173, "/repo/wt/fix-b"],
+      [200, 5174, "/repo/wt/fix-b"],
+      [300, 5432, "/var/db"],
+    ]);
+  });
+
+  it("a listener outside every worktree (database, orchestrator) is never reported", () => {
+    const r = findStrays(parseListeners(LISTEN, CWD), ["/repo/wt/fix-a", "/repo/wt/fix-b"], 0);
+    expect(r.map((l) => l.pid)).toEqual([100, 200, 200]);
+    expect(r.every((l) => l.stray === true)).toBe(true);
+  });
+
+  it("a sibling directory with a shared prefix is not inside the worktree", () => {
+    expect(findStrays([{ pid: 1, port: 1, cwd: "/repo/wt/fix-a2" }], ["/repo/wt/fix-a"], 0)).toEqual([]);
+  });
+
+  it("with live agents the owner is unknown, not stray; with none it is stray", () => {
+    expect(findStrays(parseListeners(LISTEN, CWD), ["/repo/wt/fix-a"], 2)[0]?.stray).toBeNull();
+    expect(findStrays(parseListeners(LISTEN, CWD), ["/repo/wt/fix-a"], null)[0]?.stray).toBeNull();
+  });
+
+  it("unreadable lsof is unknown, never an empty pass", () => {
+    const r = strayReport((cmd) => (cmd === "git" ? "worktree /a\n\nworktree /a/w\n" : null), { dir: "/a" });
+    expect(r.status).toBe("unknown");
+    expect(r.listeners).toEqual([]);
+  });
+
+  it("no linked worktree is unknown, not 'none'", () => {
+    const r = strayReport((cmd) => (cmd === "git" ? "worktree /a\n" : LISTEN), { dir: "/a" });
+    expect(r.status).toBe("unknown");
+  });
+
+  it("--under marks everything under the stopped agent's worktree stray, whatever else is live", () => {
+    const r = strayReport(run(true), { dir: "/repo", under: "/repo/wt/fix-b" });
+    expect(r).toMatchObject({ status: "ok", liveAgents: 0 });
+    expect(r.listeners.map((l) => [l.pid, l.port, l.stray])).toEqual([
+      [200, 5173, true],
+      [200, 5174, true],
+    ]);
+  });
+
+  it("liveAgentsFromLog ignores a stop-less start older than the window (a killed session)", () => {
+    const d = mkdtempSync(join(tmpdir(), "strays-"));
+    const now = Date.parse("2026-03-01T12:00:00Z");
+    const line = (iso: string, id: string) => JSON.stringify({ ts: iso, type: "agent-start", agent: "fixer", id });
+    writeFileSync(join(d, "events.jsonl"), `${line("2026-03-01T11:30:00Z", "a")}\n${line("2026-03-01T06:00:00Z", "b")}\n`);
+    expect(liveAgentsFromLog(d, now)).toBe(1);
+    expect(liveAgentsFromLog(join(d, "missing"), now)).toBeNull();
   });
 });

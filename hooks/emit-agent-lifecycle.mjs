@@ -160,6 +160,23 @@ function startOf(agentId) {
   }
 }
 
+// "Stop what you started" (agents/*.md "Leave nothing running"), checked at the agent's stop: a
+// listener still running inside the stopped agent's linked worktree is `stale-process {pid, port,
+// cwd}`. Only a LINKED worktree: in the main checkout a listener may be the orchestrator's own
+// candidate server. `parity capacity --under` does the lsof work; no parity or lsof = no event.
+function staleProcesses(cwd) {
+  const git = (a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8", timeout: 3000 }).stdout?.trim();
+  try {
+    if (!git(["rev-parse", "--git-dir"]) || git(["rev-parse", "--git-dir"]) === git(["rev-parse", "--git-common-dir"])) return [];
+    const root = git(["rev-parse", "--show-toplevel"]);
+    const r = spawnSync("parity", ["capacity", "--under", root, "--dir", root, "--json"], { encoding: "utf8", timeout: 8000 });
+    const st = JSON.parse(r.stdout).strays;
+    return st?.status === "ok" ? st.listeners : [];
+  } catch {
+    return [];
+  }
+}
+
 try {
   const ti = input.tool_input ?? {};
   const agent = str(ti.subagent_type) ?? str(input.agent_type) ?? "general-purpose";
@@ -213,6 +230,9 @@ try {
       agentTranscript: tilde(input.agent_transcript_path),
       source: "SubagentStop",
     });
+    if (typeof input.cwd === "string")
+      for (const l of staleProcesses(input.cwd))
+        emit(parityDir, "stale-process", { agent: input.agent_type, agentId: str(input.agent_id), pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command) });
   }
 } catch {
   /* a timing log must never break the migration it measures */
