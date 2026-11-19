@@ -51,6 +51,13 @@ jobs:
       - name: Plugin references resolve
         run: bun run check-refs
 
+      # Real-browser fixtures (section-capture-obscured) launch Chromium; the
+      # runner image does not ship Playwright's build. Installing beats
+      # skipping: a skipped fixture is a guard that stops guarding unseen.
+      - name: Install Chromium
+        working-directory: packages/parity
+        run: bunx playwright install --with-deps chromium chromium-headless-shell
+
       # `--changed` resolves paths against the vitest root, which after the
       # monorepo move is packages/parity. Running this from the repo root would
       # find no test files at all.
