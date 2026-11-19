@@ -589,7 +589,13 @@ const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
   { id: "repo-setup", label: "repo-setup", members: ["repo-setup"] },
   { id: "template-bootstrap", label: "template", members: ["template-bootstrap"] },
   { id: "workflows", label: "workflows", members: ["workflows"] },
-  { id: "porting", label: "port", members: ["transpile", "migrate-script", "porting", "content", "catalog"] },
+  // framework-upgrade (deco blocks v7 to v8) is the port step of an in-place upgrade: without it here
+  // the phase fell off the end of the setup stepper and the loop view showed no current step.
+  {
+    id: "porting",
+    label: "port",
+    members: ["transpile", "migrate-script", "porting", "framework-upgrade", "content", "catalog"],
+  },
   { id: "build-green", label: "build-green", members: ["build-green"] },
   { id: "nav-strategy", label: "nav-strategy", members: ["nav-strategy"] },
   { id: "triage", label: "triage", members: ["triage"] },
