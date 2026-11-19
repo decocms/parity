@@ -294,3 +294,101 @@ describe("parity watch starts the queue sync (the Stop hook rarely fires in a bu
     expect(launchQueueSync(s.dir, "/nonexistent-parity")).toBe(false);
   });
 });
+
+describe("parity watch --restart-cmd", () => {
+  const CMD = "~/bin/migration-ensure";
+  const dead = (at: number, restart: WatchDeps["restart"]) => deps({ at, live: () => false, restart });
+  const go = (s: ReturnType<typeof setup>, at: number, spy: ReturnType<typeof vi.fn>) =>
+    run(s, dead(at, spy), { restartCmd: CMD });
+  const restarts = (dir: string) => readEvents(dir).filter((e) => e.type === "session-restart");
+
+  it("runs once after the crash halt has been open 5 min, then waits", () => {
+    const s = setup();
+    const spy = vi.fn();
+    go(s, T0, spy);
+    go(s, T0 + 4 * MIN, spy);
+    expect(spy).not.toHaveBeenCalled();
+    go(s, T0 + 6 * MIN, spy);
+    go(s, T0 + 7 * MIN, spy);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0]).toBe(CMD);
+    expect(restarts(s.dir)[0]).toMatchObject({ by: "watch", attempt: 1 });
+  });
+
+  it("never without the option", () => {
+    const s = setup();
+    const spy = vi.fn();
+    run(s, dead(T0, spy));
+    run(s, dead(T0 + 10 * MIN, spy));
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("never when .parity/frozen exists", () => {
+    const s = setup();
+    const spy = vi.fn();
+    writeFileSync(join(s.dir, "frozen"), "");
+    go(s, T0, spy);
+    go(s, T0 + 10 * MIN, spy);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("never when the phase is done", () => {
+    const s = setup("done");
+    const spy = vi.fn();
+    go(s, T0, spy);
+    go(s, T0 + 10 * MIN, spy);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("never while a usage-limit halt is open", () => {
+    const s = setup();
+    const spy = vi.fn();
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      `${JSON.stringify({ ts: new Date(T0).toISOString(), type: "halt-start", haltId: "h1", reason: "usage-limit" })}\n`,
+    );
+    go(s, T0 + 10 * MIN, spy);
+    go(s, T0 + 20 * MIN, spy);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("never with a live session", () => {
+    const s = setup();
+    const spy = vi.fn();
+    run(s, deps({ at: T0, restart: spy }), { restartCmd: CMD });
+    run(s, deps({ at: T0 + 10 * MIN, restart: spy }), { restartCmd: CMD });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("backs off 15, 30, 60 min, then gives up after 4 attempts and stops", () => {
+    const s = setup();
+    const spy = vi.fn();
+    go(s, T0, spy);
+    let at = T0 + 5 * MIN;
+    go(s, at, spy); // 1
+    go(s, (at += 14 * MIN), spy); // too early
+    expect(spy).toHaveBeenCalledTimes(1);
+    go(s, (at += 1 * MIN), spy); // 2 at +15
+    go(s, (at += 29 * MIN), spy); // too early
+    expect(spy).toHaveBeenCalledTimes(2);
+    go(s, (at += 1 * MIN), spy); // 3 at +30
+    go(s, (at += 60 * MIN), spy); // 4 at +60
+    expect(spy).toHaveBeenCalledTimes(4);
+    go(s, (at += 120 * MIN), spy); // gives up
+    go(s, (at += 600 * MIN), spy);
+    expect(spy).toHaveBeenCalledTimes(4);
+    expect(openHalts(readEvents(s.dir))).toMatchObject([{ reason: "crash", detail: "restart gave up" }]);
+  });
+
+  it("a heartbeat closes the halt and a later crash starts the count over", () => {
+    const s = setup();
+    const spy = vi.fn();
+    go(s, T0, spy);
+    go(s, T0 + 6 * MIN, spy);
+    run(s, deps({ at: T0 + 7 * MIN }));
+    expect(openHalts(readEvents(s.dir))).toEqual([]);
+    go(s, T0 + 8 * MIN, spy);
+    go(s, T0 + 14 * MIN, spy);
+    expect(restarts(s.dir).map((e) => e.attempt)).toEqual([1, 1]);
+  });
+});
