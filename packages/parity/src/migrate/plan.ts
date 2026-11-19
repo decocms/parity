@@ -215,6 +215,13 @@ export interface PlanComponent {
    * `data-section`): the page's own statement of what it is.
    */
   liveType?: string;
+  /**
+   * The DOM-detected name this source row was joined to (a source section `BannerCaroussel`
+   * rendering the live `hero-banner`): one component, one row, both names. Absent = no join.
+   */
+  liveName?: string;
+  /** Rows an earlier plan listed separately that a re-capture folded into this one. */
+  foldedFrom?: string[];
   /** Absent = the page stated it. `derived-from-file` = computed from `file`, unconfirmed until found on a page. */
   liveTypeSource?: "derived-from-file";
   /**
@@ -303,6 +310,24 @@ export function key(name: string): string {
   return name.toLowerCase().replace(/[\s_/-]+/g, "");
 }
 
+/**
+ * A source file or a declared section type reduced to the identity both spell the same:
+ * `site/sections/Hero/HeroBannerV2.tsx` and `Hero/HeroBannerV2.tsx` are `hero/herobannerv2`.
+ * Framework directories carry no identity (see `aliases.ts`, which does the same for the diff).
+ */
+const FILE_NOISE = new Set(["site", "src", "app", "components", "sections", "islands", "blocks"]);
+function fileId(path: string): string {
+  const segs = path
+    .replace(/^\.?\//, "")
+    .replace(/\.[jt]sx?$/, "")
+    .split("/")
+    .filter(Boolean);
+  return segs
+    .filter((s, i) => i === segs.length - 1 || !FILE_NOISE.has(s))
+    .join("/")
+    .toLowerCase();
+}
+
 export function buildMigrationPlan(input: {
   bundle: MigrationBundle;
   source: { kind: string; label: string; dir: string | null };
@@ -366,28 +391,57 @@ export function buildMigrationPlan(input: {
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
 
+  // Join by name first, then by what the page declares: a live section whose `liveType` (the
+  // `data-manifest-key` / `data-section` path) is the source file of a source row IS that row,
+  // however the DOM heuristics named it. Without this the same component is listed twice — once
+  // by its file, once by its DOM name — and the board and the triager reason about both.
+  // Ambiguous ids (two source files, or two live sections, claiming one) join nothing: a wrong
+  // join hides a real component, a missing one only leaves the old double row.
+  const idOwners = new Map<string, string[]>();
+  for (const [k, c] of srcByKey) {
+    if (!c.file) continue;
+    const id = fileId(c.file);
+    idOwners.set(id, [...(idOwners.get(id) ?? []), k]);
+  }
+  const liveClaims = new Map<string, string[]>();
+  for (const [lk, l] of liveByKey) {
+    if (srcByKey.has(lk) || !l.extra.liveType) continue;
+    const owners = idOwners.get(fileId(l.extra.liveType));
+    if (owners?.length === 1 && !liveByKey.has(owners[0] as string)) {
+      liveClaims.set(owners[0] as string, [...(liveClaims.get(owners[0] as string) ?? []), lk]);
+    }
+  }
+  /** source key → the live key joined to it. */
+  const joined = new Map<string, string>();
+  for (const [sk, lks] of liveClaims) if (lks.length === 1) joined.set(sk, lks[0] as string);
+  const joinedLive = new Set(joined.values());
+  /** live key → the row name that stands for it, for page membership and instance counts. */
+  const rowOfLive = new Map<string, string>();
+
   const components: PlanComponent[] = [];
   // Source rows first (code is the authoritative name), tagged both/source-only.
-  for (const [k, c] of srcByKey) {
+  for (const [sk, c] of srcByKey) {
+    const k = liveByKey.has(sk) ? sk : (joined.get(sk) ?? sk);
+    const lv = liveByKey.get(k);
+    if (lv) rowOfLive.set(k, c.name);
     components.push({
       name: c.name,
       role: c.role,
       scope: c.scope,
-      origin: liveByKey.has(k) ? "both" : "source-only",
+      origin: lv ? "both" : "source-only",
       status: "pending",
       file: c.file,
-      selector: liveByKey.get(k)?.selector ?? null,
-      ...(liveByKey.get(k)?.extra ?? {}),
-      ...(liveByKey.get(k)?.extra.nameFrom === "manifest" && pagesWith(k) > 0
-        ? { pages: pagesWith(k) }
-        : {}),
+      selector: lv?.selector ?? null,
+      ...(lv?.extra ?? {}),
+      ...(k !== sk && lv ? { liveName: lv.role } : {}),
+      ...(lv?.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
     });
   }
   // Live-only rows: seen in the DOM but with no source file.
   for (const [k, c] of liveByKey) {
-    if (srcByKey.has(k)) continue;
+    if (srcByKey.has(k) || joinedLive.has(k)) continue;
     components.push({
       name: c.role,
       role: c.role,
@@ -430,7 +484,9 @@ export function buildMigrationPlan(input: {
         if (many.length === 0) return {};
         const names: Record<string, number> = {};
         for (const [k, n] of many) {
-          const row = components.find((r) => key(r.name) === k);
+          const row = components.find(
+            (r) => key(r.name) === (rowOfLive.get(k) ? key(rowOfLive.get(k) as string) : k),
+          );
           names[row?.name ?? k] = n;
         }
         return { instances: names };
@@ -440,7 +496,10 @@ export function buildMigrationPlan(input: {
       // makes per-page work possible. Names are resolved back to plan rows through `key()`.
       components: dedupe(
         (p.components ?? []).map(
-          (c) => components.find((row) => key(row.name) === key(c.role))?.name ?? c.role,
+          (c) =>
+            rowOfLive.get(key(c.role)) ??
+            components.find((row) => key(row.name) === key(c.role))?.name ??
+            c.role,
         ),
       ),
     })),
@@ -467,13 +526,15 @@ export function mergePlanDecisions(
 ): {
   plan: MigrationPlan;
   carried: string[];
+  /** Duplicate rows (source row + DOM-named row) folded into one, as `old → kept`. */
+  folded: string[];
   /** Rows kept although the fresh capture no longer sees them. */
   keptUncaptured: string[];
   /** @deprecated Nothing is dropped any more. Kept so callers do not break. */
   droppedWithDecisions: string[];
 } {
   if (!previous)
-    return { plan: fresh, carried: [], keptUncaptured: [], droppedWithDecisions: [] };
+    return { plan: fresh, carried: [], folded: [], keptUncaptured: [], droppedWithDecisions: [] };
 
   const prevByKey = new Map(previous.components.map((c) => [key(c.name), c]));
   const carried: string[] = [];
@@ -491,6 +552,34 @@ export function mergePlanDecisions(
       row.selectorPinned = true;
     }
     if (prev.status !== "pending" || prev.reference || prev.verified) carried.push(row.name);
+  }
+
+  // Plans written before the source/DOM join list one component twice: the source row, and a
+  // live-only row under the DOM name. The fresh row now carries both names (`liveName`), so the
+  // old duplicate folds into it instead of lingering as a kept-uncaptured row — and any decision
+  // on it fills what the fresh row has not decided, never overrides one.
+  const folded: string[] = [];
+  const freshByLive = new Map(
+    fresh.components.filter((c) => c.liveName).map((c) => [key(c.liveName as string), c]),
+  );
+  const foldedKeys = new Set<string>();
+  for (const prev of previous.components) {
+    const row = freshByLive.get(key(prev.name));
+    if (!row || key(prev.name) === key(row.name)) continue;
+    if (row.status === "pending" && prev.status !== "pending") {
+      row.status = prev.status;
+      if (prev.statusSource) row.statusSource = prev.statusSource;
+    }
+    row.reference ??= prev.reference;
+    row.verified ??= prev.verified;
+    row.provenance ??= prev.provenance;
+    if (prev.selectorPinned && prev.selector && !row.selectorPinned) {
+      row.selector = prev.selector;
+      row.selectorPinned = true;
+    }
+    row.foldedFrom = [...(row.foldedFrom ?? []), prev.name];
+    foldedKeys.add(key(prev.name));
+    folded.push(`${prev.name} → ${row.name}`);
   }
 
   // The capture owns the CAPTURED row set — it cannot own rows it is
@@ -511,7 +600,7 @@ export function mergePlanDecisions(
   const freshKeys = new Set(fresh.components.map((c) => key(c.name)));
   const keptUncaptured: string[] = [];
   for (const prev of previous.components) {
-    if (freshKeys.has(key(prev.name))) continue;
+    if (freshKeys.has(key(prev.name)) || foldedKeys.has(key(prev.name))) continue;
     const hasDecision =
       prev.status !== "pending" || Boolean(prev.reference) || Boolean(prev.verified);
     if (prev.origin !== "manual" && !hasDecision) continue;
@@ -542,7 +631,7 @@ export function mergePlanDecisions(
   // A capture that resumed from cached phases did not re-discover: keep what the last one recorded.
   if (!fresh.discovery && previous.discovery) fresh.discovery = previous.discovery;
 
-  return { plan: fresh, carried, keptUncaptured, droppedWithDecisions: [] };
+  return { plan: fresh, carried, folded, keptUncaptured, droppedWithDecisions: [] };
 }
 
 const PLAN_FILE = "migration-plan.json";
@@ -954,7 +1043,8 @@ export function disposition(c: PlanComponent): Disposition {
   // A design LINK is not something anything can load, so it does not make the
   // row checkable — it tells the porter what to build. A design NODE is: `plan
   // audit` renders it and judges the candidate against it.
-  if (c.status === "upgrade") return c.reference?.url || c.reference?.designNode ? "validate" : "upgrade";
+  if (c.status === "upgrade")
+    return c.reference?.url || c.reference?.designNode ? "validate" : "upgrade";
   return "validate";
 }
 
@@ -998,21 +1088,26 @@ export function pagePlan(
       const dn = c.reference?.designNode;
       // A design node is the reference even when a url is also set: `plan audit` judges such a row
       // against the design only, so the worksheet must not hand out a prod/reference command for it.
-      const kind: "prod" | "reference" | "design" = dn ? "design" : c.reference?.url ? "reference" : "prod";
+      const kind: "prod" | "reference" | "design" = dn
+        ? "design"
+        : c.reference?.url
+          ? "reference"
+          : "prod";
       const refUrl = dn ? `${dn.file}#${dn.nodeId}` : c.reference?.url || plan.url;
       // `plan audit` also finds a design row's element by its section type.
       const locatable = Boolean(selector) || (kind === "design" && Boolean(c.liveType));
       const checkable = d === "validate" && locatable && Boolean(candUrl);
-      const command = !checkable || !candUrl
-        ? null
-        : kind === "design"
-          ? // `--only` splits on commas; a name holding one is escaped (`\,`) so it stays one name.
-            `parity plan audit --cand ${shellQuote(candUrl)}${planDir ? ` --dir ${shellQuote(planDir)}` : ""} --only ${shellQuote(c.name.replace(/,/g, "\\,"))}`
-          : selector
-            ? `parity section --prod ${shellQuote(joinUrl(refUrl, page.path))} --cand ${shellQuote(
-                joinUrl(candUrl, page.path),
-              )} --selector ${shellQuote(selector)}`
-            : null;
+      const command =
+        !checkable || !candUrl
+          ? null
+          : kind === "design"
+            ? // `--only` splits on commas; a name holding one is escaped (`\,`) so it stays one name.
+              `parity plan audit --cand ${shellQuote(candUrl)}${planDir ? ` --dir ${shellQuote(planDir)}` : ""} --only ${shellQuote(c.name.replace(/,/g, "\\,"))}`
+            : selector
+              ? `parity section --prod ${shellQuote(joinUrl(refUrl, page.path))} --cand ${shellQuote(
+                  joinUrl(candUrl, page.path),
+                )} --selector ${shellQuote(selector)}`
+              : null;
 
       tasks.push({
         name: c.name,

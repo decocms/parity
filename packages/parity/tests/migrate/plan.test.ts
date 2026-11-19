@@ -379,10 +379,17 @@ describe("pagePlan — the source file on every row", () => {
     const hero = plan.components.find((c) => c.name === "Hero") as PlanComponent;
     hero.selector = null; // what `parity design plan` writes
     hero.liveType = undefined;
-    hero.reference = { url: "", selector: null, note: "n", designNode: { file: "design/source.fig", nodeId: "1:2" } };
+    hero.reference = {
+      url: "",
+      selector: null,
+      note: "n",
+      designNode: { file: "design/source.fig", nodeId: "1:2" },
+    };
     expect(pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0]?.command).toBeNull();
     hero.reference = { ...hero.reference, selector: "#hero" };
-    expect(pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0]?.command).toContain("parity plan audit");
+    expect(pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0]?.command).toContain(
+      "parity plan audit",
+    );
   });
 
   it("a design node is the reference: no `parity section --prod` against an empty url", () => {
@@ -390,7 +397,12 @@ describe("pagePlan — the source file on every row", () => {
     plan.url = ""; // a plan built from a design has no prod
     setComponentStatus(plan, "Hero", "upgrade");
     const hero = plan.components.find((c) => c.name === "Hero") as PlanComponent;
-    hero.reference = { url: "", selector: null, note: "from the design", designNode: { file: "design/source.fig", nodeId: "1:2" } };
+    hero.reference = {
+      url: "",
+      selector: null,
+      note: "from the design",
+      designNode: { file: "design/source.fig", nodeId: "1:2" },
+    };
     // An upgrade with a design node is checkable; one with only a design LINK is not.
     expect(disposition(hero)).toBe("validate");
     const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
@@ -399,7 +411,9 @@ describe("pagePlan — the source file on every row", () => {
     // With the plan's dir: runnable from any cwd; a comma in the name is escaped for --only.
     hero.name = "Hero, mobile";
     plan.pages[0]!.components = ["Hero, mobile"];
-    expect(pagePlan(plan, "/p", "https://cand.example", "/work/site/.parity")?.tasks?.[0]?.command).toBe(
+    expect(
+      pagePlan(plan, "/p", "https://cand.example", "/work/site/.parity")?.tasks?.[0]?.command,
+    ).toBe(
       "parity plan audit --cand https://cand.example --dir /work/site/.parity --only 'Hero\\, mobile'",
     );
     hero.name = "Hero";
@@ -761,7 +775,11 @@ describe("mergePlanDecisions", () => {
   it("keeps a manual row's decision and reference across a re-capture", () => {
     const previous = fresh(["a"]);
     setComponentStatus(previous, "header", "as-is", { create: { scope: "global" } });
-    setComponentReference(previous, "header", { url: "https://prod", selector: null, note: "sticky shell" });
+    setComponentReference(previous, "header", {
+      url: "https://prod",
+      selector: null,
+      note: "sticky shell",
+    });
 
     const out = mergePlanDecisions(fresh(["a"]), previous);
     const header = out.plan.components.find((c) => c.name === "header");
@@ -922,7 +940,10 @@ describe("mergeScopedBoards (issue #458)", () => {
     const footer = live("footer", "global");
     const page = live(own, "page");
     return buildMigrationPlan({
-      bundle: bundleOf([header, footer, page], [{ path, kind: "other", components: [header, page] }]),
+      bundle: bundleOf(
+        [header, footer, page],
+        [{ path, kind: "other", components: [header, page] }],
+      ),
       source: { kind: "vtex-io", label: "VTEX IO", dir: null },
       inventory: inv([]),
     });
@@ -1047,7 +1068,12 @@ describe("set-status --create", () => {
     const created = setComponentStatus(plan, "header", "as-is", {
       create: { scope: "global" },
     });
-    expect(created).toMatchObject({ name: "header", scope: "global", origin: "manual", status: "as-is" });
+    expect(created).toMatchObject({
+      name: "header",
+      scope: "global",
+      origin: "manual",
+      status: "as-is",
+    });
     expect(plan.components).toHaveLength(2);
   });
 
@@ -1064,5 +1090,86 @@ describe("set-status --create", () => {
     setComponentStatus(plan, "header", "as-is", { create: { scope: "global" } });
     expect(planProgress(plan).components.total).toBe(2);
     expect(provenanceCounts(plan).unrecorded).toBe(2);
+  });
+});
+
+describe("source sections joined to the DOM components that render them (#540)", () => {
+  /** A live section the page declared: heuristic-looking name, but `liveType` is the file path. */
+  function declared(role: string, liveType: string): MigratedComponent {
+    return { ...live(role, "page"), liveType, nameFrom: "manifest" } as MigratedComponent;
+  }
+  const srcAt = (name: string, file: string): SourceComponent => ({
+    name,
+    file,
+    role: "section",
+    scope: "page",
+  });
+  const build = (live: MigratedComponent[], sources: SourceComponent[]) =>
+    buildMigrationPlan({
+      bundle: bundleOf(live, [{ path: "/", kind: "home", components: live }]),
+      source: { kind: "deco-fresh", label: "Deco/Fresh", dir: "/repo" },
+      inventory: inv(sources),
+    });
+
+  const hero = declared("hero-banner", "site/sections/Hero/BannerCaroussel.tsx");
+  const faq = declared("faq", "site/sections/Faq/Faq.tsx");
+  const sources = [
+    srcAt("BannerCaroussel", "sections/Hero/BannerCaroussel.tsx"),
+    srcAt("Carousel", "sections/Carousel.tsx"),
+  ];
+
+  it("one component is one row, carrying both names", () => {
+    const plan = build([hero, faq], sources);
+    const row = plan.components.find((c) => c.name === "BannerCaroussel");
+    expect(row).toMatchObject({
+      origin: "both",
+      liveName: "hero-banner",
+      selector: ".hero-banner",
+    });
+    // A genuinely distinct pair stays two rows: `faq` has no source file, `Carousel` no DOM twin.
+    expect(plan.components.map((c) => [c.name, c.origin]).sort()).toEqual([
+      ["BannerCaroussel", "both"],
+      ["Carousel", "source-only"],
+      ["faq", "live-only"],
+    ]);
+    // The page lists the row, not the DOM spelling.
+    expect(plan.pages[0]!.components).toEqual(["BannerCaroussel", "faq"]);
+  });
+
+  it("joins nothing when two source files claim the same declared type", () => {
+    const plan = build(
+      [hero],
+      [
+        srcAt("A", "sections/Hero/BannerCaroussel.tsx"),
+        srcAt("B", "islands/Hero/BannerCaroussel.tsx"),
+      ],
+    );
+    expect(plan.components).toHaveLength(3);
+    expect(plan.components.every((c) => !c.liveName)).toBe(true);
+  });
+
+  it("folds an earlier plan's duplicate row into the joined one, keeping its decision", () => {
+    const prev = build([hero, faq], sources);
+    // The pre-join plan: the DOM-named twin exists as its own row and carries the decision.
+    prev.components = [
+      ...prev.components.filter((c) => c.name !== "BannerCaroussel"),
+      {
+        ...prev.components[0]!,
+        name: "BannerCaroussel",
+        origin: "source-only",
+        liveName: undefined,
+      },
+      { ...prev.components[0]!, name: "hero-banner", origin: "live-only", file: null },
+    ];
+    setComponentStatus(prev, "hero-banner", "as-is");
+    const out = mergePlanDecisions(build([hero, faq], sources), prev);
+    const names = out.plan.components.map((c) => c.name).sort();
+    expect(names).toEqual(["BannerCaroussel", "Carousel", "faq"]);
+    expect(out.plan.components.find((c) => c.name === "BannerCaroussel")).toMatchObject({
+      status: "as-is",
+      foldedFrom: ["hero-banner"],
+    });
+    expect(out.folded).toEqual(["hero-banner → BannerCaroussel"]);
+    expect(out.keptUncaptured).toEqual([]);
   });
 });

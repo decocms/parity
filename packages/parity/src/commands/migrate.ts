@@ -626,6 +626,13 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         chalk.gray(`  plan: carried ${merged.carried.length} recorded decision(s) forward`),
       );
     }
+    if (merged.folded.length) {
+      console.log(
+        chalk.yellow(
+          `  plan: folded ${merged.folded.length} duplicate row(s) — a source section and its DOM-named twin were one component (${merged.folded.join(", ")}).`,
+        ),
+      );
+    }
     if (merged.keptUncaptured.length) {
       console.log(
         chalk.yellow(

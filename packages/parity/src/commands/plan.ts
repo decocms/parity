@@ -331,7 +331,7 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 1;
   }
   const existing = loadPlan(dir);
-  const { plan, carried, keptUncaptured } = mergePlanDecisions(fresh, existing);
+  const { plan, carried, folded, keptUncaptured } = mergePlanDecisions(fresh, existing);
   savePlan(dir, plan);
 
   if (!existing) {
@@ -339,6 +339,9 @@ export function planMergeCommand(dir: string, sourceDir: string): number {
     return 0;
   }
   console.log(`${chalk.green("✓")} merged into ${dir} — ${carried.length} decision(s) kept`);
+  if (folded.length) {
+    console.log(chalk.yellow(`  folded duplicate rows (same component, two names): ${folded.join(", ")}`));
+  }
   if (keptUncaptured.length) {
     console.log(
       chalk.yellow(`  kept although no longer in the capture: ${keptUncaptured.join(", ")}`),
