@@ -106,6 +106,11 @@ export function snapshotDom(html: string): DomSnapshot {
 
   const og: Record<string, string> = {};
   const twitter: Record<string, string> = {};
+  // `name="og:image"` is what many CMS themes emit, and Facebook/WhatsApp read it. Reading only
+  // `property=` filed "og:image missing" on pages that served it. `property` wins when both exist.
+  $('meta[name^="og:"]').each((_, el) => {
+    og[$(el).attr("name")!] = $(el).attr("content") ?? "";
+  });
   $('meta[property^="og:"]').each((_, el) => {
     const prop = $(el).attr("property")!;
     og[prop] = $(el).attr("content") ?? "";

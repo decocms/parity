@@ -97,6 +97,16 @@ describe("auditSeo", () => {
     expect(issue?.severity).toBe("medium");
   });
 
+  it("og:image servido como name= não é 'ausente' (falso positivo, #534)", () => {
+    const r = auditSeo(
+      "/::mobile",
+      html(
+        `<title>Loja online incrível</title><meta name="og:image" content="https://x.com/og.jpg">`,
+      ),
+    );
+    expect(r.find((i) => i.id.includes("og-image-missing"))).toBeUndefined();
+  });
+
   it("JSON-LD ausente → low (oportunidade)", () => {
     const r = auditSeo(
       "/::mobile",
