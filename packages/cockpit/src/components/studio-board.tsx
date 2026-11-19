@@ -36,6 +36,7 @@ import {
   applyFilters,
   emptyFilters,
   groupByLane,
+  prBadge,
 } from "../lib/studio-board.ts";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { Empty, hscroll } from "./hub-parts.tsx";
@@ -85,6 +86,23 @@ const BADGE: Record<NonNullable<BoardCard["badge"]>, { cls: string; label: strin
   PR: { cls: "border-success/40 text-success", label: "PR" },
 };
 
+/** The PR badge is coloured by the PR's state and opens the PR; the other badges are labels. */
+function BadgeView({ c, b }: { c: BoardCard; b: { cls: string; label: string } }) {
+  if (c.badge !== "PR") return <Badge variant="outline" className={`text-[10px] ${b.cls}`} title={c.badgeText}>{b.label}</Badge>;
+  const p = prBadge(c);
+  return (
+    <Badge
+      variant="outline"
+      className={`text-[10px] ${p.cls} ${p.url ? "cursor-pointer hover:underline" : ""}`}
+      title={p.title}
+      data-pr-state={c.prState ?? "unknown"}
+      onClick={p.url ? (e) => { e.stopPropagation(); window.open(p.url, "_blank", "noopener"); } : undefined}
+    >
+      {b.label}{c.badgeText ? ` ${c.badgeText}` : ""}
+    </Badge>
+  );
+}
+
 function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) {
   const T = TYPE_ICON[c.kind];
   const P = PRIORITY_ICON[c.priority];
@@ -115,11 +133,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
       <div className="flex items-center gap-2 text-muted-foreground">
         <T.Icon className="size-3.5" aria-label={T.label} />
         <P.Icon className={`size-3.5 ${P.cls}`} aria-label={`${c.priority} priority`} />
-        {b && (
-          <Badge variant="outline" className={`text-[10px] ${b.cls}`} title={c.badgeText}>
-            {b.label}{c.badge === "PR" && c.badgeText ? ` ${c.badgeText}` : ""}
-          </Badge>
-        )}
+        {b && <BadgeView c={c} b={b} />}
         <span className="ml-auto"><Agents agents={c.agents} card={c.title} /></span>
       </div>
     </Wrap>
@@ -153,7 +167,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
                   <T.Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={T.label} />
                   <span className={`min-w-0 flex-1 truncate ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
-                  {b && <Badge variant="outline" className={`text-[10px] ${b.cls}`}>{b.label}</Badge>}
+                  {b && <BadgeView c={c} b={b} />}
                   <P.Icon className={`size-3.5 shrink-0 ${P.cls}`} />
                   <Agents agents={c.agents} card={c.title} />
                 </li>

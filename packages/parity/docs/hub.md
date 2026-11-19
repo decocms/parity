@@ -48,6 +48,18 @@ One server, two faces:
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+
+- **Queue card and PR state.** A queue card (`/api/card?name=<id>`) carries an additive `queue` block:
+  the PR (link, state, title, +/- lines, files, CI, merge SHA), the gates (`gates[<pr>]`), the
+  problem (the reason verbatim, its source, the files it names), what was done (commits matched by
+  card id or PR number, the agent's closing note, deferred bits), the route (planned steps ran or
+  not, latest `route-check`) and the runs (duration, ok, last-request tokens). Component cards are
+  unchanged. `prState` (`open | draft | merged | closed | unknown`) comes from `gh pr view` against
+  `migration.json` `target.repo` / `target.dir`, cached 2 minutes per PR; merged and closed are
+  cached for good. A `gh` failure or timeout never throws: it answers the last known state, else
+  `unknown`. The board never waits on `gh` (a cold cache answers `unknown` and refreshes in the
+  background); `/api/card` waits up to about 4.5 s. Badge colours: open blue, draft grey, merged
+  purple, closed-unmerged red, unknown outline; the tooltip reads "PR #58 · merged 31m ago".
 - **Side by side → task.** Press *Annotate* and click an element on either side. The click
   resolves to a plan component: the nearest `[data-section]` / `[data-manifest-key]` whose type
   the plan knows (`liveType`, or the name the manifest key spells), else the deepest ancestor a

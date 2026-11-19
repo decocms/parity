@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HubEvent } from "../../../cockpit/src/lib/fold.ts";
 import type { LibComponent, OwnerTask } from "../../../cockpit/src/lib/hub.ts";
-import { applyFilters, buildCards, emptyFilters, groupByLane, laneOf } from "../../../cockpit/src/lib/studio-board.ts";
+import { applyFilters, buildCards, emptyFilters, groupByLane, laneOf, prBadge } from "../../../cockpit/src/lib/studio-board.ts";
 import { LANE_TO_STUDIO } from "../../src/board/studio.ts";
 
 const lib = (name: string, status: string, over: Partial<LibComponent> = {}): LibComponent => ({
@@ -123,5 +123,27 @@ describe("Studio board adapter", () => {
     expect(by.in_progress.map((c) => c.id)).toEqual(["t:3", "c:A", "c:B", "c:G"]);
     expect(by.triage.map((c) => c.priority)).toEqual(["high", "high"]); // hunter high, deferred task high
     expect(Object.keys(by)).toEqual(["triage", "todo", "in_progress", "in_review", "done"]);
+  });
+});
+
+describe("PR badge", () => {
+  const now = Date.parse("2026-01-01T01:00:00Z");
+  it("is coloured by the PR state and the tooltip says what it means", () => {
+    const states = ["open", "draft", "merged", "closed", "unknown"] as const;
+    const cls = states.map((prState) => prBadge({ prState, badgeText: "#58", prAt: "2026-01-01T00:29:00Z" }, now).cls);
+    expect(new Set(cls).size).toBe(5);
+    expect(prBadge({ prState: "merged", badgeText: "#58", prAt: "2026-01-01T00:29:00Z" }, now).title).toBe("PR #58 · merged 31m ago");
+    expect(prBadge({ badgeText: "#58" }, now).title).toContain("unknown");
+  });
+  it("reaches the board card from the queue, and an owner task borrows the state of the same PR", () => {
+    const cards = buildCards({
+      library: [], verified: new Map(), events: [],
+      tasks: [task("a", "done", { pr: 58 })],
+      hunter: [{ id: "B1", title: "x", status: "done", pr: "58", prState: "merged", prUrl: "https://github.com/o/r/pull/58" }],
+    });
+    expect(cards.map((c) => [c.kind, c.prState, c.prUrl])).toEqual([
+      ["task", "merged", "https://github.com/o/r/pull/58"],
+      ["hunter", "merged", "https://github.com/o/r/pull/58"],
+    ]);
   });
 });

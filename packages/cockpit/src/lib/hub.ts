@@ -487,7 +487,12 @@ export interface HunterQueueItem {
   pr?: string;
   closedAt?: string;
   from?: string;
+  /** From `gh pr view`, cached by the hub; `unknown` until the first answer. */
+  prState?: PrState;
+  prUrl?: string;
+  prAt?: string;
 }
+export type PrState = "open" | "draft" | "merged" | "closed" | "unknown";
 /** The work queue (owner and hunter cards) from `migration.json`, through the hub's CARDS tool. */
 export async function loadQueue(): Promise<HunterQueueItem[]> {
   const r = await tool<{ queue?: HunterQueueItem[] }>("CARDS");
@@ -518,6 +523,33 @@ export interface CardDetail {
   questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string }>;
   thread: Array<{ ts: string; text: string; who: string; relayed?: boolean; agent?: string; task?: { id: string; status: string } }>;
   hasShot: boolean;
+  /** Only on a queue card: the panel then uses the queue layout. */
+  queue?: QueueDetail;
+}
+export interface QueueDetail {
+  id?: string;
+  kind?: string;
+  severity?: string;
+  round?: number;
+  from?: string;
+  visual: boolean;
+  pr: {
+    number: number;
+    state: PrState;
+    url?: string;
+    title?: string;
+    additions?: number;
+    deletions?: number;
+    files?: number;
+    checks?: { pass: number; fail: number; pending: number };
+    mergedAt?: string;
+    mergeSha?: string;
+    gates: Array<{ reviewer?: string; qa?: string; security?: string; cycles?: number; steps?: Record<string, string>; mergeSha?: string }>;
+  } | null;
+  problem: { body: string | null; source: string | null; files: string[] };
+  done: { commits: Array<{ ts: string; message: string; sha?: string }>; notes: Array<{ ts: string; agent: string; note: string; ok?: boolean }>; deferred: string[] };
+  route: { reason: string | null; steps: Array<{ step: string; agent?: string; reason?: string; ran: boolean }>; check: { ts: string; verdict: string; missing: string[] } | null };
+  runs: Array<{ agent: string; ts: string; durationMs?: number; ok?: boolean; lastRequestTokens?: number }>;
 }
 export const loadCard = (name: string) => get<CardDetail>(`/api/card?name=${encodeURIComponent(name)}`);
 export const componentShotUrl = (name: string) => (canShots() ? `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}` : "");

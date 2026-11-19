@@ -10,7 +10,7 @@
  */
 import type { HubEvent } from "./fold.ts";
 import { foldActive, foldStatuses } from "./fold.ts";
-import type { LibComponent, OwnerTask } from "./hub.ts";
+import type { LibComponent, OwnerTask, PrState } from "./hub.ts";
 
 export const LANES = ["triage", "todo", "in_progress", "in_review", "done"] as const;
 export type Lane = (typeof LANES)[number];
@@ -43,6 +43,10 @@ export interface BoardCard {
   /** Why it is in `done` without being verified, or what is wrong with it. */
   badge?: "verified" | "as-is" | "upgrade" | "failed" | "deferred" | "PR";
   badgeText?: string;
+  /** The PR badge's colour and link: GitHub's word on it, `unknown` when nobody could ask. */
+  prState?: PrState;
+  prUrl?: string;
+  prAt?: string;
   priority: Priority;
   tags: string[];
   /** The agents on it right now: Studio's assignee avatar. */
@@ -62,6 +66,9 @@ export interface HunterCard {
   severity?: string;
   pr?: string;
   from?: string;
+  prState?: PrState;
+  prUrl?: string;
+  prAt?: string;
 }
 
 const QUEUE_LANE: Record<string, Lane> = { done: "done", in_progress: "in_progress", in_review: "in_review", deferred: "triage" };
@@ -154,7 +161,10 @@ export function buildCards(input: BoardInput): BoardCard[] {
     });
   }
 
+  // An owner task names its PR by number only; the queue may know that PR's state.
+  const prs = new Map(input.hunter.filter((h) => h.pr && h.prState).map((h) => [h.pr as string, h]));
   for (const t of input.tasks) {
+    const known = t.pr ? prs.get(String(t.pr)) : undefined;
     const lane = TASK_LANE[t.status];
     if (lane === undefined) continue;
     cards.push({
@@ -165,6 +175,9 @@ export function buildCards(input: BoardInput): BoardCard[] {
       hidden: lane === null,
       badge: t.pr ? "PR" : t.status === "deferred" ? "deferred" : undefined,
       badgeText: t.pr ? `#${t.pr}` : t.reason,
+      prState: t.pr ? (known?.prState ?? "unknown") : undefined,
+      prUrl: known?.prUrl,
+      prAt: known?.prAt,
       priority: "high", // the owner asked for it
       tags: t.component ? [t.component] : [],
       agents: t.agent ? [t.agent] : [],
@@ -181,6 +194,9 @@ export function buildCards(input: BoardInput): BoardCard[] {
       lane: QUEUE_LANE[String(h.status)] ?? "triage",
       badge: h.pr ? "PR" : undefined,
       badgeText: h.pr ? `#${h.pr}` : undefined,
+      prState: h.pr ? (h.prState ?? "unknown") : undefined,
+      prUrl: h.prUrl,
+      prAt: h.prAt,
       priority: SEVERITY[String(h.severity)] ?? "medium",
       tags: h.from ? [h.from] : [],
       agents: [],
@@ -236,4 +252,21 @@ export function groupByLane(cards: BoardCard[]): Record<Lane, BoardCard[]> {
     );
   }
   return out;
+}
+
+export const PR_CLS: Record<PrState, string> = {
+  open: "border-primary/40 text-primary",
+  draft: "border-border bg-muted text-muted-foreground",
+  merged: "border-purple-500/40 text-purple-500",
+  closed: "border-destructive/40 text-destructive",
+  unknown: "text-muted-foreground",
+};
+export const PR_WORD: Record<PrState, string> = { open: "open", draft: "draft", merged: "merged", closed: "closed without merging", unknown: "state unknown (GitHub not reachable)" };
+
+/** The PR badge: colour by state, and a tooltip that says what the colour means ("PR #58 · merged 31m ago"). */
+export function prBadge(c: Pick<BoardCard, "prState" | "prUrl" | "prAt" | "badgeText">, now = Date.now()) {
+  const st = c.prState ?? "unknown";
+  const min = c.prAt ? Math.max(0, Math.round((now - Date.parse(c.prAt)) / 60000)) : null;
+  const when = st === "merged" && min !== null ? ` ${min < 60 ? `${min}m` : min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`} ago` : "";
+  return { cls: PR_CLS[st], title: `PR ${c.badgeText ?? ""} · ${PR_WORD[st]}${when}`.replace("PR  ·", "PR ·"), url: c.prUrl };
 }
