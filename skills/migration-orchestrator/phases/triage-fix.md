@@ -178,7 +178,11 @@ Everything else is the `fixer`'s. Which gates run after the branch exists is the
 a card whose route omits one records it as `"skipped"` (with the reason) in `state.gates`, never
 silently.
 
-**Admission before every parallel agent.** "Up to 5 per round" is a ceiling, not a
+**Admission before every parallel agent.** First, through `runner`:
+`jq -r '.drainForRestart // false' <target.dir>/.parity/loop.json`. When it prints `true` the
+hook is draining the run for a context restart: do NOT dispatch, whatever `capacity` says. Let
+the agents in flight finish, handle their results, write the handover and end the turn.
+"Up to 5 per round" is a ceiling, not a
 target. Before dispatching EACH additional `fixer` (or `fallbacker` / `perf-optimizer`)
 that would run alongside another, run through `runner`:
 `parity capacity --json --dir <target.dir> --max <budget.maxParallel, default 5> --running <n agents running>`,

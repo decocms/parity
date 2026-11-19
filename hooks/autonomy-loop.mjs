@@ -25,7 +25,7 @@ import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs
 import { settleWaitingOwner } from "./lib/halts.mjs";
 import { decide } from "./lib/loop.mjs";
 import { CLAUDE } from "./lib/spawn-claude.mjs";
-import { HANDOVER, HANDOVER_INSTRUCTION, SUMMARY_INSTRUCTION, decideRestart, restartConfig, summaryDue } from "./lib/restart.mjs";
+import { DRAIN_INSTRUCTION, HANDOVER, HANDOVER_INSTRUCTION, SUMMARY_INSTRUCTION, decideRestart, restartConfig, summaryDue } from "./lib/restart.mjs";
 import { readQuestions, openQuestions } from "./lib/questions.mjs";
 import { activeMigration, emit, writeJsonAtomic } from "./lib/state.mjs";
 
@@ -243,9 +243,16 @@ try {
       result.loop.summaryMissingRound = round;
     }
   }
-  if (!askedSummary && result.action === "continue") {
+  // A "background-work" stop is reached too: with parallel dispatch it is the common
+  // case, and waiting for it to clear is what kept a busy run from ever restarting.
+  if (!askedSummary && (result.action === "continue" || result.reason === "background-work")) {
     try {
       const r = restartStep({ active, parityDir, events, input, resumerWaiting });
+      if (r.action === "drain") {
+        const tokens = lastContextTokens(input.transcript_path);
+        emit(parityDir, "context-drain", { contextTokens: tokens });
+        blockMessage = DRAIN_INSTRUCTION(tokens);
+      }
       if (r.action === "block") blockMessage = HANDOVER_INSTRUCTION(active.state.round ?? 0);
       if (r.action === "restart") blockMessage = null;
       if (r.loop) Object.assign(result.loop, r.loop, r.action === "restart" ? { continued: false, noProgress: 0 } : {});

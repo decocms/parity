@@ -55,16 +55,80 @@ describe("decideRestart — framework-upgrade (one round, no boundary)", () => {
   it("false-positive fixture: a small context keeps the session", () => {
     expect(f({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "below-threshold" });
   });
-  it("never while an agent is in flight", () => {
+  it("never restarts while an agent is in flight: it drains first", () => {
     const events = [
       ...stops(3),
       { type: "agent-start", id: "x", session: "s1", ts: new Date().toISOString() },
     ];
-    expect(f({ events }).reason).toBe("agents-running");
+    expect(f({ events })).toMatchObject({ action: "drain" });
   });
   it("one restart per stretch of work: the same epoch never restarts twice, more work may", () => {
     expect(f({ loop: { restartRound: 3 } }).reason).toBe("round-not-advanced");
     expect(f({ loop: { restartRound: 2 } }).action).toBe("restart");
+  });
+});
+
+describe("decideRestart — drain then restart", () => {
+  const fwup = state({ kind: "framework-upgrade", phase: "framework-upgrade", round: 0 });
+  const stops = Array.from({ length: 3 }, (_, i) => ({ type: "agent-stop", id: `t${i}`, ts: at(0) }));
+  const busy = [
+    { type: "commit", ts: at(0) },
+    ...stops,
+    { type: "agent-start", id: "x", session: "s1", ts: new Date().toISOString() },
+  ];
+  const d = (p: Record<string, unknown> = {}) =>
+    run({ state: fwup, events: busy, loop: {}, contextNow: 200_000, ...p });
+
+  it("above the threshold with an agent in flight: starts the drain, restarts nothing", () => {
+    const r = d();
+    expect(r).toMatchObject({ action: "drain", loop: { drainForRestart: true, drainTurns: 0 } });
+  });
+  it("false-positive fixture: a small context never drains", () => {
+    expect(d({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "agents-running" });
+  });
+  it("draining with agents still running: waits, counting turns", () => {
+    expect(d({ loop: { drainForRestart: true, drainTurns: 0 } })).toMatchObject({
+      action: "none",
+      reason: "draining",
+      loop: { drainTurns: 1 },
+    });
+  });
+  it("drained (no agent in flight): the handover is asked, then the restart clears the flag", () => {
+    const events = [{ type: "commit", ts: at(0) }, ...stops];
+    const loop = { drainForRestart: true, drainTurns: 2 };
+    expect(d({ events, loop, handoverMtimeMs: null }).action).toBe("block");
+    expect(d({ events, loop })).toMatchObject({
+      action: "restart",
+      reason: "drained",
+      loop: { drainForRestart: false },
+    });
+  });
+  it("mid-round non-framework run drains and restarts in any phase", () => {
+    const s = state({ phase: "fix" }, { contextRestart: { mode: "context", contextTokens: 150000 } });
+    const inflight = [{ type: "agent-start", id: "x", session: "s1", ts: new Date().toISOString() }];
+    expect(run({ state: s, events: inflight, loop: { restartRound: 1 } }).action).toBe("drain");
+    expect(
+      run({ state: s, loop: { restartRound: 1, drainForRestart: true } }).reason,
+    ).toBe("drained");
+  });
+  it("hard cap: far above the threshold after enough drain turns, restart with agents in flight", () => {
+    const loop = { drainForRestart: true, drainTurns: 2, drainAt: T };
+    expect(d({ loop, contextNow: 200_000 }).reason).toBe("draining"); // not 1.5x yet
+    expect(d({ loop, contextNow: 240_000 })).toMatchObject({
+      action: "restart",
+      reason: "drain-cap",
+      loop: { drainForRestart: false },
+    });
+    // fewer than N turns: keep draining
+    expect(d({ loop: { ...loop, drainTurns: 0 }, contextNow: 240_000 }).reason).toBe("draining");
+  });
+  it("falling back under the threshold, or a skipped restart, clears the flag", () => {
+    const loop = { drainForRestart: true };
+    expect(d({ loop, contextNow: 60_000 }).loop).toMatchObject({ drainForRestart: false });
+    expect(
+      d({ events: [{ type: "commit", ts: at(0) }, ...stops], loop: { ...loop, handoverAskedRound: 3 }, handoverMtimeMs: null })
+        .loop,
+    ).toMatchObject({ drainForRestart: false });
   });
 });
 
@@ -428,5 +492,14 @@ describe("plugin text", () => {
     const skill = read("skills", "migration-orchestrator", "SKILL.md");
     expect(skill).toContain("contextRestart");
     expect(skill).toContain("context-restart.mjs");
+  });
+  it("while draining nothing is dispatched: admission text and drain wiring are documented", () => {
+    const tf = read("skills", "migration-orchestrator", "phases", "triage-fix.md");
+    expect(tf).toMatch(/drainForRestart[\s\S]{0,200}do NOT dispatch/);
+    expect(read("skills", "migration-orchestrator", "phases", "framework-upgrade.md")).toContain(
+      "drainForRestart",
+    );
+    expect(read("skills", "migration-orchestrator", "SKILL.md")).toContain("Drain, then restart");
+    expect(read("hooks", "autonomy-loop.mjs")).toContain("context-drain");
   });
 });
