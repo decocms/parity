@@ -70,6 +70,22 @@ describe("category-auto / pdp-auto", () => {
     expect(r.auto.notFound?.[0]?.tried[0]).toMatch(/vestidos.*did not answer 2xx/);
   });
 
+  it("content profile: every explicit --pages path is captured, kind other, and only those (#531)", async () => {
+    const pages = ["/", "/especialidades", "/blog", "/blog/um-post", "/faq", "/fale-conosco"];
+    const r = await resolvePages(
+      fakePage(),
+      BASE,
+      [...pages, "category-auto", "pdp-auto"],
+      `<a href="/vestidos">x</a>`,
+      "custom",
+      "content",
+      "test evidence",
+    );
+    expect(r.pages.map((p) => p.path)).toEqual(pages);
+    expect(r.pages.filter((p) => p.path !== "/").every((p) => p.kind === "other")).toBe(true);
+    expect(r.auto.skipped?.tokens).toEqual(["category-auto", "pdp-auto"]);
+  });
+
   it("FALSE POSITIVE: a commerce site with a real category link still gets its plp row", async () => {
     const r = await run(`<a href="/vestidos">v</a>`, "commerce", `<a href="/vestido-azul/p">x</a>`);
     const plp = r.pages.find((p) => p.path === "category-auto");

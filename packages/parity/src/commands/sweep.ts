@@ -35,6 +35,7 @@ import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
+import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
 import { type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
@@ -101,13 +102,79 @@ export function selectSweepFlows(
   return flows;
 }
 
+/** Flows that only mean something on a store: a purchase, a catalogue, an account. */
+const STORE_FLOWS = new Set<FlowName>([
+  "plp",
+  "pdp",
+  "purchase-journey",
+  "search",
+  "cart-interactions",
+  "login",
+  "account-area",
+  "checkout",
+]);
+
+export interface SkippedFlow {
+  flow: string;
+  reason: string;
+}
+
+/**
+ * Drop the store flows on a site with no commerce marker, and say which and why. A content portal
+ * has no cart to fill: running the journey there produced a third of a sweep's cards as "not
+ * applicable". The skip is RETURNED, not just dropped, so the report can carry it — a flow that did
+ * not run must read as skipped, never as a pass. Pure, exported for the test.
+ */
+export function splitFlowsByProfile(
+  flows: string[],
+  profile: SiteProfile,
+  evidence = "no commerce backend or storefront platform signal in the home HTML",
+): { run: string[]; skipped: SkippedFlow[] } {
+  if (profile !== "content") return { run: flows, skipped: [] };
+  const run: string[] = [];
+  const skipped: SkippedFlow[] = [];
+  for (const f of flows) {
+    if (STORE_FLOWS.has(f as FlowName))
+      skipped.push({ flow: f, reason: `site profile is content (${evidence}); no store to exercise` });
+    else run.push(f);
+  }
+  return { run, skipped };
+}
+
+/**
+ * The site's profile from its home. An unreachable home is `commerce`, i.e. no flow is skipped:
+ * not knowing is not evidence that there is no store.
+ */
+async function sweepSiteProfile(url: string): Promise<SiteProfile> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "follow" });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => {
+      headers[k] = v;
+    });
+    return detectSiteProfile({ url, html: await res.text(), headers });
+  } catch {
+    return "commerce";
+  }
+}
+
 export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   const rc = loadParityRc();
   if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
   if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
-  const flows = opts.flows?.trim()
-    ? opts.flows
-    : selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }).join(",");
+  // An explicit --flows is the operator's call and runs as given; the default list is trimmed to
+  // what the site can exercise.
+  let skippedFlows: SkippedFlow[] = [];
+  let flows = opts.flows?.trim() ?? "";
+  if (!flows) {
+    const split = splitFlowsByProfile(
+      selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }),
+      await sweepSiteProfile(opts.url),
+    );
+    flows = split.run.join(",");
+    skippedFlows = split.skipped;
+    for (const f of skippedFlows) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
+  }
 
   let completed: { runId: string; runDir: string; reportJson: string; reportHtml: string } | null =
     null;
@@ -145,7 +212,22 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     reportHtml: string;
   };
 
-  await addProbeFindings(opts.url, done.runDir, done.reportJson, rc, opts.json, opts.specs);
+  if (skippedFlows.length) {
+    const rep = readReport(done.reportJson);
+    if (rep) {
+      rep.flowsSkipped = skippedFlows;
+      writeFileSync(done.reportJson, `${JSON.stringify(rep, null, 2)}\n`, "utf8");
+    }
+  }
+  await addProbeFindings(
+    opts.url,
+    done.runDir,
+    done.reportJson,
+    rc,
+    opts.json,
+    opts.specs,
+    skippedFlows.length === 0,
+  );
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
     if (trend) {
@@ -208,6 +290,8 @@ interface RawSweepReport {
   flowChecks?: { name: string; status: string; summary: string }[];
   flowCaptures?: { flow: string; viewport: string; steps?: { name?: string; status: string }[] }[];
   trend?: SweepRunInfo["trend"];
+  /** Flows left out because the site is not a store; additive. */
+  flowsSkipped?: SkippedFlow[];
 }
 
 function readReport(path: string): RawSweepReport | null {
@@ -291,6 +375,7 @@ async function addProbeFindings(
   rc: ReturnType<typeof loadParityRc>,
   json?: boolean,
   specsRepo?: string,
+  store = true,
 ): Promise<void> {
   const probes = await probeOverlays(url, [
     { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
@@ -310,7 +395,7 @@ async function addProbeFindings(
   const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
   const issues = [
     ...overlayIssues(probes),
-    ...menuLinkIssues(menu),
+    ...menuLinkIssues(menu, { store }),
     ...a11yIssues(a11y),
     // --specs given but no tests/qa: say so, a missing suite is not a passing one.
     ...(specsRepo ? regressionIssues(regression) : []),

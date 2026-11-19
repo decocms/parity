@@ -96,6 +96,17 @@ This is the answer to selector discovery being imperfect on real stores: a miss 
 When the "não verificado" list names the same probe across several sites, that is a default
 selector to add, not a bug to file.
 
+## Content sites: no store flows
+
+The default flow list is trimmed to what the site can exercise. When the home shows no commerce
+backend or storefront platform signal (the same `content` profile `parity migrate` uses), the
+store flows (`plp`, `pdp`, `purchase-journey`, `search`, `cart-interactions`, `login`,
+`account-area`, `checkout`) are **skipped, each with its reason**: printed as `pulado: <flow>`,
+and written to `report.json` as `flowsSkipped[]` (additive). The menu audit stops calling a
+listing with no product links an "empty category", while broken links, soft 404s and redirects to
+the home are still reported. An unreachable home is treated as a store (nothing skipped), and an
+explicit `--flows` runs exactly what it names.
+
 ## Setup per site
 
 Everything non-secret lives in `.parityrc.json` (committed to the store repo):
@@ -151,7 +162,13 @@ the store before turning it on; keep the default (stop with Pix selected, screen
   `_fs/org/parity-sweep/<host>/<runId>/…`) and render inline for org members; `--artifacts-url`
   is the fallback when the endpoint names no org.
 - Already open → description refreshed + comment `[parity] ainda reproduz no sweep <mês>`.
-  Already closed → new card `… (regressão <mês>)`.
+  `done`/`merged` → new card `… (regressão <mês>)`. `archived` is a decision (not applicable,
+  as-is, won't do), so the finding is **skipped**, not re-filed.
+- A filed card ends with a hidden marker (`<!-- parity-sweep fp=… host=… -->`): the fingerprint of
+  host + defect (measurements blanked) + page. The next sweep finds its card by fingerprint first,
+  so a title that moved (a CLS value, a count) updates the card instead of opening a duplicate,
+  and a same-titled card of another host is never taken for this site's earlier card. Cards filed
+  before the marker still match by title.
 - One summary card per host-month: `[QA] Sweep <host> <YYYY-MM>` — totals, crawl coverage,
   flows, trend, cards opened, "não verificado".
 - Refused when `triage` has an automation (each card would start an agent run) unless
