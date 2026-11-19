@@ -31,7 +31,21 @@ export interface Target {
    * migration, so `login-flow` reports it as info instead of a defect.
    */
   platformLogin?: boolean;
+  /** Framework major this target emits (`tanstack-deco`: @decocms/blocks 8). Absent: not versioned. */
+  frameworkMajor?: number;
 }
+
+/**
+ * The one place the v8 package versions are pinned. `^8.4` is a floor, not a
+ * preference: `8.0.0` is an accidental v7 build, and the v7-to-v8 migration
+ * script refuses anything older. Read by the orchestrator and the version check.
+ */
+export const DECO_V8_VERSIONS = {
+  "@decocms/blocks": "^8.4",
+  "@decocms/tanstack": "^8.4",
+  "@decocms/apps-vtex": "^8.4",
+  "@decocms/compat-v7": "^8.4",
+} as const;
 
 const FASTSTORE_V4: Target = {
   id: "faststore-v4",
@@ -54,6 +68,7 @@ const TANSTACK_DECO: Target = {
   id: "tanstack-deco",
   label: "deco on TanStack Start",
   playbook: tanstackDeco,
+  frameworkMajor: 8,
   theme: { filename: "theme.css", build: buildTanstackDecoTheme },
 };
 

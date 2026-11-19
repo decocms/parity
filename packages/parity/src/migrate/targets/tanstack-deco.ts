@@ -22,37 +22,40 @@ export function buildTanstackDecoTheme(theme: ThemeBundle): string {
   ]);
 }
 
-export const tanstackDeco = `## Target: TanStack Start + Deco CMS
+export const tanstackDeco = `## Target: TanStack Start + Deco CMS (@decocms/blocks 8)
 
-Generate the migrated storefront as a TanStack Start / Cloudflare Workers site using
-the @decocms/* packages. Scaffold from the official template before porting sections.
+Generate the migrated storefront as a TanStack Start / Cloudflare Workers site on
+@decocms/blocks 8. In v8 the framework glue is SITE code, not a package: do not
+re-create v7's invoke/ctx/RequestContext/useCart shims. Versions are pinned in
+\`DECO_V8_VERSIONS\` (\`src/migrate/targets/index.ts\`); \`^8.4\` is a floor (8.0.0 is an
+accidental v7 build).
 
 ### Setup (once)
-- Clone: \`gh repo clone decocms/tanstack-storefront <name>\`
-- Install: \`bun install\`
-- Dev: \`bun run dev\` → http://localhost:5173
+- Clone: \`gh repo clone decocms/tanstack-storefront <name>\`, \`bun install\`, \`bun run dev\` → http://localhost:5173
+- Packages: \`@decocms/blocks\`, \`@decocms/tanstack\`, \`@decocms/apps-vtex\`, \`@decocms/compat-v7\` (pure v7 helpers: matchers, commerce types, device) — all \`^8.4\`.
 
-### CLI (@faststore/cli is NOT used here — this is TanStack)
-- \`bun run dev\`         local dev server (Vite + Cloudflare Workers)
-- \`bun run build\`       production build
-- \`bun run predev\`      regenerate types + invoke stubs (run after adding sections)
+### Layout (v8)
+- \`.deco/index.ts\` — the block map (section key → component); \`.deco/blocks/*.json\` — saved content. \`.deco/schema.gen.json\` must say \`blocksMajor: 8\` (Studio only recognises v8 by it).
+- \`src/cms.ts\` — CMS setup; \`src/routes/$.tsx\` (+ \`index.tsx\`) — the catch-all page route.
+- \`src/sections/<Name>.tsx\` — a section is the CMS unit (mirror of Fresh's sections/); its exported \`Props\` is the schema.
+- \`src/server/*.functions.ts\` — one \`createServerFn\` per invoke key (VTEX: explicit \`sc\`, one \`Set-Cookie\` per header, \`markPrivate()\` on cart/user, HttpOnly cookies on the server).
+- Worker entry, cache and images belong to the site: start from \`examples/tanstack-worker-smoke\` in \`decocms/blocks\`; never copy v7's worker or \`Image\`.
+- No async section rendering in v8: \`/deco/render\` does not exist, deferred sections are a render-strategy difference, not a defect.
 
-### Sections — the CMS unit (mirror of Fresh's sections/)
-Each component from the capture → a section in \`src/components/sections/<Name>.tsx\`.
-Three things must stay in sync (TypeScript enforces this at build time):
-1. Export in \`src/components/index.tsx\` (the key IS the CMS block type).
-2. \`export const schema\` on the component (Zod — replaces Fresh's JSDoc annotations).
-3. A loader in \`src/loaders/\` when the section needs server data.
+### CLI
+- \`bun run dev\` / \`bun run build\`
+- \`bunx deco schema && bunx deco content && bunx deco check\` — 0 errors is the content gate; run after adding a section.
 
 ### Styling
-TanStack Deco uses **Tailwind** (utility classes) and CSS Modules for overrides,
-NOT SCSS design-token variables (that's FastStore v4). The captured Tailwind classes
-per component are the starting point; cross-check against the prod screenshots.
+**Tailwind** (utility classes) and CSS Modules for overrides, NOT SCSS design-token
+variables (that's FastStore v4). The captured Tailwind classes per component are the
+starting point; cross-check against the prod screenshots.
 
 ### Commerce (VTEX)
-\`@decocms/apps-vtex\` provides loaders and hooks. Import from there instead of
-writing raw GraphQL/REST. Key hooks: \`useCart\`, \`useUser\`, \`useProduct\`.
+\`@decocms/apps-vtex\` is the thin client; call it from server functions rather than
+writing raw GraphQL/REST. Never rename saved block types.
 
-### After porting each section
-\`bun run predev\` — regenerates \`src/components/manifest.gen.ts\` and
-\`src/invoke.gen.ts\`. A missing entry here is a 404 in the Deco admin.`;
+### Site still on v7
+\`manifest.gen.ts\` / \`invoke.gen.ts\` / \`bun run predev\`, \`createDecoWorkerEntry\` and
+\`/deco/invoke\` are v7. A v7 site is upgraded with the \`deco-v7-to-v8-migration\` script
+from \`decocms/blocks\` (intake kind \`framework-upgrade\`), not hand-edited.`;

@@ -316,7 +316,7 @@ describe("intake kind and code access", () => {
 
   it("JSON Schema still renders with the cross-field rule", () => {
     const js = intakeJsonSchema() as any;
-    expect(js.properties.kind.enum).toHaveLength(4);
+    expect(js.properties.kind.enum).toHaveLength(5);
     expect(js.properties.source.properties.codeAccess.enum).toEqual(["repo", "none"]);
   });
 

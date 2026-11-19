@@ -30,6 +30,8 @@ interface Item {
 // `new-site`: reading it so would run a redesign with no prod, so `design-mode` is asked instead.
 const designOnly = (i: Intake) => i.source?.design?.mode === "new-site";
 
+const isUpgrade = (i: Intake) => i.kind === "framework-upgrade";
+
 const ITEMS: Item[] = [
   { item: "kind", fields: ["kind"] },
   {
@@ -49,6 +51,10 @@ const ITEMS: Item[] = [
   { item: "target", fields: ["target.id"] },
   // A silently defaulted backend on a swap is the wrong store: the one item that stays open.
   { item: "target-commerce", fields: ["target.commerce"], openWhenKind: "commerce-backend-swap" },
+  // Only a framework-upgrade has these questions. Confirmed contracts default them to the
+  // owner's decision (v8 / hosted), so they are `defaulted`, never silently `answered`.
+  { item: "upgrade-vtex-invoke", fields: ["upgrade.vtexInvoke"], only: isUpgrade },
+  { item: "upgrade-content", fields: ["upgrade.content"], only: isUpgrade },
   { item: "stage", fields: ["scope.stage"] },
   // Always shown with the purchase journey as the recommendation: see DEFAULT_MILESTONE.
   { item: "milestones", fields: ["scope.milestones"] },

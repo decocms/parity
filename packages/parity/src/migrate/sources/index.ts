@@ -4,6 +4,7 @@
  * changes.
  */
 import { decoFresh } from "./deco-fresh.ts";
+import { decoTanstack } from "./deco-tanstack.ts";
 import { figma } from "./figma.ts";
 import { liveOnly } from "./live-only.ts";
 import type { Source } from "./types.ts";
@@ -11,7 +12,7 @@ import { vtexIo } from "./vtex-io.ts";
 import { wake } from "./wake.ts";
 
 /** Order matters: `detectSource` returns the first whose `detect` matches. */
-const SOURCES: Source[] = [decoFresh, vtexIo, wake, figma];
+const SOURCES: Source[] = [decoFresh, decoTanstack, vtexIo, wake, figma];
 
 const SOURCE_BY_KIND: Record<string, Source> = Object.fromEntries(
   [...SOURCES, liveOnly].map((s) => [s.kind, s]),
@@ -33,6 +34,8 @@ export function detectSource(repoDir: string): Source {
 }
 
 export { liveOnly };
+export { candidateMajor, detectDecoTanstackMajor } from "./deco-tanstack.ts";
+export type { DecoMajor } from "./deco-tanstack.ts";
 export {
   defaultSearchRoots,
   findSourceCandidates,
