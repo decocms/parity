@@ -2,8 +2,8 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
-import { deriveLane, parseQueueItem, prNumbers } from "../hub/queue.ts";
+import { patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
+import { CLOSED_NOTE, deriveLane, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { readTasks } from "../task/inbox.ts";
 
 /**
@@ -44,7 +44,7 @@ export async function queueSync(
   const ctx = prCtx(dir);
   const first = read();
   const all = (Array.isArray(first.queue) ? first.queue : []).flatMap((r) =>
-    prNumbers(parseQueueItem(r)?.pr),
+    prNumbers(parseQueueItem(r)?.pr, ctx.repo),
   );
   await Promise.all([...new Set(all)].map((n) => warmPr(ctx, n)));
 
@@ -58,7 +58,7 @@ export async function queueSync(
     if (!raw || typeof raw !== "object") continue; // legacy free-text rows carry no PR evidence
     const o = raw as Record<string, unknown>;
     const card = parseQueueItem(o);
-    const ns = card ? prNumbers(card.pr) : [];
+    const ns = card ? prNumbers(card.pr, ctx.repo) : [];
     if (!card || !ns.length) continue;
     const prs = ns.map((n) => peekPr(ctx, n));
     const d = deriveLane(card, prs);
@@ -66,6 +66,12 @@ export async function queueSync(
     const patch: Record<string, unknown> = { status: d.status, prState: d.prState };
     if (d.mergedAt) patch.mergedAt = d.mergedAt;
     if (d.note) patch.note = d.note;
+    // The closed-without-merge note is ours and goes when the PR state moves on (a new PR, a merge);
+    // a note somebody else wrote stays.
+    else if (o.note === CLOSED_NOTE) {
+      o.note = undefined; // dropped by JSON.stringify below
+      dirty = true;
+    }
     for (const [k, v] of Object.entries(patch)) {
       if (o[k] !== v) {
         o[k] = v;
@@ -82,6 +88,11 @@ export async function queueSync(
       });
     }
   }
+  // The Stop hook skips a sync this recent; a dry run reads only and must not vouch for the queue.
+  if (!opts.dryRun)
+    patchDiskCache(dir, (c) => {
+      c.syncedAt = Date.now();
+    });
   if (opts.dryRun || !dirty) return changes;
   // Write-then-rename: a reader sees the old file or the new one, never half of it.
   const tmp = `${file}.${process.pid}.tmp`;

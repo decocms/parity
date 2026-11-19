@@ -6,7 +6,7 @@ import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
 import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
-import { peekPr, prCtx } from "./pr-state.ts";
+import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
@@ -525,11 +525,9 @@ export function cards(dir: string) {
   // The PR badge colour comes from GitHub, cached: a cold cache answers `unknown` and fills in on the next poll.
   const ctx = prCtx(dir);
   // A merge the hook saw is evidence even while `gh` is unreachable.
-  const seenMerged = new Set(
-    readEvents(dir).filter((e) => e.type === "pr-merged").map((e) => Number(e.pr)),
-  );
+  const seenMerged = mergedSeen(dir);
   const queue = parseQueue(state?.queue).map((c) => {
-    const ns = prNumbers(c.pr);
+    const ns = prNumbers(c.pr, ctx.repo);
     if (!ns.length) return c;
     const ps = ns.map((n) => {
       const p = peekPr(ctx, n);

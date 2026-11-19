@@ -3,42 +3,93 @@
 // (queue-from-gh.mjs) does the I/O. The CLI's `parity queue sync` is the safety net for anything
 // this misses, and applies the same rules with GitHub as the witness.
 //
-// The decision is read from the command's OUTPUT, not its text: a failed or `--auto` merge
-// prints no "Merged pull request", so a chained `a && gh pr merge 5` that did not merge moves nothing.
+// The decision is read from the COMMAND, then confirmed by GitHub (`gh pr view`), never from gh's
+// output text: gh prints "Merged pull request #n" only when stdout is a TTY, and Claude Code's Bash
+// tool is not one, so a hook keyed on that text never fired. The command says what was attempted,
+// the view says whether it happened (`--auto`, a refused merge, a failing `a; gh pr merge 5`).
 
-export function ghOps(command, output) {
+const CLOSED_NOTE = "PR closed without merge";
+const PR_URL = /https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i;
+
+/** Candidate ops from the command text: `{op, n, repo?}`. `create` has no number until gh prints its URL. */
+export function ghOps(command, output = "") {
   const cmd = String(command ?? "");
-  const out = String(output ?? "");
   const ops = [];
-  if (/\bgh\s+pr\s+merge\b/.test(cmd))
-    for (const m of out.matchAll(/Merged pull request\s+[^\s#]*#(\d+)/gi)) ops.push({ op: "merge", n: Number(m[1]) });
-  if (/\bgh\s+pr\s+close\b/.test(cmd))
-    for (const m of out.matchAll(/Closed pull request\s+[^\s#]*#(\d+)/gi)) ops.push({ op: "close", n: Number(m[1]) });
-  if (/\bgh\s+pr\s+create\b/.test(cmd)) {
-    const m = out.match(/\/pull\/(\d+)\b/);
-    if (m) ops.push({ op: "create", n: Number(m[1]) });
+  // Each `gh pr <verb> ...` runs to the next shell separator; quoted flag values (bodies, titles) are dropped first.
+  for (const m of cmd.replace(/"[^"]*"|'[^']*'/g, " ").matchAll(/\bgh\s+pr\s+(merge|close|create)\b([^&|;\n]*)/g)) {
+    const [, op, rest] = m;
+    const repo = rest.match(/(?:--repo|-R)[\s=]+(\S+)/)?.[1];
+    if (op === "create") {
+      const u = String(output ?? "").match(PR_URL);
+      if (u) ops.push({ op, n: Number(u[2]), repo: u[1] });
+      continue;
+    }
+    // The PR is the first positional: a number, `#n`, or a PR URL. Flag values that are bare numbers
+    // do not exist for merge/close, so the first numeric token is it.
+    for (const t of rest.split(/\s+/)) {
+      const bare = t.match(/^#?(\d+)$/);
+      const url = t.match(PR_URL);
+      if (bare || url) {
+        ops.push({ op, n: Number(bare?.[1] ?? url?.[2]), repo: url?.[1] ?? repo });
+        break;
+      }
+    }
   }
   return ops.filter((o, i) => ops.findIndex((x) => x.op === o.op && x.n === o.n) === i);
 }
 
-const nums = (v) => [...new Set((String(v ?? "").match(/\d+/g) ?? []).map(Number))];
+/** Does GitHub's view (`gh pr view --json state,mergedAt`) say the op happened? `null` view = unknown. */
+export function confirms({ op }, view) {
+  if (!view || typeof view !== "object") return null;
+  const st = String(view.state ?? "").toUpperCase();
+  if (op === "merge") return st === "MERGED" || !!view.mergedAt;
+  if (op === "close") return st === "CLOSED" && !view.mergedAt;
+  return st === "OPEN";
+}
+
+/** The legacy TTY text, accepted only when GitHub could not be asked (offline, no auth). */
+export function ttyConfirms({ op, n }, output) {
+  const word = op === "merge" ? "Merged" : op === "close" ? "Closed" : null;
+  return !!word && new RegExp(`${word} pull request\\s+[^\\s#]*#${n}\\b`, "i").test(String(output ?? ""));
+}
+
+/**
+ * `pr` is a bare number, `#n`, or a PR URL of THIS repo, comma/space separated; any other word makes
+ * the field unreadable (`[]`). Mirror of `prNumbers` in packages/parity/src/hub/queue.ts.
+ */
+export function prNumbers(pr, repo) {
+  const out = [];
+  for (const t of String(pr ?? "").split(/[\s,;]+/).filter(Boolean)) {
+    const bare = /^#?(\d+)$/.exec(t);
+    const url = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(t);
+    if (!bare && !url) return [];
+    if (url && url[1].toLowerCase() !== String(repo ?? "").toLowerCase()) continue;
+    const n = Number(bare?.[1] ?? url?.[2]);
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 const idOf = (o) => String(o.id ?? o.title ?? o.card ?? "");
 
 /**
  * Patch `queue` (mutates) for one op. `merged` is every PR known merged (events + this one): a
  * card carried by several PRs is done only when all of them are. Returns the change or null.
  */
-export function applyOp(queue, { op, n }, { merged = new Set(), card } = {}) {
+export function applyOp(queue, { op, n }, { merged = new Set(), card, repo } = {}) {
   for (const o of Array.isArray(queue) ? queue : []) {
     if (!o || typeof o !== "object") continue;
-    const own = nums(o.pr);
+    const own = prNumbers(o.pr, repo);
     const from = String(o.status ?? "todo");
     const move = (to, extra) => {
       Object.assign(o, { status: to }, extra);
+      // Our own closed-without-merge note goes once the card moves on; anyone else's stays.
+      if (o.note === CLOSED_NOTE && !extra.note) delete o.note;
       return { card: idOf(o), pr: String(o.pr ?? n), from, to };
     };
     if (op === "create") {
       if (!card || idOf(o) !== card || from === "deferred") continue;
+      if (String(o.pr ?? "").trim() && !own.length) continue; // unreadable `pr`: do not overwrite it
       o.pr = [...new Set([...own, n])].join(",");
       return move("in_review", { prState: "open" });
     }
@@ -51,7 +102,7 @@ export function applyOp(queue, { op, n }, { merged = new Set(), card } = {}) {
     }
     // close: only a card whose every PR is this one goes back; a done card is not demoted on a hunch.
     if (own.length !== 1 || from === "done" || from === "deferred" || from === "todo") continue;
-    return move("todo", { prState: "closed", note: "PR closed without merge" });
+    return move("todo", { prState: "closed", note: CLOSED_NOTE });
   }
   return null;
 }

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { parseQueue, parseQueueItem } from "../../src/hub/queue.ts";
 
 describe("parseQueueItem", () => {
-  it("reads the CLOSED-prefixed free text as done, with its date and PR", () => {
+  it("reads the CLOSED-prefixed free text as done, with its date, and never guesses a PR from the text", () => {
     const c = parseQueueItem({
       card: "CLOSED 2026-11-17: R5-A + R5-B fixed by PR #31 (merged d3bff38); sort reorders now",
     });
-    expect(c).toMatchObject({ status: "done", closedAt: "2026-11-17", pr: "31" });
+    expect(c).toMatchObject({ status: "done", closedAt: "2026-11-17" });
+    expect(c?.pr).toBeUndefined();
+    expect(parseQueueItem({ card: "follow-up of PR #12, see #13" })?.pr).toBeUndefined();
     expect(c?.title.startsWith("R5-A")).toBe(true);
   });
 

@@ -96,6 +96,27 @@ describe("queue cards open on the board", () => {
     tmp.cleanup();
   });
 
+  it("a card carried by several PRs lists them all in the detail, each warmed", async () => {
+    const asked: string[] = [];
+    setGhRunner(async (args) => {
+      asked.push(args[2] as string);
+      return gh({ state: args[2] === "58" ? "MERGED" : "OPEN", url: `https://github.com/o/r/pull/${args[2]}` });
+    });
+    const tmp = makeTmpDir("queue-card-multi");
+    const dir = tmp.path;
+    writeFileSync(join(dir, "migration-plan.json"), JSON.stringify({ url: "https://shop.example/", pages: [], components: [] }));
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({ target: { repo: "o/r" }, queue: [{ id: "M1", title: "multi", status: "in_review", pr: "58, #59, https://github.com/o/r/pull/60" }] }),
+    );
+    await warmCardPr(dir, "M1");
+    expect(asked.sort()).toEqual(["58", "59", "60"]);
+    const q = componentCard(dir, join(dir, "out"), "M1")?.queue;
+    expect(q?.prs.map((p) => [p.number, p.state])).toEqual([[58, "merged"], [59, "open"], [60, "open"]]);
+    expect(q?.pr?.number).toBe(58);
+    tmp.cleanup();
+  });
+
   it("a plan component keeps the component layout: no queue block", () => {
     const tmp = makeTmpDir("queue-card-comp");
     const dir = tmp.path;

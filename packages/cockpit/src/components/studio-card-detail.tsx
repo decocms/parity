@@ -282,7 +282,7 @@ function PrBlock({ pr }: { pr: NonNullable<QueueDetail["pr"]> }) {
 function QueueBody({ c, q, prodUrl, candUrl, onSide, reload, onChanged }: { c: CardDetail; q: QueueDetail; prodUrl: string | null; candUrl: string | null; onSide: () => void; reload: () => void; onChanged: () => void }) {
   return (
     <>
-      <Collapsible title="Pull request">{q.pr ? <PrBlock pr={q.pr} /> : <p className="text-sm text-muted-foreground">No PR on this card.</p>}</Collapsible>
+      <Collapsible title="Pull request">{q.pr ? (q.prs && q.prs.length > 1 ? q.prs.map((p) => <PrBlock key={p.number} pr={p} />) : <PrBlock pr={q.pr} />) : <p className="text-sm text-muted-foreground">No PR on this card.</p>}</Collapsible>
       <Collapsible title="O problema">
         <div className="space-y-2 text-sm">
           {q.problem.body ? <p className="whitespace-pre-wrap">{q.problem.body}</p> : NOT_MEASURED}

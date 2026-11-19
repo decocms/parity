@@ -46,11 +46,13 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   };
   const [queue, setQueue] = useState<HunterQueueItem[]>([]);
   // Lanes follow GitHub: re-read on every new event and every minute, so a merge moves its card without a reload.
-  const eventCount = events.length;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: eventCount is the trigger
+  // Keyed on the newest event, not the count: the feed is capped, so at the cap the count stops moving.
+  const last = events[events.length - 1];
+  const eventTick = `${events.length}|${last?.ts}|${last?.type}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: eventTick is the trigger
   useEffect(() => {
     void loadQueue().then(setQueue);
-  }, [eventCount]);
+  }, [eventTick]);
   useEffect(() => {
     const t = setInterval(() => void loadQueue().then(setQueue), 60000);
     return () => clearInterval(t);
