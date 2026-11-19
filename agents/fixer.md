@@ -104,6 +104,8 @@ is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) n
 read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
 `parity probe --help` once.
 
+Listing or product page anatomy (cards, facets, sort, banner, variants, buy box): `parity inventory --kind plp|pdp --cand <cand_url> --prod <prod_url> --page <path>`, never a hand-written card counter.
+
 Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
 `probeGap: "<what I needed>"` in your `PARITY_RESULT` so the command grows. Why: four fixers
 in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and

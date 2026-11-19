@@ -42,6 +42,7 @@
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
@@ -2780,6 +2781,34 @@ recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--sc
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
+
+## `parity inventory` — what is on the page, not what it costs
+
+`parity inventory --kind plp|pdp --cand <url> --prod <url> --page <path>[,<path>...]` reads the
+HTML of each page (lean capture, the `probe` harness: fixed-depth scroll, both viewports by
+default) and prints one compact block per page x viewport x side; `--json` prints the same as JSON.
+With both sides it lists what differs **structurally**. It exists because a throwaway script that
+counted `article` or `[class*=product-card]` saw 0 cards on a candidate whose card is a `div.card`
+and scored a healthy page 7 (#483).
+
+- **Cards are found by what they are**: a repeated block (largest sibling set) holding an image, a
+  link to one product and some text, outside header/nav/footer/aside. Per card: key (a
+  `data-product-id` / `data-sku` / `data-id`, else the href path), price, installment, badge, swatches,
+  image. Other repeated groups (shelves, carousels) are counted in `otherGroups`, not as cards.
+- **PLP also reads**: h1, breadcrumb, images above the first card (the campaign banner), SEO text,
+  facet groups (name, option count), sort options, pagination mode (`pager`, `load-more`,
+  `none-detected`; infinite scroll looks like the last).
+- **PDP reads**: h1, gallery images, price, installments, variant selectors (selects, radio groups,
+  swatch groups), buy CTAs, shipping simulation, rating.
+- **Judged**: card count; a feature on a share of cards that moved by more than a quarter (cand
+  cards without installments); facet groups, sort options, banner, breadcrumb, h1, SEO text,
+  shipping, variants, buy CTAs present on prod and absent on cand (severity `high`); pagination mode.
+  **Not judged**: prices, product identity, option counts, which products a sort puts first.
+  `--ordered` adds card order by key, for catalogs that are the same.
+- `--page a,b,c` samples several pages: banners are per-category CMS content, one pair proves nothing.
+- Exit 0 read and nothing differs, 1 differs, 2 could not read or compare. A side that did not
+  answer, or that holds **no card** (PLP) or no title, price or buy button (PDP), is `inconclusive`,
+  never clean. One side only reads (no diff). There is no `--golden`: HTML only, but a live prod read.
 
 ## `parity design` — a Figma file as the design source
 

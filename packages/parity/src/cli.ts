@@ -85,6 +85,7 @@ import {
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
+import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
@@ -2567,6 +2568,23 @@ Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a
   )
   .action(async (opts) => {
     process.exit(await probeCommand({ ...opts, steps: probeSteps.steps }));
+  });
+
+program
+  .command("inventory")
+  .description(
+    "Inventory a listing (--kind plp) or product page (--kind pdp) per side and viewport; with --cand and --prod, list what differs STRUCTURALLY: product card count and the price / installment / badge / swatch share of the cards (cards are found by image + product link + text, never by class name), facet groups, sort options, pagination mode, above-grid banner, breadcrumb, SEO text; PDP: variants, price and installments, buy CTAs, shipping simulation, rating. Prices, product identity and option counts are not judged (--ordered adds card order). Use it INSTEAD of a throwaway browser script. --page takes a comma list: banners are per-category, sample several. A page with zero cards is inconclusive, never clean. Exits 0 read and nothing differs, 1 differs, 2 could not read or compare.",
+  )
+  .requiredOption("--kind <kind>", "plp | pdp")
+  .option("--cand <url>", "Candidate base URL")
+  .option("--prod <url>", "Production base URL")
+  .option("--page <paths>", "Path(s) (+ query) to read, comma separated")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's depth)")
+  .option("--ordered", "Also compare card order (product keys): catalogs that differ will differ here", false)
+  .option("--json", "JSON instead of compact text", false)
+  .action(async (opts) => {
+    process.exit(await inventoryCommand(opts));
   });
 
 program
