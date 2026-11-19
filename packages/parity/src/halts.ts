@@ -133,6 +133,8 @@ export function endHalt(dir: string, h: OpenHalt, detail?: string, atMs = Date.n
 export interface StartHaltOptions {
   detail?: string;
   resetAt?: number;
+  /** A halt found after the fact: it began at this instant, not now. */
+  since?: number;
 }
 
 /** Opens a halt, or returns the id of the one already open for this reason. */
@@ -145,6 +147,7 @@ export function startHalt(dir: string, reason: HaltReason, opts: StartHaltOption
   put(dir, "halt-start", {
     haltId,
     reason,
+    ...(opts.since ? { since: new Date(opts.since).toISOString() } : {}),
     ...(opts.detail ? { detail: opts.detail } : {}),
     ...(opts.resetAt ? { resetAt: new Date(opts.resetAt).toISOString() } : {}),
   });
