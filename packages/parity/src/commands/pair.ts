@@ -115,6 +115,7 @@ function report(
         [to]: match?.snapshot ?? null,
         matchedBy: match?.by ?? null,
         ambiguous: match?.ambiguous ?? 0,
+        hidden: match?.hidden ?? false,
       }),
     );
   } else {
@@ -127,7 +128,13 @@ function report(
       );
     }
     if (problem) console.log(chalk.yellow(problem));
-    else if (match?.by === "position") {
+    else if (match?.hidden) {
+      console.log(
+        chalk.yellow(
+          `only hidden elements match on ${to} (display:none / no box at this viewport) — the counterpart is not on screen`,
+        ),
+      );
+    } else if (match?.by === "position") {
       console.log(chalk.yellow("matched by position only — verify it is the same element"));
     }
   }

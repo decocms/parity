@@ -39,6 +39,8 @@ export interface PairMatch {
   snapshot: PairSnapshot;
   /** Other elements that matched equally well. >0 means "could not tell". */
   ambiguous: number;
+  /** Set when every candidate was hidden (display:none, visibility:hidden, no box): the pick is real but invisible. */
+  hidden?: boolean;
 }
 
 /** Signature + measurements of the element `selector` names (or `el`). */
@@ -216,14 +218,36 @@ export function matchSignature(
     }
     return out;
   };
-  const done = (el: Element, by: PairMatch["by"], ambiguous: number): PairMatch | null => {
+  // Responsive pages ship twin copies of the same text (a `nav.hidden` mobile
+  // menu); the hidden one has the same words and is often the innermost, so
+  // without this the counterpart is an invisible zero-size box. The box test
+  // only applies when the document has layout at all (the body has a box) —
+  // a layout-less DOM would otherwise read every element as hidden.
+  const view = doc.defaultView as Window;
+  const hasLayout = doc.body.getBoundingClientRect().width > 0;
+  const isHidden = (el: Element) => {
+    for (let n: Element | null = el; n; n = n.parentElement) {
+      const cs = view.getComputedStyle(n);
+      if (cs.display === "none") return true;
+      if (n === el && (cs.visibility === "hidden" || cs.visibility === "collapse")) return true;
+    }
+    if (!hasLayout) return false;
+    const r = el.getBoundingClientRect();
+    return r.width === 0 || r.height === 0;
+  };
+  const done = (
+    el: Element,
+    by: PairMatch["by"],
+    ambiguous: number,
+    hidden = false,
+  ): PairMatch | null => {
     const snapshot = snapshotOf(el, doc);
-    return snapshot ? { by, snapshot, ambiguous } : null;
+    return snapshot ? { by, snapshot, ambiguous, ...(hidden ? { hidden } : {}) } : null;
   };
 
   if (sig.words.length) {
     type Hit = { el: Element; cover: number; len: number };
-    const hits: Hit[] = [];
+    let hits: Hit[] = [];
     // A container holding the whole page contains every word of anything on
     // it; without a ceiling the page root "matches" a footer whose links
     // differ a little between the stacks.
@@ -236,6 +260,10 @@ export function matchSignature(
       const cover = sig.words.filter((x) => have.has(x)).length / sig.words.length;
       if (cover >= 0.8) hits.push({ el: c, cover, len });
     }
+    // Visible candidates win; hidden ones only count when nothing visible matches.
+    const shown = hits.filter((h) => !isHidden(h.el));
+    const allHidden = hits.length > 0 && !shown.length;
+    if (shown.length) hits = shown;
     if (hits.length) {
       const top = Math.max(...hits.map((h) => h.cover));
       // Among the best-covering, the innermost: ancestors of it hold the same words.
@@ -250,7 +278,7 @@ export function matchSignature(
           !best.el.contains(h.el) &&
           Math.abs(h.len - best.len) <= best.len * 0.1,
       ).length;
-      return done(best.el, "text", rivals);
+      return done(best.el, "text", rivals, allHidden);
     }
   }
   if (sig.imageKey) {
@@ -259,7 +287,9 @@ export function matchSignature(
         (i.getAttribute("alt") ?? "").trim() === sig.imageKey ||
         (i.getAttribute("src") ?? "").includes(sig.imageKey ?? "\u0000"),
     );
-    if (imgs[0]) return done(imgs[0], "image", imgs.length - 1);
+    const seen = imgs.filter((i) => !isHidden(i));
+    const pool = seen.length ? seen : imgs;
+    if (pool[0]) return done(pool[0], "image", pool.length - 1, !seen.length);
   }
   const at = doc.elementFromPoint(sig.point.x, sig.point.y);
   return at && at !== doc.body && at !== doc.documentElement ? done(at, "position", 0) : null;

@@ -54,6 +54,26 @@ describe("engine/pair", () => {
     expect(m?.ambiguous).toBeGreaterThan(0);
   });
 
+  it("prefers the visible twin over a hidden one with the same text", () => {
+    const twins = doc(`
+      <nav class="hidden" style="display:none"><a>Refrigeración</a><a>Cocina</a><a>Lavado</a></nav>
+      <nav class="desktop"><a>Refrigeración</a><a>Cocina</a><a>Lavado</a></nav>`);
+    const sig = { words: ["refrigeración", "cocina", "lavado"], imageKey: null, point: { x: -1, y: -1 } };
+    const m = matchSignature(sig, twins);
+    expect(m?.snapshot.selector).toContain("desktop");
+    expect(m?.hidden).toBeUndefined();
+    expect(m?.ambiguous).toBe(0);
+  });
+
+  it("flags the match hidden when only hidden elements match", () => {
+    const only = doc(`
+      <div style="display:none"><nav class="mobile"><a>Refrigeración</a><a>Cocina</a><a>Lavado</a></nav></div>`);
+    const sig = { words: ["refrigeración", "cocina", "lavado"], imageKey: null, point: { x: -1, y: -1 } };
+    const m = matchSignature(sig, only);
+    expect(m?.by).toBe("text");
+    expect(m?.hidden).toBe(true);
+  });
+
   it("no words, no image, no layout → no match, not a guess", () => {
     const m = matchSignature({ words: [], imageKey: null, point: { x: -1, y: -1 } }, prod);
     expect(m).toBeNull();
