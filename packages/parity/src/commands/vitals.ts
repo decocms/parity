@@ -1,4 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isLocalhost } from "../util/localhost.ts";
+import { addWithheld } from "../checks/lib/counts.ts";
+import { measurePsi } from "../engine/psi.ts";
 import { runWithConcurrency } from "../util/concurrency.ts";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
@@ -52,6 +55,11 @@ export interface VitalsOptions {
   lighthouse?: boolean;
   /** Parallel Lighthouse processes. Low by default — Lighthouse *measures* CPU, so contention inflates results. */
   lighthouseConcurrency?: number;
+  /**
+   * Read PageSpeed Insights (public API, optional `PARITY_PSI_KEY`) instead of running anything
+   * locally: the numbers the client sees. Both sides must be public URLs. #504.
+   */
+  psi?: boolean;
   output: string;
   open?: boolean;
 }
@@ -70,6 +78,20 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
     .map((s) => s.trim())
     .filter((s): s is Viewport => s === "mobile" || s === "desktop");
   const concurrency = Math.max(1, Math.min(opts.concurrency ?? 4, 8));
+
+  // PSI fetches the page from Google's servers: a localhost candidate is unreachable, and measuring
+  // "something else" or nothing would read as a result. Refuse before any work.
+  if (opts.psi) {
+    const local = [opts.prod, opts.cand].filter(isLocalhost);
+    if (local.length > 0) {
+      console.error(
+        chalk.red(
+          `  --psi cannot measure ${local.join(", ")}: PageSpeed Insights reaches only public URLs, not localhost. Point --cand at a public preview, or drop --psi for local Lighthouse.`,
+        ),
+      );
+      return 2;
+    }
+  }
 
   const runId = newRunId();
   const paths = createRunDir(opts.output, runId);
@@ -104,9 +126,9 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
 
   let browser: Browser | null = null;
   try {
-    browser = await launchBrowser({ headless: true });
+    if (!opts.psi) browser = await launchBrowser({ headless: true });
 
-    await runWithConcurrency(tasks, concurrency, async (task) => {
+    await runWithConcurrency(opts.psi ? [] : tasks, concurrency, async (task) => {
       const url = new URL(task.path, task.side === "prod" ? opts.prod : opts.cand).toString();
       try {
         task.capture = await captureVitalsPage(
@@ -131,6 +153,35 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
     });
     progress.succeed(`${total} capture(s) em ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
+    // PSI mode: no local browser at all. Low concurrency — the keyless quota is small and a 429
+    // costs a backoff. A side that errors is recorded, never defaulted: see `withheld` below.
+    const psiErrors = new Map<string, string>();
+    if (opts.psi) {
+      await runWithConcurrency(tasks, 2, async (task) => {
+        const url = new URL(task.path, task.side === "prod" ? opts.prod : opts.cand).toString();
+        const t1 = Date.now();
+        try {
+          const r = await measurePsi(url, task.viewport, opts.runs ?? 1);
+          task.capture = {
+            url,
+            finalUrl: url,
+            status: 200,
+            viewport: task.viewport,
+            side: task.side,
+            durationMs: Date.now() - t1,
+            vitals: r.vitals,
+            lhScores: r.scores,
+            console: [],
+            network: [],
+            screenshotPath: "",
+          };
+        } catch (err) {
+          task.error = (err as Error).message;
+          psiErrors.set(`${task.side} ${task.path} (${task.viewport})`, task.error);
+        }
+      });
+    }
+
     // Phase 2 — Lighthouse (Slow 4G + 4× CPU), default ON. Overrides the warm
     // Playwright vitals with throttled numbers that match PageSpeed, and
     // attaches the actionable audits (`lhOpportunities`) Lighthouse already
@@ -139,7 +190,7 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
     // but these tasks own their own contexts and already closed them) and at
     // LOW concurrency: Lighthouse *measures* CPU, so parallel runs contend and
     // inflate the numbers.
-    if (opts.lighthouse !== false) {
+    if (opts.lighthouse !== false && !opts.psi) {
       const lhDir = join(paths.runDir, "lighthouse");
       const lhCap =
         opts.lighthouseConcurrency ??
@@ -174,6 +225,21 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
       lhProgress.succeed(
         `Lighthouse ${done.length} página(s) em ${((Date.now() - lhT0) / 1000).toFixed(1)}s`,
       );
+    }
+
+    // A pair with an errored side is withheld whole (the survivor alone proves nothing) and reported
+    // as inconclusive below, so a PSI outage reads "could not judge", never a clean page.
+    const withheld = new Map<string, Set<Viewport>>();
+    if (opts.psi) {
+      for (const t of tasks) {
+        if (t.capture) continue;
+        const set = withheld.get(t.path) ?? new Set<Viewport>();
+        set.add(t.viewport);
+        withheld.set(t.path, set);
+      }
+      for (const t of tasks) {
+        if (t.capture && withheld.get(t.path)?.has(t.viewport)) t.capture = undefined;
+      }
     }
 
     // Assemble canonical Run
@@ -211,11 +277,34 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
     };
 
     // Run the checks that make sense for vitals-only crawl
-    const vitalsResult: CheckResult = webVitalsMobile(checkCtx);
-    const cacheResult: CheckResult = cacheCoverage(checkCtx);
+    let vitalsResult: CheckResult = webVitalsMobile(checkCtx);
+    if (opts.psi) {
+      const issues: Issue[] = [...withheld].map(([path, vps]) => ({
+        id: `vitals-psi-error:${path}`,
+        severity: "high",
+        category: "performance",
+        page: path,
+        check: "web-vitals-mobile",
+        summary: `PageSpeed Insights could not be read for ${path} (${[...vps].join(",")}): not judged`,
+        details: [...psiErrors].filter(([k]) => k.includes(` ${path} (`)).map(([k, v]) => `${k}: ${v}`).join("\n"),
+        inconclusive: true,
+      }));
+      const mobileWithheld = [...withheld.values()].filter((v) => v.has("mobile")).length;
+      vitalsResult = addWithheld(
+        { ...vitalsResult, issues: [...vitalsResult.issues, ...issues] },
+        mobileWithheld,
+      );
+      if (vitalsResult.status === "pass" && issues.length > 0) vitalsResult.status = "warn";
+      vitalsResult.summary += issues.length ? ` · ${issues.length} página(s) sem leitura do PSI` : "";
+    }
+    const cacheResult: CheckResult = opts.psi
+      ? { name: "cache-coverage", status: "skipped", severity: "low", durationMs: 0, summary: "skipped (--psi)", issues: [] }
+      : cacheCoverage(checkCtx);
     const scoresResult: CheckResult = lighthouseScores(checkCtx);
     const oppsResult: CheckResult = lighthouseOpportunities(checkCtx);
-    const agenticResult: CheckResult = await agenticNav(checkCtx);
+    const agenticResult: CheckResult = opts.psi
+      ? { name: "agentic-nav", status: "skipped", severity: "low", durationMs: 0, summary: "skipped (--psi)", issues: [] }
+      : await agenticNav(checkCtx);
     const checks = [vitalsResult, cacheResult, scoresResult, oppsResult, agenticResult];
 
     const allIssues: Issue[] = checks.flatMap((c) => c.issues);
@@ -263,6 +352,12 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
       "utf8",
     );
 
+    // Nothing was read from PSI: say so with a failing exit, not a green empty report.
+    if (opts.psi && allPageCaptures.length === 0) {
+      console.error(chalk.red("  --psi read no page from PageSpeed Insights; nothing was compared."));
+      for (const [k, v] of psiErrors) console.error(chalk.dim(`    ${k}: ${v}`));
+      return 2;
+    }
     printSummary(vitalsResult, cacheResult, scoresResult, oppsResult, agenticResult);
     console.log("");
     console.log(chalk.dim(`  → ${paths.reportHtml}`));

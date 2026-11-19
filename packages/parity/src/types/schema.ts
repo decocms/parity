@@ -37,6 +37,16 @@ export type FlowName = z.infer<typeof FlowName>;
 export const Side = z.enum(["prod", "cand"]);
 export type Side = z.infer<typeof Side>;
 
+export const PsiField = z.object({
+  lcp: z.number().nullable(),
+  cls: z.number().nullable(),
+  fcp: z.number().nullable(),
+  ttfb: z.number().nullable(),
+  inp: z.number().nullable(),
+  category: z.string().optional(),
+});
+export type PsiField = z.infer<typeof PsiField>;
+
 export const WebVitals = z.object({
   lcp: z.number().nullable(),
   cls: z.number().nullable(),
@@ -47,6 +57,12 @@ export const WebVitals = z.object({
   inp: z.number().nullable(),
   /** Total Blocking Time — Lighthouse-only (the Playwright collector can't measure it). */
   tbt: z.number().nullable().optional(),
+  /** Speed Index — PageSpeed-only. */
+  si: z.number().nullable().optional(),
+  /** Where the numbers came from when not the local collector/Lighthouse: `psi` = PageSpeed Insights (`parity vitals --psi`). */
+  source: z.literal("psi").optional(),
+  /** CrUX field data (p75 over real users) PSI returned next to the lab run; absent when the origin has too little traffic. */
+  field: PsiField.optional(),
 });
 export type WebVitals = z.infer<typeof WebVitals>;
 
