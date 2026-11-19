@@ -7,13 +7,14 @@ import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./h
 import { LoopPanel } from "./hub-loop.tsx";
 import { GoLive } from "./hub-golive.tsx";
 import { MilestonesPanel, TimePanel } from "./hub-time.tsx";
+import { S } from "../lib/strings.ts";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
-  running: { label: "RUNNING", ring: "border-success/40", dot: "bg-success animate-pulse" },
-  waiting: { label: "WAITING", ring: "border-border", dot: "bg-muted-foreground" },
-  paused: { label: "PAUSED", ring: "border-warning/50 bg-warning/10", dot: "bg-warning" },
-  stopped: { label: "STOPPED", ring: "border-destructive/50 bg-destructive/10", dot: "bg-destructive" },
-  "no-events": { label: "NO EVENTS YET", ring: "border-border", dot: "bg-muted-foreground" },
+  running: { label: S.status.running!, ring: "border-success/40", dot: "bg-success animate-pulse" },
+  waiting: { label: S.status.waiting!, ring: "border-border", dot: "bg-muted-foreground" },
+  paused: { label: S.status.paused!, ring: "border-warning/50 bg-warning/10", dot: "bg-warning" },
+  stopped: { label: S.status.stopped!, ring: "border-destructive/50 bg-destructive/10", dot: "bg-destructive" },
+  "no-events": { label: S.status["no-events"]!, ring: "border-border", dot: "bg-muted-foreground" },
 };
 
 function Trend({ scores }: { scores: HubOverview["scores"] }) {
@@ -35,8 +36,8 @@ function Trend({ scores }: { scores: HubOverview["scores"] }) {
 }
 
 export function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
-  const lostLine = lost > 0 && <p className="mt-1.5 text-xs text-muted-foreground">{lost} lost (session ended)</p>;
-  if (!agents.length) return <><p className="text-sm text-muted-foreground">No agent running.</p>{lostLine}</>;
+  const lostLine = lost > 0 && <p className="mt-1.5 text-xs text-muted-foreground">{lost} {S.sub.lost}</p>;
+  if (!agents.length) return <><p className="text-sm text-muted-foreground">{S.empty.noAgent}</p>{lostLine}</>;
   return (
     <>
     <ul className="space-y-1.5">
@@ -130,7 +131,7 @@ function Questions({ qs, onAnswered }: { qs: Question[]; onAnswered: () => void 
   const open = qs.filter((q) => q.status === "open");
   if (!open.length) return null;
   return (
-    <Section title="Waiting on you" right={`${open.length} open`}>
+    <Section title={S.section.waiting} right={S.open(open.length)}>
       <div className="space-y-2">{open.map((q) => <QuestionCard key={q.id} q={q} onAnswered={onAnswered} />)}</div>
     </Section>
   );
@@ -144,21 +145,21 @@ function StatusCard({ hub }: { hub: HubOverview }) {
   const cur = hub.round?.steps.find((x) => x.state === "current")?.label ?? s?.phase;
   const b = s?.budget;
   return (
-    <section className={`rounded-xl border bg-card p-3 ${t.ring}`} aria-label="run status">
+    <section className={`rounded-xl border bg-card p-3 ${t.ring}`} aria-label="estado do run">
       <div className="flex items-center gap-2">
         <StatusDot status={status} active={hub.agents.length > 0} />
         <span className="text-sm font-bold tracking-wide">{t.label}</span>
-        <span className="ml-auto text-xs text-muted-foreground">last event {ago(lastEventAt)} ago</span>
+        <span className="ml-auto text-xs text-muted-foreground">último evento {S.home.ago(ago(lastEventAt))}</span>
       </div>
       {reason && <p className="mt-1 text-sm">{reason}</p>}
       <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-1">
         <div>
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Step</div>
+          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Fase</div>
           <div className="text-base font-semibold">{cur ?? "—"}{hub.stepSince ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">{ago(hub.stepSince)}</span> : null}</div>
         </div>
         <div>
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Round</div>
-          <div className="text-base font-semibold">{s?.round ?? "—"}{b?.fixRounds ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">fix budget {b.used ?? 0}/{b.fixRounds}</span> : null}</div>
+          <div className="text-base font-semibold">{s?.round ?? "—"}{b?.fixRounds ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">{S.sub.budget(b.used ?? 0, b.fixRounds)}</span> : null}</div>
         </div>
         <div className="ml-auto"><Trend scores={hub.scores} /></div>
       </div>
@@ -179,7 +180,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   const pagesBy = plan?.progress?.pages.byStatus ?? {};
   const pagesTotal = plan?.progress?.pages.total ?? 0;
 
-  if (!hub) return <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4" aria-busy aria-label="Reading the run"><Skeleton className="h-28" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>;
+  if (!hub) return <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4" aria-busy aria-label={S.empty.reading}><Skeleton className="h-28" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>;
   const s = hub.state;
   const taskSummary = Object.entries(hub.counts.tasks).map(([k, v]) => `${v} ${k}`).join(" · ");
   return (
@@ -190,29 +191,29 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
       <MilestonesPanel hub={hub} />
       <TimePanel hub={hub} />
 
-      <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
+      <Section title={S.section.where} right={s?.phase ? S.phase(s.phase) : undefined}>
         <LoopPanel loop={hub.loop} phase={s?.phase} />
         <div className="mt-3 border-t border-border pt-3">
-          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Now</div>
+          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.section.now}</div>
           <NowAgents agents={hub.agents} lost={hub.lostAgents} />
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          Owner tasks: {taskSummary || "none"} · queue {hub.counts.queue}
+          Suas tarefas: {taskSummary || "nenhuma"} · {hub.counts.queue} {S.sub.queue}
         </p>
       </Section>
 
       <Questions qs={questions} onAnswered={onRefresh} />
 
-      <Section title="Rounds" right={`${hub.summaries.length}`}>
-        {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>No round has closed yet.</Empty>}
+      <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
+        {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>{S.empty.noRound}</Empty>}
       </Section>
 
-      <Section title="Components" right={`${m.inUse} in use · ${m.total} total`}>
+      <Section title={S.tile.components} right={`${m.inUse} em uso · ${m.total} no total`}>
         <div className="mb-2 text-2xl font-semibold tabular-nums">{headline(m)}</div>
         <SplitBar total={m.inUse} segments={SEGMENTS.map((x) => ({ label: x.label, n: m.segments[x.key], cls: x.cls }))} />
         {m.notSeen > 0 && <p className="mt-2 text-xs text-warning">{m.notSeen} não vistos em nenhuma página — revisar</p>}
       </Section>
-      <Section title="Pages" right={`${pagesTotal} total`}>
+      <Section title={S.tile.pages} right={S.total(pagesTotal)}>
         <SplitBar
           total={pagesTotal}
           segments={[

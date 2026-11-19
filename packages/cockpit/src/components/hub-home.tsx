@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadMigrations, pendingTasks } from "../lib/hub.ts";
-import { Empty, StatusDot } from "./hub-parts.tsx";
+import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
+import { RUN_TONE, S } from "../lib/strings.ts";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
-  running: { label: "RUNNING", cls: "border-border", dot: "bg-success" },
-  waiting: { label: "WAITING", cls: "border-border", dot: "bg-muted-foreground" },
-  paused: { label: "PAUSED", cls: "border-warning/50", dot: "bg-warning" },
-  stopped: { label: "STOPPED", cls: "border-destructive/60 bg-destructive/5", dot: "bg-destructive" },
-  "no-events": { label: "NO EVENTS", cls: "border-border", dot: "bg-muted-foreground" },
+  running: { label: S.status.running!, cls: "border-border", dot: "bg-success" },
+  waiting: { label: S.status.waiting!, cls: "border-border", dot: "bg-muted-foreground" },
+  paused: { label: S.status.paused!, cls: "border-warning/50", dot: "bg-warning" },
+  stopped: { label: S.status.stopped!, cls: "border-destructive/60 bg-destructive/5", dot: "bg-destructive" },
+  "no-events": { label: S.status["no-events"]!, cls: "border-border", dot: "bg-muted-foreground" },
 };
 const SEG: Record<string, string> = {
   done: "bg-success",
@@ -48,9 +49,8 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
       {m.reachable ? (
         <>
           <div className="mt-2 flex items-center gap-1.5">
-            <StatusDot status={st} active={m.agents > 0} size="size-2" />
-            <span className="text-xs font-bold tracking-wide">{tone.label}</span>
-            <span className="ml-auto text-[11px] text-muted-foreground">{ago(m.runState?.lastEventAt)} ago</span>
+            <StatusChip tone={RUN_TONE[st] ?? "neutral"} dot={<StatusDot status={st} active={m.agents > 0} size="size-1.5" />}>{tone.label}</StatusChip>
+            <span className="ml-auto text-xs text-muted-foreground">{S.home.ago(ago(m.runState?.lastEventAt))}</span>
           </div>
           {m.runState?.reason && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{m.runState.reason}</p>}
           <div className="mt-2"><MiniStepper phases={m.phases} /></div>
@@ -66,14 +66,14 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
           </div>
           {(q > 0 || t > 0 || m.agents > 0) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {q > 0 && <Badge variant="warning" className="text-[10px]">{q} question{q > 1 ? "s" : ""} for you</Badge>}
-              {t > 0 && <Badge variant="outline" className="text-[10px]">{t} owner task{t > 1 ? "s" : ""} open</Badge>}
-              {m.agents > 0 && <Badge variant="outline" className="text-[10px]">{m.agents} agent{m.agents > 1 ? "s" : ""} working</Badge>}
+              {q > 0 && <Badge variant="warning" className="text-[10px]">{S.home.questions(q)}</Badge>}
+              {t > 0 && <Badge variant="outline" className="text-[10px]">{S.home.tasks(t)}</Badge>}
+              {m.agents > 0 && <Badge variant="outline" className="text-[10px]">{S.home.agents(m.agents)}</Badge>}
             </div>
           )}
         </>
       ) : (
-        <p className="mt-2 text-xs text-warning">Unreachable — the hub or machine behind it did not answer.</p>
+        <p className="mt-2 text-xs text-warning">{S.home.unreachable}</p>
       )}
     </a>
   );
@@ -91,14 +91,14 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
       <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
-        <span className="ml-2 text-xs text-muted-foreground">{list.length} migrations</span>
-        <a href="/new" className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">+ New migration</a>
+        <span className="ml-2 text-xs text-muted-foreground">{S.home.migrations(list.length)}</span>
+        <a href="/new" className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <div key={m.id} className="anim-in"><Card m={m} onPick={onPick} /></div>)}</div>
       ) : (
-        <Empty>No migration configured.</Empty>
+        <Empty>{S.home.none}</Empty>
       )}
       </div>
     </div>

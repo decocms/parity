@@ -192,7 +192,6 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
         ))}
         <li className="ml-2 mt-[-4px] flex flex-col items-center gap-1 text-[10px] text-muted-foreground"><span className="grid size-6 place-items-center rounded-full border border-dashed border-border">↻</span>loop de rounds</li>
       </ol>
-      <p className="mt-3 text-xs text-muted-foreground">As fases de setup só aparecem aqui; depois de prontas viram um chip “setup ✓”.</p>
     </div>
   );
 }
