@@ -61,16 +61,31 @@ export function candidateMajor(targetDir: string): DecoMajor | null {
 
 const GLOBAL_HINT = /\b(header|footer|navbar|menu|topbar)\b/i;
 
+/**
+ * Section keys the block map registers (`site/sections/X.tsx`, `website/sections/Y.tsx`): the names
+ * prod pages declare in `data-manifest-key`. An upgraded site keeps the v7 names there. Import
+ * paths (`../src/sections/X`) are not keys.
+ */
+function blockMapKeys(repoDir: string): string[] {
+  const p = join(repoDir, ".deco", "index.ts");
+  if (!existsSync(p)) return [];
+  const text = readFileSync(p, "utf8");
+  return [...new Set([...text.matchAll(/["'`]((?!src\/|\.)(?:[\w.-]+\/)+sections\/[^"'`\s]+\.[jt]sx?)["'`]/g)].map((m) => m[1] as string))];
+}
+
 function inventory(repoDir: string): SourceInventory {
   const major = detectDecoTanstackMajor(repoDir);
   const components: SourceComponent[] = [];
+  const mapKeys = blockMapKeys(repoDir);
   for (const rel of walkFiles(join(repoDir, "src", "sections"), [".tsx"])) {
     const key = rel.replace(/\.tsx$/, "");
+    const aliases = mapKeys.filter((k) => k.endsWith(`/sections/${rel}`));
     components.push({
       name: key,
       file: join("src", "sections", rel),
       role: "section",
       scope: GLOBAL_HINT.test(key) ? "global" : "page",
+      ...(aliases.length ? { aliases } : {}),
     });
   }
   const notes = [

@@ -216,6 +216,11 @@ export interface PlanComponent {
    */
   liveType?: string;
   /**
+   * Other section keys prod declares for this component (the v7 names a framework upgrade keeps).
+   * The site index looks a page up by `liveType` or any of these.
+   */
+  aliases?: string[];
+  /**
    * The DOM-detected name this source row was joined to (a source section `BannerCaroussel`
    * rendering the live `hero-banner`): one component, one row, both names. Absent = no join.
    */
@@ -432,6 +437,7 @@ export function buildMigrationPlan(input: {
       status: "pending",
       file: c.file,
       selector: lv?.selector ?? null,
+      ...(c.aliases?.length ? { aliases: c.aliases } : {}),
       ...(lv?.extra ?? {}),
       ...(k !== sk && lv ? { liveName: lv.role } : {}),
       ...(lv?.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),

@@ -45,7 +45,7 @@ export interface SiteIndex {
   /** Every queued page was read. The only state in which "never seen" is a finding. */
   complete: boolean;
   /** Per component: where it was seen. `pages` is capped, `reach` is the true count. */
-  components: Record<string, { reach: number; pages: string[] }>;
+  components: Record<string, { reach: number; pages: string[]; keyless?: true }>;
   /** Set only when `complete`: components nothing on the site renders. The owner's call, never made here. */
   legacyCandidates: string[];
   /** The live process, so a second one is not started and a resume knows whether to restart. */
@@ -74,16 +74,35 @@ export function saveSiteIndex(dir: string, index: SiteIndex): void {
   renameSync(`${p}.tmp`, p);
 }
 
-/** The key a component is looked up by on a page: its section type, else its selector. */
-function keyOf(c: Pick<PlanComponent, "liveType" | "selector">): string | null {
-  if (c.liveType) return c.liveType;
-  return c.selector ? `sel:${c.selector}` : null;
+/**
+ * The deco runtime keys a section by its path in the site, rooted at `site/` (confirmed on prod:
+ * `site/sections/Redesign/Header.tsx`). Only `sections/` files get a `data-manifest-key`; a plain
+ * component, loader or util returns null and cannot be found by key. The path may be source
+ * (`sections/X.tsx`) or target (`src/sections/X.tsx`): everything before `sections/` is dropped.
+ */
+export function deriveLiveType(file: string | null | undefined): string | null {
+  const m = /(?:^|\/)(sections\/.+\.[jt]sx?)$/.exec((file ?? "").replace(/\\/g, "/"));
+  return m ? `site/${m[1]}` : null;
+}
+
+/**
+ * Every key a component can be looked up by on a page. After a framework upgrade the plan names
+ * components by the new block map (`redesign-footer`) while prod pages still declare the old
+ * section key, so a row answers to its declared type, its recorded aliases, and the key its file
+ * implies. A selector is only the fallback for a row with none of those.
+ */
+function keysOf(c: Pick<PlanComponent, "liveType" | "aliases" | "file" | "selector">): string[] {
+  const keys = [c.liveType, ...(c.aliases ?? []), deriveLiveType(c.file)].filter(Boolean) as string[];
+  if (keys.length) return [...new Set(keys)];
+  return c.selector ? [`sel:${c.selector}`] : [];
 }
 
 /** Selectors to count on each page: the keys of components that declare no section type. */
 export const selectorsOf = (plan: MigrationPlan): string[] => [
   ...new Set(
-    plan.components.filter((c) => !c.liveType && c.selector).map((c) => c.selector as string),
+    plan.components
+      .filter((c) => c.selector && !keysOf(c).some((k) => !k.startsWith("sel:")))
+      .map((c) => c.selector as string),
   ),
 ];
 
@@ -104,9 +123,14 @@ export function refresh(index: SiteIndex, plan: MigrationPlan | null): SiteIndex
       seen.set(s.key, [...(seen.get(s.key) ?? []), path]);
   index.components = {};
   for (const c of plan?.components ?? []) {
-    const k = keyOf(c);
-    if (!k) continue;
-    const at = seen.get(k) ?? [];
+    const keys = keysOf(c);
+    // A row with nothing to look for still gets an entry: leaving it out is what made 24 of 216
+    // read as "all components, none unseen".
+    if (!keys.length) {
+      index.components[c.name] = { reach: 0, pages: [], keyless: true };
+      continue;
+    }
+    const at = [...new Set(keys.flatMap((k) => seen.get(k) ?? []))];
     index.components[c.name] = { reach: at.length, pages: at.slice(0, MAX_PAGES_LISTED) };
   }
   // Complete = the sitemap was cut whole (not bounded by --max-pages), nothing left to read, and no
@@ -129,7 +153,7 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
   return plan.components
     .filter((c) => {
       const row = index.components[c.name];
-      if (!row || row.reach > 0) return false;
+      if (!row || row.keyless || row.reach > 0) return false;
       const s = segmentOf({ status: c.status, verdict: c.verified?.verdict ?? null });
       return (s === "notStarted" || s === "unmeasured") && !c.verified?.page;
     })
@@ -143,7 +167,9 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
  */
 export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boolean {
   let changed = false;
-  const keyByName = new Map(plan.components.map((c) => [c.name, keyOf(c)]));
+  const byKey = new Map<string, PlanComponent[]>();
+  for (const c of plan.components)
+    for (const k of keysOf(c)) byKey.set(k, [...(byKey.get(k) ?? []), c]);
   for (const c of plan.components) {
     const row = index.components[c.name];
     if (row && c.reach !== row.reach) {
@@ -155,8 +181,7 @@ export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boole
     const ip = index.pages[page.path];
     if (!ip) continue;
     for (const s of ip.sections) {
-      for (const c of plan.components) {
-        if (keyByName.get(c.name) !== s.key) continue;
+      for (const c of byKey.get(s.key) ?? []) {
         if (page.components?.includes(c.name)) continue;
         page.components = [...(page.components ?? []), c.name];
         if (s.n > 1) page.instances = { ...page.instances, [c.name]: s.n };
@@ -172,8 +197,12 @@ export interface IndexProgress {
   total: number;
   /** Components seen on at least one page. */
   located: number;
-  /** Locatable components not (yet) seen on any page: not "absent" until the crawl is complete. */
+  /** Plan components not (yet) seen on any page: not "absent" until the crawl is complete. */
   unseen: number;
+  /** Plan components the index looks for, `located + unseen`: what the two numbers are out of. */
+  planned: number;
+  /** Of `unseen`, those with no section key or selector to look for (never findable, not absent). */
+  unlocatable: number;
 }
 
 export function progressOf(index: SiteIndex): IndexProgress {
@@ -183,6 +212,8 @@ export function progressOf(index: SiteIndex): IndexProgress {
     total: index.queue.length,
     located: rows.filter((r) => r.reach > 0).length,
     unseen: rows.filter((r) => r.reach === 0).length,
+    planned: rows.length,
+    unlocatable: rows.filter((r) => r.keyless).length,
   };
 }
 
@@ -231,4 +262,14 @@ export function siteIndexSummary(dir: string, now = Date.now()) {
       .filter(([, r]) => r.reach === 1)
       .map(([n]) => n),
   };
+}
+
+/**
+ * Re-apply an index already on disk to the plan, without crawling: the plan's components may have
+ * changed (or been matched by a better rule) since the pages were read. Same write the crawler
+ * does on each flush.
+ */
+export function remerge(index: SiteIndex, plan: MigrationPlan): void {
+  refresh(index, plan);
+  mergeIndexIntoPlan(plan, index);
 }

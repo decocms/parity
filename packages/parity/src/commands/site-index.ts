@@ -16,6 +16,7 @@ import {
   pending,
   progressOf,
   refresh,
+  remerge,
   saveSiteIndex,
   selectorsOf,
   siteIndexSummary,
@@ -277,9 +278,32 @@ export async function siteIndexCommand(
   const p = progressOf(idx);
   const stuck = Object.entries(idx.unreadable).filter(([u]) => !(u in idx.pages)).length;
   console.log(
-    `site index: ${p.scanned}/${p.total} pages, ${p.located} components seen, ${p.unseen} not seen yet${
+    `site index: ${p.scanned}/${p.total} pages, ${p.located} of ${p.planned} components seen, ${p.unseen} not seen yet${
       stuck ? `, ${stuck} unreadable (retried ${MAX_ATTEMPTS}x max, not counted as absent)` : ""
     }${idx.complete ? " — complete" : stopped() ? " — stopped, resumable" : " — incomplete"}`,
+  );
+  return 0;
+}
+
+/** `--remerge`: fold the index on disk into the plan again, no crawl. Refuses while a crawler runs. */
+export function siteIndexRemerge(dir: string): number {
+  const idx = loadSiteIndex(dir);
+  const plan = loadPlan(dir);
+  if (!idx || !plan) {
+    console.error(chalk.red("Nothing to remerge: need both site-index.json and migration-plan.json."));
+    return 2;
+  }
+  if (isRunning(idx)) {
+    console.error(chalk.red(`A crawl is running (pid ${idx.run?.pid}); it merges on its own.`));
+    return 3;
+  }
+  const before = progressOf(idx);
+  remerge(idx, plan);
+  savePlan(dir, plan);
+  saveSiteIndex(dir, idx);
+  const after = progressOf(idx);
+  console.log(
+    `site index remerged: located ${before.located} -> ${after.located} of ${after.planned}, unseen ${before.unseen} -> ${after.unseen} (${after.unlocatable} with no key to look for)`,
   );
   return 0;
 }
