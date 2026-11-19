@@ -92,6 +92,12 @@ export function renderTime(t: Extract<TimeReport, { noData: false }>): string {
     );
     for (const a of t.tokens.byAgent)
       L.push(`  ${a.agent.padEnd(18)} ${k(a.tokens.total).padStart(8)}  (${a.measured}/${a.runs})`);
+    const o = t.tokens.orchestrator;
+    L.push(
+      o
+        ? `  ${"orchestrator".padEnd(18)} ${k(o.tokens.total).padStart(8)}  (${o.turns} turns, peak context ${k(o.peakInput)}, cache-read ${k(o.tokens.cacheRead)}; ${Object.keys(o.byModel).join(", ")})`
+        : `  ${"orchestrator".padEnd(18)} not measured (no main-thread transcript in the window)`,
+    );
     L.push("  by account label:");
     for (const a of t.tokens.byLabel)
       L.push(`    ${a.label.padEnd(18)} ${k(a.tokens.total).padStart(8)}`);

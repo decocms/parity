@@ -288,6 +288,13 @@ export function computeTime(
     coverage: { runsMeasured: number; runsTotal: number; orchestratorMeasured: boolean };
     byAgent: Array<{ agent: string; runs: number; measured: number; tokens: Tokens }>;
     byLabel: Array<{ label: string; tokens: Tokens }>;
+    /** The main thread: re-reads its whole conversation every turn, so `peakInput` x `turns` is its cost. Null = not measured. */
+    orchestrator: null | {
+      turns: number;
+      tokens: Tokens;
+      byModel: Record<string, Tokens>;
+      peakInput: number;
+    };
   };
   const measured = scoped.filter((r) => usage?.runs.get(r.key));
   const orch = usage?.orchestrator ?? null;
@@ -315,6 +322,14 @@ export function computeTime(
         runsMeasured: measured.length,
         runsTotal: scoped.length,
         orchestratorMeasured: Boolean(orch),
+      },
+      orchestrator: orch && {
+        turns: orch.turns,
+        tokens: orch.tokens,
+        byModel: orch.byModel,
+        peakInput: Math.max(
+          ...orch.messages.map((m) => m.tokens.input + m.tokens.cacheRead + m.tokens.cacheCreation),
+        ),
       },
       byAgent: [...agentAcc]
         .map(([agent, v]) => ({ agent, ...v }))
