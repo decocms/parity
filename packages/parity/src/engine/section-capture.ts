@@ -173,7 +173,34 @@ export async function captureSectionScreenshot(
     if (detached) await settleAtTop(page);
 
     await loc.screenshot({ path: outPath, animations: "disabled", timeout: 15_000 });
-    return null;
+
+    // The obstruction can only be judged AFTER the shutter: `locator.screenshot`
+    // scrolls the element itself (a region that fits the viewport ends up
+    // aligned near the top), and that scroll is what slides it under a fixed
+    // header — before it, the same region was clear. A PNG of the header in
+    // place of the heading used to be reported as a success.
+    if (!(await probeObstruction(loc, false)).obscured) return null;
+
+    // Hide the covering fixed/sticky element for one more shot, then put it
+    // back. The pixels we want exist; the header is only in front of them.
+    const { hidden } = await probeObstruction(loc, true);
+    try {
+      await loc.screenshot({ path: outPath, animations: "disabled", timeout: 15_000 });
+      // Whatever still covers the target now is something we do not know how to
+      // move. Say so rather than hand back a picture of the cover.
+      if ((await probeObstruction(loc, false)).obscured) {
+        return `seletor '${selector}' coberto por elemento fixo (obscured); screenshot descartado`;
+      }
+      return hidden > 0 ? null : `seletor '${selector}' coberto por elemento fixo (obscured)`;
+    } finally {
+      await page
+        .evaluate(() => {
+          const w = window as unknown as { __parityRestore?: Array<() => void> };
+          for (const f of w.__parityRestore ?? []) f();
+          w.__parityRestore = [];
+        })
+        .catch(() => undefined);
+    }
   } catch (err) {
     return `falha no screenshot: ${(err as Error).message}`;
   }
@@ -219,4 +246,59 @@ async function isDetachedFromScroll(loc: Locator): Promise<boolean> {
       return p === "fixed" || p === "sticky";
     })
     .catch(() => true);
+}
+
+/**
+ * Is the top area of the element covered by a fixed/sticky element that is not
+ * part of it? Samples three points just inside the visible top edge, so a
+ * header sliding over the heading is seen even when the rest of the region is
+ * clear. Only fixed/sticky covers count: an in-flow neighbour or a modal is a
+ * different problem and guessing at it would turn layout into false "obscured".
+ * With `hide`, the covering elements are made invisible until `__parityRestore`
+ * runs. A probe that cannot run reads as "not obscured" — the capture already
+ * succeeded and we only refuse what we positively saw covered.
+ */
+async function probeObstruction(
+  loc: Locator,
+  hide: boolean,
+): Promise<{ obscured: boolean; hidden: number }> {
+  return loc
+    .evaluate((el, doHide) => {
+      const r = (el as Element).getBoundingClientRect();
+      const y = Math.min(Math.max(r.top, 0) + 4, Math.min(r.bottom, innerHeight) - 1);
+      const covers = new Set<Element>();
+      for (const f of [0.25, 0.5, 0.75]) {
+        const x = r.left + r.width * f;
+        if (x < 0 || x >= innerWidth || y < 0) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || el.contains(hit) || hit.contains(el)) continue;
+        for (
+          let c: Element | null = hit;
+          c && c !== document.documentElement;
+          c = c.parentElement
+        ) {
+          const p = getComputedStyle(c).position;
+          if (p === "fixed" || p === "sticky") {
+            covers.add(c);
+            break;
+          }
+        }
+      }
+      if (doHide) {
+        const w = window as unknown as { __parityRestore?: Array<() => void> };
+        w.__parityRestore ??= [];
+        for (const c of covers) {
+          const st = (c as HTMLElement).style;
+          const prev = [st.getPropertyValue("visibility"), st.getPropertyPriority("visibility")];
+          st.setProperty("visibility", "hidden", "important");
+          w.__parityRestore.push(() =>
+            prev[0]
+              ? st.setProperty("visibility", prev[0], prev[1])
+              : st.removeProperty("visibility"),
+          );
+        }
+      }
+      return { obscured: covers.size > 0, hidden: doHide ? covers.size : 0 };
+    }, hide)
+    .catch(() => ({ obscured: false, hidden: 0 }));
 }
