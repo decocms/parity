@@ -234,6 +234,9 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    and the diff images on the PR itself. Same loop as step 3: `approved: false`
    → re-spawn the `fixer` with its `findings`, max 2 cycles, then it escalates.
 
+   Also pass `base_url`, the preview of the PR's base commit: `qa` judges the PR's delta
+   against it (`parity heatmap --base`), so a difference main already had is not blamed on the PR.
+
    `cand_url` must be the PR's preview, never localhost: the dev server is on
    the base branch and would measure code the PR has not applied — the same
    reason step 4 refuses to advance on an unmerged fix.

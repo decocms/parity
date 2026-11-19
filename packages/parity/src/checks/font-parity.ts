@@ -73,6 +73,9 @@ export function fontParity(ctx: CheckContext): CheckResult {
     });
   }
 
+  const faces = compareFaces(prodHome, candHome);
+  issues.push(...faces.issues);
+
   const status: CheckResult["status"] = issues.some((i) => i.severity === "high")
     ? "fail"
     : issues.length > 0
@@ -83,11 +86,48 @@ export function fontParity(ctx: CheckContext): CheckResult {
     status,
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${issues.length} issue(s) de fonte (prod=${prodFonts.total} cand=${candFonts.total} arquivos do próprio site)`,
-    // Additive: third-party fonts are shown, never counted.
-    data: { thirdPartyFonts: { prod: prodFonts.thirdParty, cand: candFonts.thirdParty } },
+    summary: `${issues.length} issue(s) de fonte (prod=${prodFonts.total} cand=${candFonts.total} arquivos do próprio site; ${faces.compared} face(s) renderizada(s) comparada(s))`,
+    // Additive: third-party fonts are shown, never counted. `facesCompared` 0 means the faces were
+    // not judged (a side has no probe), which is not the same as "same face".
+    data: {
+      thirdPartyFonts: { prod: prodFonts.thirdParty, cand: candFonts.thirdParty },
+      facesCompared: faces.compared,
+    },
     issues,
   };
+}
+
+/**
+ * The face each side RENDERS with, per role (heading / body / button), from the computed stack
+ * resolved to the first family the browser could use (`engine/font-faces-probe.ts`). The files above
+ * cannot answer this: one file can load and not be in use, and the same face can arrive from a
+ * different URL on each side. Compared by resolved family name only, case-insensitively: a face that
+ * differs only in how it was delivered is the same face.
+ */
+function compareFaces(prod: PageCapture, cand: PageCapture): { compared: number; issues: Issue[] } {
+  const issues: Issue[] = [];
+  let compared = 0;
+  const pe = prod.fontFaces?.elements;
+  const ce = cand.fontFaces?.elements;
+  // A side that was not probed cannot be judged; never "same face".
+  if (!pe || !ce) return { compared, issues };
+  const kind = { web: "web font", system: "system font", generic: "generic fallback" } as const;
+  for (const p of pe) {
+    const c = ce.find((e) => e.role === p.role);
+    if (!c) continue;
+    compared++;
+    if (p.face.family.toLowerCase() === c.face.family.toLowerCase()) continue;
+    issues.push({
+      id: `font:face-differs:${p.role}`,
+      severity: p.role === "button" ? "medium" : "high",
+      category: "visual",
+      check: "font-parity",
+      summary: `${p.role} <${p.tag}> "${p.text}" renders ${p.face.family} (${kind[p.face.kind]}) on prod and ${c.face.family} (${kind[c.face.kind]}) on cand`,
+      details: `declared stack, prod: ${p.declared}\ndeclared stack, cand: ${c.declared}\nweight prod ${p.weight} / cand ${c.weight}\nweb fonts loaded on cand: ${cand.fontFaces?.loadedFamilies.join(", ") || "none"}\nA font file loading is not the face being used: check the @font-face family name and the font-family stack.`,
+      page: prod.url,
+    });
+  }
+  return { compared, issues };
 }
 
 const FONT_HOST_RE = /fonts\.(googleapis|gstatic)\.com|use\.typekit|fonts\.bunny/i;

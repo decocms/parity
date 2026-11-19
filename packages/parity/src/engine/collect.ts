@@ -2,6 +2,7 @@ import type { Browser, BrowserContext, Page, Request, Response } from "playwrigh
 import type {
   ClickProbe,
   FixedElementsProbe,
+  FontFacesProbe,
   ConsoleEntry,
   FirstViewportProbe,
   NetworkEntry,
@@ -19,6 +20,7 @@ import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { readFixedElements } from "./fixed-elements-probe.ts";
+import { readFontFaces } from "./font-faces-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { errorBodyOf } from "./error-body.ts";
 import { readFirstViewportProbe } from "./first-viewport-probe.ts";
@@ -1324,6 +1326,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     pairKey: opts.pairKey,
     ...(clickProbe ? { clickProbe } : {}),
     ...(fixedElements ? { fixedElements } : {}),
+    ...(fontFaces ? { fontFaces } : {}),
     ...(firstViewport ? { firstViewport } : {}),
     ...(gateProbe ? { gateProbe } : {}),
     ...(scrollGrowth ? { scrollGrowth } : {}),
@@ -1345,6 +1348,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
   let fixedElements: FixedElementsProbe | undefined;
+  let fontFaces: FontFacesProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
   let gateProbe: PageCapture["gateProbe"];
   let scrollGrowth: ScrollGrowth | undefined;
@@ -1392,6 +1396,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           readFixedElements(page),
           new Promise<undefined>((resolve) =>
             setTimeout(() => resolve(undefined), Math.min(3_000, remaining())),
+          ),
+        ])
+      : undefined;
+
+  /** One evaluate (waits up to 1.5s for fonts.ready inside), raced like the others. */
+  const readFontFacesCapped = async (): Promise<FontFacesProbe | undefined> =>
+    response
+      ? await Promise.race([
+          readFontFaces(page),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), Math.min(4_000, remaining())),
           ),
         ])
       : undefined;
@@ -1465,6 +1480,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           vitals = await readVitals();
           clickProbe = await readClickProbeCapped();
           fixedElements = await readFixedElementsCapped();
+          fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
         });
       } else {
@@ -1511,6 +1527,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           // autoscroll below, which would move the viewport and any scroll-triggered overlay.
           clickProbe = await readClickProbeCapped();
           fixedElements = await readFixedElementsCapped();
+          fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
         });
 
