@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CatalogMeta, Category, Divergence, Product } from "../model.ts";
 import type { Action, Catalog, Ctx, Entity, Id, Op, Source, Target } from "../modules.ts";
+import { acquireLock } from "./lock.ts";
 import {
   append,
   catalogRoot,
@@ -137,6 +138,34 @@ export async function load(target: Target, ctx: Ctx & { keepSuperseded: boolean 
   if (!existsSync(planFile)) throw new Error(`no plan in ${ctx.home}: run plan first`);
   const ops = readJsonl<Op>(planFile);
   const session = target.open(ctx);
+  if (!ctx.yes) return applyPlan(target, session, ops, ctx);
+  assertPlanStore(ctx, session.store);
+  const release = acquireLock(target.name, session.store);
+  try {
+    return await applyPlan(target, session, ops, ctx);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * The plan was computed against one store; writing it to another is how a catalog lands in the wrong
+ * shop. `plan.json` records the store the plan read, so a changed `--to-store` fails before any write.
+ */
+function assertPlanStore(ctx: Ctx, store: string) {
+  const file = join(ctx.home, "plan.json");
+  if (!existsSync(file)) throw new Error(`no plan.json in ${ctx.home}: run plan again, it records the store the plan was made for`);
+  const planned = readJson<{ store?: string }>(file).store;
+  if (planned !== store)
+    throw new Error(`refusing to write: the plan was made for store ${planned ?? "(unknown)"}, but this run targets ${store}. Re-run plan against ${store}.`);
+}
+
+async function applyPlan(
+  target: Target,
+  session: ReturnType<Target["open"]>,
+  ops: Op[],
+  ctx: Ctx & { keepSuperseded: boolean },
+): Promise<number> {
   const rows = readJsonl<ManifestRow>(manifestOf(ctx));
   const done = new Map(rows.filter((r) => r.action !== "failed").map((r) => [k(r.type, r.key), r]));
   // ids deleted by an earlier pass: the plan is static, so a re-run would replay them as 404s
@@ -286,15 +315,23 @@ export async function rollback(target: Target, ctx: Ctx): Promise<number> {
     return 0;
   }
   const session = target.open(ctx);
+  const other = created.find((r) => r.store !== session.store);
+  if (other)
+    throw new Error(`refusing to delete: this run created records in store ${other.store}, but this run targets ${session.store}`);
+  const release = acquireLock(target.name, session.store);
   let ok = 0;
-  for (const r of created) {
-    try {
-      await session.remove(r.type, r.id!);
-      append(manifestOf(ctx), { ts: new Date().toISOString(), store: session.store, type: r.type, key: r.key, level: r.level, action: "deleted", id: r.id });
-      ok++;
-    } catch (e) {
-      console.error(`rollback ${r.type} ${r.key}: ${(e as Error).message}`);
+  try {
+    for (const r of created) {
+      try {
+        await session.remove(r.type, r.id!);
+        append(manifestOf(ctx), { ts: new Date().toISOString(), store: session.store, type: r.type, key: r.key, level: r.level, action: "deleted", id: r.id });
+        ok++;
+      } catch (e) {
+        console.error(`rollback ${r.type} ${r.key}: ${(e as Error).message}`);
+      }
     }
+  } finally {
+    release();
   }
   console.log(`rollback: deleted ${ok}/${created.length}`);
   return created.length - ok;

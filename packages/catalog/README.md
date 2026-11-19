@@ -71,6 +71,12 @@ Run it from the target repo and gitignore `.parity/catalog/`.
 | `rollback` | `--to` | `deleted` rows in the manifest | **deletes** with `--yes` |
 | `import` | both | all of the above | dry run without `--yes` |
 
+Writes are guarded. `load --yes` and `rollback --yes` take a lock per target and store
+(`.parity/catalog/locks/`), so two writers never race on one store; a lock held by a dead process, or
+older than 6 hours, is taken over. `load --yes` also refuses to run when `--to-store` is not the store
+`plan` was made for (recorded in `plan.json`), and `rollback --yes` refuses to delete in a store other
+than the one the run created records in. Dry runs need neither.
+
 `plan` gives each record one action:
 
 | Action | When |
