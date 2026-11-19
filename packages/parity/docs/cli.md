@@ -2804,6 +2804,14 @@ and scored a healthy page 7 (#483).
   `none-detected`; infinite scroll looks like the last).
 - **PDP reads**: h1, gallery images, price, installments, variant selectors (selects, radio groups,
   swatch groups), buy CTAs, shipping simulation, rating.
+- **Only judged when the read can support it**: a card-count gap is `inconclusive` unless both
+  sides read the whole grid (`--scroll full`, or a pager page) and the gap exceeds max(2, 10%); a
+  localhost candidate renders its grid client-side, so it is never flagged without `--scroll full`.
+  Variant groups are matched by role inferred from their option labels (size, color, voltage,
+  other), never by the platform's class or name. A non-2xx or soft-404 page (not-found title/h1, or
+  a noindex not-found template) is unreadable. Script/style/noscript text is ignored. `--scroll`
+  is `probe`'s (`none`, `full`, `depth:<viewports>`; anything else exits 2 `bad_scroll`); reads run
+  two at a time.
 - **Judged**: card count; a feature on a share of cards that moved by more than a quarter (cand
   cards without installments); facet groups, sort options, banner, breadcrumb, h1, SEO text,
   shipping, variants, buy CTAs present on prod and absent on cand (severity `high`); pagination mode.
