@@ -72,12 +72,19 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
   const issues: Issue[] = [];
   const judged: string[] = [];
   const unjudged: string[] = [];
+  // Flows that expose no step events (homepage, pdp) record no per-step pushes: said out loud,
+  // never silently counted as "nothing to compare".
+  const notCovered = new Set<string>();
 
   for (const viewport of ctx.viewports) {
     for (const flowName of new Set(ctx.prodFlows.map((f) => f.flow))) {
       const prodFlow = findFlow(ctx.prodFlows, flowName, viewport);
       const candFlow = findFlow(ctx.candFlows, flowName, viewport);
       if (!prodFlow || !candFlow) continue;
+      if (!prodFlow.steps?.length) {
+        notCovered.add(flowName);
+        continue;
+      }
       const candPushedAny = candFlow.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0) ?? false;
       for (const p of prodFlow.steps ?? []) {
         const prodEvents = p.dataLayer ?? [];
@@ -92,9 +99,16 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
         const candEvents = c.dataLayer ?? [];
         if (!candPushedAny) {
           // Cand has no dataLayer traffic at all: one cause (tag manager not wired), one finding
-          // per flow, attached to the first step so the count does not multiply.
-          judged.push(unit);
-          if (!issues.some((i) => i.id.startsWith(`${name}:absent:${viewport}/${flowName}/`))) {
+          // per flow, attached to the first step so the count does not multiply. Every OTHER
+          // step of the flow is unjudged, and on a dev server so is the first: a step that
+          // carries no finding must not count as passed, and an inconclusive finding must not
+          // leave its step passing either.
+          const first = !issues.some((i) =>
+            i.id.startsWith(`${name}:absent:${viewport}/${flowName}/`),
+          );
+          if (!first || devServer) unjudged.push(unit);
+          else judged.push(unit);
+          if (first) {
             issues.push({
               id: `${name}:absent:${unit}:all`,
               severity: devServer ? "low" : "high",
@@ -134,14 +148,17 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
       : compared === 0
         ? "skipped"
         : "pass";
+  const coverage = notCovered.size
+    ? `; not covered (flow has no step events): ${[...notCovered].join(", ")}`
+    : "";
   return done({
     status,
     summary:
-      compared === 0 && live.length === 0
+      (compared === 0 && live.length === 0
         ? "nothing compared: the steps that pushed events did not run on both sides"
         : `${compared} step(s) compared, ${live.length} dataLayer finding(s)${
             counts.inconclusive ? `, ${counts.inconclusive} not judgeable` : ""
-          }`,
+          }`) + coverage,
     issues,
     ...counts,
   });
