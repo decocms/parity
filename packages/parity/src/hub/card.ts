@@ -60,7 +60,7 @@ const lc = (s: unknown) => (typeof s === "string" ? s.toLowerCase() : "");
 export function componentCard(dir: string, output: string, name: string, now = Date.now()): CardDetail | null {
   const plan = loadPlan(dir);
   const c = plan?.components.find((x) => x.name === name);
-  if (!plan || !c) return null;
+  if (!plan || !c) return queueCard(dir, name, now);
   const needle = name.toLowerCase();
   // Whole-name match, not substring: `banners` must not claim every sentence with "banners" inside a word.
   const word = new RegExp(`(^|[^a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`);
@@ -218,5 +218,52 @@ export function componentCard(dir: string, output: string, name: string, now = D
     questions,
     thread: [...thread.values()].sort((a, b) => a.ts.localeCompare(b.ts)),
     hasShot: Boolean(host) && existsSync(join(dir, host)),
+  };
+}
+
+/**
+ * A queue card that is not a plan component (framework-upgrade batches, hunter findings, drift
+ * items): the board lists it, so opening it must not 404. Matched by `id` or exact `title`; the
+ * detail is what the queue and the log know about it — no bench, no verification of its own.
+ */
+export function queueCard(dir: string, name: string, now = Date.now()): CardDetail | null {
+  const queue = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue);
+  const q = queue.find((x) => x.id === name || x.title === name);
+  if (!q) return null;
+  const events = readEvents(dir);
+  const mine = (e: Record<string, unknown>) => (q.id !== undefined && e.card === q.id) || e.task === q.title;
+  const stops = new Map<string, (typeof events)[number]>();
+  for (const e of events) if (e.type === "agent-stop" && typeof e.id === "string") stops.set(e.id, e);
+  const timeline: CardDetail["timeline"] = [];
+  const activeAgents: CardDetail["activeAgents"] = [];
+  for (const e of events) {
+    if (e.type === "agent-start" && mine(e as unknown as Record<string, unknown>)) {
+      const stop = typeof e.id === "string" ? stops.get(e.id) : undefined;
+      const agent = typeof e.agent === "string" ? e.agent : "agent";
+      timeline.push({ ts: e.ts, kind: "agent", text: `${agent} ${stop ? "finished" : "started"}`, by: agent, ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined });
+      if (!stop) activeAgents.push({ agent, since: e.ts, ageMin: Math.round((now - Date.parse(e.ts)) / 60000) });
+    } else if (e.type === "commit" && typeof e.message === "string" && q.id && e.message.includes(q.id)) {
+      timeline.push({ ts: e.ts, kind: "commit", text: e.message.slice(0, 160) });
+    }
+  }
+  const detail = [q.reason, q.route?.map((r) => r.agent ?? r.step).join(" → "), q.pr ? `PR #${q.pr}` : undefined]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    name: q.title,
+    scope: "card",
+    status: q.status,
+    liveType: null,
+    selector: null,
+    pages: q.page ? [q.page] : [],
+    verification: null,
+    reference: null,
+    activeAgents,
+    bench: [],
+    related: [{ source: "queue", id: q.id, severity: q.severity ?? "", title: q.title.slice(0, 200), detail }],
+    timeline: timeline.sort((a, b) => a.ts.localeCompare(b.ts)),
+    questions: [],
+    thread: [],
+    hasShot: false,
   };
 }
