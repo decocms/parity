@@ -45,6 +45,7 @@ import { plpControls } from "./plp-controls.ts";
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
+import { urlCompatSweep } from "./url-compat-sweep.ts";
 import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
 import { searchAutocomplete } from "./search-autocomplete.ts";
 import { searchNoResults } from "./search-no-results.ts";
@@ -181,6 +182,7 @@ export const ALL_CHECKS: Check[] = [
   navLinksHealth,
   // Redirects/3p-scripts/analytics-beacon/section-order gaps
   redirectsParity,
+  urlCompatSweep,
   thirdPartyScriptsParity,
   analyticsBeaconParity,
   sectionOrderParity,
@@ -244,6 +246,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "ssr-no-js": ssrNoJs,
   "nav-links-health": navLinksHealth,
   "redirects-parity": redirectsParity,
+  "url-compat-sweep": urlCompatSweep,
   "third-party-scripts-parity": thirdPartyScriptsParity,
   "analytics-beacon-parity": analyticsBeaconParity,
   "section-order-parity": sectionOrderParity,

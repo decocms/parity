@@ -389,6 +389,13 @@ export const PageCapture = z.object({
   tracePath: z.string().optional(),
   xRobotsTag: z.string().nullable().optional(),
   /**
+   * The HTTP hops the navigation followed before the final page, in order (`[]` = it answered in
+   * place). Absent when the capture never read it: a run from before this field, or a side that never
+   * answered. Absent is "unknown", never "no redirect" — `redirects-parity` judges a hop status only
+   * when both sides have a non-empty chain.
+   */
+  redirectChain: z.array(z.object({ url: z.string(), status: z.number() })).optional(),
+  /**
    * Logical pairing key, used instead of the URL pathname when prod and cand
    * live at DIFFERENT paths. A partial migration routinely has no path parity
    * — the reference PDP is a product the candidate hasn't ported yet — and

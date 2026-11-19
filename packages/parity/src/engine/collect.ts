@@ -455,6 +455,23 @@ function pageOrigin(page: Page): string {
   }
 }
 
+/** Hops before the final response, oldest first. A failed read is "unknown" (undefined), not "none". */
+async function readRedirectChain(
+  response: Response,
+): Promise<{ url: string; status: number }[] | undefined> {
+  try {
+    const chain: { url: string; status: number }[] = [];
+    for (let req = response.request().redirectedFrom(); req; req = req.redirectedFrom()) {
+      const hop = await req.response();
+      if (!hop) return undefined;
+      chain.unshift({ url: req.url(), status: hop.status() });
+    }
+    return chain;
+  } catch {
+    return undefined;
+  }
+}
+
 async function responseToEntry(resp: Response): Promise<NetworkEntry> {
   const req = resp.request();
   const headers = resp.headers();
@@ -1323,6 +1340,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     harPath: opts.harPath,
     tracePath: opts.tracePath,
     xRobotsTag,
+    ...(redirectChain ? { redirectChain } : {}),
     pairKey: opts.pairKey,
     ...(clickProbe ? { clickProbe } : {}),
     ...(fixedElements ? { fixedElements } : {}),
@@ -1343,6 +1361,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let response: Response | null = null;
   let finalUrl = opts.url;
   let xRobotsTag: string | null = null;
+  let redirectChain: { url: string; status: number }[] | undefined;
   let vitals: WebVitals | null = null;
   let vitalsStats: WebVitalsStats | undefined;
   let vitalsFullPage: WebVitals | null = null;
@@ -1459,6 +1478,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       if (response) {
         const headers = response.headers();
         xRobotsTag = headers["x-robots-tag"] ?? null;
+        redirectChain = await readRedirectChain(response);
       }
       if (opts.fast) {
         // Fast path: just settle a bit after DOM is ready, no full load wait, no scroll.
