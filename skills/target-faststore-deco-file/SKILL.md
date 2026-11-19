@@ -90,18 +90,6 @@ edit in Studio — visually identical to prod, but a CMS regression. Check
 `src/sections/<Path>.tsx` maps 1:1 to a real component with real `Props`,
 not a static re-skin of the capture.
 
-## Knowledge references — load by explicit path, when the phase needs them
-
-| Path | When |
-|---|---|
-| `skills/knowledge/faststore/rendering-split.md` | Porting a page/route; a listing page that hangs on first byte; an SSR/CSR delta you need to classify |
-| `skills/knowledge/faststore/bundle-and-sections.md` | Registering a ported section; a route's initial JS too large |
-| `skills/knowledge/faststore/graphql-extensions.md` | Adding an API field; codegen errors pointing at files you did not touch |
-| `skills/knowledge/faststore/seo-metadata.md` | `generateMetadata`, a double-branded `<title>`, JSON-LD, sitemap/robots |
-| `skills/knowledge/analytics/gtm-porting.md` | Carrying the tag container and the cookie banner across |
-| `skills/knowledge/cms/props.md` | Writing the `Props` a merchant will edit |
-| `skills/knowledge/security/cms-html.md` | A section rendering CMS-authored HTML |
-
 ## Hard rules (carried from the Fila production record — see the template's CLAUDE.md for the full, load-bearing versions)
 
 - **Rendering golden rule: CMS data renders SSR; product/search data renders
@@ -164,3 +152,15 @@ Add `/__parity/bench` once, so `parity bench` can mount a single component in
 isolation and compare it without the page as a confounder. Contract, guard and a
 reference implementation for this target:
 `skills/knowledge/parity/bench-harness.md`.
+
+## Knowledge references — load by explicit path, when the phase needs them
+
+| Path | When |
+|---|---|
+| `skills/knowledge/faststore/rendering-split.md` | Porting a page/route; a listing page that hangs on first byte; an SSR/CSR delta you need to classify |
+| `skills/knowledge/faststore/bundle-and-sections.md` | Registering a ported section; a route's initial JS too large |
+| `skills/knowledge/faststore/graphql-extensions.md` | Adding an API field; codegen errors pointing at files you did not touch |
+| `skills/knowledge/faststore/seo-metadata.md` | `generateMetadata`, a double-branded `<title>`, JSON-LD, sitemap/robots |
+| `skills/knowledge/analytics/gtm-porting.md` | Carrying the tag container and the cookie banner across |
+| `skills/knowledge/cms/props.md` | Writing the `Props` a merchant will edit |
+| `skills/knowledge/security/cms-html.md` | A section rendering CMS-authored HTML |

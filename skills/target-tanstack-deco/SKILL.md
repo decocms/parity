@@ -82,6 +82,14 @@ renders in the first SSR HTML. Keep the payload small by trimming props, not by 
 - Copy v7's worker entry, draft middleware, Studio bridge, preview badge or `Image` component.
 - Strip `"use client"` from components that use hooks, events or browser APIs.
 
+## Plan classification: by side effects, not visuals
+
+A component with no visual output (tag-container loader, consent, tracker mount)
+is not "skipped". Classify each by what it does: loads a script, fires events,
+sets cookies. Otherwise the port ships without analytics and nothing in the plan
+shows it. Any tracker deferred out of a phase needs an owner and a pre-cutover
+gate.
+
 ## What regenerates (NEVER edit these)
 
 - `.deco/schema.gen.json` (`deco schema`)

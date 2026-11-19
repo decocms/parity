@@ -40,6 +40,14 @@ interface SyncEntry {
    * changes as drift we review, instead of the vendored copy moving silently.
    */
   ref?: string;
+  /**
+   * Local fragment (under scripts/sync-local/) appended to the upstream text on
+   * write and on compare. For parity-only additions to an otherwise upstream
+   * playbook: the knowledge-reference tables point at skills/knowledge/**, which
+   * does not exist in decocms/migrations. Without it the choice is dropping the
+   * addition or giving up the sync for the whole file.
+   */
+  suffix?: string;
 }
 
 /**
@@ -99,6 +107,7 @@ const ENTRIES: SyncEntry[] = [
     dest: "skills/target-faststore-deco-file/SKILL.md",
     repo: "decocms/migrations",
     path: "target/faststore-deco-file/SKILL.md",
+    suffix: "scripts/sync-local/target-faststore-deco-file.md",
   },
   {
     dest: "skills/target-faststore-deco-file/references/bootstrapping.md",
@@ -109,11 +118,22 @@ const ENTRIES: SyncEntry[] = [
     dest: "skills/target-faststore-v4/SKILL.md",
     repo: "decocms/migrations",
     path: "target/faststore-v4/SKILL.md",
+    suffix: "scripts/sync-local/target-faststore-v4.md",
   },
   {
     dest: "skills/target-tanstack-deco/SKILL.md",
     repo: "decocms/migrations",
     path: "target/tanstack-deco/SKILL.md",
+    // The v8 layout (PR #684) is owned here; upstream still describes v7 only.
+    // Fold upstream changes in by hand: --check reports nothing for this file.
+    stub: true,
+  },
+  // faststore-v4's upstream grew a references/ directory its SKILL.md links to.
+  {
+    dest: "skills/target-faststore-v4/references",
+    repo: "decocms/migrations",
+    path: "target/faststore-v4/references",
+    dir: true,
   },
   {
     dest: "skills/tools-reconcile-snapshot/SKILL.md",
@@ -254,11 +274,12 @@ function listDir(repo: string, path: string, ref?: string): string[] {
 }
 
 /** Compare one upstream file against its vendored copy, or write it. */
-function syncOne(repo: string, upstreamPath: string, dest: string, ref?: string) {
+function syncOne(repo: string, upstreamPath: string, dest: string, ref?: string, suffix?: string) {
   let upstream: string;
   try {
     upstream = fetchFile(repo, upstreamPath, ref);
     if (V7_ONLY.has(dest)) upstream = withV7Banner(upstream);
+    if (suffix) upstream += `\n${readFileSync(join(root, suffix), "utf8")}`;
   } catch {
     console.warn(`  UNREACHABLE ${dest} — could not fetch ${repo}:${upstreamPath}`);
     unreachable++;
@@ -313,7 +334,7 @@ for (const entry of ENTRIES) {
     continue;
   }
 
-  syncOne(entry.repo, entry.path, entry.dest, entry.ref);
+  syncOne(entry.repo, entry.path, entry.dest, entry.ref, entry.suffix);
 }
 
 /**
