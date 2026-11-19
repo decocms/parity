@@ -273,7 +273,7 @@ describe("parity watch starts the queue sync (the Stop hook rarely fires in a bu
   it("launches when the last sync is 5+ minutes old or absent, not before, and not without a migration", () => {
     const s = setup();
     const launches: string[] = [];
-    const d = (at: number) => deps({ at, launchSync: (dir) => (launches.push(dir), true) });
+    const d = (at: number) => deps({ at, launchSync: (dir) => launches.push(dir) > 0 });
     expect(run(s, d(T0)).notes).toContain("queue sync started"); // never synced
     expect(launches).toHaveLength(1);
     writeFileSync(join(s.dir, "pr-state.json"), JSON.stringify({ syncedAt: T0 }));
