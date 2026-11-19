@@ -151,6 +151,34 @@ describe("require-runner guardrails (any thread, active migration)", () => {
     }
   });
 
+  it("denies killing processes found by name or port (shared dev server)", () => {
+    const dir = workspace();
+    for (const cmd of [
+      "pkill -f vite",
+      "killall node",
+      "kill -9 $(lsof -ti :3000)",
+      "kill $(pgrep -f 'wrangler dev')",
+      "lsof -ti :5173 | xargs kill",
+      "fuser -k 3000/tcp",
+    ]) {
+      expect(sub(cmd, dir).denied, cmd).toBe(true);
+    }
+  });
+
+  it("allows killing a pid the agent started itself (false-positive fixture)", () => {
+    const dir = workspace();
+    for (const cmd of [
+      "kill 12345",
+      "kill -TERM $DEV_PID",
+      "kill $(cat .parity/jobs/dev.pid)",
+      "kill -0 4242; tail -5 .parity/jobs/import.log",
+      "lsof -ti :3000",
+      "grep -rn pkill agents",
+    ]) {
+      expect(sub(cmd, dir).denied, cmd).toBe(false);
+    }
+  });
+
   it("stays out of the way when no migration is active or it is done", () => {
     expect(sub("wrangler deploy", root).denied).toBe(false);
     expect(sub("git switch main", workspace("done")).denied).toBe(false);

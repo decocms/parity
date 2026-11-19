@@ -181,6 +181,12 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
 
 ## Leave nothing running
 
+- **Never symlink `node_modules`** from another checkout, and never commit one
+  (or any symlink) to the repo; a `bun install` in your own worktree is the
+  only way. **Stop a server by the pid you started** (`$!`, or a pidfile under
+  `.parity/jobs/`), never `pkill`/`killall`/`kill $(lsof ...)`: those hit the
+  main checkout's dev server too (the hook denies them).
+
 Before your reply, stop every process you started — dev/preview servers,
 watchers, browsers, simulators. Several migrations run on one machine; a
 forgotten `next start` holds hundreds of MB until someone finds it. If you

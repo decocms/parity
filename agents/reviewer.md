@@ -42,6 +42,10 @@ or
 
 ## Rules
 
+- **A symlink or a `node_modules` path in the diff is a blocker.** Check
+  `git diff --raw <base>...HEAD` for mode `120000` and any path containing
+  `node_modules/`; an agent symlinked one from the main checkout and it nearly
+  shipped.
 - **Scope.** When you were given `scope` (`include` / `exclude` globs from
   `migration.json`), every changed file outside `include` or inside `exclude` is a
   blocker — two owners share the repo and a shared Header/Footer edit lands on

@@ -105,6 +105,20 @@ function guardrail(cmd, cwd, workspace) {
       return `\`${words.join(" ")}\` deploys or syncs live content`;
     }
 
+    // Killing by NAME or PORT hits whatever matches, and on a shared machine that
+    // includes the main checkout's dev server (a fixer "stopping its dev server"
+    // sent it SIGTERM). Only a pid the agent started itself (`$!`, a pidfile it
+    // wrote) is safe to signal; looking one up by port/name is not.
+    const looksUp = (ws) => ws.some((w) => /lsof|pgrep|pidof|fuser/.test(w));
+    if (
+      ["pkill", "killall"].includes(name) ||
+      (name === "fuser" && args.includes("-k")) ||
+      (name === "kill" && looksUp(args)) ||
+      (name === "xargs" && args.includes("kill"))
+    ) {
+      return `\`${words.join(" ")}\` signals processes found by name or port, which can be another agent's or the main checkout's dev server`;
+    }
+
     // Branch moves in the orchestrator's own checkout. Worktrees and temp
     // clones resolve to a different checkout and stay allowed.
     let dir = here;
@@ -155,7 +169,8 @@ try {
 }
 if (broken) {
   deny(
-    `parity guardrail: ${broken}. Deploys and live switches belong to the deco control ` +
+    `parity guardrail: ${broken}. Kill only a pid you started yourself (\`$!\`). ` +
+      `Deploys and live switches belong to the deco control ` +
       `plane (dispatch \`deployer\`); branch work happens in a worktree ` +
       `(\`git worktree add <dir> -b <branch> <base>\`) or a temp clone, never in the ` +
       `orchestrator's workspace (to restore a file: \`git checkout <ref> -- <path>\`). See "Guardrails" in the migration-orchestrator skill.`,
