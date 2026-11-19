@@ -186,6 +186,7 @@ describe("hub runState", () => {
         reason: "usage-limit",
         sinceMin: 60,
         sentence: "stopped on the account's usage limit until 2026-11-18T13:00:00.000Z",
+        resetAt: "2026-11-18T13:00:00.000Z", // the hub panel prints the reset time
       },
     ]);
     const closed = [
