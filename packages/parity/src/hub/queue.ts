@@ -90,7 +90,9 @@ export function parseQueueItem(raw: unknown): QueueCard | null {
   const severity =
     str(o.severity)?.toLowerCase() ??
     /\[?\b(critical|high|medium|low)\b\]?/i.exec(text)?.[1]?.toLowerCase();
-  const pr = str(o.pr)?.replace(/^#/, "") ?? /\bPRs?\s*#(\d+)/i.exec(text)?.[1];
+  // Only the structured `pr` field: a legacy row's free text mentions PRs it merely cites
+  // ("follow-up of PR #12"), and a guessed PR would move the card on someone else's state.
+  const pr = str(o.pr)?.replace(/^#/, "");
 
   return {
     id: str(o.id),
@@ -116,9 +118,29 @@ export function parseQueueItem(raw: unknown): QueueCard | null {
 export const parseQueue = (items: unknown): QueueCard[] =>
   (Array.isArray(items) ? items : []).map(parseQueueItem).filter((c): c is QueueCard => c !== null);
 
-/** `pr: "67,68,69"` (or `"#67, #68"`) is one card carried by several PRs; every number counts. */
-export const prNumbers = (pr: string | undefined): number[] =>
-  [...new Set((pr?.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
+/**
+ * `pr: "67,68,69"` (or `"#67, #68"`) is one card carried by several PRs. Strict on purpose: a
+ * token is a bare number, `#n`, or a PR URL of THIS repo (`repo` = `owner/name`; no repo known
+ * means no URL can be proven ours). Any other word ("follow-up of 12") makes the whole field
+ * unreadable (`[]`, the card is left alone), and a URL of another repo is dropped. A digit run
+ * inside a URL or a sentence is never a PR number here.
+ * Mirrored in hooks/lib/queue-ops.mjs; tests/plugin/queue-from-gh.test.ts holds them to one table.
+ */
+export function prNumbers(pr: string | undefined, repo?: string): number[] {
+  const out: number[] = [];
+  for (const t of String(pr ?? "").split(/[\s,;]+/).filter(Boolean)) {
+    const bare = /^#?(\d+)$/.exec(t);
+    const url = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(t);
+    if (!bare && !url) return [];
+    if (url && url[1]?.toLowerCase() !== repo?.toLowerCase()) continue;
+    const n = Number(bare?.[1] ?? url?.[2]);
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** The note `deriveLane` and the hook write for a PR closed unmerged; the only note they may also clear. */
+export const CLOSED_NOTE = "PR closed without merge";
 
 type PrWord = "open" | "draft" | "merged" | "closed" | "unknown";
 
@@ -138,10 +160,10 @@ export interface DerivedLane {
  * disagree. Anything less than a full read of the PRs falls back to the queue's own word: a
  * `gh` that is down must not move a card.
  *  - any PR open: In review (a newer PR on a merged card pulls it back); drafts only: In progress
- *  - every PR merged (closed-superseded ones ignored): Done, unless the queue says `deferred` with
- *    a reason: the migration.json carries no timestamp, so a recorded deferral is taken as the
- *    later word, never overridden
- *  - every PR closed unmerged: back to To do, with a note
+ *  - every PR merged (closed-superseded ones ignored): Done
+ *  - all of the above except a `deferred` card with a reason: migration.json carries no timestamp,
+ *    so a recorded deferral is taken as the later word and never overridden
+ *  - every PR closed unmerged: back to To do, with a note; a done card is never demoted
  */
 export function deriveLane(
   card: Pick<QueueCard, "status" | "reason">,
@@ -151,12 +173,13 @@ export function deriveLane(
   if (!prs.length || prs.some((p) => p.state === "unknown")) return own;
   const has = (s: PrWord) => prs.some((p) => p.state === s);
   const mergedAt = prs.map((p) => p.mergedAt).filter((x): x is string => !!x).sort().at(-1);
-  if (has("open")) return { status: "in_review", prState: "open" };
-  if (has("draft")) return { status: "in_progress", prState: "draft" };
-  if (has("merged")) {
-    const kept = card.status === "deferred" && !!card.reason;
-    return { status: kept ? "deferred" : "done", prState: "merged", mergedAt };
-  }
-  if (card.status === "deferred") return { ...own, prState: "closed" };
-  return { status: "todo", prState: "closed", note: "PR closed without merge" };
+  // A recorded deferral (with its reason) is a decision, never overridden by a PR, open or merged.
+  const kept = card.status === "deferred" && !!card.reason;
+  if (has("open")) return { status: kept ? card.status : "in_review", prState: "open" };
+  if (has("draft")) return { status: kept ? card.status : "in_progress", prState: "draft" };
+  if (has("merged")) return { status: kept ? card.status : "done", prState: "merged", mergedAt };
+  // Every PR closed unmerged. A done card (a legacy `CLOSED` row, a merged-then-reverted one) is
+  // never demoted on that evidence, and a deferred one keeps its place.
+  if (card.status === "deferred" || card.status === "done") return { ...own, prState: "closed" };
+  return { status: "todo", prState: "closed", note: CLOSED_NOTE };
 }

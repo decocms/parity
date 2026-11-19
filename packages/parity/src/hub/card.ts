@@ -4,7 +4,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
 import { gateEntries } from "./loop.ts";
-import { type PrInfo, peekPr, prCtx, prNumber, warmPr } from "./pr-state.ts";
+import { type PrInfo, peekPr, prCtx, warmPr } from "./pr-state.ts";
 import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
 
 /**
@@ -64,6 +64,8 @@ export interface QueueDetail {
   /** Has a page or component to look at: only then does "Prod × cand" mean anything. */
   visual: boolean;
   pr: (PrInfo & { gates: GateView[] }) | null;
+  /** Every PR of the card (`pr` is the first); a card carried by several PRs lists them all. */
+  prs: Array<PrInfo & { gates: GateView[] }>;
   problem: { body: string | null; source: string | null; files: string[] };
   done: {
     commits: Array<{ ts: string; message: string; sha?: string }>;
@@ -302,8 +304,8 @@ function gatesFor(dir: string, q: QueueCard): GateView[] {
 /** Fetch the card's PR once (bounded) so the sync `queueCard` can read it from the cache. */
 export async function warmCardPr(dir: string, name: string): Promise<void> {
   const q = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue).find((x) => x.id === name || x.title === name);
-  const n = prNumber(q?.pr);
-  if (n) await warmPr(prCtx(dir), n);
+  const ctx = prCtx(dir);
+  await Promise.all(prNumbers(q?.pr, ctx.repo).map((n) => warmPr(ctx, n)));
 }
 
 /**
@@ -314,7 +316,7 @@ export async function warmCardPr(dir: string, name: string): Promise<void> {
 export async function warmQueuePrs(dir: string): Promise<void> {
   const ctx = prCtx(dir);
   const ns = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue)
-    .flatMap((q) => prNumbers(q.pr));
+    .flatMap((q) => prNumbers(q.pr, ctx.repo));
   await Promise.all([...new Set(ns)].map((n) => warmPr(ctx, n)));
 }
 
@@ -376,10 +378,15 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
   const planned = q.route?.length ? q.route : (routeEvent ?? []);
   const ranAgent = (a?: string) => !!a && runs.some((r) => r.agent === a || r.agent.endsWith(`:${a}`) || r.agent.endsWith(a));
   const ctx = prCtx(dir);
-  const n = prNumber(pr);
-  const info = n ? peekPr(ctx, n) : null;
   const gates = gatesFor(dir, q);
-  const prBlock = info ? { ...info, mergeSha: info.mergeSha ?? gates.find((g) => g.mergeSha)?.mergeSha, gates } : null;
+  // Every PR of the card, each with its own gates; `pr` stays the first for older readers.
+  const ns = prNumbers(pr, ctx.repo);
+  const prs = ns.map((n) => {
+    const info = peekPr(ctx, n);
+    const own = ns.length === 1 ? gates : gatesFor(dir, { ...q, id: undefined, pr: String(n) });
+    return { ...info, mergeSha: info.mergeSha ?? own.find((g) => g.mergeSha)?.mergeSha, gates: own };
+  });
+  const prBlock = prs[0] ?? null;
   const files = [...new Set(`${q.title}\n${q.reason ?? ""}`.match(FILE_RE) ?? [])].slice(0, 20);
   return {
     name: q.title,
@@ -405,6 +412,7 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
       from: q.from,
       visual: Boolean(q.page || q.component),
       pr: prBlock,
+      prs,
       problem: { body: q.reason ?? null, source: [q.from, q.id].filter(Boolean).join(" · ") || null, files },
       done: { commits, notes, deferred: [...new Set(deferred)] },
       route: { reason: q.routeReason ?? null, steps: planned.map((s) => ({ ...s, ran: ranAgent(s.agent) || ranAgent(s.step) })), check },

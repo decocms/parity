@@ -549,6 +549,8 @@ export interface QueueDetail {
     mergeSha?: string;
     gates: Array<{ reviewer?: string; qa?: string; security?: string; cycles?: number; steps?: Record<string, string>; mergeSha?: string }>;
   } | null;
+  /** Every PR of the card (`pr` is the first); absent from an older hub. */
+  prs?: NonNullable<QueueDetail["pr"]>[];
   problem: { body: string | null; source: string | null; files: string[] };
   done: { commits: Array<{ ts: string; message: string; sha?: string }>; notes: Array<{ ts: string; agent: string; note: string; ok?: boolean }>; deferred: string[] };
   route: { reason: string | null; steps: Array<{ step: string; agent?: string; reason?: string; ran: boolean }>; check: { ts: string; verdict: string; missing: string[] } | null };

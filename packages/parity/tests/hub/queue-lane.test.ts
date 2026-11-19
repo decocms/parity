@@ -1,9 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { queueSync } from "../../src/commands/queue.ts";
 import { cards } from "../../src/hub/data.ts";
-import { setGhRunner } from "../../src/hub/pr-state.ts";
+import { mergedSeen, setGhRunner } from "../../src/hub/pr-state.ts";
 import { deriveLane, prNumbers } from "../../src/hub/queue.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -38,6 +38,10 @@ describe("deriveLane", () => {
     ],
     ["deferred without reason", [P("merged")], card("deferred"), "done"],
     ["newer open PR on a merged card", [P("merged"), P("open")], card("done"), "in_review"],
+    ["done is never demoted by a closed PR", [P("closed")], card("done"), "done"],
+    ["deferred with reason survives an open PR", [P("open")], card("deferred", "later"), "deferred"],
+    ["deferred with reason survives a draft PR", [P("draft")], card("deferred", "later"), "deferred"],
+    ["deferred without reason follows an open PR", [P("open")], card("deferred"), "in_review"],
   ] as const;
   it("has cases (floor)", () => expect(table.length).toBeGreaterThan(10));
   it.each(table)("%s", (_n, prs, c, want) => {
@@ -51,6 +55,9 @@ describe("deriveLane", () => {
   });
   it("reads every number of a multi-PR card", () => {
     expect(prNumbers("67,68, #69")).toEqual([67, 68, 69]);
+    expect(prNumbers("follow-up of 12")).toEqual([]);
+    expect(prNumbers("https://github.com/o/r/pull/12", "o/r")).toEqual([12]);
+    expect(prNumbers("https://github.com/x/y/pull/12", "o/r")).toEqual([]);
     expect(prNumbers(undefined)).toEqual([]);
   });
 });
@@ -182,10 +189,103 @@ describe("parity queue sync", () => {
     const before = readFileSync(join(tmp.path, "migration.json"), "utf8");
     expect((await queueSync(tmp.path, { dryRun: true })).length).toBe(3);
     expect(readFileSync(join(tmp.path, "migration.json"), "utf8")).toBe(before);
+    expect(JSON.parse(readFileSync(join(tmp.path, "pr-state.json"), "utf8")).syncedAt).toBeUndefined();
+    tmp.cleanup();
+    // a fresh dir has no cache (merged/closed are kept on disk for good), so gh down means no move
+    const cold = fixture(rows());
     setGhRunner(gh({}));
-    expect(await queueSync(tmp.path)).toEqual([]);
-    expect(readFileSync(join(tmp.path, "migration.json"), "utf8")).toBe(before);
-    expect(events(tmp.path)).toEqual([]);
+    expect(await queueSync(cold.path)).toEqual([]);
+    expect(events(cold.path)).toEqual([]);
+    cold.cleanup();
+  });
+});
+
+describe("queue sync: what it must not touch, and what it clears", () => {
+  it("legacy rows with free text get no PR from the text; done is not reopened; deferral keeps an open PR", async () => {
+    const asked: string[] = [];
+    setGhRunner(async (args) => {
+      asked.push(args[2] as string);
+      return JSON.stringify({ state: args[2] === "31" ? "CLOSED" : "OPEN" });
+    });
+    const tmp = fixture([
+      { card: "R5-A fixed by PR #31 (merged d3bff38); follow-up of #32" },
+      { card: "CLOSED 2026-11-17: R5 fixed by PR #31" },
+      { id: "D", title: "d", status: "deferred", reason: "client call", pr: "40" },
+      { id: "Z", title: "z", status: "done", pr: "31" },
+      { id: "P", title: "p", status: "in_review", pr: "follow-up of 12" },
+    ]);
+    const changes = await queueSync(tmp.path);
+    expect(changes).toEqual([]);
+    expect(new Set(asked)).toEqual(new Set(["31", "40"])); // never 12, 32 or text-derived numbers
+    const q = queueOf(tmp.path);
+    expect(q[2]).toMatchObject({ status: "deferred", prState: "open" });
+    expect(q[3]).toMatchObject({ status: "done", prState: "closed" });
+    expect(q[0]).toEqual({ card: "R5-A fixed by PR #31 (merged d3bff38); follow-up of #32" });
+    expect(q[4].status).toBe("in_review");
+    tmp.cleanup();
+  });
+
+  it("the closed-without-merge note is cleared when a new PR appears; other notes stay", async () => {
+    setGhRunner(gh({ "8": { state: "OPEN" }, "9": { state: "OPEN" } }));
+    const tmp = fixture([
+      { id: "A", title: "a", status: "todo", pr: "8", note: "PR closed without merge" },
+      { id: "B", title: "b", status: "todo", pr: "9", note: "owner asked for mobile first" },
+    ]);
+    await queueSync(tmp.path);
+    const q = queueOf(tmp.path);
+    expect(q[0]).toMatchObject({ status: "in_review" });
+    expect(q[0]).not.toHaveProperty("note");
+    expect(q[1].note).toBe("owner asked for mobile first");
+    tmp.cleanup();
+  });
+
+  it("only open/unknown PRs are asked again: merged is permanent on disk, open lives for the TTL", async () => {
+    let calls: string[] = [];
+    const states: Record<string, object> = { "1": { state: "MERGED", mergedAt: "2026-01-01T00:00:00Z" }, "2": { state: "OPEN" } };
+    const mk = () => async (args: string[]) => {
+      calls.push(args[2] as string);
+      return JSON.stringify(states[args[2] as string]);
+    };
+    setGhRunner(mk());
+    const tmp = fixture([
+      { id: "A", title: "a", status: "todo", pr: "1" },
+      { id: "B", title: "b", status: "todo", pr: "2" },
+    ]);
+    await queueSync(tmp.path);
+    expect(calls.sort()).toEqual(["1", "2"]);
+    // a new process (memory empty): merged comes from disk, open is still fresh
+    calls = [];
+    setGhRunner(mk());
+    await queueSync(tmp.path);
+    expect(calls).toEqual([]);
+    // the open entry ages past the TTL: only it is asked
+    const f = join(tmp.path, "pr-state.json");
+    const c = JSON.parse(readFileSync(f, "utf8"));
+    c.prs["1"].at = 0;
+    c.prs["2"].at = Date.now() - 10 * 60_000;
+    writeFileSync(f, JSON.stringify(c));
+    setGhRunner(mk());
+    await queueSync(tmp.path);
+    expect(calls).toEqual(["2"]);
+    expect(JSON.parse(readFileSync(f, "utf8")).syncedAt).toBeGreaterThan(0);
+    tmp.cleanup();
+  });
+});
+
+describe("mergedSeen reads the log incrementally", () => {
+  it("picks up appended merges, survives a torn line and a truncated file", () => {
+    const tmp = makeTmpDir("merged-seen");
+    mkdirSync(tmp.path, { recursive: true });
+    const f = join(tmp.path, "events.jsonl");
+    const line = (o: object) => `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", ...o })}\n`;
+    writeFileSync(f, line({ type: "pr-merged", pr: 5 }) + line({ type: "other", pr: 6 }));
+    expect([...mergedSeen(tmp.path)]).toEqual([5]);
+    appendFileSync(f, `${line({ type: "pr-merged", pr: 7 })}{"type":"pr-merged","pr":`);
+    expect([...mergedSeen(tmp.path)].sort()).toEqual([5, 7]);
+    appendFileSync(f, `8,"ts":"x"}\n`);
+    expect([...mergedSeen(tmp.path)].sort()).toEqual([5, 7, 8]);
+    writeFileSync(f, line({ type: "pr-merged", pr: 9 }));
+    expect([...mergedSeen(tmp.path)]).toEqual([9]);
     tmp.cleanup();
   });
 });

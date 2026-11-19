@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readJson } from "./data.ts";
 
@@ -26,6 +26,8 @@ export interface PrInfo {
 export interface PrCtx {
   repo?: string;
   cwd?: string;
+  /** The `.parity` dir: where the PR states are cached on disk, shared with the hook and `queue sync`. */
+  dir?: string;
 }
 
 type Runner = (args: string[], cwd?: string) => Promise<string>;
@@ -44,9 +46,50 @@ export function setGhRunner(r?: Runner) {
   run = r ?? ghRunner;
   cache.clear();
   inflight.clear();
+  seen.clear();
 }
 
 const cache = new Map<string, { at: number; info: PrInfo }>();
+
+/**
+ * `<dir>/pr-state.json`: `{ syncedAt?, prs: { "<n>": { at, info } } }`. One file per migration (one
+ * target repo), read by the hub, `parity queue sync` and the Stop hook alike, so a turn does not
+ * re-ask GitHub for what it just said: merged/closed are permanent, open/draft live for TTL_MS.
+ * `unknown` (gh failed) is never written. Written read-modify-write, then renamed: a lost update
+ * between two writers only costs one refetch.
+ */
+type DiskCache = { syncedAt?: number; prs?: Record<string, { at: number; info: PrInfo }> };
+export const prStatePath = (dir: string) => join(dir, "pr-state.json");
+export const readDiskCache = (dir: string): DiskCache => readJson<DiskCache>(prStatePath(dir)) ?? {};
+export function patchDiskCache(dir: string, f: (c: DiskCache) => void): void {
+  try {
+    const c = readDiskCache(dir);
+    f(c);
+    const tmp = `${prStatePath(dir)}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(c));
+    renameSync(tmp, prStatePath(dir));
+  } catch {
+    /* a cache that cannot be written is only a cache */
+  }
+}
+const fromDisk = (ctx: PrCtx, n: number) => {
+  const e = ctx.dir ? readDiskCache(ctx.dir).prs?.[String(n)] : undefined;
+  return e?.info?.state && typeof e.at === "number" ? e : undefined;
+};
+/** A cached state is usable until it is stale; merged/closed never are. */
+const fresh = (e: { at: number; info: PrInfo }) => settled(e.info) || Date.now() - e.at <= TTL_MS;
+/** Memory first, then disk (which another process may have filled); a usable disk hit is adopted. */
+function lookup(ctx: PrCtx, n: number) {
+  const k = key(ctx, n);
+  const mem = cache.get(k);
+  if (mem && fresh(mem)) return mem;
+  const disk = fromDisk(ctx, n);
+  if (disk && fresh(disk)) {
+    cache.set(k, disk);
+    return disk;
+  }
+  return mem ?? disk;
+}
 const inflight = new Map<string, Promise<void>>();
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -87,7 +130,12 @@ function refresh(ctx: PrCtx, n: number): Promise<void> {
   if (running) return running;
   const p = run(["pr", "view", String(n), ...(ctx.repo ? ["--repo", ctx.repo] : []), "--json", FIELDS], ctx.cwd)
     .then((out) => {
-      cache.set(k, { at: Date.now(), info: parseGhPr(n, JSON.parse(out)) });
+      const info = parseGhPr(n, JSON.parse(out));
+      cache.set(k, { at: Date.now(), info });
+      if (ctx.dir && info.state !== "unknown")
+        patchDiskCache(ctx.dir, (c) => {
+          c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info } };
+        });
     })
     .catch(() => {
       // Keep the last known value; stamp the time so a dead `gh` is retried every TTL, not every poll.
@@ -103,15 +151,15 @@ const settled = (i: PrInfo) => i.state === "merged" || i.state === "closed";
 
 /** What is known now; a stale or missing entry starts a background refresh and answers with what there is. */
 export function peekPr(ctx: PrCtx, n: number): PrInfo {
-  const hit = cache.get(key(ctx, n));
-  if (!hit || (!settled(hit.info) && Date.now() - hit.at > TTL_MS)) void refresh(ctx, n);
+  const hit = lookup(ctx, n);
+  if (!hit || !fresh(hit)) void refresh(ctx, n);
   return hit?.info ?? { number: n, state: "unknown" };
 }
 
 /** Like `peekPr`, but waits (bounded) for a first answer: the card detail is one PR, the board is many. */
 export async function warmPr(ctx: PrCtx, n: number): Promise<void> {
-  const hit = cache.get(key(ctx, n));
-  if (hit && (settled(hit.info) || Date.now() - hit.at <= TTL_MS)) return;
+  const hit = lookup(ctx, n);
+  if (hit && fresh(hit)) return;
   await Promise.race([refresh(ctx, n), new Promise((r) => setTimeout(r, TIMEOUT_MS + 500))]);
 }
 
@@ -120,10 +168,45 @@ export function prCtx(dir: string): PrCtx {
   const t = readJson<{ target?: { repo?: unknown; dir?: unknown } }>(join(dir, "migration.json"))?.target;
   const repo = typeof t?.repo === "string" && t.repo ? t.repo : undefined;
   const guess = typeof t?.dir === "string" && t.dir ? t.dir : basename(dir) === ".parity" ? dirname(dir) : undefined;
-  return { repo, cwd: guess && existsSync(guess) ? guess : undefined };
+  return { repo, cwd: guess && existsSync(guess) ? guess : undefined, dir };
 }
 
-export const prNumber = (pr: string | undefined) => {
-  const n = Number(pr);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-};
+/**
+ * Merged PRs the hook recorded (`pr-merged` events), read incrementally: the board polls CARDS
+ * every few seconds and the log grows without bound, so only the bytes appended since the last
+ * call are read (offset by file size; a shrunk file starts over). Only the merged set is kept.
+ */
+const seen = new Map<string, { offset: number; merged: Set<number> }>();
+export function mergedSeen(dir: string): Set<number> {
+  const file = join(dir, "events.jsonl");
+  let st = seen.get(file);
+  try {
+    const size = statSync(file).size;
+    if (!st || size < st.offset) st = { offset: 0, merged: new Set() };
+    seen.set(file, st);
+    if (size > st.offset) {
+      const buf = Buffer.alloc(size - st.offset);
+      const fd = openSync(file, "r");
+      try {
+        readSync(fd, buf, 0, buf.length, st.offset);
+      } finally {
+        closeSync(fd);
+      }
+      const text = buf.toString("utf8");
+      // A torn last line stays unread until its newline lands.
+      const end = text.lastIndexOf("\n") + 1;
+      st.offset += Buffer.byteLength(text.slice(0, end));
+      for (const l of text.slice(0, end).split("\n"))
+        if (l.includes('"pr-merged"'))
+          try {
+            const e = JSON.parse(l) as { type?: string; pr?: unknown };
+            if (e.type === "pr-merged" && Number(e.pr) > 0) st.merged.add(Number(e.pr));
+          } catch {
+            /* torn line */
+          }
+    }
+  } catch {
+    return new Set();
+  }
+  return st.merged;
+}
