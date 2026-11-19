@@ -3,6 +3,8 @@ name: deco-vtex-fetch-cache
 description: SWR in-memory fetch cache for VTEX API responses in @decocms/apps. Ported from deco-cx/deco runtime/fetch/fetchCache.ts. Provides in-flight deduplication + stale-while-revalidate for all VTEX GET requests. Covers fetchWithCache utility, vtexCachedFetch client function, LRU eviction, TTL by HTTP status, integration with intelligentSearch and cross-selling calls. Use when adding caching to VTEX API calls, debugging stale responses, or understanding how the fetch cache layer works.
 ---
 
+> **v7 only.** This describes the deco v7 framework packages. For a v8 site read `skills/knowledge/deco-v8/SKILL.md` instead.
+
 # VTEX Fetch Cache (SWR In-Memory)
 
 Server-side SWR cache for all VTEX GET API responses. Ported from `deco-cx/deco` `runtime/fetch/fetchCache.ts` and adapted for `@decocms/apps` on TanStack Start.

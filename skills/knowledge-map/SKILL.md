@@ -56,14 +56,14 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 
 ## VTEX APIs / Intelligent Search / checkout / login
 
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/architecture.md` — read when the three-layer invoke architecture (apps / start / site)
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/architecture.md` — (v7 only) read when the three-layer invoke architecture (apps / start / site)
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/apps-porting.md` — read when mapping VTEX IO blocks or deco-cx/apps to components
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/cart.md` — read when useCart, orderForm, expectedOrderFormSections
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/invoke.md` — read when server functions, createServerFn, CORS, invoke.gen.ts
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/generator.md` — read when the generate-invoke.ts script or invoke.gen.ts is stale
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/fetch-cache.md` — read when SWR cache for VTEX GETs, stale responses
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/problem.md` — read when VTEX calls hit the store directly from the browser (CORS root cause)
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/troubleshooting.md` — read when the cart forgets items, /checkout opens empty, auth cookies go missing
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/invoke.md` — (v7 only) read when server functions, createServerFn, CORS, invoke.gen.ts
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/generator.md` — (v7 only) read when the generate-invoke.ts script or invoke.gen.ts is stale
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/fetch-cache.md` — (v7 only) read when SWR cache for VTEX GETs, stale responses
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/problem.md` — (v7 only) read when VTEX calls hit the store directly from the browser (CORS root cause)
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/vtex/troubleshooting.md` — (v7 only) read when the cart forgets items, /checkout opens empty, auth cookies go missing
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/vtex-commerce.md` — read when VTEX/commerce known issues
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` — read when the commerce backend is Nuvemshop/Tiendanube
 
@@ -71,7 +71,7 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/cms/props.md` — read when writing or grading a section's Props, editor form shapes
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md` — read when CMS HTML rendered with dangerouslySetInnerHTML, JSON-LD
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/cms-studio-decofile.md` — read when decofile and Studio known issues
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/cms-studio-decofile.md` — (v7 only) read when decofile and Studio known issues
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/seo.md` — read when SEO known issues: titles, canonical, JSON-LD
 
 ## Performance / Web Vitals
@@ -103,6 +103,32 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 - `${CLAUDE_PLUGIN_ROOT}/skills/tools-reconcile-snapshot/SKILL.md` — read when porting source changes made after the migration cut
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` — read when the upstream index of the knowledge tree
 
+## Deco v8 (blocks 8.x) — v7 files elsewhere in this map are v7 only
+
+A site on `@decocms/blocks` 8.x has no `invoke.gen.ts`, no `/deco/render` and no framework packages to patch. Read these, not the v7 `vtex/*` and `package-split-7x` files.
+
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/SKILL.md` — read FIRST for a deco v8 site (blocks 8.x): what changed from v7, the migration script, the reference index
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/import-map.md` — read when a v7 import must become its v8 equivalent
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/framework-code.md` — read when code that lived in a v7 framework package is now site code
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/site-code.md` — read when laying out a v8 site: .deco/index.ts, src/cms.ts, routes, worker
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/server-functions.md` — read when invoke became createServerFn per key, vtexInvoke keep|v8
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/rendering.md` — read when async rendering, Lazy sections, /deco/render in v8
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/caching-and-privacy.md` — read when v8 worker cache, markPrivate, per-user data
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/content.md` — read when v8 content: hosted vs bundled decofile, .deco/blocks
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/hosted-releases.md` — read when v8 hosted content, DECO_SITE token, releases
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/editor-forms.md` — read when v8 Studio editor forms, schema.gen.json, blocksMajor
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/legacy-names.md` — read when renamed packages, types or block names between v7 and v8
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/script-steps.md` — read when what the v7 to v8 script does, step by step
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/running-the-script.md` — read when running the v7 to v8 script (flags, --vtex-invoke)
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/manual-steps.md` — read when the script's manual-steps report, turning items into cards
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/verify.md` — read when verifying a v8 build: deco check, schema, content reads
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/parity.md` — read when parity checks against a v8 candidate
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/telemetry.md` — read when v8 telemetry and observability setup
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/sibling-port.md` — read when porting between sibling v8 sites
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/faststore.md` — read when a v8 site with a FastStore backend
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/nextjs.md` — read when a v8 site on Next.js
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/deco-v8/references/native-apps.md` — read when a v8 site with a native app companion
+
 ## Source stacks
 
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-deco-fresh/SKILL.md` — read when porting FROM Deco on Fresh/Deno
@@ -110,7 +136,7 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-vtex-io/SKILL.md` — read when porting FROM VTEX IO Store Framework
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-faststore-v4/SKILL.md` — read when porting FROM FastStore v4, or only the live site exists
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` — read when porting FROM a Figma file (new site or redesign)
-- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/package-split-7x.md` — read when the @decocms/start 7.x package split
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/package-split-7x.md` — (v7 only) read when the @decocms/start 7.x package split
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/migrate-script-tooling.md` — read when the migrate script's build/tooling problems
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/native-app-companion.md` — read when the store has a React Native companion app
 

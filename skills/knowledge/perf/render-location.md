@@ -101,6 +101,12 @@ reduced props means N full component trees at first paint. Sizing them is
 `agents/fallbacker.md`'s job — but a fallback that is *heavy* rather than
 *mis-sized* is this file's problem.
 
+The fallback also renders with `{}`, not with the section's props: the server
+deletes `rawProps` from the deferred stub. A section opts in to a few primitives
+with `export const fallbackProps = ["title"]`; otherwise a skeleton that
+destructures required data crashes at first paint. The rule and the grep are in
+`knowledge/known-issues` (`async-ssr-hydration.md`).
+
 ## 6. Bot and human are different measurements
 
 Deferral is disabled for crawlers by design (an SEO guarantee), so bot HTML is a
