@@ -104,3 +104,5 @@ your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
 and `parity capacity --strays` lists it.
+
+Wait for a background task's output with the Task tool's own mechanism or a bounded loop (`timeout 120 bash -c 'until …; do sleep 2; done'`), never an open-ended `until`/`while`, `sleep infinity`, `tail -f` or bare `wait` (the hook denies them).
