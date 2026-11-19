@@ -9,7 +9,7 @@
 | `parity sweep` | Monthly QA sweep of one site: bounded whole-site crawl + all flows + logged-in area + adversarial probes + checkout to Pix; trend vs the previous sweep; cards on the Studio board (`sweep file`); control-plane cron payload (`sweep schedule`) |
 | `parity qa file` | File any list of findings (`Issue[]`) as Studio board cards through the same core as `sweep file` (card review, grouping, evidence, regression specs, update instead of duplicate), without a summary card — a migration's triage and pixel-gate findings. See [`sweep.md`](./sweep.md#one-qa-two-modes) |
 | `parity journey` | CI-friendly: only the purchase journey, with JUnit / GitHub annotations |
-| `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. |
+| `parity vitals` | Crawl N pages, compare Web Vitals prod vs cand — **via Lighthouse by default** (Slow 4G + 4× CPU, matches PageSpeed) plus its actionable opportunities. `--no-lighthouse` uses the fast unthrottled collector. `--psi` reads PageSpeed Insights instead (see below). |
 | `parity benchmark` | User Navigation Benchmark: warm before/after story (home → PLP → paginate → PDP → shelf), single shareable HTML |
 | `parity cache` | CDN cache analysis, opportunities, request categorization. `--limit <n>` caps pages crawled from the sitemap |
 | `parity cache probe` | Cand-only probe: which decorations break the worker's cache key, which routes never cache, loader entry size. `--limit <n>` caps routes in the HTML phase. The loader phase calls `/deco/invoke`, which deco v8 does not serve: `--cand-major 8` (or a 404 on `/deco/meta`) skips it as `loader-cache-size: skipped` with the reason, never as a pass. `parity cache-gap` is a deprecated alias |
@@ -2951,3 +2951,21 @@ changes nothing. `--confirm-as <who>` stamps `autonomy.confirmedBy` (`who` and n
 only when a person has confirmed the contract summary; without it discovery still sends the
 contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
 a privileged action (it clones, writes and starts a process), so the hub must gate it.
+
+## `parity vitals --psi`
+
+Reads the public PageSpeed Insights API (`runPagespeed`) instead of running Lighthouse
+locally, because local Lighthouse can read 96-98 where PSI reads 76-90 on the same page.
+Set `PARITY_PSI_KEY` for a higher quota (the key is sent as a query parameter and never
+printed; without it the keyless quota applies). `--viewports` selects the PSI strategy
+(`mobile`, `desktop`), `--runs N` takes the per-metric median of N PSI runs.
+
+- Lab metrics land in the existing vitals shape: LCP, CLS, FCP, TTFB, TBT, plus `si`
+  (Speed Index), with `source: "psi"`. CrUX field data, when PSI has it for the URL, is
+  attached as `field` (`lcp`, `cls`, `fcp`, `ttfb`, `inp`, `category`).
+- Both URLs must be public. A `localhost` `--prod` or `--cand` is refused (exit 2): PSI
+  fetches from Google's servers and cannot reach it.
+- 429 and 5xx answers are retried with exponential backoff. A page PSI still cannot read
+  (error, or no LCP in the result) on either side is withheld as `inconclusive`, never
+  counted as a pass; if no page was read at all the command exits 2.
+- Cache coverage and the agentic-navigation check need a browser and are skipped.

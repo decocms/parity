@@ -1691,6 +1691,10 @@ program
     "Parallel Lighthouse processes. Low by default (cores/2, capped 2) — Lighthouse measures CPU, so more parallelism inflates the numbers.",
     (v) => Number(v),
   )
+  .option(
+    "--psi",
+    "Read PageSpeed Insights (public API; optional key in env PARITY_PSI_KEY, never logged) instead of local Lighthouse: the numbers the client sees, lab (LCP/CLS/TBT/FCP/SI/TTFB) plus CrUX field data when present. --viewports picks the strategy; --runs takes the median. Both URLs must be public: a localhost --cand is refused. A page PSI cannot read is inconclusive, never a pass. #504.",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
