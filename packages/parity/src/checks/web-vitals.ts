@@ -1,14 +1,18 @@
 import { DEFAULT_THRESHOLDS, diffVitals } from "../diff/vitals.ts";
-import type { CheckResult, Issue } from "../types/schema.ts";
+import type { CheckResult, Issue, Viewport } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 
-export function webVitalsMobile(ctx: CheckContext): CheckResult {
+export const webVitalsMobile = (ctx: CheckContext): CheckResult => webVitals(ctx, "mobile");
+/** Same judgement for desktop pairs; only `parity vitals` runs it (the flow-based `run` stays mobile). */
+export const webVitalsDesktop = (ctx: CheckContext): CheckResult => webVitals(ctx, "desktop");
+
+function webVitals(ctx: CheckContext, viewport: Viewport): CheckResult {
   const start = Date.now();
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
-  const mobilePairs = pairs.filter((p) => p.viewport === "mobile");
+  const mobilePairs = pairs.filter((p) => p.viewport === viewport);
   const issues: Issue[] = [];
   // LCP/FCP/TTFB/CLS of an unminified, uncached build with a cold compile are the dev server's,
   // not the migration's: kept visible, but inconclusive.
@@ -30,8 +34,8 @@ export function webVitalsMobile(ctx: CheckContext): CheckResult {
       severity: "high",
       category: "performance",
       page: pair.key,
-      check: "web-vitals-mobile",
-      summary: `Regressão Web Vitals mobile em ${pair.key}: ${failed.map((f) => f.toUpperCase()).join(", ")}`,
+      check: `web-vitals-${viewport}`,
+      summary: `Regressão Web Vitals ${viewport} em ${pair.key}: ${failed.map((f) => f.toUpperCase()).join(", ")}`,
       details,
       evidence: [
         { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
@@ -43,11 +47,11 @@ export function webVitalsMobile(ctx: CheckContext): CheckResult {
 
   const live = issues.filter((i) => !i.inconclusive);
   return {
-    name: "web-vitals-mobile",
+    name: `web-vitals-${viewport}`,
     status: live.length > 0 ? "fail" : issues.length > 0 ? "warn" : "pass",
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${mobilePairs.length} página(s) mobile, ${issues.length} regressão(ões)`,
+    summary: `${mobilePairs.length} página(s) ${viewport}, ${issues.length} regressão(ões)`,
     issues,
     ...unitCounts({ unit: "page-pair", judged: mobilePairs.map((p) => p.key), issues }),
   };

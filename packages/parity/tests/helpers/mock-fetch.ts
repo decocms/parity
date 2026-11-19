@@ -42,7 +42,8 @@ export function mockFetch(
         );
         init?.signal?.addEventListener("abort", () => {
           clearTimeout(t);
-          reject(new DOMException("Aborted", "AbortError"));
+          // The signal's own reason: AbortSignal.timeout() aborts with a TimeoutError, abort() with an AbortError.
+          reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
         });
       });
     }

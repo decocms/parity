@@ -2968,7 +2968,13 @@ printed; without it the keyless quota applies). `--viewports` selects the PSI st
   attached as `field` (`lcp`, `cls`, `fcp`, `ttfb`, `inp`, `category`).
 - Both URLs must be public. A `localhost` `--prod` or `--cand` is refused (exit 2): PSI
   fetches from Google's servers and cannot reach it.
-- 429 and 5xx answers are retried with exponential backoff. A page PSI still cannot read
-  (error, or no LCP in the result) on either side is withheld as `inconclusive`, never
-  counted as a pass; if no page was read at all the command exits 2.
+- Each PSI attempt times out after 90 s (one retry, then the side is unread). 429 and 5xx
+  answers are retried with exponential backoff (longer without a key), honouring
+  `Retry-After` up to 120 s. A deterministic Lighthouse failure (`FAILED_DOCUMENT_REQUEST`,
+  `DNS_FAILURE`, ...) is not retried and PSI's message lands in the issue. A side whose page
+  redirected to another site (prod, a login, a consent wall) is unread too. A page PSI cannot
+  read on either side is withheld as `inconclusive` per `path::viewport`, never counted as a
+  pass; if no page was read at all the command exits 2 and writes no report.
+- Each requested viewport is judged: `web-vitals-mobile` and/or `web-vitals-desktop`.
+  `--runs` must be an integer >= 1; an even N takes the lower median.
 - Cache coverage and the agentic-navigation check need a browser and are skipped.

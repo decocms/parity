@@ -1724,7 +1724,11 @@ program
   .option(
     "--runs <n>",
     "Repeat each page's vitals navigation N times and compare against the median (reduces run-to-run jitter false positives). Default 1 (no repeat). Issue #179.",
-    (v) => Number(v),
+    (v) => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("must be an integer >= 1");
+      return n;
+    },
     1,
   )
   .option(
