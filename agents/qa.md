@@ -272,7 +272,9 @@ forgotten `next start` holds hundreds of MB until someone finds it. If you
 must leave one up on purpose (the task's single preview server, which the
 orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
-run ends is killed by the cockpit — do not rely on that to clean up for you.
+run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
+when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
+and `parity capacity --strays` lists it.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

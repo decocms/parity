@@ -2402,6 +2402,15 @@ program
   )
   .option("--dir <path>", "Directory whose volume's free disk is measured", ".")
   .option("--running <n>", "Agents the caller already has running (echoed back; not subtracted)")
+  .option(
+    "--strays",
+    "Also list TCP listeners whose process runs inside a linked worktree of --dir (lsof): stray = no live agent in .parity/events.jsonl, owner unknown = agents are live, unknown = lsof unreadable",
+    false,
+  )
+  .option(
+    "--under <path>",
+    "Like --strays but only under this directory, and every listener there is stray (the check at an agent's stop)",
+  )
   .option("--max <n>", "Ceiling on parallel agents (default 5)")
   .option("--per-agent-gb <n>", "Memory one agent needs, GB (default 1.5)")
   .option("--reserve-gb <n>", "Memory never handed to agents, GB (default 2)")

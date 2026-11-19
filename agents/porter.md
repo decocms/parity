@@ -163,6 +163,14 @@ template's existing atoms and organisms, and `built` when you wrote it here.
 Answer honestly — it is the number that says whether the next migration of this
 brand is cheaper, and a generous reading of "library" makes that number a lie.
 
+## Leave nothing running
+
+Before your reply, stop every process you started — dev/preview servers, watchers, browsers.
+Several migrations share one machine. If one stays up on purpose (the task's single preview
+server), say so in `left_running` in your `PARITY_RESULT`. This is checked: when you stop, a
+listener left in your worktree is logged as `stale-process {pid, port, cwd}` and
+`parity capacity --strays` lists it.
+
 ## Golden rules
 
 1. **Copy the source, do not redraw it.** When `component.file` is set, READ that

@@ -3,6 +3,7 @@ import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { type StrayReport, strayReport } from "./capacity-strays.ts";
 import { CAPACITY_DEFAULTS as D } from "./capacity-tolerances.ts";
 
 /**
@@ -68,6 +69,8 @@ export interface CapacityReport {
   /** Names of the inputs that could not be read. Non-empty means exit 2 unless a known term already says no. */
   unknown: Array<keyof CapacityInputs>;
   running?: number;
+  /** Only with `--strays`. */
+  strays?: StrayReport;
   advice: string;
 }
 
@@ -323,6 +326,8 @@ export interface CapacityFlags {
   dir?: string;
   json?: boolean;
   running?: string;
+  strays?: boolean;
+  under?: string;
   max?: string;
   perAgentGb?: string;
   reserveGb?: string;
@@ -377,6 +382,8 @@ export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe):
   if ("error" in params) return fail(flags, params.error);
   const r = decideCapacity(measure(resolve(flags.dir ?? "."), probe), params, running);
   const code = capacityExitCode(r);
+  if (flags.strays || flags.under)
+    r.strays = strayReport(probe.run, { dir: resolve(flags.dir ?? "."), under: flags.under });
   if (flags.json) {
     console.log(JSON.stringify(r));
   } else {
@@ -391,6 +398,16 @@ export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe):
     );
     if (r.running !== undefined)
       console.log(`  running  ${r.running} (already in the load; not subtracted)`);
+    if (r.strays) {
+      const st = r.strays;
+      if (st.status === "unknown") console.log(chalk.yellow(`  strays   unknown: ${st.reason}`));
+      else if (!st.listeners.length) console.log("  strays   none listening under the worktrees");
+      else
+        for (const l of st.listeners)
+          console.log(
+            `  strays   ${l.stray === null ? "owner unknown (agents live)" : chalk.red("STRAY")} pid ${l.pid} port ${l.port} ${l.command ?? ""} in ${l.cwd}`,
+          );
+    }
     console.log(
       `  ${code === 0 ? chalk.green(r.advice) : code === 1 ? chalk.red(r.advice) : chalk.yellow(r.advice)}`,
     );
