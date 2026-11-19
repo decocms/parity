@@ -24,6 +24,7 @@ describe("phase stepper", () => {
 
   it("folds sibling phases into one step and keeps a phase it does not know", () => {
     expect(state(phaseSteps([], "transpile")).porting).toBe("current");
+    expect(state(phaseSteps([], "framework-upgrade")).porting).toBe("current");
     const odd = phaseSteps([], "brand-new-phase");
     expect(odd[odd.length - 1]).toMatchObject({ id: "brand-new-phase", state: "current" });
   });

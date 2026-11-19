@@ -57,7 +57,11 @@ and the default is shown in the contract message.
 6. **Cards from the report.** Parse "Left to do" into one card per item through the
    board path in `phases/triage-fix.md` (`parity qa file`, owner `migration`), titled
    `<item> — <file>`; the card carries the report line verbatim and the blocks reference to read
-   (`references/manual-steps.md` step number). Route by what the item is:
+   (`references/manual-steps.md` step number). Batching items into one card per file group is
+   fine, but **every card goes into `migration.json` `queue` at creation** (status `todo`, with its
+   `id`, `title`, `severity`, `kind` and `route`), not only when it is dispatched: the hub board and
+   the owner read the queue, and a plan kept in a side file (`.parity/cards/*.json`) shows the
+   owner two cards while forty are waiting. Route by what the item is:
 
    | Item | Route |
    |---|---|
