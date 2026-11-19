@@ -233,7 +233,7 @@ function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string,
     const k = perKind.get(e.kind) as { total: number; count: Map<string, number> };
     const required = e.names.filter((n) => (k.count.get(n) ?? 0) / k.total >= REQUIRED_SHARE);
     const id = templateId(`${e.kind}|${[...required].sort().join(",")}`);
-    const g = groups.get(id) ?? { kind: e.kind, paths: [], variants: new Map() };
+    const g: TemplateGroup = groups.get(id) ?? { kind: e.kind, paths: [], variants: new Map() };
     g.paths.push(e.path);
     const vk = e.names.join(",");
     const v = g.variants.get(vk) ?? { sections: e.names, paths: [] };
