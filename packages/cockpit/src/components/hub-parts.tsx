@@ -3,20 +3,20 @@ import type { RoundStep, PhaseStep } from "../lib/hub.ts";
 import { type Tone } from "../lib/strings.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 
-// Whole class names, so Tailwind sees them. `success` is a fill colour (too dark to read as text on
-// the dark surface), so "ok" text uses chart-2.
+// Whole class names, so Tailwind sees them. Text uses the `tone-*` pair (styles.css), measured at
+// >= 4.5:1 in both modes; the fill colours (`success`, `chart-1`) are not.
 const CHIP: Record<Tone, string> = {
-  ok: "border-chart-2/40 text-chart-2",
-  bad: "border-destructive/40 text-destructive",
-  warn: "border-warning/45 text-warning",
-  info: "border-chart-1/40 text-chart-1",
+  ok: "border-tone-ok/40 text-tone-ok",
+  bad: "border-tone-bad/40 text-tone-bad",
+  warn: "border-tone-warn/45 text-tone-warn",
+  info: "border-tone-info/40 text-tone-info",
   neutral: "border-border text-muted-foreground",
 };
 
 /** The one status chip: dot + word + tone. Run state, card state and milestone flags all use it. */
-export function StatusChip({ tone, children, dot, className = "" }: { tone: Tone; children: ReactNode; dot?: ReactNode; className?: string }) {
+export function StatusChip({ tone, children, dot, className = "", title, toneClass }: { tone: Tone; children: ReactNode; dot?: ReactNode; className?: string; title?: string; toneClass?: string }) {
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[11px] font-medium ${CHIP[tone]} ${className}`}>
+    <span title={title} className={`inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-medium ${toneClass ?? CHIP[tone]} ${className}`}>
       {dot ?? <span aria-hidden className="size-1.5 rounded-full bg-current" />}
       {children}
     </span>
@@ -44,7 +44,7 @@ export function SplitBar({ segments, total }: { segments: Array<{ label: string;
           <div key={s.label} className={`${s.cls} transition-[width] duration-300 ease-out`} style={{ width: `${total ? (s.n / total) * 100 : 0}%` }} title={`${s.n} ${s.label}`} />
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {segments.map((s) => (
           <span key={s.label} className="flex items-center gap-1">
             <span className={`size-2 rounded-full ${s.cls}`} />
@@ -76,8 +76,8 @@ export const hscroll = (el: HTMLElement | null) => {
 
 const stepCls: Record<string, string> = {
   current: "border-brand bg-brand/15 text-foreground font-semibold",
-  done: "border-success/40 bg-success/10 text-success",
-  skipped: "border-dashed border-border text-muted-foreground/60 line-through",
+  done: "border-tone-ok/40 bg-success/10 text-tone-ok",
+  skipped: "border-dashed border-border text-muted-foreground line-through",
   upcoming: "border-border text-muted-foreground",
 };
 
@@ -109,9 +109,9 @@ export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>
         <li
           key={s.id}
           aria-current={s.state === "current" ? "step" : undefined}
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-300 ${stepCls[s.state]} ${s.state === "current" ? "chip-sweep" : ""}`}
+          className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors duration-300 ${stepCls[s.state]} ${s.state === "current" ? "chip-sweep" : ""}`}
         >
-          <span className="font-mono text-[9px] opacity-60">{i + 1}</span>
+          <span className="font-mono text-xs opacity-60">{i + 1}</span>
           {s.label}
           {s.state === "done" && <span aria-hidden>✓</span>}
         </li>
@@ -120,9 +120,9 @@ export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>
   );
 }
 
-export function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+export function Section({ title, right, children, id }: { title: string; right?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section className="rounded-xl border border-border bg-card">
+    <section id={id} className="rounded-xl border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <h3 className="text-sm font-semibold">{title}</h3>
         {right && <div className="ml-auto text-xs text-muted-foreground">{right}</div>}

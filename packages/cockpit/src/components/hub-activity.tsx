@@ -109,7 +109,7 @@ function HunterPanel() {
         <ul className="space-y-1.5 text-sm">
           {hunt.findings.map((f, i) => (
             <li key={f.id ?? i} className="flex flex-wrap items-center gap-1.5">
-              <Badge variant={f.severity === "high" || f.severity === "critical" ? "destructive" : "outline"} className="text-[10px]">{f.severity ?? "?"}</Badge>
+              <Badge variant={f.severity === "high" || f.severity === "critical" ? "destructive" : "outline"} className="text-xs">{f.severity ?? "?"}</Badge>
               <span className="min-w-0 flex-1">{f.title}</span>
               {f.disposition && <span className="text-xs text-muted-foreground">{f.disposition}</span>}
             </li>
@@ -163,7 +163,7 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
           <>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[44rem] text-sm">
-                <thead className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <tr><th className="w-28 pb-2 font-medium">Quando</th><th className="w-44 pb-2 font-medium">Agente</th><th className="pb-2 font-medium">O quê</th><th className="w-56 pb-2 font-medium">Alvo</th><th className="w-24 pb-2 font-medium">Resultado</th></tr>
                 </thead>
                 <tbody>
@@ -171,9 +171,9 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
                     <tr key={r.key} className={`border-t border-border align-top ${fresh.has(r.key) ? "anim-row" : ""}`}>
                       <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(r.ts)}</td>
                       <td className="py-2 pr-3"><span className="flex items-center gap-2 text-xs">{r.agent ? <AgentAvatar agent={r.agent} now={r.component ?? r.page} /> : <span className="size-6" />}{r.agent ? personaName(r.agent) : "—"}</span></td>
-                      <td className="py-2 pr-3"><Badge variant="outline" className="mr-1.5 text-[10px]">{r.type}</Badge><span className="break-words">{r.what}</span>{r.n > 1 && <span className="ml-1 text-xs text-muted-foreground">×{r.n}</span>}</td>
-                      <td className="py-2 pr-3"><span className="flex flex-wrap gap-1">{r.component && <Badge variant="outline" className="font-mono text-[10px]">{r.component}</Badge>}{r.page && <span className="font-mono text-[11px] text-muted-foreground">{r.page}</span>}</span></td>
-                      <td className="py-2 text-xs">{r.result ? <span className={r.result.ok ? "text-success" : "text-destructive"}>{r.result.text}</span> : <span className="text-muted-foreground">{r.type === "agent-start" ? "em andamento" : ""}</span>}</td>
+                      <td className="py-2 pr-3"><Badge variant="outline" className="mr-1.5 text-xs">{r.type}</Badge><span className="break-words">{r.what}</span>{r.n > 1 && <span className="ml-1 text-xs text-muted-foreground">×{r.n}</span>}</td>
+                      <td className="py-2 pr-3"><span className="flex flex-wrap gap-1">{r.component && <Badge variant="outline" className="font-mono text-xs">{r.component}</Badge>}{r.page && <span className="font-mono text-xs text-muted-foreground">{r.page}</span>}</span></td>
+                      <td className="py-2 text-xs">{r.result ? <span className={r.result.ok ? "text-tone-ok" : "text-tone-bad"}>{r.result.text}</span> : <span className="text-muted-foreground">{r.type === "agent-start" ? "em andamento" : ""}</span>}</td>
                     </tr>
                   ))}
                 </tbody>

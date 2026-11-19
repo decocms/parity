@@ -6,12 +6,12 @@ export { measureComponents };
 
 /** The one place the segment names and colours live: tile, bar and lens all read it. */
 export const SEGMENTS: Array<{ key: Segment; label: string; cls: string }> = [
-  { key: "identical", label: "verified identical", cls: "bg-success" },
-  { key: "unmeasured", label: "ported, not measured", cls: "bg-chart-1" },
-  { key: "differs", label: "differs", cls: "bg-destructive" },
-  { key: "accepted", label: "accepted (as-is / upgrade)", cls: "bg-warning" },
-  { key: "dismissed", label: "skipped / vanished", cls: "bg-muted-foreground/40" },
-  { key: "notStarted", label: "not started", cls: "bg-border" },
+  { key: "identical", label: "idêntico verificado", cls: "bg-success" },
+  { key: "unmeasured", label: "portado, sem medição", cls: "bg-chart-1" },
+  { key: "differs", label: "difere", cls: "bg-destructive" },
+  { key: "accepted", label: "aceito (como está / atualização)", cls: "bg-warning" },
+  { key: "dismissed", label: "dispensado / sumiu", cls: "bg-muted-foreground/40" },
+  { key: "notStarted", label: "não iniciado", cls: "bg-border" },
 ];
 
 /** Library rows with the live `status` events laid over their status, as `ProgressRow`s. */

@@ -3,9 +3,10 @@ import { Badge } from "@ui/components/badge.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import type { HubEvent, HubOverview, LibComponent, PlanOverview } from "../lib/hub.ts";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
-import { Empty, SplitBar } from "./hub-parts.tsx";
+import { Empty, SplitBar, StatusChip } from "./hub-parts.tsx";
+import { statusTone, statusWord } from "../lib/strings.ts";
 
-const VERDICT: Record<string, string> = { pass: "text-success", fail: "text-destructive", inconclusive: "text-muted-foreground" };
+const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone-bad", inconclusive: "text-muted-foreground" };
 
 /** Two rulers, said on every card: the page's own gate, and how much of its components was measured. */
 const RULERS = "Página: o gate da página inteira passou (status da página). Componentes: quantos dos componentes desta página foram medidos contra a produção e saíram idênticos. Uma página pode estar pronta com poucos componentes medidos.";
@@ -21,7 +22,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen }: { plan: Plan
       return { ...p, measure: measureComponents(mine) };
     });
   }, [plan, library, events]);
-  if (!rows.length) return <Empty>No pages in the plan yet.</Empty>;
+  if (!rows.length) return <Empty>O plano ainda não tem páginas.</Empty>;
   const sel = open ? rows.find((r) => r.path === open) : null;
   if (sel) return <PageDetail page={sel} plan={plan} library={library} events={events} hub={hub ?? null} onBack={() => setOpen(null)} onSide={() => onOpen(sel.path)} />;
   return (
@@ -31,8 +32,8 @@ export function PagesScreen({ plan, library, events, hub, onOpen }: { plan: Plan
           <button type="button" onClick={() => setOpen(r.path)} className="w-full rounded-xl border border-border bg-card p-3 text-left hover:bg-accent/40">
             <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate font-mono text-sm">{r.path}</span>
-              <Badge variant="outline" className="text-[10px]">{r.kind}</Badge>
-              <Badge variant={r.status === "done" ? "success" : "outline"} className="text-[10px]">{r.status}</Badge>
+              <Badge variant="outline" className="text-xs">{r.kind}</Badge>
+              <StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip>
             </div>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -63,9 +64,9 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={onBack} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent">← pages</button>
+        <button type="button" onClick={onBack} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent">← páginas</button>
         <span className="min-w-0 flex-1 truncate font-mono text-sm">{page.path}</span>
-        <Badge variant="outline" className="text-[10px]">{page.kind}</Badge>
+        <Badge variant="outline" className="text-xs">{page.kind}</Badge>
         <button type="button" onClick={onSide} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground">ver lado a lado</button>
       </div>
       <section className="rounded-xl border border-border bg-card p-4 text-sm">
@@ -76,15 +77,15 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
       </section>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full min-w-[30rem] text-sm">
-          <thead className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-            <tr><th className="px-3 py-2 font-medium">Component</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Last verdict</th><th className="px-3 py-2 font-medium">Measured</th></tr>
+          <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+            <tr><th className="px-3 py-2 font-medium">Componente</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Último veredito</th><th className="px-3 py-2 font-medium">Medido em</th></tr>
           </thead>
           <tbody>
             {mine.map(({ c, r }) => (
               <tr key={c.name} className="border-t border-border">
                 <td className="px-3 py-1.5 font-mono text-xs">{c.name}</td>
-                <td className="px-3 py-1.5"><Badge variant={r.status === "done" ? "success" : "outline"} className="text-[10px]">{r.status}</Badge></td>
-                <td className={`px-3 py-1.5 text-xs ${VERDICT[String(r.verdict)] ?? "text-muted-foreground"}`}>{r.verdict ?? "not measured"}</td>
+                <td className="px-3 py-1.5"><StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip></td>
+                <td className={`px-3 py-1.5 text-xs ${VERDICT[String(r.verdict)] ?? "text-muted-foreground"}`}>{r.verdict ? ({ pass: "idêntico", fail: "difere", inconclusive: "inconclusivo" } as Record<string, string>)[r.verdict] ?? r.verdict : "sem medição"}</td>
                 <td className="px-3 py-1.5 text-xs text-muted-foreground">{at.get(c.name)?.slice(0, 16).replace("T", " ") ?? "—"}</td>
               </tr>
             ))}

@@ -11,26 +11,15 @@
 import type { HubEvent } from "./fold.ts";
 import { foldActive, foldStatuses } from "./fold.ts";
 import type { LibComponent, OwnerTask, PrState } from "./hub.ts";
+import { S } from "./strings.ts";
 
 export const LANES = ["triage", "todo", "in_progress", "in_review", "done"] as const;
 export type Lane = (typeof LANES)[number];
 
-export const LANE_LABEL: Record<Lane, string> = {
-  triage: "Backlog",
-  todo: "To do",
-  in_progress: "In progress",
-  in_review: "In review",
-  done: "Done",
-};
+export const LANE_LABEL: Record<Lane, string> = S.board.lane;
 
 /** What a lane is for, in a sentence (Studio's `columnSentence`, restated for a migration). */
-export const LANE_GUIDE: Record<Lane, string> = {
-  triage: "Found but not decided on yet: hunter findings and deferred owner tasks.",
-  todo: "Scoped and waiting for an agent.",
-  in_progress: "An agent is porting or fixing it, or it measured as not matching.",
-  in_review: "Built; waiting for a measurement to confirm it.",
-  done: "Settled: verified, or accepted as-is / as an upgrade.",
-};
+export const LANE_GUIDE: Record<Lane, string> = S.board.laneGuide;
 
 export type CardType = "component" | "task" | "hunter";
 export type Priority = "urgent" | "high" | "medium" | "low";
@@ -39,7 +28,11 @@ export interface BoardCard {
   id: string;
   kind: CardType;
   title: string;
+  /** What the card API resolves it by: the queue id (the title can be truncated here), else the title. */
+  ref: string;
   lane: Lane;
+  /** The raw status key for the one chip vocabulary (`statusWord`/`statusTone` in strings.ts). */
+  status?: string;
   /** Why it is in `done` without being verified, or what is wrong with it. */
   badge?: "verified" | "as-is" | "upgrade" | "failed" | "deferred" | "PR";
   badgeText?: string;
@@ -154,8 +147,11 @@ export function buildCards(input: BoardInput): BoardCard[] {
       id: `c:${c.name}`,
       kind: "component",
       title: c.name,
+      ref: c.name,
       lane,
       badge,
+      // A badge already says verified / as-is / upgrade / failed; without one, say where it stands.
+      status: badge ? undefined : agents.length ? "working" : lane === "in_review" ? "ported" : s?.status ?? c.status ?? "pending",
       priority: "medium",
       tags: [c.scope === "global" ? "global" : "page"],
       agents,
@@ -175,7 +171,9 @@ export function buildCards(input: BoardInput): BoardCard[] {
       id: `t:${t.id}`,
       kind: "task",
       title: t.text,
+      ref: t.text,
       lane: lane ?? "done",
+      status: t.status === "done" ? "resolved" : t.status === "in-progress" ? "in-progress" : t.status === "deferred" ? "deferred" : "queued",
       hidden: lane === null,
       badge: t.pr ? "PR" : t.status === "deferred" ? "deferred" : undefined,
       badgeText: t.pr ? `#${t.pr}` : t.reason,
@@ -195,7 +193,9 @@ export function buildCards(input: BoardInput): BoardCard[] {
       id: `h:${h.id ?? i}:${h.title.slice(0, 40)}`,
       kind: "hunter",
       title: h.title.slice(0, 160),
+      ref: h.id ?? h.title,
       lane: QUEUE_LANE[String(h.status)] ?? "triage",
+      status: h.status === "done" ? "resolved" : h.status === "deferred" ? "deferred" : h.status === "in_progress" ? "in-progress" : h.status === "in_review" ? "in_review" : "queued",
       badge: h.pr ? "PR" : undefined,
       badgeText: h.pr ? `#${h.pr}` : undefined,
       prState: h.pr ? (h.prState ?? "unknown") : undefined,
@@ -260,18 +260,18 @@ export function groupByLane(cards: BoardCard[]): Record<Lane, BoardCard[]> {
 }
 
 export const PR_CLS: Record<PrState, string> = {
-  open: "border-primary/40 text-primary",
+  open: "border-tone-info/40 text-tone-info",
   draft: "border-border bg-muted text-muted-foreground",
-  merged: "border-purple-500/40 text-purple-500",
-  closed: "border-destructive/40 text-destructive",
-  unknown: "text-muted-foreground",
+  merged: "border-tone-ok/40 text-tone-ok",
+  closed: "border-tone-bad/40 text-tone-bad",
+  unknown: "border-dashed border-border text-muted-foreground",
 };
-export const PR_WORD: Record<PrState, string> = { open: "open", draft: "draft", merged: "merged", closed: "closed without merging", unknown: "state unknown (GitHub not reachable)" };
+export const PR_WORD: Record<PrState, string> = { open: "aberto", draft: "rascunho", merged: "mergeado", closed: "fechado sem merge", unknown: "estado desconhecido (GitHub inacessível)" };
 
 /** The PR badge: colour by state, and a tooltip that says what the colour means ("PR #58 · merged 31m ago"). */
 export function prBadge(c: Pick<BoardCard, "prState" | "prUrl" | "prAt" | "badgeText">, now = Date.now()) {
   const st = c.prState ?? "unknown";
   const min = c.prAt ? Math.max(0, Math.round((now - Date.parse(c.prAt)) / 60000)) : null;
-  const when = st === "merged" && min !== null ? ` ${min < 60 ? `${min}m` : min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`} ago` : "";
+  const when = st === "merged" && min !== null ? ` há ${min < 60 ? `${min}m` : min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`}` : "";
   return { cls: PR_CLS[st], title: `PR ${c.badgeText ?? ""} · ${PR_WORD[st]}${when}`.replace("PR  ·", "PR ·"), url: c.prUrl };
 }

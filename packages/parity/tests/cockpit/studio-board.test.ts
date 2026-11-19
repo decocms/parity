@@ -132,8 +132,8 @@ describe("PR badge", () => {
     const states = ["open", "draft", "merged", "closed", "unknown"] as const;
     const cls = states.map((prState) => prBadge({ prState, badgeText: "#58", prAt: "2026-01-01T00:29:00Z" }, now).cls);
     expect(new Set(cls).size).toBe(5);
-    expect(prBadge({ prState: "merged", badgeText: "#58", prAt: "2026-01-01T00:29:00Z" }, now).title).toBe("PR #58 · merged 31m ago");
-    expect(prBadge({ badgeText: "#58" }, now).title).toContain("unknown");
+    expect(prBadge({ prState: "merged", badgeText: "#58", prAt: "2026-01-01T00:29:00Z" }, now).title).toBe("PR #58 · mergeado há 31m");
+    expect(prBadge({ badgeText: "#58" }, now).title).toContain("desconhecido");
   });
   it("reaches the board card from the queue, and an owner task borrows the state of the same PR", () => {
     const cards = buildCards({

@@ -24,7 +24,6 @@ import {
   SearchMd,
   Zap,
 } from "@untitledui/icons";
-import { Badge } from "@ui/components/badge.tsx";
 import {
   type BoardCard,
   type CardType,
@@ -39,35 +38,37 @@ import {
   prBadge,
 } from "../lib/studio-board.ts";
 import { AgentAvatar } from "./agent-avatar.tsx";
-import { Empty, hscroll } from "./hub-parts.tsx";
+import { Skeleton, StatusChip, hscroll } from "./hub-parts.tsx";
+import { S, statusTone, statusWord } from "../lib/strings.ts";
 
 /** Lane header glyphs, as Studio's STATUS_CONFIG. */
 const LANE_VISUAL: Record<Lane, { Icon: typeof Circle; cls: string }> = {
   triage: { Icon: AlertCircle, cls: "text-muted-foreground" },
   todo: { Icon: Circle, cls: "text-muted-foreground" },
   in_progress: { Icon: Loading02, cls: "text-primary" },
-  in_review: { Icon: Eye, cls: "text-warning" },
-  done: { Icon: CheckCircle, cls: "text-success" },
+  in_review: { Icon: Eye, cls: "text-tone-warn" },
+  done: { Icon: CheckCircle, cls: "text-tone-ok" },
 };
 
 const TYPE_ICON: Record<CardType, { Icon: typeof Circle; label: string }> = {
-  component: { Icon: Columns03, label: "Component" },
-  task: { Icon: Zap, label: "Owner task" },
-  hunter: { Icon: AlertOctagon, label: "Hunter finding" },
+  component: { Icon: Columns03, label: S.board.type.component },
+  task: { Icon: Zap, label: S.board.type.task },
+  hunter: { Icon: AlertOctagon, label: S.board.type.hunter },
 };
 
 const PRIORITY_ICON = {
-  urgent: { Icon: AlertOctagon, cls: "text-destructive" },
-  high: { Icon: ArrowNarrowUp, cls: "text-warning" },
+  urgent: { Icon: AlertOctagon, cls: "text-tone-bad" },
+  high: { Icon: ArrowNarrowUp, cls: "text-tone-warn" },
   medium: { Icon: Equal, cls: "text-muted-foreground" },
   low: { Icon: ArrowNarrowDown, cls: "text-muted-foreground" },
 } as const;
 
-const PILL = "inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground";
+const PRIORITY_TONE = { urgent: "bad", high: "bad", medium: "warn", low: "neutral" } as const;
+const PILL = "inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground";
 
 /** The agent on a card, as Studio's assignee avatar: the persona's face. */
 function Agents({ agents, card }: { agents: string[]; card: string }) {
-  if (!agents.length) return <span className="size-5 rounded-full border border-dashed border-border" title="No agent on it" />;
+  if (!agents.length) return <span className="size-5 rounded-full border border-dashed border-border" title={S.board.noAgent} />;
   return (
     <span className="flex -space-x-1.5">
       {agents.slice(0, 3).map((a, i) => (
@@ -77,43 +78,36 @@ function Agents({ agents, card }: { agents: string[]; card: string }) {
   );
 }
 
-const BADGE: Record<NonNullable<BoardCard["badge"]>, { cls: string; label: string }> = {
-  verified: { cls: "border-success/40 text-success", label: "verified" },
-  "as-is": { cls: "border-warning/40 text-warning", label: "as-is" },
-  upgrade: { cls: "border-primary/40 text-primary", label: "upgrade" },
-  failed: { cls: "border-destructive/40 text-destructive", label: "failed check" },
-  deferred: { cls: "border-warning/40 text-warning", label: "deferred" },
-  PR: { cls: "border-success/40 text-success", label: "PR" },
-};
+/** The card's badge, in the one chip vocabulary (StatusChip + statusWord/statusTone). A PR takes its colour from GitHub's state and opens the PR. */
+const BADGE_STATUS: Record<NonNullable<BoardCard["badge"]>, string> = { verified: "verified", "as-is": "as-is", upgrade: "upgrade", failed: "failed", deferred: "deferred", PR: "merged" };
 
-/** The PR badge is coloured by the PR's state and opens the PR; the other badges are labels. */
-function BadgeView({ c, b }: { c: BoardCard; b: { cls: string; label: string } }) {
-  if (c.badge !== "PR") return <Badge variant="outline" className={`text-[10px] ${b.cls}`} title={c.badgeText}>{b.label}</Badge>;
+function BadgeView({ c }: { c: BoardCard }) {
+  if (c.badge !== "PR") {
+    const k = BADGE_STATUS[c.badge as NonNullable<BoardCard["badge"]>];
+    return <StatusChip tone={statusTone(k)} title={c.badgeText}>{statusWord(k)}</StatusChip>;
+  }
   const p = prBadge(c);
   return (
-    <Badge
-      variant="outline"
-      className={`text-[10px] ${p.cls} ${p.url ? "cursor-pointer hover:underline" : ""}`}
-      title={p.title}
+    <span
       data-pr-state={c.prState ?? "unknown"}
       onClick={p.url ? (e) => { e.stopPropagation(); window.open(p.url, "_blank", "noopener"); } : undefined}
+      className={p.url ? "cursor-pointer hover:underline" : undefined}
     >
-      {b.label}{c.badgeText ? ` ${c.badgeText}` : ""}
-    </Badge>
+      <StatusChip tone="neutral" toneClass={p.cls} title={p.title}>PR{c.badgeText ? ` ${c.badgeText}` : ""}</StatusChip>
+    </span>
   );
 }
 
 function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) {
   const T = TYPE_ICON[c.kind];
   const P = PRIORITY_ICON[c.priority];
-  const b = c.badge ? BADGE[c.badge] : null;
   const attention = c.badge === "failed";
   // Every card opens: queue cards (upgrade batches, hunter findings, drift) resolve in the hub too.
   const Wrap = onOpen ? "button" : "div";
   return (
     <Wrap
       data-card-id={c.id}
-      {...(Wrap === "button" ? { type: "button" as const, onClick: () => onOpen?.(c), "aria-label": `Open ${c.title}` } : {})}
+      {...(Wrap === "button" ? { type: "button" as const, onClick: () => onOpen?.(c), "aria-label": S.board.open(c.title) } : {})}
       className={`group relative flex w-full shrink-0 flex-col gap-3 rounded-xl px-3.5 pt-3.5 pb-2.5 text-left ${
         attention ? "bg-destructive/5 shadow-edge-destructive" : "bg-card shadow-edge surface-interactive"
       }`}
@@ -122,9 +116,15 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
         <span className={`min-w-0 flex-1 text-[14px] font-[450] leading-snug line-clamp-2 wrap-anywhere ${c.kind === "component" ? "font-mono text-[13px]" : ""}`} title={c.title}>
           {c.title}
         </span>
-        {c.agents.length > 0 && <Loading02 className="size-3.5 shrink-0 animate-spin text-primary" aria-label="agent running" />}
+        {c.agents.length > 0 && <Loading02 className="size-3.5 shrink-0 animate-spin text-primary" aria-label={S.board.agentRunning} />}
       </div>
-      {c.stale && <span className="text-[11px] text-warning" data-stale={c.stale}>fila desatualizada: {c.stale}</span>}
+      {c.stale && <span className="text-xs text-tone-warn" data-stale={c.stale}>{S.board.staleQueue(c.stale)}</span>}
+      {(c.status || c.kind === "hunter") && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {c.kind === "hunter" && <StatusChip tone={PRIORITY_TONE[c.priority]}>{S.board.priority[c.priority]}</StatusChip>}
+          {c.status && <StatusChip tone={statusTone(c.status)}>{statusWord(c.status)}</StatusChip>}
+        </div>
+      )}
       {c.tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {c.tags.slice(0, 3).map((t) => <span key={t} className={PILL}>{t}</span>)}
@@ -133,8 +133,8 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
       )}
       <div className="flex items-center gap-2 text-muted-foreground">
         <T.Icon className="size-3.5" aria-label={T.label} />
-        <P.Icon className={`size-3.5 ${P.cls}`} aria-label={`${c.priority} priority`} />
-        {b && <BadgeView c={c} b={b} />}
+        <P.Icon className={`size-3.5 ${P.cls}`} aria-label={S.board.priority[c.priority]} />
+        {c.badge && <BadgeView c={c} />}
         <span className="ml-auto"><Agents agents={c.agents} card={c.title} /></span>
       </div>
     </Wrap>
@@ -162,19 +162,19 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
             {by[l].map((c) => {
               const T = TYPE_ICON[c.kind];
               const P = PRIORITY_ICON[c.priority];
-              const b = c.badge ? BADGE[c.badge] : null;
               return (
                 <li key={c.id} onClick={onOpen ? () => onOpen(c) : undefined} className={`flex items-center gap-2 px-3 py-2 text-sm ${onOpen ? "cursor-pointer hover:bg-accent/40" : ""}`}>
                   <T.Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={T.label} />
                   <span className={`min-w-0 flex-1 truncate ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
-                  {b && <BadgeView c={c} b={b} />}
+                  {c.status && <StatusChip tone={statusTone(c.status)}>{statusWord(c.status)}</StatusChip>}
+                  {c.badge && <BadgeView c={c} />}
                   <P.Icon className={`size-3.5 shrink-0 ${P.cls}`} />
                   <Agents agents={c.agents} card={c.title} />
                 </li>
               );
             })}
-            {!by[l].length && <li className="px-3 py-2 text-xs text-muted-foreground/60">—</li>}
+            {!by[l].length && <li className="px-3 py-2 text-xs text-muted-foreground">—</li>}
           </ul>
         </section>
       ))}
@@ -184,7 +184,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
 
 const TYPE_CHIPS: CardType[] = ["component", "task", "hunter"];
 
-export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard[]; pages: string[]; agents: string[]; onOpen?: (c: BoardCard) => void }) {
+export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: BoardCard[]; pages: string[]; agents: string[]; onOpen?: (c: BoardCard) => void; loading?: boolean }) {
   const [f, setF] = useState<Filters>(emptyFilters);
   const [view, setView] = useState<"board" | "list">("board");
   const [lane, setLane] = useState<Lane>("todo");
@@ -221,7 +221,20 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
       if (!types.delete(t)) types.add(t);
       return { ...p, types };
     });
-  if (!cards.length) return <Empty>Nothing on the board yet.</Empty>;
+  // While the queue is still being read an empty board is "not here yet", not "nothing": skeleton lanes, never a result.
+  if (!cards.length && loading)
+    return (
+      <div className="grid gap-3 p-3 md:grid-cols-5" aria-busy aria-label={S.board.loading}>
+        {LANES.map((l) => <div key={l} className="space-y-2"><Skeleton className="h-5 w-24" /><Skeleton className="h-20" /><Skeleton className="h-20" /></div>)}
+      </div>
+    );
+  if (!cards.length)
+    return (
+      <div className="mx-auto max-w-md p-8 text-center">
+        <p className="text-sm font-medium">{S.board.empty}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{S.board.emptyWhy}</p>
+      </div>
+    );
   return (
     <div className="flex flex-col md:min-h-0 md:flex-1">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
@@ -230,37 +243,37 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
           <input
             value={f.search}
             onChange={(e) => setF({ ...f, search: e.target.value })}
-            placeholder="Search"
-            aria-label="Search the board"
-            className="h-8 w-full rounded-lg border border-input bg-background pr-2 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/20"
+            placeholder={S.board.search}
+            aria-label={S.board.searchAria}
+            className="h-8 w-full rounded-lg border border-input max-md:h-11 bg-background pr-2 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/20"
           />
         </label>
-        <div className="flex gap-1" role="group" aria-label="Card types">
+        <div className="flex gap-1" role="group" aria-label={S.board.types}>
           {TYPE_CHIPS.map((t) => (
-            <button key={t} type="button" aria-pressed={f.types.has(t)} onClick={() => toggleType(t)} className={`rounded-full border px-2.5 py-1 text-xs ${f.types.has(t) ? "border-primary/50 bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
+            <button key={t} type="button" aria-pressed={f.types.has(t)} onClick={() => toggleType(t)} className={`rounded-full border px-2.5 py-1 text-xs max-md:min-h-11 ${f.types.has(t) ? "border-primary/50 bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
               {TYPE_ICON[t].label}
             </button>
           ))}
         </div>
-        <select value={f.page} onChange={(e) => setF({ ...f, page: e.target.value })} aria-label="Page" className="h-8 max-w-[40vw] rounded-lg border border-input bg-background px-2 font-mono text-xs">
-          <option value="">All pages</option>
+        <select value={f.page} onChange={(e) => setF({ ...f, page: e.target.value })} aria-label={S.board.page} className="h-8 max-md:h-11 max-w-[40vw] rounded-lg border border-input bg-background px-2 font-mono text-xs">
+          <option value="">{S.board.allPages}</option>
           {pages.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
         {agents.length > 0 && (
-          <select value={f.agent} onChange={(e) => setF({ ...f, agent: e.target.value })} aria-label="Agent" className="h-8 rounded-lg border border-input bg-background px-2 text-xs">
-            <option value="">Any agent</option>
+          <select value={f.agent} onChange={(e) => setF({ ...f, agent: e.target.value })} aria-label={S.board.agent} className="h-8 max-md:h-11 rounded-lg border border-input bg-background px-2 text-xs">
+            <option value="">{S.board.anyAgent}</option>
             {agents.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         )}
         {hiddenCount > 0 && (
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <input type="checkbox" checked={f.showHidden} onChange={(e) => setF({ ...f, showHidden: e.target.checked })} />
-            skipped ({hiddenCount})
+            {S.board.skipped(hiddenCount)}
           </label>
         )}
-        <div className="ml-auto flex rounded-lg bg-muted p-0.5" role="tablist" aria-label="View">
+        <div className="ml-auto flex rounded-lg bg-muted p-0.5" role="tablist" aria-label={S.board.view}>
           {(["board", "list"] as const).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`rounded-md px-2.5 py-1 text-xs capitalize ${view === v ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}>{v}</button>
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`rounded-md px-2.5 py-1 text-xs ${view === v ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}>{v === "board" ? S.board.viewBoard : S.board.viewList}</button>
           ))}
         </div>
       </div>
@@ -270,9 +283,9 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
       ) : (
         <>
           {/* Phone: one lane per screen width, swiped between with scroll-snap; the tabs follow and jump. */}
-          <div ref={hscroll} className="hscroll sticky top-0 z-10 flex gap-1 border-b border-border bg-background px-2 py-1.5 md:hidden" role="tablist" aria-label="Lanes">
+          <div ref={hscroll} className="hscroll sticky top-0 z-10 flex gap-1 border-b border-border bg-background px-2 py-1.5 md:hidden" role="tablist" aria-label={S.board.lanes}>
             {LANES.map((l, i) => (
-              <button key={l} type="button" role="tab" aria-selected={lane === l} onClick={() => lanesRef.current?.scrollTo({ left: i * lanesRef.current.clientWidth, behavior: "smooth" })} className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${lane === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
+              <button key={l} type="button" role="tab" aria-selected={lane === l} onClick={() => lanesRef.current?.scrollTo({ left: i * lanesRef.current.clientWidth, behavior: "smooth" })} className={`shrink-0 rounded-full px-2.5 py-1 text-xs max-md:min-h-11 ${lane === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
                 {LANE_LABEL[l]} <span className="font-mono">{by[l].length}</span>
               </button>
             ))}
@@ -293,7 +306,7 @@ export function StudioBoard({ cards, pages, agents, onOpen }: { cards: BoardCard
                 <div className="hidden md:block"><LaneHeader lane={l} n={by[l].length} /></div>
                 <div className="flex flex-col gap-2 md:rounded-2xl md:bg-muted/40 md:p-2">
                   {by[l].map((c) => <Card key={c.id} c={c} onOpen={onOpen} />)}
-                  {!by[l].length && <p className="px-1 py-3 text-center text-xs text-muted-foreground/60">Nothing here</p>}
+                  {!by[l].length && <p className="px-1 py-3 text-center text-xs text-muted-foreground">{S.board.nothingHere}</p>}
                 </div>
               </div>
             ))}

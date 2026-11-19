@@ -6,6 +6,7 @@ import { type HubEvent, type LibComponent, type OwnerTask, type Preview, addTask
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { ComparePanes, type TaskPick } from "./compare-panes.tsx";
 import { DesignPane, useDesignPages } from "./design-pane.tsx";
+import { S } from "../lib/strings.ts";
 import { Empty } from "./hub-parts.tsx";
 
 const join = (origin: string, path: string) => {
@@ -25,8 +26,8 @@ function Existing({ name, library, events, tasks }: { name: string; library: Lib
     <div className="rounded-lg border border-border bg-muted/40 p-2 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-mono">{name}</span>
-        {status && <Badge variant="outline" className="text-[10px]">{status}</Badge>}
-        {agents.map((a, i) => <Badge key={i} variant="warning" className="text-[10px]">{a} working</Badge>)}
+        {status && <Badge variant="outline" className="text-xs">{status}</Badge>}
+        {agents.map((a, i) => <Badge key={i} variant="warning" className="text-xs">{a} working</Badge>)}
       </div>
       {mine.length > 0 && (
         <ul className="mt-1.5 space-y-0.5">
@@ -80,13 +81,13 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
         <h3 className="text-sm font-semibold">Create task</h3>
         <button type="button" onClick={onClose} className="ml-auto text-xs text-muted-foreground hover:text-foreground">close</button>
       </div>
-      <div className="text-[11px] text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         clicked on <b>{draft.side}</b> · {draft.device} · <span className="font-mono">{page}</span>
         <div className="truncate font-mono" title={draft.selector}>{draft.selector}</div>
       </div>
       <label className="text-xs">
         Component{" "}
-        {draft.resolved ? <span className="text-success">resolved by {draft.resolved.by}</span> : <span className="text-warning">click was outside every component — pick one or leave none</span>}
+        {draft.resolved ? <span className="text-tone-ok">resolved by {draft.resolved.by}</span> : <span className="text-tone-warn">click was outside every component — pick one or leave none</span>}
         <select value={component} onChange={(e) => setComponent(e.target.value)} className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1 font-mono text-xs">
           <option value="">(no component)</option>
           {library.filter((c) => !c.pages.length || c.pages.includes(page) || c.scope === "global").map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
@@ -95,7 +96,7 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
       {component && <Existing name={component} library={library} events={events} tasks={tasks} />}
       <div className="text-xs">
         {draft.shot.state === "taking" && <span className="text-muted-foreground">Taking a screenshot of both sides…</span>}
-        {draft.shot.state === "failed" && <span className="text-warning">No screenshot ({draft.shot.error}) — the task still works without it.</span>}
+        {draft.shot.state === "failed" && <span className="text-tone-warn">No screenshot ({draft.shot.error}) — the task still works without it.</span>}
         {draft.shot.state === "ok" && <img src={shotUrl(draft.shot.path)} alt="both sides" className="max-h-40 w-full rounded-md border border-border object-contain" />}
       </div>
       <textarea
@@ -105,16 +106,18 @@ function TaskPanel({ draft, page, prodUrl, candUrl, library, events, tasks, onDo
         aria-label="Task text"
         className="h-24 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20"
       />
-      {err && <p className="text-xs text-destructive">{err}</p>}
+      {err && <p className="text-xs text-tone-bad">{err}</p>}
       <Button variant="brand" size="sm" disabled={!text.trim() || busy || draft.shot.state === "taking"} onClick={submit}>
         {busy ? "Sending…" : "Create task"}
       </Button>
-      <p className="text-[10px] text-muted-foreground">Goes to the run's inbox; the orchestrator decides when and reports back under Tasks. prod {prodUrl ? new URL(prodUrl).host : "none (design)"} · cand {new URL(candUrl).host}</p>
+      <p className="text-xs text-muted-foreground">Goes to the run's inbox; the orchestrator decides when and reports back under Tasks. prod {prodUrl ? new URL(prodUrl).host : "none (design)"} · cand {new URL(candUrl).host}</p>
     </aside>
   );
 }
 
-export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, events, tasks, onTaskCreated }: {
+export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, events, tasks, onTaskCreated, runStatus }: {
+  /** The run's state, to say WHY there is no preview (a stopped run starts none). */
+  runStatus?: string;
   /** Scroll both panes to this selector (from a card's "Open in side by side"). */
   focus?: string | null;
   prodUrl: string | null;
@@ -165,19 +168,28 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
   );
 
   // Only when there is neither a production site nor a design is there nothing to compare against.
-  if (!prodUrl && !hasDesign) return <Empty>The hub has no production URL or design file to compare against.</Empty>;
+  if (!prodUrl && !hasDesign) return <Empty>{S.side.noSources}</Empty>;
+  if (!pages.length)
+    return (
+      <div className="mx-auto max-w-md p-8 text-center">
+        <p className="text-sm font-medium">{S.side.noPages}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{S.side.noPagesTodo}</p>
+      </div>
+    );
   if (!candUrl)
     return (
-      <div className="p-6 text-center text-sm text-muted-foreground">
-        <p>nenhum preview do candidato rodando agora</p>
-        <button type="button" onClick={onRescan} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">Procurar de novo</button>
+      <div className="mx-auto max-w-md p-8 text-center">
+        <p className="text-sm font-medium">{S.side.noPreview}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{S.side.why}{runStatus === "stopped" || runStatus === "paused" ? ` ${S.side.whyStopped}` : ""}</p>
+        <p className="mt-2 text-sm">{S.side.todo}</p>
+        <Button variant="outline" data-tap className="mt-4" onClick={onRescan}>{S.side.rescan}</Button>
       </div>
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          Page
+          Página
           <select value={page} onChange={(e) => onPage(e.target.value)} className="max-w-[60vw] rounded-md border border-input bg-background px-2 py-1 font-mono text-xs text-foreground">
             {pages.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
@@ -189,7 +201,7 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
           </select>
         </label>
         <button type="button" onClick={() => { onRescan(); setNonce((n) => n + 1); }} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent" title="Recarrega os dois painéis">↻ Recarregar</button>
-        <span className="ml-auto hidden text-[11px] text-muted-foreground sm:block">Press Annotate, then click an element</span>
+        <span className="ml-auto hidden text-xs text-muted-foreground sm:block">Toque em Anotar e clique em um elemento</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">

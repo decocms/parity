@@ -49,3 +49,25 @@
 @keyframes loopPulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.2);opacity:0}}
 :root{--loop-ok:#16a34a}
 .dark{--loop-ok:#4ade80}
+
+/* Accessibility floor (pass 2), measured on these very values in tests/cockpit/contrast.test.ts.
+   The design system's `muted-foreground` clears 4.5:1 in both modes; what did not were the status
+   colours used as 12px text (dark `destructive` is 4.4:1 on a card, light `warning` / `chart-*` are
+   ~3:1 on white) and the `/60` opacity tints put on top of it. */
+/* Text tones for chips: the fill colours (`success`, `chart-1`…) are too light on white / too dark on
+   the dark surface to carry 12px text, so text has its own pair per mode. */
+:root { --tone-ok: oklch(0.45 0.15 150); --tone-warn: oklch(0.52 0.13 70); --tone-info: oklch(0.45 0.17 289); --tone-bad: oklch(0.5 0.2 27); }
+.dark { --tone-ok: oklch(0.72 0.17 150); --tone-warn: oklch(0.75 0.15 70); --tone-info: oklch(0.73 0.15 289); --tone-bad: oklch(0.7 0.19 27); }
+@theme inline {
+  --color-tone-ok: var(--tone-ok);
+  --color-tone-warn: var(--tone-warn);
+  --color-tone-info: var(--tone-info);
+  --color-tone-bad: var(--tone-bad);
+}
+/* Keyboard focus is visible on everything that takes it, including the custom buttons and tabs. */
+:where(button, a, summary, [role="tab"], [role="link"], [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+/* Phone: a thumb target is 44px. Chips and inline text links keep their size; controls do not. */
+@media (max-width: 767px) {
+  header button, header a, nav[aria-label="screens"] button, [role="tab"], [data-tap] { min-height: 44px; }
+  header button, header a { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
