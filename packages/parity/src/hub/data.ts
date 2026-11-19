@@ -122,7 +122,7 @@ const HALT_SENTENCES: Record<string, string> = {
   "waiting-owner": "waiting for the owner",
   ci: "waiting for CI",
   crash: "no session is running",
-  stuck: "travado: um agente não termina e nada avança",
+  stuck: "stuck: an agent never finishes and nothing moves",
   unknown: "stopped for a reason nobody recorded",
 };
 

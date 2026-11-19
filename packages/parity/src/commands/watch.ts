@@ -17,11 +17,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { launchQueueSync } from "../hub/queue-sync-launch.ts";
+import { runningAgents } from "../hub/data.ts";
 import { readDiskCache } from "../hub/pr-state.ts";
 import {
   type HaltReason,
   isProgress,
-  isStop,
   closeReasons,
   endHalt,
   haltIntervals,
@@ -328,9 +328,9 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
     note("no migration.json: cannot tell a crash from a finished run");
   }
 
-  const open = (reason: HaltReason, detail?: string) => {
+  const open = (reason: HaltReason, detail?: string, since?: number) => {
     if (openHalts(readEvents(dir)).some((h) => h.reason === reason)) return;
-    startHalt(dir, reason, { detail });
+    startHalt(dir, reason, { detail, since });
     res.opened.push(reason);
   };
   const close = (reasons: string[], detail?: string) =>
@@ -392,19 +392,22 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   // (a foreground server, an unbounded wait loop) keeps them coming for hours, so "agents in
   // flight and nothing moving" is its own halt.
   const log = readEvents(dir);
-  const stopped = new Set(log.filter(isStop).map((e) => e.id));
-  const inFlight = log.filter((e) => e.type === "agent-start" && e.id && !stopped.has(e.id));
-  if (inFlight.length && openHalts(log).length === 0) {
+  // Only agents of the LIVE session count (`runningAgents`): a start whose session died with a usage
+  // limit or crash never got its stop, and would read as "stuck" forever. No live session, or a
+  // finished run, is not stuck either; that is `crash`'s or nobody's business.
+  const inFlight = runningAgents(log, now).running;
+  if (inFlight.length && phase !== "done" && deps.live(target) !== false && openHalts(log).length === 0) {
     const lastProgress = Math.max(
       0,
       ...log.filter(isProgress).map((e) => Date.parse(e.ts) || 0),
     );
-    const oldest = inFlight[0] as (typeof inFlight)[number] & { agent?: string; task?: string };
-    const since = Math.max(lastProgress, Date.parse(oldest.ts) || 0);
+    const oldest = inFlight[0] as (typeof inFlight)[number];
+    const since = Math.max(lastProgress, Date.parse(oldest.startedAt) || 0);
     if (now - since >= STUCK_MS)
       open(
         "stuck",
-        `${oldest.agent ?? "agent"} in flight ${Math.round((now - (Date.parse(oldest.ts) || now)) / 60000)} min, no progress for ${Math.round((now - since) / 60000)} min: ${oldest.task ?? "(no task recorded)"}`,
+        `${oldest.agent || "agent"} in flight ${oldest.ageMin} min, no progress for ${Math.round((now - since) / 60000)} min: ${oldest.task || "(no task recorded)"}`,
+        since,
       );
   }
 

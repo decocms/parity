@@ -254,7 +254,29 @@ describe("parity watch: stuck agents", () => {
     append(s, ev(T0 + 40 * MIN, "agent-stop", { id: "a1" }));
     run(s, deps({ at: T0 + 41 * MIN }));
     expect(openHalts(readEvents(s.dir))).toEqual([]);
-    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({ reason: "stuck", durationMs: 19 * MIN });
+    expect(readEvents(s.dir).find((e) => e.type === "halt-end")).toMatchObject({ reason: "stuck", durationMs: 40 * MIN });
+  });
+
+  it("the halt is dated from `since` (when nothing last moved), not from the minute it was noticed", () => {
+    const s = setup();
+    append(s, ev(T0, "agent-start", { id: "a1", agent: "porter", task: "t" }));
+    run(s, deps({ at: T0 + 30 * MIN }));
+    expect(openHalts(readEvents(s.dir))[0]).toMatchObject({ reason: "stuck", startMs: T0 });
+  });
+
+  it("ignores agents of a dead session, a finished run and a missing session (false-positive fixture)", () => {
+    const dead = setup();
+    append(dead, ev(T0, "agent-start", { id: "a1", session: "old", task: "t" }) + ev(T0 + 5 * MIN, "heartbeat", { session: "new" }));
+    run(dead, deps({ at: T0 + 60 * MIN }));
+    expect(openHalts(readEvents(dead.dir)).filter((h) => h.reason === "stuck")).toEqual([]);
+    const done = setup("done");
+    append(done, ev(T0, "agent-start", { id: "a1", task: "t" }));
+    run(done, deps({ at: T0 + 60 * MIN }));
+    expect(openHalts(readEvents(done.dir)).filter((h) => h.reason === "stuck")).toEqual([]);
+    const nolive = setup();
+    append(nolive, ev(T0, "agent-start", { id: "a1", task: "t" }));
+    run(nolive, deps({ at: T0 + 60 * MIN, live: () => false }));
+    expect(openHalts(readEvents(nolive.dir)).filter((h) => h.reason === "stuck")).toEqual([]);
   });
 
   it("is not stuck while progress keeps arriving, or when nothing is in flight (false-positive fixture)", () => {

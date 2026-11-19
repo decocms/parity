@@ -5,6 +5,8 @@ import { queueSync } from "../../src/commands/queue.ts";
 import { cards } from "../../src/hub/data.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { diffOverlay, mergeQueue, patchOverlay, queueOf, readOverlay } from "../../src/hub/queue-overlay.ts";
+// @ts-expect-error plain .mjs, no types
+import { mergeQueue as hookMerge } from "../../../../hooks/lib/queue-ops.mjs";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 afterEach(() => setGhRunner());
@@ -26,6 +28,30 @@ describe("queue-sync overlay", () => {
     expect(merged[1]?.pr).toBe("7,9");
     expect(merged[2]?.pr).toBe("follow-up of the old one");
     expect(mergeQueue(queue(), {})).toEqual(queue()); // no overlay: untouched
+  });
+
+  // One table, run against the package merge AND the hook's mirror (hooks/lib/queue-ops.mjs).
+  const mergeTable: Array<[string, unknown[], Record<string, unknown>, Record<string, unknown>]> = [
+    ["patch wins while migration.json is as it was", [{ id: "A", status: "todo" }], { A: { status: "done", was: { status: "todo" } } }, { status: "done" }],
+    ["a later status edit in migration.json wins", [{ id: "A", status: "todo" }], { A: { status: "done", was: { status: "in_progress" } } }, { status: "todo" }],
+    ["a later deferral wins", [{ id: "A", status: "deferred", reason: "r" }], { A: { status: "done", was: { status: "todo" } } }, { status: "deferred" }],
+    ["a later note edit wins over a note drop", [{ id: "A", note: "mine" }], { A: { note: null, was: { note: "old" } } }, { note: "mine" }],
+    ["a later pr edit replaces the linked one", [{ id: "A", pr: "9" }], { A: { pr: "7", was: { pr: null } } }, { pr: "9" }],
+    ["pr unions while unedited", [{ id: "A", pr: "5" }], { A: { pr: "6", was: { pr: "5" } } }, { pr: "5,6" }],
+    ["prUnlink removes a wrong link", [{ id: "A", pr: "5" }], { A: { pr: "5,6", prUnlink: [6] } }, { pr: "5" }],
+    ["legacy patch without was still overrides", [{ id: "A", status: "todo" }], { A: { status: "done" } }, { status: "done" }],
+  ];
+  it("recency table: the same answers from the package and the hook's mirror", () => {
+    expect(mergeTable.length).toBeGreaterThan(5);
+    for (const [name, q, ov, want] of mergeTable)
+      for (const [who, fn] of [["pkg", mergeQueue], ["hook", hookMerge as typeof mergeQueue]] as const)
+        expect((fn(q, ov as never) as Array<Record<string, unknown>>)[0], `${who}: ${name}`).toMatchObject(want);
+  });
+
+  it("diffOverlay records what migration.json held (`was`) and patchOverlay keeps the first-known per field fresh", () => {
+    const raw = [{ id: "A", status: "todo" }];
+    const after = [{ id: "A", status: "done" }];
+    expect(diffOverlay([{ id: "A", status: "todo" }], after, raw)).toEqual({ A: { status: "done", was: { status: "todo" } } });
   });
 
   it("diffOverlay captures only what changed, patchOverlay accumulates per card", () => {

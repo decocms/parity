@@ -98,7 +98,7 @@ export async function queueSync(
   // lookups used to leave `card-pr-linked` events in the log and no link on disk. Events follow
   // the write, never precede it.
   if (!opts.dryRun && linkedNow.length) {
-    patchOverlay(dir, diffOverlay(before, q));
+    patchOverlay(dir, diffOverlay(before, q, base.queue));
     for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
   }
   const all = q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo));
@@ -137,7 +137,7 @@ export async function queueSync(
       });
     }
   }
-  const patches = diffOverlay(before, q);
+  const patches = diffOverlay(before, q, base.queue);
   // The Stop hook skips a sync this recent; a dry run reads only and must not vouch for the queue.
   if (!opts.dryRun)
     patchDiskCache(dir, (c) => {
@@ -193,7 +193,11 @@ export function queueShowCommand(opts: { dir: string; card?: string }): number {
     console.error(chalk.red(`queue show: ${(e as Error).message}`));
     return 1;
   }
-  const q = queueOf(dir, state).filter((r) => !opts.card || (r as { id?: unknown })?.id === opts.card);
+  const q = queueOf(dir, state).filter((r) => {
+    if (!opts.card) return true;
+    const o = r as { id?: unknown; title?: unknown; card?: unknown } | null;
+    return [o?.id, o?.title, o?.card].some((x) => x !== undefined && String(x) === opts.card);
+  });
   console.log(JSON.stringify(q, null, 2));
   return opts.card && !q.length ? 2 : 0;
 }

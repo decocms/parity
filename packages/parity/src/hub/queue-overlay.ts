@@ -21,6 +21,15 @@ export type CardPatch = {
   prState?: string;
   mergedAt?: string;
   note?: string | null;
+  /**
+   * What `migration.json` held for each patched field when the patch was written (`null` = absent).
+   * Recency without a clock: the orchestrator rewrites the whole file each cycle, so its mtime says
+   * nothing, but a field whose value now differs from `was` was edited by it AFTER the patch, and
+   * that edit wins. A stale copy of the same value changes nothing, so the patch still holds.
+   */
+  was?: Record<string, unknown>;
+  /** PR numbers to drop from the merged `pr` (a wrong link, which a union alone can never remove). */
+  prUnlink?: Array<number | string>;
 };
 export type Overlay = Record<string, CardPatch>;
 type Row = Record<string, unknown>;
@@ -37,29 +46,44 @@ export function readOverlay(dir: string): Overlay {
   }
 }
 
-/** PR lists as comma strings: the base's numbers first, then any of the overlay's it lacks. */
-function unionPr(base: unknown, extra: unknown): string {
+/** PR lists as comma strings: the base's numbers first, then any of the overlay's it lacks, minus `unlink`. */
+function unionPr(base: unknown, extra: unknown, unlink: Array<number | string> = []): string {
   const b = String(base ?? "").trim();
-  if (!b) return String(extra ?? "").trim();
   const add = String(extra ?? "")
     .split(/[\s,;]+/)
     .filter((t) => t && !new RegExp(`(?<!\\d)${t.replace(/\D/g, "") || "x"}(?!\\d)`).test(b));
-  return [b, ...add].join(",");
+  const out = (b ? [b, ...add] : add).join(",");
+  const drop = unlink.map((n) => String(n).replace(/\D/g, "")).filter(Boolean);
+  if (!drop.length) return out;
+  return out
+    .split(/[\s,;]+/)
+    .filter((t) => t && !drop.includes(t.replace(/\D/g, "")))
+    .join(",");
 }
 
 /** A copy of `queue` with the overlay applied; rows without a patch (and non-rows) pass through untouched. */
 export function mergeQueue(queue: unknown, overlay: Overlay): unknown[] {
   return (Array.isArray(queue) ? queue : []).map((r) => {
     const p = isRow(r) ? overlay[idOf(r)] : undefined;
-    if (!isRow(r) || !p) return r;
+    if (!isRow(r)) return r;
+    // Always a copy: callers mutate the merged rows, and `diffOverlay` needs the raw ones untouched for `was`.
     const o: Row = { ...r };
+    if (!p) return o;
     for (const [k, v] of Object.entries(p)) {
-      if (v === undefined) continue;
+      if (v === undefined || k === "was" || k === "prUnlink") continue;
+      // Edited in migration.json since the patch was written: the later word wins, patch or not.
+      const edited = p.was && k in p.was && JSON.stringify(r[k] ?? null) !== JSON.stringify(p.was[k] ?? null);
       if (k === "pr") {
         // free text in `pr` is the orchestrator's own and is never extended
-        const pr = unionPr(o.pr, v);
-        if (!String(o.pr ?? "").trim() || /\d/.test(String(o.pr))) o.pr = pr;
-      } else if (v === null) delete o[k];
+        if (String(o.pr ?? "").trim() && !/\d/.test(String(o.pr))) continue;
+        if (edited) {
+          // A new `pr` from the orchestrator replaces the overlay's link (that is how a wrong one goes).
+          o.pr = unionPr(o.pr, "", p.prUnlink);
+          continue;
+        }
+        o.pr = unionPr(o.pr, v, p.prUnlink);
+      } else if (edited) continue;
+      else if (v === null) delete o[k];
       else o[k] = v;
     }
     return o;
@@ -72,15 +96,21 @@ export function queueOf(dir: string, state: { queue?: unknown } | null | undefin
 }
 
 /** Patches that turn `before` into `after` (the same rows, mutated in between), by overlay field. */
-export function diffOverlay(before: unknown[], after: unknown[]): Overlay {
+export function diffOverlay(before: unknown[], after: unknown[], raw?: unknown): Overlay {
   const out: Overlay = {};
+  // `raw` = migration.json's own rows: what each patched field held there, for `was`.
+  const rawRows = new Map<string, Row>();
+  for (const r of Array.isArray(raw) ? raw : []) if (isRow(r)) rawRows.set(idOf(r), r);
   after.forEach((a, i) => {
     const b = before[i];
     if (!isRow(a) || !isRow(b)) return;
     for (const k of OVERLAY_FIELDS) {
       if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
       const id = idOf(a);
-      if (id) out[id] = { ...out[id], [k]: a[k] === undefined ? null : a[k] } as CardPatch;
+      if (!id) continue;
+      out[id] = { ...out[id], [k]: a[k] === undefined ? null : a[k] } as CardPatch;
+      const rr = rawRows.get(id);
+      if (rr) out[id] = { ...out[id], was: { ...out[id]?.was, [k]: rr[k] ?? null } };
     }
   });
   return out;
@@ -90,7 +120,10 @@ export function diffOverlay(before: unknown[], after: unknown[]): Overlay {
 export function patchOverlay(dir: string, patches: Overlay): void {
   if (!Object.keys(patches).length) return;
   const cards = readOverlay(dir);
-  for (const [id, p] of Object.entries(patches)) cards[id] = { ...cards[id], ...p };
+  for (const [id, p] of Object.entries(patches)) {
+    const was = { ...cards[id]?.was, ...p.was };
+    cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
+  }
   const file = join(dir, OVERLAY_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify({ cards }, null, 2)}\n`);
