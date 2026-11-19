@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser } from "playwright";
 import { buildMigrationPlan, loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
-import { figma } from "../migrate/sources/figma.ts";
+import { figma, isScreen } from "../migrate/sources/figma.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
 import { type ApproveResult, approve } from "../design/approve.ts";
 import { collectIcons } from "../design/assets/icons.ts";
@@ -17,9 +17,10 @@ import {
 import { buildFont, listFonts } from "../design/assets/fonts.ts";
 import { LocalDesign, openLocal } from "../design/local.ts";
 import { type DesignProvider, type DesignSource, openDesign } from "../design/provider.ts";
+import { flattenPng } from "../design/png.ts";
 import { McpHttpClient, publishFig, remoteConfig } from "../design/remote.ts";
 import { openFigBlob } from "../design/fig/zip.ts";
-import { gid, kidsOf, pagesOf, walk } from "../design/fig/scene.ts";
+import { framesOf, gid, kidsOf, pagesOf, walk } from "../design/fig/scene.ts";
 
 /** `parity design …` — see docs/design.md. Every handler returns the process exit code. */
 
@@ -107,7 +108,7 @@ export async function designImportCommand(
     // here, once, so the adapter stays a cheap sync read of index.json.
     const instances: Record<string, string[]> = {};
     for (const p of pagesOf(design.scene))
-      for (const f of kidsOf(design.scene, p))
+      for (const f of framesOf(design.scene, p))
         instances[gid(f.guid)] = [
           ...new Set(
             [...walk(design.scene, f)].filter((n) => n.type === "INSTANCE" && n.name).map((n) => n.name as string),
@@ -348,7 +349,27 @@ export type CandidateCapture = (a: {
   outPath: string;
   /** A browser the caller keeps open across captures (`plan audit`); absent = launch and close one. */
   browser?: Browser;
+  /** Without a selector: the area of the full-page screenshot kept (a frame taller than the viewport). Default the viewport. */
+  clip?: { width: number; height: number };
+  /** Filled by the capture: the colour behind the element (see `effectiveBackground`). */
+  meta?: { background?: [number, number, number] };
 }) => Promise<string | null>;
+
+/**
+ * The colour that shows through a transparent element: the first ancestor (the page for a whole-frame
+ * capture) with a non-transparent `background-color`, white when none has one. Runs in the page.
+ * ponytail: a background IMAGE or a translucent colour is read as its colour only; compose the
+ * ancestors' paint if a gradient behind a transparent component bites.
+ */
+function effectiveBackground(selector: string | null): [number, number, number] {
+  let el: Element | null = selector ? (document.querySelector(selector)?.parentElement ?? null) : document.body;
+  for (; el; el = el.parentElement) {
+    const m = /rgba?\(([^)]*)\)/.exec(getComputedStyle(el).backgroundColor);
+    const [r = 0, g = 0, b = 0, a = 1] = (m?.[1] ?? "").split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (m && a > 0) return [r, g, b];
+  }
+  return [255, 255, 255];
+}
 
 /**
  * The device preset (UA, `isMobile`, touch) a candidate is opened with. A phone-width design must be
@@ -356,6 +377,21 @@ export type CandidateCapture = (a: {
  * otherwise send desktop markup into a 390px window, a render-strategy difference read as a defect.
  */
 export const candidatePreset = (width: number): "mobile" | "desktop" => (width < 768 ? "mobile" : "desktop");
+
+/**
+ * The viewport the candidate PAGE opens at for a design node: the screen the node is drawn on, never
+ * the node's own box. A 300x420 card opened in a 300x420 window gets the site's mobile layout and a
+ * 420px `100vh` — a render-strategy difference reported as a defect. The width is the frame's when
+ * the frame is screen-wide (the same widths the figma source reads as screens); a component on a
+ * library page has no screen, so it is measured at desktop. The height is a screen's, not the
+ * frame's: a full-page frame is thousands of px tall and would make `100vh` that tall too.
+ * ponytail: phone-or-desktop heights only; read the frame's device preset if a tablet design bites.
+ */
+export function designViewport(frame: { width?: number } | null | undefined): { width: number; height: number } {
+  const w = frame?.width;
+  if (!isScreen(w)) return { width: 1440, height: 900 };
+  return { width: Math.round(w as number), height: candidatePreset(w as number) === "mobile" ? 812 : 900 };
+}
 
 /** Playwright capture of the candidate at the frame's size and device pixel ratio. */
 export const captureCandidate: CandidateCapture = async (a) => {
@@ -378,12 +414,16 @@ export const captureCandidate: CandidateCapture = async (a) => {
     await page.goto(a.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     await settlePage(page, { waitMs: a.waitMs, dismissCookies: true, scroll: true });
+    if (a.meta)
+      a.meta.background = await page
+        .evaluate(effectiveBackground, a.selector ?? null)
+        .catch((): [number, number, number] => [255, 255, 255]);
     if (a.selector) return await captureSectionScreenshot(page, a.selector, a.outPath);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
       path: a.outPath,
       fullPage: true,
-      clip: { x: 0, y: 0, width: a.width, height: a.height },
+      clip: { x: 0, y: 0, width: a.clip?.width ?? a.width, height: a.clip?.height ?? a.height },
       animations: "disabled",
     });
     return null;
@@ -439,11 +479,21 @@ export async function designDiffCommand(
     const vp = o.viewport ? /^(\d+)x(\d+)$/.exec(o.viewport) : null;
     if (o.viewport && !vp)
       throw new Error(`invalid --viewport: ${o.viewport} (use <width>x<height>)`);
-    const width = vp ? Number(vp[1]) : Math.round(design.width / scale);
-    const height = vp ? Number(vp[2]) : Math.round(design.height / scale);
+    // What the picture lacks is not the candidate's defect: say what, and judge nothing.
+    if (design.missing?.length) {
+      console.error(chalk.yellow(`inconclusive — the design render is incomplete: ${design.missing.join("; ")}`));
+      return 2;
+    }
+    const frame = { width: Math.round(design.width / scale), height: Math.round(design.height / scale) };
+    // A screen's viewport, not the frame's full height: a 1440x5000 frame opened in a 5000px window
+    // makes every `100vh` 5000px. The full page is then cropped to the frame's size.
+    const screen = designViewport(frame);
+    const width = vp ? Number(vp[1]) : screen.width;
+    const height = vp ? Number(vp[2]) : screen.height;
     const outDir = resolve(o.outDir ?? join("parity-output", "design", o.frame.replace(":", "-")));
     mkdirSync(outDir, { recursive: true });
     const candPath = join(outDir, "cand.png");
+    const meta: { background?: [number, number, number] } = {};
     const err = await (deps.capture ?? captureCandidate)({
       url: o.cand,
       width,
@@ -452,6 +502,8 @@ export async function designDiffCommand(
       selector: o.selector,
       waitMs: o.wait ? Number(o.wait) : 0,
       outPath: candPath,
+      clip: frame,
+      meta,
     });
     if (err || !existsSync(candPath)) {
       // No candidate picture means nothing was compared: say so, never "identical".
@@ -460,7 +512,7 @@ export async function designDiffCommand(
       );
       return 2;
     }
-    return judgeAndWrite(design.png, readFileSync(candPath), outDir, o.json);
+    return judgeAndWrite(flattenPng(design.png, meta.background ?? [255, 255, 255]), readFileSync(candPath), outDir, o.json);
   } catch (e) {
     console.error(chalk.red((e as Error).message));
     return 1;

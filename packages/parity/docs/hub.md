@@ -62,7 +62,9 @@ One server, two faces:
   prod and the candidate; with no production URL it stands in for prod ("The hub has no production URL or
   design file to compare against." only shows when there is neither). Behind it, `GET /api/design/pages` and
   `GET /api/design/frame?node=<id>&scale=<0.25-4>` (a PNG, cached under `.parity/design/renders/` and keyed by
-  the file's mtime; `node` must look like a node id, anything else is a 400). Hub token only: they read.
+  the file's mtime; `node` must look like a node id, anything else is a 400; the scale is lowered so the
+  longest side stays within 4096 px, and the one used is in `x-parity-scale`). The frame picker lists the
+  frames inside Sections, not the Sections. Hub token only: they read.
   A component's card shows its design render when the plan says `reference.designNode`. Inside an MCP host
   (no fetch) use the `DESIGN_*` tools instead.
 - **`/lite`** — the earlier mobile-first page (the MCP App's fallback when the cockpit build is absent): run header (phase, stage, round and fix budget, score
@@ -148,12 +150,12 @@ content-type: application/octet-stream      x-parity-admin: <admin token>      b
 
 Same gate as launching: the hub token **and** the admin token (403 without it, and uploading is off when no
 admin token is configured). The body is never buffered: it streams to its own `<drafts>/<slug>.fig.<uuid>.part` (two uploads under
-one slug never share a stream) and becomes `<slug>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
+one slug never share a stream) and becomes `<slug>-<sha256:12>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
 (413; `PARITY_HUB_MAX_DESIGN_MB`, default 2048, counted as bytes arrive, not as declared) and the file indexes
-with at least one frame (422 otherwise, nothing left behind). The part is validated before it is renamed,
-so a bad re-upload leaves the previous good `<slug>.fig` in place. When another upload under the same
-name replaced `<slug>.fig` while this one was in flight, this one gets 409 instead of a second 200 for
-one file. Parts untouched for an hour (a crashed upload) are deleted when the hub starts. `Origin` is checked like every other route.
+with at least one frame (422 otherwise, nothing left behind). The name carries the content hash, so the
+`path` an upload returns (and the wizard keeps in the intake) holds that upload's bytes until launch: a
+later upload under the same name is another file, never a replacement, and the same bytes twice are one
+file. A bad upload never touches an earlier good one. Parts untouched for an hour (a crashed upload) are deleted when the hub starts. `Origin` is checked like every other route.
 `publish=1` that cannot publish still keeps the upload and says why in `publishError`. Launching moves the
 staged file into the new migration's `.parity/design/source.fig`.
 
@@ -190,7 +192,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
-| upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>.fig` | the raw `.fig`, streamed, capped |
+| upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |

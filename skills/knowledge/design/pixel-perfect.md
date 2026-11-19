@@ -39,6 +39,9 @@ a loose reference.
   fonts under one name (the font digest tells them apart). Ask for the file the designer uses.
 - When it is not available, `parity design assets --only fonts` rebuilds a usable font from the
   glyph outlines saved in the file (advance, cap height, kerning pairs). Text width then matches.
+  That font is a SUBSET: it holds only the characters the design's text uses, so any other copy
+  (CMS content, a new price) falls back to another face. It is a measuring aid, not a font to ship:
+  production uses the licensed font files.
 
 ## Figma roundings, reproduced in CSS
 

@@ -280,3 +280,11 @@ export function topFrameOf(scene: Scene, id: string): Raw | undefined {
   }
   return undefined;
 }
+
+/**
+ * The frames on a page as a person sees them: a Section is a container on the canvas, not a screen,
+ * so its children (nested Sections too) are listed in its place.
+ */
+export function framesOf(scene: Scene, page: Raw): Raw[] {
+  return kidsOf(scene, page).flatMap((n) => (n.type === "SECTION" ? framesOf(scene, n) : [n]));
+}

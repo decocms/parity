@@ -256,9 +256,12 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       if (path === "/api/design/frame") {
         const node = params.get("node") ?? "";
         if (!NODE_ID.test(node)) return sendJson(res, 400, { error: "bad node id" });
-        const r = await renderCached(opts.dir, d, node, { scale: clampScale(params.get("scale")) });
+        // A display render: 4096 px on the longest side is more than any pane shows.
+        // ponytail: the hub decodes the whole .fig in its own process (hundreds of MB per file, cached
+        // per file in designOf); several large designs on one hub are bounded only by its heap.
+        const r = await renderCached(opts.dir, d, node, { scale: clampScale(params.get("scale")), maxSide: 4096 });
         return void res
-          .writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=60", "x-content-type-options": "nosniff" })
+          .writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=60", "x-content-type-options": "nosniff", "x-parity-scale": String(r.scale) })
           .end(Buffer.from(r.png));
       }
       return sendJson(res, 404, { error: "not found" });

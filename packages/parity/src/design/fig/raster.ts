@@ -48,6 +48,7 @@ export async function rasterize(
     svg: raw,
     width,
     height,
+    missing,
   } = renderSvg(scene, nodeId, {
     imageHref: (hash) => `img:${hash}`,
     descendant,
@@ -57,9 +58,11 @@ export async function rasterize(
   const uris = new Map<string, string>();
   for (const h of hashes) {
     const b = await image(h);
-    // missing image → transparent pixel, like Figma's placeholder
+    // missing image → transparent pixel, like Figma's placeholder; reported, so a judge never
+    // compares the candidate's real image against a hole.
+    if (!b) missing.push(`image ${h} is not in the file`);
     uris.set(h, b ? `data:${mime(b)};base64,${Buffer.from(b).toString("base64")}` : "data:,");
   }
   const svg = raw.replace(/img:([0-9a-f]{40})/g, (_, h) => uris.get(h) ?? "data:,");
-  return { png: await svgToPng(svg, scale), svg: raw, width, height };
+  return { png: await svgToPng(svg, scale), svg: raw, width, height, missing };
 }

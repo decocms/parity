@@ -80,7 +80,8 @@ from a stored property alone. Tokens come from `parity design tokens`; assets fr
 `parity design assets`. Texts in the frame are the initial content of the section's CMS props, per
 the target's conventions, not copy in the markup. Judge your work with `parity plan audit --cand
 <url> --only <Component>` after `parity plan set-reference <Component> --design-node
-<file>#<nodeId> --note ...` (an `inconclusive` is not a pass). Load
+<file>#<nodeId> --selector '<css of the element you built>' --note ...` (the selector is required: the
+audit finds the candidate's element by it; an `inconclusive` is not a pass). Load
 `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` and
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/design/pixel-perfect.md`.
 

@@ -97,6 +97,8 @@ const mat = (m: M) => `matrix(${m.map(num).join(" ")})`;
 
 class Ctx {
   defs: string[] = [];
+  /** What the file did not carry and the picture therefore lacks (text with no baked glyphs). */
+  missing: string[] = [];
   private n = 0;
   constructor(
     readonly scene: Scene,
@@ -192,6 +194,11 @@ function geometry(ctx: Ctx, list: Raw[] | undefined): Geo | undefined {
 /** Text as one path per character style, from baked glyph outlines. */
 function textGeos(ctx: Ctx, n: Raw): { geo: Geo; paints: Raw[] }[] {
   const dtd = n.derivedTextData;
+  // Text is drawn only from the outlines Figma baked in. Without them the picture has a hole where
+  // the copy is: a comparison against it would call the candidate's text a defect.
+  const drawable = (dtd?.glyphs ?? []).some((g: Raw) => g.commandsBlob >= 0 && ctx.scene.blobs[g.commandsBlob]);
+  if (!drawable && String(n.textData?.characters ?? "").trim())
+    ctx.missing.push(`text "${n.name ?? "?"}" has no glyph data`);
   if (!dtd?.glyphs) return [];
   const styleOf = (ch: number) => n.textData?.characterStyleIDs?.[ch] ?? 0;
   const overrides = new Map<number, Raw>(
@@ -369,6 +376,7 @@ export function renderExpanded(scene: Scene, node: VNode, opts: RenderOptions & 
     height: h,
     /** Where the node's own (0,0) sits inside the image. */
     origin: { x: num(-x), y: num(-y) },
+    missing: ctx.missing,
     svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><defs>${ctx.defs.join("")}</defs>${body}</svg>`,
   };
 }

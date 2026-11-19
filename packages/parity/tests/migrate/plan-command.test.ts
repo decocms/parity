@@ -128,11 +128,11 @@ describe("parity plan set-reference --design-node", () => {
     mkdirSync(join(dir, "design"));
     const fig = join(dir, "design", "source.fig");
     writeFileSync(fig, "x");
-    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "from the design", designNode: `${fig}#12:34` })).toBe(0);
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "from the design", designNode: `${fig}#12:34`, selector: "#shelf" })).toBe(0);
     // The plan is committed: this machine's absolute path must not be in it.
     expect(ref()).toEqual({
       url: "",
-      selector: null,
+      selector: "#shelf",
       note: "from the design",
       designNode: { file: join("design", "source.fig"), nodeId: "12:34" },
     });
@@ -147,7 +147,7 @@ describe("parity plan set-reference --design-node", () => {
       savePlan(parityDir, planWith());
       writeFileSync(join(parityDir, "design", "source.fig"), "x");
       process.chdir(repo);
-      expect(planSetReferenceCommand(".parity", "ProductShelf", { note: "n", designNode: ".parity/design/source.fig#1:2" })).toBe(0);
+      expect(planSetReferenceCommand(".parity", "ProductShelf", { note: "n", designNode: ".parity/design/source.fig#1:2", selector: "#shelf" })).toBe(0);
       expect(loadPlan(parityDir)?.components[0]?.reference?.designNode).toEqual({ file: join("design", "source.fig"), nodeId: "1:2" });
     } finally {
       process.chdir(cwd);
@@ -157,7 +157,14 @@ describe("parity plan set-reference --design-node", () => {
 
   it("refuses a malformed value or a missing file, and writes nothing", () => {
     expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: "no-hash" })).toBe(1);
-    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: "/nope/x.fig#1:2" })).toBe(1);
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: "/nope/x.fig#1:2", selector: "#s" })).toBe(1);
+    // A design plan's rows have no selector: without --selector the row could never be judged.
+    const fig = join(dir, "source.fig");
+    writeFileSync(fig, "x");
+    const err: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((m: string) => void err.push(m));
+    expect(planSetReferenceCommand(dir, "ProductShelf", { note: "n", designNode: `${fig}#1:2` })).toBe(1);
+    expect(err.join(" ")).toContain("--selector");
     expect(ref()).toBeUndefined();
   });
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  candidatePreset,
   designAssetsCommand,
   designDiffCommand,
   designImportCommand,
@@ -280,6 +281,66 @@ describe("parity design diff", () => {
         })
       ).code,
     ).toBe(2);
+  });
+
+  it("opens a screen's viewport, not the frame's full height, and crops the full page to the frame", async () => {
+    const big = (w: number, h: number) =>
+      zip({
+        "canvas.fig": figKiwi([
+          { guid: g(0), type: "DOCUMENT" },
+          { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "P" },
+          { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "home", size: { x: w, y: h }, transform: at(0, 0), fillPaints: [solid(1, 1, 1)] },
+        ]),
+      });
+    const seen: unknown[] = [];
+    for (const [w, h] of [
+      [1440, 3000],
+      [390, 2000],
+    ] as const) {
+      const file = join(tmp.path, `f${w}.fig`);
+      writeFileSync(file, big(w, h));
+      await designDiffCommand(
+        { file, frame: "0:2", cand: "http://cand.test/", scale: "1", outDir: join(tmp.path, `o${w}`), json: true },
+        {
+          capture: async (a) => {
+            seen.push([a.width, a.height, a.clip, candidatePreset(a.width)]);
+            return "stop here";
+          },
+        },
+      );
+    }
+    expect(seen).toEqual([
+      [1440, 900, { width: 1440, height: 3000 }, "desktop"],
+      [390, 812, { width: 390, height: 2000 }, "mobile"],
+    ]);
+  });
+
+  it("an incomplete design render (text with no glyphs) is inconclusive and captures nothing", async () => {
+    const file = join(tmp.path, "noglyph.fig");
+    writeFileSync(
+      file,
+      zip({
+        "canvas.fig": figKiwi([
+          { guid: g(0), type: "DOCUMENT" },
+          { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "P" },
+          { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Hero", size: { x: 40, y: 20 }, transform: at(0, 0) },
+          { guid: g(3), parentIndex: pi(2, "a"), type: "TEXT", name: "Title", size: { x: 30, y: 10 }, transform: at(0, 0), textData: { characters: "Hello" } },
+        ]),
+      }),
+    );
+    let captured = 0;
+    const code = await designDiffCommand(
+      { file, frame: "0:2", cand: "http://cand.test/", outDir: join(tmp.path, "o") },
+      {
+        capture: async () => {
+          captured++;
+          return null;
+        },
+      },
+    );
+    expect(code).toBe(2);
+    expect(captured).toBe(0);
+    expect(err.mock.calls.flat().join(" ")).toContain('text "Title" has no glyph data');
   });
 
   it("rejects a malformed --viewport", async () => {

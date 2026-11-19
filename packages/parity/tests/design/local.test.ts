@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeMessage } from "../../src/design/fig/decode.ts";
 import { buildScene, pagesOf, topFrameOf, view } from "../../src/design/fig/scene.ts";
 import { extractCanvas, listZipEntries, readZipEntry } from "../../src/design/fig/zip.ts";
@@ -128,7 +128,10 @@ describe("local provider", () => {
   beforeEach(() => {
     tmp = makeTmpDir();
   });
-  afterEach(() => tmp.cleanup());
+  afterEach(() => {
+    tmp.cleanup();
+    vi.restoreAllMocks();
+  });
 
   const open = async () => {
     const dir = join(tmp.path, "design");
@@ -209,6 +212,36 @@ describe("local provider", () => {
     expect(topFrameOf(sc, "0:3")?.name).toBe("Card"); // RECTANGLE inside FRAME "Card"
     expect(topFrameOf(sc, "0:2")?.name).toBe("Card");
     expect(topFrameOf(sc, "9:9")).toBeUndefined();
+  });
+
+  it("pages() and the import index look through Sections (nested too) for frames", async () => {
+    const dir = join(tmp.path, "design");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "source.fig");
+    writeFileSync(
+      path,
+      zip({
+        "canvas.fig": figKiwi([
+          { guid: g(0), type: "DOCUMENT" },
+          { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Flows" },
+          { guid: g(2), parentIndex: pi(1, "a"), type: "SECTION", name: "Checkout", size: { x: 4000, y: 3000 }, transform: at(0, 0) },
+          { guid: g(3), parentIndex: pi(2, "a"), type: "FRAME", name: "desktop/cart", size: { x: 1440, y: 900 }, transform: at(0, 0) },
+          { guid: g(4), parentIndex: pi(2, "b"), type: "SECTION", name: "Mobile", size: { x: 900, y: 900 }, transform: at(0, 0) },
+          { guid: g(5), parentIndex: pi(4, "a"), type: "FRAME", name: "mobile/cart", size: { x: 390, y: 844 }, transform: at(0, 0) },
+          { guid: g(6), parentIndex: pi(5, "a"), type: "INSTANCE", name: "Button", size: { x: 10, y: 10 }, transform: at(0, 0) },
+          { guid: g(7), parentIndex: pi(1, "b"), type: "FRAME", name: "home", size: { x: 1440, y: 900 }, transform: at(0, 0) },
+        ]),
+      }),
+    );
+    const pages = await (await openDesign({ local: path })).pages();
+    expect(pages[0]?.frames.map((f) => f.name)).toEqual(["desktop/cart", "mobile/cart", "home"]);
+    const { designImportCommand } = await import("../../src/commands/design.ts");
+    const parity = join(tmp.path, ".parity");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await designImportCommand(path, { dir: parity })).toBe(0);
+    const idx = JSON.parse(readFileSync(join(parity, "design", "index.json"), "utf8"));
+    expect(idx.pages[0].frames.map((f: { name: string }) => f.name)).toEqual(["desktop/cart", "mobile/cart", "home"]);
+    expect(idx.instances["0:5"]).toEqual(["Button"]);
   });
 
   it("topFrameOf: a screen inside a Section, and an instance-internal id resolved through its instance", async () => {

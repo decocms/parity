@@ -688,6 +688,73 @@ describe("design nodes", () => {
     expect(splitNames("hero,Header\\, mobile,shelf")).toEqual(["hero", "Header, mobile", "shelf"]);
   });
 
+  it("a transparent node on a non-white page is judged over the page's colour, not over white", async () => {
+    const tmp = makeTmpDir("plan-audit-bg-");
+    try {
+      // FRAME "Card" 40x20 with NO fill, a red 10x10 square at (5,5). The candidate page is beige.
+      const file = join(tmp.path, "source.fig");
+      writeFileSync(
+        file,
+        zip({
+          "canvas.fig": figKiwi([
+            { guid: g(0), type: "DOCUMENT" },
+            { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "P" },
+            { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Card", size: { x: 40, y: 20 }, transform: at(0, 0) },
+            { guid: g(3), parentIndex: pi(2, "a"), type: "RECTANGLE", name: "Dot", size: { x: 10, y: 10 }, transform: at(5, 5), fillPaints: [solid(1, 0, 0)] },
+          ]),
+        }),
+      );
+      const beige: [number, number, number, number] = [245, 235, 220, 255];
+      const cand = solidPng(80, 40, (x, y) => (x >= 10 && x < 30 && y >= 10 && y < 30 ? [255, 0, 0, 255] : beige));
+      const compare = designCompareWith(async (a) => {
+        if (a.meta) a.meta.background = [245, 235, 220];
+        writeFileSync(a.outPath, cand);
+        return null;
+      });
+      const r = await compare({ file, nodeId: "0:2", candUrl: "http://cand.test/", selector: "#card", outDir: tmp.path, prefix: "bg", waitMs: 0 });
+      expect(r.compared).toBeGreaterThan(0); // a floor: pixels were compared
+      expect(r.verdict).toBe("identical");
+      // The same pair judged over white (the old behaviour) is the false positive this prevents.
+      const white = designCompareWith(async (a) => {
+        writeFileSync(a.outPath, cand);
+        return null;
+      });
+      expect((await white({ file, nodeId: "0:2", candUrl: "http://cand.test/", selector: "#card", outDir: tmp.path, prefix: "w", waitMs: 0 })).verdict).toBe("differs");
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("a design render with text that has no glyph data is inconclusive, naming it — never differs", async () => {
+    const tmp = makeTmpDir("plan-audit-missing-");
+    try {
+      const file = join(tmp.path, "source.fig");
+      writeFileSync(
+        file,
+        zip({
+          "canvas.fig": figKiwi([
+            { guid: g(0), type: "DOCUMENT" },
+            { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "P" },
+            { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Card", size: { x: 40, y: 20 }, transform: at(0, 0), fillPaints: [solid(1, 1, 1)] },
+            { guid: g(3), parentIndex: pi(2, "a"), type: "TEXT", name: "Price", size: { x: 30, y: 10 }, transform: at(0, 0), textData: { characters: "R$ 10" }, fillPaints: [solid(0, 0, 0)] },
+          ]),
+        }),
+      );
+      let captured = 0;
+      const compare = designCompareWith(async (a) => {
+        captured++;
+        writeFileSync(a.outPath, solidPng(80, 40, () => [255, 255, 255, 255]));
+        return null;
+      });
+      const r = await compare({ file, nodeId: "0:2", candUrl: "http://cand.test/", selector: "#card", outDir: tmp.path, prefix: "m", waitMs: 0 });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toContain('text "Price" has no glyph data');
+      expect(captured).toBe(0);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it("opens the candidate at the screen the node is drawn on, not at the node's own box", async () => {
     const tmp = makeTmpDir("plan-audit-vp-");
     try {
@@ -820,6 +887,27 @@ describe("design nodes", () => {
       expect(await run({ only: ["hero", "shelf"], limit: 1 }, { designCompare: async () => ok() })).toBe(2);
       savePlan(tmp.path, designed(["hero", "shelf"]));
       expect(await run({ only: ["hero"], limit: 1 }, { designCompare: async () => ok() })).toBe(0);
+    });
+
+    it("--max-minutes bounds the design rows: those not reached are deferred and the exit is 2", async () => {
+      savePlan(tmp.path, designed(["hero", "shelf", "footer"]));
+      const out: string[] = [];
+      console.log = (s: string) => void out.push(s);
+      let calls = 0;
+      const code = await run(
+        { only: ["hero", "shelf", "footer"], maxMinutes: 0.0005, json: true }, // 30 ms
+        {
+          designCompare: async () => {
+            calls++;
+            await new Promise((r) => setTimeout(r, 60));
+            return ok();
+          },
+        },
+      );
+      expect(calls).toBe(1);
+      const j = JSON.parse(out.find((l) => l.startsWith("{")) as string);
+      expect(j.designDeferred).toHaveLength(2);
+      expect(code).toBe(2);
     });
 
     it("--resume with --limit 1 walks past a design row that could not be placed (verified.page \"\")", async () => {

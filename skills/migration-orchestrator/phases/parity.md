@@ -257,7 +257,8 @@ is judged against, in place of (new site) or besides (redesign) prod. Through `r
 1. Components with a design node: `parity plan audit --cand <cand_url> --dir <target.dir>/.parity --json`
    (add `--prod` only on a redesign; components with a `reference.designNode` are judged against
    the node either way). Tie a component to its node first with `parity plan set-reference <name>
-   --design-node <file>#<nodeId> --note "<why>"`.
+   --design-node <file>#<nodeId> --selector '<css of the built element>' --note "<why>"` (the selector
+   is required with a design node).
 2. Whole frames, once the page route exists: `parity design diff --frame <node> --cand <page url>
    --dir <target.dir>/.parity --json` (exit 0 identical, 1 differs, 2 inconclusive).
 

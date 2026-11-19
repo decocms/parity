@@ -18,7 +18,8 @@ parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH]
 
 Every read command takes `--dir` (default `.parity`), `--file <path|id>` and `--json`.
 `import` copies the file to `.parity/design/source.fig` and writes `.parity/design/index.json`
-(pages, frames, components); the other commands read that copy unless `--file` points elsewhere.
+(pages, frames, components; a Section is a container, so the frames inside it, nested Sections
+included, are listed in its place, as `pages` lists them); the other commands read that copy unless `--file` points elsewhere.
 An import with no pages or frames fails (exit 1) instead of "succeeding" empty.
 `render` draws what Figma's export draws (`--area drawn`): a child that overflows a node that
 does not clip (a badge above a card) is in the picture. `diff` and `plan audit` compare the
@@ -35,7 +36,8 @@ One interface (`DesignProvider`, `src/design/provider.ts`) fronts two providers:
 | `inspect`, `assets` | yes | no (the server has no resolved-tree tool; exit 1) |
 
 Remote config: `PARITY_FIGMA_MCP_URL` (default `https://sites-figma-file.deco.site/api/mcp`),
-`PARITY_FIGMA_MCP_TOKEN`; both may also live in `~/.parity-figma.env` as `KEY=value` lines
+`PARITY_FIGMA_MCP_TOKEN`, `PARITY_FIGMA_TIMEOUT_MS` (per request, default 60000: a hosted server
+that never answers fails instead of hanging); the first two may also live in `~/.parity-figma.env` as `KEY=value` lines
 (environment wins). `PARITY_DESIGN_REMOTE=1` is the same as `--remote`. The client is a minimal
 MCP JSON-RPC over Streamable HTTP (initialize, then `tools/call`; JSON and SSE replies). `import
 --remote-publish` uploads the file with the server's own chunked protocol and prints the hosted
@@ -78,20 +80,30 @@ icons inside instances, which have no id of their own.
   advances, cap height and ascent in the file, with kerning measured from the glyph positions and
   written as a legacy `kern` table. For when the family you have is a different cut from the
   designer's (the file can hold several fonts under one name; `fontDigest` tells them apart and
-  the most used wins). The real fix is still to ask for the designer's font file
+  the most used wins). Each font is a subset: only the characters the design's text uses are in
+  it, so other copy falls back to another face. It is for matching widths while porting, not for
+  production, which must use the licensed font files. The real fix is still to ask for the designer's font file
 
 Exit 2 when nothing was exported, so an empty run never reads as a pass.
 
 ## `diff` and the approval judge
 
-`diff` renders the frame at `--scale` (default 2), screenshots the candidate at the same CSS size
-and device pixel ratio (full page clipped to the frame, or `--selector`), and runs the judge.
+`diff` renders the frame at `--scale` (default 2) and opens the candidate at a screen's viewport,
+not the frame's full height: the frame's width when it is a screen width (a phone or desktop screen
+height; the mobile device preset, UA and `isMobile`, below 768 px), 1440x900 otherwise; `--viewport`
+overrides it. It screenshots the full page clipped to the frame's size (or `--selector`), at the same
+device pixel ratio, composes the design render over the colour behind the candidate (the first
+ancestor with a background colour, white when none), and runs the judge. A component frame that is
+not a screen is compared with `--selector`. A render that lacks something the file does not carry
+(an image fill not in the zip, text with no baked glyph data) is `inconclusive` and names it; it
+is never judged. `plan audit` does the same for design nodes. `render`, `DESIGN_RENDER` and the
+hub lower the scale so the longest side stays within 8000 px (4096 in the hub) and say the scale used.
 
 | Exit | Verdict | Meaning |
 | --- | --- | --- |
 | 0 | `identical` | no real error pixel |
 | 1 | `differs` | at least one real error pixel |
-| 2 | `inconclusive` | nothing was compared: capture failed, sizes differ by more than 2 device px, an image is empty |
+| 2 | `inconclusive` | nothing was compared: capture failed, sizes differ by more than 2 device px, an image is empty, the render is incomplete |
 
 Artifacts go to `parity-output/design/<frame>/`: `design.png`, `cand.png`, `approve.png`
 (design | candidate | heatmap, red = real error, yellow = accepted edge) and `result.json`.
@@ -130,7 +142,7 @@ frame, and token counts. The source adapter reads only that file, so it needs no
   (inventory and readProject look in `<target>/.parity/design/` too)
 - **inventory**: component sets and plain components; `scope: global` for header/footer/nav-like names
 - **readProject**: frames become pages. Which frames: those listed in the intake's
-  `source.design.frames` when it lists any; otherwise only viewport-wide frames (320–1920 px common
+  `source.design.frames` when it lists any (ids or names; a name picks every frame so named); otherwise only viewport-wide frames (320–1920 px common
   widths) on pages that are not working pages (drafts, QA, archive, prototype, cover… by name). A real
   file holds far more top-level frames than screens, and over-inclusion floods the plan with pages
   nobody builds. Frames of the same route at different viewports merge into one page: the viewport

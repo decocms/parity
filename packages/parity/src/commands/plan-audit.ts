@@ -7,8 +7,9 @@ import { type ApproveResult, approve } from "../design/approve.ts";
 import { topFrameOf } from "../design/fig/scene.ts";
 import type { LocalDesign } from "../design/local.ts";
 import { openCached } from "../design/open.ts";
-import { type CandidateCapture, candidatePreset, captureCandidate } from "./design.ts";
-import { isScreen } from "../migrate/sources/figma.ts";
+import { flattenPng } from "../design/png.ts";
+import { type CandidateCapture, captureCandidate, designViewport } from "./design.ts";
+export { designViewport };
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { scrollFullPage } from "../engine/collect.ts";
@@ -397,20 +398,6 @@ const none = (reason: string): ApproveResult => ({
   pct: 0,
 });
 
-/**
- * The viewport the candidate PAGE opens at for a design node: the screen the node is drawn on, never
- * the node's own box. A 300x420 card opened in a 300x420 window gets the site's mobile layout and a
- * 420px `100vh` — a render-strategy difference reported as a defect. The width is the frame's when
- * the frame is screen-wide (the same widths the figma source reads as screens); a component on a
- * library page has no screen, so it is measured at desktop. The height is a screen's, not the
- * frame's: a full-page frame is thousands of px tall and would make `100vh` that tall too.
- * ponytail: phone-or-desktop heights only; read the frame's device preset if a tablet design bites.
- */
-export function designViewport(frame: { width?: number } | null | undefined): { width: number; height: number } {
-  const w = frame?.width;
-  if (!isScreen(w)) return { width: 1440, height: 900 };
-  return { width: Math.round(w as number), height: candidatePreset(w as number) === "mobile" ? 812 : 900 };
-}
 
 /**
  * Render the node at 2x, open the candidate page at the node's screen viewport, crop its element
@@ -422,10 +409,14 @@ export const designCompareWith =
     // The cached provider: a .fig decodes to hundreds of MB, once per run, not once per component.
     const provider = await openCached(a.file);
     const design = await provider.render(a.nodeId, { scale: SCALE });
+    // A picture with holes (an image not in the file, text with no glyphs) cannot convict the
+    // candidate: name what is missing and judge nothing.
+    if (design.missing?.length) return none(`design render incomplete: ${design.missing.join("; ")}`);
     const frame =
       provider.kind === "local" ? topFrameOf((provider as LocalDesign).scene, a.nodeId)?.size : undefined;
     const vp = designViewport(frame ? { width: frame.x } : null);
     const candPath = join(a.outDir, `${a.prefix}-cand.png`);
+    const meta: { background?: [number, number, number] } = {};
     const err = await capture({
       url: a.candUrl,
       width: vp.width,
@@ -435,12 +426,16 @@ export const designCompareWith =
       waitMs: a.waitMs,
       outPath: candPath,
       browser: a.browser ? await a.browser() : undefined,
+      meta,
     });
     // No candidate picture is nothing compared, never a pass.
     if (err || !existsSync(candPath)) return none(`candidate capture failed: ${err ?? "no screenshot written"}`);
     const designPath = join(a.outDir, `${a.prefix}-design.png`);
-    writeFileSync(designPath, design.png);
-    const r = approve(design.png, readFileSync(candPath));
+    // Composed over what shows behind the candidate's element: a node with no fill of its own is
+    // transparent in the render and the page's colour in the screenshot.
+    const designPng = flattenPng(design.png, meta.background ?? [255, 255, 255]);
+    writeFileSync(designPath, designPng);
+    const r = approve(designPng, readFileSync(candPath));
     const evidence = [designPath, candPath];
     if (r.heatmap) {
       const hp = join(a.outDir, `${a.prefix}-approve.png`);
@@ -471,6 +466,8 @@ export async function auditDesignNodes(
     /** The plan's dir: a relative `designNode.file` is relative to it (plan set-reference writes it so). */
     dir?: string;
     browser?: () => Promise<Browser>;
+    /** `--max-minutes`: rows not started by then are deferred, like rows cut by `limit`. */
+    deadline?: number;
   },
   compare: DesignCompare,
 ): Promise<{ rows: AuditRow[]; deferred: string[] }> {
@@ -480,9 +477,14 @@ export async function auditDesignNodes(
     (c) => c.reference?.designNode && (!only || only.has(norm(c.name))) && !o.skip?.has(norm(c.name)),
   );
   const picked = o.limit ? designed.slice(0, o.limit) : designed;
-  // `deferred`: in scope and not done, cut by `limit` — work left for `--resume`, not a pass.
+  // `deferred`: in scope and not done, cut by `limit` or the time budget — work left for
+  // `--resume`, not a pass.
   const deferred = designed.slice(picked.length).map((c) => c.name);
-  for (const c of picked) {
+  for (const [i, c] of picked.entries()) {
+    if (o.deadline !== undefined && Date.now() >= o.deadline) {
+      deferred.unshift(...picked.slice(i).map((x) => x.name));
+      break;
+    }
     const dn = c.reference?.designNode as { file: string; nodeId: string };
     const t0 = Date.now();
     const page = pickPage(plan, c)?.path ?? null;
@@ -915,6 +917,9 @@ export async function planAuditCommand(
   }
   const resumedDone = skip.size;
 
+  // One time budget for the whole run: the design rows spend from it first, the prod pass gets the rest.
+  const deadline = opts.maxMinutes ? Date.now() + opts.maxMinutes * 60_000 : Number.POSITIVE_INFINITY;
+
   // One browser for the whole run (design captures, render scan, comparisons), launched on first
   // use: a design-only run with an injected compare never starts one.
   let browserP: Promise<Browser> | null = null;
@@ -939,6 +944,7 @@ export async function planAuditCommand(
       limit: opts.limit,
       dir: opts.dir,
       browser: deps.designCompare ? undefined : getBrowser,
+      deadline,
     },
     deps.designCompare ?? compareDesignNode,
   );
@@ -949,7 +955,7 @@ export async function planAuditCommand(
   for (const c of plan.components) if (c.reference?.designNode) skip.add(norm(c.name));
   if (!opts.prod) {
     await closeBrowser();
-    if (designRows.length === 0) {
+    if (designRows.length === 0 && designDeferred.length === 0) {
       console.error(chalk.red("--prod is required unless components in the plan have a design node (plan set-reference --design-node)."));
       return 2;
     }
@@ -1070,9 +1076,6 @@ export async function planAuditCommand(
 
   const rows: AuditRow[] = [...designRows];
   const prodBase = (t: AuditTarget) => t.component.reference?.url || prodUrl;
-  const deadline = opts.maxMinutes
-    ? Date.now() + opts.maxMinutes * 60_000
-    : Number.POSITIVE_INFINITY;
   try {
     const started = await pool(targets, opts.parallel ?? 2, deadline, async (t) => {
       const t0 = Date.now();
