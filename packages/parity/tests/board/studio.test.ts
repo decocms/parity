@@ -81,6 +81,33 @@ describe("studioConfigFromEnv", () => {
     ).toBeNull();
   });
 
+  it("avisa quando PARITY_STUDIO_URL e PARITY_STUDIO_ORG divergem, e diz qual vale", () => {
+    const warnings: string[] = [];
+    const env = {
+      PARITY_STUDIO_URL: "https://s.example/api/other/mcp/self",
+      PARITY_STUDIO_TOKEN: "t",
+      PARITY_STUDIO_ORG: "acme",
+    } as NodeJS.ProcessEnv;
+    const c = studioConfigFromEnv(env, { warn: (m) => warnings.push(m) });
+    expect(c?.url).toBe("https://s.example/api/other/mcp/self");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"other"');
+    expect(warnings[0]).toContain("using PARITY_STUDIO_URL");
+  });
+
+  it("não avisa quando URL e ORG apontam para a mesma org (falso positivo)", () => {
+    const warnings: string[] = [];
+    studioConfigFromEnv(
+      {
+        PARITY_STUDIO_URL: "https://s.example/api/acme/mcp/self",
+        PARITY_STUDIO_TOKEN: "t",
+        PARITY_STUDIO_ORG: "acme",
+      } as NodeJS.ProcessEnv,
+      { warn: (m) => warnings.push(m) },
+    );
+    expect(warnings).toEqual([]);
+  });
+
   it("sem env, usa a sessão do `decocms auth login` (session.<host>.json em ~/deco)", () => {
     const files: string[] = [];
     const c = studioConfigFromEnv({ HOME: "/h" } as NodeJS.ProcessEnv, {

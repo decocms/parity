@@ -131,7 +131,7 @@ Secrets only in the environment:
 | --- | --- |
 | `PARITY_LOGIN_EMAIL`, `PARITY_LOGIN_PASSWORD` | login, account-area, checkout (identification); optional, see "Login accounts and modes" |
 | `PARITY_CHECKOUT_NAME`, `PARITY_CHECKOUT_DOCUMENT`, `PARITY_CHECKOUT_PHONE` | checkout profile step, only when the VTEX checkout asks |
-| `PARITY_STUDIO_URL`, `PARITY_STUDIO_TOKEN`, `PARITY_STUDIO_ORG` | the board (or the `decocms auth login` session) |
+| `PARITY_STUDIO_URL`, `PARITY_STUDIO_TOKEN`, `PARITY_STUDIO_ORG` | the board (or the `decocms auth login` session). `_URL` wins over `_ORG`; parity warns on stderr when they name different orgs |
 | `PARITY_STUDIO_PROJECT` | the Studio project (`vir_…`, from the project URL) the cards belong to. Without it cards land on the org board and the project's Board tab stays empty |
 
 **Use a dedicated test account** (e.g. a `teste+<store>@…` mailbox) with a saved address. The

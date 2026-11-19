@@ -75,6 +75,8 @@ export interface StudioConfigDeps {
   /** Refresh an expired session in place. The CLI already knows how; reimplementing OAuth refresh here would drift. */
   refresh?: (home: string) => void;
   now?: () => number;
+  /** Where the URL-vs-ORG conflict is said out loud. Defaults to stderr. */
+  warn?: (message: string) => void;
 }
 
 export const STUDIO_LOGIN_HINT =
@@ -85,7 +87,8 @@ export const STUDIO_LOGIN_HINT =
  * terminal instead of failing, because a board is a reporting nicety and must never take a
  * migration down with it.
  *
- * Order: `PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` win (CI, another org's token). Otherwise the
+ * Order: `PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` win (CI, another org's token); when
+ * `PARITY_STUDIO_ORG` disagrees with the URL's org it is warned about, never silently dropped. Otherwise the
  * session the Studio CLI (`decocms`, bin `deco`) saved at `~/deco/session.<host>.json` — the same
  * MCP OAuth token Studio's `/mcp/self` accepts, so nobody has to mint and export a key by hand.
  * NOT `~/.deco_auth_session.json`: that is the legacy `deco-cli` and Studio rejects it.
@@ -100,6 +103,7 @@ export function studioConfigFromEnv(
   const url = env.PARITY_STUDIO_URL;
   const token = env.PARITY_STUDIO_TOKEN;
   const project = env.PARITY_STUDIO_PROJECT || undefined;
+  warnOrgConflict(env, deps.warn ?? ((m) => console.error(m)));
   if (url && token) return { url: mcpEndpoint(url), token, project };
 
   const host = url ? new URL(mcpEndpoint(url)).host : "studio.decocms.com";
@@ -124,6 +128,24 @@ export function studioConfigFromEnv(
       ? `${origin}/api/${env.PARITY_STUDIO_ORG}/mcp/self`
       : `${origin}/mcp/self`;
   return { url: endpoint, token: session.accessToken, project };
+}
+
+const warned = new Set<string>();
+
+/**
+ * `PARITY_STUDIO_URL` wins over `PARITY_STUDIO_ORG`, and a URL left in a shell rc silently sent a
+ * real run's board to another org. Both set and disagreeing is never intended: say which one is
+ * used (the URL), once per process — this resolver runs from several commands.
+ */
+function warnOrgConflict(env: NodeJS.ProcessEnv, warn: (message: string) => void): void {
+  const { PARITY_STUDIO_URL: url, PARITY_STUDIO_ORG: org } = env;
+  if (!url || !org) return;
+  const urlOrg = /\/api\/([^/]+)\//.exec(url)?.[1];
+  if (urlOrg === org) return;
+  const msg = `parity: PARITY_STUDIO_URL (${urlOrg ? `org "${urlOrg}"` : "no org in its path"}) and PARITY_STUDIO_ORG ("${org}") disagree; using PARITY_STUDIO_URL, so ORG is ignored. Unset one of them.`;
+  if (warned.has(msg)) return;
+  warned.add(msg);
+  warn(msg);
 }
 
 function readSessionFile(file: string): StudioSession | null {

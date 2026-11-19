@@ -64,6 +64,13 @@ block the migration, because the run must never depend on Actions. For
 `deco-fresh` sources the repo is created by `deco-migrate`; apply this step as soon
 as it exists, before its first push.
 
+**Step 0c — can Studio see the repo?** A Studio project ("Novo projeto") lists only repos the
+Studio GitHub App has been granted, and a repo created here is not granted until a person does
+it. Right after the repo exists, `[ask:hard-stop]` park "grant `<owner>/<repo>` to the Studio
+GitHub App (Studio -> Settings -> GitHub), then create the Studio project" (`kind: decision`)
+and **continue**: it blocks the Studio project, not the migration. Say it in the final report
+if it is still open.
+
 - **TanStack**: scaffold by **copying the code** from `deco-sites/storefront-tanstack`
   (public) into the new repo — `git clone` it, copy the tree, re-init git and set
   the new remote. NOT `gh repo create --template`: copying its current `main` means
