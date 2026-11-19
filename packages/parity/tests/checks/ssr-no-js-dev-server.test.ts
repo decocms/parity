@@ -72,7 +72,6 @@ describe("ssrNoJs — dev-server candidate (#292)", () => {
   });
 
   it("goes inconclusive, not critical, when prod's SSR cannot be read (#535)", async () => {
-    stubFetch({});
     vi.stubGlobal("fetch", async (input: string | URL) =>
       String(input).startsWith("https://prod.example")
         ? new Response("", { status: 503 })
