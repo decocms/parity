@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { write, writeJsonl } from "../../engine/io.ts";
 import type { Ctx } from "../../modules.ts";
-import { type VtexCat, type VtexProduct, isAvailable, vtexGet, vtexHtml } from "./api.ts";
+import { type VtexCat, type VtexProduct, isAvailable, setCachePolicy, vtexGet, vtexHtml } from "./api.ts";
 
 /** This source's options, unprefixed (exposed as --from-<name>). */
 export type VtexOpts = {
@@ -17,10 +17,13 @@ export type VtexOpts = {
   sizeSpec: string;
   groupSpec: string;
   styleRefLength: number;
+  cacheTtl: number;
+  refresh: boolean;
 };
 export function optsOf(ctx: Ctx): VtexOpts {
   const o = ctx.opts as VtexOpts;
   if (!o.url) throw new Error("vtex: --from-url <storefront origin> is required");
+  setCachePolicy(o);
   return o;
 }
 
