@@ -71,6 +71,8 @@ describe("a pin reaches the browser context and plain requests", () => {
   it("newContext sets the cookies and sends the headers (merged with no-cache)", async () => {
     const ctx = {
       addInitScript: vi.fn().mockResolvedValue(undefined),
+      exposeBinding: vi.fn().mockResolvedValue(undefined),
+      route: vi.fn().mockResolvedValue(undefined),
       addCookies: vi.fn().mockResolvedValue(undefined),
       tracing: { start: vi.fn() },
       newPage: vi.fn(),
@@ -104,6 +106,8 @@ describe("a pin reaches the browser context and plain requests", () => {
         }
         return {
           addInitScript: async () => undefined,
+          exposeBinding: vi.fn().mockResolvedValue(undefined),
+          route: vi.fn().mockResolvedValue(undefined),
           addCookies: async () => undefined,
           browser: () => browser,
           cookies: async () => [],

@@ -473,6 +473,22 @@ export const PageCapture = z.object({
 });
 export type PageCapture = z.infer<typeof PageCapture>;
 
+export const DataLayerEvent = z.object({
+  event: z.string(),
+  /** Top-level payload keys except `event`, sorted. */
+  keys: z.array(z.string()),
+  ecommerce: z
+    .object({
+      keys: z.array(z.string()),
+      itemCount: z.number(),
+      itemKeys: z.array(z.string()),
+      currency: z.boolean(),
+      value: z.boolean(),
+    })
+    .optional(),
+});
+export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
+
 export const StepCapture = z.object({
   step: z.number(),
   name: z.string(),
@@ -484,6 +500,13 @@ export const StepCapture = z.object({
   screenshotPath: z.string(),
   note: z.string().optional(),
   detail: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * `dataLayer.push()` calls observed while this step ran, as SHAPES (event name, payload keys,
+   * ecommerce item count/keys, currency/value presence) — never values, so nothing a store
+   * considers private lands in the report. Absent = nothing observed (no dataLayer, or an older
+   * recording); `datalayer-diff` reads it.
+   */
+  dataLayer: z.array(DataLayerEvent).optional(),
   /** Selector key that this step used, if applicable (for learned-selectors promotion) */
   selectorKey: z.string().optional(),
   /** The actual selector string that worked for this step */

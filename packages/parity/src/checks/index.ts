@@ -42,6 +42,7 @@ import { notFoundParity as notFoundParityRaw } from "./not-found-parity.ts";
 import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
 import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
+import { datalayerDiff } from "./datalayer-diff.ts";
 import { plpControls } from "./plp-controls.ts";
 import { plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
@@ -173,6 +174,7 @@ export const ALL_CHECKS: Check[] = [
   pdpBreadcrumbs,
   plpSorting,
   plpControls,
+  datalayerDiff,
   spaNavigationFlow,
   serverFnHoverFlood,
   serverfnErrorBody,
@@ -240,6 +242,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "pdp-breadcrumbs": pdpBreadcrumbs,
   "plp-sorting": plpSorting,
   "plp-controls": plpControls,
+  "datalayer-diff": datalayerDiff,
   "spa-navigation-flow": spaNavigationFlow,
   "serverfn-hover-flood": serverFnHoverFlood,
   "serverfn-error-body": serverfnErrorBody,

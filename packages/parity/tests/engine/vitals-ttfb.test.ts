@@ -161,6 +161,8 @@ describe("fresh vitals contexts are closed on error paths (exit-137 leaks)", () 
       addInitScript: vi.fn().mockImplementation(async ({ content }: { content: string }) => {
         if (content.includes("__parity_vitals_installed")) throw new Error("Target closed");
       }),
+      exposeBinding: vi.fn().mockResolvedValue(undefined),
+      route: vi.fn().mockResolvedValue(undefined),
       addCookies: vi.fn().mockResolvedValue(undefined),
       close,
     } as unknown as BrowserContext;
@@ -176,6 +178,8 @@ describe("fresh vitals contexts are closed on error paths (exit-137 leaks)", () 
     const close = vi.fn();
     const ctx = {
       addInitScript: vi.fn().mockResolvedValue(undefined),
+      exposeBinding: vi.fn().mockResolvedValue(undefined),
+      route: vi.fn().mockResolvedValue(undefined),
       close,
     } as unknown as BrowserContext;
     const browser = { newContext: vi.fn().mockResolvedValue(ctx) } as unknown as Browser;

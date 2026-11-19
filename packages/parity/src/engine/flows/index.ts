@@ -1,4 +1,5 @@
 import type { FlowCapture, FlowName, PageCapture, StepCapture } from "../../types/schema.ts";
+import { stepEvents, trackStepDataLayer } from "../datalayer.ts";
 import { flowAccountArea } from "./account-area.ts";
 import { flowAdversarial } from "./adversarial.ts";
 import { flowCartInteractions } from "./cart-interactions.ts";
@@ -46,9 +47,21 @@ export const FLOW_DEADLINE_MS: Record<FlowName, number> = {
 /**
  * Run a named flow. Returns all pages visited and (for purchase-journey) ordered steps.
  */
-export async function runFlow(flow: FlowName, ctx: FlowContext): Promise<FlowCapture> {
+export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<FlowCapture> {
   const start = Date.now();
   const deadlineMs = FLOW_DEADLINE_MS[flow];
+  // Attach the dataLayer pushes seen between a step's start and end events to the step of that
+  // name (`finalize`). Wrapping `onStep` avoids touching the 27 sites that build StepCapture.
+  const dl = trackStepDataLayer(flowCtx.ctx);
+  const userOnStep = flowCtx.onStep;
+  const ctx: FlowContext = {
+    ...flowCtx,
+    onStep: (e) => {
+      dl.onStep(e);
+      userOnStep?.(e);
+    },
+  };
+  stepEvents.set(ctx, dl.byStep);
   // Catch ANY inner error and convert to a failed FlowCapture. Without this
   // a thrown error inside e.g. `flowSearch` (the most common being
   // "browserContext.newPage: Target page, context or browser has been
@@ -200,6 +213,11 @@ function finalize(
   start: number,
 ): FlowCapture {
   rememberDedicatedCaptures(flow, ctx.ctx, pages);
+  const byStep = stepEvents.get(ctx);
+  for (const s of steps) {
+    const ev = byStep?.get(s.name);
+    if (ev && ev.length > 0) s.dataLayer = ev;
+  }
   return {
     flow,
     side: ctx.side,
