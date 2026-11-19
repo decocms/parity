@@ -241,7 +241,7 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   // (a foreground server, an unbounded wait loop) keeps them coming for hours, so "agents in
   // flight and nothing moving" is its own halt.
   const log = readEvents(dir);
-  const stopped = new Set(log.filter((e) => e.type === "agent-stop").map((e) => e.id));
+  const stopped = new Set(log.filter((e) => e.type === "agent-stop" || e.type === "agent-orphaned").map((e) => e.id));
   const inFlight = log.filter((e) => e.type === "agent-start" && e.id && !stopped.has(e.id));
   if (inFlight.length && openHalts(log).length === 0) {
     const lastProgress = Math.max(

@@ -59,7 +59,7 @@ export function agentsInFlight(events, sessionId, now = Date.now()) {
       if (liveAgent(e, sessionId, now)) open.set(e.id, null);
     } else if (e.type === "agent-backgrounded" && e.id && open.has(e.id)) {
       open.set(e.id, e.agentId ?? null);
-    } else if (e.type === "agent-stop") {
+    } else if (e.type === "agent-stop" || e.type === "agent-orphaned") {
       if (e.id) open.delete(e.id);
       if (e.agentId) for (const [id, a] of open) if (a === e.agentId) open.delete(id);
     }

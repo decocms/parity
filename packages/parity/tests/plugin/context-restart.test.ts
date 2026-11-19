@@ -306,6 +306,10 @@ describe("decideRestart — table", () => {
     ];
     expect(agentsInFlight(bg, "s1")).toBe(1);
     expect(agentsInFlight([...bg, { type: "agent-stop", agentId: "a1" }], "s1")).toBe(0);
+    // a dispatch that never became an agent is closed by agent-orphaned
+    const phantom = [{ type: "agent-start", id: "t9", session: "s1" }];
+    expect(agentsInFlight(phantom, "s1")).toBe(1);
+    expect(agentsInFlight([...phantom, { type: "agent-orphaned", id: "t9" }], "s1")).toBe(0);
   });
 });
 
@@ -317,6 +321,7 @@ const pane = (n: string) =>
 const REAL: Array<[string, { x: number; y: number } | undefined, string]> = [
   ["idle-placeholder", { x: 2, y: 47 }, "idle"], // fresh session: dim placeholder text after the prompt
   ["idle-after-turn", { x: 2, y: 47 }, "idle"],
+  ["idle-ghost", { x: 2, y: 47 }, "idle"], // Claude Code's dim prompt suggestion (ESC[2m, as capture-pane -e prints it); the cursor stays at x=2
   ["busy", { x: 2, y: 47 }, "busy"], // same empty prompt, a Stop hook running, "esc to interrupt"
   ["typed", { x: 12, y: 47 }, "unknown"], // "half typed" in the input, never typed over
   ["slash-menu", { x: 7, y: 47 }, "unknown"], // "/help" typed, the suggestion menu open
@@ -334,7 +339,7 @@ describe("paneState against real Claude Code screens", () => {
   it("the fixtures are there (floor) and every non-idle screen is refused", () => {
     expect(REAL.length).toBeGreaterThanOrEqual(10);
     const idle = REAL.filter(([, , w]) => w === "idle").length;
-    expect(idle).toBe(2);
+    expect(idle).toBe(3);
     // without a cursor the detector cannot tell an empty prompt from typed text
     expect(paneState(pane("idle-placeholder"))).toBe("unknown");
   });

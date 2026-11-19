@@ -1,0 +1,95 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = resolve(__dirname, "..", "..", "..", "..");
+const script = resolve(root, "hooks", "merge-guard.mjs");
+const orphans = await import(resolve(root, "hooks", "lib", "orphans.mjs"));
+
+const REPO = "deco-sites/acme";
+
+/** A run on branch v8 whose log has `events`, and a fake `gh` that answers `pr view` with `view`. */
+function run(command: string, events: object[], view: object = { state: "OPEN", baseRefName: "v8" }) {
+  const dir = mkdtempSync(join(tmpdir(), "parity-merge-"));
+  mkdirSync(join(dir, ".parity"));
+  writeFileSync(
+    join(dir, ".parity", "migration.json"),
+    JSON.stringify({ phase: "framework-upgrade", target: { repo: REPO, branch: "v8" } }),
+  );
+  writeFileSync(join(dir, ".parity", "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));
+  const bin = mkdtempSync(join(tmpdir(), "gh-"));
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(view)}'\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const stdout = execFileSync("node", [script], {
+    input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: dir }),
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  return stdout ? JSON.parse(stdout).hookSpecificOutput.permissionDecision : undefined;
+}
+const ok = (pr: string, verdict = "ok") => ({ type: "route-check", card: "C", pr, missing: [], verdict });
+
+describe("merge guard (PreToolUse Bash)", () => {
+  it("allows a plain merge of a PR whose latest route-check is ok", () => {
+    expect(run("gh pr merge 107 --squash", [ok("107")])).toBe("allow");
+    expect(run(`gh pr merge 107 --squash --repo ${REPO} --delete-branch`, [ok("107")])).toBe("allow");
+  });
+  it("gives no decision without a route-check, or with a failed / revoked one", () => {
+    expect(run("gh pr merge 107 --squash", [])).toBeUndefined();
+    expect(run("gh pr merge 107 --squash", [ok("108")])).toBeUndefined();
+    expect(run("gh pr merge 107 --squash", [ok("107", "missing")])).toBeUndefined();
+    expect(run("gh pr merge 107 --squash", [ok("107"), ok("107", "inconclusive")])).toBeUndefined();
+  });
+  it("gives no decision when the PR does not target the run's base branch, or is not open", () => {
+    expect(run("gh pr merge 107", [ok("107")], { state: "OPEN", baseRefName: "main" })).toBeUndefined();
+    expect(run("gh pr merge 107", [ok("107")], { state: "MERGED", baseRefName: "v8" })).toBeUndefined();
+  });
+  it("gives no decision for a chained, substituted or redirected command", () => {
+    for (const c of [
+      "gh pr merge 107 && rm -rf x",
+      "gh pr merge 107; echo hi",
+      "gh pr merge 107 | cat",
+      "gh pr merge $(echo 107)",
+      "gh pr merge 107 > /tmp/x",
+      "echo hi\ngh pr merge 107",
+      "gh pr merge 107 --body 'x'",
+    ])
+      expect(run(c, [ok("107")]), c).toBeUndefined();
+  });
+  it("denies --admin and --auto", () => {
+    expect(run("gh pr merge 107 --squash --admin", [ok("107")])).toBe("deny");
+    expect(run("gh pr merge 107 --squash --auto", [ok("107")])).toBe("deny");
+  });
+  it("gives no decision for another repo", () => {
+    expect(run("gh pr merge 107 --repo other/repo", [ok("107")])).toBeUndefined();
+  });
+  it("ignores other commands", () => {
+    expect(run("gh pr list", [ok("107")])).toBeUndefined();
+  });
+});
+
+describe("phantom agents", () => {
+  const start = (id: string, ageMs: number, extra = {}) => ({
+    type: "agent-start",
+    id,
+    session: "s1",
+    ts: new Date(Date.now() - ageMs).toISOString(),
+    ...extra,
+  });
+  it("an old start with no stop, no agentId and no launch is an orphan", () => {
+    const ev = [
+      start("a", 600_000),
+      start("fresh", 1000),
+      start("stopped", 600_000),
+      { type: "agent-stop", id: "stopped" },
+      start("bg", 600_000),
+      { type: "agent-backgrounded", id: "bg", agentId: "x" },
+      start("other", 600_000, { session: "s2" }),
+    ];
+    expect(orphans.findOrphans(ev, "s1").map((e: { id: string }) => e.id)).toEqual(["a"]);
+    expect(orphans.findOrphans([...ev, { type: "agent-orphaned", id: "a" }], "s1")).toEqual([]);
+  });
+});

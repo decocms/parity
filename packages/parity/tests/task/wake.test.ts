@@ -13,6 +13,7 @@ const fixture = (n: string) => readFileSync(resolve(__dirname, "..", "plugin", "
 const SCREENS: [string, { x: number; y: number } | undefined][] = [
   ["idle-after-turn", undefined],
   ["idle-placeholder", undefined],
+  ["idle-ghost", { x: 2, y: 47 }],
   ["busy", undefined],
   ["typed", { x: 12, y: 47 }],
   ["slash-menu", { x: 7, y: 47 }],

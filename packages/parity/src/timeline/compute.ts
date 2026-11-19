@@ -154,7 +154,8 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
   }
   let orphanStops = 0;
   for (const e of events) {
-    if (e.type !== "agent-stop") continue;
+    // `agent-orphaned`: the dispatch never became an agent (hooks/lib/orphans.mjs); it closes the run.
+    if (e.type !== "agent-stop" && e.type !== "agent-orphaned") continue;
     const key = str(e.id) ?? (str(e.agentId) ? byAgentId.get(e.agentId as string) : undefined);
     const run = key ? byKey.get(key) : undefined;
     if (!run || ms(e) < run.startMs) {
