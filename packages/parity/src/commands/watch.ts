@@ -1,7 +1,19 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { uptime } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { launchQueueSync } from "../hub/queue-sync-launch.ts";
@@ -45,8 +57,18 @@ export interface WatchDeps {
   now(): number;
   /** Start a detached `parity queue sync` (lock-guarded); absent = never sync from this step. */
   launchSync?(dir: string): boolean;
-  /** Start the restart command detached; absent = never restart from this step. */
-  restart?(cmd: string, cwd: string): void;
+  /** Start the restart command detached; returns an error message, or null when it was started. Absent = never restart from this step. */
+  restart?(job: RestartJob): string | null;
+}
+
+export interface RestartJob {
+  cmd: string;
+  cwd: string;
+  attempt: number;
+  /** Where the command's output and exit code land. */
+  logPath: string;
+  /** The wrapper appends `session-restart-exit` here when the command ends. */
+  eventsPath: string;
 }
 
 export interface WatchOptions {
@@ -55,9 +77,13 @@ export interface WatchOptions {
   tmux?: string;
   json?: boolean;
   boot?: boolean;
-  /** Command that restarts the session; also read from `watch.json` `restartCmd`. Opt-in. */
+  /**
+   * Absolute path of the command that restarts the session. CLI only, opt-in: never read from
+   * `watch.json`, which the session's own agents can write, while this runs from cron outside
+   * Claude's permission model.
+   */
   restartCmd?: string;
-  /** Minutes a crash halt must be open before restarting (default 5); also `watch.json` `restartAfter`. */
+  /** Minutes a crash halt must be open before restarting (default 5). */
   restartAfter?: number | string;
 }
 
@@ -77,13 +103,11 @@ export const GAP_MS = 5 * 60 * 1000;
 // Cron lands a few seconds either side of the minute; 55 s keeps "one a minute" without skipping a beat to jitter.
 const HEARTBEAT_EVERY_MS = 55 * 1000;
 /** Halts that already explain "no session": do not stack a crash on top of them. */
-const EXPLAINS_ABSENCE = ["usage-limit", "waiting-owner", "ci"];
+export const EXPLAINS_ABSENCE = ["usage-limit", "waiting-owner", "ci"];
 const LIMIT_SCREEN = /usage limit reached|limit resets/i;
 const AUTH_ERROR = /not logged in|please run \/login|invalid api key|oauth token/i;
 
 interface WatchFile {
-  restartCmd?: string;
-  restartAfter?: number;
   lastHeartbeat?: number;
   bootAt?: number;
 }
@@ -100,17 +124,19 @@ const realDeps: WatchDeps = {
   uptimeMs: () => uptime() * 1000,
   now: () => Date.now(),
   launchSync: (dir) => launchQueueSync(dir),
-  restart: (cmd, cwd) => {
-    const c = spawn(cmd, { cwd, shell: true, detached: true, stdio: "ignore" });
-    c.on("error", () => {}); // a missing script must not crash the watcher; the halt stays open and backs off
-    c.unref();
-  },
+  restart: startRestart,
 };
 
-/** First retry waits this long after the previous attempt; doubles per attempt on the same halt. */
+/** First retry waits this long after the previous attempt; doubles per attempt in the window. */
 export const RESTART_BACKOFF_MS = 15 * 60 * 1000;
-/** Attempts on one crash halt before watch stops and says so. */
+/** Attempts inside the window before watch stops and says so. */
 export const RESTART_MAX_ATTEMPTS = 4;
+/** Attempts are counted across halts over this long: a session that dies again is the same outage. */
+const RESTART_WINDOW_MS = 2 * 60 * 60 * 1000;
+/** A restarted session must keep heartbeating this long after the attempt to clear the count (and, still down, to be called failed). */
+const RESTART_STABLE_MS = 10 * 60 * 1000;
+const RESTART_LOCK_STALE_MS = 10 * 60 * 1000;
+const RESTART_AFTER_MIN = 5;
 export const RESTART_GAVE_UP = "restart gave up";
 
 /** The queue catches up with GitHub at least this often, whether or not the orchestrator's Stop ever fires. */
@@ -151,6 +177,130 @@ function liveSession(target: string): boolean | null {
       .some((l) => under(l.slice(1), target));
   }
   return null;
+}
+
+/**
+ * Runs the command in a small detached node wrapper, so cron does not wait for it yet its exit code
+ * is not lost: output goes to the log, and the exit lands there and in events.jsonl. No shell: the
+ * path is executed as is, with no arguments.
+ */
+const WRAPPER = `const fs=require("fs"),e=process.env;
+const fd=fs.openSync(e.R_LOG,"w");
+let done=false;
+const end=(code,why)=>{if(done)return;done=true;let t="";
+try{t=fs.readFileSync(e.R_LOG,"utf8").slice(-4000)}catch{}
+fs.writeFileSync(e.R_LOG,"exit "+code+(why?" ("+why+")":"")+"\\n"+t);
+fs.appendFileSync(e.R_EVENTS,JSON.stringify({ts:new Date().toISOString(),type:"session-restart-exit",by:"watch",attempt:+e.R_N,exit:code,logPath:e.R_LOG})+"\\n");
+process.exit(0)};
+const c=require("child_process").spawn(e.R_CMD,[],{stdio:["ignore",fd,fd]});
+c.on("error",(x)=>end(-1,x.message));
+c.on("exit",(code,sig)=>end(code===null?-1:code,sig||""));`;
+
+export function startRestart(job: RestartJob): string | null {
+  if (!isAbsolute(job.cmd)) return `restart command must be an absolute path: ${job.cmd}`;
+  try {
+    accessSync(job.cmd, constants.X_OK);
+    mkdirSync(dirname(job.logPath), { recursive: true });
+    closeSync(openSync(job.logPath, "w"));
+  } catch (e) {
+    return `restart command not runnable: ${(e as Error).message}`;
+  }
+  const env = { ...process.env, R_CMD: job.cmd, R_LOG: job.logPath, R_EVENTS: job.eventsPath, R_N: String(job.attempt) };
+  const c = spawn(process.execPath, ["-e", WRAPPER], { cwd: job.cwd, env, detached: true, stdio: "ignore" });
+  c.on("error", () => {}); // the watcher must not die with it; the attempt is already recorded
+  c.unref();
+  return null;
+}
+
+/** Restart attempts still counted at `now`: inside the window, and not cleared by a session that then stayed up. */
+function restartAttempts(log: { ts: string; type: string }[], now: number): { n: number; last: number } {
+  let n = 0;
+  let last = 0;
+  for (const e of log) {
+    const t = Date.parse(e.ts);
+    if (!(t >= now - RESTART_WINDOW_MS)) continue;
+    if (e.type === "session-restart") {
+      n++;
+      last = t;
+    } else if (e.type === "heartbeat" && n && t - last >= RESTART_STABLE_MS) n = 0;
+  }
+  return { n, last };
+}
+
+// One lock around read-check-spawn-emit: cron and @reboot can overlap, and two steps that both
+// read "no attempt yet" would start two sessions.
+function withRestartLock(dir: string, now: number, fn: () => void): boolean {
+  const lock = join(dir, "watch-restart.lock");
+  const take = () => writeFileSync(lock, JSON.stringify({ pid: process.pid, ts: now }), { flag: "wx" });
+  try {
+    take();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") return false;
+    let ts = 0;
+    try {
+      ts = Number(JSON.parse(readFileSync(lock, "utf8")).ts) || 0;
+    } catch {}
+    if (now - ts < RESTART_LOCK_STALE_MS) return false;
+    try {
+      unlinkSync(lock);
+      take();
+    } catch {
+      return false;
+    }
+  }
+  try {
+    fn();
+  } finally {
+    try {
+      unlinkSync(lock);
+    } catch {}
+  }
+  return true;
+}
+
+/**
+ * Opt-in restart of a dead session. Attempts are counted from the log over a rolling window and
+ * across halts: a session that lives one tick and dies again must not reset the count, so it takes
+ * RESTART_STABLE_MS of heartbeats after an attempt to clear it.
+ */
+function tryRestart(
+  c: { dir: string; target: string; now: number; cmd: string; afterMin: number; deps: WatchDeps; res: WatchResult },
+): void {
+  const { dir, now, res } = c;
+  if (!c.deps.restart) return;
+  const ran = withRestartLock(dir, now, () => {
+    const log = readEvents(dir);
+    const halts = openHalts(log);
+    // frozen is the operator's hand on the brake; the others stop the run on purpose.
+    if (existsSync(join(dir, "frozen")) || halts.some((h) => EXPLAINS_ABSENCE.includes(h.reason))) return;
+    const crash = halts.find((h) => h.reason === "crash");
+    if (!crash || crash.detail === RESTART_GAVE_UP) return;
+    if (now - crash.startMs < c.afterMin * 60_000) return;
+    const { n, last } = restartAttempts(log, now);
+    if (n >= RESTART_MAX_ATTEMPTS) {
+      // The last attempt had its stable window and the session is still down: no reason to wait longer.
+      if (now - last < RESTART_STABLE_MS) return;
+      endHalt(dir, crash, RESTART_GAVE_UP, now);
+      startHalt(dir, "crash", { detail: RESTART_GAVE_UP, since: crash.startMs });
+      res.closed.push("crash");
+      res.opened.push("crash");
+      res.notes.push("restart gave up");
+      return;
+    }
+    if (n && now - last < RESTART_BACKOFF_MS * 2 ** (n - 1)) return;
+    const total = log.filter((e) => e.type === "session-restart").length + 1;
+    const logPath = join(dir, "jobs", `restart-${total}.log`);
+    const error = c.deps.restart?.({
+      cmd: c.cmd,
+      cwd: c.target,
+      attempt: n + 1,
+      logPath,
+      eventsPath: join(dir, "events.jsonl"),
+    });
+    emitEvent(dir, "session-restart", { by: "watch", attempt: n + 1, logPath, ...(error ? { error } : {}) });
+    res.notes.push(error ? `session restart ${n + 1} failed: ${error}` : `session restart ${n + 1} started`);
+  });
+  if (!ran) res.notes.push("restart skipped: another watch step holds the restart lock");
 }
 
 const readWatch = (file: string): WatchFile => {
@@ -257,32 +407,6 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
       );
   }
 
-  // Opt-in restart of a dead session. Attempts are counted from the log (session-restart events
-  // after this crash halt opened), so the backoff survives watch.json being deleted and a halt that
-  // closes (heartbeat resumed) starts the count over.
-  const tryRestart = (cmd: string, afterMin: number) => {
-    const log = readEvents(dir);
-    const halts = openHalts(log);
-    // usage-limit / waiting-owner stop the run on purpose; frozen is the operator's hand on the brake.
-    if (existsSync(join(dir, "frozen")) || halts.some((h) => h.reason === "usage-limit" || h.reason === "waiting-owner"))
-      return;
-    const crash = halts.find((h) => h.reason === "crash");
-    if (!crash || crash.detail === RESTART_GAVE_UP) return;
-    if (now - crash.startMs < (Number.isFinite(afterMin) ? afterMin : 5) * 60_000) return;
-    const tries = log.slice(crash.idx + 1).filter((e) => e.type === "session-restart");
-    const last = Date.parse(String(tries.at(-1)?.ts)) || 0;
-    if (tries.length && now - last < RESTART_BACKOFF_MS * 2 ** (tries.length - 1)) return;
-    if (tries.length >= RESTART_MAX_ATTEMPTS) {
-      endHalt(dir, crash, RESTART_GAVE_UP);
-      startHalt(dir, "crash", { detail: RESTART_GAVE_UP, since: crash.startMs });
-      note("restart gave up");
-      return;
-    }
-    deps.restart?.(cmd, target);
-    emitEvent(dir, "session-restart", { by: "watch", attempt: tries.length + 1 });
-    note(`session restart ${tries.length + 1} started`);
-  };
-
   res.live = deps.live(target);
   const before = readEvents(dir);
 
@@ -346,8 +470,18 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   } else if (phase !== undefined && phase !== "done") {
     const explained = openHalts(readEvents(dir)).some((h) => EXPLAINS_ABSENCE.includes(h.reason));
     if (!explained) open("crash", `no claude session in ${target}, phase ${phase}`);
-    const cmd = opts.restartCmd ?? w.restartCmd;
-    if (cmd && deps.restart) tryRestart(cmd, Number(opts.restartAfter ?? w.restartAfter ?? 5));
+    if (opts.restartCmd) {
+      const afterMin = Number(opts.restartAfter ?? RESTART_AFTER_MIN);
+      tryRestart({
+        dir,
+        target,
+        now,
+        cmd: opts.restartCmd,
+        afterMin: Number.isFinite(afterMin) ? afterMin : RESTART_AFTER_MIN,
+        deps,
+        res,
+      });
+    }
   }
 
   // A busy run's Stop hook almost never fires; this does not depend on the session. `syncedAt` is
@@ -355,6 +489,10 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   if (existsSync(join(dir, "migration.json")) && now - (readDiskCache(dir).syncedAt ?? 0) >= SYNC_EVERY_MS && deps.launchSync?.(dir))
     note("queue sync started");
 
+  // An older watch.json may carry a restart command; agents can write that file, so never keep one.
+  const stale = w as WatchFile & { restartCmd?: unknown; restartAfter?: unknown };
+  stale.restartCmd = undefined;
+  stale.restartAfter = undefined;
   try {
     writeFileSync(watchFile, `${JSON.stringify(w, null, 2)}\n`);
   } catch {

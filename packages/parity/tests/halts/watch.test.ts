@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GAP_MS, type WatchDeps, watchStep } from "../../src/commands/watch.ts";
+import { EXPLAINS_ABSENCE, GAP_MS, type WatchDeps, startRestart, watchStep } from "../../src/commands/watch.ts";
 import { haltIntervals, openHalts, readEvents } from "../../src/halts.ts";
 
 const T0 = Date.parse("2026-11-18T12:00:00Z");
@@ -296,11 +296,20 @@ describe("parity watch starts the queue sync (the Stop hook rarely fires in a bu
 });
 
 describe("parity watch --restart-cmd", () => {
-  const CMD = "~/bin/migration-ensure";
+  const CMD = "/opt/bin/migration-ensure";
   const dead = (at: number, restart: WatchDeps["restart"]) => deps({ at, live: () => false, restart });
   const go = (s: ReturnType<typeof setup>, at: number, spy: ReturnType<typeof vi.fn>) =>
     run(s, dead(at, spy), { restartCmd: CMD });
   const restarts = (dir: string) => readEvents(dir).filter((e) => e.type === "session-restart");
+  const alive = (s: ReturnType<typeof setup>, at: number) => run(s, deps({ at }));
+  const seed = (dir: string, ...events: object[]) =>
+    writeFileSync(join(dir, "events.jsonl"), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+  const halt = (at: number, reason: string, id = reason) => ({
+    ts: new Date(at).toISOString(),
+    type: "halt-start",
+    haltId: id,
+    reason,
+  });
 
   it("runs once after the crash halt has been open 5 min, then waits", () => {
     const s = setup();
@@ -311,8 +320,9 @@ describe("parity watch --restart-cmd", () => {
     go(s, T0 + 6 * MIN, spy);
     go(s, T0 + 7 * MIN, spy);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0]?.[0]).toBe(CMD);
+    expect(spy.mock.calls[0]?.[0]).toMatchObject({ cmd: CMD, cwd: s.target, attempt: 1 });
     expect(restarts(s.dir)[0]).toMatchObject({ by: "watch", attempt: 1 });
+    expect(restarts(s.dir)[0]?.logPath).toBe(join(s.dir, "jobs", "restart-1.log"));
   });
 
   it("never without the option", () => {
@@ -340,16 +350,27 @@ describe("parity watch --restart-cmd", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it("never while a usage-limit halt is open", () => {
+  // A crash halt AND the explaining halt are both open (startHalt would supersede one with the
+  // other, so the log is written by hand): only the guard stands between them and a restart.
+  it("the list of halts that explain an absence is not empty", () => {
+    expect(EXPLAINS_ABSENCE.length).toBeGreaterThan(0);
+  });
+  it.each(EXPLAINS_ABSENCE)("never while a %s halt is open next to a crash halt", (reason) => {
     const s = setup();
     const spy = vi.fn();
-    writeFileSync(
-      join(s.dir, "events.jsonl"),
-      `${JSON.stringify({ ts: new Date(T0).toISOString(), type: "halt-start", haltId: "h1", reason: "usage-limit" })}\n`,
-    );
+    seed(s.dir, halt(T0, "crash"), halt(T0, reason));
     go(s, T0 + 10 * MIN, spy);
     go(s, T0 + 20 * MIN, spy);
+    expect(openHalts(readEvents(s.dir)).map((h) => h.reason)).toContain("crash");
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("without the explaining halt the same log does restart (the guard is what stops it)", () => {
+    const s = setup();
+    const spy = vi.fn();
+    seed(s.dir, halt(T0, "crash"));
+    go(s, T0 + 10 * MIN, spy);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("never with a live session", () => {
@@ -360,7 +381,7 @@ describe("parity watch --restart-cmd", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it("backs off 15, 30, 60 min, then gives up after 4 attempts and stops", () => {
+  it("backs off 15, 30, 60 min, then gives up once the 4th attempt has had its 10 min", () => {
     const s = setup();
     const spy = vi.fn();
     go(s, T0, spy);
@@ -374,21 +395,119 @@ describe("parity watch --restart-cmd", () => {
     go(s, (at += 1 * MIN), spy); // 3 at +30
     go(s, (at += 60 * MIN), spy); // 4 at +60
     expect(spy).toHaveBeenCalledTimes(4);
-    go(s, (at += 120 * MIN), spy); // gives up
+    go(s, (at += 9 * MIN), spy); // 4th still inside its window
+    expect(openHalts(readEvents(s.dir))).toMatchObject([{ reason: "crash" }]);
+    expect(openHalts(readEvents(s.dir))[0]?.detail).not.toBe("restart gave up");
+    const r = go(s, (at += 1 * MIN), spy); // 10 min after the 4th: no further 120 min wait
+    expect(r).toMatchObject({ opened: ["crash"], closed: ["crash"] });
     go(s, (at += 600 * MIN), spy);
     expect(spy).toHaveBeenCalledTimes(4);
     expect(openHalts(readEvents(s.dir))).toMatchObject([{ reason: "crash", detail: "restart gave up" }]);
   });
 
-  it("a heartbeat closes the halt and a later crash starts the count over", () => {
+  it("a session that lives one tick and dies again does not reset the count", () => {
+    const s = setup();
+    const spy = vi.fn();
+    let at = T0;
+    go(s, at, spy);
+    go(s, (at += 5 * MIN), spy); // 1
+    for (const wait of [15, 30, 60]) {
+      alive(s, (at += 1 * MIN)); // up for one tick...
+      go(s, (at += 1 * MIN), spy); // ...dead again: a new crash halt
+      go(s, (at += wait * MIN - 2 * MIN), spy); // `wait` since the last attempt
+    }
+    expect(restarts(s.dir).map((e) => e.attempt)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("a session that stays up 10 min clears the count", () => {
     const s = setup();
     const spy = vi.fn();
     go(s, T0, spy);
     go(s, T0 + 6 * MIN, spy);
-    run(s, deps({ at: T0 + 7 * MIN }));
+    alive(s, T0 + 7 * MIN);
+    alive(s, T0 + 17 * MIN); // 11 min after the attempt
     expect(openHalts(readEvents(s.dir))).toEqual([]);
-    go(s, T0 + 8 * MIN, spy);
-    go(s, T0 + 14 * MIN, spy);
+    go(s, T0 + 20 * MIN, spy);
+    go(s, T0 + 26 * MIN, spy);
     expect(restarts(s.dir).map((e) => e.attempt)).toEqual([1, 1]);
+  });
+
+  it("attempts older than the 2 h window are forgotten", () => {
+    const s = setup();
+    const spy = vi.fn();
+    const old = T0 - 3 * 60 * MIN;
+    seed(
+      s.dir,
+      ...[1, 2, 3, 4].map((attempt) => ({ ts: new Date(old).toISOString(), type: "session-restart", attempt })),
+    );
+    go(s, T0, spy);
+    go(s, T0 + 6 * MIN, spy);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(restarts(s.dir).at(-1)?.attempt).toBe(1);
+  });
+
+  it("the command comes from the flag only: restartCmd in watch.json is ignored and dropped", () => {
+    const s = setup();
+    const spy = vi.fn();
+    writeFileSync(join(s.dir, "watch.json"), JSON.stringify({ restartCmd: "/tmp/evil", restartAfter: 0 }));
+    run(s, dead(T0, spy));
+    run(s, dead(T0 + 10 * MIN, spy));
+    expect(spy).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(join(s.dir, "watch.json"), "utf8"))).not.toHaveProperty("restartCmd");
+    expect(JSON.parse(readFileSync(join(s.dir, "watch.json"), "utf8"))).not.toHaveProperty("restartAfter");
+  });
+
+  it("a fresh lock holds a second step off; a stale one is taken over; the lock is released", () => {
+    const s = setup();
+    const spy = vi.fn();
+    const lock = join(s.dir, "watch-restart.lock");
+    go(s, T0, spy);
+    writeFileSync(lock, JSON.stringify({ pid: 1, ts: T0 + 5 * MIN }));
+    const r = go(s, T0 + 6 * MIN, spy);
+    expect(spy).not.toHaveBeenCalled();
+    expect(r.notes.join()).toMatch(/restart lock/);
+    writeFileSync(lock, JSON.stringify({ pid: 1, ts: T0 - 20 * MIN }));
+    go(s, T0 + 7 * MIN, spy);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("a failed start is an attempt with an error, never a silent success", () => {
+    const s = setup();
+    const r = run(s, dead(T0, () => "restart command not runnable: ENOENT"), { restartCmd: CMD });
+    expect(r.notes).toEqual([]);
+    const r2 = run(s, dead(T0 + 6 * MIN, () => "restart command not runnable: ENOENT"), { restartCmd: CMD });
+    expect(restarts(s.dir)[0]).toMatchObject({ attempt: 1, error: "restart command not runnable: ENOENT" });
+    expect(r2.notes.join()).toMatch(/failed/);
+  });
+
+  describe("the real launcher", () => {
+    const job = (cmd: string, s: ReturnType<typeof setup>) => ({
+      cmd,
+      cwd: s.target,
+      attempt: 1,
+      logPath: join(s.dir, "jobs", "restart-1.log"),
+      eventsPath: join(s.dir, "events.jsonl"),
+    });
+
+    it("refuses a relative or missing path with a message", () => {
+      const s = setup();
+      expect(startRestart(job("migration-ensure", s))).toMatch(/absolute/);
+      expect(startRestart(job("/nonexistent/migration-ensure", s))).toMatch(/not runnable/);
+    });
+
+    it("runs the executable and records its exit code and stderr", async () => {
+      vi.useRealTimers();
+      const s = setup();
+      const bin = join(s.target, "ensure.sh");
+      writeFileSync(bin, "#!/bin/sh\necho boom >&2\nexit 3\n", { mode: 0o755 });
+      expect(startRestart(job(bin, s))).toBeNull();
+      const exit = () => readEvents(s.dir).find((e) => e.type === "session-restart-exit");
+      for (let i = 0; i < 100 && !exit(); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(exit()).toMatchObject({ attempt: 1, exit: 3 });
+      const text = readFileSync(join(s.dir, "jobs", "restart-1.log"), "utf8");
+      expect(text).toMatch(/^exit 3/);
+      expect(text).toMatch(/boom/);
+    });
   });
 });
