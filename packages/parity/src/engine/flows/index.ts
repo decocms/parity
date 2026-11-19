@@ -1,5 +1,5 @@
 import type { FlowCapture, FlowName, PageCapture, StepCapture } from "../../types/schema.ts";
-import { stepEvents, trackStepDataLayer } from "../datalayer.ts";
+import { installDataLayerRecorder, trackStepDataLayer } from "../datalayer.ts";
 import { flowAccountArea } from "./account-area.ts";
 import { flowAdversarial } from "./adversarial.ts";
 import { flowCartInteractions } from "./cart-interactions.ts";
@@ -51,7 +51,10 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
   const start = Date.now();
   const deadlineMs = FLOW_DEADLINE_MS[flow];
   // Attach the dataLayer pushes seen between a step's start and end events to the step of that
-  // name (`finalize`). Wrapping `onStep` avoids touching the 27 sites that build StepCapture.
+  // name once the flow ended (`runFlow`, after a flush). Wrapping `onStep` avoids touching the 27 sites that build StepCapture.
+  // Installed here, not in `newContext`: its `context.route()` disables the HTTP cache, which
+  // only the flow context may pay for.
+  await installDataLayerRecorder(flowCtx.ctx).catch(() => undefined);
   const dl = trackStepDataLayer(flowCtx.ctx);
   const userOnStep = flowCtx.onStep;
   const ctx: FlowContext = {
@@ -61,7 +64,6 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
       userOnStep?.(e);
     },
   };
-  stepEvents.set(ctx, dl.byStep);
   // Catch ANY inner error and convert to a failed FlowCapture. Without this
   // a thrown error inside e.g. `flowSearch` (the most common being
   // "browserContext.newPage: Target page, context or browser has been
@@ -199,6 +201,8 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
   try {
     const result = await Promise.race([innerPromise, timeoutPromise]);
     await cleanup;
+    await dl.flush();
+    dl.attach(result.steps ?? []);
     return result;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -213,11 +217,6 @@ function finalize(
   start: number,
 ): FlowCapture {
   rememberDedicatedCaptures(flow, ctx.ctx, pages);
-  const byStep = stepEvents.get(ctx);
-  for (const s of steps) {
-    const ev = byStep?.get(s.name);
-    if (ev && ev.length > 0) s.dataLayer = ev;
-  }
   return {
     flow,
     side: ctx.side,

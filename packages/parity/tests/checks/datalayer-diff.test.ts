@@ -68,10 +68,7 @@ describe("datalayer-diff", () => {
 
   it("flags a double page_view on cand", () => {
     const pv = { event: "page_view", keys: [] };
-    const r = run(
-      flow("prod", { home: [pv] }),
-      flow("cand", { home: [pv, pv] }),
-    );
+    const r = run(flow("prod", { home: [pv] }), flow("cand", { home: [pv, pv] }));
     expect(r.issues.map((i) => i.id)).toEqual([
       "datalayer-diff:duplicate:mobile/purchase-journey/home:page_view",
     ]);
@@ -108,6 +105,43 @@ describe("datalayer-diff", () => {
     expect(r.issues.map((i) => i.id.split(":")[1])).toEqual(["absent"]);
   });
 
+  it("absent cand: every step of the flow is unjudged or carries the finding, never a pass", () => {
+    const p = flow("prod", { a: [ev("view_item")], b: [ev("add_to_cart")] });
+    const c = flow("cand", { a: [], b: [] });
+    const dev = datalayerDiff(
+      makeContext({
+        prodFlows: [p],
+        candFlows: [c],
+        viewports: ["mobile"],
+        prodPages: [],
+        candPages: [{ url: "http://localhost:3000/" } as never],
+      }),
+    );
+    expect(dev.status).not.toBe("pass");
+    expect(dev.passed ?? 0).toBe(0);
+    const live = run(p, c);
+    expect(live.status).toBe("fail");
+    expect(live.compared).toBe(1);
+    expect(live.passed).toBe(0);
+  });
+
+  it("names flows without step events as not covered", () => {
+    const home: FlowCapture = { ...flow("prod"), flow: "homepage", steps: [] };
+    const r = run(
+      { ...flow("prod", { a: [ev("view_item")] }) },
+      flow("cand", { a: [ev("view_item")] }),
+    );
+    expect(r.summary).not.toContain("not covered");
+    const r2 = datalayerDiff(
+      makeContext({
+        prodFlows: [flow("prod", { a: [ev("view_item")] }), home],
+        candFlows: [flow("cand", { a: [ev("view_item")] }), { ...home, side: "cand" }],
+        viewports: ["mobile"],
+      }),
+    );
+    expect(r2.summary).toContain("not covered (flow has no step events): homepage");
+  });
+
   it("a step that did not run on cand is inconclusive, not compared", () => {
     const c = flow("cand", { a: [] }, "skipped");
     const r = run(flow("prod", { a: [ev("view_item")] }), c);
@@ -123,11 +157,14 @@ describe("analytics sink", () => {
     "https://region1.google-analytics.com/g/collect?v=2",
     "https://www.google-analytics.com/collect?v=1",
     "https://www.facebook.com/tr/?id=1",
+    "https://analytics.google.com/g/collect?v=2",
   ])("blocks %s", (u) => expect(ANALYTICS_SINK_URL.test(u)).toBe(true));
   it.each([
     "https://www.googletagmanager.com/gtm.js?id=GTM-X",
     "https://www.googletagmanager.com/gtag/js?id=G-X",
     "https://connect.facebook.net/en_US/fbevents.js",
     "https://shop.example.com/api/collect",
+    "https://shop.example.com/out?u=https://www.google-analytics.com/g/collect",
+    "https://evilgoogle-analytics.com/g/collect",
   ])("lets %s through", (u) => expect(ANALYTICS_SINK_URL.test(u)).toBe(false));
 });

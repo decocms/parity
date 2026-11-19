@@ -1,5 +1,5 @@
 import type { BrowserContext } from "playwright";
-import type { DataLayerEvent } from "../types/schema.ts";
+import type { DataLayerEvent, StepCapture } from "../types/schema.ts";
 import type { StepProgressEvent } from "./flows/shared.ts";
 
 /**
@@ -8,13 +8,17 @@ import type { StepProgressEvent } from "./flows/shared.ts";
  * navigates. Only SHAPES leave the page (see `DataLayerEvent`): event names and key sets, never a
  * price, id or email.
  *
- * The array is hooked through a `window.dataLayer` accessor, not by creating it: a site with no
- * dataLayer must stay without one, so "no dataLayer on either side" is observable (the check
- * skips) and the recorder never fakes an instrumented page. GTM replaces `push` after it loads
- * but keeps and calls the previous one, which is ours.
+ * The recorder never creates or defines `window.dataLayer`: a site with no dataLayer must stay
+ * without one, so "no dataLayer on either side" is observable (the check skips) and the recorder
+ * never fakes an instrumented page. It hooks the array when the site assigns one. GTM replaces
+ * `push` after it loads but keeps and calls the previous one, which is ours.
+ *
+ * Installed by `runFlow` on the FLOW context only, never by `newContext`: `context.route()`
+ * (the analytics sink below) disables Chromium's HTTP cache for the whole context, which would
+ * skew every vitals / network / cache number measured in the contexts that share `newContext`.
  */
 const RECORDER = `(() => {
-  const send = (e) => { try { window.__parityDlPush(JSON.stringify(e)); } catch (_) {} };
+  const send = (e) => { try { e.t = Date.now(); window.__parityDlPush(JSON.stringify(e)); } catch (_) {} };
   const keysOf = (o) => (o && typeof o === "object" ? Object.keys(o).sort() : []);
   const shape = (arg) => {
     let name, payload;
@@ -38,24 +42,34 @@ const RECORDER = `(() => {
     }
     return out;
   };
+  // Entries already reported, by identity: a site doing \`dataLayer = dataLayer.slice()\` hands us a
+  // new array holding the SAME entry objects, and those must not be replayed as new pushes.
+  const seen = new WeakSet();
+  const report = (it) => {
+    if (!it || typeof it !== "object" || seen.has(it)) return;
+    seen.add(it);
+    const s = shape(it);
+    if (s) send(s);
+  };
   const hook = (arr) => {
-    if (!Array.isArray(arr) || arr.__parityDl) return arr;
+    if (!Array.isArray(arr) || arr.__parityDl) return;
     Object.defineProperty(arr, "__parityDl", { value: true });
-    for (const it of arr.slice()) { const s = shape(it); if (s) send(s); }
+    for (const it of arr.slice()) { try { report(it); } catch (_) {} }
     const orig = arr.push;
     arr.push = function () {
-      for (const a of arguments) { try { const s = shape(a); if (s) send(s); } catch (_) {} }
+      for (const a of arguments) { try { report(a); } catch (_) {} }
       return orig.apply(this, arguments);
     };
-    return arr;
   };
-  let cur = window.dataLayer;
-  hook(cur);
-  Object.defineProperty(window, "dataLayer", {
-    configurable: true,
-    get: () => cur,
-    set: (v) => { cur = hook(v); },
-  });
+  // Polled, not an accessor on window: ANY accessor makes \`'dataLayer' in window\` true on a site
+  // that has none, and "no dataLayer on either side" must stay observable (the check skips).
+  // Ceiling: a push made and replaced between two scans is replayed late, so its timestamp is
+  // the scan's. \`__parityDlScan\` lets the flush force a scan before step windows are cut.
+  let last;
+  const scan = () => { try { const a = window.dataLayer; if (a !== last) { last = a; hook(a); } } catch (_) {} };
+  window.__parityDlScan = scan;
+  scan();
+  setInterval(scan, 50);
 })();`;
 
 /**
@@ -64,36 +78,80 @@ const RECORDER = `(() => {
  * (gtm.js, gtag/js, fbevents.js) are untouched, they are what makes the dataLayer work; and the
  * response still fires, so the network capture and `analytics-beacon-parity` still see the call.
  */
-export const ANALYTICS_SINK_URL =
-  /(?:google-analytics\.com|analytics\.google\.com|stats\.g\.doubleclick\.net)\/(?:[a-z0-9-]+\/)?(?:g\/|j\/|r\/)?collect|googleadservices\.com\/pagead\/conversion|google\.com\/(?:pagead\/1p-)?(?:ccm|rmkt)\/collect|(?:www\.)?facebook\.com\/tr\/?(?:\?|$)|analytics\.tiktok\.com\/api\/v\d\/(?:pixel|track)|ct\.pinterest\.com\/(?:v3|user)|px\.ads\.linkedin\.com\/collect|bat\.bing\.com\/action/;
+export const ANALYTICS_SINK_URL = new RegExp(
+  [
+    "(?:google-analytics\\.com|analytics\\.google\\.com|stats\\.g\\.doubleclick\\.net)/(?:[a-z0-9-]+/)?(?:g/|j/|r/)?collect",
+    "googleadservices\\.com/pagead/conversion",
+    "google\\.com/(?:pagead/1p-)?(?:ccm|rmkt)/collect",
+    "facebook\\.com/tr/?(?:\\?|$)",
+    "analytics\\.tiktok\\.com/api/v\\d/(?:pixel|track)",
+    "ct\\.pinterest\\.com/(?:v3|user)",
+    "px\\.ads\\.linkedin\\.com/collect",
+    "bat\\.bing\\.com/action",
+  ]
+    // Anchored to the host: a first-party URL carrying a collector URL in its query string
+    // (a redirect, a share link) must not be answered 204.
+    .map((p) => `^https?://(?:[^/?#]*\\.)?${p}`)
+    .join("|"),
+);
 
-const buffers = new WeakMap<BrowserContext, DataLayerEvent[]>();
+type Recorded = DataLayerEvent & { t: number };
+const buffers = new WeakMap<BrowserContext, Recorded[]>();
 
+/** Idempotent; called by `runFlow` for its own context. */
 export async function installDataLayerRecorder(ctx: BrowserContext): Promise<void> {
-  const buf: DataLayerEvent[] = [];
+  if (buffers.has(ctx)) return;
+  const buf: Recorded[] = [];
   buffers.set(ctx, buf);
-  await ctx.exposeBinding("__parityDlPush", (_src, json: string) => {
+  await ctx.exposeBinding("__parityDlPush", (source, json: string) => {
+    // Main frame only: an ad or widget iframe pushing to its own dataLayer is not the site's.
+    if (source.frame !== source.page.mainFrame()) return;
     try {
-      buf.push(JSON.parse(json) as DataLayerEvent);
+      buf.push(JSON.parse(json) as Recorded);
     } catch {}
   });
   await ctx.addInitScript({ content: RECORDER });
   await ctx.route(ANALYTICS_SINK_URL, (route) => route.fulfill({ status: 204, body: "" }));
 }
 
-/** Step name -> pushes seen between that step's start and end events. */
-export const stepEvents = new WeakMap<object, Map<string, DataLayerEvent[]>>();
-
+/**
+ * Pushes cross an async binding while step ends are signalled synchronously, so a slice cut at
+ * step end would lose late pushes or hand them to the next step. Events carry the page's own
+ * timestamp instead and are assigned to step windows once, after a flush.
+ */
 export function trackStepDataLayer(ctx: BrowserContext) {
-  const byStep = new Map<string, DataLayerEvent[]>();
-  const starts = new Map<string, number>();
+  const windows = new Map<string, { from: number; to?: number }>();
   return {
-    byStep,
     onStep(e: StepProgressEvent): void {
-      const buf = buffers.get(ctx);
-      if (!buf) return;
-      if (e.phase === "start") starts.set(e.name, buf.length);
-      else if (starts.has(e.name) && !byStep.has(e.name)) byStep.set(e.name, buf.slice(starts.get(e.name)));
+      const w = windows.get(e.name);
+      if (e.phase === "start") windows.set(e.name, { from: Date.now() });
+      else if (w && w.to === undefined) w.to = Date.now();
+    },
+    /** Force a scan on every open page and round-trip, so in-flight pushes have been delivered. */
+    async flush(): Promise<void> {
+      await Promise.all(
+        ctx
+          .pages()
+          .map((p) =>
+            p
+              .evaluate(() =>
+                (window as unknown as { __parityDlScan?: () => void }).__parityDlScan?.(),
+              )
+              .catch(() => undefined),
+          ),
+      );
+    },
+    attach(steps: StepCapture[]): void {
+      const buf = buffers.get(ctx) ?? [];
+      for (const s of steps) {
+        const w = windows.get(s.name);
+        if (!w || w.to === undefined || s.dataLayer) continue;
+        const to = w.to;
+        const ev = buf
+          .filter((e) => e.t >= w.from && e.t <= to)
+          .map(({ t: _t, ...rest }) => rest as DataLayerEvent);
+        if (ev.length > 0) s.dataLayer = ev;
+      }
     },
   };
 }

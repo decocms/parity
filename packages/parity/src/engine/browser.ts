@@ -5,7 +5,6 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playw
 import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
-import { installDataLayerRecorder } from "./datalayer.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -448,8 +447,6 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
   // JS so `window.__parityStabilizeCarousels()` is callable from
   // `stabilizeCarousels(page)` right before any screenshot.
   await ctx.addInitScript({ content: CAROUSEL_STABILIZER_INIT_SCRIPT });
-
-  await installDataLayerRecorder(ctx);
 
   if (opts.cookies?.length) await ctx.addCookies(opts.cookies);
 
