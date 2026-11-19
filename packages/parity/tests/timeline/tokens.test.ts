@@ -170,3 +170,65 @@ describe("token breakdowns", () => {
     expect(n.notes.join()).toMatch(/tokens not measured/);
   });
 });
+
+describe("scripts and declared gaps", () => {
+  const bash = (id: string, command: string) =>
+    asst(`m-${id}`, "2026-03-01T10:00:00Z", u(1, 1, 0, 0), [
+      { type: "tool_use", id, name: "Bash", input: { command } },
+    ]);
+  it("counts script runs, not parity commands, inline one-liners or package scripts", () => {
+    const t = parseTranscript(
+      [
+        bash("a", "node /tmp/probe.mjs --viewport 390"),
+        bash("b", "cd x && python3 - <<'EOF'\nprint(1)\nEOF"),
+        bash("c", "bun run /tmp/scroll.ts"),
+        // false positives: none of these is a hand-written script
+        bash("d", "parity probe --cand http://localhost:3000 --page /"),
+        bash("e", "node -e 'console.log(1)'"),
+        bash("f", "bun run check"),
+        bash("g", "bun test tests/a.test.ts"),
+        bash("h", "git commit -m 'run node script.js later'"),
+      ].join("\n"),
+    );
+    expect(t?.scripts).toBe(3);
+  });
+
+  it("lists declared gaps per type and flags a script with no declared gap", () => {
+    const tr = (n: number) =>
+      parseTranscript(
+        Array.from({ length: n }, (_, i) =>
+          bash(`s${i}`, `node /tmp/p${i}.mjs`),
+        ).join("\n") || "",
+      );
+    const log = [
+      ev(0, "agent-start", { agent: "fixer", id: "t1", task: "fix a" }),
+      ev(5, "agent-stop", { agent: "fixer", id: "t1", ok: true, probeGap: "per-section scroll" }),
+      ev(6, "agent-start", { agent: "fixer", id: "t2", task: "fix b" }),
+      ev(9, "agent-stop", { agent: "fixer", id: "t2", ok: true }),
+      ev(10, "agent-start", { agent: "qa", id: "t3", task: "qa c" }),
+      ev(11, "agent-stop", { agent: "qa", id: "t3", ok: true }),
+    ];
+    const t = computeTimeline(log, {}, {
+      runs: new Map([
+        ["t1", tr(2)],
+        ["t2", tr(3)],
+        ["t3", null], // transcript unreadable: not measured, not zero
+      ]),
+    });
+    expect(t.gaps).toEqual([
+      {
+        agent: "fixer",
+        runs: 2,
+        measured: 2,
+        scripts: 5,
+        withoutGap: 1,
+        declared: [{ task: "fix a", gap: "per-section scroll" }],
+      },
+    ]);
+  });
+
+  it("reports nothing when no script ran and no gap was declared", () => {
+    const t = computeTimeline([ev(0, "agent-start", { agent: "qa", id: "t", task: "x" })]);
+    expect(t.gaps).toEqual([]);
+  });
+});

@@ -32,6 +32,8 @@ export interface Run {
   ok?: boolean;
   signal?: string;
   toolUses?: number;
+  /** The `probeGap` the agent declared in its PARITY_RESULT. */
+  probeGap?: string;
 }
 
 export interface Usage {
@@ -166,6 +168,7 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
     run.ok ??= typeof e.ok === "boolean" ? e.ok : undefined;
     run.signal ??= str(e.signal);
     run.toolUses ??= num(e.toolUses);
+    run.probeGap ??= str(e.probeGap);
   }
   return { runs, orphanStops };
 }
@@ -256,6 +259,31 @@ function orchestratorContext(
 }
 
 const share = (a: number, b: number) => (b > 0 ? a / b : null);
+
+/**
+ * Per agent type: scripts the agents wrote (from their transcripts) next to the
+ * gaps they declared. A script with no declared gap is the finding: the agent
+ * hit a limit of the CLI and did not say so. A run whose transcript was not
+ * read is `unmeasured`, never counted as 0 scripts.
+ */
+function computeGaps(runs: Run[], usage: Usage) {
+  const byType = [...new Set(runs.map((r) => r.agent))].map((agent) => {
+    const rs = runs.filter((r) => r.agent === agent);
+    const measured = rs.filter((r) => usage.runs.get(r.key));
+    const scripts = measured.reduce((n, r) => n + (usage.runs.get(r.key)?.scripts ?? 0), 0);
+    return {
+      agent,
+      runs: rs.length,
+      measured: measured.length,
+      scripts,
+      withoutGap: measured.filter(
+        (r) => (usage.runs.get(r.key)?.scripts ?? 0) > 0 && !r.probeGap,
+      ).length,
+      declared: rs.filter((r) => r.probeGap).map((r) => ({ task: r.task, gap: r.probeGap as string })),
+    };
+  });
+  return byType.filter((b) => b.scripts > 0 || b.declared.length > 0);
+}
 
 export function computeTimeline(
   all: MigrationEvent[],
@@ -466,6 +494,7 @@ export function computeTimeline(
       finished: finished.length,
       minutesPerCard,
     },
+    gaps: computeGaps(runs, usage),
     concurrency,
     measure,
     pauses: { list: pauses, totalMs: pauses.reduce((s, p) => s + (p.ms ?? 0), 0), tokenSwitches },

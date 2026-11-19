@@ -42,7 +42,19 @@ export interface TranscriptUsage {
   compactions: Array<{ ts: number; preTokens?: number }>;
   /** Estimate of what entered the context per tool: result text length, NOT billed tokens. */
   tools: Record<string, { calls: number; resultBytes: number }>;
+  /** Bash calls that ran a hand-written script (`node|bun|python <file>` or a heredoc into an interpreter). */
+  scripts: number;
 }
+
+/**
+ * A script an agent wrote and ran instead of asking the CLI. Inline one-liners
+ * (`node -e`) and `bun run <package-script>` are not scripts: the first needs a
+ * file extension or a heredoc after the interpreter.
+ */
+const SCRIPT_RUN =
+  /(?:^|[;&|(\n])\s*(?:node|bun(?:\s+run)?|tsx|deno\s+run|python3?)\s+(?:-\s+)?(?:<<|[^\s<>|;&]+\.(?:[cm]?[jt]s|py)\b)/;
+export const isScriptRun = (cmd: unknown): boolean =>
+  typeof cmd === "string" && SCRIPT_RUN.test(cmd);
 
 export const zeroTokens = (): Tokens => ({
   input: 0,
@@ -94,6 +106,7 @@ export function parseTranscript(text: string): TranscriptUsage | null {
   const seenResults = new Set<string>();
   const tools: TranscriptUsage["tools"] = {};
   const compactions: TranscriptUsage["compactions"] = [];
+  let scripts = 0;
   let anon = 0;
 
   for (const line of text.split("\n")) {
@@ -120,6 +133,7 @@ export function parseTranscript(text: string): TranscriptUsage | null {
           tools[String(b.name)] = tools[String(b.name)] ?? { calls: 0, resultBytes: 0 };
           const t = tools[String(b.name)] as { calls: number; resultBytes: number };
           t.calls++;
+          if (b.name === "Bash" && isScriptRun(b.input?.command)) scripts++;
         }
       }
       if (m.usage && typeof m.usage === "object") {
@@ -163,6 +177,7 @@ export function parseTranscript(text: string): TranscriptUsage | null {
     messages,
     compactions,
     tools,
+    scripts,
   };
 }
 
@@ -221,5 +236,6 @@ export function mergeUsage(
       .filter((c) => c.ts >= from && c.ts <= to)
       .sort((a, b) => a.ts - b.ts),
     tools,
+    scripts: list.reduce((n, u) => n + u.scripts, 0),
   };
 }

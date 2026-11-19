@@ -158,6 +158,16 @@ export function renderTimeline(t: Timeline): string {
         L.push(`    ${r.agent}  ${trunc(r.task, 70)}  started ${iso(r.startMs)}`);
     }
   }
+  if (t.gaps.length) {
+    L.push("", "Scripts agents wrote, and the gaps they declared (probeGap)");
+    L.push("  type               scripts  runs-with-script-and-no-gap  runs measured");
+    for (const g of t.gaps)
+      L.push(
+        `  ${g.agent.padEnd(18)} ${String(g.scripts).padStart(7)}  ${String(g.withoutGap).padStart(27)}  ${g.measured}/${g.runs}`,
+      );
+    for (const g of t.gaps)
+      for (const d of g.declared) L.push(`    ${g.agent}: ${d.gap}  (${trunc(d.task, 50)})`);
+  }
   if (t.concurrency) {
     const c = t.concurrency;
     L.push("", `Concurrency (agent window ${dur(c.windowMs)}, peak ${c.peak})`);
