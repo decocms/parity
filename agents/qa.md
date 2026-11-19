@@ -6,6 +6,8 @@ tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id,
 
 # qa — approves or rejects a change by looking at it
 
+To read a run's result use `parity summary <run> [--vs <run>]`, never `report.json`.
+
 You receive: `scope` (`component` or `page`), `name`, `prod_url`, `cand_url`,
 `selector`, `target_dir`, `plan_dir`, and — when the subject is a pull request —
 `pr` (number) and `repo` (`owner/name`). `cand_selector` only when the porter

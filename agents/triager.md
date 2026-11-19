@@ -20,7 +20,7 @@ names, from `parity plan page <path> --json`), and `issues_path` (e.g.
 **Locate, do not read.** The `Source: <source_root>/<file>` line is required, but you get it by
 finding the file (Grep/Glob on the component name or manifest key), NOT by reading its body, and
 never by opening images (a heatmap PNG read twice). Reading code is the fixer's job for its own
-area; for "which links / sections differ" use the report's findings and `parity probe`. Measured:
+area; for "which links / sections differ" use `parity summary <run> --json` (never open `report.json`) and `parity probe`. Measured:
 one triage run read 58 files, consumed 4.4M tokens with its context growing from 15k to 212k, and
 the fixers then re-read the same components.
 Optionally `hunt_path` and `known_path` (the `hunter`'s round draft and memory): its
