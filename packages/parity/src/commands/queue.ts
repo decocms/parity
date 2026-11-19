@@ -1,15 +1,17 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { ghCall, patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
+import { diffOverlay, patchOverlay, queueOf } from "../hub/queue-overlay.ts";
 import { readTasks } from "../task/inbox.ts";
 
 /**
- * `parity queue sync` — catch `migration.json` `queue[].status` up with what GitHub says about
- * each card's PRs (the same `deriveLane` the board reads with). The queue is only updated when
- * somebody remembers to, and it lags the merge; this makes the lag a command, not a habit.
+ * `parity queue sync` — catch the queue's `status` up with what GitHub says about each card's PRs
+ * (the same `deriveLane` the board reads with). The queue is only updated when somebody remembers
+ * to, and it lags the merge; this makes the lag a command, not a habit. It writes
+ * `.parity/queue-sync.json` (see hub/queue-overlay.ts), never `migration.json`.
  * A card with no PR, a PR `gh` cannot read, or a recorded deferral is never touched.
  */
 export interface QueueSyncOptions {
@@ -33,13 +35,6 @@ const TASK_STATUS: Record<string, string> = {
   in_review: "in-progress",
   done: "done",
 };
-
-/** Write-then-rename: a reader sees the old file or the new one, never half of it. */
-function writeAtomic(file: string, data: unknown) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
-  renameSync(tmp, file);
-}
 
 type ListedPr = { number: number; title?: string; headRefName?: string; state?: string; mergedAt?: string };
 
@@ -73,9 +68,11 @@ export async function queueSync(
 ): Promise<QueueChange[]> {
   const dir = resolve(dirIn);
   const file = join(dir, "migration.json");
-  // A dry run links in memory only: it has to report (and derive lanes from) the links a real run would write.
-  let draft: { queue?: unknown[] } | undefined;
-  const read = () => draft ?? (JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] });
+  // Work on the merged queue (migration.json + overlay) and write only the difference to the overlay:
+  // migration.json belongs to the orchestrator, whose whole-state write would undo a patch made there.
+  const base = JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] };
+  const q = queueOf(dir, base);
+  const before = JSON.parse(JSON.stringify(q)) as unknown[];
   const ctx = prCtx(dir);
   // Link first: a PR opened by `runner` carries its card only in the title, so a card with no `pr`
   // would never be looked at below. The listing is the only gh call that can see a PR nobody recorded.
@@ -83,33 +80,20 @@ export async function queueSync(
   const listed = !since ? [] : await listRunPrs(ctx, since);
   const linkedNow: Array<{ card: string; pr: number; via: string }> = [];
   if (listed.length) {
-    const cur = read();
-    const q = Array.isArray(cur.queue) ? cur.queue : [];
     // Eligible = unlinked when the pass began: a card named by CHECK-ZERO-4/6/7 collects all three.
     const only = new Set(q.flatMap((r) => (r && typeof r === "object" && !String((r as { pr?: unknown }).pr ?? "").trim() ? [String((r as { id?: unknown }).id)] : [])));
     for (const p of listed)
       if (p.number && (p.title || p.headRefName))
         for (const l of linkPrCards(q, { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, only }))
           linkedNow.push({ ...l, pr: p.number });
-    if (linkedNow.length) {
-      if (opts.dryRun) draft = cur;
-      else writeAtomic(file, cur);
-      opts.onLinks?.(linkedNow);
-    }
+    if (linkedNow.length) opts.onLinks?.(linkedNow);
   }
-  const first = read();
-  const all = (Array.isArray(first.queue) ? first.queue : []).flatMap((r) =>
-    prNumbers(parseQueueItem(r)?.pr, ctx.repo),
-  );
+  const all = q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo));
   await Promise.all([...new Set(all)].map((n) => warmPr(ctx, n)));
 
-  // Re-read right before writing: the orchestrator edits this file too, and only the queue
-  // entries this sync decided on are patched into whatever is there now.
-  const state = read();
   const changes: QueueChange[] = [];
-  let dirty = false;
   const tasks = new Set(readTasks(dir).tasks.map((t) => t.id));
-  for (const raw of Array.isArray(state.queue) ? state.queue : []) {
+  for (const raw of q) {
     if (!raw || typeof raw !== "object") continue; // legacy free-text rows carry no PR evidence
     const o = raw as Record<string, unknown>;
     const card = parseQueueItem(o);
@@ -123,16 +107,8 @@ export async function queueSync(
     if (d.note) patch.note = d.note;
     // The closed-without-merge note is ours and goes when the PR state moves on (a new PR, a merge);
     // a note somebody else wrote stays.
-    else if (o.note === CLOSED_NOTE) {
-      o.note = undefined; // dropped by JSON.stringify below
-      dirty = true;
-    }
-    for (const [k, v] of Object.entries(patch)) {
-      if (o[k] !== v) {
-        o[k] = v;
-        dirty = true;
-      }
-    }
+    else if (o.note === CLOSED_NOTE) o.note = undefined;
+    for (const [k, v] of Object.entries(patch)) o[k] = v;
     if (d.status !== card.status) {
       changes.push({
         card: card.id ?? card.title,
@@ -143,14 +119,15 @@ export async function queueSync(
       });
     }
   }
+  const patches = diffOverlay(before, q);
   // The Stop hook skips a sync this recent; a dry run reads only and must not vouch for the queue.
   if (!opts.dryRun)
     patchDiskCache(dir, (c) => {
       c.syncedAt = Date.now();
     });
   for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
-  if (opts.dryRun || !dirty) return changes;
-  writeAtomic(file, state);
+  if (opts.dryRun) return changes;
+  patchOverlay(dir, patches);
   for (const c of changes) {
     emitEvent(dir, "status", {
       kind: "queue",
@@ -187,4 +164,19 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
   }
   return 0;
+}
+
+/** `parity queue show`: the queue as every reader sees it (migration.json + the sync overlay). */
+export function queueShowCommand(opts: { dir: string; card?: string }): number {
+  const dir = resolve(opts.dir);
+  let state: { queue?: unknown[] };
+  try {
+    state = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+  } catch (e) {
+    console.error(chalk.red(`queue show: ${(e as Error).message}`));
+    return 1;
+  }
+  const q = queueOf(dir, state).filter((r) => !opts.card || (r as { id?: unknown })?.id === opts.card);
+  console.log(JSON.stringify(q, null, 2));
+  return opts.card && !q.length ? 2 : 0;
 }

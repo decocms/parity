@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { parseQueue, type RouteStep } from "../hub/queue.ts";
+import { queueOf } from "../hub/queue-overlay.ts";
 
 /**
  * `parity route check` — the policy floor of `phases/triage-fix.md` made enforceable. The floor is
@@ -137,7 +138,7 @@ export interface RouteCheckOptions {
 export function routeCheckCommand(opts: RouteCheckOptions): number {
   const dir = resolve(opts.dir);
   const state = readJson(join(dir, "migration.json"));
-  const q = parseQueue(state?.queue).find((c) => c.id === opts.card || c.title === opts.card);
+  const q = parseQueue(queueOf(dir, state)).find((c) => c.id === opts.card || c.title === opts.card);
   let route = q?.route;
   if (!route?.length) {
     // The route is re-emitted when a step is added: the latest `card-route` wins.

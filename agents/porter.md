@@ -163,6 +163,13 @@ template's existing atoms and organisms, and `built` when you wrote it here.
 Answer honestly — it is the number that says whether the next migration of this
 brand is cheaper, and a generous reading of "library" makes that number a lie.
 
+## Servers are detached, waits are bounded
+
+Never start a dev/preview server (`vite preview|dev`, `wrangler dev`, `bun run dev|preview`) in
+the foreground: it never exits and blocks you (the hook denies it). Run it with `nohup … > <log> 2>&1 &`
+and a pidfile, probe it separately, and bound every readiness wait
+(`timeout 120 bash -c 'until curl -sf <url>; do sleep 2; done'`), reporting failure instead of waiting.
+
 ## Leave nothing running
 
 Before your reply, stop every process you started — dev/preview servers, watchers, browsers.

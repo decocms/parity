@@ -77,6 +77,22 @@ orchestrator checks it later with a separate cmd (`kill -0 <pid>; tail -5
 - Suggest fixes or next steps.
 - Return partial JSON, or the object without the `PARITY_RESULT: ` prefix.
 
+## Servers are detached, waits are bounded
+
+A dev/preview server never exits, so it is NEVER started in the foreground (`vite preview`/`dev`,
+`wrangler dev`, `bun run dev|preview`, an http server): that blocks the shell until the run is
+stalled for hours, and the PreToolUse hook denies it. Start it detached with a pidfile and a port,
+then probe it in a separate command:
+
+```
+nohup <server cmd> > .parity/jobs/<name>.log 2>&1 & echo $! > .parity/jobs/<name>.pid
+timeout 120 bash -c 'until curl -sf http://localhost:<port>/ >/dev/null; do sleep 2; done' || echo "not ready"
+```
+
+Every readiness wait is bounded (`timeout` at most 120 s) and reports failure (`ok: false`, the log's
+last lines in `raw`) instead of waiting forever; a bare `until`/`while … sleep` loop is denied too.
+Put `timeout` on any command that could block. Stop the server by its pidfile (`kill $(cat …)`).
+
 ## Leave nothing running
 
 Before your reply, stop every process you started — dev/preview servers,

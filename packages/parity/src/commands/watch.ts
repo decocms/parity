@@ -59,6 +59,9 @@ export interface WatchResult {
   notes: string[];
 }
 
+/** Agents in flight and no progress event for this long: the run is stuck, whatever the heartbeats say. */
+export const STUCK_MS = 20 * 60 * 1000;
+
 /** Gap between heartbeats that no halt explains, past which it is recorded as `unknown`. */
 export const GAP_MS = 5 * 60 * 1000;
 // Cron lands a few seconds either side of the minute; 55 s keeps "one a minute" without skipping a beat to jitter.
@@ -205,7 +208,27 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
       res.opened.push("crash");
     }
   }
-  settleWaitingOwner(dir);
+  settleWaitingOwner(dir); // also closes `stuck` once a progress event follows it
+
+  // Heartbeats only prove the session is alive. A runner parked on a command that never returns
+  // (a foreground server, an unbounded wait loop) keeps them coming for hours, so "agents in
+  // flight and nothing moving" is its own halt.
+  const log = readEvents(dir);
+  const stopped = new Set(log.filter((e) => e.type === "agent-stop").map((e) => e.id));
+  const inFlight = log.filter((e) => e.type === "agent-start" && e.id && !stopped.has(e.id));
+  if (inFlight.length && openHalts(log).length === 0) {
+    const lastProgress = Math.max(
+      0,
+      ...log.filter((e) => PROGRESS_EVENTS.has(e.type)).map((e) => Date.parse(e.ts) || 0),
+    );
+    const oldest = inFlight[0] as (typeof inFlight)[number] & { agent?: string; task?: string };
+    const since = Math.max(lastProgress, Date.parse(oldest.ts) || 0);
+    if (now - since >= STUCK_MS)
+      open(
+        "stuck",
+        `${oldest.agent ?? "agent"} in flight ${Math.round((now - (Date.parse(oldest.ts) || now)) / 60000)} min, no progress for ${Math.round((now - since) / 60000)} min: ${oldest.task ?? "(no task recorded)"}`,
+      );
+  }
 
   res.live = deps.live(target);
   const before = readEvents(dir);

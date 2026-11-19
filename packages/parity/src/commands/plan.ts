@@ -1,3 +1,4 @@
+import { queueOf } from "../hub/queue-overlay.ts";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
 /**
@@ -880,7 +881,7 @@ export function planReconcileCommand(
       state,
       events,
       issues: report ? (report.issues ?? []) : null,
-      queue: state.queue ?? [],
+      queue: queueOf(dir, state),
       known: knownRaw ? (knownRaw.items ?? []) : null,
     },
     touched,

@@ -25,6 +25,7 @@ export const REASONS = [
   "waiting-owner",
   "ci",
   "crash",
+  "stuck",
   "unknown",
 ] as const;
 export type Reason = (typeof REASONS)[number];

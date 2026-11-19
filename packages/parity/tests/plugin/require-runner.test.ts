@@ -184,3 +184,48 @@ describe("require-runner guardrails (any thread, active migration)", () => {
     expect(sub("git switch main", workspace("done")).denied).toBe(false);
   });
 });
+
+describe("require-runner: nothing may block the shell forever", () => {
+  const dir = mkdtempSync(join(tmpdir(), "parity-hook-"));
+  mkdirSync(join(dir, ".parity"), { recursive: true });
+  writeFileSync(join(dir, ".parity", "migration.json"), JSON.stringify({ phase: "fix" }));
+  const run = (command: string) =>
+    runHook({ hook_event_name: "PreToolUse", tool_name: "Bash", agent_type: "runner", cwd: dir, tool_input: { command } }, dir);
+
+  it("denies a foreground server and an unbounded readiness loop", () => {
+    const bad = [
+      "bunx vite preview",
+      "cd app && bunx vite preview --port 4810",
+      "bun run dev",
+      "npm run preview",
+      "pnpm dev",
+      "wrangler dev",
+      "bunx vite preview | tee log",
+      "python3 -m http.server 8000",
+      "until [ $(curl -s -o /dev/null -w '%{http_code}' http://localhost:4810/) = \"200\" ]; do sleep 2; done",
+      "while ! nc -z localhost 4810; do sleep 1; done",
+    ];
+    expect(bad.length).toBeGreaterThan(5);
+    for (const cmd of bad) {
+      const { denied, stdout } = run(cmd);
+      expect(denied, cmd).toBe(true);
+      expect(stdout, cmd).toMatch(/detached|Bound it/);
+    }
+  });
+
+  it("allows builds, detached servers and bounded waits (false-positive fixture)", () => {
+    for (const cmd of [
+      "bunx vite build",
+      "bun run build",
+      "timeout 60 bunx vite preview",
+      "nohup bunx vite preview > .parity/jobs/p.log 2>&1 & echo $! > .parity/jobs/p.pid",
+      "setsid bun run dev > dev.log 2>&1 &",
+      "tmux new -d -s preview 'bunx vite preview'",
+      "timeout 60 bash -c 'until curl -sf http://localhost:4810/; do sleep 2; done'",
+      "while read l; do echo $l; done < list.txt",
+      "i=0; while [ $i -lt 5 ]; do i=$((i+1)); done",
+      "grep -rn 'vite preview' docs",
+    ])
+      expect(run(cmd).denied, cmd).toBe(false);
+  });
+});

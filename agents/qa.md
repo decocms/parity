@@ -264,6 +264,13 @@ so two runs of the same situation produce the same object:
 Never return `approved: true` alongside a non-empty `blockers`, and never return
 `approved: true` for a verdict other than `identical`.
 
+## Servers are detached, waits are bounded
+
+Never start a dev/preview server (`vite preview|dev`, `wrangler dev`, `bun run dev|preview`) in
+the foreground: it never exits and blocks you (the hook denies it). Run it with `nohup … > <log> 2>&1 &`
+and a pidfile, probe it separately, and bound every readiness wait
+(`timeout 120 bash -c 'until curl -sf <url>; do sleep 2; done'`), reporting failure instead of waiting.
+
 ## Leave nothing running
 
 Before your reply, stop every process you started — dev/preview servers,

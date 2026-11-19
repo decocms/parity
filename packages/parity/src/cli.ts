@@ -49,7 +49,7 @@ import { eventCommand } from "./commands/event.ts";
 import { watchCommand } from "./commands/watch.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
-import { queueSyncCommand } from "./commands/queue.ts";
+import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { summaryCommand } from "./commands/summary.ts";
@@ -677,11 +677,22 @@ program
 
 program
   .command("queue")
-  .description("The migration.json work queue")
+  .description("The migration work queue (migration.json + the .parity/queue-sync.json overlay)")
+  .addCommand(
+    new Command("show")
+      .description(
+        "Print the queue as the hub reads it: migration.json's queue with the PR links and PR-derived status that the queue hook and `queue sync` keep in .parity/queue-sync.json merged over it. Read the queue with this, not by cat-ing migration.json. Exit 2 when --card names no card.",
+      )
+      .option("--dir <path>", "Directory holding migration.json", ".parity")
+      .option("--card <id>", "Only this card")
+      .action((opts) => {
+        process.exit(queueShowCommand({ dir: opts.dir, card: opts.card }));
+      }),
+  )
   .addCommand(
     new Command("sync")
       .description(
-        "Reconcile queue statuses in migration.json with the state of each card's PRs on GitHub: all merged -> done (a recorded deferral stays), open -> in_review, draft -> in_progress, closed unmerged -> todo with a note. Cards with no PR, or whose PRs gh cannot read, are never touched. Emits a status event per change (by queue-sync); additive fields prState and mergedAt. Idempotent.",
+        "Reconcile queue statuses (written to .parity/queue-sync.json, never migration.json) with the state of each card's PRs on GitHub: all merged -> done (a recorded deferral stays), open -> in_review, draft -> in_progress, closed unmerged -> todo with a note. Cards with no PR, or whose PRs gh cannot read, are never touched. Emits a status event per change (by queue-sync); additive fields prState and mergedAt. Idempotent.",
       )
       .option("--dir <path>", "Directory holding migration.json", ".parity")
       .option("--dry-run", "Print the changes without writing", false)

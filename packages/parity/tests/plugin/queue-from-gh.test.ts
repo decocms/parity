@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs, no types
 import { applyOp, confirms, ghOps, prNumbers as hookPrNumbers, ttyConfirms } from "../../../../hooks/lib/queue-ops.mjs";
 import { prNumbers } from "../../src/hub/queue.ts";
+import { queueOf } from "../../src/hub/queue-overlay.ts";
 
 const hook = resolve(__dirname, "..", "..", "..", "..", "hooks", "queue-from-gh.mjs");
 
@@ -177,7 +178,9 @@ describe("queue-from-gh hook", () => {
         return [];
       }
     })();
-    return { state: JSON.parse(readFileSync(f, "utf8")), ev, dir };
+    // The hook writes `.parity/queue-sync.json`, never migration.json: read what the hub reads.
+    const raw = JSON.parse(readFileSync(f, "utf8"));
+    return { state: { ...raw, queue: queueOf(join(dir, ".parity"), raw) }, ev, dir };
   }
   it("a merge with EMPTY output (non-TTY) marks the card done once gh view confirms", () => {
     const { state, ev, dir } = run("cd . && gh pr merge 63 --squash", "");
@@ -204,5 +207,14 @@ describe("queue-from-gh hook", () => {
   it("create attaches the PR from the URL gh prints, via the card named in the command", () => {
     const { state } = run("gh pr create --title t --body 'card: A'", "https://github.com/o/r/pull/90\n", { state: "OPEN", mergedAt: null });
     expect(state.queue[0]).toMatchObject({ pr: "63,90", status: "in_review" });
+  });
+  it("never writes migration.json: the move lives in the overlay and survives an orchestrator rewrite", () => {
+    const { dir } = run("gh pr merge 63", "");
+    const f = join(dir, ".parity", "migration.json");
+    expect(JSON.parse(readFileSync(f, "utf8")).queue[0].status).toBe("in_review");
+    expect(JSON.parse(readFileSync(join(dir, ".parity", "queue-sync.json"), "utf8")).cards.A).toMatchObject({ status: "done" });
+    // the orchestrator's whole-state write, with its stale queue
+    writeFileSync(f, JSON.stringify({ phase: "fix", queue: [{ id: "A", status: "in_review", pr: "63" }] }));
+    expect(queueOf(join(dir, ".parity"), JSON.parse(readFileSync(f, "utf8")))[0]).toMatchObject({ status: "done" });
   });
 });

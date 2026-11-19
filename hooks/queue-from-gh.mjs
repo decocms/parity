@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 // PostToolUse(Bash): a `gh pr merge|create|close` updates the queue card(s) carrying that PR in
-// `.parity/migration.json` (hooks/lib/queue-ops.mjs), whoever ran it, runner included. The command
+// `.parity/queue-sync.json`, an overlay every reader merges over migration.json's queue (hooks/lib/queue-ops.mjs), whoever ran it, runner included. The command
 // names the PR and `gh pr view` confirms what happened (gh's own "Merged pull request" line is
-// TTY-only, so the output is not the witness; see queue-ops). Re-reads the file and patches only queue entries, written write-then-rename, so a
-// concurrent orchestrator edit is not clobbered. Fails open and silent.
+// TTY-only, so the output is not the witness; see queue-ops). Written write-then-rename and never into migration.json, so the
+// orchestrator's whole-state write cannot clobber it. Fails open and silent.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { readInbox } from "./lib/inbox.mjs";
-import { applyOp, confirms, ghOps, linkCards, ttyConfirms } from "./lib/queue-ops.mjs";
-import { activeMigration, emit, writeJsonAtomic } from "./lib/state.mjs";
+import { applyOp, confirms, diffOverlay, ghOps, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms } from "./lib/queue-ops.mjs";
+import { activeMigration, emit } from "./lib/state.mjs";
 
 const TASK = { todo: "queued", in_progress: "in-progress", in_review: "in-progress", done: "done" };
 
@@ -84,24 +84,27 @@ function main() {
     cmd.match(/\bcard:\s*([\w.-]+)/)?.[1] ??
     [...events].reverse().find((e) => e.type === "agent-start" && e.card && !stopped.has(e.id) && typ && String(e.agent).endsWith(typ))?.card;
 
-  const fresh = JSON.parse(readFileSync(active.file, "utf8"));
+  // The queue is patched in `.parity/queue-sync.json`, never in migration.json: the orchestrator rewrites
+  // that whole file once per cycle and would overwrite a patch made behind its back.
+  const queue = mergeQueue(JSON.parse(readFileSync(active.file, "utf8")).queue, readOverlay(parityDir));
+  const before = JSON.parse(JSON.stringify(queue));
   // A create/merge links every card its title or branch names before the state rules run, so a PR
   // opened by `runner` (no `card:` line) still reaches its card. Close does not link: it only undoes.
   const links = ops.filter((o) => o.op !== "close" && o.view).flatMap((o) =>
-    linkCards(fresh.queue, { n: o.n, title: o.view.title, headRefName: o.view.headRefName }, { repo: targetRepo }).map((l) => ({ ...l, pr: o.n, op: o.op })),
+    linkCards(queue, { n: o.n, title: o.view.title, headRefName: o.view.headRefName }, { repo: targetRepo }).map((l) => ({ ...l, pr: o.n, op: o.op })),
   );
   const changes = ops
     .flatMap((o) => {
       const named = [...new Set([card, ...links.filter((l) => l.pr === o.n).map((l) => l.card)])];
-      if (o.op === "create") return named.map((c) => applyOp(fresh.queue, o, { merged, card: c, repo: targetRepo }));
+      if (o.op === "create") return named.map((c) => applyOp(queue, o, { merged, card: c, repo: targetRepo }));
       // applyOp answers one card per call; a PR that carries several (F-THUMB+S-MAP) moves each, and a moved card is skipped by the next call.
       const out = [];
-      for (let c; out.length < 50 && (c = applyOp(fresh.queue, o, { merged, repo: targetRepo })); ) out.push(c);
+      for (let c; out.length < 50 && (c = applyOp(queue, o, { merged, repo: targetRepo })); ) out.push(c);
       return out;
     })
     .filter(Boolean);
   if (!changes.length && !links.length) return;
-  writeJsonAtomic(active.file, fresh);
+  patchOverlay(parityDir, diffOverlay(before, queue));
   for (const l of links) emit(parityDir, "card-pr-linked", { card: l.card, pr: l.pr, by: `hook:${l.op}`, via: l.via });
   const tasks = new Set(readInbox(parityDir).items.map((i) => i.id));
   const by = `hook:${ops[0].op}`;

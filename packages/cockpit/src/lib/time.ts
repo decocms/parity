@@ -8,6 +8,7 @@ export const REASON_LABEL: Record<HaltReason, string> = {
   "waiting-owner": "esperando o dono",
   ci: "CI",
   crash: "sessão caiu",
+  stuck: "travado",
   unknown: "sem registro",
 };
 

@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { prNumbers } from "./lib/queue-ops.mjs";
+import { mergeQueue, prNumbers, readOverlay } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 function main() {
@@ -24,7 +24,7 @@ function main() {
   const merged = new Set(log.filter((e) => e.type === "pr-merged").map((e) => Number(e.pr)));
   const told = new Set(log.filter((e) => e.type === "queue-drift").map((e) => `${e.card}#${e.pr}`));
   const state = JSON.parse(readFileSync(active.file, "utf8"));
-  const queue = state.queue;
+  const queue = mergeQueue(state.queue, readOverlay(dir));
   const repo = typeof state.target?.repo === "string" ? state.target.repo : undefined;
   for (const o of Array.isArray(queue) ? queue : []) {
     if (!o || typeof o !== "object" || o.status === "done" || (o.status === "deferred" && o.reason)) continue;
