@@ -228,7 +228,8 @@ Studio MCP connector is available in the session, `ORGANIZATION_LIST` gives the
 slugs to offer; with several and none named, `[ask:judgement]`: continue in `terminal`
 and park the org question. Record it as `state.board.org`.
 `PARITY_STUDIO_URL` + `PARITY_STUDIO_TOKEN` still override the session (CI, or
-another org's token). Never ask the user to paste a token into the chat. If there is
+another org's token) and win over `PARITY_STUDIO_ORG`; parity warns when the two disagree.
+If the runner's shell exports a stale `PARITY_STUDIO_URL`, unset it for the run. Never ask the user to paste a token into the chat. If there is
 no session, `[ask:hard-stop]` (a login only a person can do) park it as a `credential`
 question, continue in `terminal` and nothing else is blocked: a board is reporting, never a
 prerequisite.

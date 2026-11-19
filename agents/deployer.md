@@ -73,7 +73,10 @@ through `runner`, and the orchestrator does that for you.
    which is why it comes after the create. Each failed check is a file the repo is
    missing (usually the `DECO_KV` binding or `DECO_FAST_DEPLOY` in
    `wrangler.jsonc`). Return them as `preflight_failed`. The orchestrator hands
-   them to `builder`; do not add bindings yourself.
+   them to `builder`; do not add bindings yourself. A `DECO_KV` `id` of all zeros
+   (`00000000-0000-0000-0000-000000000000`) is a placeholder, not a binding: report it as
+   `preflight_failed` even if the check passed, because the first build dies on
+   `could not parse UUID`. The real id comes from `SITE_CREATE`'s `kvNamespaceId` (step 4).
 6. **Deploying?** Call `DEPLOYMENT_LIST` with `site` and report the latest
    deployment's phase. The production URL is `productionUrl` from `SITE_LIST`.
    PR previews arrive as a `deco-hosting[bot]` comment and a `deco/preview` check

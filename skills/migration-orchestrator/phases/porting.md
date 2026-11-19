@@ -15,6 +15,11 @@ bun run generate 2>&1 | tail -20
 ```
 Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
 Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
+**Site name.** `deco-migrate` has named a site after the scaffold's working directory.
+Via `runner`, before `build-green`, read `<target.dir>/wrangler.jsonc` (top-level `name`
+and `vars.DECO_SITE_NAME`) and the `--site` flag in the `generate` script. All three must
+equal the site slug (`target.site`, else the live host's slug). A mismatch: fix the three
+values (builder) and say so; do not ship the folder name.
 After: advance to `build-green`.
 
 ### porting (vtex-io / wake / live-only)
@@ -88,6 +93,15 @@ ones legitimately built from the capture.
 After all `pending` are `done`: advance to `build-green`.
 
 ### build-green
+**Placeholder KV id, before the first build.** Via `runner`, read the `DECO_KV` entry of
+`<target.dir>/wrangler.jsonc`. An `id` of `00000000-0000-0000-0000-000000000000` (or empty)
+is a local-dev stand-in that fails the control-plane build at `deco-sync-blocks-to-kv` with
+`could not parse UUID`. The site's own namespace is created by `SITE_CREATE` /
+`SITE_RESOURCE_PROVISION` (`deployer`), never invented. Placeholder found: `[ask:hard-stop]`
+park "provision the site's KV namespace and bind its id in `wrangler.jsonc`" (`kind: decision`,
+`blocks`: deploy and everything after it) and carry on with the local build; never commit the
+placeholder as the shipped value.
+
 Via `runner`: run the target's build command, with the tool in
 `conventions.packageManager` (`skills/migration-orchestrator/package-manager.md`).
 A failing install or a peer-dependency error before any edit is that rule's
