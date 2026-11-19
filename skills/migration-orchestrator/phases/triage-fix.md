@@ -364,7 +364,7 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    The gate results go on the card because the client reads the board, not the PR.
    A card that came from an owner task also closes the task:
    `parity event task-status --dir <target.dir>/.parity --data '{"task":"<id>","status":"done","pr":<n>,"agent":"fixer"}'`.
-7. **Queue card status**: a hook sets it `done` on `gh pr merge`; do not hand-edit `queue[].status` for a PR-backed card, `parity queue sync` reads GitHub.
+7. **Queue card status**: PR titles and branches carry the card id (`fwup <card-id>: ...`; `A+B` for several), which is how the hook links a PR `runner` opened to its card; a hook sets it `done` on `gh pr merge`; do not hand-edit `queue[].status` for a PR-backed card, `parity queue sync` reads GitHub.
    **Set the plan row, same turn as the merge** (`runner`; the plan is what progress bars
    read, not the card): the PR's component, `qa` approved → `parity plan set-status
    <component> done --dir <plan_dir>`; merged with a remainder → `partial`; a delegated

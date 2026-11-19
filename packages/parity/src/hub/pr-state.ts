@@ -49,6 +49,9 @@ export function setGhRunner(r?: Runner) {
   seen.clear();
 }
 
+/** One `gh` call through the same (stubbable) runner; rejects when gh fails. */
+export const ghCall = (args: string[], cwd?: string) => run(args, cwd);
+
 const cache = new Map<string, { at: number; info: PrInfo }>();
 
 /**

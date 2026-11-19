@@ -139,6 +139,49 @@ export function prNumbers(pr: string | undefined, repo?: string): number[] {
   return out;
 }
 
+/**
+ * Cards named by a PR's title or branch, and the PR appended to their `pr`: the PR is usually opened by
+ * `runner`, whose dispatch names no card, so the id in the title is the only link there is. Tokens are
+ * maximal `[a-z0-9]+(-[a-z0-9]+)*` runs (a hyphenated id stays whole; `+`, `/`, `:` separate ids). A token
+ * equal to an id is an exact hit; only with no exact card does the longest id that is a prefix at a hyphen
+ * boundary match (title CHECK-ZERO-4, no such card, card CHECK-ZERO), and `via` says so. An id needs a
+ * digit or hyphen: a bare-word card ("A", "home") would match ordinary prose. Mutates `queue` rows;
+ * `onlyUnlinked` leaves a card that already carries a PR alone. Mirrored in hooks/lib/queue-ops.mjs.
+ */
+export function linkPrCards(
+  queue: unknown[],
+  pr: { number: number; title?: string; headRefName?: string },
+  opts: { repo?: string; onlyUnlinked?: boolean } = {},
+): Array<{ card: string; via: string }> {
+  const rows = queue.filter(
+    (o): o is Record<string, unknown> =>
+      !!o && typeof o === "object" && /[\d-]/.test(String((o as { id?: unknown }).id ?? "")) && !!String((o as { id?: unknown }).id).trim(),
+  );
+  const ids = rows.map((o) => String(o.id).trim().toLowerCase());
+  const hits = new Map<string, string>();
+  const text = `${pr.title ?? ""}\n${pr.headRefName ?? ""}`.toLowerCase();
+  for (const tok of text.match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? []) {
+    if (ids.includes(tok)) {
+      hits.set(tok, "exact");
+      continue;
+    }
+    const pre = ids.filter((i) => tok.startsWith(`${i}-`));
+    const best = Math.max(0, ...pre.map((i) => i.length));
+    for (const i of pre) if (i.length === best && !hits.has(i)) hits.set(i, `prefix:${tok}`);
+  }
+  const linked: Array<{ card: string; via: string }> = [];
+  rows.forEach((o, k) => {
+    const via = hits.get(ids[k] as string);
+    if (!via) return;
+    const raw = String(o.pr ?? "").trim();
+    const own = prNumbers(raw, opts.repo);
+    if (own.includes(pr.number) || (raw && !own.length) || (opts.onlyUnlinked && raw)) return;
+    o.pr = [...own, pr.number].join(",");
+    linked.push({ card: String(o.id), via });
+  });
+  return linked;
+}
+
 /** The note `deriveLane` and the hook write for a PR closed unmerged; the only note they may also clear. */
 export const CLOSED_NOTE = "PR closed without merge";
 

@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { readInbox } from "./lib/inbox.mjs";
-import { applyOp, confirms, ghOps, ttyConfirms } from "./lib/queue-ops.mjs";
+import { applyOp, confirms, ghOps, linkCards, ttyConfirms } from "./lib/queue-ops.mjs";
 import { activeMigration, emit, writeJsonAtomic } from "./lib/state.mjs";
 
 const TASK = { todo: "queued", in_progress: "in-progress", in_review: "in-progress", done: "done" };
@@ -17,7 +17,7 @@ const TASK = { todo: "queued", in_progress: "in-progress", in_review: "in-progre
 /** `gh pr view` for the op's PR, bounded; null when gh cannot answer (missing, offline, no auth). */
 function view(n, repo, cwd) {
   try {
-    const r = spawnSync("gh", ["pr", "view", String(n), ...(repo ? ["--repo", repo] : []), "--json", "state,mergedAt"], {
+    const r = spawnSync("gh", ["pr", "view", String(n), ...(repo ? ["--repo", repo] : []), "--json", "number,state,mergedAt,title,headRefName"], {
       cwd, timeout: 5000, encoding: "utf8",
     });
     return r.status === 0 ? JSON.parse(r.stdout) : null;
@@ -33,7 +33,7 @@ function cacheSettled(parityDir, n, v) {
     let c = {};
     try { c = JSON.parse(readFileSync(file, "utf8")); } catch { /* none yet */ }
     const state = v.mergedAt || String(v.state).toUpperCase() === "MERGED" ? "merged" : "closed";
-    c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}) } } };
+    c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}), ...(v.title ? { title: v.title } : {}), ...(v.headRefName ? { headRefName: v.headRefName } : {}) } } };
     writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(c));
     renameSync(`${file}.${process.pid}.tmp`, file);
   } catch { /* a cache */ }
@@ -60,6 +60,7 @@ function main() {
     if (o.repo && targetRepo && o.repo.toLowerCase() !== targetRepo.toLowerCase()) return false;
     const v = view(o.n, o.repo ?? targetRepo, cwd);
     const ok = confirms(o, v);
+    o.view = v;
     if (ok && o.op !== "create") cacheSettled(parityDir, o.n, v);
     // gh could not answer: a `create` printed its URL (that is the evidence); a merge/close only counts
     // on the TTY text. Otherwise `parity queue sync` settles it on a later turn.
@@ -84,9 +85,24 @@ function main() {
     [...events].reverse().find((e) => e.type === "agent-start" && e.card && !stopped.has(e.id) && typ && String(e.agent).endsWith(typ))?.card;
 
   const fresh = JSON.parse(readFileSync(active.file, "utf8"));
-  const changes = ops.map((o) => applyOp(fresh.queue, o, { merged, card, repo: targetRepo })).filter(Boolean);
-  if (!changes.length) return;
+  // A create/merge links every card its title or branch names before the state rules run, so a PR
+  // opened by `runner` (no `card:` line) still reaches its card. Close does not link: it only undoes.
+  const links = ops.filter((o) => o.op !== "close" && o.view).flatMap((o) =>
+    linkCards(fresh.queue, { n: o.n, title: o.view.title, headRefName: o.view.headRefName }, { repo: targetRepo }).map((l) => ({ ...l, pr: o.n, op: o.op })),
+  );
+  const changes = ops
+    .flatMap((o) => {
+      const named = [...new Set([card, ...links.filter((l) => l.pr === o.n).map((l) => l.card)])];
+      if (o.op === "create") return named.map((c) => applyOp(fresh.queue, o, { merged, card: c, repo: targetRepo }));
+      // applyOp answers one card per call; a PR that carries several (F-THUMB+S-MAP) moves each, and a moved card is skipped by the next call.
+      const out = [];
+      for (let c; out.length < 50 && (c = applyOp(fresh.queue, o, { merged, repo: targetRepo })); ) out.push(c);
+      return out;
+    })
+    .filter(Boolean);
+  if (!changes.length && !links.length) return;
   writeJsonAtomic(active.file, fresh);
+  for (const l of links) emit(parityDir, "card-pr-linked", { card: l.card, pr: l.pr, by: `hook:${l.op}`, via: l.via });
   const tasks = new Set(readInbox(parityDir).items.map((i) => i.id));
   const by = `hook:${ops[0].op}`;
   for (const c of changes) {
