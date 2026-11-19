@@ -77,7 +77,8 @@ and the default is shown in the contract message.
    reference paths in the prompt (never load more than one reference yourself).
    **The cards run as a parallel wave, not one at a time.** A live upgrade averaged 1.46
    concurrent agents (max 4, on a 4-slot machine) over ~100 runs while 16 cards sat in `todo`.
-   Same admission as `phases/triage-fix.md` ("Admission before every parallel agent",
+   Same admission as `phases/triage-fix.md` ("Admission before every parallel agent", including
+   its `drainForRestart` check: when set, dispatch nothing, cards stay in `todo`,
    route + `parity route check` before every merge, one branch/PR per card); only the order is new:
    - **Order, once, at creation.** *Blocking* cards land first and alone: dependency list /
      `package.json`, page setup and worker entry (what the rest builds on). The final removal of the

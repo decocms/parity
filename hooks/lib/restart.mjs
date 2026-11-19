@@ -19,6 +19,13 @@ import { liveAgent } from "./loop.mjs";
 export const DEFAULT_CONTEXT_TOKENS = 150000;
 export const MODES = ["round", "context", "off"];
 export const HANDOVER = "rounds/handover.md";
+// Drain-then-restart: with parallel dispatch some agent is always in flight, so "wait for
+// no agent" never came (a framework-upgrade reached 321 turns un-restarted). Above the
+// threshold the hook sets `loop.drainForRestart` (no new agents, hand back the ones in
+// flight); if they still have not drained once the context is DRAIN_HARD_FACTOR x the
+// threshold for DRAIN_HARD_TURNS stops, restart anyway: their work lives in worktrees/PRs.
+export const DRAIN_HARD_FACTOR = 1.5;
+export const DRAIN_HARD_TURNS = 3;
 // Events that make an already written handover out of date.
 export const HANDOVER_STALE_EVENTS = new Set(["commit", "phase-change", "score"]);
 
@@ -104,38 +111,71 @@ export function decideRestart({
   if (resumerWaiting) return none("usage-limit-pause");
   // At most one restart per round: the round recorded at the last restart.
   if (round <= (prev.restartRound ?? 0)) return none("round-not-advanced");
-  // A round runs triage -> fix -> parity -> triage; round++ happens before the
-  // measurement, so only "back in triage" means the round is really finished.
-  if (!fwup && state.phase !== "triage") return none("mid-round");
-  if (agentsInFlight(events, sessionId) > 0) return none("agents-running");
+
+  const thresholded = cfg.mode === "context" || fwup;
+  const draining = prev.drainForRestart === true;
+  const inflight = agentsInFlight(events, sessionId);
+  // Any give-up or restart ends the drain: a flag left set would block admission for ever.
+  const undrain = { drainForRestart: false, drainTurns: 0 };
+  let forced = false;
+  if (thresholded && contextNow !== null) {
+    if (contextNow < cfg.contextTokens) {
+      if (draining) return { action: "none", reason: "below-threshold", loop: undrain };
+    } else if (inflight > 0) {
+      if (!draining)
+        return {
+          action: "drain",
+          reason: "drain-started",
+          loop: { drainForRestart: true, drainTurns: 0, drainAt: Date.now() },
+        };
+      const turns = (prev.drainTurns ?? 0) + 1;
+      forced = contextNow > cfg.contextTokens * DRAIN_HARD_FACTOR && turns >= DRAIN_HARD_TURNS;
+      if (!forced) return { action: "none", reason: "draining", loop: { drainTurns: turns } };
+    }
+  }
+  // A drain started mid-round must be able to finish there: the restarted session resumes from disk.
+  if (!fwup && state.phase !== "triage" && !draining) return none("mid-round");
+  if (inflight > 0 && !forced) return none("agents-running");
   if (jobsLive) return none("job-running");
   // Already gave up this round: stay quiet, the run continues as before.
   if (prev.skippedRound === round) return none("skipped-this-round");
 
-  if (cfg.mode === "context" || fwup) {
-    if (contextNow === null) return { action: "skip", reason: "context-unreadable", loop: { skippedRound: round } };
+  if (thresholded) {
+    if (contextNow === null)
+      return { action: "skip", reason: "context-unreadable", loop: { skippedRound: round, ...undrain } };
     if (contextNow < cfg.contextTokens) return none("below-threshold");
   }
 
-  const fresh = handoverMtimeMs !== null && handoverMtimeMs >= lastWorkEventMs(events);
+  // A forced restart cannot wait for a handover newer than agents' commits that are still landing.
+  const fresh =
+    handoverMtimeMs !== null &&
+    handoverMtimeMs >= (forced ? (prev.drainAt ?? 0) : lastWorkEventMs(events));
   if (!fresh) {
     if (prev.handoverAskedRound !== round)
       return { action: "block", reason: "handover-requested", loop: { handoverAskedRound: round } };
     return {
       action: "skip",
       reason: handoverMtimeMs === null ? "handover-missing" : "handover-stale",
-      loop: { skippedRound: round },
+      loop: { skippedRound: round, ...undrain },
     };
   }
 
   const via = env.tmux ? "tmux" : env.headless ? "headless" : null;
   if (!via)
-    return { action: "skip", reason: "no-tmux-and-no-claude-binary", loop: { skippedRound: round } };
-  return { action: "restart", reason: "round-boundary", via, loop: { restartRound: round } };
+    return { action: "skip", reason: "no-tmux-and-no-claude-binary", loop: { skippedRound: round, ...undrain } };
+  return {
+    action: "restart",
+    reason: forced ? "drain-cap" : draining ? "drained" : "round-boundary",
+    via,
+    loop: { restartRound: round, ...undrain },
+  };
 }
 
 export const HANDOVER_INSTRUCTION = (round) =>
   `parity context restart: round ${round} is finished and the run will continue in a session with an empty context, which only knows what is on disk. Before ending this turn, write .parity/rounds/handover.md through runner (a few lines, not a paste): round, merged PRs, open PRs and their gate state, open cards, parked questions, goldens and the measuring command in use, ports in use, and the next three actions. Stop any dev server or shell you no longer need. Then end the turn; do not summarise in chat.`;
+
+export const DRAIN_INSTRUCTION = (contextTokens) =>
+  `parity context drain: the main-thread context is ${contextTokens} tokens, above the restart threshold, and agents are still in flight, so the run cannot restart yet. Do NOT dispatch any new agent (\`drainForRestart\` is set in .parity/loop.json; cards stay in \`todo\`): let the ones in flight finish and handle their results (merge or hand back), then write .parity/rounds/handover.md through runner (a few lines: open PRs and gate state, open cards, parked questions, ports in use, next three actions). When no agent is in flight the hook restarts the session with an empty context. If agents are still running after a few more turns it restarts anyway: say in the handover that their work is recoverable from their worktrees (.parity/worktrees/<card>) and PRs. End the turn; do not summarise in chat.`;
 
 /**
  * The round-summary step exists in parity.md but a live pilot emitted none: a step

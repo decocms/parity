@@ -323,6 +323,17 @@ context is above `contextTokens`, whatever `mode` says (except `off`). Measured 
 such run before this: a single session, 227 turns, context 41k to 736k, 90M Opus
 cache-read tokens, about as much as every subagent together.
 
+**Drain, then restart.** "No agent in flight" never comes under parallel dispatch (one
+upgrade sat at 321 turns, never restarted). So when the context is above `contextTokens`
+(`mode: "context"` or a framework-upgrade, any phase) and agents are in flight, the hook
+sets `drainForRestart: true` in `.parity/loop.json`, emits `context-drain`, and blocks the
+stop with an instruction: admit NO new agent (the admission step in `phases/triage-fix.md`
+checks the flag), finish or hand back the ones in flight, write the handover. Once none is
+in flight the normal restart fires and clears the flag. Hard cap: if the context passes 1.5x
+`contextTokens` and three stops went by still draining, it restarts anyway; the handover
+must then say the in-flight agents' work is recoverable from their worktrees and PRs. A
+context that falls back under the threshold, or a skipped restart, clears the flag too.
+
 The boundary is decided from files, not from you: `state.round` moved past the
 round of the last restart (`loop.json#restartRound`), `phase` is back at `triage`,
 no agent of this session started without stopping, no detached job with a live pid,
