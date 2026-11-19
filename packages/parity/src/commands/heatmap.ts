@@ -6,6 +6,7 @@ import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
+import { viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
@@ -63,6 +64,11 @@ export interface HeatmapOptions {
   pr?: string;
   /** Repo `owner/name` for `--pr`. Defaults to the one `gh` infers from cwd. */
   repo?: string;
+  /**
+   * The base branch's preview (#533). When set, the verdict judges only the delta the candidate
+   * introduces over it; the verdict against prod stays on each viewport as `absolute`.
+   */
+  base?: string;
 }
 
 export type HeatmapVerdict = "identical" | "differs" | "inconclusive";
@@ -149,6 +155,16 @@ export interface HeatmapViewportResult {
    */
   findings: HotspotFinding[];
   heatmapPath: string | null;
+  /**
+   * With `--base`: the prod verdict this viewport had before the base was subtracted. `verdict`,
+   * `reason` and `findings` then describe the delta only. Additive.
+   */
+  absolute?: {
+    verdict: HeatmapVerdict;
+    reason?: string;
+    findings: HotspotFinding[];
+    preExisting: number;
+  };
 }
 
 export interface HeatmapReport {
@@ -157,6 +173,8 @@ export interface HeatmapReport {
   mode: "page" | "section";
   prodUrl: string;
   candUrl: string;
+  /** Set with `--base`: `verdict` is then the delta against this URL. */
+  baseUrl?: string;
   viewports: HeatmapViewportResult[];
 }
 
@@ -314,7 +332,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     console.error(chalk.red(`--wait inválido: ${opts.wait}`));
     return EXIT_INCONCLUSIVE;
   }
-  if (!isValidUrl(opts.prod) || !isValidUrl(opts.cand)) {
+  if (!isValidUrl(opts.prod) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
     console.error(chalk.red("--prod ou --cand inválido"));
     return EXIT_INCONCLUSIVE;
   }
@@ -330,21 +348,44 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   const results: HeatmapViewportResult[] = [];
   try {
     for (const spec of specs) {
-      results.push(
-        await compareViewportSafely(browser, {
-          spec,
-          prodUrl: opts.prod,
-          candUrl: opts.cand,
-          selector,
-          candSelector,
-          prodStorageState: opts.prodStorageState,
-          candStorageState: opts.candStorageState,
-          prodCookies: parseCookieFlags(opts.prodCookies, opts.prod),
-          waitMs,
-          outDir: opts.outDir,
-          prefix,
-        }),
-      );
+      const args = {
+        spec,
+        prodUrl: opts.prod,
+        candUrl: opts.cand,
+        selector,
+        candSelector,
+        prodStorageState: opts.prodStorageState,
+        candStorageState: opts.candStorageState,
+        prodCookies: parseCookieFlags(opts.prodCookies, opts.prod),
+        waitMs,
+        outDir: opts.outDir,
+        prefix,
+      };
+      const cand = await compareViewportSafely(browser, args);
+      if (!opts.base) {
+        results.push(cand);
+        continue;
+      }
+      // The base goes through the same pair of captures (same prod, same viewport), so what it
+      // differs on is what main already carries.
+      const base = await compareViewportSafely(browser, {
+        ...args,
+        candUrl: opts.base,
+        prefix: `${prefix}-base`,
+      });
+      const d = viewportDelta(base, cand);
+      results.push({
+        ...cand,
+        verdict: d.verdict,
+        reason: d.reason,
+        findings: d.introduced,
+        absolute: {
+          verdict: cand.verdict,
+          reason: cand.reason,
+          findings: cand.findings,
+          preExisting: d.preExisting,
+        },
+      });
     }
   } finally {
     await browser.close().catch(() => undefined);
@@ -357,6 +398,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     mode,
     prodUrl: opts.prod,
     candUrl: opts.cand,
+    ...(opts.base ? { baseUrl: opts.base } : {}),
     viewports: results,
   };
 
@@ -1222,6 +1264,8 @@ function printReport(report: HeatmapReport): void {
   console.log(chalk.bold(`  parity heatmap — ${report.mode}`));
   console.log(chalk.dim(`  prod: ${report.prodUrl}`));
   console.log(chalk.dim(`  cand: ${report.candUrl}`));
+  if (report.baseUrl)
+    console.log(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
   console.log("");
   for (const v of report.viewports) {
     const detail =

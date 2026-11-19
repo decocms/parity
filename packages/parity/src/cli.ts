@@ -2011,6 +2011,10 @@ program
     [],
   )
   .option(
+    "--base <url>",
+    "The base branch's preview, for judging a PR. Measures it against prod too and fails only on findings cand has and base does not: a diff main already carried is listed as pre-existing, not blamed on the PR. Prod's own verdict stays on each viewport as `absolute`. A base that cannot be compared makes the verdict inconclusive, never a pass.",
+  )
+  .option(
     "--viewports <list>",
     "Comma-separated; each entry is a preset (mobile|tablet|desktop) or a literal <width>x<height>, and every entry must be clean for the run to pass. `all` expands to the full sweep (mobile→2560px) — worth it to close a page, too slow to put in a per-component loop, which is why it is not the default.",
     DEFAULT_VIEWPORTS,
@@ -2032,6 +2036,7 @@ program
       await heatmapCommand({
         prod: opts.prod,
         cand: opts.cand,
+        base: opts.base,
         selector: opts.selector,
         candSelector: opts.candSelector,
         prodStorageState: opts.prodStorageState,

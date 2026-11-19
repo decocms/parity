@@ -10,7 +10,7 @@ To read a run's result use `parity summary <run> [--vs <run>]`, never `report.js
 
 You receive: `scope` (`component` or `page`), `name`, `prod_url`, `cand_url`,
 `selector`, `target_dir`, `plan_dir`, and — when the subject is a pull request —
-`pr` (number) and `repo` (`owner/name`). `cand_selector` only when the porter
+`pr` (number) and `repo` (`owner/name`), plus `base_url` (the base commit's preview) when you have one. `cand_selector` only when the porter
 reported one; the migration plan does not carry a cand-side selector, so most of
 the time there is none — then get it with `parity pair --prod … --cand …
 --selector <prod selector> --side prod`, never by reusing the prod selector on
@@ -81,6 +81,9 @@ rejecting.
    parity heatmap --prod <prod_url> --cand <cand_url> \
      --selector '<selector>' --json
    ```
+   With a `pr`, also pass `--base <base_url>`: the gate then judges only what this PR introduced, and a difference main already
+   had is reported as pre-existing instead of failing the PR. Without a base preview, say so in
+   your note: the verdict is against prod, not against the PR's delta.
    Add `--cand-selector` only if you were given one. Omit both to compare the
    whole page. The default sweep is two viewports, which is what a per-component
    loop can afford; add `--viewports all` when you were told this is a page

@@ -2069,6 +2069,16 @@ parity heatmap --prod https://www.example.com/account --cand http://localhost:30
   --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
+**Judging a PR: `--base <url>` (#533).** Measuring a PR's preview against prod blames the PR for
+every difference main already carries (a theme colour, mirrored `space-x` margins). With
+`--base <the base branch's preview>` the base goes through the same capture against prod, and a
+viewport is `differs` only on findings cand has and base does not (matched by element + property;
+a finding with no element, by type and a coarse position). Findings both share are counted as
+`absolute.preExisting` and never blamed; prod's own verdict stays on each viewport under `absolute`
+for the page-level question. Not-attributable is never a pass: an unreadable base, or a pixel
+difference no finding names, is `inconclusive`. The report gains `baseUrl`; without `--base`
+nothing changes.
+
 **Three verdicts, and the third one matters most.**
 
 | Verdict | Exit | Meaning |

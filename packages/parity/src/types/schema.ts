@@ -198,6 +198,27 @@ export const ClickProbe = z.object({
 export type ClickProbe = z.infer<typeof ClickProbe>;
 
 /**
+ * The font face a heading / paragraph / button renders with (see `engine/font-faces-probe.ts`):
+ * the computed stack resolved to the first family the browser could really use. `declared` is the
+ * stack as written; `face` is what it came to.
+ */
+export const FontFacesProbe = z.object({
+  elements: z.array(
+    z.object({
+      role: z.enum(["heading", "body", "button"]),
+      tag: z.string(),
+      text: z.string(),
+      declared: z.string(),
+      weight: z.string(),
+      style: z.string(),
+      face: z.object({ family: z.string(), kind: z.enum(["web", "system", "generic"]) }),
+    }),
+  ),
+  loadedFamilies: z.array(z.string()),
+});
+export type FontFacesProbe = z.infer<typeof FontFacesProbe>;
+
+/**
  * One `position: fixed|sticky` element at first-visit state (see `engine/fixed-elements-probe.ts`).
  * Raw computed-style strings are recorded as the browser serialised them; the check parses them,
  * so a recording keeps what was there and a parser fix applies to old recordings.
@@ -412,6 +433,12 @@ export const PageCapture = z.object({
    * "no fixed elements".
    */
   fixedElements: FixedElementsProbe.optional(),
+  /**
+   * Resolved font faces at first-visit state. Absent on recordings made before it existed, when the
+   * probe threw, or when the page never answered: `font-parity` reads absence as "cannot judge",
+   * never as "same face".
+   */
+  fontFaces: FontFacesProbe.optional(),
   /**
    * Per-section "server HTML vs final DOM" summary for the sections of this page (see
    * `engine/first-viewport-probe.ts`). Absent on recordings made before it existed, when the
