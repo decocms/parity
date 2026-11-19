@@ -18,7 +18,9 @@ import { pairCaptures } from "./lib/pairing.ts";
  *
  * Not covered: 301 vs 302. `PageCapture.status` is the final page's status,
  * not each hop's, so a permanent redirect ported as temporary is invisible
- * here until the capture records the chain.
+ * here until the capture records the chain. That also keeps the expected 302 (deco v7,
+ * prod) vs 307 (deco v8: a temporary redirect keeps the method) difference from ever
+ * surfacing as a defect — keep it that way if hops start being recorded.
  */
 export function redirectsParity(ctx: CheckContext): CheckResult {
   const start = Date.now();

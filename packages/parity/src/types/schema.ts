@@ -1302,6 +1302,13 @@ export const ParityRc = z.object({
     })
     .optional(),
   plpUrlHint: z.string().optional(),
+  /**
+   * The candidate's deco major, when it is known and the page HTML does not say so
+   * (see `candDecoMajor`). 8 turns off the checks that expect v7-only routes
+   * (`/deco/render`) — v8 has no async rendering, so their absence is a decided
+   * difference, not a defect.
+   */
+  candMajor: z.union([z.literal(7), z.literal(8)]).optional(),
   selectors: z
     .object({
       categoryLink: z.string().optional(),

@@ -1,6 +1,7 @@
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { candDecoMajor } from "./lib/deco-major.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -26,6 +27,9 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  // v8 has no async rendering (blocks unwraps every Lazy wrapper into its sections), so a
+  // candidate without lazy requests is what v8 is supposed to look like.
+  const candIsV8 = candDecoMajor(ctx.rc, ctx.candPages) === 8;
 
   for (const pair of pairs) {
     const prodSections = extractSectionIds(pair.prod.network);
@@ -49,6 +53,22 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
       candHtml: pair.cand.html ?? "",
       prodHtml: pair.prod.html ?? "",
     });
+
+    if (candIsV8 && candSections.size === 0) {
+      if (onlyProd.length > 0) {
+        issues.push({
+          id: `lazy:v8-no-async:${pair.key}`,
+          severity: "low",
+          category: "performance",
+          page: pair.key,
+          check: "lazy-section-presence",
+          summary: `[${pair.key}] cand é deco v8 (sem async rendering): ${onlyProd.length} section(s) lazy em prod renderizam no SSR — diferença esperada`,
+          details: `Lazy em prod: ${onlyProd.join(", ")}\nO v8 não tem /deco/render; as sections vêm no primeiro HTML.`,
+          inconclusive: true,
+        });
+      }
+      continue;
+    }
 
     if (onlyProd.length > 0) {
       if (candIsIntentionallyEager) {

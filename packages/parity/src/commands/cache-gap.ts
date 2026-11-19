@@ -33,6 +33,8 @@ export interface CacheGapOptions {
   deep?: number;
   decorations?: string;
   loaders?: boolean;
+  /** 8 = the candidate is deco v8, which has no `/deco/invoke`: the loader phase is skipped, not failed. */
+  candMajor?: 7 | 8;
   dir?: string;
   loaderLimit?: number;
   loaderSamples?: number;
@@ -255,6 +257,7 @@ export async function cacheGapCommand(
   const routes: RouteResult[] = [];
   const decorationsOut: DecorationResultOut[] = [];
   const loadersOut: LoaderResultOut[] = [];
+  let loadersSkipped: string | null = null;
   let segmentation: { verdict: string; why: string } = {
     verdict: "unknown",
     why: "not probed",
@@ -397,10 +400,16 @@ export async function cacheGapCommand(
     }
 
     // ---------------------------------------------------------------- phase C
+    const loaderPhaseRuns = async (): Promise<boolean> => {
+      loadersSkipped = await noInvokeSurface(opts, hit);
+      return loadersSkipped === null;
+    };
     if (wantLoaders) {
       const probes = loadProbes(opts);
       if (probes.length === 0) {
         console.log(chalk.yellow("  fase 3 pulada — sem --dir, nada de blocks.gen.json"));
+      } else if (!(await loaderPhaseRuns())) {
+        console.log(chalk.yellow(`  fase 3 pulada — ${loadersSkipped}`));
       } else {
         progress.start(`fase 3 — ${probes.length} loaders (serial + fanned)`);
         const lSamples = Math.max(2, opts.loaderSamples ?? 8);
@@ -424,7 +433,14 @@ export async function cacheGapCommand(
     }
   }
 
-  const checks = buildChecks({ routes, decorationsOut, loadersOut, segmentation, deployChangedMidRun });
+  const checks = buildChecks({
+    routes,
+    decorationsOut,
+    loadersOut,
+    loadersSkipped,
+    segmentation,
+    deployChangedMidRun,
+  });
   const allIssues = checks.flatMap((c) => c.issues);
   const run: Run = {
     schemaVersion: "0.1",
@@ -462,6 +478,7 @@ export async function cacheGapCommand(
     decorations: decorationsOut,
     segmentation,
     loaders: loadersOut,
+    loadersSkipped,
   };
   writeFileSync(join(paths.runDir, "cache-probe.json"), `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
 
@@ -634,6 +651,24 @@ async function measureCell(
   return { rate: hitRate(all), segment, perUrl };
 }
 
+/**
+ * Why the loader phase cannot run, or null when it can. v8 serves no `/deco/invoke`
+ * (every call is a server function), and its worker answers 404 under `/deco/*`
+ * — probing it measures 404 pages and reports a loader as "not invocable". The
+ * explicit major wins; otherwise one `/deco/meta` request decides, and a 404 is
+ * taken as "no invoke surface" without claiming which framework answered.
+ */
+async function noInvokeSurface(
+  opts: CacheGapOptions,
+  hit: (url: string) => Promise<Sample>,
+): Promise<string | null> {
+  const why = "this candidate serves no /deco/invoke (deco v8 uses server functions)";
+  if (opts.candMajor === 8) return why;
+  if (opts.candMajor === 7) return null;
+  const meta = await hit(new URL("/deco/meta", opts.url).toString());
+  return meta.status === 404 ? `/deco/meta answers 404: ${why}` : null;
+}
+
 function loadProbes(opts: CacheGapOptions): LoaderProbe[] {
   if (!opts.dir) return [];
   const file = join(opts.dir, ".deco", "blocks.gen.json");
@@ -765,6 +800,7 @@ function buildChecks(args: {
   routes: RouteResult[];
   decorationsOut: DecorationResultOut[];
   loadersOut: LoaderResultOut[];
+  loadersSkipped?: string | null;
   segmentation: { verdict: string; why: string };
   deployChangedMidRun: boolean;
 }): CheckResult[] {
@@ -824,6 +860,19 @@ function buildChecks(args: {
   });
 
   // --- loader size / fragmentation
+  // Skipped, not pass: "0 loaders measured" next to a green tick reads as "loaders are small".
+  if (args.loadersSkipped) {
+    checks.push({
+      name: "loader-cache-size",
+      status: "skipped",
+      severity: "medium",
+      durationMs: 0,
+      summary: `loaders não medidos — ${args.loadersSkipped}`,
+      data: { loaders: loadersOut },
+      issues: [],
+    });
+    return checks;
+  }
   const big = loadersOut.filter((l) => (l.bytes ?? 0) > 512 * 1024);
   checks.push({
     name: "loader-cache-size",

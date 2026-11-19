@@ -1581,6 +1581,11 @@ function buildCacheProbeCommand(name: string, deprecated: boolean): Command {
       "--dir <path>",
       "Site repo root; reads <dir>/.deco/blocks.gen.json for real loader props",
     )
+    .option(
+      "--cand-major <n>",
+      "Candidate's deco major (7|8); 8 skips the /deco/invoke loader phase. Default: probe /deco/meta",
+      (v) => (Number(v) === 8 ? 8 : 7),
+    )
     .option("--loader-limit <n>", "Distinct (loader,props) pairs to probe", (v) => Number(v), 25)
     .option("--loader-samples <n>", "Samples per loader, per mode", (v) => Number(v), 8)
     .option(

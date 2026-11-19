@@ -319,9 +319,7 @@ describe("lazySectionPresence", () => {
               ],
             }),
           ],
-          candPages: [
-            makePageCapture({ url: "https://x.com/", side: "cand", network: [] }),
-          ],
+          candPages: [makePageCapture({ url: "https://x.com/", side: "cand", network: [] })],
         }),
       );
       expect(r.issues.find((i) => i.id.includes("lazy:missing"))).toBeUndefined();
@@ -367,6 +365,42 @@ describe("lazySectionPresence", () => {
       );
       expect(r.status).toBe("pass");
       expect(r.issues.find((i) => i.id.includes("lazy:missing"))).toBeUndefined();
+    });
+  });
+
+  describe("deco v8 candidate: no async rendering", () => {
+    const V8_HTML =
+      '<head><meta name="deco:page" content="/" data-deco-page=""></head><body></body>';
+    const prod = () => [
+      makePageCapture({
+        url: "https://x.com/",
+        side: "prod",
+        network: [net({ decoSection: "Hero" }), net({ decoSection: "Shelf" })],
+      }),
+    ];
+    const cand = (html?: string) => [
+      makePageCapture({ url: "https://x.com/", side: "cand", network: [], html }),
+    ];
+
+    it("false-positive fixture: prod lazy sections rendered in the v8 SSR are expected, not high", () => {
+      for (const ctx of [
+        makeContext({ prodPages: prod(), candPages: cand(V8_HTML) }),
+        makeContext({ prodPages: prod(), candPages: cand(), rc: { candMajor: 8 } }),
+      ]) {
+        const r = lazySectionPresence(ctx);
+        expect(r.status).not.toBe("fail");
+        expect(r.issues.some((i) => i.severity === "high")).toBe(false);
+        const note = r.issues.find((i) => i.id.startsWith("lazy:v8-no-async"));
+        expect(note?.inconclusive).toBe(true);
+      }
+    });
+
+    it("floor: the same pages with an unknown candidate major still fail", () => {
+      const r = lazySectionPresence(
+        makeContext({ prodPages: prod(), candPages: cand("<html></html>") }),
+      );
+      expect(r.status).toBe("fail");
+      expect(r.issues.some((i) => i.id.startsWith("lazy:missing"))).toBe(true);
     });
   });
 });
