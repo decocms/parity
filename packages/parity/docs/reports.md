@@ -178,6 +178,12 @@ over pages checked, plus `not pixel diffs: …`).
 Visual parity gets its own line next to the verdict — `Visual: 13 of 14 pages match prod` —
 so a site that looks identical but carries SEO or console findings doesn't read as broken.
 
+The score ring is labelled **Similarity to prod**: it measures how close the candidate is, not how
+good it is, so a candidate that improves on prod (a decision recorded as `upgrade`) cannot score
+above 100. The CLI headline says the same (`score 92/100 similarity to prod`). Decided rows
+(`as-is`, accepted findings) are not defects: they stay out of every count below and are listed
+under the verdict as accepted.
+
 Every count on the dashboard is **live findings** — not inconclusive, not accepted as-is: the
 tiles, the "N blocking issues" line, the "Critical" label (only with a live critical), and the
 sidebar badges, which put the unjudged ones after a `+` (`SEO 6 · +44`, `Visual Diff 0 · +2`
