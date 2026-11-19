@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -171,17 +171,49 @@ describe("read commands", () => {
     const dir = join(tmp.path, ".parity");
     expect(await designImportCommand(src, { dir })).toBe(0);
     const out = join(tmp.path, "assets");
+    const icons = join(out, "icons");
+    // The folder may be the site's own (`--out public`): a hand-made icon is not parity's to delete.
+    mkdirSync(icons, { recursive: true });
+    writeFileSync(join(icons, "hand-made.svg"), "<svg/>");
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
-    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
+    expect(readdirSync(icons).sort()).toEqual(["arrow-2.svg", "arrow.svg", "hand-made.svg", "manifest.json"]);
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
-    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
-    // A numbered leftover from an older version and a glyph since removed from the design are
-    // not in the manifest: the next run deletes them.
-    writeFileSync(join(out, "icons", "arrow-3.svg"), "<svg/>");
-    writeFileSync(join(out, "icons", "removed.svg"), "<svg/>");
+    expect(readdirSync(icons).sort()).toEqual(["arrow-2.svg", "arrow.svg", "hand-made.svg", "manifest.json"]);
+    expect(JSON.parse(readFileSync(join(icons, "manifest.json"), "utf8"))).toEqual({ "*": ["arrow", "arrow-2"] });
+  });
+
+  it("assets deletes only what the previous run of the same scope wrote", async () => {
+    const dir = await importFig();
+    const out = join(tmp.path, "assets");
+    const icons = join(out, "icons");
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
-    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
-    expect(JSON.parse(readFileSync(join(out, "icons", "manifest.json"), "utf8"))).toEqual(["arrow", "arrow-2"]);
+    // An icon the previous run wrote that the design no longer has: stale, removed on the rerun.
+    writeFileSync(join(icons, "removed.svg"), "<svg/>");
+    writeFileSync(join(icons, "manifest.json"), JSON.stringify({ "*": ["arrow", "removed"], "9:9": ["kept-by-other-node"] }));
+    writeFileSync(join(icons, "kept-by-other-node.svg"), "<svg/>");
+    expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
+    expect(existsSync(join(icons, "removed.svg"))).toBe(false);
+    expect(existsSync(join(icons, "arrow.svg"))).toBe(true);
+    // A --node run touches only its own scope: the other node's icons stay.
+    expect(await designAssetsCommand({ dir, out, only: "icons", node: "0:2" })).toBe(0);
+    expect(existsSync(join(icons, "kept-by-other-node.svg"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(icons, "manifest.json"), "utf8"))).toEqual({
+      "*": ["arrow"],
+      "9:9": ["kept-by-other-node"],
+      "0:2": ["arrow"],
+    });
+  });
+
+  it("a --node run never deletes icons another node exported", async () => {
+    const dir = await importFig();
+    const out = join(tmp.path, "assets");
+    const icons = join(out, "icons");
+    mkdirSync(icons, { recursive: true });
+    writeFileSync(join(icons, "other.svg"), "<svg/>");
+    writeFileSync(join(icons, "manifest.json"), JSON.stringify({ "7:7": ["other"] }));
+    expect(await designAssetsCommand({ dir, out, only: "icons", node: "0:2" })).toBe(0);
+    expect(await designAssetsCommand({ dir, out, only: "icons", node: "0:2" })).toBe(0);
+    expect(readdirSync(icons).sort()).toEqual(["arrow.svg", "manifest.json", "other.svg"]);
   });
 });
 

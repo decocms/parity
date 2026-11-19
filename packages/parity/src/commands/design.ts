@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser } from "playwright";
@@ -258,12 +258,25 @@ export async function designAssetsCommand(
           writeFileSync(join(dir, "icons", `${name}.svg`), icon.svg);
           counts.icons++;
         }
-      // `icons/` is this command's output: the manifest names what the design holds now, and any
-      // other .svg there (a glyph removed from the design, a `-2` an older version numbered past a
-      // rerun) is deleted, so the folder never drifts from the file it was exported from.
-      for (const f of readdirSync(join(dir, "icons")))
-        if (f.endsWith(".svg") && !used.has(f.slice(0, -4))) unlinkSync(join(dir, "icons", f));
-      writeFileSync(join(dir, "icons", "manifest.json"), `${JSON.stringify([...used].sort(), null, 2)}\n`);
+      // Only what parity wrote is ever deleted: `icons/manifest.json` records each run's names per
+      // scope (`--node` id, or `*` for the whole file). An icon the PREVIOUS run of this scope wrote
+      // and this run did not is stale (removed from the design, an old `-2`) unless another scope
+      // still lists it. Anything else in the folder (`--out public`) is the site's, never touched.
+      const manifestPath = join(dir, "icons", "manifest.json");
+      let manifest: Record<string, string[]> = {};
+      try {
+        const prev = JSON.parse(readFileSync(manifestPath, "utf8"));
+        manifest = Array.isArray(prev) ? { "*": prev } : prev;
+      } catch {
+        /* first run, or not ours: delete nothing */
+      }
+      const scope = o.node ?? "*";
+      const elsewhere = new Set(Object.entries(manifest).flatMap(([k, v]) => (k === scope ? [] : v)));
+      for (const name of manifest[scope] ?? [])
+        if (!used.has(name) && !elsewhere.has(name) && existsSync(join(dir, "icons", `${name}.svg`)))
+          unlinkSync(join(dir, "icons", `${name}.svg`));
+      manifest[scope] = [...used].sort();
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
     if (only.has("images")) {
       mkdirSync(join(dir, "img"), { recursive: true });

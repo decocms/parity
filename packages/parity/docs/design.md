@@ -65,9 +65,11 @@ icons inside instances, which have no id of their own.
 
 - **icons**: vector layers and small vector-only frames as SVG (`icons/<name>.svg`). Two different
   glyphs with one name in a run get `<name>-2.svg`; a rerun overwrites the same files instead of
-  numbering past the previous run's. `icons/` belongs to the command: `icons/manifest.json` lists
-  what the last run exported and any other `.svg` there is deleted (a glyph removed from the
-  design, an old numbered duplicate), so a `--node` run leaves only that node's icons
+  numbering past the previous run's. `icons/manifest.json` records what each run wrote, per scope
+  (`--node` id, or `*` for the whole file). A rerun deletes only icons the previous run of the same
+  scope wrote and this one did not (a glyph removed from the design), unless another scope still
+  lists them; with no manifest nothing is deleted. Files parity never wrote (`--out public`'s own
+  icons) are never touched, and a `--node` run never removes another node's icons
 - **images**: every image fill baked onto the element's device-pixel grid (`img/<name>.png`), so
   the browser draws it 1:1 and never resamples. One pass, exact-area box average when shrinking,
   nearest neighbour when enlarging, with the fractional position kept (resize-then-shift blurs).
