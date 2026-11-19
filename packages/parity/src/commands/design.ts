@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser } from "playwright";
@@ -258,6 +258,12 @@ export async function designAssetsCommand(
           writeFileSync(join(dir, "icons", `${name}.svg`), icon.svg);
           counts.icons++;
         }
+      // `icons/` is this command's output: the manifest names what the design holds now, and any
+      // other .svg there (a glyph removed from the design, a `-2` an older version numbered past a
+      // rerun) is deleted, so the folder never drifts from the file it was exported from.
+      for (const f of readdirSync(join(dir, "icons")))
+        if (f.endsWith(".svg") && !used.has(f.slice(0, -4))) unlinkSync(join(dir, "icons", f));
+      writeFileSync(join(dir, "icons", "manifest.json"), `${JSON.stringify([...used].sort(), null, 2)}\n`);
     }
     if (only.has("images")) {
       mkdirSync(join(dir, "img"), { recursive: true });
@@ -331,6 +337,13 @@ export type CandidateCapture = (a: {
   browser?: Browser;
 }) => Promise<string | null>;
 
+/**
+ * The device preset (UA, `isMobile`, touch) a candidate is opened with. A phone-width design must be
+ * served the phone layout: a storefront that picks the device from the UA on the server would
+ * otherwise send desktop markup into a 390px window, a render-strategy difference read as a defect.
+ */
+export const candidatePreset = (width: number): "mobile" | "desktop" => (width < 768 ? "mobile" : "desktop");
+
 /** Playwright capture of the candidate at the frame's size and device pixel ratio. */
 export const captureCandidate: CandidateCapture = async (a) => {
   const { launchBrowser, newContext } = await import("../engine/browser.ts");
@@ -341,7 +354,7 @@ export const captureCandidate: CandidateCapture = async (a) => {
   let ctx: Awaited<ReturnType<typeof newContext>> | undefined;
   try {
     ctx = await newContext(browser, {
-      viewport: "desktop",
+      viewport: candidatePreset(a.width),
       viewportSize: { width: a.width, height: a.height },
       // The design renders at `scale`; the candidate must be rasterised at the same ratio or
       // every edge differs by construction.

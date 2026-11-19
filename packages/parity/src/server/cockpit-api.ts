@@ -161,7 +161,7 @@ export function cockpitApi(
       if (!plan) return notFound("no migration-plan.json");
       const pagePath = params.get("path");
       if (!pagePath) return { status: 400, body: { error: "missing ?path=" } };
-      const sheet = pagePlan(plan, pagePath, params.get("candUrl") ?? ctx.candUrl);
+      const sheet = pagePlan(plan, pagePath, params.get("candUrl") ?? ctx.candUrl, ctx.planDir);
       return sheet ? { status: 200, body: sheet } : notFound(`the plan has no page at ${pagePath}`);
     }
 

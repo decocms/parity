@@ -383,6 +383,14 @@ describe("pagePlan — the source file on every row", () => {
     const task = pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0];
     expect(task?.against).toEqual({ url: "design/source.fig#1:2", kind: "design" });
     expect(task?.command).toBe("parity plan audit --cand https://cand.example --only Hero");
+    // With the plan's dir: runnable from any cwd; a comma in the name is escaped for --only.
+    hero.name = "Hero, mobile";
+    plan.pages[0]!.components = ["Hero, mobile"];
+    expect(pagePlan(plan, "/p", "https://cand.example", "/work/site/.parity")?.tasks?.[0]?.command).toBe(
+      "parity plan audit --cand https://cand.example --dir /work/site/.parity --only 'Hero\\, mobile'",
+    );
+    hero.name = "Hero";
+    plan.pages[0]!.components = ["Hero"];
     expect(task?.command).not.toContain("--prod");
     hero.reference = { url: "", selector: null, note: "n", design: "https://figma.example/file/x" };
     expect(disposition(hero)).toBe("upgrade");

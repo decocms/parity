@@ -9,6 +9,8 @@ import {
   type DesignCompare,
   auditDesignNodes,
   designCompareWith,
+  designViewport,
+  splitNames,
   type Comparer,
   applyDerivedLiveTypes,
   collectTouchedRoutes,
@@ -34,6 +36,8 @@ import {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { candidatePreset } from "../../src/commands/design.ts";
+import { VIEWPORT_PRESETS } from "../../src/engine/browser.ts";
 import { at, figKiwi, g, pi, solid, solidPng, zip } from "../design/fixture.ts";
 
 const comp = (name: string, over: Partial<PlanComponent> = {}): PlanComponent => ({
@@ -628,7 +632,7 @@ describe("design nodes", () => {
       if (a.prefix.includes("shelf")) return ok({ verdict: "differs", real: 40, pct: 0.8 });
       return ok({ verdict: "inconclusive", compared: 0, reason: "size mismatch: design 100x50 vs candidate 90x50" });
     };
-    const rows = await auditDesignNodes(designed(["hero", "shelf", "footer"]), o, compare);
+    const { rows } = await auditDesignNodes(designed(["hero", "shelf", "footer"]), o, compare);
     expect(rows.map((r) => [r.name, r.verdict])).toEqual([
       ["hero", "identical"],
       ["shelf", "differs"],
@@ -640,18 +644,18 @@ describe("design nodes", () => {
   });
 
   it("an identical verdict with nothing compared is not a pass", async () => {
-    const rows = await auditDesignNodes(designed(["hero"]), o, async () => ok({ compared: 0 }));
+    const { rows } = await auditDesignNodes(designed(["hero"]), o, async () => ok({ compared: 0 }));
     expect(rows[0]).toMatchObject({ verdict: "inconclusive", reason: "no pixels were compared" });
   });
 
   it("a throwing compare, a component on no page and one with no selector are inconclusive, not failures", async () => {
-    const boom = await auditDesignNodes(designed(["hero"]), o, async () => {
+    const { rows: boom } = await auditDesignNodes(designed(["hero"]), o, async () => {
       throw new Error("no such .fig");
     });
     expect(boom[0]).toMatchObject({ verdict: "inconclusive", reason: "no such .fig" });
     const plan = designed(["ghost", "orphan"]);
     let called = 0;
-    const rows = await auditDesignNodes(plan, o, async () => {
+    const { rows } = await auditDesignNodes(plan, o, async () => {
       called++;
       return ok();
     });
@@ -664,12 +668,24 @@ describe("design nodes", () => {
     const hero = plan.components.find((c) => c.name === "hero") as PlanComponent;
     hero.reference = { url: "", selector: null, note: "n", design: "https://figma.example/file/abc" };
     let called = 0;
-    const rows = await auditDesignNodes(plan, o, async () => {
+    const { rows } = await auditDesignNodes(plan, o, async () => {
       called++;
       return ok();
     });
     expect(rows).toEqual([]);
     expect(called).toBe(0);
+  });
+
+  it("a phone-width viewport opens with the mobile preset (UA, isMobile), a desktop one with desktop", () => {
+    expect(candidatePreset(designViewport({ width: 390 }).width)).toBe("mobile");
+    expect(candidatePreset(designViewport({ width: 1440 }).width)).toBe("desktop");
+    expect(candidatePreset(designViewport(null).width)).toBe("desktop");
+    expect(VIEWPORT_PRESETS.mobile).toMatchObject({ isMobile: true });
+    expect(VIEWPORT_PRESETS.mobile.userAgent).not.toBe(VIEWPORT_PRESETS.desktop.userAgent);
+  });
+
+  it("--only splits on commas but keeps an escaped one inside a name", () => {
+    expect(splitNames("hero,Header\\, mobile,shelf")).toEqual(["hero", "Header, mobile", "shelf"]);
   });
 
   it("opens the candidate at the screen the node is drawn on, not at the node's own box", async () => {
@@ -795,7 +811,77 @@ describe("design nodes", () => {
         expect(plan?.components.find((c) => c.name === name)?.verified, name).toEqual(
           before.components.find((c) => c.name === name)?.verified,
         );
-      expect(code).toBe(0);
+      // Everything measured was identical, but two design rows are owed a reading: not a pass.
+      expect(code).toBe(2);
+    });
+
+    it("without --prod, design rows deferred by --limit keep the exit off 0 unless --only scoped them out", async () => {
+      savePlan(tmp.path, designed(["hero", "shelf"]));
+      expect(await run({ only: ["hero", "shelf"], limit: 1 }, { designCompare: async () => ok() })).toBe(2);
+      savePlan(tmp.path, designed(["hero", "shelf"]));
+      expect(await run({ only: ["hero"], limit: 1 }, { designCompare: async () => ok() })).toBe(0);
+    });
+
+    it("--resume with --limit 1 walks past a design row that could not be placed (verified.page \"\")", async () => {
+      // `orphan` is on no page: its row is recorded inconclusive with page "". It comes first.
+      const plan = designed(["orphan", "hero", "shelf"]);
+      plan.components.sort((a, b) => (a.name === "orphan" ? -1 : b.name === "orphan" ? 1 : 0));
+      savePlan(tmp.path, plan);
+      const compared: string[] = [];
+      const deps = {
+        designCompare: async (a: { prefix: string }) => {
+          compared.push(a.prefix);
+          return ok();
+        },
+      };
+      const scope = { only: ["orphan", "hero", "shelf"], limit: 1 };
+      await run(scope, deps);
+      await run({ ...scope, resume: true }, deps);
+      await run({ ...scope, resume: true }, deps);
+      expect(compared.map((p) => p.replace("design-", ""))).toEqual(["hero", "shelf"]);
+      const after = loadPlan(tmp.path);
+      for (const n of ["orphan", "hero", "shelf"])
+        expect(after?.components.find((c) => c.name === n)?.verified?.against, n).toBe("design");
+    });
+
+    it("a browser that fails to launch in a design-only run: rows are printed as inconclusive and the exit is 2", async () => {
+      const file = join(tmp.path, "source.fig");
+      writeFileSync(
+        file,
+        zip({
+          "canvas.fig": figKiwi([
+            { guid: g(0), type: "DOCUMENT" },
+            { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Pages" },
+            { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Hero", size: { x: 40, y: 20 }, transform: at(0, 0), fillPaints: [solid(1, 1, 1)] },
+          ]),
+        }),
+      );
+      const plan = designed(["hero"]);
+      (plan.components.find((c) => c.name === "hero") as PlanComponent).reference = {
+        url: "",
+        selector: null,
+        note: "n",
+        designNode: { file: "source.fig", nodeId: "0:2" },
+      };
+      savePlan(tmp.path, plan);
+      const out: string[] = [];
+      console.log = (s: string) => void out.push(s);
+      let launches = 0;
+      const code = await run(
+        { only: ["hero"], json: true },
+        {
+          launchBrowser: async () => {
+            launches++;
+            throw new Error("chromium did not start");
+          },
+        },
+      );
+      expect(launches).toBe(1); // a floor: the real compare reached the browser
+      expect(code).toBe(2);
+      const j = JSON.parse(out.find((l) => l.startsWith("{")) as string);
+      expect(j.rows).toHaveLength(1);
+      expect(j.rows[0]).toMatchObject({ name: "hero", verdict: "inconclusive" });
+      expect(j.rows[0].reason).toContain("chromium did not start");
     });
 
     it("without --prod, rows with no design node are reported as not measured and the run is no pass", async () => {

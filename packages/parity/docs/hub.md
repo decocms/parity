@@ -151,7 +151,9 @@ admin token is configured). The body is never buffered: it streams to its own `<
 one slug never share a stream) and becomes `<slug>.fig` only after the first bytes are a zip or fig-kiwi (415 otherwise), the size stays under the cap
 (413; `PARITY_HUB_MAX_DESIGN_MB`, default 2048, counted as bytes arrive, not as declared) and the file indexes
 with at least one frame (422 otherwise, nothing left behind). The part is validated before it is renamed,
-so a bad re-upload leaves the previous good `<slug>.fig` in place. `Origin` is checked like every other route.
+so a bad re-upload leaves the previous good `<slug>.fig` in place. When another upload under the same
+name replaced `<slug>.fig` while this one was in flight, this one gets 409 instead of a second 200 for
+one file. Parts untouched for an hour (a crashed upload) are deleted when the hub starts. `Origin` is checked like every other route.
 `publish=1` that cannot publish still keeps the upload and says why in `publishError`. Launching moves the
 staged file into the new migration's `.parity/design/source.fig`.
 

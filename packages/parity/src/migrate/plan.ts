@@ -945,7 +945,13 @@ export function disposition(c: PlanComponent): Disposition {
  * `candUrl` is a parameter rather than a plan field on purpose: the plan describes the capture,
  * not whichever environment happens to be running.
  */
-export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): PagePlan | null {
+export function pagePlan(
+  plan: MigrationPlan,
+  path: string,
+  candUrl?: string,
+  /** The plan's dir, so a design row's `plan audit` command finds this plan from any cwd. */
+  planDir?: string,
+): PagePlan | null {
   const page = findPage(plan, path);
   if (!page) return null;
 
@@ -979,7 +985,8 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
       const command = !checkable || !candUrl
         ? null
         : kind === "design"
-          ? `parity plan audit --cand ${shellQuote(candUrl)} --only ${shellQuote(c.name)}`
+          ? // `--only` splits on commas; a name holding one is escaped (`\,`) so it stays one name.
+            `parity plan audit --cand ${shellQuote(candUrl)}${planDir ? ` --dir ${shellQuote(planDir)}` : ""} --only ${shellQuote(c.name.replace(/,/g, "\\,"))}`
           : selector
             ? `parity section --prod ${shellQuote(joinUrl(refUrl, page.path))} --cand ${shellQuote(
                 joinUrl(candUrl, page.path),

@@ -65,7 +65,9 @@ icons inside instances, which have no id of their own.
 
 - **icons**: vector layers and small vector-only frames as SVG (`icons/<name>.svg`). Two different
   glyphs with one name in a run get `<name>-2.svg`; a rerun overwrites the same files instead of
-  numbering past the previous run's
+  numbering past the previous run's. `icons/` belongs to the command: `icons/manifest.json` lists
+  what the last run exported and any other `.svg` there is deleted (a glyph removed from the
+  design, an old numbered duplicate), so a `--node` run leaves only that node's icons
 - **images**: every image fill baked onto the element's device-pixel grid (`img/<name>.png`), so
   the browser draws it 1:1 and never resamples. One pass, exact-area box average when shrinking,
   nearest neighbour when enlarging, with the fractional position kept (resize-then-shift blurs).

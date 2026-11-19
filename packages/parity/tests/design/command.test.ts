@@ -172,9 +172,16 @@ describe("read commands", () => {
     expect(await designImportCommand(src, { dir })).toBe(0);
     const out = join(tmp.path, "assets");
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
-    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg"]);
+    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
     expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
-    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg"]);
+    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
+    // A numbered leftover from an older version and a glyph since removed from the design are
+    // not in the manifest: the next run deletes them.
+    writeFileSync(join(out, "icons", "arrow-3.svg"), "<svg/>");
+    writeFileSync(join(out, "icons", "removed.svg"), "<svg/>");
+    expect(await designAssetsCommand({ dir, out, only: "icons" })).toBe(0);
+    expect(readdirSync(join(out, "icons")).sort()).toEqual(["arrow-2.svg", "arrow.svg", "manifest.json"]);
+    expect(JSON.parse(readFileSync(join(out, "icons", "manifest.json"), "utf8"))).toEqual(["arrow", "arrow-2"]);
   });
 });
 

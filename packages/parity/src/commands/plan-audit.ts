@@ -7,7 +7,7 @@ import { type ApproveResult, approve } from "../design/approve.ts";
 import { topFrameOf } from "../design/fig/scene.ts";
 import type { LocalDesign } from "../design/local.ts";
 import { openCached } from "../design/open.ts";
-import { type CandidateCapture, captureCandidate } from "./design.ts";
+import { type CandidateCapture, candidatePreset, captureCandidate } from "./design.ts";
 import { isScreen } from "../migrate/sources/figma.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
@@ -44,6 +44,9 @@ import {
  * `identical` (nothing was compared). And a render-strategy difference is not a defect: the heatmap
  * already downgrades what prod cannot reproduce on its own.
  */
+
+/** `--only a,b`: split on commas, except an escaped one (`\,`), which a component name may hold. */
+export const splitNames = (v: string): string[] => v.split(/(?<!\\),/).map((s) => s.replace(/\\,/g, ","));
 
 export type AuditOrder = "never-verified" | "touched" | "rotation";
 const ORDERS: AuditOrder[] = ["never-verified", "touched", "rotation"];
@@ -406,7 +409,7 @@ const none = (reason: string): ApproveResult => ({
 export function designViewport(frame: { width?: number } | null | undefined): { width: number; height: number } {
   const w = frame?.width;
   if (!isScreen(w)) return { width: 1440, height: 900 };
-  return { width: Math.round(w as number), height: (w as number) < 768 ? 812 : 900 };
+  return { width: Math.round(w as number), height: candidatePreset(w as number) === "mobile" ? 812 : 900 };
 }
 
 /**
@@ -470,13 +473,16 @@ export async function auditDesignNodes(
     browser?: () => Promise<Browser>;
   },
   compare: DesignCompare,
-): Promise<AuditRow[]> {
+): Promise<{ rows: AuditRow[]; deferred: string[] }> {
   const only = o.only?.length ? new Set(o.only.map(norm)) : null;
   const rows: AuditRow[] = [];
   const designed = plan.components.filter(
     (c) => c.reference?.designNode && (!only || only.has(norm(c.name))) && !o.skip?.has(norm(c.name)),
   );
-  for (const c of o.limit ? designed.slice(0, o.limit) : designed) {
+  const picked = o.limit ? designed.slice(0, o.limit) : designed;
+  // `deferred`: in scope and not done, cut by `limit` — work left for `--resume`, not a pass.
+  const deferred = designed.slice(picked.length).map((c) => c.name);
+  for (const c of picked) {
     const dn = c.reference?.designNode as { file: string; nodeId: string };
     const t0 = Date.now();
     const page = pickPage(plan, c)?.path ?? null;
@@ -512,7 +518,7 @@ export async function auditDesignNodes(
       seconds: (Date.now() - t0) / 1000,
     });
   }
-  return rows;
+  return { rows, deferred };
 }
 
 /** Run `fn` over `items`, at most `n` at a time, stopping to start new ones at `deadline`. */
@@ -863,6 +869,8 @@ export async function planAuditCommand(
     sitemapPaths?: () => Promise<string[]>;
     compare?: Comparer;
     designCompare?: DesignCompare;
+    /** Replaces the Playwright launch (tests: a launch that fails). */
+    launchBrowser?: () => Promise<Browser>;
     now?: () => Date;
     fetchHtml?: (path: string) => Promise<string | null>;
     /** The rendered DOM of a prod page after the scroll; null = could not render. */
@@ -890,35 +898,37 @@ export async function planAuditCommand(
   mkdirSync(outDir, { recursive: true });
 
   // Resume = skip what THIS run already recorded. The run's start time is the only state needed:
-  // a component whose audited verdict is newer than it was done by this run.
+  // a component whose audited verdict is newer than it was done by this run. A design row that could
+  // not be placed is recorded with `page: ""`; it is done too, or `--limit 1` would retry it forever
+  // and never reach the rows after it.
   const runFile = join(outDir, RUN_FILE);
   let startedAt = now().toISOString();
   const skip = new Set<string>();
   if (opts.resume && existsSync(runFile)) {
     startedAt = (JSON.parse(readFileSync(runFile, "utf8")) as { startedAt: string }).startedAt;
     for (const c of plan.components) {
-      if (c.verified?.page && c.verified.at >= startedAt) skip.add(norm(c.name));
+      const v = c.verified;
+      if (v && v.at >= startedAt && (v.page || v.against === "design")) skip.add(norm(c.name));
     }
   } else {
     writeFileSync(runFile, JSON.stringify({ startedAt }), "utf8");
   }
+  const resumedDone = skip.size;
 
   // One browser for the whole run (design captures, render scan, comparisons), launched on first
   // use: a design-only run with an injected compare never starts one.
   let browserP: Promise<Browser> | null = null;
   const getBrowser = () => {
-    browserP ??= launchBrowser({ headless: true });
+    browserP ??= (deps.launchBrowser ?? (() => launchBrowser({ headless: true })))();
     return browserP;
   };
-  const closeBrowser = async () => {
-    if (browserP) await (await browserP).close().catch(() => undefined);
-  };
+  // A launch that rejected has no browser to close: each design row already recorded that failure
+  // as inconclusive, and the run must still print them and exit 2, not throw here.
+  const closeBrowser = () => browserP?.then((b) => b.close()).catch(() => undefined);
 
   // Design-node components are judged against the design, never against prod: the prod pass below
   // skips them, and a plan whose only work is design nodes needs no prod at all.
-  const inScope = (c: PlanComponent) => !opts.only?.length || opts.only.map(norm).includes(norm(c.name));
-  const pendingDesign = plan.components.filter((c) => c.reference?.designNode && inScope(c) && !skip.has(norm(c.name)));
-  const designRows = await auditDesignNodes(
+  const { rows: designRows, deferred: designDeferred } = await auditDesignNodes(
     plan,
     {
       cand: opts.cand,
@@ -936,8 +946,6 @@ export async function planAuditCommand(
   if (designRows.length) savePlan(opts.dir, plan);
   // Every design-node row leaves the prod pass, audited or not: one cut by --limit has `url: ""` and
   // would otherwise be judged against prod, which is not its reference. Deferred = left for --resume.
-  const audited = new Set(designRows.map((r) => norm(r.name)));
-  const designDeferred = pendingDesign.filter((c) => !audited.has(norm(c.name))).map((c) => c.name);
   for (const c of plan.components) if (c.reference?.designNode) skip.add(norm(c.name));
   if (!opts.prod) {
     await closeBrowser();
@@ -948,6 +956,7 @@ export async function planAuditCommand(
     // Without prod the rows with no design node have nothing to be compared against. They are named,
     // and their presence keeps the exit off 0: a read that skipped them is partial, not a pass.
     // `skipped`/`vanished` rows are decided not to ship: nothing is owed on them.
+    const inScope = (c: PlanComponent) => !opts.only?.length || opts.only.map(norm).includes(norm(c.name));
     const notMeasured = plan.components
       .filter((c) => inScope(c) && !skip.has(norm(c.name)) && c.status !== "skipped" && c.status !== "vanished")
       .map((c) => c.name);
@@ -1053,7 +1062,7 @@ export async function planAuditCommand(
     // An empty selection is not a clean audit.
     console.error(
       chalk.red(
-        `Nothing to audit — ${unauditable.length} component(s) cannot be located, ${skip.size} already done this run.`,
+        `Nothing to audit — ${unauditable.length} component(s) cannot be located, ${resumedDone} already done this run.`,
       ),
     );
     return 2;
@@ -1134,13 +1143,14 @@ export async function planAuditCommand(
   if (opts.json) console.log(JSON.stringify(summary));
   else printSummary(summary);
   if (counts.differs > 0) return 1;
-  return counts.identical > 0 ? 0 : 2;
+  // Design rows cut by --limit are owed a reading: the run is partial until --resume reaches them.
+  return counts.identical > 0 && designDeferred.length === 0 ? 0 : 2;
 }
 
 /**
  * The summary for a run with no prod: only design nodes could be judged, so there is no edge scan to
- * report. `notMeasured` (rows with no design node) and `deferred` (cut by --limit) are printed.
- * Not-measured rows keep the exit at 2 when nothing differs: a pass would claim rows nobody compared.
+ * report. `notMeasured` (rows with no design node) and `deferred` (cut by --limit) are printed, and
+ * either keeps the exit at 2 when nothing differs: a pass would claim rows nobody compared.
  */
 function reportDesignOnly(
   rows: readonly AuditRow[],
@@ -1169,7 +1179,7 @@ function reportDesignOnly(
       );
   }
   if (counts.differs > 0) return 1;
-  return counts.identical > 0 && left.notMeasured.length === 0 ? 0 : 2;
+  return counts.identical > 0 && left.notMeasured.length === 0 && left.deferred.length === 0 ? 0 : 2;
 }
 
 function printSummary(s: {

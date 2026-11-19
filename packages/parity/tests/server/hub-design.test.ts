@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startHub } from "../../src/server/hub.ts";
@@ -130,12 +130,43 @@ describe("hub: design upload and the design panel", () => {
     expect(readdirSync(drafts)).toEqual(["d.fig"]); // no part left behind
   });
 
-  it("concurrent uploads under one slug each write their own part", async () => {
+  it("concurrent uploads under one slug: one wins, the other is told so (409), never two successes", async () => {
     await start();
-    const rs = await Promise.all([upload("?name=d", fig), upload("?name=d", fig)]);
-    expect(rs.map((r) => r.status)).toEqual([200, 200]);
-    expect(readFileSync(join(drafts, "d.fig")).equals(Buffer.from(fig))).toBe(true);
+    // A starts and stalls mid-body; B starts after it and lands first. A's rename would replace B's
+    // file under a client that was just told 200, so A is refused.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const body = new ReadableStream({
+      async start(c) {
+        c.enqueue(fig.subarray(0, 16));
+        await held;
+        c.enqueue(fig.subarray(16));
+        c.close();
+      },
+    });
+    const a = fetch(`${h.url}/api/intake/design?name=d`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "x-parity-admin": ADMIN, "content-type": "application/octet-stream" }, body, duplex: "half" } as RequestInit);
+    await new Promise((r) => setTimeout(r, 100)); // A's handler is running
+    const other = zip({ "canvas.fig": figKiwi([{ guid: g(0), type: "DOCUMENT" }, { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "B" }, { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "B", size: { x: 10, y: 10 }, transform: at(0, 0) }]) });
+    expect((await upload("?name=d", other)).status).toBe(200);
+    release();
+    expect((await a).status).toBe(409);
+    expect(readFileSync(join(drafts, "d.fig")).equals(Buffer.from(other))).toBe(true);
     expect(readdirSync(drafts)).toEqual(["d.fig"]);
+    // A later upload, begun after the winner landed, replaces it normally.
+    expect((await upload("?name=d", fig)).status).toBe(200);
+  });
+
+  it("sweeps stale parts a crashed upload left behind, and keeps a fresh one", async () => {
+    mkdirSync(drafts, { recursive: true });
+    const stale = join(drafts, "d.fig.dead.part");
+    const fresh = join(drafts, "d.fig.live.part");
+    writeFileSync(stale, "x");
+    writeFileSync(fresh, "x");
+    const old = new Date(Date.now() - 2 * 60 * 60_000);
+    utimesSync(stale, old, old);
+    await start();
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("enforces the size cap, declared or not, and keeps no partial file", async () => {

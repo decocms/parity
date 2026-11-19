@@ -300,7 +300,7 @@ export function planPageCommand(
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const page = pagePlan(plan, path, opts.cand);
+  const page = pagePlan(plan, path, opts.cand, dir);
   if (!page) {
     console.error(chalk.red(`No page matching "${path}" in the plan`));
     console.error(chalk.gray(`  known pages: ${plan.pages.map((p) => p.path).join(", ")}`));

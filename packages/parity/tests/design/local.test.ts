@@ -211,6 +211,19 @@ describe("local provider", () => {
     expect(topFrameOf(sc, "9:9")).toBeUndefined();
   });
 
+  it("topFrameOf: a screen inside a Section, and an instance-internal id resolved through its instance", async () => {
+    const { scene } = await import("./fixture.ts");
+    const sc = scene([
+      { guid: g(0), type: "DOCUMENT" },
+      { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS" },
+      { guid: g(2), parentIndex: pi(1, "a"), type: "SECTION", name: "Checkout flow", size: { x: 4000, y: 3000 } },
+      { guid: g(3), parentIndex: pi(2, "a"), type: "FRAME", name: "desktop/cart", size: { x: 1440, y: 2000 } },
+      { guid: g(4), parentIndex: pi(3, "a"), type: "INSTANCE", name: "Card", size: { x: 300, y: 420 } },
+    ]);
+    expect(topFrameOf(sc, "0:4")?.name).toBe("desktop/cart");
+    expect(topFrameOf(sc, "I0:4;12:7")?.name).toBe("desktop/cart");
+  });
+
   it("openLocal fails loudly on a non-.fig file", async () => {
     const path = join(tmp.path, "bad.fig");
     writeFileSync(path, new Uint8Array(64));

@@ -2293,17 +2293,24 @@ absolute path; `plan audit` resolves it against `--dir`.
 edge-tolerant `approve` judge as `parity design diff`: identical = pass, differs = fail,
 `inconclusive` (size mismatch, no capture, no selector, no page) stays inconclusive. The candidate
 page opens at the viewport of the screen the node is drawn on (its top-level frame's width when
-that is a screen width, a phone or desktop screen height; desktop 1440x900 for a node on no screen),
-never at the node's own box, and the element is cropped from it. The `.fig` is decoded once per run
+that is a screen width, a phone or desktop screen height; desktop 1440x900 for a node on no screen;
+a frame inside a Section and a node inside an instance count as on that screen), never at the
+node's own box, and the element is cropped from it. A phone-width viewport opens with the mobile
+device preset (mobile UA, `isMobile`, touch), so a storefront that picks its layout from the UA
+serves the phone markup. The `.fig` is decoded once per run
 and one browser serves every capture. The verdict is recorded with `against: "design"`, and every
 component with a design node leaves the prod pass, audited or not: those cut by `--limit` are
-reported as `designDeferred` (pick them up with `--resume`). `--prod` is optional; without it,
+reported as `designDeferred` (pick them up with `--resume`, which also counts a design row that
+could not be placed, `page: ""`, as done) and keep the exit at 2 instead of 0, with or without
+`--prod`, unless `--only` left them out. `--prod` is optional; without it,
 components with no design node are listed as `notMeasured` and the run exits 2 instead of 0 when
-nothing differs (a partial read is not a pass). `skipped`/`vanished` rows are not counted. A design
+nothing differs (a partial read is not a pass). `--only` splits on commas; write a comma inside a
+name as `\,`. `skipped`/`vanished` rows are not counted. A design
 LINK (`reference.design`, a string) is still never diffed: only a structured node is.
 
 In `parity plan page`, a row with a design node has `against: {kind: "design", url: "<file>#<node>"}`
-and its command is `parity plan audit --cand <url> --only <name>`, never `parity section --prod`; an
+and its command is `parity plan audit --cand <url> --dir <plan dir> --only <name>` (the dir when
+the caller knows it; commas in the name escaped), never `parity section --prod`; an
 `upgrade` row with a design node is `validate` (checkable), one with only a design link stays
 `upgrade`.
 
