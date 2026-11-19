@@ -13,6 +13,8 @@ import { measureComponents, planRows } from "../../src/migrate/progress.ts";
 import {
   loadSiteIndex,
   mergeIndexIntoPlan,
+  progressOf,
+  selectorsOf,
   refresh as refreshForTest,
   saveSiteIndex,
   siteIndexSummary,
@@ -252,7 +254,7 @@ describe("v8 plan over a v7 prod (names changed, pages did not)", () => {
     const s = siteIndexSummary(dir)!;
     // Floor: the counts are out of the whole plan, and the unfindable row is not "located".
     expect(s.planned).toBe(5);
-    expect(s).toMatchObject({ located: 3, unseen: 2, unlocatable: 1 });
+    expect(s).toMatchObject({ located: 3, unseen: 1, unlocatable: 1 });
     expect(idx.legacyCandidates).toEqual(["Orphan"]); // the unfindable row is never a legacy claim
     expect(loadPlan(dir)!.pages.find((p) => p.path === "/a")?.components).toEqual([
       "redesign-footer",
@@ -268,7 +270,7 @@ describe("v8 plan over a v7 prod (names changed, pages did not)", () => {
     savePlan(dir, v8Plan());
     expect(siteIndexRemerge(dir)).toBe(0);
     const s = siteIndexSummary(dir)!;
-    expect(s).toMatchObject({ planned: 5, located: 3, unseen: 2 });
+    expect(s).toMatchObject({ planned: 5, located: 3, unseen: 1, unlocatable: 1 });
     expect(loadPlan(dir)!.components.find((c) => c.name === "Hero")?.reach).toBe(1);
   });
 
@@ -459,5 +461,85 @@ describe("templates are keyed on required sections, not the exact list", () => {
     expect(paths).toContain("/old-b");
     expect(paths).toContain("/human");
     expect(plan.pages[0]?.path).toBe("/");
+  });
+});
+
+describe("review fixes: duplicates, keys, ids, namespace, keyless, unlocated", () => {
+  const idxOf = (pages: Record<string, string[]>) =>
+    ({
+      version: 1,
+      prod: "https://prod.test",
+      startedAt: "",
+      queue: Object.keys(pages),
+      sitemapTotal: Object.keys(pages).length,
+      disallowed: [],
+      unreadable: {},
+      complete: true,
+      components: {},
+      legacyCandidates: [],
+      pages: Object.fromEntries(
+        Object.entries(pages).map(([p, ts]) => [
+          p,
+          { kind: "plp", scannedAt: "", sections: ts.map((t) => ({ key: t.includes(":") ? t : `site/sections/${t}.tsx`, n: 1, where: "server" })) },
+        ]),
+      ),
+    }) as unknown as Parameters<typeof mergeIndexIntoPlan>[1];
+  const PG = { "/c1": ["Header", "Grid"], "/c2": ["Header", "Grid"], "/c3": ["Header", "Grid"] };
+  const plan0 = () => planOf([comp("Header"), comp("Grid")], ["/"]);
+  const siRows = (p: MigrationPlan) => p.pages.filter((x) => x.from === "site-index");
+
+  it("a plan page joining a template drops its pending site-index row (no duplicate)", () => {
+    const plan = plan0();
+    const idx = idxOf(PG);
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    expect(siRows(plan)).toHaveLength(1); // floor: the row existed to be dropped
+    plan.pages.push({ path: "/c2", kind: "plp", status: "pending", components: [] } as never);
+    mergeIndexIntoPlan(plan, idx);
+    expect(siRows(plan)).toHaveLength(0);
+    expect(plan.pages.filter((p) => ["/c1", "/c2", "/c3"].includes(p.path)).map((p) => p.path)).toEqual(["/c2"]);
+  });
+
+  it("a selector still finds a component whose derived key is not on the page", () => {
+    const plan = planOf([comp("Hero", { liveType: undefined, file: "src/sections/Hero.tsx", selector: ".hero" })], ["/"]);
+    const idx = idxOf({ "/": ["sel:.hero"] });
+    refreshForTest(idx, plan);
+    expect(idx.components.Hero?.reach).toBe(1);
+    expect(selectorsOf(plan)).toEqual([".hero"]);
+    expect(idx.legacyCandidates).toEqual([]);
+  });
+
+  it("the template id survives a plan change, and an old-rule row is re-keyed by path", () => {
+    const plan = plan0();
+    const idx = idxOf(PG);
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    const id = siRows(plan)[0]?.template;
+    expect(id).toBeTruthy();
+    plan.components.push(comp("Extra")); // a new plan row that matches nothing: ids must not move
+    plan.pages[1]!.status = "done";
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    expect(siRows(plan).map((p) => [p.template, p.status])).toEqual([[id, "done"]]);
+    plan.pages[1]!.template = "plp#oldrule0"; // written by the names-hash rule
+    mergeIndexIntoPlan(plan, idx);
+    expect(siRows(plan).map((p) => [p.template, p.status])).toEqual([[id, "done"]]);
+  });
+
+  it("a template with no plan component located is not added, and is counted", () => {
+    const plan = planOf([comp("Nothing")], ["/"]);
+    const idx = idxOf(PG);
+    refreshForTest(idx, plan);
+    mergeIndexIntoPlan(plan, idx);
+    expect(siRows(plan)).toEqual([]);
+    expect(idx.unlocatedTemplates).toBe(1);
+    expect(progressOf(idx).unlocatedTemplates).toBe(1);
+  });
+
+  it("unseen excludes keyless rows; the three counts add up to planned", () => {
+    const plan = planOf([comp("Header"), comp("Orphan"), comp("util", { liveType: undefined, file: "src/lib/u.ts" })], ["/"]);
+    const idx = idxOf(PG);
+    refreshForTest(idx, plan);
+    expect(progressOf(idx)).toMatchObject({ located: 1, unseen: 1, unlocatable: 1, planned: 3 });
   });
 });

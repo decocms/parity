@@ -285,6 +285,12 @@ export async function siteIndexCommand(
   return 0;
 }
 
+const pagesByKind = (plan: { pages: { kind: string }[] }) => {
+  const m: Record<string, number> = {};
+  for (const p of plan.pages) m[p.kind] = (m[p.kind] ?? 0) + 1;
+  return JSON.stringify(m);
+};
+
 /** `--remerge`: fold the index on disk into the plan again, no crawl. Refuses while a crawler runs. */
 export function siteIndexRemerge(dir: string): number {
   const idx = loadSiteIndex(dir);
@@ -303,7 +309,7 @@ export function siteIndexRemerge(dir: string): number {
   saveSiteIndex(dir, idx);
   const after = progressOf(idx);
   console.log(
-    `site index remerged: located ${before.located} -> ${after.located} of ${after.planned}, unseen ${before.unseen} -> ${after.unseen} (${after.unlocatable} with no key to look for)`,
+    `site index remerged: located ${before.located} -> ${after.located} of ${after.planned}, unseen ${before.unseen} -> ${after.unseen}, ${after.unlocatable} unlocatable (no key to look for), pages by kind ${pagesByKind(plan)}, ${after.unlocatedTemplates} templates with no located component`,
   );
   return 0;
 }

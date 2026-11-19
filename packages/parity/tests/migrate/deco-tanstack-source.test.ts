@@ -110,6 +110,16 @@ describe("deco-tanstack source", () => {
     expect(inv.find((c) => c.name === "Shelf")?.aliases).toBeUndefined();
   });
 
+  it("an app's section with the same file name is not an alias of the site's own", () => {
+    const dir = site({
+      "package.json": pkg({ "@decocms/blocks": "^8.4.0" }),
+      "src/sections/Hero.tsx": "",
+      ".deco/index.ts": `export const blocks = { "commerce/sections/Hero.tsx": () => import("x"), "website/sections/Hero.tsx": () => import("y"), "site/sections/Hero.tsx": () => import("../src/sections/Hero.tsx") };`,
+    });
+    const inv = getSource("deco-tanstack")!.inventory(dir).components;
+    expect(inv.find((c) => c.name === "Hero")?.aliases).toEqual(["site/sections/Hero.tsx"]);
+  });
+
   it("an empty repo yields no components (floor: the fixtures above did find some)", () => {
     expect(getSource("deco-tanstack")!.inventory(site({ "package.json": pkg({ "@decocms/blocks": "^8.4.0" }) })).components).toEqual([]);
   });

@@ -16,6 +16,7 @@ function IndexStrip({ index: i }: { index: SiteIndexSummary }) {
       <p><span className="font-medium">Varredura do site:</span> {i.scanned} de {i.total} páginas · {state}</p>
       <p className="mt-1 text-xs text-muted-foreground">
         {i.located} componentes vistos{i.complete ? "" : `, ${i.unseen} ainda não vistos (não é o mesmo que ausentes)`}
+        {i.unlocatable ? ` · ${i.unlocatable} sem chave para procurar (não localizáveis)` : ""}
         {i.unreadable ? ` · ${i.unreadable} páginas ilegíveis, nunca contadas como ausência` : ""}
         {i.bounded && !i.complete ? " · varredura limitada: não gera candidatos a legado" : ""}
       </p>

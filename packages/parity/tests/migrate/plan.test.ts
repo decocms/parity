@@ -1173,3 +1173,16 @@ describe("source sections joined to the DOM components that render them (#540)",
     expect(out.keptUncaptured).toEqual([]);
   });
 });
+
+describe("mergePlanDecisions — site-index rows", () => {
+  it("keeps a pending site-index page on recapture, with its board card; drops a pending capture page", () => {
+    const mk = (pages: unknown[]) => ({ components: [], pages }) as never as MigrationPlan;
+    const prev = mk([
+      { path: "/cat-0", kind: "plp", status: "pending", from: "site-index", template: "plp#1", boardItemId: "b1" },
+      { path: "/gone", kind: "other", status: "pending" },
+    ]);
+    const r = mergePlanDecisions(mk([{ path: "/", kind: "home", status: "pending" }]), prev);
+    expect(r.plan.pages.map((p) => p.path)).toEqual(["/", "/cat-0"]);
+    expect(r.plan.pages[1]?.boardItemId).toBe("b1");
+  });
+});
