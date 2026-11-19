@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
-import { componentCard, warmCardPr } from "../hub/card.ts";
+import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, requestBudget, roundText } from "../hub/data.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
@@ -205,6 +205,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     }
 
     if (path.startsWith("/api/tool/") && req.method === "POST") {
+      if (path === "/api/tool/CARDS") await warmQueuePrs(opts.dir);
       // A non-simple content type forces a CORS preflight, which nothing here answers.
       if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
         return sendJson(res, 415, { error: "content-type must be application/json" });
@@ -415,6 +416,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     route,
     summary: async () => ({ ...hubOverview(opts.dir, output), site: hostOf(prodUrl) }),
     callTool: async (name, args) => {
+      if (name === "CARDS") await warmQueuePrs(opts.dir);
       const r = await dispatch(
         { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
         rpcOpts("mcp"),

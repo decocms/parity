@@ -307,6 +307,19 @@ export async function warmCardPr(dir: string, name: string): Promise<void> {
 }
 
 /**
+ * Fetch every queue card's PR (in parallel, each bounded by `warmPr`) before the board reads the
+ * queue: `peekPr` answers `unknown` on a cold cache and the board loads the queue once, so without
+ * this every badge stayed grey until a card was opened.
+ */
+export async function warmQueuePrs(dir: string): Promise<void> {
+  const ctx = prCtx(dir);
+  const ns = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue)
+    .map((q) => prNumber(q.pr))
+    .filter((n): n is number => Boolean(n));
+  await Promise.all([...new Set(ns)].map((n) => warmPr(ctx, n)));
+}
+
+/**
  * A queue card that is not a plan component (framework-upgrade batches, hunter findings, drift
  * items): the board lists it, so opening it must not 404. Matched by `id` or exact `title`. Its
  * detail is the queue row, its PR (GitHub, cached), the gates and route the run recorded, and what
