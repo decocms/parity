@@ -6,6 +6,7 @@ import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard } from "../hub/card.ts";
 import { eventsBackfill, hubOverview, requestBudget, roundText } from "../hub/data.ts";
 import { timeReport } from "../commands/time.ts";
+import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
@@ -118,6 +119,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const r = Number(url.searchParams.get("round"));
       return sendJson(res, 200, timeReport(opts.dir, { round: url.searchParams.has("round") && Number.isInteger(r) ? r : undefined }));
     }
+    if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output }));
+    if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
     if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output }));
     // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
     // admin token (the one that launches), not the hub token every agent-facing surface holds.

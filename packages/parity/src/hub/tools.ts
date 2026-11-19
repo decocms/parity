@@ -5,6 +5,7 @@ import { type ToolContext, createTools } from "../mcp/tools.ts";
 import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
 import { componentCard } from "./card.ts";
+import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
 import {
   addTask,
@@ -85,6 +86,21 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
         "Go-live readiness from files on disk: each item pass | fail | unknown (never measured, NOT a pass) with its detail and evidence. `ready` only when every item passes. Read-only; there is deliberately no tool that changes the round budget.",
       inputSchema: NONE,
       handler: () => json(readiness(dir, { output: ctx.output })),
+    },
+    {
+      name: "MILESTONES",
+      description:
+        "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number.",
+      inputSchema: NONE,
+      handler: () => json(milestonesReport(dir, { output: ctx.output })),
+    },
+    {
+      name: "CAPACITY",
+      description: "How many agents this machine can run at once and what limits it (memory | cpu | swap | disk | max | unknown).",
+      inputSchema: NONE,
+      handler: () => {
+        return json(capacityView(dir));
+      },
     },
     {
       name: "HUB_CONTEXT",

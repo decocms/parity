@@ -28,6 +28,7 @@ import {
   localMigration,
   remoteMigration,
 } from "./hub-migration.ts";
+import { capacityView } from "../hub/milestones.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
@@ -579,6 +580,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     // The list is the hub's own route, never scoped: the app asks for it from `/` and from `/m/<id>/`.
     if (path === "/api/migrations" && req.method === "GET") return sendJson(res, 200, await cards());
+    // The wizard asks before any migration exists, and the machine is one for all of them.
+    if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
 
     // A proxied page that builds a root-relative URL at run time (`import("/_frsh/js/…")`, a `<use href>`

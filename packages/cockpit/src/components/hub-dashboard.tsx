@@ -5,6 +5,7 @@
  */
 import { useMemo, useState } from "react";
 import { GoLive } from "./hub-golive.tsx";
+import { MilestonesPanel, TimePanel } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
@@ -415,6 +416,8 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
 
       <div className="col-span-12 min-w-0 space-y-6"><GoLive hub={hub} onRefresh={onRefresh} onOpen={onOpen} /></div>
+      <div className="col-span-12 min-w-0"><MilestonesPanel hub={hub} /></div>
+      <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
       <div className="col-span-12 min-w-0">
         <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
           <LoopPanel loop={hub.loop} phase={s?.phase} />

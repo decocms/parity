@@ -77,6 +77,8 @@ export interface HubOverview {
     ageMin: number | null;
     reason: string | null;
     waitingFor?: { agent: string; task: string; ageMin: number };
+    /** Halts still open, newest facts only (PR #679). */
+    halts?: Array<{ reason: string; sinceMin: number; sentence: string; resetAt?: string }>;
   };
   scores: Array<{ ts: string; page?: string; score?: number; trend?: string }>;
   verdict: { status?: string; score?: number } | null;
@@ -200,6 +202,54 @@ export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURICompone
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
 export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+/** `GET /api/time` (src/timeline/time.ts). Only the fields the panel reads. */
+export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "unknown";
+export type TimeReport =
+  | { noData: true; reason: string }
+  | {
+      noData: false;
+      window: { from: number; to: number };
+      wallMs: number;
+      activeMs: number;
+      haltMs: { totalMs: number; byReason: Partial<Record<HaltReason, number>> };
+      halts: Array<{ from: number; to: number; ms: number; reason: HaltReason }>;
+      rounds: Array<{ round: number; from: number; wallMs: number; activeMs: number; haltMs: { totalMs: number } }>;
+      notes: string[];
+    };
+export const loadTime = () => get<TimeReport>("/api/time");
+
+export type Estimate =
+  | { status: "none"; reason: string; timedRuns: number }
+  | { status: "done" }
+  | { status: "range"; lowMs: number; highMs: number; slots: number; batches: number; timedRuns: number; pooled: string[] };
+export interface MilestoneView {
+  id: string;
+  name: string;
+  pages: string[];
+  missing: string[];
+  flows: string[];
+  measure: { components: ComponentMeasure; flows: { passing: number; total: number; pct: number | null } } | null;
+  openCards: number;
+  readiness: { ready: boolean; pass: number; fail: number; unknown: number; total: number };
+  estimate: Estimate;
+}
+export interface Capacity {
+  slots: number;
+  limitedBy: "memory" | "cpu" | "swap" | "disk" | "max" | "unknown";
+  unknown: string[];
+  advice?: string;
+}
+export interface MilestonesReport {
+  source: string;
+  hasPlan: boolean;
+  active: string | null;
+  capacity: Capacity;
+  milestones: MilestoneView[];
+}
+export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
+/** This machine: how many agents it can run at once. Unscoped in the wizard, scoped in a migration. */
+export const loadCapacity = () => get<Capacity>("/api/capacity");
+
 export const loadReadiness = () => get<Readiness>("/api/readiness");
 
 /** Owner-only: the admin token (the one that launches) rides in a header a cross-site page cannot send. */

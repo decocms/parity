@@ -58,6 +58,11 @@ describe("computeTime on a legacy pilot-shaped log", () => {
     expect(t.activeMs + t.haltMs.totalMs).toBe(t.wallMs);
     for (const r of t.rounds) expect(r.activeMs + r.haltMs.totalMs).toBe(r.wallMs);
   });
+  it("reports the wall time with an agent running, per round, as a union (never above the round)", () => {
+    for (const r of t.rounds) expect(r.agentWallMs).toBeLessThanOrEqual(r.wallMs);
+    // round 1 holds porter 12-20 (8), fixer 22-40 (18), porter 115-155 (40)
+    expect(t.rounds.find((r) => r.round === 1)?.agentWallMs).toBe(66 * 60_000);
+  });
   it("slices per round (floor: rounds exist)", () => {
     expect(t.rounds.length).toBe(3);
     const r2 = t.rounds.find((r) => r.round === 2);

@@ -21,6 +21,7 @@ import {
 import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
 import { Section, hscroll } from "./hub-parts.tsx";
+import { CapacityLine } from "./hub-time.tsx";
 
 const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
 const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
@@ -327,6 +328,7 @@ function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>
       {errors.length > 0 && <div role="alert" className="rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-sm"><b>Not valid yet</b><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
       <Section title="Launch or save">
         <div className="space-y-3">
+          <CapacityLine />
           <Field label="Your name (confirms the contract above)"><input value={who} onChange={(e) => setWho(e.target.value)} className={INPUT} aria-label="Your name" /></Field>
           {caps?.launch ? (
             <Field label="Admin token" hint="Launching starts a Claude Code session on the hub host; the hub token alone cannot."><input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} className={INPUT} aria-label="Admin token" autoComplete="off" /></Field>
