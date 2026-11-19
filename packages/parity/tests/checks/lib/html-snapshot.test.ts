@@ -13,6 +13,7 @@ import { mockFetch } from "../../helpers/mock-fetch.ts";
 
 // Every check registered behind withHtmlSnapshot in src/checks/index.ts.
 const HTML_CHECKS = [
+  "a11y-structure",
   "banner-aspect-ratio",
   "content-structure",
   "cookie-cep-modal-cls",
@@ -67,7 +68,7 @@ describe("htmlUnread", () => {
 
 describe("withHtmlSnapshot — an unread cand snapshot is inconclusive in every HTML check", () => {
   it("covers the registered HTML checks", () => {
-    expect(HTML_CHECKS.length).toBe(17);
+    expect(HTML_CHECKS.length).toBe(18);
     for (const name of HTML_CHECKS) expect(getCheckByName(name), name).toBeDefined();
   });
 

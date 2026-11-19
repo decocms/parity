@@ -8,6 +8,7 @@ import type {
   ParityRc,
   Viewport,
 } from "../types/schema.ts";
+import { a11yStructure as a11yStructureRaw } from "./a11y-structure.ts";
 import { analyticsBeaconParity as analyticsBeaconParityRaw } from "./analytics-beacon-parity.ts";
 import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
 import { checkoutPanels } from "./checkout-panels.ts";
@@ -65,6 +66,7 @@ import { webVitalsMobile as webVitalsMobileRaw } from "./web-vitals.ts";
 // Every check that reads `PageCapture.html` goes through the snapshot guard (see
 // lib/html-snapshot.ts): an unread snapshot is inconclusive, never a page with no links. Left out
 // on purpose: visual-regression (judges screenshots; HTML only labels sections).
+const a11yStructure = withSameVariant(withHtmlSnapshot(a11yStructureRaw));
 const bannerAspectRatio = withHtmlSnapshot(bannerAspectRatioRaw);
 const contentStructureParity = withHtmlSnapshot(contentStructureParityRaw);
 const cookieCepModalCls = withHtmlSnapshot(cookieCepModalClsRaw);
@@ -192,6 +194,7 @@ export const ALL_CHECKS: Check[] = [
   linkTargetContent,
   missingCta,
   checkoutPanels,
+  a11yStructure,
 ];
 
 /**
@@ -253,6 +256,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "link-target-content": linkTargetContent,
   "missing-cta": missingCta,
   "checkout-panels": checkoutPanels,
+  "a11y-structure": a11yStructure,
 };
 
 /**
