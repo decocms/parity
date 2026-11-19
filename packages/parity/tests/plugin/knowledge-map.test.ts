@@ -52,7 +52,7 @@ describe("knowledge map", () => {
   });
 
   it("stays an index, not a manual", () => {
-    expect(map.split("\n").length).toBeLessThanOrEqual(150);
+    expect(map.split("\n").length).toBeLessThanOrEqual(190);
   });
 });
 

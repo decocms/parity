@@ -34,6 +34,52 @@ interface SyncEntry {
    * directory and the gap closes itself.
    */
   dir?: boolean;
+  /**
+   * Git ref (branch, tag or commit) to read from; default is the repo's default
+   * branch. v8 knowledge is pinned to a commit so `--check` flags upstream
+   * changes as drift we review, instead of the vendored copy moving silently.
+   */
+  ref?: string;
+}
+
+/**
+ * The deco blocks commit `deco-v8` knowledge is vendorized from. Bump it
+ * deliberately: run `sync-skills`, read the diff, commit both.
+ */
+const BLOCKS_V8_REF = "2fe118ee9b6958e8bad670bc1e54bfda71dd16c1";
+/**
+ * The last blocks commit that still shipped the v7 skills; the next one
+ * (`one skills folder, one skill per package`) deleted `.cursor/skills/**` and
+ * `deco-to-tanstack-migration`. Without the pin those entries are unreachable
+ * and \`--check\` fails for a reason that is not drift.
+ */
+const BLOCKS_V7_REF = "762d99c7c97fe387a314fd8972a061dc19330f52";
+const V8_SKILL = ".agents/skills/deco-v7-to-v8-migration";
+
+/**
+ * Vendorized files that describe the v7 framework packages (`@decocms/start`,
+ * `invoke.gen.ts`, `/deco/render`…). A v8 site has none of that, so an agent
+ * following them on a v8 target writes code that cannot work. The banner is
+ * applied on write and on compare, so it never reads as drift.
+ */
+const V7_ONLY = new Set([
+  "skills/knowledge/vtex/invoke.md",
+  "skills/knowledge/vtex/problem.md",
+  "skills/knowledge/vtex/architecture.md",
+  "skills/knowledge/vtex/generator.md",
+  "skills/knowledge/vtex/troubleshooting.md",
+  "skills/knowledge/vtex/fetch-cache.md",
+  "skills/knowledge/known-issues/references/package-split-7x.md",
+  "skills/knowledge/known-issues/references/cms-studio-decofile.md",
+]);
+const V7_BANNER =
+  "> **v7 only.** This describes the deco v7 framework packages. For a v8 site read `skills/knowledge/deco-v8/SKILL.md` instead.\n\n";
+
+/** Insert the banner after YAML front matter when there is one. */
+export function withV7Banner(text: string): string {
+  const fm = /^---\n[\s\S]*?\n---\n\n?/.exec(text);
+  const at = fm ? fm[0].length : 0;
+  return text.slice(0, at) + V7_BANNER + text.slice(at);
 }
 
 const ENTRIES: SyncEntry[] = [
@@ -96,21 +142,25 @@ const ENTRIES: SyncEntry[] = [
     dest: "skills/knowledge/tanstack/jsx-migration.md",
     repo: "decocms/blocks",
     path: ".agents/skills/deco-to-tanstack-migration/references/jsx-migration.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/tanstack/react-hooks-patterns.md",
     repo: "decocms/blocks",
     path: ".agents/skills/deco-to-tanstack-migration/references/react-hooks-patterns.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/tanstack/search.md",
     repo: "decocms/blocks",
     path: ".agents/skills/deco-to-tanstack-migration/references/search.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/vtex/invoke.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-server-functions-invoke/SKILL.md",
+    ref: BLOCKS_V7_REF,
   },
   // invoke.md is vendorized verbatim, and upstream's "Sub-documents" table links
   // these four as siblings (./problem.md, …). Vendorize them too so those links
@@ -120,38 +170,60 @@ const ENTRIES: SyncEntry[] = [
     dest: "skills/knowledge/vtex/problem.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-server-functions-invoke/problem.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/vtex/architecture.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-server-functions-invoke/architecture.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/vtex/generator.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-server-functions-invoke/generator.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/vtex/troubleshooting.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-server-functions-invoke/troubleshooting.md",
+    ref: BLOCKS_V7_REF,
   },
   {
     dest: "skills/knowledge/vtex/fetch-cache.md",
     repo: "decocms/blocks",
     path: ".cursor/skills/deco-vtex-fetch-cache/SKILL.md",
+    ref: BLOCKS_V7_REF,
+  },
+  // Deco v8: the blocks repo's own v7→v8 migration skill (script excluded —
+  // it runs from a blocks checkout, not from here).
+  {
+    dest: "skills/knowledge/deco-v8/SKILL.md",
+    repo: "decocms/blocks",
+    path: `${V8_SKILL}/SKILL.md`,
+    ref: BLOCKS_V8_REF,
+  },
+  {
+    dest: "skills/knowledge/deco-v8/references",
+    repo: "decocms/blocks",
+    path: `${V8_SKILL}/references`,
+    dir: true,
+    ref: BLOCKS_V8_REF,
   },
   // Stubs — too large to store verbatim, update manually when needed.
   {
     dest: "skills/knowledge/tanstack/hydration-fixes.md",
     repo: "decocms/blocks",
     path: ".agents/skills/deco-to-tanstack-migration/references/hydration-fixes.md",
+    ref: BLOCKS_V7_REF,
     stub: true,
   },
   {
     dest: "skills/knowledge/tanstack/navigation.md",
     repo: "decocms/blocks",
     path: ".agents/skills/deco-to-tanstack-migration/references/navigation.md",
+    ref: BLOCKS_V7_REF,
     stub: true,
   },
 ];
@@ -162,8 +234,10 @@ let drifted = 0;
 let unreachable = 0;
 let compared = 0;
 
-function fetchFile(repo: string, path: string): string {
-  const b64 = execSync(`gh api repos/${repo}/contents/${path} --jq '.content'`, {
+const refQuery = (ref?: string) => (ref ? `?ref=${ref}` : "");
+
+function fetchFile(repo: string, path: string, ref?: string): string {
+  const b64 = execSync(`gh api 'repos/${repo}/contents/${path}${refQuery(ref)}' --jq '.content'`, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
@@ -171,8 +245,8 @@ function fetchFile(repo: string, path: string): string {
 }
 
 /** The `.md` filenames directly under an upstream directory. */
-function listDir(repo: string, path: string): string[] {
-  const out = execSync(`gh api repos/${repo}/contents/${path} --jq '.[].name'`, {
+function listDir(repo: string, path: string, ref?: string): string[] {
+  const out = execSync(`gh api 'repos/${repo}/contents/${path}${refQuery(ref)}' --jq '.[].name'`, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -180,10 +254,11 @@ function listDir(repo: string, path: string): string[] {
 }
 
 /** Compare one upstream file against its vendored copy, or write it. */
-function syncOne(repo: string, upstreamPath: string, dest: string) {
+function syncOne(repo: string, upstreamPath: string, dest: string, ref?: string) {
   let upstream: string;
   try {
-    upstream = fetchFile(repo, upstreamPath);
+    upstream = fetchFile(repo, upstreamPath, ref);
+    if (V7_ONLY.has(dest)) upstream = withV7Banner(upstream);
   } catch {
     console.warn(`  UNREACHABLE ${dest} — could not fetch ${repo}:${upstreamPath}`);
     unreachable++;
@@ -218,7 +293,7 @@ for (const entry of ENTRIES) {
   if (entry.dir) {
     let names: string[];
     try {
-      names = listDir(entry.repo, entry.path);
+      names = listDir(entry.repo, entry.path, entry.ref);
     } catch {
       console.warn(`  UNREACHABLE ${entry.dest}/ — could not list ${entry.repo}:${entry.path}`);
       unreachable++;
@@ -233,12 +308,12 @@ for (const entry of ENTRIES) {
       continue;
     }
     for (const name of names) {
-      syncOne(entry.repo, `${entry.path}/${name}`, `${entry.dest}/${name}`);
+      syncOne(entry.repo, `${entry.path}/${name}`, `${entry.dest}/${name}`, entry.ref);
     }
     continue;
   }
 
-  syncOne(entry.repo, entry.path, entry.dest);
+  syncOne(entry.repo, entry.path, entry.dest, entry.ref);
 }
 
 /**

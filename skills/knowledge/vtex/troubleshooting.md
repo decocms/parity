@@ -1,3 +1,5 @@
+> **v7 only.** This describes the deco v7 framework packages. For a v8 site read `skills/knowledge/deco-v8/SKILL.md` instead.
+
 # Troubleshooting
 
 ## Cart "forgets" items between requests / /checkout opens empty after addItemToCart
