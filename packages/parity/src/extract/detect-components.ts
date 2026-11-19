@@ -363,14 +363,22 @@ export function containmentRatio(inner: Rect, outer: Rect): number {
  */
 export function collectCandidatesInPage(deferredTriggerSrc: string): RawCandidate[] {
   const deferredRe = new RegExp(deferredTriggerSrc, "i");
+  // An id the framework mints per render (`:r1:` / `«r1»` React useId, `P0-12` and
+  // `P0-0219214` Preact/site useId helpers, radix/headlessui counters) names nothing:
+  // the next capture has a different one, so the selector cannot be re-found and the
+  // component inferred from its content becomes a phantom "missing" issue (#530).
+  // Skip it as an anchor and let the path fall back to the next stable ancestor.
+  // In-page: must stay inline, Playwright serializes this function as a string.
+  const generatedId = /^(:[a-z0-9]+:|«[a-z0-9]+»|P\d+-\d+|(radix|headlessui|react-aria|mantine|downshift)[-:_].*)$/i;
+  const stableId = (e: Element): string => (e.id && !generatedId.test(e.id) ? e.id : "");
   function cssPath(el: Element): string {
-    if (el.id) return `#${CSS.escape(el.id)}`;
+    if (stableId(el)) return `#${CSS.escape(el.id)}`;
     const parts: string[] = [];
     let node: Element | null = el;
     let depth = 0;
     while (node && node.nodeType === 1 && depth < 6) {
       let selector = node.tagName.toLowerCase();
-      if (node.id) {
+      if (stableId(node)) {
         parts.unshift(`#${CSS.escape(node.id)}`);
         break;
       }
