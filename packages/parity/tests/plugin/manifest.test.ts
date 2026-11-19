@@ -247,6 +247,36 @@ describe("transpile phase", () => {
   });
 });
 
+describe("framework-upgrade phase", () => {
+  const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
+  const phase = read("skills", "migration-orchestrator", "phases", "framework-upgrade.md");
+
+  it("is routed from the phase table and the phase machine, for both entry points", () => {
+    const router = read("skills", "migration-orchestrator", "SKILL.md");
+    expect(router).toContain("phases/framework-upgrade.md");
+    expect(router).toMatch(/framework-upgrade \(once\)/);
+    expect(router).toContain('"framework": null');
+    expect(router).toMatch(/frameworkMajor. < 8/);
+  });
+
+  it("commits the script output unedited, pins the script and parks the missing token", () => {
+    expect(phase).toMatch(/unedited, on its own/);
+    expect(phase).toContain("scriptRef");
+    expect(phase).toContain("--vtex-invoke");
+    expect(phase).toContain("blocksMajor");
+    expect(phase).toMatch(/\[ask:hard-stop\][^\n]*site token/);
+  });
+
+  it("has a source playbook that is listed in the knowledge map, and v8 rules in the agents", () => {
+    expect(existsSync(resolve(root, "skills", "source-deco-tanstack", "SKILL.md"))).toBe(true);
+    expect(read("skills", "knowledge-map", "SKILL.md")).toContain("source-deco-tanstack");
+    for (const a of ["porter", "fixer"]) {
+      expect(read("agents", `${a}.md`), a).toContain("Deco v8 hard rules");
+    }
+    expect(read("agents", "reviewer.md")).toContain("Deco v8 rules are blockers");
+  });
+});
+
 describe("the QA gate", () => {
   const read = (...seg: string[]) => readFileSync(resolve(root, ...seg), "utf8");
 

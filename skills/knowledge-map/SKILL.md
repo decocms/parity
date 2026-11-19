@@ -106,6 +106,7 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 ## Source stacks
 
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-deco-fresh/SKILL.md` — read when porting FROM Deco on Fresh/Deno
+- `${CLAUDE_PLUGIN_ROOT}/skills/source-deco-tanstack/SKILL.md` — read when porting FROM a deco TanStack site (v7 or v8)
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-vtex-io/SKILL.md` — read when porting FROM VTEX IO Store Framework
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-faststore-v4/SKILL.md` — read when porting FROM FastStore v4, or only the live site exists
 - `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` — read when porting FROM a Figma file (new site or redesign)

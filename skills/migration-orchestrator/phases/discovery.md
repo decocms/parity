@@ -32,6 +32,8 @@ parity intake gaps .parity/intake.json
 | `gaps` item | Intake field | Lands in |
 |---|---|---|
 | `kind` | `kind` | `state.kind` (default when open: from the fingerprint, provenance `detected` — `deco-fresh` → `framework`; `vtex-io`/`faststore`/`wake`/`salesforce-commerce`/`shopify` → `storefront-replatform`; nothing recognised → ask) |
+| `upgrade-vtex-invoke` | `upgrade.vtexInvoke` (`keep` \| `v8`; only for `kind: framework-upgrade`) | `state.framework` run option; default `v8`, shown in the contract (`keep` vendors v7's VTEX handler and is rewritten over the client later) |
+| `upgrade-content` | `upgrade.content` (`hosted` \| `bundled`; only for `kind: framework-upgrade`) | default `hosted`; without `DECO_SITE` + `DECO_SITE_TOKEN` the run continues bundled and parks the token as `[ask:hard-stop]` (`phases/framework-upgrade.md`) |
 | `prod-url` | `site.prodUrl` | `source.prodUrl` (skips `find-prod-url`) |
 | `design-mode` | `source.design.mode` (only listed when `source.design` is set; never defaulted) | `new-site` makes `prod-url` not applicable; `redesign` keeps it asked |
 | `source` | `source.design` / `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
@@ -57,7 +59,12 @@ Fields with no question behind them today are seeded the same way: `source.stack
 dispatch (`create`: sign up QA accounts, `env`: credentials come from the environment,
 `none`: no login flows); `target.repo` absent is not a question, `repo-setup` creates it.
 
-**`kind` decides the shape.** `framework` (deco Fresh to deco TanStack) has code: the
+**`kind` decides the shape.** `framework-upgrade` (a deco TanStack v7 site to v8, intake
+`source.framework {name:"deco-tanstack", from, to}`) has code and a known target: the source
+ladder runs for the repo and its snapshot as written, the target is `tanstack-deco`
+`frameworkMajor: 8`, and `phases/framework-upgrade.md` replaces `transpile`/`porting`.
+`[ask:contract]` `upgrade.vtexInvoke` and `upgrade.content` are asked in the single contract
+message with their defaults (`v8`, `hosted`). `framework` (deco Fresh to deco TanStack) has code: the
 source ladder below runs as written. `storefront-replatform` (a hosted storefront such as
 VTEX IO Store Framework to FastStore or deco TanStack) often has none. `commerce-backend-swap`
 keeps the storefront and changes `target.commerce` (and `catalog` applies when
