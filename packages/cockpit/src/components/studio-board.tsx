@@ -124,6 +124,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
         </span>
         {c.agents.length > 0 && <Loading02 className="size-3.5 shrink-0 animate-spin text-primary" aria-label="agent running" />}
       </div>
+      {c.stale && <span className="text-[11px] text-warning" data-stale={c.stale}>fila desatualizada: {c.stale}</span>}
       {c.tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {c.tags.slice(0, 3).map((t) => <span key={t} className={PILL}>{t}</span>)}

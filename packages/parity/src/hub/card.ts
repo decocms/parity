@@ -5,7 +5,7 @@ import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
 import { gateEntries } from "./loop.ts";
 import { type PrInfo, peekPr, prCtx, prNumber, warmPr } from "./pr-state.ts";
-import { type QueueCard, parseQueue } from "./queue.ts";
+import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
 
 /**
  * Everything the board knows about ONE component, for its detail panel. A field with nothing behind
@@ -314,8 +314,7 @@ export async function warmCardPr(dir: string, name: string): Promise<void> {
 export async function warmQueuePrs(dir: string): Promise<void> {
   const ctx = prCtx(dir);
   const ns = parseQueue(readJson<{ queue?: unknown }>(join(dir, "migration.json"))?.queue)
-    .map((q) => prNumber(q.pr))
-    .filter((n): n is number => Boolean(n));
+    .flatMap((q) => prNumbers(q.pr));
   await Promise.all([...new Set(ns)].map((n) => warmPr(ctx, n)));
 }
 

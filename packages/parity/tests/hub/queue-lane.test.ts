@@ -1,0 +1,191 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { queueSync } from "../../src/commands/queue.ts";
+import { cards } from "../../src/hub/data.ts";
+import { setGhRunner } from "../../src/hub/pr-state.ts";
+import { deriveLane, prNumbers } from "../../src/hub/queue.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+afterEach(() => setGhRunner());
+
+const P = (state: "open" | "draft" | "merged" | "closed" | "unknown", mergedAt?: string) => ({
+  state,
+  mergedAt,
+});
+const card = (
+  status: "todo" | "in_progress" | "in_review" | "done" | "deferred",
+  reason?: string,
+) => ({ status, reason });
+
+describe("deriveLane", () => {
+  const table = [
+    ["merged", [P("merged", "2026-01-02")], card("todo"), "done"],
+    ["open", [P("open")], card("todo"), "in_review"],
+    ["draft", [P("draft")], card("in_review"), "in_progress"],
+    ["closed unmerged", [P("closed")], card("in_review"), "todo"],
+    ["no PR evidence", [], card("in_progress"), "in_progress"],
+    ["gh could not answer", [P("unknown")], card("in_progress"), "in_progress"],
+    ["all of several merged", [P("merged"), P("merged"), P("merged")], card("in_review"), "done"],
+    ["one of several open", [P("merged"), P("open"), P("merged")], card("done"), "in_review"],
+    ["merged + superseded closed", [P("merged"), P("closed")], card("todo"), "done"],
+    ["one of several unreadable", [P("merged"), P("unknown")], card("in_review"), "in_review"],
+    [
+      "deferred with reason after merge",
+      [P("merged")],
+      card("deferred", "waits for client"),
+      "deferred",
+    ],
+    ["deferred without reason", [P("merged")], card("deferred"), "done"],
+    ["newer open PR on a merged card", [P("merged"), P("open")], card("done"), "in_review"],
+  ] as const;
+  it("has cases (floor)", () => expect(table.length).toBeGreaterThan(10));
+  it.each(table)("%s", (_n, prs, c, want) => {
+    expect(deriveLane(c, [...prs]).status).toBe(want);
+  });
+  it("closed unmerged carries the note; the merge time is the latest one", () => {
+    expect(deriveLane(card("in_review"), [P("closed")]).note).toBe("PR closed without merge");
+    expect(
+      deriveLane(card("todo"), [P("merged", "2026-01-01"), P("merged", "2026-01-03")]).mergedAt,
+    ).toBe("2026-01-03");
+  });
+  it("reads every number of a multi-PR card", () => {
+    expect(prNumbers("67,68, #69")).toEqual([67, 68, 69]);
+    expect(prNumbers(undefined)).toEqual([]);
+  });
+});
+
+const gh =
+  (states: Record<string, { state: string; isDraft?: boolean; mergedAt?: string }>) =>
+  async (args: string[]) => {
+    const v = states[args[2] as string];
+    if (!v) throw new Error("gh down");
+    return JSON.stringify(v);
+  };
+function fixture(queue: unknown[], extra: Record<string, unknown> = {}) {
+  const tmp = makeTmpDir("queue-lane");
+  mkdirSync(tmp.path, { recursive: true });
+  writeFileSync(
+    join(tmp.path, "migration.json"),
+    JSON.stringify({ phase: "triage", target: { repo: "o/r" }, queue, ...extra }),
+  );
+  return tmp;
+}
+const events = (dir: string) => {
+  try {
+    return readFileSync(join(dir, "events.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+const queueOf = (dir: string) =>
+  JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).queue;
+
+describe("hub CARDS follows the PRs", () => {
+  it("a merged PR sits in done and the lagging status stays visible", async () => {
+    setGhRunner(
+      gh({
+        "63": { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" },
+        "64": { state: "OPEN", isDraft: true },
+      }),
+    );
+    const tmp = fixture([
+      { id: "A", title: "a", status: "todo", pr: "63" },
+      { id: "B", title: "b", status: "todo", pr: "64" },
+      { id: "C", title: "c", status: "in_review" },
+    ]);
+    cards(tmp.path);
+    await new Promise((r) => setTimeout(r, 30));
+    const q = cards(tmp.path).queue as Array<Record<string, unknown>>;
+    expect(q.map((c) => c.status)).toEqual(["done", "in_progress", "in_review"]);
+    expect(q[0]).toMatchObject({
+      queueStatus: "todo",
+      prState: "merged",
+      prAt: "2026-01-02T00:00:00Z",
+    });
+    expect(q[2]?.queueStatus).toBeUndefined();
+    tmp.cleanup();
+  });
+  it("a merge the hook recorded counts while gh is down", () => {
+    setGhRunner(gh({}));
+    const tmp = fixture([{ id: "A", title: "a", status: "in_review", pr: "5" }]);
+    writeFileSync(
+      join(tmp.path, "events.jsonl"),
+      `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", type: "pr-merged", pr: 5 })}\n`,
+    );
+    expect(cards(tmp.path).queue[0]?.status).toBe("done");
+    tmp.cleanup();
+  });
+});
+
+describe("parity queue sync", () => {
+  const rows = () => [
+    { id: "A", title: "a", status: "in_review", pr: "63" },
+    { id: "M", title: "multi", status: "in_review", pr: "67,68" },
+    { id: "D", title: "d", status: "deferred", reason: "client call", pr: "70" },
+    { id: "X", title: "x", status: "in_review", pr: "71" },
+    { id: "N", title: "no pr", status: "in_progress" },
+    "CLOSED 2026-01-01: legacy text",
+  ];
+  const states = {
+    "63": { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" },
+    "67": { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" },
+    "68": { state: "MERGED", mergedAt: "2026-01-03T00:00:00Z" },
+    "70": { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" },
+    "71": { state: "CLOSED" },
+  };
+
+  it("moves cards, emits events, keeps deferred, is idempotent", async () => {
+    setGhRunner(gh(states));
+    const tmp = fixture(rows(), { currentPage: "/keep-me" });
+    const dir = tmp.path;
+    writeFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify({ id: "A", text: "owner task" })}\n`);
+    const changes = await queueSync(dir);
+    expect(changes.map((c) => `${c.card}:${c.to}`)).toEqual(["A:done", "M:done", "X:todo"]);
+    const q = queueOf(dir);
+    expect(q[0]).toMatchObject({
+      status: "done",
+      prState: "merged",
+      mergedAt: "2026-01-02T00:00:00Z",
+    });
+    expect(q[2].status).toBe("deferred");
+    expect(q[3]).toMatchObject({ status: "todo", note: "PR closed without merge" });
+    expect(q[4].status).toBe("in_progress");
+    expect(q[5]).toBe("CLOSED 2026-01-01: legacy text");
+    expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).currentPage).toBe(
+      "/keep-me",
+    );
+    const ev = events(dir);
+    expect(ev.filter((e) => e.type === "status")).toHaveLength(3);
+    expect(ev.find((e) => e.type === "status")).toMatchObject({
+      kind: "queue",
+      by: "queue-sync",
+      from: "in_review",
+      to: "done",
+    });
+    expect(ev.filter((e) => e.type === "task-status")).toMatchObject([
+      { task: "A", status: "done" },
+    ]);
+    const before = readFileSync(join(dir, "migration.json"), "utf8");
+    expect(await queueSync(dir)).toEqual([]);
+    expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe(before);
+    expect(events(dir)).toHaveLength(ev.length);
+    tmp.cleanup();
+  });
+
+  it("dry-run writes nothing; gh failing changes nothing", async () => {
+    setGhRunner(gh(states));
+    const tmp = fixture(rows());
+    const before = readFileSync(join(tmp.path, "migration.json"), "utf8");
+    expect((await queueSync(tmp.path, { dryRun: true })).length).toBe(3);
+    expect(readFileSync(join(tmp.path, "migration.json"), "utf8")).toBe(before);
+    setGhRunner(gh({}));
+    expect(await queueSync(tmp.path)).toEqual([]);
+    expect(readFileSync(join(tmp.path, "migration.json"), "utf8")).toBe(before);
+    expect(events(tmp.path)).toEqual([]);
+    tmp.cleanup();
+  });
+});

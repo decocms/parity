@@ -115,3 +115,48 @@ export function parseQueueItem(raw: unknown): QueueCard | null {
 
 export const parseQueue = (items: unknown): QueueCard[] =>
   (Array.isArray(items) ? items : []).map(parseQueueItem).filter((c): c is QueueCard => c !== null);
+
+/** `pr: "67,68,69"` (or `"#67, #68"`) is one card carried by several PRs; every number counts. */
+export const prNumbers = (pr: string | undefined): number[] =>
+  [...new Set((pr?.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
+
+type PrWord = "open" | "draft" | "merged" | "closed" | "unknown";
+
+export interface DerivedLane {
+  status: QueueStatus;
+  /** The card's PRs as one word: any open beats draft beats merged beats closed. `unknown` when nothing could be read. */
+  prState: PrWord;
+  /** The latest merge among its PRs. */
+  mergedAt?: string;
+  note?: string;
+}
+
+/**
+ * The card's status from the strongest evidence, which is GitHub, not whoever last edited
+ * `migration.json` (the orchestrator updates the queue when it remembers; the PR state is always
+ * right). One function for both the board (read) and `parity queue sync` (write), so they never
+ * disagree. Anything less than a full read of the PRs falls back to the queue's own word: a
+ * `gh` that is down must not move a card.
+ *  - any PR open: In review (a newer PR on a merged card pulls it back); drafts only: In progress
+ *  - every PR merged (closed-superseded ones ignored): Done, unless the queue says `deferred` with
+ *    a reason: the migration.json carries no timestamp, so a recorded deferral is taken as the
+ *    later word, never overridden
+ *  - every PR closed unmerged: back to To do, with a note
+ */
+export function deriveLane(
+  card: Pick<QueueCard, "status" | "reason">,
+  prs: Array<{ state: PrWord; mergedAt?: string }>,
+): DerivedLane {
+  const own: DerivedLane = { status: card.status, prState: "unknown" };
+  if (!prs.length || prs.some((p) => p.state === "unknown")) return own;
+  const has = (s: PrWord) => prs.some((p) => p.state === s);
+  const mergedAt = prs.map((p) => p.mergedAt).filter((x): x is string => !!x).sort().at(-1);
+  if (has("open")) return { status: "in_review", prState: "open" };
+  if (has("draft")) return { status: "in_progress", prState: "draft" };
+  if (has("merged")) {
+    const kept = card.status === "deferred" && !!card.reason;
+    return { status: kept ? "deferred" : "done", prState: "merged", mergedAt };
+  }
+  if (card.status === "deferred") return { ...own, prState: "closed" };
+  return { status: "todo", prState: "closed", note: "PR closed without merge" };
+}
