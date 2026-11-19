@@ -31,6 +31,8 @@ export const vtex: Source = {
     { name: "size-spec", arg: "<name>", description: "vtex: SKU spec holding the size", default: "Tamanho" },
     { name: "group-spec", arg: "<name>", description: "vtex: product spec grouping the colour-products of one model", default: "Grupo de Produtos Similares" },
     { name: "style-ref-length", arg: "<n>", description: "vtex: fallback group key, first n chars of productReference (0 = off)", default: 7, parse: Number },
+    { name: "cache-ttl", arg: "<hours>", description: "vtex: how long a cached source response is reused", default: 24, parse: Number },
+    { name: "refresh", description: "vtex: ignore cached source responses older than this run (re-read the catalog now)", default: false },
     { name: "color-id-spec", arg: "<name>", description: "vtex (swatches): SKU spec holding the colour id", default: "ID_COR_ORIGINAL" },
     { name: "color-thumb", arg: "<file>", description: "vtex (swatches): colour thumbnail in the account files, {id} = colour id", default: "color-thumb-{id}.jpg" },
     { name: "print-label", arg: "<label>", description: "vtex (swatches): image label of a printed fabric's thumbnail", default: "estampada" },

@@ -63,7 +63,7 @@ Run it from the target repo and gitignore `.parity/catalog/`.
 
 | Phase | Needs | Writes | Store |
 | --- | --- | --- | --- |
-| `extract` | `--from` | `source/<name>/` (raw, the source's own format; HTTP cached under `.parity/catalog/cache/`) | — |
+| `extract` | `--from` | `source/<name>/` (raw, the source's own format; HTTP cached under `.parity/catalog/cache/` for `--from-cache-ttl` hours, default 24; `--from-refresh` re-reads now) | — |
 | `transform` | `--from` | `canonical/{meta,categories}.json`, `products.jsonl`, `divergences.jsonl` | — |
 | `plan` | `--to` | `target/<name>/plan.jsonl` (one op per record), `plan.json` (summary), target artifacts | reads |
 | `load` | `--to` | `target/<name>/manifest.jsonl` | **writes** with `--yes` |
@@ -120,6 +120,15 @@ How the VTEX data is reshaped:
 - **The description is rebuilt from the specs.** A description that only repeats the product name
   is dropped.
 - **A cluster search needs `O=`.** Without it, `fq=productClusterIds:<id>` answers 500.
+
+## Configuration: flags, not a config file
+
+Every option is a CLI flag, prefixed by its module. A strict `catalog.config.json` (zod, strict at
+every depth) was considered and left out: it would be a second place to set the same options, with a
+schema to keep in step with every module's `options` list, for runs that are one command line anyway.
+The core would also have to know each module's options, which `tests/boundaries.test.ts` forbids. If
+runs ever need to be committed, wrap the command in a script. Revisit when a catalog migration has
+more than one operator.
 
 ## `nuvemshop` target
 

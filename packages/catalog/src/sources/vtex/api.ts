@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cacheDir, hash, readJson, sleep, write } from "../../engine/io.ts";
 
@@ -46,15 +46,30 @@ export const isAvailable = (p: VtexProduct) =>
 /** The SKU id a variant is known by: the item's RefId, else its itemId. */
 export const skuOf = (it: VtexItem) => String(it.referenceId?.[0]?.Value || it.itemId);
 
+const DAY_MS = 86_400_000;
+let cachePolicy = { ttlMs: DAY_MS, since: 0 };
+
+/**
+ * A cache entry is fresh when it is younger than the TTL AND was written after `since`. `--refresh`
+ * sets `since` to now instead of deleting the cache: entries fetched during this run are fresh again,
+ * so a refresh re-reads each URL once, not once per caller, and a failed run keeps the old files.
+ */
+export function setCachePolicy(o: { cacheTtl?: number; refresh?: boolean }, now = Date.now()) {
+  cachePolicy = { ttlMs: (o.cacheTtl ?? 24) * 3_600_000, since: o.refresh ? now : 0 };
+}
+const fresh = (file: string) =>
+  existsSync(file) &&
+  statSync(file).mtimeMs >= Math.max(Date.now() - cachePolicy.ttlMs, cachePolicy.since);
+
 let inflight = 0;
-/** Polite GET on the public storefront API: cached on disk (re-runs never re-read the source), ≤ 3 in flight, retried with backoff. */
+/** Polite GET on the public storefront API: cached on disk (re-runs within the TTL never re-read the source), ≤ 3 in flight, retried with backoff. */
 export async function vtexGet<T = unknown>(
   origin: string,
   path: string,
 ): Promise<{ body: T; total?: number }> {
   const url = origin.replace(/\/$/, "") + path;
   const key = join(cacheDir("vtex"), `${hash(url)}.json`);
-  if (existsSync(key)) return readJson(key);
+  if (fresh(key)) return readJson(key);
   while (inflight >= 3) await sleep(50);
   inflight++;
   try {
@@ -83,7 +98,7 @@ export async function vtexGet<T = unknown>(
 /** A storefront page's HTML (collection discovery and hero banners read pages, not the API). */
 export async function vtexHtml(origin: string, path: string): Promise<string | null> {
   const file = join(cacheDir("vtex-html"), `${hash(origin + path)}.html`);
-  if (existsSync(file)) return readJson<{ html: string }>(file).html;
+  if (fresh(file)) return readJson<{ html: string }>(file).html;
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(origin.replace(/\/$/, "") + path, {
       headers: {
