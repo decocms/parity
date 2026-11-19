@@ -291,6 +291,11 @@ describe("scan widening", () => {
     expect(r.paths.slice(3, 7).some((p) => p.endsWith("/p"))).toBe(true);
     expect(r.paths.slice(3, 7).some((p) => !p.endsWith("/p"))).toBe(true);
   });
+  it("a big plan leaves room for the other tiers (40% quota); alone it still fills the bound", () => {
+    const r = selectScanPages({ plan: many("x", 90), golden: ["/g"], sitemap: many("s", 90) }, 40);
+    expect(r.paths).toHaveLength(40);
+    expect(r.from).toMatchObject({ plan: 16, golden: 1, sitemap: 23 });
+  });
   it("a plan larger than the bound still stops at the bound; empty inputs scan nothing", () => {
     expect(selectScanPages({ plan: many("x", 90), golden: [], sitemap: [] }, 40).paths).toHaveLength(40);
     expect(selectScanPages({ plan: [], golden: [], sitemap: [] }, 40).paths).toEqual([]);

@@ -549,6 +549,7 @@ function spreadByKind(paths: string[]): string[] {
   return out;
 }
 
+const PLAN_QUOTA = 0.4;
 const TIERS = ["plan", "golden", "events", "sweeps", "cards", "sitemap"] as const;
 export type ScanTier = (typeof TIERS)[number];
 
@@ -557,7 +558,10 @@ export type ScanTier = (typeof TIERS)[number];
  * vouched for them), then golden-recording pages, then routes the run itself touched (events,
  * sweep/CMS routes, card pages — campaign landings live here and nowhere in a sitemap sample), then
  * a sitemap sample. Each tier is interleaved by page kind; `from` counts only the tiers given.
- * ponytail: a plan with more than `max` pages crowds out the other tiers; reserve a quota if that bites.
+ * The plan tier takes at most {@link PLAN_QUOTA} of `max` when other tiers have pages, so a plan
+ * grown by the site index cannot crowd out golden, touched and sitemap pages.
+ * ponytail: quota left unused by a small plan goes to later tiers; an unfilled later tier does not
+ * give it back to the plan.
  */
 export function selectScanPages(
   tiers: Partial<Record<ScanTier, string[]>>,
@@ -569,8 +573,10 @@ export function selectScanPages(
   for (const t of TIERS) {
     if (!tiers[t]) continue;
     from[t] = 0;
+    const others = TIERS.some((o) => o !== "plan" && tiers[o]?.length);
+    const cap = t === "plan" && others ? Math.ceil(max * PLAN_QUOTA) : max;
     for (const p of spreadByKind(tiers[t] as string[])) {
-      if (paths.length >= max) break;
+      if (paths.length >= max || (from[t] ?? 0) >= cap) break;
       if (seen.has(p)) continue;
       seen.add(p);
       paths.push(p);

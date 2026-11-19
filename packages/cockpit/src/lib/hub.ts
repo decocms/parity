@@ -114,6 +114,8 @@ export interface SiteIndexSummary {
   total: number;
   located: number;
   unseen: number;
+  /** Nothing to look for (no section key or selector): neither seen nor unseen. */
+  unlocatable?: number;
   running: boolean;
   complete: boolean;
   bounded: boolean;

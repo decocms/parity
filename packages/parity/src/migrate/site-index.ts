@@ -51,6 +51,8 @@ export interface SiteIndex {
   components: Record<string, { reach: number; pages: string[]; keyless?: true }>;
   /** Set only when `complete`: components nothing on the site renders. The owner's call, never made here. */
   legacyCandidates: string[];
+  /** Crawled templates with no plan component located on them: not added to the plan (nothing to port from), counted here. */
+  unlocatedTemplates?: number;
   /** The live process, so a second one is not started and a resume knows whether to restart. */
   run?: { pid: number; startedAt: string; heartbeat: string };
 }
@@ -92,21 +94,17 @@ export function deriveLiveType(file: string | null | undefined): string | null {
  * Every key a component can be looked up by on a page. After a framework upgrade the plan names
  * components by the new block map (`redesign-footer`) while prod pages still declare the old
  * section key, so a row answers to its declared type, its recorded aliases, and the key its file
- * implies. A selector is only the fallback for a row with none of those.
+ * implies. The selector is tried too, never only as a fallback: a derived key that prod does not
+ * declare (the file moved in the upgrade) would otherwise hide a component that is on every page.
  */
 function keysOf(c: Pick<PlanComponent, "liveType" | "aliases" | "file" | "selector">): string[] {
-  const keys = [c.liveType, ...(c.aliases ?? []), deriveLiveType(c.file)].filter(Boolean) as string[];
-  if (keys.length) return [...new Set(keys)];
-  return c.selector ? [`sel:${c.selector}`] : [];
+  const keys = [c.liveType, ...(c.aliases ?? []), deriveLiveType(c.file), c.selector ? `sel:${c.selector}` : null];
+  return [...new Set(keys.filter(Boolean) as string[])];
 }
 
-/** Selectors to count on each page: the keys of components that declare no section type. */
+/** Selectors to count on each page: every component's, since {@link keysOf} looks them all up. */
 export const selectorsOf = (plan: MigrationPlan): string[] => [
-  ...new Set(
-    plan.components
-      .filter((c) => c.selector && !keysOf(c).some((k) => !k.startsWith("sel:")))
-      .map((c) => c.selector as string),
-  ),
+  ...new Set(plan.components.flatMap((c) => (c.selector ? [c.selector] : []))),
 ];
 
 function pageDone(index: SiteIndex, path: string): boolean {
@@ -164,9 +162,11 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
 }
 
 /**
- * Fold the discovered edges into the plan, additively: a component is added to a plan page's list
- * when the crawl saw it there, and its measured `reach` is written. Statuses, decisions, pages the
- * plan does not have, and edges already there are untouched. Returns whether anything changed.
+ * Fold the crawl into the plan, additively: a component is added to a plan page's list when the
+ * crawl saw it there, and its measured `reach` is written. Statuses, decisions and edges already
+ * there are untouched. It also ADDS pages: one `from: "site-index"` row per crawled template that
+ * has a plan component on it and none of the plan's own pages (see `discoverPages`). Returns
+ * whether anything changed.
  */
 export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boolean {
   const byKey = new Map<string, PlanComponent[]>();
@@ -201,7 +201,7 @@ const REQUIRED_SHARE = 0.6;
 
 /**
  * Add the crawled pages the plan lacks, one plan page per TEMPLATE. A template is the page kind plus
- * the set of REQUIRED sections: those on at least {@link REQUIRED_SHARE} of that kind's pages
+ * the set of REQUIRED section keys (the page's own, not plan names): those on at least {@link REQUIRED_SHARE} of that kind's pages
  * (header, footer, product grid, filters...). Banners, SEO text and shelves come and go per
  * category, so they must not split a template: keyed on the exact section list, a live store had 57
  * "templates" for category pages. The exact lists survive as `variants` on the template, so nothing
@@ -211,49 +211,78 @@ const REQUIRED_SHARE = 0.6;
  *
  * Merge, never overwrite: pages the plan had keep their status and decisions. Rows this function
  * added (`from: "site-index"`) are refreshed on a rerun, and a stale one (its template no longer
- * exists, e.g. keyed by the old rule) is dropped while still `pending`; a row someone moved on is kept.
+ * exists) is dropped while still `pending`, as is one a plan page has since joined; a row someone
+ * moved on is kept. A row keyed by an older rule is re-keyed by its path or samples, not orphaned.
+ * A template with no plan component on it is not added; `unlocatedTemplates` counts them.
  * ponytail: frequency is judged per kind over the pages crawled so far, so a bounded crawl can shift
- * the set; plans with no locatable components collapse to one page per kind.
+ * the set.
  */
 function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string, PlanComponent[]>) {
   const entries = Object.entries(index.pages).map(([path, ip]) => ({
     path,
     kind: ip.kind || classifyPath(path),
+    // The template is judged on the page's own section KEYS, so a change to the plan (renames, new
+    // rows) never re-keys a template; the plan's component names only label what is located on it.
+    keys: [...new Set(ip.sections.map((s) => s.key))],
     names: [...new Set(ip.sections.flatMap((s) => (byKey.get(s.key) ?? []).map((c) => c.name)))],
   }));
   const perKind = new Map<string, { total: number; count: Map<string, number> }>();
   for (const e of entries) {
     const k = perKind.get(e.kind) ?? { total: 0, count: new Map() };
     k.total++;
-    for (const n of e.names) k.count.set(n, (k.count.get(n) ?? 0) + 1);
+    for (const n of e.keys) k.count.set(n, (k.count.get(n) ?? 0) + 1);
     perKind.set(e.kind, k);
   }
   const groups = new Map<string, TemplateGroup>();
   for (const e of entries) {
     const k = perKind.get(e.kind) as { total: number; count: Map<string, number> };
-    const required = e.names.filter((n) => (k.count.get(n) ?? 0) / k.total >= REQUIRED_SHARE);
+    const required = e.keys.filter((n) => (k.count.get(n) ?? 0) / k.total >= REQUIRED_SHARE);
     const id = templateId(`${e.kind}|${[...required].sort().join(",")}`);
-    const g: TemplateGroup = groups.get(id) ?? { kind: e.kind, paths: [], variants: new Map() };
+    const g: TemplateGroup = groups.get(id) ?? { kind: e.kind, paths: [], variants: new Map(), located: false };
     g.paths.push(e.path);
+    g.located ||= e.names.length > 0;
     const vk = e.names.join(",");
     const v = g.variants.get(vk) ?? { sections: e.names, paths: [] };
     v.paths.push(e.path);
     g.variants.set(vk, v);
     groups.set(id, g);
   }
+  // A template with no plan component on it is an empty plan page: nothing to port or compare.
+  let unlocated = 0;
+  for (const [id, g] of groups)
+    if (!g.located) {
+      groups.delete(id);
+      unlocated++;
+    }
+  let changed = index.unlocatedTemplates !== unlocated;
+  index.unlocatedTemplates = unlocated;
   const shortest = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
   const rank = (kind: string) => {
     const i = DEFAULT_MILESTONE.pages.indexOf(kind);
     return i < 0 ? DEFAULT_MILESTONE.pages.length : i;
   };
-  let changed = false;
+  const planned = new Set(plan.pages.filter((p) => p.from !== "site-index").map((p) => p.path));
+  // A row written under an older id rule is the same template when its path (or a sample) is still
+  // in a group: re-key it rather than orphan it, so its status and board card survive.
+  const claimed = new Set(plan.pages.flatMap((p) => (p.from === "site-index" && p.template && groups.has(p.template) ? [p.template] : [])));
+  for (const p of plan.pages) {
+    if (p.from !== "site-index" || (p.template && groups.has(p.template))) continue;
+    const hit = [...groups].find(([id, g]) => !claimed.has(id) && g.paths.some((x) => x === p.path || p.samples?.includes(x)));
+    if (!hit) continue;
+    p.template = hit[0];
+    claimed.add(hit[0]);
+    changed = true;
+  }
   const before = plan.pages.length;
-  plan.pages = plan.pages.filter(
-    (p) => !(p.from === "site-index" && p.status === "pending" && !(p.template && groups.has(p.template))),
-  );
+  // Pending rows go when their template is gone, or when a page the plan has itself joined it (it
+  // was a template on its own when the row was added): the plan page now stands for the group.
+  plan.pages = plan.pages.filter((p) => {
+    if (!(p.from === "site-index" && p.status === "pending")) return true;
+    const g = p.template ? groups.get(p.template) : undefined;
+    return Boolean(g) && !g?.paths.some((x) => planned.has(x));
+  });
   if (plan.pages.length !== before) changed = true;
   const added = new Map(plan.pages.filter((p) => p.from === "site-index").map((p) => [p.template, p]));
-  const planned = new Set(plan.pages.filter((p) => p.from !== "site-index").map((p) => p.path));
   const fresh = [...groups.entries()]
     .map(([template, g]) => ({ template, ...g, paths: g.paths.sort(shortest) }))
     .filter((g) => added.has(g.template) || !g.paths.some((p) => planned.has(p)))
@@ -297,6 +326,8 @@ interface TemplateGroup {
   kind: string;
   paths: string[];
   variants: Map<string, { sections: string[]; paths: string[] }>;
+  /** At least one plan component was found on one of its pages. */
+  located: boolean;
 }
 
 const templateId = (key: string) =>
@@ -307,12 +338,14 @@ export interface IndexProgress {
   total: number;
   /** Components seen on at least one page. */
   located: number;
-  /** Plan components not (yet) seen on any page: not "absent" until the crawl is complete. */
+  /** Components with something to look for, not (yet) seen on any page: not "absent" until the crawl is complete. */
   unseen: number;
-  /** Plan components the index looks for, `located + unseen`: what the two numbers are out of. */
+  /** Every plan component: `located + unseen + unlocatable`. */
   planned: number;
-  /** Of `unseen`, those with no section key or selector to look for (never findable, not absent). */
+  /** No section key or selector to look for: never findable, so neither seen nor unseen, and never a legacy claim. */
   unlocatable: number;
+  /** Crawled templates with no plan component on them, not added to the plan. */
+  unlocatedTemplates: number;
 }
 
 export function progressOf(index: SiteIndex): IndexProgress {
@@ -321,9 +354,10 @@ export function progressOf(index: SiteIndex): IndexProgress {
     scanned: Object.keys(index.pages).length,
     total: index.queue.length,
     located: rows.filter((r) => r.reach > 0).length,
-    unseen: rows.filter((r) => r.reach === 0).length,
+    unseen: rows.filter((r) => r.reach === 0 && !r.keyless).length,
     planned: rows.length,
     unlocatable: rows.filter((r) => r.keyless).length,
+    unlocatedTemplates: index.unlocatedTemplates ?? 0,
   };
 }
 

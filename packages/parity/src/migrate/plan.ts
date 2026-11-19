@@ -636,7 +636,9 @@ export function mergePlanDecisions(
   const freshPaths = new Set(fresh.pages.map((p) => p.path));
   for (const prev of previous.pages) {
     if (freshPaths.has(prev.path)) continue;
-    if (prev.status === "pending") continue;
+    // A site-index row is the crawl's, not the capture's: it is kept even pending, or its board card
+    // is orphaned and the next crawl adds it again.
+    if (prev.status === "pending" && prev.from !== "site-index") continue;
     fresh.pages.push(prev);
     keptUncaptured.push(prev.path);
   }

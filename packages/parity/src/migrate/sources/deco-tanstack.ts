@@ -79,7 +79,8 @@ function inventory(repoDir: string): SourceInventory {
   const mapKeys = blockMapKeys(repoDir);
   for (const rel of walkFiles(join(repoDir, "src", "sections"), [".tsx"])) {
     const key = rel.replace(/\.tsx$/, "");
-    const aliases = mapKeys.filter((k) => k.endsWith(`/sections/${rel}`));
+    // Only the site's own namespace: `commerce/sections/Hero.tsx` is an app's section, not this one.
+    const aliases = mapKeys.filter((k) => k.startsWith("site/") && k.endsWith(`/sections/${rel}`));
     components.push({
       name: key,
       file: join("src", "sections", rel),
