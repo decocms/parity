@@ -30,15 +30,15 @@ export interface PrCtx {
   dir?: string;
 }
 
-type Runner = (args: string[], cwd?: string) => Promise<string>;
+type Runner = (args: string[], cwd?: string, timeoutMs?: number) => Promise<string>;
 
 const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup";
 const TTL_MS = 120_000;
 const TIMEOUT_MS = 4000;
 
-const ghRunner: Runner = (args, cwd) =>
+const ghRunner: Runner = (args, cwd, timeoutMs = TIMEOUT_MS) =>
   new Promise((resolve, reject) =>
-    execFile("gh", args, { cwd, timeout: TIMEOUT_MS, maxBuffer: 4 << 20 }, (err, out) => (err ? reject(err) : resolve(out))),
+    execFile("gh", args, { cwd, timeout: timeoutMs, maxBuffer: 4 << 20 }, (err, out) => (err ? reject(err) : resolve(out))),
   );
 let run: Runner = ghRunner;
 /** Tests stub `gh` here; no argument restores the real one and drops the cache. */
@@ -50,7 +50,7 @@ export function setGhRunner(r?: Runner) {
 }
 
 /** One `gh` call through the same (stubbable) runner; rejects when gh fails. */
-export const ghCall = (args: string[], cwd?: string) => run(args, cwd);
+export const ghCall = (args: string[], cwd?: string, timeoutMs?: number) => run(args, cwd, timeoutMs);
 
 const cache = new Map<string, { at: number; info: PrInfo }>();
 

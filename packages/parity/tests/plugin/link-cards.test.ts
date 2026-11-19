@@ -8,7 +8,7 @@ import { linkCards } from "../../../../hooks/lib/queue-ops.mjs";
 import { queueSync } from "../../src/commands/queue.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { linkPrCards } from "../../src/hub/queue.ts";
-import { queueOf } from "../../src/hub/queue-overlay.ts";
+import { queueOf, readOverlay } from "../../src/hub/queue-overlay.ts";
 
 afterEach(() => setGhRunner());
 
@@ -154,5 +154,23 @@ describe("queue-from-gh hook links by title", () => {
     expect(q.map((r: { id: string; pr?: string; status: string }) => `${r.id}:${r.pr}:${r.status}`)).toEqual(["F-THUMB:90:done", "S-MAP:90:done", "P-HOME:undefined:todo"]);
     const ev = readFileSync(join(dir, ".parity", "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     expect(ev.filter((e) => e.type === "card-pr-linked").map((e) => `${e.card}:${e.by}:${e.via}`)).toEqual(["F-THUMB:hook:merge:exact", "S-MAP:hook:merge:exact"]);
+  });
+});
+
+describe("queueSync killed mid-way", () => {
+  it("leaves the links it emitted written, and the next sync resumes without re-emitting them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sync-killed-"));
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ target: { repo: "o/r" }, queue: [{ id: "B-1", title: "one", status: "todo", pr: null }] }));
+    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", type: "phase-change" })}\n`);
+    // `gh pr view` never answers: the sync is stuck in the per-PR lookups, as when the hook killed it.
+    setGhRunner((args: string[]) =>
+      args[1] === "list" ? Promise.resolve(JSON.stringify([{ number: 12, title: "fix B-1", headRefName: "x", state: "OPEN" }])) : new Promise(() => {}),
+    );
+    await queueSync(dir, { budgetMs: 50 });
+    const events = () => readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter((l) => l.includes("card-pr-linked"));
+    expect(readOverlay(dir)["B-1"]).toMatchObject({ pr: "12" });
+    expect(events().length).toBe(1);
+    await queueSync(dir, { budgetMs: 50 });
+    expect(events().length).toBe(1);
   });
 });

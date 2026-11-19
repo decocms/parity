@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Stop: reconcile the queue with GitHub every turn (`parity queue sync`, bounded, best-effort),
+// Stop: reconcile the queue with GitHub every turn (`parity queue sync`, launched detached so the hook never waits on it),
 // then say out loud any card whose PR this run saw merge but that still is not done
 // (`queue-drift`, once per card+PR; the hub shows it). Silent when parity or gh is missing.
 
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { mergeQueue, prNumbers, readOverlay } from "./lib/queue-ops.mjs";
+import { launchSync, mergeQueue, prNumbers, readOverlay } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 function main() {
@@ -17,7 +16,7 @@ function main() {
   // A sync that finished under a minute ago already asked GitHub (`pr-state.json`, written by the CLI);
   // another one this turn would only repeat it. Merged/closed PRs are never re-asked at all.
   const syncedAt = (() => { try { return Number(JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")).syncedAt) || 0; } catch { return 0; } })();
-  if (Date.now() - syncedAt >= 60_000) spawnSync("parity", ["queue", "sync", "--dir", dir], { timeout: 20000, stdio: "ignore" });
+  if (Date.now() - syncedAt >= 60_000) launchSync(dir);
 
   const log = (() => { try { return readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").slice(-3000); } catch { return []; } })()
     .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);

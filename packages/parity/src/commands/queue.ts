@@ -36,6 +36,10 @@ const TASK_STATUS: Record<string, string> = {
   done: "done",
 };
 
+/** One `gh` call, and the whole sync: the Stop hook runs this detached, so neither is the hook's budget. */
+const GH_CALL_MS = 10_000;
+const SYNC_BUDGET_MS = 90_000;
+
 type ListedPr = { number: number; title?: string; headRefName?: string; state?: string; mergedAt?: string };
 
 /** The run's start: its first event. No log, no start, no listing (an unbounded `gh pr list` would link old PRs). */
@@ -55,6 +59,7 @@ async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): 
     const out = await ghCall(
       ["pr", "list", ...(ctx.repo ? ["--repo", ctx.repo] : []), "--state", "all", "--search", `created:>=${since}`, "--limit", "200", "--json", "number,title,headRefName,state,mergedAt"],
       ctx.cwd,
+      GH_CALL_MS,
     );
     return JSON.parse(out) as ListedPr[];
   } catch {
@@ -64,9 +69,10 @@ async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): 
 
 export async function queueSync(
   dirIn: string,
-  opts: { dryRun?: boolean; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void } = {},
+  opts: { dryRun?: boolean; budgetMs?: number; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void } = {},
 ): Promise<QueueChange[]> {
   const dir = resolve(dirIn);
+  const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS);
   const file = join(dir, "migration.json");
   // Work on the merged queue (migration.json + overlay) and write only the difference to the overlay:
   // migration.json belongs to the orchestrator, whose whole-state write would undo a patch made there.
@@ -88,8 +94,20 @@ export async function queueSync(
           linkedNow.push({ ...l, pr: p.number });
     if (linkedNow.length) opts.onLinks?.(linkedNow);
   }
+  // Write the links NOW, before the slow per-PR lookups: a sync killed or timed out in those
+  // lookups used to leave `card-pr-linked` events in the log and no link on disk. Events follow
+  // the write, never precede it.
+  if (!opts.dryRun && linkedNow.length) {
+    patchOverlay(dir, diffOverlay(before, q));
+    for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
+  }
   const all = q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo));
-  await Promise.all([...new Set(all)].map((n) => warmPr(ctx, n)));
+  // Bounded: what is not answered by the deadline stays `unknown` (skipped below) and the next
+  // sync resumes from the disk cache, which keeps every answer already had.
+  await Promise.race([
+    Promise.all([...new Set(all)].map((n) => warmPr(ctx, n))),
+    new Promise((r) => setTimeout(r, Math.max(0, deadline - Date.now())).unref()),
+  ]);
 
   const changes: QueueChange[] = [];
   const tasks = new Set(readTasks(dir).tasks.map((t) => t.id));
@@ -125,7 +143,6 @@ export async function queueSync(
     patchDiskCache(dir, (c) => {
       c.syncedAt = Date.now();
     });
-  for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
   if (opts.dryRun) return changes;
   patchOverlay(dir, patches);
   for (const c of changes) {
