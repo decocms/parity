@@ -243,6 +243,7 @@ describe("queue sync: what it must not touch, and what it clears", () => {
     let calls: string[] = [];
     const states: Record<string, object> = { "1": { state: "MERGED", mergedAt: "2026-01-01T00:00:00Z" }, "2": { state: "OPEN" } };
     const mk = () => async (args: string[]) => {
+      if (args[1] === "list") return "[]"; // the run's PR listing, not a card's PR
       calls.push(args[2] as string);
       return JSON.stringify(states[args[2] as string]);
     };

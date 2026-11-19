@@ -774,6 +774,11 @@ dispatched for a card), add a second line right under it:
 The hook puts it, with the round, on `agent-start`/`agent-stop` so `parity time` can
 say what a card cost. No card (a runner call, a sweep): omit the line; it is never guessed.
 
+A PR that works a card carries its id in the title and branch (`fwup CHECK-ZERO-4: ...`,
+`fwup/check-zero-4`; several cards: `F-THUMB+S-MAP`), also when `runner` opens it from a
+dispatch with no `card:` line. That id is how the `gh pr create|merge` hook and
+`parity queue sync` link the PR to the card (`card-pr-linked`); without it the card stays `todo`.
+
 When the line names a component, the prompt also carries the **card thread** under a
 `Card thread` heading: the output of `parity card ls <component> --dir <target.dir>/.parity`
 (newest first, last 10 entries, capped at ~2k chars; run it through runner). Tell the

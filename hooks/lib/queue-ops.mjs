@@ -70,6 +70,46 @@ export function prNumbers(pr, repo) {
   return out;
 }
 
+/**
+ * Cards named by a PR's title or branch (`fwup CHECK-ZERO-4: ...`, `fwup/f-thumb-s-map`), and the PR
+ * appended to their `pr`. The PR is usually opened by `runner`, whose dispatch names no card, so the id
+ * in the title is the only link there is. Tokens are maximal `[a-z0-9]+(-[a-z0-9]+)*` runs, so a
+ * hyphenated id stays whole and `+`, `/`, `:` separate ids. A token equal to an id is an exact hit and
+ * ends the search for that token; only with no exact card does the longest id that is a prefix at a
+ * hyphen boundary match (title CHECK-ZERO-4, no such card, card CHECK-ZERO), and `via` says so.
+ * An id needs a digit or hyphen: a bare word card ("A", "home") would match ordinary prose.
+ * `onlyUnlinked` (queue sync) leaves cards that already carry a PR alone. Mutates; mirror of
+ * `linkPrCards` in packages/parity/src/hub/queue.ts.
+ */
+export function linkCards(queue, { n, title, headRefName }, { repo, onlyUnlinked = false } = {}) {
+  const rows = (Array.isArray(queue) ? queue : []).filter(
+    (o) => o && typeof o === "object" && /[\d-]/.test(String(o.id ?? "")) && String(o.id).trim(),
+  );
+  const ids = rows.map((o) => String(o.id).trim().toLowerCase());
+  const hits = new Map();
+  const text = `${title ?? ""}\n${headRefName ?? ""}`.toLowerCase();
+  for (const tok of text.match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? []) {
+    if (ids.includes(tok)) {
+      hits.set(tok, "exact");
+      continue;
+    }
+    const pre = ids.filter((i) => tok.startsWith(`${i}-`));
+    const best = Math.max(0, ...pre.map((i) => i.length));
+    for (const i of pre) if (i.length === best && !hits.has(i)) hits.set(i, `prefix:${tok}`);
+  }
+  const linked = [];
+  rows.forEach((o, k) => {
+    const via = hits.get(ids[k]);
+    if (!via) return;
+    const raw = String(o.pr ?? "").trim();
+    const own = prNumbers(raw, repo);
+    if (own.includes(n) || (raw && !own.length) || (onlyUnlinked && raw)) return; // unreadable `pr` is never overwritten
+    o.pr = [...own, n].join(",");
+    linked.push({ card: String(o.id), via });
+  });
+  return linked;
+}
+
 const idOf = (o) => String(o.id ?? o.title ?? o.card ?? "");
 
 /**

@@ -2,8 +2,8 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
-import { CLOSED_NOTE, deriveLane, parseQueueItem, prNumbers } from "../hub/queue.ts";
+import { ghCall, patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
+import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { readTasks } from "../task/inbox.ts";
 
 /**
@@ -34,6 +34,39 @@ const TASK_STATUS: Record<string, string> = {
   done: "done",
 };
 
+/** Write-then-rename: a reader sees the old file or the new one, never half of it. */
+function writeAtomic(file: string, data: unknown) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  renameSync(tmp, file);
+}
+
+type ListedPr = { number: number; title?: string; headRefName?: string; state?: string; mergedAt?: string };
+
+/** The run's start: its first event. No log, no start, no listing (an unbounded `gh pr list` would link old PRs). */
+function runStart(dir: string): string | undefined {
+  try {
+    const first = readFileSync(join(dir, "events.jsonl"), "utf8").split("\n", 1)[0];
+    const ts = (JSON.parse(first ?? "") as { ts?: unknown }).ts;
+    return typeof ts === "string" && !Number.isNaN(Date.parse(ts)) ? ts.slice(0, 10) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** PRs of the target repo created since the run started, any state; `[]` when gh cannot answer. */
+async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): Promise<ListedPr[]> {
+  try {
+    const out = await ghCall(
+      ["pr", "list", ...(ctx.repo ? ["--repo", ctx.repo] : []), "--state", "all", "--search", `created:>=${since}`, "--limit", "200", "--json", "number,title,headRefName,state,mergedAt"],
+      ctx.cwd,
+    );
+    return JSON.parse(out) as ListedPr[];
+  } catch {
+    return [];
+  }
+}
+
 export async function queueSync(
   dirIn: string,
   opts: { dryRun?: boolean } = {},
@@ -42,6 +75,19 @@ export async function queueSync(
   const file = join(dir, "migration.json");
   const read = () => JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] };
   const ctx = prCtx(dir);
+  // Link first: a PR opened by `runner` carries its card only in the title, so a card with no `pr`
+  // would never be looked at below. The listing is the only gh call that can see a PR nobody recorded.
+  const since = runStart(dir);
+  const listed = opts.dryRun || !since ? [] : await listRunPrs(ctx, since);
+  const linkedNow: Array<{ card: string; pr: number; via: string }> = [];
+  if (listed.length) {
+    const cur = read();
+    for (const p of listed)
+      if (p.number && (p.title || p.headRefName))
+        for (const l of linkPrCards(Array.isArray(cur.queue) ? cur.queue : [], { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, onlyUnlinked: true }))
+          linkedNow.push({ ...l, pr: p.number });
+    if (linkedNow.length) writeAtomic(file, cur);
+  }
   const first = read();
   const all = (Array.isArray(first.queue) ? first.queue : []).flatMap((r) =>
     prNumbers(parseQueueItem(r)?.pr, ctx.repo),
@@ -93,11 +139,9 @@ export async function queueSync(
     patchDiskCache(dir, (c) => {
       c.syncedAt = Date.now();
     });
+  for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
   if (opts.dryRun || !dirty) return changes;
-  // Write-then-rename: a reader sees the old file or the new one, never half of it.
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, file);
+  writeAtomic(file, state);
   for (const c of changes) {
     emitEvent(dir, "status", {
       kind: "queue",
