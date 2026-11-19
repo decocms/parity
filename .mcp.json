@@ -7,11 +7,6 @@
     "type": "http",
     "url": "https://mcp.context7.com/mcp"
   },
-  "figma-file": {
-    "type": "http",
-    "url": "${PARITY_FIGMA_MCP_URL:-https://sites-figma-file.deco.site/api/mcp}",
-    "headers": { "Authorization": "Bearer ${PARITY_FIGMA_MCP_TOKEN:-}" }
-  },
   "playwright": {
     "command": "npx",
     "args": ["-y", "@playwright/mcp@latest", "--headless", "--isolated"]

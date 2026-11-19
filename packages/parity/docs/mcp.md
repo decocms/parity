@@ -61,13 +61,11 @@ error that names `parity design import`, never an empty list. `DESIGN_RENDER` is
 `PARITY_FIGMA_FILE` or `source.design.remote.fileId` in `migration.json`. On the hub, every
 `DESIGN_*` tool takes the optional `migration` argument like the others.
 
-**Agents can also talk to the hosted figma-file directly.** The plugin's `.mcp.json` has an optional
-`figma-file` entry (`type: http`, `url` from `PARITY_FIGMA_MCP_URL`, default
-`https://sites-figma-file.deco.site/api/mcp`, and `Authorization: Bearer ${PARITY_FIGMA_MCP_TOKEN}`;
-Claude Code expands `${VAR}` and `${VAR:-default}` in `.mcp.json` from the environment). It is only
-useful once a file has been published (`parity design import --remote-publish`, or the wizard's "also
-publish" box) and the token is set; without a token the server shows as unauthenticated and nothing
-depends on it. The local `DESIGN_*` tools need none of this.
+**Agents can also talk to a hosted figma-file directly** — opt-in, not in the plugin's `.mcp.json`:
+a default entry made every session carry a server that fails to connect when no hosted figma-file
+is reachable. Add it to your own MCP config once a file is published (`parity design import
+--remote-publish`, or the wizard's "also publish" box): `type: http`, `url` = your figma-file
+`/api/mcp`, header `Authorization: Bearer <token>`. The local `DESIGN_*` tools need none of this.
 
 ## Writes are off by default
 
