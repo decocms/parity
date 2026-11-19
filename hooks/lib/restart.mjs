@@ -89,7 +89,14 @@ export function decideRestart({
   env,
 }) {
   const cfg = restartConfig(state);
-  const round = state.round ?? 0;
+  // A framework upgrade is ONE round: `state.round` and `phase` never move, so the
+  // round boundary below never came and a real run kept a single session to 736k
+  // context (90M Opus cache reads over 227 turns). There the quiet point is "no agent
+  // in flight and context above the threshold", and the epoch that stands in for the
+  // round is the count of finished agents: it grows with work, so one restart (or one
+  // skip) is recorded per stretch of work instead of for ever.
+  const fwup = state.kind === "framework-upgrade";
+  const round = fwup ? events.filter((e) => e.type === "agent-stop").length : (state.round ?? 0);
   const prev = loop ?? {};
   const none = (reason) => ({ action: "none", reason });
 
@@ -99,13 +106,13 @@ export function decideRestart({
   if (round <= (prev.restartRound ?? 0)) return none("round-not-advanced");
   // A round runs triage -> fix -> parity -> triage; round++ happens before the
   // measurement, so only "back in triage" means the round is really finished.
-  if (state.phase !== "triage") return none("mid-round");
+  if (!fwup && state.phase !== "triage") return none("mid-round");
   if (agentsInFlight(events, sessionId) > 0) return none("agents-running");
   if (jobsLive) return none("job-running");
   // Already gave up this round: stay quiet, the run continues as before.
   if (prev.skippedRound === round) return none("skipped-this-round");
 
-  if (cfg.mode === "context") {
+  if (cfg.mode === "context" || fwup) {
     if (contextNow === null) return { action: "skip", reason: "context-unreadable", loop: { skippedRound: round } };
     if (contextNow < cfg.contextTokens) return none("below-threshold");
   }

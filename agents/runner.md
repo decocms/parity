@@ -34,6 +34,9 @@ does.
 
 - Never read files unless the orchestrator explicitly asks via `cmd`.
 - `| tail -N` every command that can produce unbounded output.
+- `raw` is the last 20 lines at most, and `signal` one line: your reply is re-read by the
+  orchestrator on every later turn. Never cat `migration.json`, `.gen.*` files or a
+  full `git diff`; `jq`/`grep`/`--stat` the part asked for.
 - If the command fails, put the first error line with file:line in `signal`.
 - If output is irrelevant (just progress bars), signal = "done".
 

@@ -317,6 +317,12 @@ ends. `autonomy.contextRestart` (optional; old state files default it):
   (default 150000, a guess to tune with the orchestrator block of `parity timeline`).
 - `mode: "off"`, and any supervised run: never.
 
+A `framework-upgrade` run is one long round (`round` and `phase` never move), so it has
+no round boundary: there the hook restarts as soon as no agent is in flight and the
+context is above `contextTokens`, whatever `mode` says (except `off`). Measured on one
+such run before this: a single session, 227 turns, context 41k to 736k, 90M Opus
+cache-read tokens, about as much as every subagent together.
+
 The boundary is decided from files, not from you: `state.round` moved past the
 round of the last restart (`loop.json#restartRound`), `phase` is back at `triage`,
 no agent of this session started without stopping, no detached job with a live pid,
@@ -347,6 +353,16 @@ after 13 minutes**, and one agent whose only job was waiting for a process cost
   (`runner` writes it); chat gets at most 3 lines and the path. Content: PRs
   with files/lines, score and trend, **Delegated decisions**, **Parked questions**,
   **Deferred**. Do not restate it in chat.
+- **Every turn costs the whole context, so turns are the unit to save.** One state
+  write per dispatch cycle, never one `Edit` of `migration.json` per fact: collect the
+  card status, PR number, decision and queue entries you learned, then write them in a
+  single `Edit`/`Write` (or one `runner` command). A measured run spent 101 of 227
+  turns, 47% of its main-thread tokens, on 144 one-field `Edit`s. Do not dispatch
+  `runner` for a command you can fold into the previous runner call (merge + verify +
+  log is one call).
+- **Subagent reports stay small.** Tell every agent in its prompt: final report at most
+  40 lines, details in a file whose path you get back. Hand-backs reached 34 kB, and
+  every byte of one is re-read by every later turn.
 - **Do not paste large files into your context.** Read summaries: `parity timeline`,
   `parity plan status`, a `jq` extract of `report.json` through `runner`. Pass paths
   to agents instead of contents.

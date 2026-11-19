@@ -42,6 +42,32 @@ const base = {
 };
 const run = (p: Record<string, unknown> = {}) => decideRestart({ ...base, ...p });
 
+describe("decideRestart — framework-upgrade (one round, no boundary)", () => {
+  const fwup = state({ kind: "framework-upgrade", phase: "framework-upgrade", round: 0 });
+  const stops = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ type: "agent-stop", id: `t${i}`, ts: at(0) }));
+  const f = (p: Record<string, unknown> = {}) =>
+    run({ state: fwup, events: [{ type: "commit", ts: at(0) }, ...stops(3)], loop: {}, ...p });
+
+  it("restarts mid-phase once the context is above the threshold", () => {
+    expect(f().action).toBe("restart");
+  });
+  it("false-positive fixture: a small context keeps the session", () => {
+    expect(f({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "below-threshold" });
+  });
+  it("never while an agent is in flight", () => {
+    const events = [
+      ...stops(3),
+      { type: "agent-start", id: "x", session: "s1", ts: new Date().toISOString() },
+    ];
+    expect(f({ events }).reason).toBe("agents-running");
+  });
+  it("one restart per stretch of work: the same epoch never restarts twice, more work may", () => {
+    expect(f({ loop: { restartRound: 3 } }).reason).toBe("round-not-advanced");
+    expect(f({ loop: { restartRound: 2 } }).action).toBe("restart");
+  });
+});
+
 describe("decideRestart — table", () => {
   const cases: Array<[string, Record<string, unknown>, string, string]> = [
     ["round advanced + fresh handover → restart", {}, "restart", "round-boundary"],

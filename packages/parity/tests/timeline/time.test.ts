@@ -6,6 +6,7 @@ import { renderTime, timeCommand, timeReport } from "../../src/commands/time.ts"
 import type { MigrationEvent } from "../../src/events.ts";
 import { parseEvents } from "../../src/timeline/compute.ts";
 import { computeTime } from "../../src/timeline/time.ts";
+import { parseTranscript } from "../../src/timeline/transcript.ts";
 import { toJsonl } from "./helpers.ts";
 
 const T0 = Date.parse("2026-01-10T00:00:00Z");
@@ -194,5 +195,27 @@ describe("gate coverage in computeTime", () => {
     const none = computeTime([e(0, "phase-change", { round: 1 }), e(9, "note")]);
     if (none.noData) throw new Error("no data");
     expect(renderTime(none)).toContain("none seen");
+  });
+});
+
+describe("orchestrator row in the token report", () => {
+  const asst = (id: string, min: number, cacheRead: number) =>
+    JSON.stringify({
+      type: "assistant",
+      timestamp: m(min),
+      message: {
+        id,
+        model: "opus",
+        content: [{ type: "text", text: "x" }],
+        usage: { input_tokens: 1, output_tokens: 5, cache_read_input_tokens: cacheRead },
+      },
+    });
+  it("reports turns, peak context and cache-read of the main thread", () => {
+    const orch = parseTranscript([asst("a", 1, 1000), asst("b", 2, 9000)].join("\n"));
+    const t = computeTime(pilot(), {}, { runs: new Map(), orchestrator: orch });
+    if (t.noData || !t.tokens) throw new Error("expected tokens");
+    expect(t.tokens.orchestrator).toMatchObject({ turns: 2, peakInput: 9001 });
+    expect(t.tokens.orchestrator?.tokens.cacheRead).toBe(10_000);
+    expect(renderTime(t)).toMatch(/orchestrator .*2 turns, peak context 9\.0k/);
   });
 });
