@@ -215,6 +215,10 @@ describe("require-runner: nothing may block the shell forever", () => {
       "bash -c 'tail -f app.log'",
       "wait $!",
       "bash -c 'sleep 1 & wait $!'",
+      "curl --connect-timeout 5 http://x/ && until [ -s /tmp/out ]; do sleep 2; done",
+      "echo timeout 5; until [ -s /tmp/out ]; do sleep 2; done",
+      "timeout 5 true; until [ -s /tmp/out ]; do sleep 2; done",
+      "timeout abc bash -c 'until [ -s /tmp/out ]; do sleep 2; done'",
     ];
     expect(bad.length).toBeGreaterThan(5);
     for (const cmd of bad) {
@@ -222,6 +226,12 @@ describe("require-runner: nothing may block the shell forever", () => {
       expect(denied, cmd).toBe(true);
       expect(stdout, cmd).toMatch(/detached|Bound it|no bound/);
     }
+  });
+
+  it("an unbounded wait gets its specific message, without the guardrail's kill/deploy suffix", () => {
+    const { stdout } = run("until [ -s /tmp/out ]; do sleep 2; done");
+    expect(stdout).toMatch(/Bound it/);
+    expect(stdout).not.toMatch(/Kill only a pid|deco control/);
   });
 
   it("allows builds, detached servers and bounded waits (false-positive fixture)", () => {

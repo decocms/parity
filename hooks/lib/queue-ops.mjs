@@ -166,36 +166,52 @@ export function readOverlay(dir) {
   }
 }
 
-/** A copy of `queue` with the overlay applied (the same merge as `mergeQueue` in the package). */
+/** `pr` lists: base's numbers first, then the overlay's it lacks, minus `unlink` (as `unionPr` in the package). */
+function unionPr(base, extra, unlink = []) {
+  const b = String(base ?? "").trim();
+  const add = String(extra ?? "").split(/[\s,;]+/).filter((t) => t && !new RegExp(`(?<!\\d)${t.replace(/\D/g, "") || "x"}(?!\\d)`).test(b));
+  const out = (b ? [b, ...add] : add).join(",");
+  const drop = unlink.map((n) => String(n).replace(/\D/g, "")).filter(Boolean);
+  if (!drop.length) return out;
+  return out.split(/[\s,;]+/).filter((t) => t && !drop.includes(t.replace(/\D/g, ""))).join(",");
+}
+
+/** A copy of `queue` with the overlay applied (the same merge as `mergeQueue` in the package; tests/hub/queue-overlay.test.ts runs one table against both). */
 export function mergeQueue(queue, overlay) {
   return (Array.isArray(queue) ? queue : []).map((r) => {
     const p = isRow(r) ? overlay[idOf(r)] : undefined;
-    if (!p) return r;
-    const o = { ...r };
+    if (!isRow(r)) return r;
+    const o = { ...r }; // a copy: callers mutate it, and `diffOverlay` needs the raw rows untouched for `was`
+    if (!p) return o;
     for (const [k, v] of Object.entries(p)) {
-      if (v === undefined) continue;
+      if (v === undefined || k === "was" || k === "prUnlink") continue;
+      const edited = p.was && k in p.was && JSON.stringify(r[k] ?? null) !== JSON.stringify(p.was[k] ?? null);
       if (k === "pr") {
-        const b = String(o.pr ?? "").trim();
-        if (b && !/\d/.test(b)) continue; // free text is the orchestrator's own
-        const add = String(v ?? "").split(/[\s,;]+/).filter((t) => t && !new RegExp(`(?<!\\d)${t.replace(/\D/g, "") || "x"}(?!\\d)`).test(b));
-        o.pr = b ? [b, ...add].join(",") : String(v ?? "").trim();
-      } else if (v === null) delete o[k];
+        if (String(o.pr ?? "").trim() && !/\d/.test(String(o.pr))) continue; // free text is the orchestrator's own
+        o.pr = unionPr(o.pr, edited ? "" : v, p.prUnlink);
+      } else if (edited) continue;
+      else if (v === null) delete o[k];
       else o[k] = v;
     }
     return o;
   });
 }
 
-/** Patches that turn `before` into `after` (same rows, mutated in between). */
-export function diffOverlay(before, after) {
+/** Patches that turn `before` into `after` (same rows, mutated in between); `raw` = migration.json's rows, for `was`. */
+export function diffOverlay(before, after, raw) {
   const out = {};
+  const rawRows = new Map();
+  for (const r of Array.isArray(raw) ? raw : []) if (isRow(r)) rawRows.set(idOf(r), r);
   after.forEach((a, i) => {
     const b = before[i];
     if (!isRow(a) || !isRow(b)) return;
     for (const k of FIELDS) {
       if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
       const id = idOf(a);
-      if (id) out[id] = { ...out[id], [k]: a[k] === undefined ? null : a[k] };
+      if (!id) continue;
+      out[id] = { ...out[id], [k]: a[k] === undefined ? null : a[k] };
+      const rr = rawRows.get(id);
+      if (rr) out[id].was = { ...out[id].was, [k]: rr[k] ?? null };
     }
   });
   return out;
@@ -204,7 +220,10 @@ export function diffOverlay(before, after) {
 export function patchOverlay(dir, patches) {
   if (!Object.keys(patches).length) return;
   const cards = readOverlay(dir);
-  for (const [id, p] of Object.entries(patches)) cards[id] = { ...cards[id], ...p };
+  for (const [id, p] of Object.entries(patches)) {
+    const was = { ...cards[id]?.was, ...p.was };
+    cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
+  }
   const file = join(dir, "queue-sync.json");
   writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
   renameSync(`${file}.${process.pid}.tmp`, file);

@@ -98,22 +98,34 @@ function isServer(words) {
 
 // Reason string when `cmd` would block the shell forever, else null. `timeout …`, `nohup`, `setsid`,
 // `tmux` and a trailing `&` all make it safe. ponytail: no subshells; `bash -c '…'` hides its body.
+// Is the text at `idx` inside the command a `timeout <N> …` wraps? A real command word (`--connect-timeout`,
+// `echo timeout` and a `timeout` in an earlier `;`-separated command do not count), followed by a duration,
+// with no unquoted separator between it and `idx`. Quoted bodies (`timeout 9 bash -c '…'`) are inside it.
+const TIMEOUT_CMD = /(?:^|[;&|\n(]|&&|\|\|)[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*(?:\S*\/)?timeout[ \t]+(?:-\S+[ \t]+)*\d+(?:\.\d+)?[smhd]?(?=\s|$)/g;
+function wrapped(cmd, idx) {
+  const pre = cmd.slice(0, idx);
+  const last = [...pre.matchAll(TIMEOUT_CMD)].at(-1);
+  if (!last) return false;
+  let tail = pre.slice(last.index + last[0].length).replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
+  const open = tail.search(/['"]/); // an unclosed quote: its body is what the timeout wraps
+  if (open >= 0) tail = tail.slice(0, open);
+  return !/[;&|\n]/.test(tail);
+}
 function blocksForever(cmd) {
   const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/[0-9]*>&[0-9-]|&>/g, " ");
-  const hasTimeout = /\btimeout\b/.test(bare);
   // ANY `until`/`while` loop needs a bound: one that waits on a background task's output sat 1h20 on a
   // run (the curl-only rule missed it). Read from the RAW command so a `bash -c '…'` body is seen too.
   // Allowed: `timeout` anywhere, a counter/clock in the condition, `while read` (finite input).
-  // ponytail: `timeout` anywhere in the command counts for every loop in it.
-  if (!hasTimeout)
-    for (const m of cmd.matchAll(/\b(until|while)\b([^\n]*?)(?:;|\n)\s*do\b/g)) {
+  // Only a `timeout <N>` command word that wraps the loop exempts it (see `wrapped`).
+  for (const m of cmd.matchAll(/\b(until|while)\b([^\n]*?)(?:;|\n)\s*do\b/g)) {
+      if (wrapped(cmd, m.index)) continue;
       const cond = m[2];
       if (/^\s*(IFS=\S*\s+)?read\b/.test(cond) || /-lt\b|-le\b|-gt\b|-ge\b|\bSECONDS\b|\bseq\b/.test(cond)) continue;
       return "an unbounded `until`/`while` loop never ends if what it waits for never happens. Bound it: `timeout 120 bash -c 'until <cond>; do sleep 2; done'` (or a counter: `for i in $(seq 60); do <cond> && break; sleep 2; done`), and report failure when it times out. To wait for a background task's output use the Task tool's own mechanism, never an open-ended loop";
     }
   // Other open-ended waits, in the command or in a `bash -c '…'` body. A trailing `&` backgrounds them.
-  if (!hasTimeout) {
-    const bodies = [bare, ...[...cmd.matchAll(/\b(?:ba|z)?sh\s+-c\s+(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g)].map((m) => m[1] ?? m[2])];
+  {
+    const bodies = [bare, ...[...cmd.matchAll(/\b(?:ba|z)?sh\s+-c\s+(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g)].filter((m) => !wrapped(cmd, m.index)).map((m) => m[1] ?? m[2])];
     for (const body of bodies)
       for (const m of body.matchAll(/(?:^|[;&|\n(])\s*(sleep\s+infinity|tail\s+(?:-\w*[fF]\w*|--follow)\b|wait)\b[^;&|\n]*/g)) {
         if (body[m.index + m[0].length] === "&" && body[m.index + m[0].length + 1] !== "&") continue;
@@ -220,6 +232,9 @@ const { phase } = active.state;
 let broken = null;
 try {
   const workspace = checkoutOf(dirname(dirname(active.file)));
+  // The unbounded-wait answer is complete on its own; the suffix below is about kills, deploys and branches.
+  const wait = blocksForever(String(input.tool_input?.command ?? ""));
+  if (wait) deny(`parity guardrail: ${wait}`);
   broken = guardrail(String(input.tool_input?.command ?? ""), cwd, workspace);
 } catch {
   /* fail open */

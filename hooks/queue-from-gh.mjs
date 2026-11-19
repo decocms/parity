@@ -89,7 +89,8 @@ function main() {
 
   // The queue is patched in `.parity/queue-sync.json`, never in migration.json: the orchestrator rewrites
   // that whole file once per cycle and would overwrite a patch made behind its back.
-  const queue = mergeQueue(JSON.parse(readFileSync(active.file, "utf8")).queue, readOverlay(parityDir));
+  const rawQueue = JSON.parse(readFileSync(active.file, "utf8")).queue;
+  const queue = mergeQueue(rawQueue, readOverlay(parityDir));
   const before = JSON.parse(JSON.stringify(queue));
   // A create/merge links every card its title or branch names before the state rules run, so a PR
   // opened by `runner` (no `card:` line) still reaches its card. Close does not link: it only undoes.
@@ -107,7 +108,7 @@ function main() {
     })
     .filter(Boolean);
   if (!changes.length && !links.length) return;
-  patchOverlay(parityDir, diffOverlay(before, queue));
+  patchOverlay(parityDir, diffOverlay(before, queue, rawQueue));
   for (const l of links) emit(parityDir, "card-pr-linked", { card: l.card, pr: l.pr, by: `hook:${l.op}`, via: l.via });
   const tasks = new Set(readInbox(parityDir).items.map((i) => i.id));
   const by = `hook:${ops[0].op}`;
