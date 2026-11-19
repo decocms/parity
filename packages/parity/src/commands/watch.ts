@@ -20,7 +20,8 @@ import { launchQueueSync } from "../hub/queue-sync-launch.ts";
 import { readDiskCache } from "../hub/pr-state.ts";
 import {
   type HaltReason,
-  PROGRESS_EVENTS,
+  isProgress,
+  isStop,
   closeReasons,
   endHalt,
   haltIntervals,
@@ -362,7 +363,7 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   // the reset. Closing on "resumer gone" cut a 31 min stall to 10 in `parity time`.
   const events0 = readEvents(dir);
   for (const h of openHalts(events0).filter((x) => x.reason === "usage-limit")) {
-    const p = events0.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
+    const p = events0.slice(h.idx + 1).find(isProgress);
     if (p) {
       endHalt(dir, h, "run moved", Date.parse(p.ts));
       res.closed.push("usage-limit");
@@ -391,12 +392,12 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   // (a foreground server, an unbounded wait loop) keeps them coming for hours, so "agents in
   // flight and nothing moving" is its own halt.
   const log = readEvents(dir);
-  const stopped = new Set(log.filter((e) => e.type === "agent-stop" || e.type === "agent-orphaned").map((e) => e.id));
+  const stopped = new Set(log.filter(isStop).map((e) => e.id));
   const inFlight = log.filter((e) => e.type === "agent-start" && e.id && !stopped.has(e.id));
   if (inFlight.length && openHalts(log).length === 0) {
     const lastProgress = Math.max(
       0,
-      ...log.filter((e) => PROGRESS_EVENTS.has(e.type)).map((e) => Date.parse(e.ts) || 0),
+      ...log.filter(isProgress).map((e) => Date.parse(e.ts) || 0),
     );
     const oldest = inFlight[0] as (typeof inFlight)[number] & { agent?: string; task?: string };
     const since = Math.max(lastProgress, Date.parse(oldest.ts) || 0);

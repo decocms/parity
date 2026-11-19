@@ -11,13 +11,15 @@
 // ORPHAN_GRACE_MS only keeps a start written a moment ago (parallel dispatch in the same turn,
 // clock skew) out of the sweep.
 
+import { isStop } from "./loop.mjs";
+
 export const ORPHAN_GRACE_MS = 2 * 60 * 1000;
 
 /** Starts of `sessionId` that can no longer report: no stop, never backgrounded, no agentId. */
 export function findOrphans(events, sessionId, now = Date.now()) {
   const closed = new Set();
   for (const e of events) {
-    if (e.id && ["agent-stop", "agent-backgrounded", "agent-orphaned"].includes(e.type)) closed.add(e.id);
+    if (e.id && (isStop(e) || e.type === "agent-backgrounded")) closed.add(e.id);
   }
   return events.filter(
     (e) =>

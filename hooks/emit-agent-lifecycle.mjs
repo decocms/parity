@@ -132,8 +132,7 @@ function card(prompt) {
 // A background agent's SubagentStop knows only agentId. Join it back to its start through the
 // log itself (`agent-backgrounded` / a foreground stop carry id + agentId), so the stop can carry
 // the same id, round, card and a duration. Bounded to the log's tail: a long run's log is large.
-function startOf(agentId) {
-  if (!agentId) return undefined;
+function readLog() {
   try {
     const fd = openSync(join(parityDir, "events.jsonl"), "r");
     let text;
@@ -146,18 +145,40 @@ function startOf(agentId) {
     } finally {
       closeSync(fd);
     }
-    const ev = text.split("\n").flatMap((l) => {
+    return text.split("\n").flatMap((l) => {
       try {
         return [JSON.parse(l)];
       } catch {
         return [];
       }
     });
-    const id = ev.find((e) => e.agentId === agentId && e.id && (e.type === "agent-backgrounded" || e.type === "agent-stop"))?.id;
-    return id ? { id, start: ev.find((e) => e.type === "agent-start" && e.id === id) } : undefined;
   } catch {
-    return undefined;
+    return [];
   }
+}
+
+function startOf(agentId) {
+  if (!agentId) return undefined;
+  const ev = readLog();
+  const id = ev.find((e) => e.agentId === agentId && e.id && (e.type === "agent-backgrounded" || e.type === "agent-stop"))?.id;
+  return id ? { id, start: ev.find((e) => e.type === "agent-start" && e.id === id) } : undefined;
+}
+
+// PermissionDenied and the empty PostToolUse that follows it describe ONE refusal: one stop per dispatch id.
+function denied(ti) {
+  const id = str(input.tool_use_id);
+  if (id && readLog().some((e) => e.type === "agent-stop" && e.id === id)) return;
+  emit(parityDir, "agent-stop", { agent: str(ti.subagent_type) ?? "general-purpose", id, round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
+}
+
+// Only an explicit refusal is a denial. A response that carries a result (content, telemetry, a
+// PARITY_RESULT) is a completion even when it has no agentId/status: other Claude Code versions and
+// shapes exist, and calling a finished agent "denied" would hide its result and report it failed.
+function isDenial(tr) {
+  if (str(tr.agentId) || str(tr.status) || num(tr.totalDurationMs) !== undefined) return false;
+  const text = `${textOf(tr.content)}\n${typeof tr.error === "string" ? tr.error : ""}`;
+  if (/PARITY_RESULT:/.test(text)) return false;
+  return Boolean(tr.error) || /permission|denied|not allowed|refus|blocked by/i.test(text);
 }
 
 // "Stop what you started" (agents/*.md "Leave nothing running"), checked at the agent's stop: a
@@ -197,9 +218,8 @@ try {
     });
   } else if (event === "PostToolUse") {
     const tr = input.tool_response && typeof input.tool_response === "object" ? input.tool_response : {};
-    if (!str(tr.agentId) && !str(tr.status)) {
-      // A PostToolUse that carries neither: the dispatch was refused, no agent ever ran.
-      emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
+    if (isDenial(tr)) {
+      denied(ti);
     } else if (tr.status === "async_launched") {
       emit(parityDir, "agent-backgrounded", { agent, id: str(input.tool_use_id), agentId: str(tr.agentId) });
     } else {
@@ -218,7 +238,7 @@ try {
     }
   } else if (event === "PermissionDenied") {
     // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.
-    emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
+    denied(ti);
   } else if (event === "PostToolUseFailure") {
     emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: brief(input.error, 160) || undefined });
   } else if (event === "SubagentStop") {

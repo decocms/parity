@@ -1,3 +1,5 @@
+import { isStop } from "./loop.mjs";
+
 // Card comments (`inbox` items with kind "comment"). A card is a plan component
 // that passes through several short-lived agents; the orchestrator is the only
 // one that talks to them, so a comment has to go through it. This file only
@@ -11,7 +13,7 @@ export function agentOn(events, component, sessionId) {
   const stoppedAgentIds = new Set();
   const agentIdOf = new Map();
   for (const e of events) {
-    if (e.type === "agent-stop" || e.type === "agent-orphaned") {
+    if (isStop(e)) {
       if (e.id) stoppedIds.add(e.id);
       if (e.agentId) stoppedAgentIds.add(e.agentId);
     } else if (e.type === "agent-backgrounded" && e.id && e.agentId) agentIdOf.set(e.id, e.agentId);

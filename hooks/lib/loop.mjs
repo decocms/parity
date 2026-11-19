@@ -27,6 +27,16 @@ export const PROGRESS_EVENTS = new Set([
   "resumed",
 ]);
 
+// An agent-stop that is not work: the dispatch was refused ("denied") or never became an agent
+// ("orphaned"). It closes the start so nothing waits on it, but it is not the migration moving:
+// counting it would close a waiting-owner/stuck halt and reset the no-progress cap on a loop
+// that only keeps getting denied. Pinned with src/halts.ts.
+export const NOT_WORK_SIGNALS = new Set(["denied", "orphaned"]);
+/** Closes an agent-start. `agent-orphaned` is the old spelling of an orphan stop; old logs keep it. */
+export const isStop = (e) => e.type === "agent-stop" || e.type === "agent-orphaned";
+export const isProgress = (e) =>
+  PROGRESS_EVENTS.has(e.type) && !(e.type === "agent-stop" && e.ok === false && NOT_WORK_SIGNALS.has(e.signal));
+
 const stop = (reason, loop) => ({ action: "stop", reason, loop });
 
 export function contractConfirmed(state) {
@@ -54,7 +64,7 @@ export function backgroundRunning(events, sessionId, now = Date.now()) {
   for (const e of events) {
     if (e.type === "agent-start" && e.id) sessions.set(e.id, e.session);
     else if (e.type === "agent-backgrounded" && e.agentId) open.set(e.agentId, { ...e, session: sessions.get(e.id) });
-    else if (e.type === "agent-stop") {
+    else if (isStop(e)) {
       if (e.agentId) open.delete(e.agentId);
       if (e.id) for (const [k, v] of open) if (v.id === e.id) open.delete(k);
     }
@@ -127,7 +137,7 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   const moved =
     prev.phase !== undefined &&
     (prev.phase !== now.phase || prev.round !== now.round || prev.page !== now.page);
-  const progressed = fresh.some((e) => PROGRESS_EVENTS.has(e.type)) || moved;
+  const progressed = fresh.some(isProgress) || moved;
 
   // `stop_hook_active` without a continuation we issued: some other stop hook is
   // driving, and we cannot vouch that it will ever resolve.
@@ -158,13 +168,13 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
   events.forEach((e, i) => {
     if (e.type === "run-parked") lastParked = i;
   });
-  if (lastParked >= 0 && !events.slice(lastParked + 1).some((e) => PROGRESS_EVENTS.has(e.type))) {
+  if (lastParked >= 0 && !events.slice(lastParked + 1).some(isProgress)) {
     return stop("parked-only", { ...next, noProgress: 0, continued: false });
   }
 
   // A resumer that gave up means the limit never cleared; nobody is coming back.
   const lastGaveUp = events.map((e) => e.type).lastIndexOf("resume-gave-up");
-  if (lastGaveUp >= 0 && !events.slice(lastGaveUp + 1).some((e) => PROGRESS_EVENTS.has(e.type))) {
+  if (lastGaveUp >= 0 && !events.slice(lastGaveUp + 1).some(isProgress)) {
     return stop("resume-gave-up", next);
   }
 

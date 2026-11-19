@@ -254,12 +254,31 @@ describe("emit-agent-lifecycle hook", () => {
   it("a denied dispatch closes its start: PermissionDenied, and a PostToolUse with no agent", () => {
     for (const hook of [
       { hook_event_name: "PermissionDenied" },
-      { hook_event_name: "PostToolUse", tool_response: { content: [] } },
+      { hook_event_name: "PostToolUse", tool_response: { content: [{ type: "text", text: "Permission to use Agent has been denied." }] } },
+      { hook_event_name: "PostToolUse", tool_response: { error: "denied" } },
     ]) {
       const dir = migration();
       fire(dir, { ...hook, tool_name: "Agent", tool_use_id: "toolu_9", cwd: dir, tool_input: { subagent_type: "runner" } });
       expect(events(dir)[0]).toMatchObject({ type: "agent-stop", id: "toolu_9", ok: false, signal: "denied" });
     }
+  });
+
+  it("PermissionDenied and the PostToolUse that follows it make ONE stop", () => {
+    const dir = migration();
+    const base = { tool_name: "Agent", tool_use_id: "toolu_d", cwd: dir, tool_input: { subagent_type: "runner" } };
+    fire(dir, { ...base, hook_event_name: "PermissionDenied" });
+    fire(dir, { ...base, hook_event_name: "PostToolUse", tool_response: { error: "permission denied" } });
+    expect(events(dir).filter((e) => e.type === "agent-stop")).toHaveLength(1);
+  });
+
+  it("a completion with no agentId or status is not denied", () => {
+    const dir = migration();
+    const base = { hook_event_name: "PostToolUse", tool_name: "Agent", cwd: dir, tool_input: { subagent_type: "porter" } };
+    fire(dir, { ...base, tool_use_id: "t1", tool_response: { content: [{ type: "text", text: 'done\nPARITY_RESULT: {"ok":true}' }] } });
+    fire(dir, { ...base, tool_use_id: "t2", tool_response: { content: [{ type: "text", text: "all good" }], totalDurationMs: 1200 } });
+    fire(dir, { ...base, tool_use_id: "t3", tool_response: { content: [{ type: "text", text: "fixed the permission check" }], totalDurationMs: 5 } });
+    expect(events(dir).map((e) => e.signal)).not.toContain("denied");
+    expect(events(dir)[0]).toMatchObject({ type: "agent-stop", ok: true });
   });
 
   it("a completed or backgrounded agent is never marked denied", () => {
@@ -321,6 +340,12 @@ describe("hooks.json wiring", () => {
       expect(m?.hooks[0].command, ev).toContain("emit-agent-lifecycle.mjs");
     }
     expect(hooks.SubagentStop?.[0]?.hooks[0].command).toContain("emit-agent-lifecycle.mjs");
+    // the denied-dispatch stop and the merge guard exist only through these two entries
+    const denied = (hooks.PermissionDenied ?? []).find((h: { matcher?: string }) => h.matcher === "Agent|Task");
+    expect(denied?.hooks[0].command, "PermissionDenied").toContain("emit-agent-lifecycle.mjs");
+    const bash = (hooks.PreToolUse ?? []).find((h: { matcher?: string }) => h.matcher === "Bash");
+    expect(bash?.hooks.map((h: { command: string }) => h.command).join("\n"), "PreToolUse Bash").toContain("merge-guard.mjs");
+    expect(existsSync(resolve(root, "hooks", "merge-guard.mjs"))).toBe(true);
     expect(existsSync(script)).toBe(true);
   });
 });

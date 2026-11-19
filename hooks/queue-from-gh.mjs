@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { isStop } from "./lib/loop.mjs";
 import { readInbox } from "./lib/inbox.mjs";
 import { applyOp, confirms, diffOverlay, ghOps, launchSync, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
@@ -80,7 +81,7 @@ function main() {
   for (const o of ops) if (o.op === "merge") { merged.add(o.n); emit(parityDir, "pr-merged", { pr: o.n }); }
 
   // `create` names its card in the command (`card: B02`) or by the dispatch (the agent's open agent-start).
-  const stopped = new Set(events.filter((e) => e.type === "agent-stop").map((e) => e.id));
+  const stopped = new Set(events.filter(isStop).map((e) => e.id));
   const typ = String(input.agent_type ?? "");
   const card =
     cmd.match(/\bcard:\s*([\w.-]+)/)?.[1] ??

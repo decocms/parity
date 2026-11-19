@@ -30,7 +30,8 @@ const SENSITIVE_BODY =
 const LOGIN_BODY = /\b(login|session|VtexIdclientAutCookie)\b/i;
 const CHECKOUT = /checkout|payment|orderform/i;
 // A changed line that only moves styling: className/style attributes, utility strings, blanks, comments.
-const VISUAL_LINE = /^\s*$|^\s*(\/\/|\/\*|\*)|\b(className|class|style)\s*=|^\s*["'`][^"'`]*["'`],?\s*$|^\s*[)}\]>/]+;?\s*$/;
+const VISUAL_LINE =
+  /^\s*$|^\s*(\/\/|\/\*|\*)|\b(className|class|style)\s*=|^\s*["'`][^"'`]*["'`],?\s*$|^\s*[)}\]>/]+;?\s*$/;
 
 /** Accepts a unified diff (files + lines) or a plain file list (paths only). */
 export function parseDiff(text: string): { files: string[]; added: string[]; removed: string[] } {
@@ -62,8 +63,7 @@ export function computeFloor(
   const changed = [...d.added, ...d.removed];
   const code = d.files.filter((f) => CODE.test(f));
   // A code file with no diff text to read is logic: "cannot tell" is never "visual only".
-  const logic =
-    code.length > 0 && (!hasDiffText || changed.some((l) => !VISUAL_LINE.test(l)));
+  const logic = code.length > 0 && (!hasDiffText || changed.some((l) => !VISUAL_LINE.test(l)));
   const lines = hasDiffText ? changed.length : null;
   const sensitive =
     d.files.some((f) => !STYLE.test(f) && SENSITIVE_PATH.test(f)) ||
@@ -72,7 +72,11 @@ export function computeFloor(
     d.files.some((f) => /login|session|auth/i.test(f)) || d.added.some((l) => LOGIN_BODY.test(l));
   const checkout = d.files.some((f) => CHECKOUT.test(f)) || d.added.some((l) => CHECKOUT.test(l));
 
-  if (logic) needs.push({ any: ["build"], why: "policy: logic" }, { any: ["reviewer"], why: "policy: logic" });
+  if (logic)
+    needs.push(
+      { any: ["build"], why: "policy: logic" },
+      { any: ["reviewer"], why: "policy: logic" },
+    );
   if (sensitive)
     needs.push(
       { any: ["reviewer"], why: "policy: sensitive surface" },
@@ -84,14 +88,19 @@ export function computeFloor(
       { any: ["security-test"], why: "policy: login/session" },
       { any: ["login-test"], why: "policy: login/session" },
     );
-  if (sensitive && checkout) needs.push({ any: ["checkout-test"], why: "policy: checkout/payment" });
+  if (sensitive && checkout)
+    needs.push({ any: ["checkout-test"], why: "policy: checkout/payment" });
   if (lines !== null && lines > maxPrLines)
     needs.push({ any: ["reviewer"], why: `policy: ${lines} changed lines > budget ${maxPrLines}` });
   if (d.files.some((f) => /(^|\/)package\.json$/.test(f)))
     needs.push({ any: ["reviewer"], why: "policy: package.json changed (new dependency?)" });
   if (has("perf-optimizer"))
-    needs.push({ any: ["benchmark"], why: "policy: perf" }, { any: ["reviewer"], why: "policy: perf" });
-  if (has("cms-writer")) needs.push({ any: ["deterministic", "qa"], why: "policy: CMS data needs a render check" });
+    needs.push(
+      { any: ["benchmark"], why: "policy: perf" },
+      { any: ["reviewer"], why: "policy: perf" },
+    );
+  if (has("cms-writer"))
+    needs.push({ any: ["deterministic", "qa"], why: "policy: CMS data needs a render check" });
   return { needs, logic, lines };
 }
 
@@ -104,8 +113,10 @@ export function recorded(step: string, g: Json): boolean {
   const q = g.qa && typeof g.qa === "object" ? g.qa : null;
   if (step === "reviewer") return g.review === "approved";
   if (step === "security") return g.security === "approved";
-  if (step === "qa") return g.qa === "identical" || (!!q && q.mode !== "deterministic" && q.verdict === "identical");
-  if (step === "deterministic") return !!q && q.mode === "deterministic" && q.verdict === "identical";
+  if (step === "qa")
+    return g.qa === "identical" || (!!q && q.mode !== "deterministic" && q.verdict === "identical");
+  if (step === "deterministic")
+    return !!q && q.mode === "deterministic" && q.verdict === "identical";
   return PASSED.test(String(g.steps?.[step] ?? ""));
 }
 
@@ -114,7 +125,8 @@ function findGate(state: Json | null, pr: string): Json | null {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
     if (v[pr] && typeof v[pr] === "object") return v[pr];
     if (String(v.pr) === pr) return v;
-    for (const g of Object.values(v) as Json[]) if (g && typeof g === "object" && String(g.pr) === pr) return g;
+    for (const g of Object.values(v) as Json[])
+      if (g && typeof g === "object" && String(g.pr) === pr) return g;
   }
   return null;
 }
@@ -135,10 +147,25 @@ export interface RouteCheckOptions {
   json?: boolean;
 }
 
+function headOf(pr: string): string | undefined {
+  try {
+    const out = execFileSync("gh", ["pr", "view", pr, "--json", "headRefOid"], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    const sha = (JSON.parse(out) as { headRefOid?: unknown }).headRefOid;
+    return typeof sha === "string" && sha ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function routeCheckCommand(opts: RouteCheckOptions): number {
   const dir = resolve(opts.dir);
   const state = readJson(join(dir, "migration.json"));
-  const q = parseQueue(queueOf(dir, state)).find((c) => c.id === opts.card || c.title === opts.card);
+  const q = parseQueue(queueOf(dir, state)).find(
+    (c) => c.id === opts.card || c.title === opts.card,
+  );
   let route = q?.route;
   if (!route?.length) {
     // The route is re-emitted when a step is added: the latest `card-route` wins.
@@ -148,7 +175,9 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
         try {
           const e = JSON.parse(l);
           if (e.type === "card-route" && e.card === opts.card && Array.isArray(e.route))
-            route = e.route.map((s: unknown) => (typeof s === "string" ? { step: s } : s)).filter((s: RouteStep) => s?.step);
+            route = e.route
+              .map((s: unknown) => (typeof s === "string" ? { step: s } : s))
+              .filter((s: RouteStep) => s?.step);
         } catch {}
       }
   }
@@ -158,23 +187,42 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
     try {
       text = execFileSync("gh", ["pr", "diff", opts.pr], { encoding: "utf8", maxBuffer: 64 << 20 });
     } catch (e) {
-      console.error(chalk.red(`gh pr diff ${opts.pr} failed: ${(e as Error).message.split("\n")[0]}`));
+      console.error(
+        chalk.red(`gh pr diff ${opts.pr} failed: ${(e as Error).message.split("\n")[0]}`),
+      );
     }
   }
   const diff = parseDiff(text);
 
-  const finish = (verdict: "ok" | "missing" | "inconclusive", missing: Array<{ step: string; why: string; state: string }>, note?: string) => {
-    emitEvent(dir, "route-check", { card: opts.card, pr: opts.pr ?? null, missing: missing.map((m) => m.step), verdict });
-    if (opts.json) console.log(JSON.stringify({ card: opts.card, pr: opts.pr ?? null, verdict, missing, note }, null, 2));
+  const finish = (
+    verdict: "ok" | "missing" | "inconclusive",
+    missing: Array<{ step: string; why: string; state: string }>,
+    note?: string,
+  ) => {
+    // The head this verdict is about: the merge guard (hooks/merge-guard.mjs) only trusts an ok for the head still on the PR.
+    emitEvent(dir, "route-check", {
+      card: opts.card,
+      pr: opts.pr ?? null,
+      headSha: opts.pr ? headOf(opts.pr) : undefined,
+      missing: missing.map((m) => m.step),
+      verdict,
+    });
+    if (opts.json)
+      console.log(
+        JSON.stringify({ card: opts.card, pr: opts.pr ?? null, verdict, missing, note }, null, 2),
+      );
     else if (verdict === "ok") console.log(`${chalk.green("✓")} route ok for ${opts.card}`);
-    else if (verdict === "inconclusive") console.log(`${chalk.yellow("?")} cannot judge ${opts.card}: ${note}`);
+    else if (verdict === "inconclusive")
+      console.log(`${chalk.yellow("?")} cannot judge ${opts.card}: ${note}`);
     else for (const m of missing) console.log(`${chalk.red("✗")} ${m.step}: ${m.state} (${m.why})`);
     return verdict === "ok" ? 0 : verdict === "missing" ? 1 : 2;
   };
 
   // Nothing to judge is never "ok": a missing route or an empty diff would otherwise read as a pass.
-  if (!route?.length) return finish("inconclusive", [], "the card has no route (queue or card-route event)");
-  if (!diff.files.length) return finish("inconclusive", [], "no diff to read (pass --pr or --diff-files)");
+  if (!route?.length)
+    return finish("inconclusive", [], "the card has no route (queue or card-route event)");
+  if (!diff.files.length)
+    return finish("inconclusive", [], "no diff to read (pass --pr or --diff-files)");
 
   const budget = Number(state?.budget?.maxPrLines);
   const floor = computeFloor(diff, route, Number.isFinite(budget) && budget > 0 ? budget : 40);
@@ -182,7 +230,8 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   const missing: Array<{ step: string; why: string; state: string }> = [];
   for (const n of floor.needs) {
     const onRoute = n.any.filter((s) => route.some((r) => r.step === s));
-    if (!onRoute.length) missing.push({ step: n.any[0] as string, why: n.why, state: "not-on-route" });
+    if (!onRoute.length)
+      missing.push({ step: n.any[0] as string, why: n.why, state: "not-on-route" });
     else if (opts.pr && !onRoute.some((s) => recorded(s, gate ?? {})))
       missing.push({ step: onRoute[0] as string, why: n.why, state: "not-recorded" });
   }

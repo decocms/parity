@@ -46,6 +46,15 @@ export const PROGRESS_EVENTS = new Set([
   "resumed",
 ]);
 
+/** Same as NOT_WORK_SIGNALS in hooks/lib/loop.mjs: a refused or never-launched dispatch closes its start but is not the run moving. */
+const NOT_WORK_SIGNALS = new Set(["denied", "orphaned"]);
+/** Closes an agent-start. `agent-orphaned` is the old spelling of an orphan stop; old logs keep it. */
+export const isStop = (e: { type: string }): boolean =>
+  e.type === "agent-stop" || e.type === "agent-orphaned";
+export const isProgress = (e: { type: string; ok?: unknown; signal?: unknown }): boolean =>
+  PROGRESS_EVENTS.has(e.type) &&
+  !(e.type === "agent-stop" && e.ok === false && NOT_WORK_SIGNALS.has(String(e.signal)));
+
 // A stop that means "waiting for the owner". `blocked` is a work blocker the loop can still route around.
 const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget"]);
 const OWNER_PARKED = new Set(["parked", "hard-stop"]);
@@ -185,8 +194,10 @@ export function closeReasons(dir: string, reasons: string[], detail?: string): s
  * flight, nothing moving; opened by `parity watch`) closes the same way: only evidence of movement ends it.
  */
 export function settleWaitingOwner(dir: string, events = readEvents(dir)): void {
-  for (const h of openHalts(events).filter((x) => x.reason === "waiting-owner" || x.reason === "stuck")) {
-    const p = events.slice(h.idx + 1).find((e) => PROGRESS_EVENTS.has(e.type));
+  for (const h of openHalts(events).filter(
+    (x) => x.reason === "waiting-owner" || x.reason === "stuck",
+  )) {
+    const p = events.slice(h.idx + 1).find(isProgress);
     if (p) endHalt(dir, h, undefined, Date.parse(p.ts));
   }
 }
@@ -199,7 +210,7 @@ export function afterEmit(dir: string, type: string, data: Record<string, unknow
       (type === "loop-stop" && OWNER_LOOP_STOPS.has(String(data.reason))) ||
       (type === "run-parked" && OWNER_PARKED.has(String(data.reason)));
     if (owner) startHalt(dir, "waiting-owner", { detail: `${type}: ${data.reason}` });
-    else if (PROGRESS_EVENTS.has(type)) settleWaitingOwner(dir);
+    else if (isProgress({ type, ...data })) settleWaitingOwner(dir);
   } catch {
     /* fail open */
   }

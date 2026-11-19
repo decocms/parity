@@ -14,7 +14,7 @@
 // A guess; tune it with `parity timeline`'s orchestrator context block. For scale: a
 // brand-new session with this plugin loaded already enters its first turn at ~46k
 // (measured, Claude Code 2.1.326), so that is the floor a restart returns to.
-import { liveAgent } from "./loop.mjs";
+import { isStop, liveAgent } from "./loop.mjs";
 
 export const DEFAULT_CONTEXT_TOKENS = 150000;
 export const MODES = ["round", "context", "off"];
@@ -59,7 +59,7 @@ export function agentsInFlight(events, sessionId, now = Date.now()) {
       if (liveAgent(e, sessionId, now)) open.set(e.id, null);
     } else if (e.type === "agent-backgrounded" && e.id && open.has(e.id)) {
       open.set(e.id, e.agentId ?? null);
-    } else if (e.type === "agent-stop" || e.type === "agent-orphaned") {
+    } else if (isStop(e)) {
       if (e.id) open.delete(e.id);
       if (e.agentId) for (const [id, a] of open) if (a === e.agentId) open.delete(id);
     }
