@@ -119,6 +119,10 @@ parity-extract/
 `parity section`'s `gatherSide` (`src/engine/section-capture.ts`):
 `captureSectionArtifacts` (HTML + computed styles + optional CSS source)
 and `captureSectionScreenshot` (full-page screenshot cropped to a
-selector's bounding box, preserving page-level CSS context). `section`
+selector's bounding box, preserving page-level CSS context). A target whose top is covered by a
+fixed/sticky element after the shot (a header the browser's own scroll
+slid it under) is re-shot with that cover hidden for the one frame; if
+something still covers it, the call returns an `obscured` error instead of
+a PNG of the cover. `section`
 and `fix` are unchanged — they still run prod×cand diffs — `extract` is
 purely additive.
