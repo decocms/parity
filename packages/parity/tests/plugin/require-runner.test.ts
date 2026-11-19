@@ -204,12 +204,23 @@ describe("require-runner: nothing may block the shell forever", () => {
       "python3 -m http.server 8000",
       "until [ $(curl -s -o /dev/null -w '%{http_code}' http://localhost:4810/) = \"200\" ]; do sleep 2; done",
       "while ! nc -z localhost 4810; do sleep 1; done",
+      "until [ -n \"$(grep -c . /tmp/task.out)\" ] && [ $(grep -cE '^(prod|v7|cand)' /tmp/task.out) -eq 0 ]; do sleep 5; done",
+      "bash -c 'until [ -s /tmp/out ]; do sleep 2; done'",
+      "sh -c \"while [ ! -f /tmp/done ]; do sleep 1; done\"",
+      "echo start && until test -f /tmp/x; do sleep 1; done",
+      "while true; do sleep 60; done",
+      "sleep infinity",
+      "tail -f .parity/jobs/p.log",
+      "tail -F app.log",
+      "bash -c 'tail -f app.log'",
+      "wait $!",
+      "bash -c 'sleep 1 & wait $!'",
     ];
     expect(bad.length).toBeGreaterThan(5);
     for (const cmd of bad) {
       const { denied, stdout } = run(cmd);
       expect(denied, cmd).toBe(true);
-      expect(stdout, cmd).toMatch(/detached|Bound it/);
+      expect(stdout, cmd).toMatch(/detached|Bound it|no bound/);
     }
   });
 
@@ -225,6 +236,18 @@ describe("require-runner: nothing may block the shell forever", () => {
       "while read l; do echo $l; done < list.txt",
       "i=0; while [ $i -lt 5 ]; do i=$((i+1)); done",
       "grep -rn 'vite preview' docs",
+      "timeout 120 bash -c 'until [ -s /tmp/out ]; do sleep 2; done'",
+      "for i in $(seq 60); do [ -s /tmp/out ] && break; sleep 2; done",
+      "while IFS= read -r l; do echo \"$l\"; done < list.txt",
+      "git log --format=%H | while read sha; do echo $sha; done",
+      "i=0; until [ -s /tmp/out ] || [ $i -ge 30 ]; do i=$((i+1)); sleep 2; done",
+      "for f in a b; do echo $f; done",
+      "timeout 30 tail -f app.log",
+      "tail -f app.log &",
+      "tail -n 50 app.log",
+      "sleep 5",
+      "echo \"wait for it\"",
+      "git commit -m 'until we wait, tail -f is fine'",
     ])
       expect(run(cmd).denied, cmd).toBe(false);
   });

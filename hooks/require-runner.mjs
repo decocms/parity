@@ -101,10 +101,24 @@ function isServer(words) {
 function blocksForever(cmd) {
   const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/[0-9]*>&[0-9-]|&>/g, " ");
   const hasTimeout = /\btimeout\b/.test(bare);
-  // `until curl …; do sleep 2; done` against a server that never came up stalled a run 4.5 h.
-  for (const m of bare.matchAll(/\b(until|while)\b([^;\n]*)[;\n]\s*do\b/g)) {
-    if (!hasTimeout && /curl|wget|\bnc\b|lsof|\/dev\/tcp|\btrue\b|^\s*:\s*$/.test(m[2]) && !/-lt|-le|SECONDS/.test(m[2]))
-      return "an unbounded `until`/`while` wait loop never ends if what it waits for never happens. Bound it: `timeout 60 bash -c 'until curl -sf http://localhost:PORT/; do sleep 2; done'`, and report failure when it times out";
+  // ANY `until`/`while` loop needs a bound: one that waits on a background task's output sat 1h20 on a
+  // run (the curl-only rule missed it). Read from the RAW command so a `bash -c '…'` body is seen too.
+  // Allowed: `timeout` anywhere, a counter/clock in the condition, `while read` (finite input).
+  // ponytail: `timeout` anywhere in the command counts for every loop in it.
+  if (!hasTimeout)
+    for (const m of cmd.matchAll(/\b(until|while)\b([^\n]*?)(?:;|\n)\s*do\b/g)) {
+      const cond = m[2];
+      if (/^\s*(IFS=\S*\s+)?read\b/.test(cond) || /-lt\b|-le\b|-gt\b|-ge\b|\bSECONDS\b|\bseq\b/.test(cond)) continue;
+      return "an unbounded `until`/`while` loop never ends if what it waits for never happens. Bound it: `timeout 120 bash -c 'until <cond>; do sleep 2; done'` (or a counter: `for i in $(seq 60); do <cond> && break; sleep 2; done`), and report failure when it times out. To wait for a background task's output use the Task tool's own mechanism, never an open-ended loop";
+    }
+  // Other open-ended waits, in the command or in a `bash -c '…'` body. A trailing `&` backgrounds them.
+  if (!hasTimeout) {
+    const bodies = [bare, ...[...cmd.matchAll(/\b(?:ba|z)?sh\s+-c\s+(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g)].map((m) => m[1] ?? m[2])];
+    for (const body of bodies)
+      for (const m of body.matchAll(/(?:^|[;&|\n(])\s*(sleep\s+infinity|tail\s+(?:-\w*[fF]\w*|--follow)\b|wait)\b[^;&|\n]*/g)) {
+        if (body[m.index + m[0].length] === "&" && body[m.index + m[0].length + 1] !== "&") continue;
+        return `\`${m[0].replace(/^[;&|\n(\s]+/, "").trim()}\` waits with no bound. Wrap it: \`timeout 120 <cmd>\`; for a background task's result use the Task tool's own mechanism`;
+      }
   }
   const parts = bare.split(/(&&|\|\||;|\n|&)/);
   for (let i = 0; i < parts.length; i += 2) {

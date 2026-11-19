@@ -344,3 +344,5 @@ When the choice is irreversible, outward-facing, or the playbooks say the user d
 as `"blocked": "<question | options | what it blocks>"` (or the `needs_decision` / status
 field this agent already has), finish whatever does not depend on it, and stop. The
 orchestrator parks it in `.parity/questions.jsonl`; you never contact the user.
+
+Wait for a background task's output with the Task tool's own mechanism or a bounded loop (`timeout 120 bash -c 'until …; do sleep 2; done'`), never an open-ended `until`/`while`, `sleep infinity`, `tail -f` or bare `wait` (the hook denies them).
