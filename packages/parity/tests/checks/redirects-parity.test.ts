@@ -27,6 +27,14 @@ describe("redirectsParity", () => {
       expect(r.summary).toMatch(/^1 redirect/);
     });
 
+    it("false-positive fixture: a 302 on prod and a 307 on cand (deco v8) to the same path is clean", () => {
+      // The hop status is not captured on purpose of this fixture: v7 answers a temporary rule 302,
+      // v8 answers 307, and only the landing path may be compared.
+      const r = run([hop("prod", "/temp-old", "/temp")], [hop("cand", "/temp-old", "/temp")]);
+      expect(r.status).toBe("pass");
+      expect(r.summary).toMatch(/^1 redirect/);
+    });
+
     it("fails when prod redirects and the candidate serves the old path itself", () => {
       const r = run([hop("prod", "/sale-old", "/sale")], [hop("cand", "/sale-old", "/sale-old")]);
       expect(r.status).toBe("fail");

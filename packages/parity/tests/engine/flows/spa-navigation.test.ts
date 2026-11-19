@@ -100,3 +100,30 @@ describe("computeSectionParityRegression", () => {
     expect(r.regression).toBe(true);
   });
 });
+
+describe("computeSectionParityRegression on a deco v8 candidate", () => {
+  // v8 makes no /deco/render request, so both network lists are empty on every load. The DOM
+  // markers are the signal, and equal counts must not read as a regression.
+  it("no network sections on either side: judges by DOM and finds equal counts clean", () => {
+    const r = computeSectionParityRegression({
+      f5NetworkSections: [],
+      spaNetworkSections: [],
+      f5DomCount: 6,
+      spaDomCount: 6,
+    });
+    expect(r.signalSource).toBe("dom");
+    expect(r.f5Signal).toBe(6);
+    expect(r.regression).toBe(false);
+  });
+
+  it("floor: the same shape still flags a real section drop", () => {
+    expect(
+      computeSectionParityRegression({
+        f5NetworkSections: [],
+        spaNetworkSections: [],
+        f5DomCount: 6,
+        spaDomCount: 3,
+      }).regression,
+    ).toBe(true);
+  });
+});
