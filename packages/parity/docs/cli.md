@@ -1170,7 +1170,7 @@ Totals print how many events they come from.
 | --- | --- |
 | `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
-| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit` |
 
@@ -1188,6 +1188,14 @@ path in `agent-start` is stored with `~` for the home dir. A run whose transcrip
 `not measured`, not 0; the orchestrator's own usage is the main transcript inside the log's window.
 The per-tool figures are an ESTIMATE of what entered the context (result text length / 4), not billed
 tokens. Cost is printed only with `--prices` (currency per million tokens, per model).
+
+**Scripts and declared gaps.** `gaps` (text block "Scripts agents wrote") counts, per agent type, the
+Bash calls in the runs' transcripts that ran a hand-written script (`node|bun|tsx|python <file>`, or a
+heredoc into an interpreter; `node -e` and `bun run <package-script>` do not count) and lists the
+`probeGap` each agent declared in its `PARITY_RESULT`. `withoutGap` is the number of runs that wrote a
+script and declared nothing: the CLI limit they hit went unreported. Runs whose transcript was not read
+are excluded from the counts (`measured/runs`), never counted as zero scripts. This is the material for
+a gap issue.
 
 **Orchestrator context.** The "context entering each run" table covers subagents only. The
 orchestrator (main thread) has its own block, text and JSON (`orchestratorContext`): the input

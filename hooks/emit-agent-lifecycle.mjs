@@ -64,7 +64,12 @@ function result(text) {
     try {
       const r = JSON.parse(m[1]);
       const ok = typeof r.ok === "boolean" ? r.ok : typeof r.approved === "boolean" ? r.approved : undefined;
-      return { ok, signal: str(r.signal) ? brief(r.signal, 160) : undefined };
+      return {
+        ok,
+        signal: str(r.signal) ? brief(r.signal, 160) : undefined,
+        // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
+        probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
+      };
     } catch {
       return {};
     }
