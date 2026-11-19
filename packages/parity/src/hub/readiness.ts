@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
@@ -181,6 +181,16 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   // 9. parked questions
   const open = readQuestions(dir).filter((q) => q.status === "open");
   add({ id: "questions", label: siteWide("Nenhuma pergunta parada"), status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
+
+  // 9b. merges the route policy never judged: the merge guard could not read a verdict (no route, no gate record).
+  // Shown only when it happened: an absent item is "nothing unenforced", never a pass the run earned.
+  const unenforced = new Set<string>();
+  try {
+    for (const l of readFileSync(join(dir, "events.jsonl"), "utf8").split("\n"))
+      if (l.includes('"route-check-unenforced"')) unenforced.add(String(JSON.parse(l).pr));
+  } catch {}
+  if (unenforced.size)
+    add({ id: "route-unenforced", label: siteWide("Merges sem route check"), status: "fail", detail: `PR ${[...unenforced].map((n) => `#${n}`).join(", ")} entraram sem a política de rota avaliada (sem rota nem gates registrados)` });
 
   // 10. source drift reconciled since the last measurement
   const reports = (() => {

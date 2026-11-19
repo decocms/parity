@@ -68,6 +68,10 @@ describe("merge guard (PreToolUse Bash)", () => {
     expect(run(`gh pr merge 107 --squash ${M}`, [ok("107", "missing")])).toBeUndefined();
     expect(run(`gh pr merge 107 --squash ${M}`, [ok("107"), ok("107", "inconclusive")])).toBeUndefined();
   });
+  it("an inconclusive route check is no decision but leaves a route-check-unenforced event", () => {
+    expect(run(`gh pr merge 107 --squash ${M}`, [], undefined, { code: 2, out: { verdict: "inconclusive", note: "n" } })).toBeUndefined();
+    expect(last.events).toContainEqual(expect.objectContaining({ type: "route-check-unenforced", pr: 107 }));
+  });
   it("gives no decision when the PR does not target the run's base branch, or is not open", () => {
     expect(run(`gh pr merge 107 ${M}`, [ok("107")], { state: "OPEN", baseRefName: "main", headRefOid: SHA })).toBeUndefined();
     expect(run(`gh pr merge 107 ${M}`, [ok("107")], { state: "MERGED", baseRefName: "v8", headRefOid: SHA })).toBeUndefined();

@@ -13,13 +13,13 @@
 //   - `--repo <state.target.repo>` is explicit (gh would otherwise merge PR <n> of the cwd's repo); missing is denied with the exact command
 //   - the latest `route-check` event for PR <n> is ok for the PR's current head; if there is none the hook RUNS
 //     `parity route check --repo <target.repo>` and re-reads the event it wrote: exit 0 with an ok event for the
-//     current head allows, a `missing` verdict (exit 1 + JSON) denies with the list, anything else gives no decision
+//     current head allows, a `missing` verdict (exit 1 + JSON) denies with the list, anything else gives no decision (an `inconclusive` one also emits `route-check-unenforced`, so the merge is visible in the hub)
 //   - GitHub says PR <n> is OPEN and its base is state.target.branch
 // `--admin` and `--auto` are denied outright: one bypasses the gates, the other defers the merge
 // to checks this run did not look at. Fails open to "no decision", never to allow.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { activeMigration } from "./lib/state.mjs";
 
@@ -123,7 +123,14 @@ if (!checked()) {
   }
   // Exit 0 is not enough: the event it wrote must be ok for the head that is on the PR now (a push in between,
   // or an event without headSha, says nothing about what would merge).
-  if (r.status !== 0 || !checked()) defer(); // exit 2, other exit 1, a timeout or no `parity` on PATH: no decision, never an allow
+  if (r.status !== 0 || !checked()) {
+    // Inconclusive means the policy judged nothing; the merge may still go through the normal flow, but not unseen.
+    if (parsed?.verdict === "inconclusive")
+      try {
+        appendFileSync(join(dirname(active.file), "events.jsonl"), `${JSON.stringify({ ts: new Date().toISOString(), type: "route-check-unenforced", pr: Number(n), note: parsed.note })}\n`);
+      } catch {}
+    defer();
+  } // exit 2, other exit 1, a timeout or no `parity` on PATH: no decision, never an allow
 }
 
 out("allow", `parity merge guard: route-check ok for PR #${n} and it targets ${base} of ${repo}.`);

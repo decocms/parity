@@ -36,6 +36,13 @@ describe("readiness", () => {
   });
   afterEach(() => tmp.cleanup());
 
+  it("a merge the route policy never judged shows as a failing item, and only then", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
+    expect(status(readiness(dir), "route-unenforced")).toBeUndefined();
+    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ type: "route-check-unenforced", pr: 117 })}\n`);
+    expect(status(readiness(dir), "route-unenforced")).toBe("fail");
+  });
+
   it("empty queue and no measurement is NOT ready, and never reads as a pass", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
     const r = readiness(dir);
