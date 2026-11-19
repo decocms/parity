@@ -10,6 +10,7 @@ import {
   missedFloors,
   normalizeAgentIssue,
   selectSweepFlows,
+  splitFlowsByProfile,
 } from "../../src/commands/sweep.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -40,6 +41,25 @@ describe("selectSweepFlows", () => {
     expect(selectSweepFlows({ checkout: { enabled: true } }, creds)).toContain("checkout");
     expect(selectSweepFlows({ login: { enabled: false } }, creds)).not.toContain("login");
     expect(selectSweepFlows({}, creds, { skipAdversarial: true })).not.toContain("adversarial");
+  });
+});
+
+describe("splitFlowsByProfile", () => {
+  const all = selectSweepFlows({ checkout: { enabled: true } }, {});
+
+  it("content site: store flows are skipped WITH a reason, the rest still runs", () => {
+    const { run, skipped } = splitFlowsByProfile(all, "content");
+    expect(skipped.length).toBeGreaterThan(0); // floor: something was actually skipped
+    for (const f of ["plp", "pdp", "purchase-journey", "search", "checkout", "login", "account-area"]) {
+      expect(run).not.toContain(f);
+      expect(skipped.find((s) => s.flow === f)?.reason).toMatch(/content/);
+    }
+    expect(run).toEqual(expect.arrayContaining(["homepage", "spa-navigation", "adversarial"]));
+    expect(run.length + skipped.length).toBe(all.length); // nothing vanishes unaccounted
+  });
+
+  it("FALSE POSITIVE: a store keeps every flow and reports no skip", () => {
+    expect(splitFlowsByProfile(all, "commerce")).toEqual({ run: all, skipped: [] });
   });
 });
 

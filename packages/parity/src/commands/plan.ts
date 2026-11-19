@@ -16,7 +16,9 @@ import {
   studioConfigFromEnv,
   syncBoardToStudio,
 } from "../board/studio.ts";
+import { classifyPath } from "../engine/sitemap-discover.ts";
 import { emitStatusChange } from "../events.ts";
+import { decidePageKind } from "../migrate/routes.ts";
 import {
   type Board,
   type ComponentStatus,
@@ -24,6 +26,7 @@ import {
   type PageColumn,
   type PageStatus,
   type ScopeConflict,
+  addPlanPage,
   key,
   loadPlan,
   mergePlanDecisions,
@@ -149,6 +152,59 @@ export function planSetPageStatusCommand(dir: string, path: string, status: stri
     to: status,
   });
   console.log(`${chalk.green("✓")} ${page.path} → ${status}`);
+  return 0;
+}
+
+/**
+ * `parity plan add-page <path>` — put a page the capture missed into the plan. Without it the only
+ * way to extend a plan was a re-capture, which can miss the same pages again. The kind is decided
+ * the way capture decides it (URL shape, demoted to `other` on a content site) unless `--kind` says
+ * otherwise; an explicit kind is a decision and is recorded as one.
+ */
+export function planAddPageCommand(dir: string, rawPath: string, opts: { kind?: string }): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  let path: string;
+  try {
+    // A full URL is accepted, but only for this site: a page from another origin is not a page of
+    // this plan.
+    const u = new URL(rawPath, plan.url);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) && u.origin !== new URL(plan.url).origin) {
+      console.error(chalk.red(`${rawPath} is not on ${new URL(plan.url).origin}`));
+      return 1;
+    }
+    path = u.pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    console.error(chalk.red(`Invalid page path "${rawPath}"`));
+    return 1;
+  }
+  const kind = opts.kind?.trim();
+  if (opts.kind !== undefined && !kind) {
+    console.error(chalk.red("--kind is empty"));
+    return 2;
+  }
+  const decided = kind
+    ? { kind, evidence: `kind set with plan add-page --kind ${kind}` }
+    : decidePageKind(
+        path,
+        plan.discovery?.siteProfile ?? "commerce",
+        plan.discovery?.profileEvidence ?? "plan has no recorded site profile",
+      );
+  const { page, added } = addPlanPage(plan, {
+    path,
+    kind: decided.kind,
+    kindEvidence: `added by plan add-page; ${decided.evidence}`,
+  });
+  if (!added) {
+    console.log(`${chalk.yellow("=")} ${page.path} is already in the plan (${page.kind}, ${page.status ?? "pending"}) — left as is`);
+    return 0;
+  }
+  savePlan(dir, plan);
+  emitStatusChange(dir, { kind: "page", name: page.path, from: null, to: "pending" });
+  console.log(`${chalk.green("+")} ${page.path} added as ${page.kind} (pending; no components recorded — capture it to fill them)`);
   return 0;
 }
 

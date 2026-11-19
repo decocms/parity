@@ -577,6 +577,17 @@ Each `pages[]` row also carries a `status`, flipped via
   code-complete is not page-complete.
 - `done` — code AND content live. `skipped` — intentionally out of scope.
 
+`parity plan add-page <path> [--kind <kind>] [--dir <dir>]` puts a page the capture missed into the
+plan, so extending a plan does not need a re-capture that may miss it again. It **merges**: a path
+already in the plan (`/blog`, `blog`, `/blog/` and the full same-origin URL are the same row) is
+left untouched, with its status, kind and components. A new row is `pending` with no `components`
+(unknown, not none); its kind is decided the way capture decides it (URL shape, never a storefront
+kind on a `content` plan) unless `--kind` is given, and `kindEvidence` records which.
+
+On a site classified `content` (no commerce marker), `parity capture` never auto-samples a PLP or
+PDP: `category-auto` / `pdp-auto` are skipped (recorded in `discovery.autoPages.skipped`), and
+every path in `--pages` is captured as given.
+
 Each `pages[]` row also carries `components[]` — the component names the capture
 saw on that page. This is what turns a flat component list into per-page work;
 without it there is no answer to "what is left on the PDP?". Plans written before

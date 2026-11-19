@@ -11,7 +11,9 @@ import {
   CARD_BODY_MAX,
   type SweepRunInfo,
   fileSweepCards,
+  filedCardBody,
   issueCardBody,
+  issueFingerprint,
   issueCardTitle,
   lintSummary,
   planCards,
@@ -156,6 +158,69 @@ describe("selectIssues / planCards", () => {
     const plan = planCards([open, closed, fresh], board, run);
     expect(plan.map((p) => p.action)).toEqual(["update", "regression", "create"]);
     expect(plan[1]!.title).toContain("(regressão 2026-10)");
+  });
+});
+
+describe("planCards: decisions and identity across sweeps", () => {
+  const withBody = (t: StudioTask, i: Issue, r = run): StudioTask => ({
+    ...t,
+    description: filedCardBody(i, r),
+  });
+
+  it("an ARCHIVED card is a decision: skipped with a reason, never re-filed as a regression", () => {
+    const i = issue({ summary: "[desktop] menu-links: categoria vazia", page: "/especialidades" });
+    const plan = planCards([i], [task(issueCardTitle(i), "archived", 3)], run);
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({ action: "skip" });
+    expect(plan[0]!.reason).toMatch(/archived/);
+  });
+
+  it("FALSE POSITIVE: done/merged is still a regression (fixed, then it came back)", () => {
+    const i = issue({ summary: "[desktop] was fixed", page: "/b" });
+    for (const status of ["done", "merged"]) {
+      expect(planCards([i], [task(issueCardTitle(i), status, 3)], run)[0]!.action).toBe(
+        "regression",
+      );
+    }
+  });
+
+  it("a card whose title moved (CLS value changed) is UPDATED by fingerprint, not duplicated", () => {
+    const before = issue({ check: "cls", summary: "[mobile] CLS 0.31 em /sobre", page: "/sobre" });
+    const now = issue({ check: "cls", summary: "[mobile] CLS 0.28 em /sobre", page: "/sobre" });
+    expect(issueCardTitle(before)).not.toBe(issueCardTitle(now)); // the premise
+    const board = [withBody(task(issueCardTitle(before), "todo", 4), before)];
+    const plan = planCards([now], board, run);
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({ action: "update" });
+    expect(plan[0]!.existing!.id).toBe("board_4");
+  });
+
+  it("an archived card is also found by fingerprint after its title moved", () => {
+    const before = issue({ check: "cls", summary: "[mobile] CLS 0.31 em /sobre", page: "/sobre" });
+    const now = issue({ check: "cls", summary: "[mobile] CLS 0.28 em /sobre", page: "/sobre" });
+    const board = [withBody(task(issueCardTitle(before), "archived", 4), before)];
+    expect(planCards([now], board, run)[0]!.action).toBe("skip");
+  });
+
+  it("a same-titled card of ANOTHER host is not our earlier card (no cross-site regression)", () => {
+    const i = issue({ summary: "[desktop] canonical ausente", page: "/" });
+    const other = { ...run, url: "https://other.example/" };
+    const board = [withBody(task(issueCardTitle(i), "done", 9), i, other)];
+    const plan = planCards([i], board, run);
+    expect(plan[0]!.action).toBe("create");
+  });
+
+  it("legacy cards without a marker still match by title", () => {
+    const i = issue({ summary: "[desktop] still open", page: "/a" });
+    expect(planCards([i], [task(issueCardTitle(i), "todo", 1)], run)[0]!.action).toBe("update");
+  });
+
+  it("fingerprint ignores measurements and viewport but not host or page", () => {
+    const a = issue({ summary: "[mobile] LCP 4.2 s", page: "/a" });
+    const b = issue({ summary: "[desktop] LCP 3.9 s", page: "/a" });
+    expect(issueFingerprint(a, "x.test")).toBe(issueFingerprint(b, "x.test"));
+    expect(issueFingerprint(a, "y.test")).not.toBe(issueFingerprint(a, "x.test"));
+    expect(issueFingerprint({ ...a, page: "/b" }, "x.test")).not.toBe(issueFingerprint(a, "x.test"));
   });
 });
 

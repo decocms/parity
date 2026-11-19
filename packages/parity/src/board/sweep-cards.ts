@@ -8,10 +8,11 @@
  *
  * Recurrence is spelled out rather than silently merged: a card that already exists and is still
  * open gets its description refreshed and a `[parity]` comment naming the month; one that was
- * closed gets a NEW card with a "regressão" suffix, because "fixed and came back" is a different
- * piece of work from "still open".
+ * done/merged gets a NEW card with a "regressão" suffix, because "fixed and came back" is a
+ * different piece of work from "still open". An archived card is a decision and is never re-filed.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { Issue } from "../types/schema.ts";
 import {
@@ -28,7 +29,34 @@ import {
 const QA_PREFIX = "[QA]";
 /** A body longer than this links to the report instead of carrying it (skills/board-task-writing). */
 export const CARD_BODY_MAX = 1200;
-const CLOSED = new Set(["done", "archived", "merged"]);
+/** Closed because the work was done: a finding that comes back is a regression. */
+const CLOSED = new Set(["done", "merged"]);
+/**
+ * Closed without a fix: a person looked and decided (not applicable, as-is, won't do). Filing the
+ * finding again as a "regression" re-opens a question that was answered, so it is skipped.
+ */
+const DECLINED = new Set(["archived"]);
+
+/** Marker in a card body tying it to one defect on one host, so a retitled card is still found. */
+const FP_MARKER = /<!--\s*parity-sweep fp=([0-9a-f]+) host=(\S+?)\s*-->/;
+
+/**
+ * Identity of a finding across sweeps: host + the defect (`issueKey`, numbers blanked) + the page.
+ * Titles carry the raw numbers ("CLS 0.31" one month, "0.28" the next) and the page, so title
+ * matching opened a duplicate every time a measurement moved; and with no host in the title a card
+ * of another site with the same words was taken for "our" earlier card.
+ */
+export function issueFingerprint(issue: Issue, host: string): string {
+  return createHash("sha1")
+    .update(`${host}|${issueKey(issue)}|${pageOf(issue)}`)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+function markerOf(t: StudioTask): { fp: string; host: string } | null {
+  const m = FP_MARKER.exec(t.description ?? "");
+  return m ? { fp: m[1]!, host: m[2]! } : null;
+}
 const SEVERITY_RANK: Record<Issue["severity"], number> = {
   critical: 0,
   high: 1,
@@ -150,6 +178,16 @@ export function lintSummary(issue: Issue): string[] {
 
 export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
   return capBody(issue, run) + specSection(issue, run);
+}
+
+/**
+ * The body as filed: the text plus the fingerprint marker. Kept out of `issueCardBody` because that
+ * is what the body cap is measured on, and the marker is machinery for the next sweep, not text
+ * for the owner.
+ */
+export function filedCardBody(issue: Issue, run: SweepRunInfo): string {
+  const host = hostOf(run.url);
+  return `${issueCardBody(issue, run)}\n\n<!-- parity-sweep fp=${issueFingerprint(issue, host)} host=${host} -->`;
 }
 
 function capBody(issue: Issue, run: SweepRunInfo): string {
@@ -343,6 +381,8 @@ export interface FilePlanEntry {
   body?: string;
   issue?: Issue;
   existing?: StudioTask;
+  /** Why a `skip` was skipped (an earlier decision, or the card already exists). */
+  reason?: string;
   /** `lintSummary` findings; shown in the dry run and read by the card-reviewer, never filed. */
   warnings?: string[];
 }
@@ -378,6 +418,10 @@ function issueKey(issue: Issue): string {
     .replace(/\d+(\.\d+)?\s*(MB|KB|ms|%)/gi, "#")
     .replace(/\b\d+\.\d+\b/g, "#");
   return `${issue.check}|${summary.toLowerCase().slice(0, 160)}`;
+}
+
+function isClosed(t: StudioTask): boolean {
+  return CLOSED.has(t.status) || DECLINED.has(t.status);
 }
 
 /**
@@ -435,6 +479,15 @@ export function planCards(
   run: SweepRunInfo,
 ): FilePlanEntry[] {
   const byTitle = new Map(existing.map((t) => [t.title, t]));
+  const host = hostOf(run.url);
+  // This host's cards by fingerprint; an open card wins over a closed one for the same defect.
+  const byFp = new Map<string, StudioTask>();
+  for (const t of existing) {
+    const m = markerOf(t);
+    if (!m || m.host !== host) continue;
+    const prev = byFp.get(m.fp);
+    if (!prev || (isClosed(prev) && !isClosed(t))) byFp.set(m.fp, t);
+  }
   const month = monthOf(run.timestamp);
   const entries: FilePlanEntry[] = [];
   const planned = new Set<string>();
@@ -445,9 +498,26 @@ export function planCards(
     // Two findings can collapse onto one title (truncation); the board must still get one card.
     if (planned.has(title)) continue;
     planned.add(title);
-    const found = byTitle.get(title);
+    // Fingerprint first. A title match is only trusted when the card is not marked as another
+    // host's: unmarked cards predate the marker and keep matching by title.
+    const byTitleHit = byTitle.get(title);
+    const titleMark = byTitleHit ? markerOf(byTitleHit) : null;
+    const found =
+      byFp.get(issueFingerprint(issue, host)) ??
+      (byTitleHit && (!titleMark || titleMark.host === host) ? byTitleHit : undefined);
     if (!found) {
       entries.push({ action: "create", title, issue, ...warnings });
+      continue;
+    }
+    if (DECLINED.has(found.status)) {
+      entries.push({
+        action: "skip",
+        title: found.title,
+        issue,
+        existing: found,
+        reason: `card ${found.title} was archived (a decision); not re-filed`,
+        ...warnings,
+      });
       continue;
     }
     if (CLOSED.has(found.status)) {
@@ -530,7 +600,7 @@ export async function fileSweepCards(
       result.skipped += 1;
       continue;
     }
-    const body = issueCardBody(e.issue!, run);
+    const body = filedCardBody(e.issue!, run);
     e.body = body;
     if (opts.dryRun) {
       if (e.action === "create") result.created += 1;

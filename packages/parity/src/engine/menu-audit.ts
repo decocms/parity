@@ -237,7 +237,13 @@ export async function probeMenuLinks(
  * Visits → the issues that are facts. Whether a working page is the RIGHT page for its label is
  * the sweeper's call (see menu-links.json). Pure, exported for the test.
  */
-export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
+export function menuLinkIssues(
+  visits: MenuLinkVisit[],
+  // A page with filters and no product links is an empty category only on a store; on a content
+  // site it is a list of specialties or posts. Broken links and soft 404s hold on any site.
+  opts: { store?: boolean } = {},
+): Issue[] {
+  const store = opts.store ?? true;
   const issues: Issue[] = [];
   for (const v of visits) {
     const path = new URL(v.link.href).pathname;
@@ -291,7 +297,7 @@ export function menuLinkIssues(visits: MenuLinkVisit[]): Issue[] {
     }
     const institutional = MENU_JUNK.test(`${label} ${path}`);
     if (institutional) continue;
-    if (v.listingUi && v.products === 0) {
+    if (store && v.listingUi && v.products === 0) {
       issues.push({
         ...base,
         id: `sweep:menu:${path}:empty`,

@@ -719,6 +719,27 @@ function findPage(plan: MigrationPlan, path: string): PlanPage | null {
   );
 }
 
+/**
+ * Add a page the capture missed. MERGE only: a path already in the plan (under the same lenient
+ * match every page command uses) is returned untouched, because the existing row carries decisions
+ * and component edges no re-add can reproduce. Components stay absent = "unknown", not "none".
+ */
+export function addPlanPage(
+  plan: MigrationPlan,
+  input: { path: string; kind?: string; kindEvidence?: string },
+): { page: PlanPage; added: boolean } {
+  const existing = findPage(plan, input.path);
+  if (existing) return { page: existing, added: false };
+  const page: PlanPage = {
+    path: input.path,
+    kind: input.kind ?? "other",
+    ...(input.kindEvidence ? { kindEvidence: input.kindEvidence } : {}),
+    status: "pending",
+  };
+  plan.pages.push(page);
+  return { page, added: true };
+}
+
 /** Remember which card mirrors a page. Returns the page, or null when the path is unknown. */
 export function setPageBoardItemId(
   plan: MigrationPlan,

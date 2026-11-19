@@ -42,6 +42,22 @@ describe("menuLinkIssues", () => {
     ]);
   });
 
+  it("content site: a listing page with no product links is not an empty category; a broken link still is a finding", () => {
+    const visits = [
+      visit({ text: "Especialidades", path: "/especialidades", products: 0 }),
+      visit({ text: "Blog", path: "/blog", status: 404 }),
+    ];
+    expect(visits).toHaveLength(2); // floor: the fixture is in this file, but say what is compared
+    expect(menuLinkIssues(visits, { store: false }).map((i) => i.id)).toEqual([
+      "sweep:menu:/blog:broken",
+    ]);
+    // FALSE-POSITIVE guard runs the other way too: on a store the same page IS an empty category.
+    expect(menuLinkIssues(visits).map((i) => i.id)).toEqual([
+      "sweep:menu:/especialidades:empty",
+      "sweep:menu:/blog:broken",
+    ]);
+  });
+
   it("does not judge meaning: a working page under any label is the sweeper's call, not a finding", () => {
     const issues = menuLinkIssues([
       visit({ text: "Vestidos", path: "/vestidos", heading: "Vestidos" }),

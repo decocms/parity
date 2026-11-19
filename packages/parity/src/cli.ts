@@ -75,6 +75,7 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
+  planAddPageCommand,
   planSetPageStatusCommand,
   planSetProvenanceCommand,
   planSetReferenceCommand,
@@ -736,6 +737,22 @@ program
       )
       .action((path, status, opts) => {
         process.exit(planSetPageStatusCommand(opts.dir, path, status));
+      }),
+  )
+  .addCommand(
+    new Command("add-page")
+      .description(
+        "Add a page the capture missed to the plan (merge: a page already in the plan is left untouched). Kind comes from the URL shape, demoted to `other` on a content site, unless --kind is given.",
+      )
+      .argument("<path>", "Page path or same-origin URL, e.g. /blog or /especialidades")
+      .option("--kind <kind>", "Page kind to record (e.g. institutional, blog, plp); default: decided like capture does")
+      .option(
+        "--dir <path>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .action((path, opts) => {
+        process.exit(planAddPageCommand(opts.dir, path, { kind: opts.kind }));
       }),
   )
   .addCommand(
