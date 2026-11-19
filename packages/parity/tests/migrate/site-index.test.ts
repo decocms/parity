@@ -80,13 +80,14 @@ describe("site index", () => {
     expect(idx.legacyCandidates).toEqual(["Legacy"]);
     const plan = loadPlan(dir)!;
     expect(plan.components.find((c) => c.name === "Hero")?.reach).toBe(1);
-    // Edges are merged onto plan pages, never invented for pages the plan lacks.
+    // Edges are merged onto plan pages; pages the crawl found are added only as templates.
     expect(plan.pages.find((p) => p.path === "/a")?.components).toEqual([
       "Header",
       "Shelf",
       "Footer",
     ]);
-    expect(plan.pages.map((p) => p.path)).toEqual(["/", "/a"]);
+    expect(plan.pages.slice(0, 2).map((p) => p.path)).toEqual(["/", "/a"]);
+    expect(plan.pages.slice(2).every((p) => p.from === "site-index")).toBe(true);
     // The crawler decides nothing: the legacy row keeps its status.
     expect(plan.components.find((c) => c.name === "Legacy")?.status).toBe("pending");
     const events = readFileSync(join(dir, "events.jsonl"), "utf8");
@@ -274,6 +275,67 @@ describe("v8 plan over a v7 prod (names changed, pages did not)", () => {
     const dir = makeTmpDir("si").path;
     savePlan(dir, v8Plan());
     expect(siteIndexRemerge(dir)).toBe(2);
+  });
+});
+
+describe("discovered pages join the plan, one per template", () => {
+  // 50 crawled pages in 4 templates: home, category (20, two section orders would split), search, product (28).
+  const pagesOf = (): Record<string, string[]> => {
+    const p: Record<string, string[]> = { "/": ["Header", "Hero", "Footer"], "/busca": ["Header", "Shelf", "Footer"] };
+    for (let i = 0; i < 20; i++) p[`/cat-${i}`] = ["Header", "Shelf", "Hero", "Footer"];
+    for (let i = 0; i < 28; i++) p[`/produto-${i}/p`] = ["Header", "Hero", "Shelf", "Footer"];
+    return p;
+  };
+  const run = async (dir: string) => {
+    const pages = pagesOf();
+    await siteIndexCommand(
+      { dir, prod: "https://prod.test", every: 5 },
+      {
+        sitemapPaths: async () => Object.keys(pages),
+        robots: async () => null,
+        fetchHtml: async (p) => sec(...(pages[p] ?? [])),
+        renderHtml: async (p) => sec(...(pages[p] ?? [])),
+        sleep: async () => undefined,
+      },
+    );
+  };
+  const seedPlan = (dir: string) => {
+    const plan = planOf([comp("Header"), comp("Hero"), comp("Shelf"), comp("Footer")], ["/"]);
+    (plan.pages[0] as { status: string; kind: string }).status = "done";
+    (plan.pages[0] as { kind: string }).kind = "home";
+    savePlan(dir, plan);
+  };
+
+  it("50 pages, 3 new templates: one plan page each, milestone kinds first, existing page untouched", async () => {
+    const dir = makeTmpDir("si").path;
+    seedPlan(dir);
+    await run(dir);
+    const pages = loadPlan(dir)!.pages;
+    expect(Object.keys(pagesOf())).toHaveLength(50);
+    expect(pages.map((p) => [p.path, p.kind])).toEqual([
+      ["/", "home"],
+      ["/cat-0", "plp"],
+      ["/produto-0/p", "pdp"],
+      ["/busca", "search"],
+    ]);
+    expect(pages[0]).toMatchObject({ status: "done" });
+    expect(pages[0]?.from).toBeUndefined();
+    expect(pages[1]).toMatchObject({ from: "site-index", templateInstances: 20, status: "pending" });
+    expect(pages[1]?.samples).toEqual(["/cat-1", "/cat-2", "/cat-3"]);
+    expect(pages[2]?.templateInstances).toBe(28);
+    expect(pages[2]?.components).toEqual(["Header", "Hero", "Shelf", "Footer"]);
+  });
+
+  it("--remerge adds them without crawling, and a second one adds nothing", async () => {
+    const dir = makeTmpDir("si").path;
+    savePlan(dir, planOf([comp("Header")], ["/"]));
+    await run(dir);
+    seedPlan(dir); // the plan lost the discovered pages
+    expect(siteIndexRemerge(dir)).toBe(0);
+    const once = JSON.stringify(loadPlan(dir)!.pages);
+    expect(loadPlan(dir)!.pages).toHaveLength(4);
+    siteIndexRemerge(dir);
+    expect(JSON.stringify(loadPlan(dir)!.pages)).toBe(once);
   });
 });
 

@@ -1,5 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { classifyPath } from "../engine/sitemap-discover.ts";
+import { DEFAULT_MILESTONE } from "./milestones.ts";
 import type { MigrationPlan, PlanComponent } from "./plan.ts";
 import { segmentOf } from "./progress.ts";
 
@@ -166,10 +169,10 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
  * plan does not have, and edges already there are untouched. Returns whether anything changed.
  */
 export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boolean {
-  let changed = false;
   const byKey = new Map<string, PlanComponent[]>();
   for (const c of plan.components)
     for (const k of keysOf(c)) byKey.set(k, [...(byKey.get(k) ?? []), c]);
+  let changed = discoverPages(plan, index, byKey);
   for (const c of plan.components) {
     const row = index.components[c.name];
     if (row && c.reach !== row.reach) {
@@ -191,6 +194,72 @@ export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boole
   }
   return changed;
 }
+
+const SAMPLES = 3;
+
+/**
+ * Add the crawled pages the plan lacks, one plan page per TEMPLATE: pages of one kind whose plan
+ * components appear in the same order are the same page to port, so a thousand-page crawl adds a
+ * handful of rows, not a thousand. The representative is the shortest path (the least specific
+ * URL); the rest are `templateInstances` and a few `samples`.
+ *
+ * Merge, never overwrite: a template any existing plan page already belongs to is skipped, pages
+ * the plan had keep their status and decisions, and only rows this function added (`from:
+ * "site-index"`) are refreshed on a rerun. Added pages go after the existing ones, the milestone's
+ * kinds first, then by instances.
+ * ponytail: the template key counts only sections the plan knows, so lazy/analytics wrappers don't
+ * split a template; a plan with no locatable components collapses to one page per kind.
+ */
+function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string, PlanComponent[]>) {
+  const groups = new Map<string, { kind: string; paths: string[]; key: string }>();
+  const planned = new Set(plan.pages.map((p) => p.path));
+  for (const [path, ip] of Object.entries(index.pages)) {
+    const kind = ip.kind || classifyPath(path);
+    const names = ip.sections.flatMap((s) => (byKey.get(s.key) ?? []).map((c) => c.name));
+    const key = `${kind}|${[...new Set(names)].join(",")}`;
+    const g = groups.get(key) ?? { kind, paths: [], key };
+    g.paths.push(path);
+    groups.set(key, g);
+  }
+  const rank = (kind: string) => {
+    const i = DEFAULT_MILESTONE.pages.indexOf(kind);
+    return i < 0 ? DEFAULT_MILESTONE.pages.length : i;
+  };
+  const added = new Map(plan.pages.filter((p) => p.from === "site-index").map((p) => [p.template, p]));
+  const fresh = [...groups.values()]
+    .map((g) => ({ ...g, paths: g.paths.sort((a, b) => a.length - b.length || a.localeCompare(b)) }))
+    .filter((g) => added.has(templateId(g.key)) || !g.paths.some((p) => planned.has(p)))
+    .sort((a, b) => rank(a.kind) - rank(b.kind) || b.paths.length - a.paths.length);
+  let changed = false;
+  for (const g of fresh) {
+    const template = templateId(g.key);
+    const rep = g.paths[0] as string;
+    const had = added.get(template);
+    const samples = g.paths.slice(1, 1 + SAMPLES);
+    if (had) {
+      if (had.templateInstances !== g.paths.length || had.samples?.join() !== samples.join()) {
+        had.templateInstances = g.paths.length;
+        had.samples = samples;
+        changed = true;
+      }
+      continue;
+    }
+    plan.pages.push({
+      path: rep,
+      kind: g.kind,
+      status: "pending",
+      template,
+      from: "site-index",
+      templateInstances: g.paths.length,
+      samples,
+    });
+    changed = true;
+  }
+  return changed;
+}
+
+const templateId = (key: string) =>
+  `${key.split("|")[0]}#${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
 
 export interface IndexProgress {
   scanned: number;
