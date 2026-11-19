@@ -400,11 +400,15 @@ export async function cacheGapCommand(
     }
 
     // ---------------------------------------------------------------- phase C
+    const loaderPhaseRuns = async (): Promise<boolean> => {
+      loadersSkipped = await noInvokeSurface(opts, hit);
+      return loadersSkipped === null;
+    };
     if (wantLoaders) {
       const probes = loadProbes(opts);
       if (probes.length === 0) {
         console.log(chalk.yellow("  fase 3 pulada — sem --dir, nada de blocks.gen.json"));
-      } else if ((loadersSkipped = await noInvokeSurface(opts, hit))) {
+      } else if (!(await loaderPhaseRuns())) {
         console.log(chalk.yellow(`  fase 3 pulada — ${loadersSkipped}`));
       } else {
         progress.start(`fase 3 — ${probes.length} loaders (serial + fanned)`);
