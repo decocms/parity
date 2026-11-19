@@ -43,20 +43,11 @@ documentId at runtime (local `CMS_DATA` only maps slugs→ids; globals/home/land
 re-fetch remotely). So a build is green and the app boots with just code, but real
 content requires the VTEX account.
 
-**Modern content path = Content Platform (CP), not Headless CMS.** On FastStore v4
-today, **Headless CMS is LEGACY** (`faststore cms-sync` / `yarn cms-sync` — legacy
-flows only). The current flow is the **Content Platform**: upload component/page
-schemas with the VTEX Content plugin — `vtex content …` (repos often wrap it as
-`yarn cms:content` = generate-schema + upload-schema). Without the schema uploaded,
-the Admin/CP can't see a component. Check `package.json` scripts + the repo README
-before assuming which path a repo uses (grep `cms:content`/`vtex content` = CP;
-`cms-sync` = legacy).
-
-**Local content preview: `/api/preview`.** To preview real CP content on localhost
-without a full deploy, use the app's preview route against a CP branch:
-`http://localhost:3000/api/preview?contentType=home&documentId=<entryId>&versionId=<branchId>&slug=/&locale=<locale>`
-(create the branch + edit content in the CP admin panel first; per-page for now).
-This is how you validate a candidate locally when the account content exists.
+**Content is the Content Platform (CP), not the Headless CMS** (legacy,
+`faststore cms-sync`). Schema upload, local `/api/preview`, entry shapes, media:
+[`references/content-platform.md`](./references/content-platform.md). A new account or
+market (template defaults, locale, starter content, publish order):
+[`references/new-market-checklist.md`](./references/new-market-checklist.md).
 
 State this at the target decision: **faststore-v4 needs the client's VTEX account
 for real content (CP schema upload + a `faststore` custom app on the orderForm);
@@ -76,6 +67,19 @@ CartSidebar.tsx` (built on `@faststore/ui` `CartSidebar`/`CartSidebarList`/
 to `src/components/cart/CartSidebar/` and feeding live `useCart` data — reuse the
 captured visual/structure for styling only. A standalone presentational Minicart is
 fine as an interim, but wire it through the CartSidebar override, not a section.
+
+## Checkout, cookies, login and edge routing
+
+The checkout is the VTEX Portal's, not the app's, so most of its failures are
+account configuration. On a new account diagnose `/checkout` first (loop, 404 or
+empty cart). Load one reference for the symptom:
+
+| Reference | Load it when |
+|---|---|
+| [`references/checkout-and-cookies.md`](./references/checkout-and-cookies.md) | `/checkout` loops or answers 404, or the cart empties after returning from checkout |
+| [`references/checkout-skin.md`](./references/checkout-skin.md) | the checkout is unbranded or blank on a new account |
+| [`references/edge-routing.md`](./references/edge-routing.md) | a new route, handler or asset fails only on a custom domain behind the legacy edge |
+| [`references/login-vtex-id.md`](./references/login-vtex-id.md) | building sign-in, login then instant logout, or two accounts on one domain |
 
 ## The 3-point invariant (porting checklist for EVERY section)
 
@@ -117,17 +121,9 @@ Every section must have ALL THREE or the CMS will silently drop it:
 - **Atoms DS-aligned**: `Button`, `Icon`, `IconButton`, `LinkButton` from `src/components/ui/atoms/`.
   Never `ButtonBase`, `IconButtonBase`, `LinkButtonBase` (removed).
 
-## Knowledge references
-
-Most of `skills/knowledge/faststore/*` is written against the **Next** target
-(App Router, decofiles) and does not apply here. Two that do, because they are
-about the API and the head rather than the renderer:
-
-| Path | When |
-|---|---|
-| `skills/knowledge/faststore/graphql-extensions.md` | Extending the API — typeDefs that must be `.graphql`, fragments, last-wins schema merge, fail-open resolvers |
-| `skills/knowledge/analytics/gtm-porting.md` | Carrying the tag container and the cookie banner across |
-| `skills/knowledge/cms/props.md` | Its **shape** rules apply to a FastStore CMS schema too — the annotation table does not |
+**More references:** [`security-hardening`](./references/security-hardening.md) (headers, pentest fixes),
+[`rendering-performance`](./references/rendering-performance.md) (empty SSR placeholders),
+[`css-scss`](./references/css-scss.md) (cascade layers), [`cli-limits`](./references/cli-limits.md).
 
 ## Gates (run before signaling done)
 
@@ -159,3 +155,19 @@ Add `/__parity/bench` once, so `parity bench` can mount a single component in
 isolation and compare it without the page as a confounder. Contract, guard and a
 reference implementation for this target:
 `skills/knowledge/parity/bench-harness.md`.
+
+## References
+
+- `skills/target-faststore-v4/references/analytics-gtm.md` — GTM/Partytown forwarding, event plumbing, consent gating
+
+## Knowledge references
+
+Most of `skills/knowledge/faststore/*` is written against the **Next** target
+(App Router, decofiles) and does not apply here. Two that do, because they are
+about the API and the head rather than the renderer:
+
+| Path | When |
+|---|---|
+| `skills/knowledge/faststore/graphql-extensions.md` | Extending the API — typeDefs that must be `.graphql`, fragments, last-wins schema merge, fail-open resolvers |
+| `skills/knowledge/analytics/gtm-porting.md` | Carrying the tag container and the cookie banner across |
+| `skills/knowledge/cms/props.md` | Its **shape** rules apply to a FastStore CMS schema too — the annotation table does not |
