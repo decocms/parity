@@ -40,7 +40,8 @@ const CRAWLER_UA =
 
 export interface SiteIndexOptions {
   dir: string;
-  prod: string;
+  /** Optional on a resume: the site-index.json knows it. */
+  prod?: string;
   maxPages?: number;
   /** Pages started per minute, across all workers. Default 6. */
   rate?: number;
@@ -111,6 +112,8 @@ async function readPage(
   return { kind: classifyPath(path), scannedAt: at, sections };
 }
 
+const sameSite = (u: string) => u.trim().replace(/\/+$/, "");
+
 const toPath = (u: string, base: string) => {
   try {
     const x = new URL(u, base);
@@ -132,6 +135,13 @@ export async function siteIndexCommand(
   mkdirSync(opts.dir, { recursive: true });
 
   let index = loadSiteIndex(opts.dir);
+  // The restart command may omit --prod (the state knows it), and "https://x.com" is the crawl that
+  // "https://x.com/" started: a string compare reset a 1000-page crawl to zero over a slash.
+  const prod = sameSite(opts.prod ?? index?.prod ?? "");
+  if (!prod) {
+    console.error(chalk.red("--prod <url> is required (no site-index.json to read it from)."));
+    return 2;
+  }
   if (index?.run && index.run.pid !== process.pid && isRunning(index)) {
     console.error(
       chalk.red(`A site index crawl is already running (pid ${index.run.pid}). One per migration.`),
@@ -143,23 +153,41 @@ export async function siteIndexCommand(
   try {
     robots = await (deps.robots
       ? deps.robots()
-      : fetchRobots(opts.prod).then((t) => (t ? parseRobots(t) : null)));
+      : fetchRobots(prod).then((t) => (t ? parseRobots(t) : null)));
   } catch {
     robots = null;
   }
 
-  if (!index || index.prod !== opts.prod) {
+  const scanList = async () => {
     const sitemap = await (deps.sitemapPaths
       ? deps.sitemapPaths()
-      : resolveSitemapUrls(opts.prod).then((us) => us.flatMap((u) => toPath(u, opts.prod) ?? []))
+      : resolveSitemapUrls(prod).then((us) => us.flatMap((u) => toPath(u, prod) ?? []))
     ).catch(() => [] as string[]);
     const touched = collectTouchedRoutes(opts.dir);
     // Routes the run touched first (campaign landings live there and in no sitemap), then the
     // sitemap interleaved by page kind so a crawl stopped early still has seen every kind.
-    const all = selectScanPages(
+    return selectScanPages(
       { events: touched.events, sweeps: touched.sweeps, cards: touched.cards, sitemap },
       Number.POSITIVE_INFINITY,
     ).paths;
+  };
+  if (index && sameSite(index.prod) === prod && !opts.maxPages) {
+    // A resume: the sitemap moves a little between runs. Append what is new, never touch `pages`
+    // or `unreadable`. A failed sitemap read (empty list) must not shrink the crawl.
+    const all = await scanList();
+    if (all.length > 0) {
+      const have = new Set(index.queue);
+      const gone = new Set(index.disallowed);
+      for (const p of all) {
+        if (have.has(p) || gone.has(p)) continue;
+        if (robotsAllows(robots, p)) index.queue.push(p);
+        else index.disallowed.push(p);
+      }
+      index.sitemapTotal = Math.max(index.sitemapTotal, index.queue.length + index.disallowed.length);
+    }
+  }
+  if (!index || sameSite(index.prod) !== prod) {
+    const all = await scanList();
     if (all.length === 0) {
       // Nothing to crawl is not a finished crawl.
       console.error(chalk.red("Nothing to index: no sitemap and no routes the run touched."));
@@ -168,7 +196,7 @@ export async function siteIndexCommand(
     const allowed = all.filter((p) => robotsAllows(robots, p));
     index = {
       version: 1,
-      prod: opts.prod,
+      prod,
       startedAt: new Date(now()).toISOString(),
       queue: allowed.slice(0, opts.maxPages ?? allowed.length),
       // The whole list, robots-blocked pages included: a cut or a block means the crawl is bounded.
@@ -188,7 +216,7 @@ export async function siteIndexCommand(
     deps.fetchHtml ??
     (async (path: string) => {
       try {
-        const r = await fetch(new URL(path, opts.prod), {
+        const r = await fetch(new URL(path, prod), {
           signal: AbortSignal.timeout(20_000),
           headers: { "User-Agent": CRAWLER_UA },
         });
@@ -200,7 +228,7 @@ export async function siteIndexCommand(
   const renderHtml =
     deps.renderHtml ??
     ((path: string) =>
-      renderPage(browser as NonNullable<typeof browser>, new URL(path, opts.prod).toString()));
+      renderPage(browser as NonNullable<typeof browser>, new URL(path, prod).toString()));
 
   let stop = false;
   const onSignal = () => {
@@ -216,6 +244,9 @@ export async function siteIndexCommand(
     startedAt: new Date(now()).toISOString(),
     heartbeat: new Date(now()).toISOString(),
   };
+  // Claim the file now: until the first flush (every N pages, minutes at 6/min) a live crawler was
+  // invisible to --status, so a resume started a second one over it.
+  saveSiteIndex(opts.dir, idx);
   const flush = (final = false) => {
     // Reload the plan: decisions are made in it while we crawl, and only edges and `reach` are ours.
     const plan = loadPlan(opts.dir);

@@ -31,8 +31,8 @@ turns and sessions get cut off mid-phase.
    No owner found → list it to the user and leave it alone. Never start a task
    fresh while a worktree holds its work, and never delete one to "clean up".
 3b. **The site index.** Past `discovery`, dispatch `runner` with
-   `parity site index --dir <target.dir>/.parity --status`; when it is not running and not
-   `complete`, restart it as `phases/discovery.md` ("The site index") says. It resumes from its file.
+   `parity site index --dir <target.dir>/.parity --status`; only when it says `running: false` and is not
+   `complete`, restart it (with `--prod <source.prodUrl>` from state) as `phases/discovery.md` ("The site index") says. It resumes from its file. `running: true` is never restarted; `stuck: true` is reported.
 4. Re-enter the phase machine at the **current** `phase` (the last one that was
    in progress) and carry on — no "resume from <phase>?" question, just continue.
    Unlike `/parity:migrate`, this assumes the user already committed to the run.
