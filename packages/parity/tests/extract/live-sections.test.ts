@@ -40,6 +40,25 @@ describe("roleFromManifestKey", () => {
   });
 });
 
+describe("collectCandidatesInPage — generated ids are not anchors (#530)", () => {
+  it.each([["P0-0219214"], ["P0-12"], [":r1:"], ["radix-:r4:"]])(
+    "a carousel with the per-render id %s is anchored on its stable path, same on every capture",
+    (id) => {
+      const html = (i: string) => `<main><div id="${i}" class="carousel"><ul><li>a</li></ul></div></main>`;
+      const a = collect(html(id)).map((x) => x.selector);
+      const b = collect(html(id.replace(/\d+/g, "999"))).map((x) => x.selector);
+      expect(a).toHaveLength(1);
+      expect(a[0]).not.toContain(id);
+      expect(a).toEqual(b);
+    },
+  );
+
+  it("a real, human-authored id is still the anchor", () => {
+    const c = collect(`<main><div id="specialties" class="carousel"></div></main>`);
+    expect(c.map((x) => x.selector)).toEqual(["#specialties"]);
+  });
+});
+
 describe("collectCandidatesInPage — section roots the page declares", () => {
   it("names a section from its manifest key and says so; the type is recorded as the live type", () => {
     const c = collect(
