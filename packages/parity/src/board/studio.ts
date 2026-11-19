@@ -378,6 +378,7 @@ export async function syncBoardToStudio(
     status: StudioStatus,
     knownId?: string,
     legacyTitle?: string,
+    forwardOnly = false,
   ): Promise<string | undefined> => {
     // `legacyTitle`: cards mirrored before titles became readable were titled with the bare path.
     // Matching it too keeps a re-run from duplicating every page's card.
@@ -386,7 +387,16 @@ export async function syncBoardToStudio(
       byTitle.get(title) ??
       (legacyTitle ? byTitle.get(legacyTitle) : undefined);
     if (found) {
-      await call(cfg, "TASK_BOARD_ITEM_UPDATE", { id: found.id, title, status, description });
+      // A fix list is a snapshot of PR state, not of the work: re-sending it moved a card that
+      // `studio take` had put in_progress back to todo. Fix cards only ever move forward.
+      const rank = (st: string) => TASK_STATUSES.indexOf(st as TaskStatus);
+      const behind = forwardOnly && rank(found.status) > rank(status);
+      await call(cfg, "TASK_BOARD_ITEM_UPDATE", {
+        id: found.id,
+        title,
+        status: behind ? found.status : status,
+        description,
+      });
       result.updated += 1;
       return found.id;
     }
@@ -420,7 +430,14 @@ export async function syncBoardToStudio(
   }
 
   for (const fix of opts.fixes ?? []) {
-    await upsert(fix.title, fixDescription(fix), FIX_STATE_TO_STUDIO[fix.state]);
+    await upsert(
+      fix.title,
+      fixDescription(fix),
+      FIX_STATE_TO_STUDIO[fix.state],
+      undefined,
+      undefined,
+      true,
+    );
   }
 
   return result;

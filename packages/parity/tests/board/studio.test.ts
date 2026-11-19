@@ -286,6 +286,23 @@ describe("syncBoardToStudio — âncora por id e fixes", () => {
   });
 });
 
+describe("syncBoardToStudio — fixes só avançam (#538)", () => {
+  const fix = (state: "open" | "in_review" | "closed") => ({ title: "Corrigido: CLS", state });
+  const update = async (current: string, state: "open" | "in_review" | "closed") => {
+    const { calls, call } = recorder([{ id: "f1", title: "Corrigido: CLS", status: current }]);
+    await syncBoardToStudio(boardWith([]), cfg, { fixes: [fix(state)] }, call);
+    return calls.find((c) => c.name === "TASK_BOARD_ITEM_UPDATE")?.args.status;
+  };
+
+  it("não puxa de volta pra todo um card que o take pôs em in_progress", async () => {
+    expect(await update("in_progress", "open")).toBe("in_progress");
+  });
+  it("avança normalmente", async () => {
+    expect(await update("todo", "in_review")).toBe("in_review");
+    expect(await update("in_progress", "closed")).toBe("done");
+  });
+});
+
 describe("syncBoardToStudio — escopo do match", () => {
   it("com projeto, ignora o card de mesmo título fora do projeto e cria dentro dele", async () => {
     const { calls, call } = recorder([

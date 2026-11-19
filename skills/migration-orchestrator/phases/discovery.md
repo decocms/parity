@@ -207,6 +207,13 @@ or `studio`, which mirrors one card per page into the client's deco Studio task
 board so they can watch progress without reading a terminal. Set
 `state.board.destination`.
 
+**Column automations.** When the Studio project's `in_progress` column has an
+automation that starts a Studio agent, `parity studio take` refuses by design and
+the card stays in `todo` while a parity fixer works, so the board misreports. When
+the user picks `studio`, ask in the same confirmation: "this board's columns start
+agents; turn them off for a parity-driven run?" and record the answer in the run
+contract. A board left as is gets a note in the final report.
+
 Choosing `studio` needs a Studio login, and nobody has to mint or export a token.
 `parity` reads the session the Studio CLI saves, so the user runs **once per
 machine**, in their own terminal:

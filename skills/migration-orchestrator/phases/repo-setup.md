@@ -35,7 +35,11 @@ GitHub repo with a remote, not a loose local tree.
 
    After the template copy + first commit, via `runner`:
    `gh repo create <owner>/<slug> --private --source <dir> --remote origin --push`
-   Then set `target.repo`/`target.dir` in state and write it.
+   Then set `target.repo`/`target.dir` in state and write it. **Write it to disk
+   in this step**, through `runner`, and confirm with `test -f
+   <target.dir>/.parity/migration.json`: the cockpit reads `source.repo` /
+   `target.repo` from that file, and a run that held state only in memory showed
+   "source repo: none" until someone wrote it by hand.
    **Private is the default** — a client's storefront is their code, and a repo
    created public cannot be un-leaked. Only go public if the user says so.
 5. Creating the repo needs `gh auth` with write access to that org. If `gh repo
