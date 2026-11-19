@@ -29,10 +29,10 @@ export interface StrayReport {
 }
 
 /** A start with no stop older than this is a killed session, not a live agent. */
-export const LIVE_AGENT_MS = 2 * 3_600_000;
+const LIVE_AGENT_MS = 2 * 3_600_000;
 
 /** `lsof -F` output: `p<pid>` opens a record, `c<command>`, `n<name>` (`*:3000`, `[::1]:5173`, or a path for cwd). */
-export function parseLsof(text: string): Array<{ pid: number; command?: string; names: string[] }> {
+function parseLsof(text: string): Array<{ pid: number; command?: string; names: string[] }> {
   const out: Array<{ pid: number; command?: string; names: string[] }> = [];
   for (const line of text.split("\n")) {
     const v = line.slice(1);
@@ -74,7 +74,7 @@ export function findStrays(
 }
 
 /** Linked worktrees of `dir`, the main one excluded (the orchestrator's own candidate server runs there). */
-export function parseWorktrees(porcelain: string): string[] {
+function parseWorktrees(porcelain: string): string[] {
   const all = porcelain
     .split("\n")
     .filter((l) => l.startsWith("worktree "))
