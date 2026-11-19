@@ -12,6 +12,8 @@ import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine
 import { parseCookieFlags } from "../engine/ab-detect.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
+import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
+import { loadGolden } from "../engine/golden.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
@@ -47,7 +49,14 @@ import { TOLERANCES } from "../checks/tolerances.ts";
  */
 
 export interface HeatmapOptions {
-  prod: string;
+  /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
+  prod?: string;
+  /**
+   * A `--record` recording: prod's full-page frame, its repeat (the noise floor) and box tree come
+   * from it, so only cand is loaded. Page mode, preset viewports, no prod login/cookies only: a
+   * viewport it cannot answer is read live from prod with a note, never compared against nothing.
+   */
+  golden?: string;
   cand: string;
   selector?: string;
   candSelector?: string;
@@ -175,6 +184,9 @@ export interface HeatmapReport {
   candUrl: string;
   /** Set with `--base`: `verdict` is then the delta against this URL. */
   baseUrl?: string;
+  /** Under `--golden`: where each viewport's prod side came from. */
+  prodFrom?: Record<string, "golden" | "live">;
+  goldenRecordedAt?: string;
   viewports: HeatmapViewportResult[];
 }
 
@@ -332,8 +344,19 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     console.error(chalk.red(`--wait inválido: ${opts.wait}`));
     return EXIT_INCONCLUSIVE;
   }
-  if (!isValidUrl(opts.prod) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
-    console.error(chalk.red("--prod ou --cand inválido"));
+  let loaded: ReturnType<typeof loadGolden> | undefined;
+  if (opts.golden) {
+    loaded = loadGolden(opts.golden);
+    if ("error" in loaded) {
+      console.error(chalk.red(loaded.error));
+      return EXIT_INCONCLUSIVE;
+    }
+  }
+  const rec = loaded && "rec" in loaded ? loaded.rec : undefined;
+  const page = isValidUrl(opts.cand) ? pathAndQuery(opts.prod ?? opts.cand) : "/";
+  const prodUrl = opts.prod ?? (rec ? new URL(page, rec.meta.prodUrl).toString() : "");
+  if (!isValidUrl(prodUrl) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
+    console.error(chalk.red("--prod ou --cand inválido (--prod is optional only with --golden)"));
     return EXIT_INCONCLUSIVE;
   }
 
@@ -342,21 +365,44 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   const mode: "page" | "section" = selector ? "section" : "page";
 
   mkdirSync(opts.outDir, { recursive: true });
-  const prefix = `heatmap-${hashSelector(`${opts.prod}|${opts.cand}|${selector ?? "page"}`)}`;
+  const prefix = `heatmap-${hashSelector(`${prodUrl}|${opts.cand}|${selector ?? "page"}`)}`;
+  const prodFrom: Record<string, "golden" | "live"> = {};
 
   const browser = await launchBrowser({ headless: true });
   const results: HeatmapViewportResult[] = [];
   try {
     for (const spec of specs) {
+      // stderr, so --json stays one parseable line on stdout.
+      let why: string | null = null;
+      let prodGolden: CaptureResult | undefined;
+      if (rec) {
+        if (selector) why = "--selector reads one element, which a recording does not hold";
+        else if (spec.size) why = `${spec.label} is not a recorded viewport`;
+        else if (opts.prodStorageState || opts.prodCookies?.length)
+          why = "prod is read as a logged-in / pinned visitor, which the recording was not";
+        else {
+          prodGolden = usableProbe(goldenPage(rec, page, spec.viewport));
+          if (!prodGolden) why = `the recording has no complete frame of ${page} at ${spec.label}`;
+        }
+        console.error(
+          chalk.dim(
+            prodGolden
+              ? `  ${spec.label}: ${goldenNote(rec)}`
+              : `  ${spec.label}: ${why}; reading prod live from ${prodUrl}`,
+          ),
+        );
+      }
+      prodFrom[spec.label] = prodGolden ? "golden" : "live";
       const args = {
         spec,
-        prodUrl: opts.prod,
+        prodGolden,
+        prodUrl,
         candUrl: opts.cand,
         selector,
         candSelector,
         prodStorageState: opts.prodStorageState,
         candStorageState: opts.candStorageState,
-        prodCookies: parseCookieFlags(opts.prodCookies, opts.prod),
+        prodCookies: parseCookieFlags(opts.prodCookies, prodUrl),
         waitMs,
         outDir: opts.outDir,
         prefix,
@@ -396,8 +442,9 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     verdict,
     reason,
     mode,
-    prodUrl: opts.prod,
+    prodUrl,
     candUrl: opts.cand,
+    ...(rec ? { prodFrom, goldenRecordedAt: rec.meta.recordedAt } : {}),
     ...(opts.base ? { baseUrl: opts.base } : {}),
     viewports: results,
   };
@@ -419,6 +466,8 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
 
 export interface CompareArgs {
   spec: ViewportSpec;
+  /** Prod's recorded frames for this viewport; when set, prod is not loaded. */
+  prodGolden?: CaptureResult;
   prodUrl: string;
   candUrl: string;
   selector: string | null;
@@ -439,7 +488,14 @@ async function compareViewport(
   const paths = artifactPaths(args.outDir, args.prefix, spec.label);
 
   const [prod, cand] = await Promise.all([
-    captureSide(browser, {
+    args.prodGolden
+      ? Promise.resolve({
+          side: args.prodGolden.side,
+          repeatScreenshot: args.prodGolden.repeatScreenshot,
+          repeatError: args.prodGolden.repeatError,
+          boxTree: args.prodGolden.boxTree,
+        })
+      : captureSide(browser, {
       spec,
       url: args.prodUrl,
       selector: args.selector,

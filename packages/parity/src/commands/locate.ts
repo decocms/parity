@@ -10,6 +10,8 @@ import {
   scrollFullPage,
   waitForLayoutStable,
 } from "../engine/collect.ts";
+import { goldenNote, goldenPage, pathAndQuery } from "../engine/golden-read.ts";
+import { loadGolden } from "../engine/golden.ts";
 import { canonicalLabel, type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import { parseViewport } from "./section.ts";
 
@@ -49,7 +51,10 @@ import { parseViewport } from "./section.ts";
  */
 
 export interface LocateOptions {
-  prod: string;
+  /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
+  prod?: string;
+  /** A `--record` recording: prod's box tree comes from it, with no prod load. */
+  golden?: string;
   cand: string;
   /** Labels to find: a `data-section` value, or the text the element starts with. */
   labels: string[];
@@ -339,6 +344,22 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
   const { aliases, note } = resolveAliases(opts.planDir);
   if (note && !opts.json) console.log(chalk.dim(`  ${note}`));
 
+  let rec: ReturnType<typeof loadGolden> | undefined;
+  if (opts.golden) {
+    rec = loadGolden(opts.golden);
+    if ("error" in rec) {
+      console.error(chalk.red(rec.error));
+      return 2;
+    }
+  }
+  const loaded = rec && "rec" in rec ? rec.rec : undefined;
+  const page = pathAndQuery(opts.prod ?? opts.cand);
+  const prodUrl = opts.prod ?? (loaded ? new URL(page, loaded.meta.prodUrl).toString() : undefined);
+  if (!prodUrl) {
+    console.error(chalk.red("pass --prod, or --golden <dir> to read prod from a recording"));
+    return 2;
+  }
+
   const results: LabelResult[] = [];
   const caveats: string[] = [];
   const browser = await launchBrowser({ headless: true });
@@ -346,8 +367,22 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
     for (const raw of viewports) {
       const viewport = parseViewport(raw);
       if (!viewport) continue;
+      // The recording holds the whole body's box tree; a narrower root was never recorded, and a
+      // truncated tree would turn "not among the first nodes" into "no element carries this".
+      const gp = loaded && selector === "body" ? goldenPage(loaded, page, viewport) : undefined;
+      const tree = gp?.probe?.boxTree;
+      const recorded = tree?.found && !tree.truncated ? tree.nodes : null;
+      if (loaded) {
+        caveats.push(
+          recorded
+            ? `prod @ ${raw}: ${goldenNote(loaded)}`
+            : `prod @ ${raw}: the recording has no usable box tree for ${page} at ${selector}; read live from ${prodUrl}`,
+        );
+      }
       const [prod, cand] = await Promise.all([
-        readSide(browser, { url: opts.prod, viewport, selector, waitMs }),
+        recorded
+          ? Promise.resolve<Awaited<ReturnType<typeof readSide>>>({ nodes: recorded })
+          : readSide(browser, { url: prodUrl, viewport, selector, waitMs }),
         readSide(browser, { url: opts.cand, viewport, selector, waitMs }),
       ]);
       for (const [name, side] of [

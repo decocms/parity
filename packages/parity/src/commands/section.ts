@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
+import * as cheerio from "cheerio";
 import * as diff from "diff";
 import type { BrowserContext } from "playwright";
 import prettier from "prettier";
@@ -12,6 +13,8 @@ import { type ContextOptions, launchBrowser, newContext } from "../engine/browse
 
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
+import { goldenNote, goldenPage, pathAndQuery } from "../engine/golden-read.ts";
+import { loadGolden } from "../engine/golden.ts";
 import { type LayoutSettle, formatSettleCaveat, settlePage } from "../engine/collect.ts";
 import {
   type ComputedStylesNotFound,
@@ -28,7 +31,14 @@ import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface SectionOptions {
-  prod: string;
+  /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
+  prod?: string;
+  /**
+   * A `--record` recording: prod's HTML facet is read from the recorded page, with no prod load.
+   * Styles, screenshot and box tree are geometry, which a recording does not hold for an
+   * arbitrary selector: asking for any of them reads prod live, with a note.
+   */
+  golden?: string;
   cand: string;
   selector: string;
   /**
@@ -105,25 +115,38 @@ export interface SectionOptions {
  * If no facet flag is passed, all three are enabled — the typical "show
  * me everything about this section" invocation.
  */
-export async function sectionCommand(opts: SectionOptions): Promise<number> {
-  const viewport = parseViewport(opts.viewport);
+export async function sectionCommand(input: SectionOptions): Promise<number> {
+  const viewport = parseViewport(input.viewport);
   if (!viewport) {
-    console.error(chalk.red(`viewport inválido: ${opts.viewport} (use mobile|desktop|tablet)`));
+    console.error(chalk.red(`viewport inválido: ${input.viewport} (use mobile|desktop|tablet)`));
     return 2;
   }
-  const waitMs = Number.parseInt(opts.wait, 10);
+  const waitMs = Number.parseInt(input.wait, 10);
   if (!Number.isFinite(waitMs) || waitMs < 0) {
-    console.error(chalk.red(`--wait inválido: ${opts.wait}`));
+    console.error(chalk.red(`--wait inválido: ${input.wait}`));
     return 2;
   }
-  if (!opts.selector || opts.selector.trim().length === 0) {
+  if (!input.selector || input.selector.trim().length === 0) {
     console.error(chalk.red("--selector é obrigatório"));
     return 2;
   }
-  if (!isValidUrl(opts.prod) || !isValidUrl(opts.cand)) {
-    console.error(chalk.red("--prod ou --cand inválido"));
+  let rec: ReturnType<typeof loadGolden> | undefined;
+  if (input.golden) {
+    rec = loadGolden(input.golden);
+    if ("error" in rec) {
+      console.error(chalk.red(rec.error));
+      return 2;
+    }
+  }
+  const loaded = rec && "rec" in rec ? rec.rec : undefined;
+  const page = isValidUrl(input.cand) ? pathAndQuery(input.prod ?? input.cand) : "/";
+  const prodUrl = input.prod ?? (loaded ? new URL(page, loaded.meta.prodUrl).toString() : "");
+  if (!isValidUrl(prodUrl) || !isValidUrl(input.cand)) {
+    console.error(chalk.red("--prod ou --cand inválido (--prod is optional only with --golden)"));
     return 2;
   }
+  // The printers below read `input.prod`; with --golden it was not typed.
+  const opts: SectionOptions & { prod: string } = { ...input, prod: prodUrl };
   const candSelector = opts.candSelector?.trim() || opts.selector;
   // Default behaviour: if user passed NONE of the facet flags, enable all.
   // The bundle/heatmap/css-source/prompt/llm-summary flags are ADDITIVE — they
@@ -157,13 +180,41 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
   const { aliases, note: aliasNote } = resolveAliases(opts.planDir);
   if (aliasNote) console.log(chalk.dim(`  ${aliasNote}`));
 
+  // Prod's recorded HTML answers the html facet and nothing else. A cookie / login pin means prod
+  // is read as a visitor the recording was not, so that is live too.
+  let prodFromGolden: SideData | null = null;
+  if (loaded) {
+    const hit = goldenPage(loaded, page, viewport)?.cap;
+    const geometry = want.screenshot || want.styles || want.boxTree || want.cssSource || want.prompt;
+    const why = geometry
+      ? "styles / screenshot / box tree / css-source read geometry, which a recording does not hold"
+      : opts.prodStorageState || opts.prodCookies?.length
+        ? "prod is read as a logged-in / pinned visitor, which the recording was not"
+        : !hit?.html
+          ? `the recording has no capture of ${page} at ${viewport}`
+          : null;
+    if (why) console.error(chalk.dim(`  ${why}; reading prod live from ${prodUrl}`));
+    else if (hit?.html) {
+      console.error(chalk.dim(`  ${goldenNote(loaded)}`));
+      // Same read as `captureSectionArtifacts` does on a live page's content.
+      const match = cheerio.load(hit.html)(opts.selector).first();
+      prodFromGolden = {
+        html: match.length ? cheerio.load(hit.html).html(match) : null,
+        ...(match.length ? {} : { htmlError: `seletor '${opts.selector}' não casou nenhum elemento` }),
+        styles: null,
+        screenshotTaken: false,
+      };
+    }
+  }
+
   const browser = await launchBrowser({ headless: true });
   try {
     const [prodSide, candSide] = await Promise.all([
-      gatherSide(browser, {
-        url: opts.prod,
+      prodFromGolden ??
+        gatherSide(browser, {
+        url: prodUrl,
         storageState: opts.prodStorageState,
-        cookies: parseCookieFlags(opts.prodCookies, opts.prod),
+        cookies: parseCookieFlags(opts.prodCookies, prodUrl),
         viewport,
         viewportSize: opts.viewportSize,
         waitMs,
@@ -223,7 +274,8 @@ export async function sectionCommand(opts: SectionOptions): Promise<number> {
     if (opts.json) {
       console.log(
         JSON.stringify({
-          prod: opts.prod,
+          prod: prodUrl,
+          prodFrom: prodFromGolden ? "golden" : "live",
           cand: opts.cand,
           selector: opts.selector,
           candSelector,
@@ -444,7 +496,7 @@ export function verdict(prod: SideData, cand: SideData): number {
 }
 
 async function printResults(args: {
-  opts: SectionOptions;
+  opts: SectionOptions & { prod: string };
   viewport: Viewport;
   candSelector: string;
   prodSide: SideData;
@@ -635,7 +687,7 @@ function computeHeatmap(
 }
 
 async function buildPromptBundle(args: {
-  opts: SectionOptions;
+  opts: SectionOptions & { prod: string };
   viewport: Viewport;
   candSelector: string;
   prodSide: SideData;
