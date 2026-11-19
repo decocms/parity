@@ -1,5 +1,39 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RoundStep, PhaseStep } from "../lib/hub.ts";
+import { type Tone } from "../lib/strings.ts";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
+
+// Whole class names, so Tailwind sees them. `success` is a fill colour (too dark to read as text on
+// the dark surface), so "ok" text uses chart-2.
+const CHIP: Record<Tone, string> = {
+  ok: "border-chart-2/40 text-chart-2",
+  bad: "border-destructive/40 text-destructive",
+  warn: "border-warning/45 text-warning",
+  info: "border-chart-1/40 text-chart-1",
+  neutral: "border-border text-muted-foreground",
+};
+
+/** The one status chip: dot + word + tone. Run state, card state and milestone flags all use it. */
+export function StatusChip({ tone, children, dot, className = "" }: { tone: Tone; children: ReactNode; dot?: ReactNode; className?: string }) {
+  return (
+    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[11px] font-medium ${CHIP[tone]} ${className}`}>
+      {dot ?? <span aria-hidden className="size-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
+}
+
+/** A label with a dotted underline that explains itself on hover and on keyboard focus. */
+export function Tip({ tip, children }: { tip: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-4">{children}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64 text-xs">{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /** A segmented bar: each segment has a label, count and colour; the legend says what the colours are. */
 export function SplitBar({ segments, total }: { segments: Array<{ label: string; n: number; cls: string }>; total: number }) {

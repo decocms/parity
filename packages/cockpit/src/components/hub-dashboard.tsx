@@ -10,7 +10,8 @@ import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
-import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, useFresh } from "./hub-parts.tsx";
+import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
+import { S } from "../lib/strings.ts";
 import { LoopPanel } from "./hub-loop.tsx";
 import { NowAgents, QuestionCard, RoundCard, TONE } from "./hub-overview.tsx";
 
@@ -60,16 +61,16 @@ function componentSeries(comps: Array<{ name: string; status: string }>, events:
 
 // ── tiles ───────────────────────────────────────────────────────────────────────────────────────
 
-function Tile({ label, children, onClick, ring }: { label: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
+function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
   const cls = `flex h-full min-h-32 min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-4 text-left ${ring ?? "border-border"}`;
   const body = (
     <>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs font-medium text-muted-foreground">{tip && !onClick ? <Tip tip={tip}>{label}</Tip> : label}</div>
       {children}
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} className={`${cls} surface-interactive`}>{body}</button>
+    <button type="button" onClick={onClick} title={tip} className={`${cls} surface-interactive`}>{body}</button>
   ) : (
     <div className={cls}>{body}</div>
   );
@@ -123,29 +124,29 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
   const names = [...new Set(hub.agents.map((a) => agentName(a.agent)))];
   return (
     <div className="col-span-12 grid grid-cols-4 gap-4 xl:grid-cols-8">
-      <Tile label="Run state" ring={t.ring}>
+      <Tile label={S.tile.runState} ring={t.ring}>
         <div className="flex items-center gap-2">
           <StatusDot status={status} active={hub.agents.length > 0} size="size-3" />
           <span className="text-lg font-bold leading-none tracking-wide">{t.label}</span>
         </div>
         <Sub>{step ?? "—"}</Sub>
-        <Sub>{hub.stepSince ? <>in step <Elapsed since={hub.stepSince} /></> : <>last event <Elapsed since={hub.runState.lastEventAt} /> ago</>}</Sub>
+        <Sub>{hub.stepSince ? <>{S.sub.inStep} <Elapsed since={hub.stepSince} /></> : <>{S.sub.lastEvent} <Elapsed since={hub.runState.lastEventAt} /></>}</Sub>
       </Tile>
-      <Tile label="Score">
+      <Tile label={S.tile.score} tip={S.tip.score}>
         <div className="flex items-baseline gap-2">
           <Big>{last === undefined ? "—" : <Num value={last} />}</Big>
           {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-success" : "text-destructive"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
         </div>
         <Sparkline pts={scores.map((p) => p.score)} />
       </Tile>
-      <Tile label="Round">
+      <Tile label={S.tile.round} tip={S.tip.round}>
         <Big>{s?.round ?? "—"}</Big>
-        <Sub>{b?.fixRounds ? `fix budget ${b.used ?? 0} of ${b.fixRounds}` : "no budget set"}</Sub>
+        <Sub>{b?.fixRounds ? S.sub.budget(b.used ?? 0, b.fixRounds) : S.sub.noBudget}</Sub>
         {b?.fixRounds ? <MiniBar total={b.fixRounds} segs={[{ n: Math.min(b.used ?? 0, b.fixRounds), cls: "bg-primary", label: "rounds used" }]} /> : null}
       </Tile>
-      <Tile label="Components" onClick={() => onComponents?.()}>
+      <Tile label={S.tile.components} tip={S.tip.components} onClick={() => onComponents?.()}>
         <Big>{measure.pct === null ? "—" : <><Num value={measure.pct} />%</>}</Big>
-        <Sub>{measure.segments.identical} identical · {measure.segments.unmeasured} ported, not measured · {measure.segments.differs} differs · of {measure.inUse} in use</Sub>
+        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
         <MiniBar total={measure.inUse} segs={SEGMENTS.map((x) => ({ n: measure.segments[x.key], cls: x.cls, label: x.label }))} />
         {measure.notSeen > 0 && (
           <span role="link" tabIndex={0} className="text-xs text-warning hover:underline" onClick={(e) => { e.stopPropagation(); onComponents?.(true); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onComponents?.(true); } }}>
@@ -153,24 +154,24 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
           </span>
         )}
       </Tile>
-      <Tile label="Pages">
+      <Tile label={S.tile.pages}>
         <Big><Num value={pagesTotal ? (pDone / pagesTotal) * 100 : 0} />%</Big>
-        <Sub>{pDone} done · {pagesBy.code ?? 0} in code · {pRest} left</Sub>
-        <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "done" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "in code" }, { n: pRest, cls: "bg-border", label: "remaining" }]} />
+        <Sub>{pDone} {S.sub.done} · {pagesBy.code ?? 0} {S.sub.inCode} · {pRest} {S.sub.left}</Sub>
+        <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "prontas" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "em código" }, { n: pRest, cls: "bg-border", label: "faltam" }]} />
       </Tile>
-      <Tile label="Waiting on you" onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
+      <Tile label={S.tile.waiting} onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
         <Big><Num value={nQuestions} /></Big>
-        <Sub>{nQuestions ? "open questions, tap to answer" : "nothing needs you"}</Sub>
+        <Sub>{nQuestions ? S.sub.openQuestions : S.sub.nothingNeedsYou}</Sub>
       </Tile>
-      <Tile label="Owner tasks">
+      <Tile label={S.tile.ownerTasks}>
         <Big><Num value={pend} /></Big>
-        <Sub>{taskLine || "none open"}</Sub>
-        <Sub>queue {hub.counts.queue}</Sub>
+        <Sub>{taskLine || S.sub.noneOpen}</Sub>
+        <Sub><Tip tip={S.tip.queue}>{hub.counts.queue} {S.sub.queue}</Tip></Sub>
       </Tile>
-      <Tile label="Agents now">
+      <Tile label={S.tile.agents}>
         <Big><Num value={hub.agents.length} /></Big>
-        <Sub>{names.join(", ") || "none running"}</Sub>
-        {hub.lostAgents > 0 && <Sub>{hub.lostAgents} lost</Sub>}
+        <Sub>{names.join(", ") || S.sub.noneRunning}</Sub>
+        {hub.lostAgents > 0 && <Sub>{hub.lostAgents} {S.sub.lost}</Sub>}
       </Tile>
     </div>
   );
@@ -184,7 +185,7 @@ const PAD = { l: 34, r: 16, t: 12, b: 24 };
 
 function ScoreChart({ pts }: { pts: RoundPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  if (pts.length < 2) return <Empty>Scores appear once two rounds have been measured.</Empty>;
+  if (pts.length < 2) return <Empty>{S.empty.scores}</Empty>;
   const lo = Math.max(0, Math.floor((Math.min(...pts.map((p) => p.score)) - 4) / 5) * 5);
   const hi = Math.min(100, Math.ceil((Math.max(...pts.map((p) => p.score)) + 2) / 5) * 5);
   const x = (i: number) => PAD.l + (i / (pts.length - 1)) * (W - PAD.l - PAD.r);
@@ -333,7 +334,7 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
   const ctl = "h-8 rounded-lg border border-input bg-background px-2 text-xs";
   return (
     <Section
-      title="Activity"
+      title={S.section.activity}
       right={
         <div className="flex flex-wrap items-center gap-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search activity" className={`${ctl} w-40`} />
@@ -375,7 +376,7 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
           )}
         </>
       ) : (
-        <Empty>No events match.</Empty>
+        <Empty>{S.empty.noEvents}</Empty>
       )}
     </Section>
   );
@@ -400,7 +401,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
 
   if (!hub)
     return (
-      <div className="grid w-full grid-cols-12 gap-6 p-6 xl:gap-8 xl:p-8" aria-busy aria-label="Reading the run">
+      <div className="grid w-full grid-cols-12 gap-6 p-6 xl:gap-8 xl:p-8" aria-busy aria-label={S.empty.reading}>
         <div className="col-span-12 grid grid-cols-4 gap-4 xl:grid-cols-8">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-32" />)}</div>
         <div className="col-span-8"><Skeleton className="h-64" /></div>
         <div className="col-span-4"><Skeleton className="h-64" /></div>
@@ -419,32 +420,32 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       <div className="col-span-12 min-w-0"><MilestonesPanel hub={hub} /></div>
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
       <div className="col-span-12 min-w-0">
-        <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
+        <Section title={S.section.where} right={s?.phase ? S.phase(s.phase) : undefined}>
           <LoopPanel loop={hub.loop} phase={s?.phase} />
         </Section>
       </div>
       <div className="col-span-8 min-w-0">
-        <Section title="Now">
+        <Section title={S.section.now}>
           <NowAgents agents={hub.agents} lost={hub.lostAgents} />
         </Section>
       </div>
       <div className="col-span-4 min-w-0" id="waiting-on-you">
-        <Section title="Waiting on you" right={`${open.length} open`}>
-          {open.length ? <div className="max-h-80 space-y-2 overflow-auto">{open.map((q) => <QuestionCard key={q.id} q={q} onAnswered={onRefresh} />)}</div> : <Empty>Nothing is waiting on you.</Empty>}
+        <Section title={S.section.waiting} right={S.open(open.length)}>
+          {open.length ? <div className="max-h-80 space-y-2 overflow-auto">{open.map((q) => <QuestionCard key={q.id} q={q} onAnswered={onRefresh} />)}</div> : <Empty>{S.empty.nobodyWaiting}</Empty>}
         </Section>
       </div>
 
       <div className="col-span-8 min-w-0 space-y-6 xl:space-y-8">
-        <Section title="Score over rounds" right="dashed lines: a new golden, scores before it are not comparable">
+        <Section title={S.section.scores}>
           <ScoreChart pts={scores} />
         </Section>
-        <Section title="Components by status over time" right={`${comps.length} total`}>
+        <Section title={S.section.compOverTime} right={S.total(comps.length)}>
           <ComponentsChart series={series} total={comps.length} measure={measure} />
         </Section>
       </div>
       <div className="col-span-4 min-w-0">
-        <Section title="Latest rounds" right={`${hub.summaries.length}`}>
-          {hub.summaries.length ? <div className="max-h-[40rem] space-y-2 overflow-auto">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} clamp="line-clamp-3" />)}</div> : <Empty>No round has closed yet.</Empty>}
+        <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
+          {hub.summaries.length ? <div className="max-h-[40rem] space-y-2 overflow-auto">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} clamp="line-clamp-3" />)}</div> : <Empty>{S.empty.noRound}</Empty>}
         </Section>
       </div>
 

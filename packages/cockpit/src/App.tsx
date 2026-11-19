@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Zap } from "@untitledui/icons";
-import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
@@ -9,7 +8,8 @@ import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
 import { Dashboard } from "./components/hub-dashboard.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
-import { StatusDot } from "./components/hub-parts.tsx";
+import { StatusChip, StatusDot } from "./components/hub-parts.tsx";
+import { RUN_TONE, S } from "./lib/strings.ts";
 import { SideBySide } from "./components/hub-side.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
@@ -36,11 +36,11 @@ import {
 } from "./lib/hub.ts";
 
 const NAV = [
-  { id: "overview", label: "Overview", Icon: Grid01 },
-  { id: "board", label: "Board", Icon: Columns03 },
-  { id: "side", label: "Side by side", Icon: SwitchHorizontal01 },
-  { id: "tasks", label: "Tasks", Icon: Zap },
-  { id: "activity", label: "Activity", Icon: Activity },
+  { id: "overview", label: S.nav.overview, short: S.navShort.overview, Icon: Grid01 },
+  { id: "board", label: S.nav.board, short: S.navShort.board, Icon: Columns03 },
+  { id: "side", label: S.nav.side, short: S.navShort.side, Icon: SwitchHorizontal01 },
+  { id: "tasks", label: S.nav.tasks, short: S.navShort.tasks, Icon: Zap },
+  { id: "activity", label: S.nav.activity, short: S.navShort.activity, Icon: Activity },
 ] as const;
 type Screen = (typeof NAV)[number]["id"];
 
@@ -125,13 +125,6 @@ function RunApp({ multi }: { multi: boolean }) {
   };
   const pages = plan?.pages.map((p) => p.path) ?? [];
   const st = hub?.runState.status;
-  // Whole class names, so Tailwind sees them.
-  const TONES = {
-    running: ["border-success/40 text-success", "bg-success"],
-    stopped: ["border-destructive/40 text-destructive", "bg-destructive"],
-    paused: ["border-warning/40 text-warning", "bg-warning"],
-  } as const;
-  const tone = TONES[st as keyof typeof TONES] ?? (["text-muted-foreground", "bg-muted-foreground"] as const);
   const toggleTheme = () => {
     setDark(!dark);
     document.documentElement.classList.toggle("dark", !dark);
@@ -147,14 +140,13 @@ function RunApp({ multi }: { multi: boolean }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
           <div className="flex items-center gap-2">
             {multi && (
-              <a href="/" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title="All migrations">← all</a>
+              <a href="/" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title={S.header.allTitle}>{S.header.all}</a>
             )}
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
-            <Badge variant="outline" className={`gap-1.5 text-[10px] ${tone[0]}`}>
-              <StatusDot status={st ?? "no-events"} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />
-              {hub ? hub.runState.status : "…"}
-            </Badge>
+            <StatusChip tone={RUN_TONE[st ?? "no-events"] ?? "neutral"} dot={<StatusDot status={st ?? "no-events"} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />}>
+              {hub ? (S.status[hub.runState.status] ?? hub.runState.status) : "…"}
+            </StatusChip>
           </div>
           <nav className="ml-2 hidden items-center gap-0.5 rounded-lg bg-muted p-[3px] md:flex" aria-label="screens">
             {NAV.map(({ id, label, Icon }) => (
@@ -180,12 +172,12 @@ function RunApp({ multi }: { multi: boolean }) {
                 </div>
               )}
             </div>
-            <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title="Atualizar tudo agora" aria-label="Atualizar tudo agora">
+            <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title={S.header.refresh} aria-label={S.header.refresh}>
               <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
             </Button>
-            <a href="/new" className="rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">+ New</a>
+            <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
-            <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title="Toggle theme">
+            <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
             </Button>
           </div>
@@ -220,10 +212,10 @@ function RunApp({ multi }: { multi: boolean }) {
 
         {/* Phone: the screens are tabs along the bottom, where a thumb is. */}
         <nav className="grid shrink-0 grid-cols-5 border-t border-border bg-background md:hidden" aria-label="screens">
-          {NAV.map(({ id, label, Icon }) => (
-            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-[9px] ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
+          {NAV.map(({ id, short, Icon }) => (
+            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
               <Icon className="size-4" />
-              {label.split(" ")[0]}
+              {short}
             </button>
           ))}
         </nav>

@@ -7,6 +7,7 @@ import { CardDetailPanel } from "./studio-card-detail.tsx";
 import { StudioBoard } from "./studio-board.tsx";
 import { ComponentsScreen } from "./hub-components.tsx";
 import { PagesScreen } from "./hub-pages.tsx";
+import { S } from "../lib/strings.ts";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
 export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged }: {
@@ -61,10 +62,10 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   const agents = useMemo(() => [...new Set([...foldActive(events).values()].flat())].sort(), [events]);
   return (
     <div className="flex flex-col md:min-h-0 md:flex-1">
-      <div className="flex gap-0.5 border-b border-border p-2" role="tablist" aria-label="board lens">
+      <div className="flex gap-0.5 border-b border-border p-2" role="tablist" aria-label={S.lens.aria}>
         {(["work", "components", "pages"] as const).map((l) => (
-          <button key={l} type="button" role="tab" aria-selected={lens === l} onClick={() => setLens(l)} className={`rounded-md px-3 py-1 text-xs capitalize ${lens === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
-            {l}
+          <button key={l} type="button" role="tab" aria-selected={lens === l} onClick={() => setLens(l)} className={`rounded-md px-3 py-1.5 text-xs ${lens === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
+            {S.lens[l]}
           </button>
         ))}
       </div>

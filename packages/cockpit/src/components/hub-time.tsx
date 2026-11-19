@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Badge } from "@ui/components/badge.tsx";
 import { type HubOverview, type MilestonesReport, type TimeReport, loadCapacity, loadMilestones, loadTime } from "../lib/hub.ts";
 import { REASON_LABEL, capacityText, estimateText, fmtDur, timelineSegments } from "../lib/time.ts";
-import { Section, SplitBar } from "./hub-parts.tsx";
+import { S } from "../lib/strings.ts";
+import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
 
 /** Poll one read route; `null` until it answers (and in a host that has no such route). */
 function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null {
@@ -92,7 +92,7 @@ export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | 
 export function TimePanel({ hub }: { hub: HubOverview | null }) {
   const t = usePoll(loadTime, hub?.summaries.length);
   return (
-    <Section title="Tempo da migração" right={t && !t.noData ? `${fmtDur(t.activeMs)} efetivas de ${fmtDur(t.wallMs)}` : undefined}>
+    <Section title={S.section.time} right={t && !t.noData ? `${fmtDur(t.activeMs)} efetivas de ${fmtDur(t.wallMs)}` : undefined}>
       <TimeBody t={t} hub={hub} />
     </Section>
   );
@@ -107,29 +107,54 @@ export function CapacityLine() {
 export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
   if (!data) return <p className="text-sm text-muted-foreground">Lendo os marcos…</p>;
   if (!data.milestones.length) return <p className="text-sm text-muted-foreground">Nenhum marco definido.</p>;
+  // One milestone is the common case: it takes the whole row as three blocks instead of half a row of one.
+  const wide = data.milestones.length === 1;
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+    <div className={wide ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 gap-3 lg:grid-cols-2"}>
       {data.milestones.map((m) => {
         const c = m.measure?.components;
         const active = data.active === m.id;
+        const mm = S.ms;
         return (
-          <article key={m.id} className={`rounded-xl border bg-card p-4 ${active ? "border-brand/60" : "border-border"}`} aria-label={`marco ${m.name}`}>
-            <div className="flex items-center gap-2">
-              <b className="text-sm">{m.name}</b>
-              {active && <Badge variant="outline" className="border-brand text-[10px] text-brand">ativo</Badge>}
-              <span className="ml-auto text-3xl font-semibold tabular-nums">{c?.pct === null || c?.pct === undefined ? "—" : `${c.pct}%`}</span>
+          <article key={m.id} className={`rounded-xl border bg-card p-4 ${active ? "border-brand/60" : "border-border"} ${wide ? "lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,1fr)] lg:items-start lg:gap-8" : ""}`} aria-label={`marco ${m.name}`}>
+            <div>
+              <div className="flex items-center gap-2">
+                <b className="text-sm">{m.name}</b>
+                {active && <StatusChip tone="info">{mm.active}</StatusChip>}
+                <span className="ml-auto text-3xl font-semibold tabular-nums">{c?.pct === null || c?.pct === undefined ? "—" : `${c.pct}%`}</span>
+              </div>
+              {c && <SplitBar total={c.inUse} segments={[{ label: "idêntico", n: c.segments.identical, cls: "bg-success" }, { label: "aceito", n: c.segments.accepted + c.segments.dismissed, cls: "bg-chart-1" }, { label: "difere", n: c.segments.differs, cls: "bg-destructive" }, { label: "sem medir", n: c.segments.unmeasured, cls: "bg-warning" }, { label: "não iniciado", n: c.segments.notStarted, cls: "bg-border" }]} />}
+              {m.missing.length > 0 && <p className="mt-2 text-xs text-warning">{mm.missing}: {m.missing.join(", ")}</p>}
             </div>
-            {c && <SplitBar total={c.inUse} segments={[{ label: "idêntico", n: c.segments.identical, cls: "bg-success" }, { label: "aceito", n: c.segments.accepted + c.segments.dismissed, cls: "bg-chart-1" }, { label: "difere", n: c.segments.differs, cls: "bg-destructive" }, { label: "sem medir", n: c.segments.unmeasured, cls: "bg-warning" }, { label: "não iniciado", n: c.segments.notStarted, cls: "bg-border" }]} />}
-            {m.missing.length > 0 && <p className="mt-2 text-xs text-warning">sem página no plano: {m.missing.join(", ")}</p>}
-            <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
-              <div><dt className="text-muted-foreground">Prontidão</dt><dd className="font-mono text-sm">{m.readiness.pass}/{m.readiness.total}{m.readiness.fail ? <span className="text-destructive"> · {m.readiness.fail} falha</span> : null}{m.readiness.unknown ? <span className="text-muted-foreground"> · {m.readiness.unknown} sem medir</span> : null}</dd></div>
-              <div><dt className="text-muted-foreground">Cards abertos</dt><dd className="font-mono text-sm">{m.openCards}</dd></div>
-              <div><dt className="text-muted-foreground">Fluxos</dt><dd className="font-mono text-sm">{m.measure ? `${m.measure.flows.passing}/${m.measure.flows.total}` : "—"}</dd></div>
+            <dl className={`grid grid-cols-3 gap-3 text-xs ${wide ? "mt-3 lg:mt-0" : "mt-3"}`}>
+              <div>
+                <dt className="text-muted-foreground"><Tip tip={S.tip.readiness}>{mm.readiness}</Tip></dt>
+                <dd className="text-sm font-medium">{mm.readinessValue(m.readiness.pass, m.readiness.total)}</dd>
+                {(m.readiness.fail > 0 || m.readiness.unknown > 0) && (
+                  <dd className="text-muted-foreground">
+                    {m.readiness.fail > 0 && <span className="text-destructive">{mm.fail(m.readiness.fail)}</span>}
+                    {m.readiness.fail > 0 && m.readiness.unknown > 0 && " · "}
+                    {m.readiness.unknown > 0 && mm.unknown(m.readiness.unknown)}
+                  </dd>
+                )}
+              </div>
+              <div>
+                <dt className="text-muted-foreground"><Tip tip={S.tip.flows}>{mm.flows}</Tip></dt>
+                <dd className="text-sm font-medium">{m.measure ? mm.flowsValue(m.measure.flows.passing, m.measure.flows.total) : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground"><Tip tip={S.tip.openCards}>{mm.openCards}</Tip></dt>
+                <dd className="text-sm font-medium">{m.openCards}</dd>
+              </div>
             </dl>
-            <p className="mt-3 border-t border-border pt-2 text-sm" data-testid="estimate">
-              <span className="text-xs uppercase tracking-wide text-muted-foreground">Previsão </span>
+            <p className={`text-sm ${wide ? "mt-3 border-t border-border pt-2 lg:mt-0 lg:border-0 lg:pt-0" : "mt-3 border-t border-border pt-2"}`} data-testid="estimate">
+              <span className="text-xs text-muted-foreground">{mm.estimate} </span>
               {estimateText(m.estimate)}
-              {m.estimate.status === "range" && <span className="block text-xs text-muted-foreground">{m.estimate.batches} lote(s) em {m.estimate.slots} vaga(s), com base em {m.estimate.timedRuns} execuções medidas aqui{m.estimate.pooled.length ? ` (${m.estimate.pooled.join(", ")}: média geral)` : ""}</span>}
+              {m.estimate.status === "range" && (
+                <span className="block text-xs text-muted-foreground">
+                  <Tip tip={`${m.estimate.timedRuns} execuções medidas nesta migração${m.estimate.pooled.length ? `; ${m.estimate.pooled.join(", ")} usam a média geral` : ""}`}>{m.estimate.batches} lotes em {m.estimate.slots} vagas</Tip>
+                </span>
+              )}
             </p>
           </article>
         );
@@ -141,9 +166,8 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
 export function MilestonesPanel({ hub }: { hub: HubOverview | null }) {
   const d = usePoll(loadMilestones, hub?.summaries.length);
   return (
-    <Section title="Marcos" right={d ? <CapacityHint d={d} /> : undefined}>
+    <Section title={S.section.milestones}>
       <MilestoneTiles data={d} />
     </Section>
   );
 }
-const CapacityHint = ({ d }: { d: MilestonesReport }) => <span>{capacityText(d.capacity)}</span>;
