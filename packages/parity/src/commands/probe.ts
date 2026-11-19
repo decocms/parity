@@ -360,7 +360,7 @@ function shotPath(base: string, side: Side, viewport: Viewport): string {
   return `${ext ? base.slice(0, -ext.length) : base}-${side}-${viewport}${ext || ".png"}`;
 }
 
-interface LiveArgs {
+export interface LiveArgs {
   browser: Awaited<ReturnType<typeof launchBrowser>>;
   url: string;
   side: Side;
@@ -372,7 +372,7 @@ interface LiveArgs {
   steps: ProbeStep[];
 }
 
-async function liveSide(a: LiveArgs): Promise<SideRead> {
+export async function liveSide(a: LiveArgs): Promise<SideRead> {
   const t0 = Date.now();
   const ctx = await newContext(a.browser, { viewport: a.viewport, cohortCookieValue: "control" });
   const page = await ctx.newPage();

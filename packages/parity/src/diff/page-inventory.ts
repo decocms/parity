@@ -1,0 +1,530 @@
+import * as cheerio from "cheerio";
+import { normalizeHref } from "./inventory.ts";
+
+/**
+ * `parity inventory`: what a listing (PLP) or product (PDP) page is made of, read from its HTML,
+ * and the STRUCTURAL diff between two sides. Pure: no browser, so a recording and a live capture go
+ * through one implementation, and the false-positive fixtures are plain strings.
+ *
+ * The bug class this exists for (#483): a throwaway script counted `article` or `[class*=product-card]`,
+ * the candidate's card was a `div.card`, and a page that rendered fine scored 7. So nothing here
+ * keys on a class name for the thing being COUNTED. A product card is found by what it is: a
+ * repeated block that holds an image, a link to ONE product and some text. Class and data hints are
+ * used only for the secondary questions (is there a badge, which facet group), where being wrong
+ * costs a finding's wording, not the count.
+ *
+ * What the diff does NOT judge: prices, product identity, option counts, sort order. Two catalogs
+ * legitimately differ in all four. It judges presence: a feature most prod cards have that cand's
+ * cards lack, a facet group prod has and cand does not, a sort option, a pager, an above-grid
+ * banner, a buy button. Order and product identity are opt-in (`ordered`).
+ */
+
+type Q = ReturnType<cheerio.CheerioAPI>;
+
+const PRICE = /(?:R\$|US\$|\$|€|£)\s*\d|\d[\d.,]*\s*(?:reais|BRL)\b/i;
+const INSTALLMENT = /\b\d{1,2}\s*x\b|\bem até\b|parcel|installment|sem juros|interest[- ]free/i;
+const BADGE_TEXT =
+  /(?:^|\s)-?\d{1,2}\s*%\s*(?:off|de desconto)?|\boff\b|\bnovo\b|\bnew\b|lançamento|\bsale\b|promo|frete gr[aá]tis|\bbest\b|mais vendido/i;
+const BADGE_HINT =
+  '[class*="badge" i],[class*="flag" i],[class*="selo" i],[data-badge],[class*="tag-" i]';
+const MORE_TEXT = /carregar mais|ver mais|mostrar mais|load more|show more|ver todos os produtos/i;
+const BUY_TEXT =
+  /comprar|adicionar (?:ao|à|a) (?:carrinho|sacola)|add to (?:cart|bag|basket)|\bbuy\b|^compre/i;
+const SHIPPING_TEXT =
+  /calcul\w* (?:o )?frete|simular|consultar (?:o )?cep|shipping|delivery|\bcep\b/i;
+const OUTSIDE = "header,nav,footer,aside,[role=navigation],[role=banner],[role=contentinfo]";
+
+const clean = (s: string): string => s.replace(/\s+/g, " ").trim();
+/** Text with a space between adjacent elements: `.text()` glues `199,00` to `6x de` and breaks `\\b`. */
+const spaced = (q: Q): string =>
+  clean(
+    q
+      .find("*")
+      .addBack()
+      .contents()
+      .toArray()
+      .filter((n) => n.type === "text")
+      .map((n) => (n as unknown as { data: string }).data)
+      .join(" "),
+  );
+const norm = (s: string): string => clean(s).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+
+export interface CardRead {
+  /** What identifies it: a product id / sku attribute, else the normalised href path. */
+  key: string;
+  href: string;
+  price: boolean;
+  installment: boolean;
+  badge: boolean;
+  swatches: boolean;
+  image: boolean;
+}
+
+export interface FacetGroup {
+  name: string;
+  options: number;
+}
+
+export interface PlpInventory {
+  kind: "plp";
+  cards: CardRead[];
+  /** Repeated image+link groups that are not the grid (shelves, carousels, banners). */
+  otherGroups: number;
+  h1: boolean;
+  breadcrumb: boolean;
+  /** Images before the first card, outside header/nav/footer: the campaign banner. */
+  aboveGridImages: number;
+  seoText: boolean;
+  facets: FacetGroup[];
+  sort: string[];
+  /** `pager` (page links), `load-more` (a button) or `none-detected` (infinite scroll looks the same). */
+  pagination: { mode: "pager" | "load-more" | "none-detected"; pageLinks: number };
+}
+
+export interface PdpInventory {
+  kind: "pdp";
+  h1: boolean;
+  gallery: number;
+  price: boolean;
+  installment: boolean;
+  variants: FacetGroup[];
+  buy: string[];
+  shipping: boolean;
+  rating: boolean;
+}
+
+export type PageInventory = PlpInventory | PdpInventory;
+
+// ---- PLP ---------------------------------------------------------------------------------------
+
+function hrefKey(href: string | undefined): string | null {
+  if (!href || /^(#|javascript:|mailto:|tel:)/i.test(href)) return null;
+  const n = normalizeHref(href);
+  if (!n) return null;
+  return n.replace(/^https?:\/\/[^/]+/i, "").split("?")[0] || null;
+}
+
+/**
+ * Cards: for every image link, climb while the parent still holds links to ONE product only; the
+ * top of that climb is the card. The grid is the largest set of cards sharing a parent.
+ */
+function findCards($: cheerio.CheerioAPI): { grid: Q[]; other: number; firstIndex: number } {
+  const all = $("body *").toArray();
+  const indexOf = new Map<unknown, number>(all.map((e, i) => [e, i]));
+  const groups = new Map<unknown, Q[]>();
+  const seen = new Set<unknown>();
+  $("a[href]").each((_, a) => {
+    const link = $(a);
+    if (
+      !link.find("img, picture, [style*=background]").length &&
+      !link.closest("a").find("img").length
+    )
+      return;
+    if (link.closest(OUTSIDE).length) return;
+    const own = hrefKey(link.attr("href"));
+    if (!own) return;
+    let card: Q = link;
+    for (let i = 0; i < 6; i++) {
+      const up = card.parent();
+      if (!up.length || up.is("body, main, html")) break;
+      const hrefs = new Set(
+        up
+          .find("a[href]")
+          .toArray()
+          .map((x) => hrefKey($(x).attr("href")))
+          .filter((h): h is string => !!h),
+      );
+      if (hrefs.size > 1) break;
+      card = up;
+    }
+    const el = card.get(0);
+    if (!el || seen.has(el)) return;
+    seen.add(el);
+    const t = spaced(card);
+    const hasText = t.length >= 8 || PRICE.test(t);
+    if (!hasText) return;
+    const parent = card.parent().get(0);
+    groups.set(parent, [...(groups.get(parent) ?? []), card]);
+  });
+  const sets = [...groups.values()]
+    .filter((g) => g.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  const grid = sets[0] ?? [];
+  const first = grid[0]?.get(0);
+  return {
+    grid,
+    other: Math.max(0, sets.length - 1),
+    firstIndex: first ? (indexOf.get(first) ?? -1) : -1,
+  };
+}
+
+function readCard($: cheerio.CheerioAPI, card: Q): CardRead {
+  const text = spaced(card);
+  const id = card
+    .find("[data-product-id],[data-sku],[data-productid],[data-id]")
+    .addBack("[data-product-id],[data-sku],[data-productid],[data-id]")
+    .first();
+  const idValue =
+    id.attr("data-product-id") ??
+    id.attr("data-sku") ??
+    id.attr("data-productid") ??
+    id.attr("data-id");
+  const href = hrefKey(card.find("a[href]").first().attr("href") ?? card.attr("href")) ?? "";
+  // Leaf text that looks like a badge: a whole short element, not a sentence that mentions "new".
+  const badgeText = card
+    .find("*")
+    .toArray()
+    .some((e) => {
+      const t = clean($(e).children().length === 0 ? $(e).text() : "");
+      return t.length > 0 && t.length <= 24 && BADGE_TEXT.test(t) && !PRICE.test(t);
+    });
+  return {
+    key: idValue ? `id:${idValue}` : href,
+    href,
+    price: PRICE.test(text),
+    installment: INSTALLMENT.test(text),
+    badge: card.find(BADGE_HINT).length > 0 || badgeText,
+    swatches: card.find('[class*="swatch" i],[data-swatch],[class*="color-option" i]').length > 0,
+    image: card.find("img, picture").length > 0,
+  };
+}
+
+function groupName(g: Q): string {
+  const head = g
+    .find("summary, legend, h2, h3, h4, h5, [class*=title i], [class*=name i], button")
+    .first();
+  return norm(head.text() || g.attr("aria-label") || g.attr("data-testid") || "");
+}
+
+const OPTION =
+  'input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="option"],[role="radio"]';
+
+function readFacets($: cheerio.CheerioAPI): FacetGroup[] {
+  const box = $(
+    '[data-testid*="facet" i],[class*="facet" i],[data-testid*="filter" i],[class*="filter" i],aside',
+  )
+    .toArray()
+    .map((e) => $(e))
+    // The outermost container with at least two options wins; nested matches are its groups.
+    .find((c) => c.find(OPTION).length >= 2 && !c.find("header,footer,nav").length);
+  if (!box) return [];
+  const groups = box.find("details, fieldset, [class*='facet-group' i], [class*='filter-group' i]");
+  const rows: FacetGroup[] = [];
+  const parts = groups.length ? groups.toArray().map((g) => $(g)) : [box];
+  for (const g of parts) {
+    const options = g.find(OPTION).length || g.find("li").length;
+    const name = groupName(g) || "(unnamed)";
+    if (options > 0 && !rows.some((r) => r.name === name)) rows.push({ name, options });
+  }
+  return rows;
+}
+
+function readSort($: cheerio.CheerioAPI): string[] {
+  const hint = /sort|order|ordena|classif/i;
+  const sel = $("select")
+    .toArray()
+    .map((e) => $(e))
+    .find((s) => {
+      const meta = `${s.attr("name") ?? ""} ${s.attr("id") ?? ""} ${s.attr("class") ?? ""} ${s.attr("aria-label") ?? ""}`;
+      return (
+        hint.test(meta) ||
+        /pre[cç]o|price|relev|menor|maior|mais vend/i.test(s.find("option").text())
+      );
+    });
+  if (sel)
+    return sel
+      .find("option")
+      .toArray()
+      .map((o) => norm($(o).text()))
+      .filter(Boolean);
+  return $('[class*="sort" i] [role="option"],[class*="sort" i] li,[class*="sort" i] button')
+    .toArray()
+    .map((e) => norm($(e).text()))
+    .filter(Boolean);
+}
+
+function readPlp($: cheerio.CheerioAPI): PlpInventory {
+  const { grid, other, firstIndex } = findCards($);
+  const all = $("body *").toArray();
+  const above = $("body img, body picture")
+    .toArray()
+    .filter((e) => {
+      const i = all.indexOf(e);
+      const img = $(e);
+      return (
+        firstIndex >= 0 &&
+        i >= 0 &&
+        i < firstIndex &&
+        !img.closest(OUTSIDE).length &&
+        !img.closest("a[href]").is("[href^='#']") &&
+        // A logo or icon is not a banner.
+        !/logo|icon|sprite/i.test(`${img.attr("src") ?? ""} ${img.attr("class") ?? ""}`)
+      );
+    }).length;
+  const pageLinks = $(
+    '[class*="pagination" i] a[href],nav[aria-label*="pag" i] a[href],a[rel="next"],a[href*="page="],a[href*="pagina="]',
+  ).length;
+  const loadMore = $("button, a")
+    .toArray()
+    .some((e) => MORE_TEXT.test(clean($(e).text())));
+  const lastCard = grid[grid.length - 1]?.get(0);
+  const lastIndex = lastCard ? all.indexOf(lastCard as (typeof all)[number]) : -1;
+  const seoText =
+    $('[class*="seo" i]').filter((_, e) => clean($(e).text()).length > 150).length > 0 ||
+    $("main p, body p")
+      .toArray()
+      .some(
+        (e) => clean($(e).text()).length >= 300 && lastIndex >= 0 && all.indexOf(e) > lastIndex,
+      );
+  return {
+    kind: "plp",
+    cards: grid.map((c) => readCard($, c)),
+    otherGroups: other,
+    h1: clean($("h1").first().text()).length > 0,
+    breadcrumb:
+      $('nav[aria-label*="bread" i],[class*="breadcrumb" i],[itemtype*="BreadcrumbList"]').length >
+      0,
+    aboveGridImages: above,
+    seoText,
+    facets: readFacets($),
+    sort: readSort($),
+    pagination: {
+      mode: pageLinks > 0 ? "pager" : loadMore ? "load-more" : "none-detected",
+      pageLinks,
+    },
+  };
+}
+
+// ---- PDP ---------------------------------------------------------------------------------------
+
+function readPdp($: cheerio.CheerioAPI): PdpInventory {
+  // Related-product shelves repeat the price pattern; the buy box is what sits in the first h1's
+  // nearest ancestor that also holds a price, else the whole main.
+  const h1 = $("h1").first();
+  let scope: Q = h1;
+  for (let i = 0; i < 6 && scope.length; i++) {
+    if (PRICE.test(scope.text()) && scope.find("button, [role=button], input[type=submit]").length)
+      break;
+    scope = scope.parent();
+  }
+  if (!scope.length || scope.is("body, html"))
+    scope = $("main").length ? $("main").first() : $("body");
+  const text = spaced(scope);
+  const variants: FacetGroup[] = [];
+  const add = (name: string, options: number) => {
+    const n = norm(name) || "(unnamed)";
+    if (options > 0 && !variants.some((v) => v.name === n)) variants.push({ name: n, options });
+  };
+  scope.find("select").each((_, e) => {
+    const s = $(e);
+    const meta = `${s.attr("name") ?? ""} ${s.attr("id") ?? ""} ${s.attr("aria-label") ?? ""}`;
+    if (/qty|quant|sort|order/i.test(meta)) return;
+    add(meta.trim(), s.find("option").filter((_, o) => !!$(o).attr("value")).length);
+  });
+  const radios = new Map<string, number>();
+  scope.find('input[type="radio"]').each((_, e) => {
+    const n = $(e).attr("name") ?? "(unnamed)";
+    radios.set(n, (radios.get(n) ?? 0) + 1);
+  });
+  for (const [n, c] of radios) add(n, c);
+  scope.find('[class*="swatch" i],[class*="sku-selector" i],[class*="variant" i]').each((_, e) => {
+    const g = $(e);
+    if (g.parents('[class*="swatch" i],[class*="variant" i],[class*="sku-selector" i]').length)
+      return;
+    const items = g.find("button, a, li, [role=radio]").length;
+    if (items > 1)
+      add(g.attr("aria-label") ?? g.attr("data-testid") ?? g.attr("class") ?? "", items);
+  });
+  const buy = scope
+    .find("button, a[href], [role=button], input[type=submit]")
+    .toArray()
+    .map((e) => norm($(e).text() || $(e).attr("value") || $(e).attr("aria-label") || ""))
+    .filter((t) => t.length > 0 && t.length <= 40 && BUY_TEXT.test(t));
+  return {
+    kind: "pdp",
+    h1: clean(h1.text()).length > 0,
+    gallery: $("main img, [class*=gallery i] img, [class*=carousel i] img")
+      .toArray()
+      .filter((e) => !$(e).closest(OUTSIDE).length).length,
+    price: PRICE.test(text),
+    installment: INSTALLMENT.test(text),
+    variants,
+    buy: [...new Set(buy)],
+    shipping:
+      scope.find(
+        'input[name*="cep" i],input[placeholder*="cep" i],[class*="shipping" i],[class*="frete" i]',
+      ).length > 0 || SHIPPING_TEXT.test(text),
+    rating:
+      $('[class*="rating" i],[class*="review" i],[itemprop="aggregateRating"],[class*="stars" i]')
+        .length > 0,
+  };
+}
+
+export function readInventory(html: string, kind: "plp" | "pdp"): PageInventory {
+  const $ = cheerio.load(html);
+  return kind === "plp" ? readPlp($) : readPdp($);
+}
+
+// ---- the empty read ----------------------------------------------------------------------------
+
+/** A page with nothing to inventory is `inconclusive`, never clean: a selector miss and a broken page look the same. */
+export function emptyReason(inv: PageInventory): string | null {
+  if (inv.kind === "plp")
+    return inv.cards.length === 0
+      ? "no product card found (needs a repeated block with an image, a product link and text)"
+      : null;
+  return !inv.h1 && !inv.price && inv.buy.length === 0
+    ? "no title, price or buy button found: not a product page, or it did not render"
+    : null;
+}
+
+// ---- diff --------------------------------------------------------------------------------------
+
+export interface Finding {
+  code: string;
+  severity: "high" | "medium" | "low";
+  message: string;
+  prod?: unknown;
+  cand?: unknown;
+}
+
+const share = (cards: CardRead[], f: (c: CardRead) => boolean): number =>
+  cards.length ? cards.filter(f).length / cards.length : 0;
+
+/** What differs structurally. Order and product identity only with `ordered`. */
+export function diffInventory(
+  prod: PageInventory,
+  cand: PageInventory,
+  o: { ordered?: boolean } = {},
+): Finding[] {
+  const out: Finding[] = [];
+  // Present on prod, absent on cand is a regression; the reverse is not reported.
+  const flag = (code: string, what: string, p: unknown, c: unknown) => {
+    if (p && !c)
+      out.push({
+        code,
+        severity: "high",
+        message: `${what}: present on prod, absent on cand`,
+        prod: p,
+        cand: c,
+      });
+  };
+  if (prod.kind === "plp" && cand.kind === "plp") {
+    if (prod.cards.length !== cand.cards.length)
+      out.push({
+        code: "card-count",
+        severity: cand.cards.length < prod.cards.length ? "high" : "medium",
+        message: `product cards: prod ${prod.cards.length}, cand ${cand.cards.length}`,
+        prod: prod.cards.length,
+        cand: cand.cards.length,
+      });
+    for (const [name, f] of [
+      ["price", (c: CardRead) => c.price],
+      ["installment", (c: CardRead) => c.installment],
+      ["badge", (c: CardRead) => c.badge],
+      ["swatches", (c: CardRead) => c.swatches],
+      ["image", (c: CardRead) => c.image],
+    ] as const) {
+      const p = share(prod.cards, f);
+      const c = share(cand.cards, f);
+      // A quarter of the cards is tolerance for a catalog that has a few sold-out or unpromoted items.
+      if (Math.abs(p - c) > 0.25)
+        out.push({
+          code: `card-${name}`,
+          severity: p > c ? "high" : "low",
+          message: `card ${name}: on ${Math.round(p * 100)}% of prod cards, ${Math.round(c * 100)}% of cand cards`,
+          prod: p,
+          cand: c,
+        });
+    }
+    if (o.ordered) {
+      const pk = prod.cards.map((x) => x.key);
+      const ck = cand.cards.map((x) => x.key);
+      const i = pk.findIndex((k, n) => k !== ck[n]);
+      if (i >= 0 || pk.length !== ck.length)
+        out.push({
+          code: "card-order",
+          severity: "medium",
+          message: `card order diverges at index ${i >= 0 ? i : Math.min(pk.length, ck.length)}`,
+          prod: pk.slice(Math.max(i, 0), Math.max(i, 0) + 5),
+          cand: ck.slice(Math.max(i, 0), Math.max(i, 0) + 5),
+        });
+    }
+    flag("h1", "page title (h1)", prod.h1, cand.h1);
+    flag("breadcrumb", "breadcrumb", prod.breadcrumb, cand.breadcrumb);
+    flag("banner", "above-grid banner", prod.aboveGridImages > 0, cand.aboveGridImages > 0);
+    flag("seo-text", "SEO text block", prod.seoText, cand.seoText);
+    const pf = new Map(prod.facets.map((f) => [f.name, f.options]));
+    const cf = new Map(cand.facets.map((f) => [f.name, f.options]));
+    for (const [n] of pf)
+      if (!cf.has(n))
+        out.push({
+          code: "facet-missing",
+          severity: "high",
+          message: `facet group "${n}" missing on cand`,
+          prod: pf.get(n),
+        });
+    for (const [n, c] of cf)
+      if (!pf.has(n))
+        out.push({
+          code: "facet-extra",
+          severity: "low",
+          message: `facet group "${n}" only on cand`,
+          cand: c,
+        });
+    const cs = new Set(cand.sort);
+    const missing = prod.sort.filter((s) => !cs.has(s));
+    if (missing.length)
+      out.push({
+        code: "sort-missing",
+        severity: "high",
+        message: `sort options missing on cand: ${missing.join(", ")}`,
+        prod: prod.sort,
+        cand: cand.sort,
+      });
+    if (prod.pagination.mode !== cand.pagination.mode)
+      out.push({
+        code: "pagination",
+        severity: "medium",
+        message: `pagination: prod ${prod.pagination.mode}, cand ${cand.pagination.mode}`,
+        prod: prod.pagination,
+        cand: cand.pagination,
+      });
+  } else if (prod.kind === "pdp" && cand.kind === "pdp") {
+    flag("h1", "product title (h1)", prod.h1, cand.h1);
+    flag("price", "price block", prod.price, cand.price);
+    flag("installment", "installments", prod.installment, cand.installment);
+    flag("shipping", "shipping simulation", prod.shipping, cand.shipping);
+    flag("rating", "rating / reviews", prod.rating, cand.rating);
+    flag("gallery", "gallery images", prod.gallery > 0, cand.gallery > 0);
+    const cv = new Set(cand.variants.map((v) => v.name));
+    for (const v of prod.variants)
+      if (!cv.has(v.name))
+        out.push({
+          code: "variant-missing",
+          severity: "high",
+          message: `variant selector "${v.name}" missing on cand`,
+          prod: v.options,
+        });
+    const cb = new Set(cand.buy);
+    const miss = prod.buy.filter((b) => !cb.has(b));
+    if (miss.length && cand.buy.length === 0)
+      out.push({
+        code: "buy-missing",
+        severity: "high",
+        message: `buy box CTA missing on cand: ${miss.join(", ")}`,
+        prod: prod.buy,
+        cand: cand.buy,
+      });
+  }
+  return out;
+}
+
+/** Compact text for one side. */
+export function describeInventory(inv: PageInventory): string {
+  if (inv.kind === "pdp")
+    return `h1:${+inv.h1} price:${+inv.price} installment:${+inv.installment} gallery:${inv.gallery} variants:[${inv.variants.map((v) => `${v.name}(${v.options})`).join(", ")}] buy:[${inv.buy.join("|")}] shipping:${+inv.shipping} rating:${+inv.rating}`;
+  const n = inv.cards.length;
+  const pct = (f: (c: CardRead) => boolean) => `${Math.round(share(inv.cards, f) * 100)}%`;
+  return `cards:${n} (price ${pct((c) => c.price)}, installment ${pct((c) => c.installment)}, badge ${pct((c) => c.badge)}, swatches ${pct((c) => c.swatches)}) other-groups:${inv.otherGroups} h1:${+inv.h1} breadcrumb:${+inv.breadcrumb} banner-imgs:${inv.aboveGridImages} seo:${+inv.seoText} facets:[${inv.facets.map((f) => `${f.name}(${f.options})`).join(", ")}] sort:[${inv.sort.join("|")}] pagination:${inv.pagination.mode}`;
+}

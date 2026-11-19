@@ -73,6 +73,7 @@ hunt as before; never read its absence as "nothing differs".
 4. `<target_dir>/.parity/migration-plan.json` `pages[]` — the real URLs per route type.
    A route type with no page in the plan or the report: pick one from the nav
    (`parity probe --cand <cand_url> --links --within 'header, nav'`) and say so.
+   For a PLP or PDP's structure, `parity inventory --kind plp|pdp --cand <cand_url> --prod <prod_url> --page <path>` (several pages: comma list).
 5. Warm the candidate once (`curl -s -o /dev/null` each URL you will use): `probe` does not
    prime, and a dev server's first request is slow and wedges on an aborted one.
 6. Start the clock: `date +%s` into a variable, and check it before each cell. When the
