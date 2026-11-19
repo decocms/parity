@@ -187,20 +187,23 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   for (const m of matches)
     for (const s of m.route ?? []) if (!union.some((u) => u.step === s.step)) union.push(s);
   let route: RouteStep[] | undefined = union;
-  if (!route?.length) {
-    // The route is re-emitted when a step is added: the latest `card-route` wins.
-    const ev = join(dir, "events.jsonl");
-    if (existsSync(ev))
-      for (const l of readFileSync(ev, "utf8").split("\n")) {
-        try {
-          const e = JSON.parse(l);
-          if (e.type === "card-route" && e.card === card && Array.isArray(e.route))
-            route = e.route
-              .map((s: unknown) => (typeof s === "string" ? { step: s } : s))
-              .filter((s: RouteStep) => s?.step);
-        } catch {}
-      }
-  }
+  // Agents that finished ok for this card: weaker evidence than `state.gates` (a stop is not an approval),
+  // used only when the card has no route to compare against.
+  const ran = new Set<string>();
+  const ev = join(dir, "events.jsonl");
+  if (existsSync(ev))
+    for (const l of readFileSync(ev, "utf8").split("\n")) {
+      try {
+        const e = JSON.parse(l);
+        // The route is re-emitted when a step is added: the latest `card-route` wins.
+        if (!union.length && e.type === "card-route" && e.card === card && Array.isArray(e.route))
+          route = e.route
+            .map((s: unknown) => (typeof s === "string" ? { step: s } : s))
+            .filter((s: RouteStep) => s?.step);
+        if (e.type === "agent-stop" && e.card === card && e.ok !== false)
+          ran.add(String(e.agent).replace(/^parity:/, "").replace(/^builder$/, "build"));
+      } catch {}
+    }
   let text = "";
   if (opts.diffFiles) text = readFileSync(opts.diffFiles === "-" ? 0 : opts.diffFiles, "utf8");
   else if (opts.pr) {
@@ -238,18 +241,26 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
     return verdict === "ok" ? 0 : verdict === "missing" ? 1 : 2;
   };
 
-  // Nothing to judge is never "ok": a missing route or an empty diff would otherwise read as a pass.
-  if (!route?.length)
-    return finish("inconclusive", [], "the card has no route (queue or card-route event)");
+  // Nothing to judge is never "ok": an empty diff would read as a pass.
   if (!diff.files.length)
     return finish("inconclusive", [], "no diff to read (pass --pr or --diff-files)");
+  const gate = opts.pr ? findGate(state, opts.pr) : null;
+  // No recorded route (framework-upgrade cards, older runs): judge the diff against the policy floor alone,
+  // from what ran. With no gate record and no agent finished for the card there is nothing to compare.
+  const floorOnly = !route?.length;
+  if (floorOnly && !gate && !ran.size)
+    return finish("inconclusive", [], "the card has no route and nothing is recorded for it (no state.gates, no agent-stop)");
 
   const budget = Number(state?.budget?.maxPrLines);
-  const floor = computeFloor(diff, route, Number.isFinite(budget) && budget > 0 ? budget : 40);
-  const gate = opts.pr ? findGate(state, opts.pr) : null;
+  const floor = computeFloor(diff, route ?? [], Number.isFinite(budget) && budget > 0 ? budget : 40);
   const missing: Array<{ step: string; why: string; state: string }> = [];
   for (const n of floor.needs) {
-    const onRoute = n.any.filter((s) => route.some((r) => r.step === s));
+    if (floorOnly) {
+      if (!n.any.some((s) => ran.has(s) || (opts.pr && recorded(s, gate ?? {}))))
+        missing.push({ step: n.any[0] as string, why: n.why, state: "not-recorded" });
+      continue;
+    }
+    const onRoute = n.any.filter((s) => route?.some((r) => r.step === s));
     if (!onRoute.length)
       missing.push({ step: n.any[0] as string, why: n.why, state: "not-on-route" });
     else if (opts.pr && !onRoute.some((s) => recorded(s, gate ?? {})))

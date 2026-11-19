@@ -137,3 +137,47 @@ describe("parity route check", () => {
     expect(run(STYLE_ROUTE, "").ev.verdict).toBe("inconclusive");
   });
 });
+
+describe("parity route check without a recorded route (policy floor alone)", () => {
+  const serverFn = `diff --git a/src/invoke/cart.server.ts b/src/invoke/cart.server.ts
+--- a/src/invoke/cart.server.ts
++++ b/src/invoke/cart.server.ts
++  export const f = createServerFn().handler(() => 1);
+`;
+  const floorRun = (state: object, diff: string, events: object[] = []) => {
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [{ id: "c1", title: "t", pr: "7" }], ...state }));
+    writeFileSync(join(tmp.path, "events.jsonl"), events.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, diff);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = routeCheckCommand({ dir: tmp.path, pr: "7", diffFiles: f, json: true });
+    return { code, out: JSON.parse(String(log.mock.calls.at(-1)?.[0])) };
+  };
+  const full = {
+    review: "approved",
+    security: "approved",
+    steps: { gate: "passed", build: "passed" },
+    qa: { mode: "deterministic", verdict: "identical" },
+  };
+
+  it("gates covering the floor of a server-fn diff are ok", () => {
+    expect(floorRun({ gates: { "7": full } }, serverFn).code).toBe(0);
+  });
+  it("a visual-only diff needs only gate + a measuring step (false-positive fixture)", () => {
+    const g = { steps: { gate: "passed" }, qa: { mode: "deterministic", verdict: "identical" } };
+    expect(floorRun({ gates: { "7": g } }, cssDiff).out.verdict).toBe("ok");
+  });
+  it("missing security on a server-fn diff is listed", () => {
+    const { code, out } = floorRun({ gates: { "7": { ...full, security: undefined } } }, serverFn);
+    expect(code).toBe(1);
+    expect(out.missing.map((m: { step: string }) => m.step)).toContain("security");
+  });
+  it("an ok agent-stop for the card counts as evidence; with nothing recorded it is inconclusive", () => {
+    const r = floorRun({}, serverFn, [{ type: "agent-stop", agent: "parity:reviewer", card: "c1", ok: true }]);
+    expect(r.out.verdict).toBe("missing");
+    expect(r.out.missing.map((m: { step: string }) => m.step)).toContain("gate");
+    const none = floorRun({}, serverFn);
+    expect(none.code).toBe(2);
+    expect(none.out.verdict).toBe("inconclusive");
+  });
+});

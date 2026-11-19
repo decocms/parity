@@ -72,6 +72,15 @@ and the default is shown in the contract message.
    | a v7 import the codemod reported by name | `fixer` |
    | telemetry / analytics / draft hosts | `porter` |
 
+   **Write the default route onto the queue row at creation** (`route: [{step,agent?,reason}…]`, and
+   `parity event card-route`), by kind: deps → `builder` + `build`; page setup / worker entry →
+   `porter` + `reviewer` + `build`; invoke / server functions → `porter` + `reviewer` + `security` +
+   `build`; content → `cms-writer` or `porter` + `deco check`. Every route also carries `gate` and a step
+   that measures the change (`deterministic`, or `qa`), as in `phases/triage-fix.md`. A card with no route
+   makes `parity route check` judge the PR against the policy floor alone: it passes only if the gates
+   for that PR show every step the diff requires, and when nothing is recorded it is `inconclusive` and
+   the merge guard emits `route-check-unenforced`.
+
    Dispatch every one with the **target repo's** `conventions.rules` + `gates`, the target playbook
    path (`skills/target-tanstack-deco/SKILL.md`) and the blocks reference path as extra
    reference paths in the prompt (never load more than one reference yourself).
