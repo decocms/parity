@@ -43,7 +43,14 @@ export type DesignVariable = {
 };
 export type DesignTokens = { styles: DesignStyle[]; variables: DesignVariable[] };
 
-export type DesignRender = { png: Uint8Array; width: number; height: number; scale: number };
+export type DesignRender = {
+  png: Uint8Array;
+  width: number;
+  height: number;
+  scale: number;
+  /** What the picture lacks because the file does not carry it (images, glyphs). Local only. */
+  missing?: string[];
+};
 
 export interface DesignProvider {
   kind: "local" | "remote";

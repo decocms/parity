@@ -18,8 +18,8 @@ import {
   buildScene,
   documentOf,
   findNode,
+  framesOf,
   gid,
-  kidsOf,
   pagesOf,
   summary,
   view,
@@ -52,7 +52,7 @@ export class LocalDesign implements DesignProvider {
   async pages(): Promise<DesignPage[]> {
     return pagesOf(this.scene).map((p) => ({
       ...summary(p),
-      frames: kidsOf(this.scene, p).map((f) => ({
+      frames: framesOf(this.scene, p).map((f) => ({
         ...summary(f),
         width: r(f.size?.x ?? 0),
         height: r(f.size?.y ?? 0),
@@ -171,8 +171,8 @@ export class LocalDesign implements DesignProvider {
 
   async render(id: string, opts: { scale?: number; layer?: string; area?: "box" | "drawn" } = {}): Promise<DesignRender> {
     const scale = opts.scale ?? 2;
-    const { png } = await rasterize(this.scene, id, scale, this.image, opts.layer, opts.area);
-    return { png, ...pngSize(png), scale };
+    const { png, missing } = await rasterize(this.scene, id, scale, this.image, opts.layer, opts.area);
+    return { png, ...pngSize(png), scale, ...(missing.length ? { missing } : {}) };
   }
 
   async inspect(id: string): Promise<string> {

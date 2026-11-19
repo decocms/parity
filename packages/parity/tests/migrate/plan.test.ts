@@ -372,6 +372,19 @@ describe("pagePlan — the source file on every row", () => {
     expect(task?.command).toContain("parity section");
   });
 
+  it("a design-plan row (no selector) gets its audit command once set-reference gives it one", () => {
+    const plan = planWithSource(null);
+    plan.url = "";
+    setComponentStatus(plan, "Hero", "done");
+    const hero = plan.components.find((c) => c.name === "Hero") as PlanComponent;
+    hero.selector = null; // what `parity design plan` writes
+    hero.liveType = undefined;
+    hero.reference = { url: "", selector: null, note: "n", designNode: { file: "design/source.fig", nodeId: "1:2" } };
+    expect(pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0]?.command).toBeNull();
+    hero.reference = { ...hero.reference, selector: "#hero" };
+    expect(pagePlan(plan, "/p", "https://cand.example")?.tasks?.[0]?.command).toContain("parity plan audit");
+  });
+
   it("a design node is the reference: no `parity section --prod` against an empty url", () => {
     const plan = planWithSource("/repo");
     plan.url = ""; // a plan built from a design has no prod

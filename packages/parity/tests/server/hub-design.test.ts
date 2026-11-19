@@ -72,7 +72,7 @@ describe("hub: design upload and the design panel", () => {
     const r = await upload("?name=My%20Design", fig);
     expect(r.status).toBe(200);
     const j = await r.json();
-    expect(j.path).toBe(join(drafts, "my-design.fig"));
+    expect(j.path).toMatch(new RegExp(`^${drafts.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/my-design-[0-9a-f]{12}\\.fig$`));
     expect(j.size).toBe(fig.length);
     expect(j.pages).toHaveLength(1); // a floor: the index is real, not empty
     expect(j.pages[0].frames[0]).toMatchObject({ name: "Hero", width: 40, height: 20 });
@@ -91,7 +91,7 @@ describe("hub: design upload and the design panel", () => {
   it("an upload that cannot publish still lands, and says why", async () => {
     await start({ publishDesign: async () => { throw new Error("no remote configured"); } });
     const j = await (await upload("?name=d&publish=1", fig)).json();
-    expect(j.path).toContain("d.fig");
+    expect(j.path).toMatch(/d-[0-9a-f]{12}\.fig$/);
     expect(j.published).toBeNull();
     expect(j.publishError).toBe("no remote configured");
   });
@@ -101,7 +101,7 @@ describe("hub: design upload and the design panel", () => {
     expect((await fetch(`${h.url}/api/intake/design?name=d`, { method: "POST", headers: { "x-parity-admin": ADMIN, "content-type": "application/octet-stream" }, body: Buffer.from(fig) })).status).toBe(401);
     expect((await upload("?name=d", fig, { admin: null })).status).toBe(403);
     expect((await upload("?name=d", fig, { admin: "wrong" })).status).toBe(403);
-    expect(existsSync(join(drafts, "d.fig"))).toBe(false);
+    expect(existsSync(drafts) ? readdirSync(drafts) : []).toEqual([]);
     await h.close();
     await start({ adminToken: undefined });
     expect((await upload("?name=d", fig)).status).toBe(403);
@@ -121,19 +121,18 @@ describe("hub: design upload and the design panel", () => {
 
   it("a corrupt re-upload over a good file is refused and leaves the good file in place", async () => {
     await start();
-    expect((await upload("?name=d", fig)).status).toBe(200);
-    const good = join(drafts, "d.fig");
+    const good = (await (await upload("?name=d", fig)).json()).path as string;
     for (const bad of [emptyFig, zip({ "meta.json": new TextEncoder().encode("{}") })]) {
       expect((await upload("?name=d", bad)).status).toBe(422);
       expect(readFileSync(good).equals(Buffer.from(fig))).toBe(true);
     }
-    expect(readdirSync(drafts)).toEqual(["d.fig"]); // no part left behind
+    expect(readdirSync(drafts).map((f) => join(drafts, f))).toEqual([good]); // no part left behind
   });
 
-  it("concurrent uploads under one slug: one wins, the other is told so (409), never two successes", async () => {
+  it("each upload keeps its own file: a later upload under the same name never replaces the path a client holds", async () => {
     await start();
-    // A starts and stalls mid-body; B starts after it and lands first. A's rename would replace B's
-    // file under a client that was just told 200, so A is refused.
+    // A starts and stalls mid-body; B, same name, lands first. Each answer's path holds that
+    // upload's bytes, so the wizard launches with the file its user sent, whatever came after.
     let release = () => {};
     const held = new Promise<void>((r) => (release = r));
     const body = new ReadableStream({
@@ -147,13 +146,19 @@ describe("hub: design upload and the design panel", () => {
     const a = fetch(`${h.url}/api/intake/design?name=d`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "x-parity-admin": ADMIN, "content-type": "application/octet-stream" }, body, duplex: "half" } as RequestInit);
     await new Promise((r) => setTimeout(r, 100)); // A's handler is running
     const other = zip({ "canvas.fig": figKiwi([{ guid: g(0), type: "DOCUMENT" }, { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "B" }, { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "B", size: { x: 10, y: 10 }, transform: at(0, 0) }]) });
-    expect((await upload("?name=d", other)).status).toBe(200);
+    const b = await upload("?name=d", other);
+    expect(b.status).toBe(200);
+    const bPath = (await b.json()).path as string;
     release();
-    expect((await a).status).toBe(409);
-    expect(readFileSync(join(drafts, "d.fig")).equals(Buffer.from(other))).toBe(true);
-    expect(readdirSync(drafts)).toEqual(["d.fig"]);
-    // A later upload, begun after the winner landed, replaces it normally.
-    expect((await upload("?name=d", fig)).status).toBe(200);
+    const ar = await a;
+    expect(ar.status).toBe(200);
+    const aPath = (await ar.json()).path as string;
+    expect(aPath).not.toBe(bPath);
+    expect(readFileSync(aPath).equals(Buffer.from(fig))).toBe(true);
+    expect(readFileSync(bPath).equals(Buffer.from(other))).toBe(true);
+    // The same bytes again are the same file, not a third copy.
+    expect((await (await upload("?name=d", fig)).json()).path).toBe(aPath);
+    expect(readdirSync(drafts)).toHaveLength(2);
   });
 
   it("sweeps stale parts a crashed upload left behind, and keeps a fresh one", async () => {
@@ -207,6 +212,31 @@ describe("hub: design upload and the design panel", () => {
       expect((await get(`/api/design/frame?node=${encodeURIComponent(bad)}`)).status, bad).toBe(400);
     }
     expect((await get("/api/design/frame?node=9:99")).status).toBe(404);
+  });
+
+  it("clamps a display render to 4096 px on the longest side and says the scale used", async () => {
+    mkdirSync(join(dir, "design"), { recursive: true });
+    writeFileSync(
+      join(dir, "design", "source.fig"),
+      zip({
+        "canvas.fig": figKiwi([
+          { guid: g(0), type: "DOCUMENT" },
+          { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS", name: "Home" },
+          { guid: g(2), parentIndex: pi(1, "a"), type: "FRAME", name: "Long page", size: { x: 100, y: 3000 }, transform: at(0, 0), fillPaints: [solid(1, 1, 1)] },
+        ]),
+      }),
+    );
+    await start();
+    const r = await get("/api/design/frame?node=0:2&scale=2"); // 6000 px asked
+    expect(r.status).toBe(200);
+    const scale = Number(r.headers.get("x-parity-scale"));
+    expect(scale).toBeLessThan(2);
+    const png = Buffer.from(await r.arrayBuffer());
+    expect(png.readUInt32BE(20)).toBeLessThanOrEqual(4096); // height
+    expect(png.readUInt32BE(20)).toBe(Math.round(3000 * scale));
+    // DESIGN_RENDER: 8000 px on the longest side, the scale used in its caption.
+    const res = await (await fetch(`${h.url}/mcp`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "DESIGN_RENDER", arguments: { id: "0:2", scale: 4 } } }) })).json();
+    expect(JSON.stringify(res.result.content)).toContain("at 2.666x");
   });
 
   it("a migration without a design says so, not an empty list", async () => {

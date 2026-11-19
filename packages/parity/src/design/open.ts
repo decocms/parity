@@ -8,14 +8,21 @@ import { type DesignProvider, type DesignRender, openDesign } from "./provider.t
 
 const designFile = (planDir: string) => join(planDir, "design", "source.fig");
 
-/** The hosted file id the migration was published as (intake `source.design.remote`), if any. */
-function remoteIdOf(planDir: string): string | undefined {
-  try {
-    const m = JSON.parse(readFileSync(join(planDir, "migration.json"), "utf8"));
-    return m?.source?.design?.remote?.fileId ?? undefined;
-  } catch {
-    return undefined;
+/**
+ * The hosted file id the migration was published as, if any: `migration.json` once discovery ran,
+ * else the intake the launcher wrote (`intake.json`, `source.design.remote`), which is where it
+ * lives before discovery copies it.
+ */
+export function remoteIdOf(planDir: string): string | undefined {
+  for (const f of ["migration.json", "intake.json"]) {
+    try {
+      const id = JSON.parse(readFileSync(join(planDir, f), "utf8"))?.source?.design?.remote?.fileId;
+      if (id) return id;
+    } catch {
+      /* absent or unreadable: try the next */
+    }
   }
+  return undefined;
 }
 
 const cache = new Map<string, { key: string; provider: Promise<DesignProvider> }>();
@@ -27,7 +34,7 @@ const cache = new Map<string, { key: string; provider: Promise<DesignProvider> }
 export async function designOf(planDir: string, remote = false): Promise<DesignProvider | null> {
   if (remote || process.env.PARITY_DESIGN_REMOTE === "1") {
     const fileId = process.env.PARITY_FIGMA_FILE ?? remoteIdOf(planDir);
-    if (!fileId) throw new Error("remote design needs the hosted file id: PARITY_FIGMA_FILE or source.design.remote.fileId in migration.json");
+    if (!fileId) throw new Error("remote design needs the hosted file id: PARITY_FIGMA_FILE or source.design.remote.fileId in migration.json or intake.json");
     return openDesign({ remote: { fileId } });
   }
   const file = designFile(planDir);
@@ -62,10 +69,17 @@ export async function renderCached(
   planDir: string,
   design: DesignProvider,
   node: string,
-  opts: { scale?: number; layer?: string } = {},
+  opts: { scale?: number; layer?: string; maxSide?: number } = {},
 ): Promise<DesignRender> {
   if (!NODE_ID.test(node)) throw new Error("bad node id");
-  const scale = clampScale(opts.scale);
+  // A full-page frame at 4x is a 5760x40000 canvas: bounded so the longest side stays under
+  // `maxSide` (default 8000 px). The scale actually used is the one returned.
+  // ponytail: bounds the node's box; a child overflowing an unclipped node can add a little.
+  let scale = clampScale(opts.scale);
+  const size = (await design.node(node, 0).catch(() => null))?.size as { x?: number; y?: number } | undefined;
+  const side = Math.max(size?.x ?? 0, size?.y ?? 0);
+  const maxSide = opts.maxSide ?? 8000;
+  if (side * scale > maxSide) scale = Math.floor((maxSide / side) * 1000) / 1000;
   // Display renders show what Figma's export shows: overflowing children included.
   if (design.kind !== "local" || opts.layer) return design.render(node, { scale, layer: opts.layer, area: "drawn" });
   const stamp = Math.round(statSync(designFile(planDir)).mtimeMs);

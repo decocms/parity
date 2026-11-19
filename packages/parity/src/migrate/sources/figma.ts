@@ -123,7 +123,10 @@ function readProject(repoDir: string, components: Array<{ name: string; file: st
     .filter((f) => !isLibrary.has(f.id) && !names.has(f.name ?? ""));
   // Left out = frames that could have been screens (library frames never were).
   const all = (idx?.pages ?? []).flatMap((p) => p.frames).filter((f) => !isLibrary.has(f.id) && !names.has(f.name ?? "")).length;
-  const screens = candidates.filter((f) => (picked ? picked.has(f.id) : isScreen(f.width)));
+  // The intake lists frame ids or names (its schema says both): a name matches every frame so named.
+  const screens = candidates.filter((f) =>
+    picked ? picked.has(f.id) || (f.name !== undefined && picked.has(f.name)) : isScreen(f.width),
+  );
   // One page per route: the first frame names it, later viewports/states of the same
   // route add their instances to it (the page is built once, measured per viewport).
   const byPath = new Map<string, { frame: (typeof screens)[number]; used: Set<string> }>();

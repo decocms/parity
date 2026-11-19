@@ -874,7 +874,7 @@ program
       .option("--selector <sel>", "Selector on the reference site, when it differs")
       .option(
         "--design-node <file#nodeId>",
-        "A node in an imported .fig (e.g. .parity/design/source.fig#12:34): `plan audit` renders it and judges the candidate's element against it",
+        "A node in an imported .fig (e.g. .parity/design/source.fig#12:34): `plan audit` renders it and judges the candidate's element (--selector, required with it) against it",
       )
       .option(
         "--dir <path>",

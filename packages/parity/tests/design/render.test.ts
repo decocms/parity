@@ -7,6 +7,28 @@ import { at, blob, g, pixel, pi, rectBlob, scene, solid } from "./fixture.ts";
 const raster = (s: ReturnType<typeof scene>, id: string, scale = 1, layer?: string) =>
   rasterize(s, id, scale, async () => undefined, layer);
 
+describe("what the render lacks is reported", () => {
+  it("an image fill not in the file and text with no glyph data are named in `missing`", async () => {
+    const s = scene([
+      { guid: g(1), type: "FRAME", name: "Card", size: { x: 20, y: 20 }, transform: at(0, 0) },
+      {
+        guid: g(2),
+        parentIndex: pi(1, "a"),
+        type: "RECTANGLE",
+        name: "Photo",
+        size: { x: 10, y: 10 },
+        transform: at(0, 0),
+        fillPaints: [{ type: "IMAGE", image: { hash: new Uint8Array(20).fill(0xab) }, visible: true, opacity: 1 }],
+      },
+      { guid: g(3), parentIndex: pi(1, "b"), type: "TEXT", name: "Label", size: { x: 10, y: 5 }, transform: at(0, 10), textData: { characters: "Sale" } },
+    ]);
+    const r = await raster(s, "0:1");
+    expect(r.missing).toEqual([`text "Label" has no glyph data`, `image ${"ab".repeat(20)} is not in the file`]);
+    // A complete render reports nothing.
+    expect((await raster(scene([{ guid: g(1), type: "FRAME", size: { x: 4, y: 4 }, transform: at(0, 0) }]), "0:1")).missing).toEqual([]);
+  });
+});
+
 describe("path blobs", () => {
   it("decodes Figma path blobs; glyphs flip y and scale by font size", () => {
     const b = blob([0], [1, 0, 0], [2, 1, 0], [4, 1, 1, 0, 1, 0, 0], [0]);

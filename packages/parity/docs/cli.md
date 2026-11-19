@@ -2311,15 +2311,20 @@ Without `--url` the reference stays prod; the note is what carries the pin.
 A component built from a Figma frame points at its node instead:
 
 ```bash
-parity plan set-reference ProductCard --note "from the design" --design-node .parity/design/source.fig#12:34
+parity plan set-reference ProductCard --note "from the design" --design-node .parity/design/source.fig#12:34 --selector '[data-section="product-card"]'
 ```
 
-The file is stored relative to the plan's dir (`design/source.fig`), never as this machine's
-absolute path; `plan audit` resolves it against `--dir`.
+`--selector` is required with `--design-node`: a plan built from a design (`parity design plan`)
+has no selector of its own, and without one every audit of the row is inconclusive. The file is
+stored relative to the plan's dir (`design/source.fig`), never as this machine's absolute path;
+`plan audit` resolves it against `--dir`.
 
 `plan audit` renders that node (2x) and judges the candidate's element against it with the same
 edge-tolerant `approve` judge as `parity design diff`: identical = pass, differs = fail,
-`inconclusive` (size mismatch, no capture, no selector, no page) stays inconclusive. The candidate
+`inconclusive` (size mismatch, no capture, no selector, no page, a render missing an image or glyphs, named
+in the reason) stays inconclusive. The render is composed over the colour behind the candidate's
+element (first ancestor with a background colour, white when none), so a transparent component on a
+tinted page is not a background-wide difference. The candidate
 page opens at the viewport of the screen the node is drawn on (its top-level frame's width when
 that is a screen width, a phone or desktop screen height; desktop 1440x900 for a node on no screen;
 a frame inside a Section and a node inside an instance count as on that screen), never at the
@@ -2328,7 +2333,8 @@ device preset (mobile UA, `isMobile`, touch), so a storefront that picks its lay
 serves the phone markup. The `.fig` is decoded once per run
 and one browser serves every capture. The verdict is recorded with `against: "design"`, and every
 component with a design node leaves the prod pass, audited or not: those cut by `--limit` are
-reported as `designDeferred` (pick them up with `--resume`, which also counts a design row that
+reported as `designDeferred`, as are those `--max-minutes` stopped before (one budget for the run:
+design rows first, the prod pass gets the rest) (pick them up with `--resume`, which also counts a design row that
 could not be placed, `page: ""`, as done) and keep the exit at 2 instead of 0, with or without
 `--prod`, unless `--only` left them out. `--prod` is optional; without it,
 components with no design node are listed as `notMeasured` and the run exits 2 instead of 0 when

@@ -221,6 +221,46 @@ describe("remote config", () => {
   });
 });
 
+describe("remote timeout and file id", () => {
+  let tmp = makeTmpDir();
+  beforeEach(() => {
+    tmp = makeTmpDir();
+  });
+  afterEach(() => {
+    tmp.cleanup();
+    delete process.env.PARITY_FIGMA_TIMEOUT_MS;
+  });
+
+  it("a server that accepts and never answers fails after PARITY_FIGMA_TIMEOUT_MS, not never", async () => {
+    const { createServer } = await import("node:http");
+    const server = createServer(() => {
+      /* never answers */
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    try {
+      process.env.PARITY_FIGMA_TIMEOUT_MS = "200";
+      const port = (server.address() as { port: number }).port;
+      const t0 = Date.now();
+      await expect(new McpHttpClient(`http://127.0.0.1:${port}/mcp`).call("figma_get_pages", {})).rejects.toThrow(
+        /timed out after 200 ms/,
+      );
+      expect(Date.now() - t0).toBeLessThan(5000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("the hosted file id comes from migration.json, else from the intake the launcher wrote", async () => {
+    const { remoteIdOf } = await import("../../src/design/open.ts");
+    expect(remoteIdOf(tmp.path)).toBeUndefined();
+    writeFileSync(join(tmp.path, "intake.json"), JSON.stringify({ source: { design: { file: "x.fig", remote: { fileId: "from-intake" } } } }));
+    expect(remoteIdOf(tmp.path)).toBe("from-intake");
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ source: { design: { remote: { fileId: "from-state" } } } }));
+    expect(remoteIdOf(tmp.path)).toBe("from-state");
+  });
+});
+
 describe("publishFig", () => {
   it("uploads canvas chunks, registers, then the images", async () => {
     const canvas = figKiwi([{ guid: g(0), type: "DOCUMENT" }]);

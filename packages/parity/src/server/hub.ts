@@ -353,8 +353,6 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   } catch {
     /* no drafts dir yet */
   }
-  /** How many times each slug's `.fig` was replaced by an upload (this process): a stale rename is refused. */
-  const generation = new Map<string, number>();
   const fleet = fleetDirectoryFromEnv();
   const directories: SiteDirectory[] = opts.directories ?? [...(fleet ? [fleet] : []), webDirectory()];
   const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
@@ -373,10 +371,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   /**
    * `POST /api/intake/design?name=<slug>[&publish=1]`: a Figma .fig, streamed to disk. The body is
    * never held in memory (files run to gigabytes): chunks go straight to this upload's own
-   * `<drafts>/<slug>.fig.<uuid>.part`, which only becomes `<slug>.fig` once the magic, the size cap
-   * and a real index (pages and frames) all pass. When another upload under the same slug replaced
-   * `<slug>.fig` after this one began, this one is refused (409) instead of both reporting success
-   * for one file. Same gate as launching (admin token): it writes arbitrary-size files on the hub host.
+   * `<drafts>/<slug>.fig.<uuid>.part`, which only becomes `<slug>-<sha256:12>.fig` once the magic,
+   * the size cap and a real index (pages and frames) all pass. The name carries the content hash:
+   * the path returned (and kept in the intake) is that upload's bytes until launch, whatever is
+   * uploaded under the same name meanwhile. Same gate as launching (admin token): it writes
+   * arbitrary-size files on the hub host.
    */
   async function uploadDesign(req: IncomingMessage, res: ServerResponse, url: URL) {
     const refuse = (status: number, error: string) => sendJson(res, status, { error }, { connection: "close" });
@@ -390,11 +389,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const declared = Number(req.headers["content-length"]);
     if (declared > maxDesign) return refuse(413, `file is larger than the ${Math.round(maxDesign / 1048576)} MB limit`);
 
-    const began = generation.get(slug) ?? 0;
     mkdirSync(draftsDir, { recursive: true });
-    const file = join(draftsDir, `${slug}.fig`);
     // One part per upload: two uploads under the same slug must not interleave into one stream.
-    const part = `${file}.${randomUUID()}.part`;
+    const part = join(draftsDir, `${slug}.fig.${randomUUID()}.part`);
+    const sha = createHash("sha256");
     const out = createWriteStream(part);
     let size = 0;
     let head = Buffer.alloc(0);
@@ -424,6 +422,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
             checked = true;
           }
         }
+        sha.update(chunk);
         if (!out.write(chunk)) await once(out, "drain");
       }
       if (!checked && !isFigMagic(head)) return bail(415, NOT_FIG);
@@ -431,8 +430,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch (e) {
       return bail(400, `upload failed: ${(e as Error).message}`);
     }
-    // Validate the part BEFORE it replaces anything: a bad re-upload must leave the previous good
-    // `<slug>.fig` in place, and only the part it wrote is ever deleted.
+    // Validate the part before it becomes a draft; only the part this upload wrote is ever deleted.
     let pages: Awaited<ReturnType<Awaited<ReturnType<typeof openDesign>>["pages"]>>;
     try {
       pages = await (await openDesign({ local: part })).pages();
@@ -445,14 +443,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       }
       return sendJson(res, 422, { error: `cannot read this .fig: ${(e as Error).message}` });
     }
-    // Check and rename in one synchronous step: no other upload can run in between. A newer file won:
-    // answering 200 here would let this client launch with someone else's design.
-    if ((generation.get(slug) ?? 0) !== began) {
-      unlinkSync(part);
-      return sendJson(res, 409, { error: `another upload replaced ${slug}.fig while this one was in flight — upload again or pick another name` });
-    }
-    renameSync(part, file);
-    generation.set(slug, began + 1);
+    // A content-addressed name: an upload never replaces another's file, so the path a client was
+    // given stays its design until launch. The same bytes twice are the same file.
+    const file = join(draftsDir, `${slug}-${sha.digest("hex").slice(0, 12)}.fig`);
+    if (existsSync(file)) unlinkSync(part);
+    else renameSync(part, file);
     let published: { fileId: string; images: number; skippedImages: string[] } | null = null;
     let publishError: string | undefined;
     if (url.searchParams.get("publish") === "1") {

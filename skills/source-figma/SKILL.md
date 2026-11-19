@@ -33,8 +33,9 @@ design, not what to build it in.
 6. **Assets.** `parity design assets --out <dir>`: icons as SVG, images baked to the exact size
    and position at 2x, fonts rebuilt from the file. Serve them from the target's asset pipeline.
 7. **Approve per component.** Tie each plan component to its node and judge it:
-   `parity plan set-reference <Component> --design-node .parity/design/source.fig#<nodeId> --note "<why>"`,
-   then `parity plan audit --cand <url> --only <Component>`. `identical` is the only pass;
+   `parity plan set-reference <Component> --design-node .parity/design/source.fig#<nodeId> --selector '<css of the built element>' --note "<why>"`,
+   (`--selector` is required: a plan from a design has no selector of its own, and without one the
+   audit cannot find the element), then `parity plan audit --cand <url> --only <Component>`. `identical` is the only pass;
    `differs` names the real error pixels (open `approve.png`); `inconclusive` is an instrument
    problem (selector, size, capture), fix that, it is not a pass. A whole frame:
    `parity design diff --frame <node> --cand <url>`.

@@ -86,14 +86,26 @@ export class McpHttpClient {
   }
 
   private async post(body: object, expect: number | null): Promise<RpcResponse | null> {
-    const res = await fetch(this.url, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(body),
-    });
-    const sid = res.headers.get("mcp-session-id");
-    if (sid) this.session = sid;
-    const text = await res.text();
+    // A hosted server that accepts and never answers would hang a render, an audit or the hub's
+    // design pane forever. The signal also bounds reading the body.
+    const ms = Number(process.env.PARITY_FIGMA_TIMEOUT_MS) || 60_000;
+    let text: string;
+    let res: Response;
+    try {
+      res = await fetch(this.url, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(ms),
+      });
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) this.session = sid;
+      text = await res.text();
+    } catch (e) {
+      if ((e as Error).name === "TimeoutError")
+        throw new Error(`MCP request timed out after ${ms} ms (PARITY_FIGMA_TIMEOUT_MS)`);
+      throw e;
+    }
     if (!res.ok) throw new Error(`MCP ${res.status}: ${text.slice(0, 200)}`);
     if (expect === null) return null;
     return parseRpcBody(res.headers.get("content-type") ?? "", text, expect);

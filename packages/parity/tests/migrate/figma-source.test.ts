@@ -132,6 +132,13 @@ describe("figma source", () => {
     const picked = s.readProject!(tmp.path, inv.components);
     expect(picked.pages.map((p) => p.name)).toEqual(["Drafts board"]);
     expect(picked.notes.join(" ")).toMatch(/4 frame\(s\) left out — not in source.design.frames/);
+    // A frame picked by NAME (the intake schema allows ids or names) is picked too.
+    writeFileSync(
+      join(tmp.path, ".parity", "intake.json"),
+      JSON.stringify({ source: { design: { file: "x.fig", frames: ["Drafts board", "0:11"] } } }),
+    );
+    const byName = s.readProject!(tmp.path, inv.components);
+    expect(byName.pages.map((p) => p.name).sort()).toEqual(["Drafts board", "Product Page"]);
   });
 
   it("routes drop the viewport prefix and accents, keeping the path's segments", () => {

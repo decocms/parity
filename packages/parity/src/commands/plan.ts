@@ -179,6 +179,12 @@ export function planSetReferenceCommand(
       console.error(chalk.red(`--design-node must be <file.fig>#<nodeId>, got "${opts.designNode}"`));
       return 1;
     }
+    // A plan from a design has `selector: null` on every row: without one here the audit can never
+    // find the candidate's element, and the row stays inconclusive forever.
+    if (!opts.selector) {
+      console.error(chalk.red("--design-node needs --selector <css>: the candidate element the node is judged against"));
+      return 1;
+    }
     const abs = resolve(opts.designNode.slice(0, i));
     if (!existsSync(abs)) {
       console.error(chalk.red(`No design file at ${abs}`));
