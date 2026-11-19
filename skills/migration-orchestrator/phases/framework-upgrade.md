@@ -114,6 +114,10 @@ and the default is shown in the contract message.
    and put the script tag, the commit SHA and the card counts in the round file. Then advance to
    `build-green` (already satisfied when step 8 passed: say so) → the normal loop.
 
+The cards of this phase carry their PR in `queue[].pr`; never hand-edit their `status`. A hook
+moves a card on `gh pr merge`, and at every round close `parity queue sync --dir
+<target.dir>/.parity` (via `runner`) reconciles the rest with GitHub.
+
 ## The loop that follows
 
 The reference is **the live v7 site**: same content, same store, so prod and the v7 deploy are

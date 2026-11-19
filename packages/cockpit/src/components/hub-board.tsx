@@ -44,8 +44,15 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
     setOpen(name);
   };
   const [queue, setQueue] = useState<HunterQueueItem[]>([]);
+  // Lanes follow GitHub: re-read on every new event and every minute, so a merge moves its card without a reload.
+  const eventCount = events.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: eventCount is the trigger
   useEffect(() => {
     void loadQueue().then(setQueue);
+  }, [eventCount]);
+  useEffect(() => {
+    const t = setInterval(() => void loadQueue().then(setQueue), 60000);
+    return () => clearInterval(t);
   }, []);
   const cards = useMemo(
     () => buildCards({ library, verified: new Map((plan?.components ?? []).map((c) => [c.name, c.verified])), tasks, hunter: queue, events }),

@@ -184,7 +184,7 @@ function renderHunt(r) {
   put("hunt", head, ...r.findings.map(function (f) { var d = h("div", "item"); d.append(sev(f), h("span", "", f.title || f.id), h("div", "t", [f.class, f.disposition].filter(Boolean).join(" · "))); return d; }));
 }
 function renderCards(c) {
-  var items = c.queue.map(function (x) { var d = h("div", "item"); d.append(sev(x), h("span", "", String(x.card || "").slice(0, 400)), h("div", "t", x.from || "")); return d; });
+  var items = c.queue.map(function (x) { var d = h("div", "item"); d.append(sev(x), h("span", "", String(x.card || x.title || "").slice(0, 400)), h("div", "t", [x.status, x.from, x.queueStatus ? "fila desatualizada: " + x.queueStatus : "", x.note].filter(Boolean).join(" · "))); return d; });
   c.qa.forEach(function (f) { items.push(h("div", "t", f.file + " · " + f.total + " issue(s)")); f.issues.slice(0, 15).forEach(function (i) { var d = h("div", "item"); d.append(sev(i), h("span", "", i.summary || i.id)); items.push(d); }); });
   put("cards", ...(items.length ? items : [h("div", "t", "empty")]));
 }

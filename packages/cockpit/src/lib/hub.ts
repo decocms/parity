@@ -491,6 +491,9 @@ export interface HunterQueueItem {
   prState?: PrState;
   prUrl?: string;
   prAt?: string;
+  /** Set when the PRs say a different lane than migration.json: what the file still claims. */
+  queueStatus?: string;
+  note?: string;
 }
 export type PrState = "open" | "draft" | "merged" | "closed" | "unknown";
 /** The work queue (owner and hunter cards) from `migration.json`, through the hub's CARDS tool. */

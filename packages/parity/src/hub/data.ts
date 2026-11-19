@@ -5,8 +5,8 @@ import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
-import { parseQueue } from "./queue.ts";
-import { peekPr, prCtx, prNumber } from "./pr-state.ts";
+import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
+import { peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
@@ -524,11 +524,29 @@ export function cards(dir: string) {
     });
   // The PR badge colour comes from GitHub, cached: a cold cache answers `unknown` and fills in on the next poll.
   const ctx = prCtx(dir);
+  // A merge the hook saw is evidence even while `gh` is unreachable.
+  const seenMerged = new Set(
+    readEvents(dir).filter((e) => e.type === "pr-merged").map((e) => Number(e.pr)),
+  );
   const queue = parseQueue(state?.queue).map((c) => {
-    const n = prNumber(c.pr);
-    if (!n) return c;
-    const p = peekPr(ctx, n);
-    return { ...c, prState: p.state, prUrl: p.url, prAt: p.mergedAt };
+    const ns = prNumbers(c.pr);
+    if (!ns.length) return c;
+    const ps = ns.map((n) => {
+      const p = peekPr(ctx, n);
+      return p.state === "unknown" && seenMerged.has(n) ? { ...p, state: "merged" as const } : p;
+    });
+    // The lane follows the PRs; the queue's own word stays visible as `queueStatus` when it lags.
+    const d = deriveLane(c, ps);
+    const first = ps.find((p) => p.url);
+    return {
+      ...c,
+      status: d.status,
+      queueStatus: d.status !== c.status ? c.status : undefined,
+      note: d.note,
+      prState: d.prState,
+      prUrl: first?.url,
+      prAt: d.mergedAt,
+    };
   });
   return { queue, qa };
 }

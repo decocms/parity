@@ -49,6 +49,7 @@ import { eventCommand } from "./commands/event.ts";
 import { watchCommand } from "./commands/watch.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
+import { queueSyncCommand } from "./commands/queue.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { summaryCommand } from "./commands/summary.ts";
@@ -671,6 +672,22 @@ program
       .option("--json", "Emit structured JSON instead of human-readable text", false)
       .action((opts) => {
         process.exit(listModulesCommand(Boolean(opts.json)));
+      }),
+  );
+
+program
+  .command("queue")
+  .description("The migration.json work queue")
+  .addCommand(
+    new Command("sync")
+      .description(
+        "Reconcile queue statuses in migration.json with the state of each card's PRs on GitHub: all merged -> done (a recorded deferral stays), open -> in_review, draft -> in_progress, closed unmerged -> todo with a note. Cards with no PR, or whose PRs gh cannot read, are never touched. Emits a status event per change (by queue-sync); additive fields prState and mergedAt. Idempotent.",
+      )
+      .option("--dir <path>", "Directory holding migration.json", ".parity")
+      .option("--dry-run", "Print the changes without writing", false)
+      .option("--json", "Machine-readable output", false)
+      .action(async (opts) => {
+        process.exit(await queueSyncCommand({ dir: opts.dir, dryRun: opts.dryRun, json: opts.json }));
       }),
   );
 

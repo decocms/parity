@@ -406,3 +406,15 @@ avoided on purpose: the sandbox has no `allow-forms` and a blocked submit does n
 domains are declared.
 Specs: modelcontextprotocol.io (Streamable HTTP transport, 2025-06-18) and the MCP Apps
 extension (`modelcontextprotocol/ext-apps`, 2026-01-26).
+
+## Queue lanes follow the PRs
+
+`CARDS` does not trust `migration.json` `queue[].status` alone: it lags GitHub (the orchestrator
+updates it when it remembers). Each card's lane comes from its PRs (`pr` may list several), cached
+from `gh`: any open PR -> In review; drafts only -> In progress; all merged -> Done (unless the
+queue says `deferred` with a reason); all closed unmerged -> To do with a "PR closed without merge"
+note; no PR, or a PR `gh` cannot answer for -> the queue's own status. A merge recorded by the plugin
+hook (`pr-merged` event) counts even when `gh` is down. When the derived lane differs, the card
+carries `queueStatus` and shows "fila desatualizada: <status>" (never hidden). The board re-reads
+`CARDS` on every new event and every minute. `parity queue sync` writes the same derivation back
+into `migration.json` (see `cli.md`).

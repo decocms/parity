@@ -47,6 +47,8 @@ export interface BoardCard {
   prState?: PrState;
   prUrl?: string;
   prAt?: string;
+  /** migration.json's lagging status when GitHub says otherwise: shown, never hidden. */
+  stale?: string;
   priority: Priority;
   tags: string[];
   /** The agents on it right now: Studio's assignee avatar. */
@@ -69,6 +71,8 @@ export interface HunterCard {
   prState?: PrState;
   prUrl?: string;
   prAt?: string;
+  queueStatus?: string;
+  note?: string;
 }
 
 const QUEUE_LANE: Record<string, Lane> = { done: "done", in_progress: "in_progress", in_review: "in_review", deferred: "triage" };
@@ -197,8 +201,9 @@ export function buildCards(input: BoardInput): BoardCard[] {
       prState: h.pr ? (h.prState ?? "unknown") : undefined,
       prUrl: h.prUrl,
       prAt: h.prAt,
+      stale: h.queueStatus,
       priority: SEVERITY[String(h.severity)] ?? "medium",
-      tags: h.from ? [h.from] : [],
+      tags: [...(h.from ? [h.from] : []), ...(h.note ? [h.note] : [])],
       agents: [],
       hidden: false,
       pages: [],
