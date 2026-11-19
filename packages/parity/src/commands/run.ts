@@ -2739,7 +2739,7 @@ function printSummary(
       ? ` · raw ${verdict.rawScore} · ${run.acceptedFindings.count} accepted${formatAcceptedSeverities(run.acceptedFindings.bySeverity)}`
       : "";
     console.log(
-      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100${accepted}${scoreDelta}`,
+      `  ${emoji}  parity ${verdict.status.toUpperCase()} · score ${score}/100 similarity to prod${accepted}${scoreDelta}`,
     );
   }
   if (verdict.notJudgedInScope?.length) {

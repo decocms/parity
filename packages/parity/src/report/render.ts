@@ -123,7 +123,7 @@ function renderDashboard(run: Run): string {
   <div class="dash-hero">
     <div class="health-score" style="--ring-color:${ringColor};--ring-deg:${ringDeg}">
       <div class="score-num">${inconclusive ? "—" : `${v.score}<small>/100</small>`}</div>
-      <div class="score-label">Health</div>
+      <div class="score-label" title="How close the candidate is to prod, not how good it is. A candidate that improves on prod (an accepted upgrade) cannot score above 100, and findings accepted as-is are left out of this number.">Similarity to prod</div>
     </div>
     <div class="dash-hero-info">
       <div class="verdict-text ${v.status}">${statusLabel}</div>

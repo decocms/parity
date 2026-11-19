@@ -388,6 +388,9 @@ describe("renderHtmlReport — requested vs measured page pairs (#480)", () => {
     });
     const html = renderHtmlReport(run, "/tmp");
     expect(html).toContain("2 accepted as-is");
+    // The score is similarity to prod (#541): said on the hero, so an upgrade past prod
+    // never reads as a defect.
+    expect(html).toContain(">Similarity to prod</div>");
     expect(html).toContain("no score: run inconclusive");
     expect(html).not.toMatch(/· raw \d/);
   });
