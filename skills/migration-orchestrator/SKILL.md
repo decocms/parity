@@ -326,7 +326,7 @@ cache-read tokens, about as much as every subagent together.
 **Drain, then restart.** "No agent in flight" never comes under parallel dispatch (one
 upgrade sat at 321 turns, never restarted). So when the context is above `contextTokens`
 (`mode: "context"` or a framework-upgrade, any phase) and agents are in flight, the hook
-sets `drainForRestart: true` in `.parity/loop.json`, emits `context-drain`, and blocks the
+sets `drainForRestart: true` in `.parity/loop.json` (read it with `parity loop state`), emits `context-drain`, and blocks the
 stop with an instruction: admit NO new agent (the admission step in `phases/triage-fix.md`
 checks the flag), finish or hand back the ones in flight, write the handover. Once none is
 in flight the normal restart fires and clears the flag. Hard cap: if the context passes 1.5x

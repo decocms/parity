@@ -46,6 +46,7 @@ import { milestonesCommand } from "./commands/milestones.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
@@ -1179,6 +1180,21 @@ program
   .action((type, opts) => {
     process.exit(eventCommand(type, opts));
   });
+
+program
+  .command("loop")
+  .description("Autonomy-loop state the Stop hook keeps in .parity/loop.json.")
+  .addCommand(
+    new Command("state")
+      .description(
+        "Is the run draining for a context restart (`drainForRestart`)? Reads the loop.json next to the nearest .parity/migration.json above --dir, the file the hook writes. Exits 0 not draining, 1 draining (dispatch nothing), 2 unreadable.",
+      )
+      .option("--dir <path>", "Where to start looking for .parity/migration.json", ".")
+      .option("--json", "Emit one-line JSON", false)
+      .action((opts) => {
+        process.exit(loopStateCommand(opts));
+      }),
+  );
 
 program
   .command("watch")

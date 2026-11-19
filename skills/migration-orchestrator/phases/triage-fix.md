@@ -179,8 +179,8 @@ a card whose route omits one records it as `"skipped"` (with the reason) in `sta
 silently.
 
 **Admission before every parallel agent.** First, through `runner`:
-`jq -r '.drainForRestart // false' <target.dir>/.parity/loop.json`. When it prints `true` the
-hook is draining the run for a context restart: do NOT dispatch, whatever `capacity` says. Let
+`parity loop state --dir <target.dir> --json` (reads the loop.json the hook writes). Exit 1
+(`"drainForRestart":true`) means the hook is draining the run for a context restart: do NOT dispatch, whatever `capacity` says; exit 2 (unreadable): dispatch nothing either and say so. Let
 the agents in flight finish, handle their results, write the handover and end the turn.
 "Up to 5 per round" is a ceiling, not a
 target. Before dispatching EACH additional `fixer` (or `fallbacker` / `perf-optimizer`)

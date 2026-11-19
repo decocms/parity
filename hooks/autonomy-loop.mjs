@@ -106,13 +106,15 @@ function jobsLive(state, parityDir) {
 function restartStep({ active, parityDir, events, input, resumerWaiting }) {
   const { state } = active;
   const cfg = restartConfig(state);
-  if (cfg.mode === "off") return { action: "none" };
   let loop = null;
   try {
     loop = JSON.parse(readFileSync(join(parityDir, "loop.json"), "utf8"));
   } catch {
     /* first stop */
   }
+  // Restarts switched off mid-drain: the flag would otherwise outlive its reason.
+  if (cfg.mode === "off")
+    return { action: "none", ...(loop?.drainForRestart ? { loop: { drainForRestart: false, drainTurns: 0 } } : {}) };
   let handoverMtimeMs = null;
   try {
     handoverMtimeMs = statSync(join(parityDir, HANDOVER)).mtimeMs;
@@ -149,7 +151,7 @@ function restartStep({ active, parityDir, events, input, resumerWaiting }) {
     const child = spawn(process.execPath, [helper, arg], { detached: true, stdio: "ignore", env: process.env });
     child.unref();
   }
-  return r;
+  return { ...r, contextNow };
 }
 
 try {
@@ -249,13 +251,18 @@ try {
     try {
       const r = restartStep({ active, parityDir, events, input, resumerWaiting });
       if (r.action === "drain") {
-        const tokens = lastContextTokens(input.transcript_path);
-        emit(parityDir, "context-drain", { contextTokens: tokens });
-        blockMessage = DRAIN_INSTRUCTION(tokens);
+        emit(parityDir, "context-drain", { contextTokens: r.contextNow });
+        blockMessage = DRAIN_INSTRUCTION(r.contextNow);
       }
       if (r.action === "block") blockMessage = HANDOVER_INSTRUCTION(active.state.round ?? 0);
       if (r.action === "restart") blockMessage = null;
       if (r.loop) Object.assign(result.loop, r.loop, r.action === "restart" ? { continued: false, noProgress: 0 } : {});
+      // While draining, decide()'s "then dispatch" continuation would contradict the drain.
+      if (blockMessage && r.action !== "block" && result.loop.drainForRestart === true)
+        blockMessage = DRAIN_INSTRUCTION(r.contextNow);
+      // A background-work stop left `continued` false; once this step blocks, the next Stop is
+      // the re-entry of OUR block, not a foreign hook's.
+      if (blockMessage && result.action === "stop") result.loop.continued = true;
     } catch (e) {
       emit(parityDir, "context-restart-skipped", {
         round: active.state.round ?? 0,
