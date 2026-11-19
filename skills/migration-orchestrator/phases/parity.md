@@ -292,7 +292,10 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   Timing: run `parity time --dir .parity --round <n> --json` through `runner` first and copy
   `wallMs`, `activeMs` and `haltMs` (`{"totalMs":..,"byReason":{..}}`) into the event as they
   are. `unknown` in `byReason` is time nobody recorded a cause for, not work. If it prints
-  `no data` (exit 2), omit the three fields; never write 0.
+  `no data` (exit 2), omit the three fields; never write 0. The same output carries `gate`
+  (`commits`, `gated`, `ungated`, `noBaselineRuns`): copy it into the event and put one line in
+  `.parity/rounds/<n>.md` ("gated commits N of M"). `ungated > 0` or `noBaselineRuns > 0` is never
+  left out of that line: it means commits went in, or gates ran, with no recorded baseline.
   **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
   event exists for the round just closed, and logs `round-summary-missing` if it still
   does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;

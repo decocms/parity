@@ -425,6 +425,10 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
         exit: 2,
         error: { code: "no_baseline" },
       });
+      // Not silent: the log says a gate ran with nothing to compare against.
+      const log = readFileSync(join(d.path, "events.jsonl"), "utf8");
+      expect(log).toContain('"type":"gate-no-baseline"');
+      expect(log).toContain('"baseline":"missing"');
     } finally {
       d.cleanup();
     }

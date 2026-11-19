@@ -713,6 +713,8 @@ export interface RoundSummary {
   hunt?: { tested?: number; found?: number; filed?: number };
   /** Which finding sources the round's verification ran and what each found (additive; absent on older logs). */
   sources?: Array<{ id: string; ran: boolean; found?: number }>;
+  /** Commits the round let in with/without a recorded gate baseline (`parity time --round`); additive. */
+  gate?: { commits?: number; gated?: number; ungated?: number; noBaselineRuns?: number };
   decisions?: Array<{ surface: string; decision: string }>;
   deferred?: Array<{ item: string; reason: string }>;
   next?: string[];
@@ -750,6 +752,15 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
               : null,
           )
         : undefined,
+      gate:
+        e.gate && typeof e.gate === "object"
+          ? {
+              commits: num((e.gate as Record<string, unknown>).commits),
+              gated: num((e.gate as Record<string, unknown>).gated),
+              ungated: num((e.gate as Record<string, unknown>).ungated),
+              noBaselineRuns: num((e.gate as Record<string, unknown>).noBaselineRuns),
+            }
+          : undefined,
       score: num(e.score),
       scoreDelta: num(e.scoreDelta),
       golden: typeof e.golden === "string" ? e.golden : undefined,

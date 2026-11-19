@@ -65,6 +65,15 @@ export function renderTime(t: Extract<TimeReport, { noData: false }>): string {
         `  round ${String(r.round).padEnd(4)} ${h(r.wallMs).padStart(8)} ${h(r.activeMs).padStart(8)} ${h(r.haltMs.totalMs).padStart(8)}  ${reasons(r.haltMs.byReason)}`,
       );
   }
+  const g = t.gate;
+  L.push(
+    "",
+    g.commits
+      ? `Gated commits: ${g.gated} of ${g.commits} (${g.ungated} before any recorded gate baseline)`
+      : "Gated commits: none seen in this window",
+  );
+  if (g.noBaselineRuns)
+    L.push(`  gate ran with NO baseline ${g.noBaselineRuns} time(s): it compared nothing`);
   if (t.work.length) {
     L.push("", "Work time by agent x outcome (n, median, p90)");
     for (const w of t.work)

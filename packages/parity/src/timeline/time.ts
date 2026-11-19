@@ -332,8 +332,27 @@ export function computeTime(
       "tokens not measured: no transcript could be located (see parity timeline --transcripts)",
     );
 
+  // Commits the activity hook saw in the window, against the first recorded gate baseline. A commit
+  // is `gated` when a baseline had been written before it. Coarse on purpose: the log links neither
+  // a commit to the gate run that cleared it nor a baseline to its pages. Absent commits => 0 of 0,
+  // which the report prints as "none seen", never as a pass.
+  const baselineAt = events.find(
+    (e) => e.type === "measure" && e.command === "gate" && e.baseline === "recorded",
+  );
+  const commits = events.filter((e) => e.type === "commit" && ms(e) >= from && ms(e) < to + 1);
+  const gated = commits.filter((e) => baselineAt && ms(e) >= ms(baselineAt)).length;
+  const gate = {
+    commits: commits.length,
+    gated,
+    ungated: commits.length - gated,
+    noBaselineRuns: events.filter(
+      (e) => e.type === "gate-no-baseline" && ms(e) >= from && ms(e) < to + 1,
+    ).length,
+  };
+
   return {
     noData: false as const,
+    gate,
     scope: o.round === undefined ? ("run" as const) : (`round ${o.round}` as const),
     window: { from, to },
     ...slice(halts, from, to),

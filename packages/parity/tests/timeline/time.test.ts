@@ -162,3 +162,37 @@ describe("parity time command", () => {
     expect(parseEvents(toJsonl(pilot() as never)).events.length).toBe(pilot().length);
   });
 });
+
+describe("gate coverage in computeTime", () => {
+  const log = [
+    e(0, "phase-change", { phase: "fixing", round: 1 }),
+    e(5, "commit", { agent: "fixer", round: 1 }),
+    e(10, "measure", { command: "gate", exit: 2, baseline: "missing" }),
+    e(10, "gate-no-baseline", { cand: "http://localhost:3000" }),
+    e(20, "measure", { command: "gate", exit: 0, baseline: "recorded" }),
+    e(30, "commit", { agent: "fixer", round: 1 }),
+    e(40, "commit", { agent: "fixer", round: 1 }),
+    e(50, "phase-change", { phase: "fixing", round: 2 }),
+    e(55, "commit", { agent: "fixer", round: 2 }),
+  ];
+  const gateOf = (r?: number) => {
+    const t = computeTime(log, { round: r });
+    if (t.noData) throw new Error("no data");
+    return t.gate;
+  };
+  it("counts commits before and after the first recorded baseline", () => {
+    expect(gateOf(1)).toEqual({ commits: 3, gated: 2, ungated: 1, noBaselineRuns: 1 });
+  });
+  it("scopes to the round", () => {
+    expect(gateOf(2)).toEqual({ commits: 1, gated: 1, ungated: 0, noBaselineRuns: 0 });
+  });
+  it("with no baseline at all every commit is ungated, and none seen is 0 of 0 (not a pass)", () => {
+    const t = computeTime([e(0, "phase-change", { round: 1 }), e(5, "commit"), e(9, "note")]);
+    if (t.noData) throw new Error("no data");
+    expect(t.gate).toEqual({ commits: 1, gated: 0, ungated: 1, noBaselineRuns: 0 });
+    expect(renderTime(t)).toContain("0 of 1");
+    const none = computeTime([e(0, "phase-change", { round: 1 }), e(9, "note")]);
+    if (none.noData) throw new Error("no data");
+    expect(renderTime(none)).toContain("none seen");
+  });
+});
