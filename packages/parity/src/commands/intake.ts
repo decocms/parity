@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import chalk from "chalk";
+import { detectDecoTanstackMajor } from "../migrate/sources/index.ts";
 import { detectUrl } from "../intake/detect.ts";
 import { intakeGaps } from "../intake/gaps.ts";
 import { intakeJsonSchema, parseIntake } from "../intake/schema.ts";
@@ -44,9 +45,11 @@ export function intakeGapsCommand(file: string): number {
   return 0;
 }
 
-export async function intakeDetectCommand(opts: { url: string; json?: boolean }): Promise<number> {
+export async function intakeDetectCommand(opts: { url: string; json?: boolean; dir?: string; target?: string }): Promise<number> {
   try {
-    const d = await detectUrl(opts.url);
+    // The page cannot show the @decocms/blocks major; a local checkout can.
+    const frameworkMajor = opts.dir ? detectDecoTanstackMajor(opts.dir) : undefined;
+    const d = await detectUrl(opts.url, undefined, { frameworkMajor, target: opts.target });
     console.log(JSON.stringify(d, null, opts.json ? 0 : 2));
     return 0;
   } catch (e) {

@@ -27,7 +27,7 @@ export type DetectedPlatform =
   | "figma"
   | "unknown";
 
-export type DetectedKind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "unknown";
+export type DetectedKind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "framework-upgrade" | "unknown";
 
 type Ownership = "platform" | "site-code" | "none" | "unknown";
 
@@ -64,6 +64,7 @@ export interface Detection {
 const SOURCE_PLAYBOOK: Partial<Record<DetectedPlatform, string>> = {
   "vtex-io": "skills/source-vtex-io/SKILL.md",
   "deco-fresh": "skills/source-deco-fresh/SKILL.md",
+  "deco-tanstack": "skills/source-deco-tanstack/SKILL.md",
   faststore: "skills/source-faststore-v4/SKILL.md",
   figma: "skills/source-figma/SKILL.md",
 };
@@ -72,11 +73,34 @@ const first = (re: RegExp, text: string) => re.exec(text)?.[1]?.toLowerCase();
 const vtexHeaders = (h: Record<string, string>) =>
   Object.keys(h).filter((k) => k.startsWith("x-vtex")).concat(/vtex/i.test(`${h["powered-by"] ?? ""} ${h["x-powered-by"] ?? ""}`) ? ["powered-by: vtex"] : []);
 
+/**
+ * What a page cannot tell: the deco TanStack MAJOR (`@decocms/blocks` is not in the HTML) and the
+ * target the owner picked. `frameworkMajor` comes from a local checkout (`detectDecoTanstackMajor`);
+ * absent it, a deco TanStack site keeps the conservative backend-swap verdict rather than a guessed upgrade.
+ */
+export interface DetectContext {
+  frameworkMajor?: number | null;
+  target?: string;
+}
+
+/** Pure: a deco TanStack site's route from its major and chosen target. */
+export function routeDecoTanstack(ctx: DetectContext): Pick<Detection, "suggestedKind" | "suggestedTarget" | "note"> {
+  const { frameworkMajor: major, target } = ctx;
+  if (target && target !== "tanstack-deco" && target !== "tanstack")
+    return { suggestedKind: "storefront-replatform", suggestedTarget: target, note: `deco TanStack${major ? ` v${major}` : ""} source ported to ${target}.` };
+  if (major && major < 8)
+    return { suggestedKind: "framework-upgrade", suggestedTarget: "tanstack-deco", note: `deco TanStack v${major}: upgrade in place to @decocms/blocks 8.` };
+  if (major === 8)
+    return { suggestedKind: "commerce-backend-swap", note: "Already on @decocms/blocks 8: nothing to upgrade; only a commerce backend swap applies." };
+  return { suggestedKind: "commerce-backend-swap", note: "Already on the target stack: only a commerce backend swap applies (framework major unknown from the page; pass a checkout to detect it)." };
+}
+
 /** Pure: the home page in, the platform verdict and its evidence out. */
 export function detectFromPage(
   url: string,
   html: string,
   headers: Record<string, string> = {},
+  ctx: DetectContext = {},
 ): Pick<Detection, "platform" | "commerce" | "vtexAccount" | "decoSite" | "htmx" | "evidence" | "suggestedKind" | "suggestedSource" | "suggestedTarget" | "alternativeTargets" | "note" | "prodUrl"> {
   const s = classifyLiveStack(html);
   const evidence: Record<string, string[]> = { platform: [...s.evidence] };
@@ -128,8 +152,10 @@ export function detectFromPage(
     suggestedKind = "framework";
     suggestedTarget = "tanstack-deco";
   } else if (platform === "deco-tanstack") {
-    suggestedKind = "commerce-backend-swap";
-    note = "Already on the target stack: only a commerce backend swap applies.";
+    const r = routeDecoTanstack(ctx);
+    suggestedKind = r.suggestedKind;
+    suggestedTarget = r.suggestedTarget;
+    note = r.note;
   } else if (platform !== "unknown") {
     suggestedKind = "storefront-replatform";
     suggestedTarget = "tanstack-deco";
@@ -189,9 +215,9 @@ const get = async (url: string, f: typeof fetch) => {
   return { url: res.url || url, status: res.status, headers, html: await res.text() };
 };
 
-export async function detectUrl(url: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<Detection> {
+export async function detectUrl(url: string, fetchFn: typeof fetch = (...a) => fetch(...a), ctx: DetectContext = {}): Promise<Detection> {
   const home = await get(url, fetchFn);
-  const base = detectFromPage(home.url, home.html, home.headers);
+  const base = detectFromPage(home.url, home.html, home.headers, ctx);
   const origin = new URL(home.url).origin;
 
   const probe = async <T>(fn: () => Promise<T>): Promise<T | null> => fn().catch(() => null);

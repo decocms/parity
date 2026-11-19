@@ -2779,7 +2779,7 @@ parity intake validate <file> [--json]   # exit 1 + path: message lines when inv
 parity intake schema                     # JSON Schema (draft 2020-12) for a wizard to render
 parity intake targets                    # [{id, label, platformLogin}] - the registered targets
 parity intake gaps <file>                # {confirmed, answered, defaulted, ask, notApplicable, sendContract}
-parity intake detect --url <prodUrl> [--json]
+parity intake detect --url <prodUrl> [--dir <checkout>] [--target <id>] [--json]
 ```
 
 `targets` collapses aliases (`faststore` is `faststore-v4`); `platformLogin: true` means the
@@ -2790,7 +2790,11 @@ target keeps the commerce platform's own login/checkout, so a prod login that st
 TanStack, with code), `storefront-replatform` (a hosted storefront such as VTEX IO Store
 Framework to FastStore or deco TanStack, often with no code access), `commerce-backend-swap`
 (keep the storefront, swap the commerce platform; `target.commerce` is never defaulted) and
-`new-site`. `source.codeAccess` is `repo` (give `source.repo`) or `none`: with `none` discovery
+`new-site`, plus `framework-upgrade`: a deco TanStack site moves to a newer `@decocms/blocks` major in
+place (`source.framework: {name: "deco-tanstack", from: 7, to: 8}`). Only that kind carries
+`upgrade: {vtexInvoke: "keep"|"v8", content: "hosted"|"bundled"}`; `gaps` lists `upgrade-vtex-invoke` and
+`upgrade-content` for it alone (never for another kind), and a confirmed contract defaults them to `v8` /
+`hosted`. `source.codeAccess` is `repo` (give `source.repo`) or `none`: with `none` discovery
 does not look for a repo and uses the live-capture path (`parity capture`); a repo next to
 `none` is invalid.
 
@@ -2813,8 +2817,19 @@ The migration then reads the design through the `figma` source ([`design.md`](./
 first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
 (`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
 mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
-marker is not called VTEX IO. A site already on `deco-tanstack` gets `commerce-backend-swap` and
-no target.
+marker is not called VTEX IO. A page cannot show the `@decocms/blocks` major, so a site on
+`deco-tanstack` gets `commerce-backend-swap` and no target unless `--dir` (a checkout, read by
+`detectDecoTanstackMajor`) supplies it: major < 8 with the `tanstack-deco` target is `framework-upgrade`
+(7 to 8); major 8 with that target has nothing to upgrade (the note says so); with another `--target`
+it is a normal port (`storefront-replatform`) from the `deco-tanstack` source, any major.
+
+The `deco-tanstack` source (`src/migrate/sources/deco-tanstack.ts`) matches a `package.json` depending on
+`@decocms/blocks`, `@decocms/tanstack` or `@decocms/start` (the resolved `node_modules` version beats the
+range). Inventory differs by major: v7 reads `.deco/blocks`, `src/sections` and the generated `*.gen.ts`;
+v8 reads `.deco/index.ts`, `.deco/blocks`, `src/server/*.functions.ts` and `src/sections`.
+`candidateMajor(targetDir)` reads `.deco/schema.gen.json` `blocksMajor` first, then `package.json`. The
+`tanstack-deco` target declares `frameworkMajor: 8` and pins the v8 packages in `DECO_V8_VERSIONS`
+(`src/migrate/targets/index.ts`).
 
 For a hub that mounts the wizard backend, `src/server/intake-routes.ts` exposes the same
 over `GET /api/intake/{schema,targets,detect?url=}` and `POST /api/intake/validate`

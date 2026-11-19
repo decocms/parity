@@ -22,10 +22,10 @@ const targetIds = listTargets().map((t) => t.id) as [string, ...string[]];
 const IntakeSchema = z.object({
   version: z.literal(INTAKE_VERSION).optional().describe("Schema version; absent reads as 1."),
   kind: z
-    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site"])
+    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site", "framework-upgrade"])
     .optional()
     .describe(
-      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own.",
+      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own. framework-upgrade: a deco TanStack site moves to a newer @decocms/blocks major in place (v7 to v8); see source.framework.",
     ),
   site: z.object({
     prodUrl: z
@@ -78,6 +78,14 @@ const IntakeSchema = z.object({
         ])
         .optional()
         .describe("What the live site is built with (a hint; discovery still fingerprints it)."),
+      framework: z
+        .object({
+          name: z.literal("deco-tanstack"),
+          from: z.number().int().positive().describe("Major the site is on (7)."),
+          to: z.number().int().positive().describe("Major it moves to (8)."),
+        })
+        .optional()
+        .describe("Only for kind framework-upgrade: the deco TanStack majors involved."),
       repo: z.string().optional().describe("Source repo: git URL, owner/name, or a local path."),
       dir: z
         .string()
@@ -105,6 +113,19 @@ const IntakeSchema = z.object({
         .describe("Backend the NEW store runs on; differs from prod's on a replatform."),
     })
     .optional(),
+  upgrade: z
+    .object({
+      vtexInvoke: z
+        .enum(["keep", "v8"])
+        .optional()
+        .describe("framework-upgrade: keep vendors v7's VTEX invoke handler; v8 (parity's default) uses server functions."),
+      content: z
+        .enum(["hosted", "bundled"])
+        .optional()
+        .describe("framework-upgrade: hosted = content from the control plane (needs DECO_SITE + DECO_SITE_TOKEN); bundled = .deco/blocks in the repo. Parity's default: hosted."),
+    })
+    .optional()
+    .describe("Answers for kind framework-upgrade only."),
   scope: z
     .object({
       code: z.literal(true).optional().describe("Always true: the code is the migration."),

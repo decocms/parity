@@ -1394,6 +1394,8 @@ program
   .addCommand(
     new Command("detect")
       .requiredOption("--url <prodUrl>", "The live site to fingerprint")
+      .option("--dir <path>", "Local checkout of the site: reads the deco TanStack major (v7 routes to framework-upgrade)")
+      .option("--target <id>", "The target the owner picked (a deco TanStack site going elsewhere is a normal port)")
       .option("--json", "Compact one-line JSON", false)
       .action(async (opts) => {
         process.exit(await intakeDetectCommand(opts));
