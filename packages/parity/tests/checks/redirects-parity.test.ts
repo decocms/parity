@@ -13,6 +13,11 @@ function hop(side: "prod" | "cand", requested: string, landed: string): PageCapt
   return makePageCapture({ side, url: `${host}${requested}`, finalUrl: `${host}${landed}` });
 }
 
+/** A capture whose navigation followed these hop statuses (the URLs only label them). */
+function chained(c: PageCapture, statuses: number[]): PageCapture {
+  return { ...c, redirectChain: statuses.map((status, i) => ({ url: `${c.url}#${i}`, status })) };
+}
+
 function run(prod: PageCapture[], cand: PageCapture[]) {
   return redirectsParity(makeContext({ prodPages: prod, candPages: cand }));
 }
@@ -28,10 +33,13 @@ describe("redirectsParity", () => {
     });
 
     it("false-positive fixture: a 302 on prod and a 307 on cand (deco v8) to the same path is clean", () => {
-      // The hop status is not captured on purpose of this fixture: v7 answers a temporary rule 302,
-      // v8 answers 307, and only the landing path may be compared.
-      const r = run([hop("prod", "/temp-old", "/temp")], [hop("cand", "/temp-old", "/temp")]);
+      // v7 answers a temporary rule 302, v8 answers 307: the same class, so only the landing path counts.
+      const r = run(
+        [chained(hop("prod", "/temp-old", "/temp"), [302])],
+        [chained(hop("cand", "/temp-old", "/temp"), [307])],
+      );
       expect(r.status).toBe("pass");
+      expect(r.issues).toEqual([]);
       expect(r.summary).toMatch(/^1 redirect/);
     });
 
@@ -143,6 +151,62 @@ describe("redirectsParity", () => {
         [hop("cand", "/sale?color=black", "/sale")],
       );
       expect(r.issues.find((i) => i.id.includes("query-dropped"))).toBeUndefined();
+    });
+  });
+
+  describe("hop status", () => {
+    const pair = (ps: number[], cs: number[]) =>
+      run(
+        [chained(hop("prod", "/old", "/new"), ps)],
+        [chained(hop("cand", "/old", "/new"), cs)],
+      );
+
+    it("301 on prod and 302 on cand is a medium finding", () => {
+      const r = pair([301], [302]);
+      const issue = r.issues.find((i) => i.id.startsWith("redirect:status-class"));
+      expect(issue?.severity).toBe("medium");
+      expect(issue?.inconclusive).toBeUndefined();
+    });
+
+    it("301 vs 308 and 302 vs 307 are the same class, clean", () => {
+      expect(pair([301], [308]).status).toBe("pass");
+      expect(pair([302], [307]).status).toBe("pass");
+    });
+
+    it("302 on prod and 301 on cand is low and inconclusive", () => {
+      const issue = pair([302], [301]).issues.find((i) => i.id.startsWith("redirect:status-class"));
+      expect(issue?.severity).toBe("low");
+      expect(issue?.inconclusive).toBe(true);
+    });
+
+    it("a side with no recorded chain is not judged on status", () => {
+      const r = run(
+        [chained(hop("prod", "/old", "/new"), [301])],
+        [hop("cand", "/old", "/new")],
+      );
+      expect(r.status).toBe("pass");
+    });
+
+    it("flags extra hops on cand only when it takes more than prod", () => {
+      expect(pair([301], [301, 301]).issues.map((i) => i.id)).toEqual([
+        expect.stringContaining("redirect:extra-hops"),
+      ]);
+      expect(pair([301, 301], [301]).status).toBe("pass");
+    });
+  });
+
+  describe("candidate redirects a path prod serves in place", () => {
+    it("is an inconclusive medium note and counts as a comparison", () => {
+      const r = run([hop("prod", "/p/legacy-1-2", "/p/legacy-1-2")], [hop("cand", "/p/legacy-1-2", "/p/legacy")]);
+      expect(r.status).toBe("warn");
+      expect(r.issues[0]?.id).toContain("redirect:cand-adds");
+      expect(r.issues[0]?.inconclusive).toBe(true);
+    });
+
+    it("false-positive fixture: a trailing-slash difference is not a redirect", () => {
+      const r = run([hop("prod", "/a/", "/a/")], [hop("cand", "/a/", "/a")]);
+      expect(r.issues).toEqual([]);
+      expect(r.status).toBe("skipped");
     });
   });
 });

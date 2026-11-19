@@ -91,6 +91,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "plp-pagination",
       "http-status-parity",
       "redirects-parity",
+      "url-compat-sweep",
     ],
     flows: ["homepage", "plp", "pdp"],
     needsSitemapPages: true,

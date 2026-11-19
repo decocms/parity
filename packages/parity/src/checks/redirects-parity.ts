@@ -31,10 +31,28 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
   let redirectsChecked = 0;
+  let candOnlyRedirects = 0;
 
   for (const pair of pairs) {
     const prodRedirected = didRedirect(pair.prod.url, pair.prod.finalUrl);
-    if (!prodRedirected) continue; // this check only concerns pages prod redirects
+    if (!prodRedirected) {
+      // Prod serves the path in place; a cand that redirects it breaks the URL's compatibility
+      // (the legacy slug no longer answers 200). Not certain it is a defect (locale or
+      // trailing-slash policy), so it asks a human.
+      if (didRedirect(pair.cand.url, pair.cand.finalUrl)) {
+        candOnlyRedirects++;
+        issues.push({
+          id: `redirect:cand-adds:${pair.key}`,
+          severity: "medium",
+          category: "seo",
+          page: pair.key,
+          check: "redirects-parity",
+          summary: `Candidato redireciona ${pair.key} para ${pathOf(pair.cand.finalUrl)}, prod serve o caminho no lugar (200)`,
+          inconclusive: true,
+        });
+      }
+      continue;
+    }
     redirectsChecked++;
 
     const candRedirected = didRedirect(pair.cand.url, pair.cand.finalUrl);
@@ -50,6 +68,8 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
       });
       continue;
     }
+
+    issues.push(...hopIssues(pair.key, pair.prod, pair.cand));
 
     const dropped = droppedQueryParams(pair.prod, pair.cand);
     if (dropped.length > 0) {
@@ -83,7 +103,7 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
   // Nothing redirected on prod means nothing was compared. That used to come back
   // `pass`, which reads exactly like "every redirect survived the migration" — the
   // answer a convergence loop is hoping for, earned by comparing zero redirects.
-  if (redirectsChecked === 0) {
+  if (redirectsChecked === 0 && candOnlyRedirects === 0) {
     return skip(start, "prod não redirecionou nenhuma das páginas capturadas — nada a validar");
   }
 
@@ -96,9 +116,52 @@ export function redirectsParity(ctx: CheckContext): CheckResult {
         : "pass",
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${redirectsChecked} redirect(s) de prod verificado(s), ${issues.length} divergência(s)`,
+    summary: `${redirectsChecked} redirect(s) de prod verificado(s)${candOnlyRedirects > 0 ? `, ${candOnlyRedirects} só no candidato` : ""}, ${issues.length} divergência(s)`,
     issues,
   };
+}
+
+const PERMANENT = new Set([301, 308]);
+const TEMPORARY = new Set([302, 303, 307]);
+
+/** Status class and hop count of both sides' chains; a side with no chain is not judged. */
+function hopIssues(key: string, prod: PageCapture, cand: PageCapture): Issue[] {
+  const p = prod.redirectChain;
+  const c = cand.redirectChain;
+  if (!p?.length || !c?.length) return [];
+  const out: Issue[] = [];
+  const ps = p[0]!.status;
+  const cs = c[0]!.status;
+  const prodPermanent = PERMANENT.has(ps);
+  const candPermanent = PERMANENT.has(cs);
+  const known = (n: number) => PERMANENT.has(n) || TEMPORARY.has(n);
+  if (known(ps) && known(cs) && prodPermanent !== candPermanent) {
+    out.push({
+      id: `redirect:status-class:${key}`,
+      severity: prodPermanent ? "medium" : "low",
+      category: "seo",
+      page: key,
+      check: "redirects-parity",
+      summary: prodPermanent
+        ? `Redirect de ${key} é permanente em prod (${ps}) e temporário no candidato (${cs}): buscadores não transferem o ranking`
+        : `Redirect de ${key} é temporário em prod (${ps}) e permanente no candidato (${cs}): navegadores o cacheiam`,
+      suggestedFix: prodPermanent
+        ? "Responda 301/308 neste redirect."
+        : "Confirme que o redirect deveria ser permanente.",
+      ...(prodPermanent ? {} : { inconclusive: true }),
+    });
+  }
+  if (c.length > p.length) {
+    out.push({
+      id: `redirect:extra-hops:${key}`,
+      severity: "low",
+      category: "seo",
+      page: key,
+      check: "redirects-parity",
+      summary: `Redirect de ${key} leva ${c.length} saltos no candidato contra ${p.length} em prod`,
+    });
+  }
+  return out;
 }
 
 /**
