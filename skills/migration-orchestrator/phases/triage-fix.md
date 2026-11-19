@@ -129,7 +129,7 @@ candidate's value now equals prod's. `differs` (exit 1) goes back to the `fixer`
 check inconclusive"): nothing was measured, and that is never a pass. It is the same zero-tolerance
 engine `qa` runs, minus the agent that narrates it.
 
-**Before EVERY merge** run, through `runner`, `parity route check --dir <target.dir>/.parity --card <id> --pr <n> --json`: exit 1 lists steps the floor requires that the route lacks or `state.gates` does not show resolved; add them (`reason: "escalation: route-check"`), run them, re-check; exit 2 (no route, no diff) is not a pass. It never removes a step.
+**Before EVERY merge** run, through `runner`, `parity route check --dir <target.dir>/.parity --card <id> --pr <n> --json` (`--repo` defaults to `state.target.repo`): exit 1 lists steps the floor requires that the route lacks or `state.gates` does not show resolved; add them (`reason: "escalation: route-check"`), run them, re-check; exit 2 (no route, no diff) is not a pass. It never removes a step.
 
 **Escalation after the PR is automatic, recorded, and only adds.** Before the merge, run
 `gh pr diff <pr> --name-only` and the changed lines (`gh pr diff <pr>`, `+`/`-` lines only) through
@@ -347,12 +347,15 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    (every check of a batch) **and** the escalation check ran with no upgrade. A PR with no
    `state.gates[<pr>].route`, or one whose recorded route is shorter than the diff warrants, does
    not merge: only evidence merges.
-   - `gh pr merge <pr> --squash` (plain; `--repo <target.repo>` is required for the guard, `--delete-branch` allowed),
-     via `runner`, after `parity route check --pr <pr>` wrote a `route-check` `ok` for it.
-     Merges go through `hooks/merge-guard.mjs`: it approves exactly that command, on its own,
-     when the latest `route-check` for the PR is `ok` for the PR's current head commit and the PR is open against
-     `state.target.branch`; a chained command, a missing or other `--repo`, a push after the check, or a missing/failed `route-check`
-     gets no decision and the normal permission flow runs. With no `route-check` for the current head the guard runs `parity route check` itself (ok allows; missing steps deny with the list, add them; a missing `--repo` is denied with the exact command). `--admin` and `--auto` are denied.
+   - `gh pr merge <pr> --squash --repo <target.repo>` (`--repo` is required by the guard; `--merge`/`--rebase` and
+     `--delete-branch` allowed), via `runner`. Merges go through `hooks/merge-guard.mjs`, which approves exactly that
+     command on its own when all hold: the PR is open against `state.target.branch`, and the latest `route-check` for
+     the PR is `ok` for the PR's current head commit. If there is none for the current head, the guard runs
+     `parity route check --repo <target.repo> --pr <n>` itself and re-reads the event: `ok` for the current head
+     allows, a `missing` verdict denies with the steps to add (add them, run them, merge again), and anything else
+     (cannot judge, a push in between, a crash, a timeout) gives no decision and the normal permission flow runs.
+     A chained command, an other-repo `--repo` or a PR that is not open gets no decision; a missing `--repo` is denied
+     with the exact command to use. `--admin` and `--auto` are denied.
      A merge the classifier still refuses is `[ask:hard-stop]` below, not a retry with other flags.
    - Merging into the target's default branch after the three gates is a contract item
      (`[ask:contract]`, merge mode). If branch protection blocks auto-merge,

@@ -12,7 +12,8 @@
 //     --delete-branch and --repo <state.target.repo>; no chaining, substitution or redirect
 //   - `--repo <state.target.repo>` is explicit (gh would otherwise merge PR <n> of the cwd's repo); missing is denied with the exact command
 //   - the latest `route-check` event for PR <n> is ok for the PR's current head; if there is none the hook RUNS
-//     `parity route check` (ok allows, missing steps deny with the list, cannot-judge gives no decision)
+//     `parity route check --repo <target.repo>` and re-reads the event it wrote: exit 0 with an ok event for the
+//     current head allows, a `missing` verdict (exit 1 + JSON) denies with the list, anything else gives no decision
 //   - GitHub says PR <n> is OPEN and its base is state.target.branch
 // `--admin` and `--auto` are denied outright: one bypasses the gates, the other defers the merge
 // to checks this run did not look at. Fails open to "no decision", never to allow.
@@ -60,11 +61,12 @@ if (!repo || !base) defer();
 
 let n = "";
 let target_repo = "";
+const kept = []; // the user's merge strategy and --delete-branch, echoed back in the suggested command
 const rest = words.slice(3);
 for (let i = 0; i < rest.length; i++) {
   const w = rest[i];
   if (/^\d+$/.test(w) && !n) n = w;
-  else if (["--squash", "--merge", "--rebase", "--delete-branch"].includes(w)) continue;
+  else if (["--squash", "--merge", "--rebase", "--delete-branch"].includes(w)) kept.push(w);
   else if ((w === "--repo" || w === "-R") && rest[i + 1]) target_repo = rest[++i];
   else if (w.startsWith("--repo=")) target_repo = w.slice(7);
   else defer(); // any other flag or argument: not ours to approve
@@ -73,7 +75,7 @@ if (!n) defer();
 // `gh pr merge 107` merges PR 107 of the CWD's repo, not target.repo: the route check and PR lookup below would be
 // about a different PR than the one gh merges. Say the exact command instead of leaving it to the classifier.
 if (!target_repo)
-  out("deny", `parity merge guard: add --repo; use exactly \`gh pr merge ${n} --squash --repo ${repo}\`.`);
+  out("deny", `parity merge guard: add --repo; use exactly \`gh pr merge ${n} ${kept.length ? kept.join(" ") : "--squash"} --repo ${repo}\`.`);
 if (target_repo.toLowerCase() !== repo.toLowerCase()) defer();
 
 let pr;
@@ -104,19 +106,24 @@ const checked = () => {
 if (!checked()) {
   // The policy must not depend on the orchestrator remembering to run the check (it stopped after a context
   // restart and every merge stalled): the guard runs it. The command emits the route-check event itself.
-  const r = spawnSync("parity", ["route", "check", "--dir", active.file.replace(/migration\.json$/, ""), "--pr", n, "--json"], {
+  // 90 s + the 15 s `gh pr view` above stays under the 120 s hook timeout in hooks.json; route check bounds its own gh calls at 30 s.
+  const r = spawnSync("parity", ["route", "check", "--dir", active.file.replace(/migration\.json$/, ""), "--pr", n, "--repo", repo, "--json"], {
     encoding: "utf8",
-    timeout: 60000,
+    timeout: 90000,
     cwd: dirname(dirname(active.file)),
   });
-  if (r.status === 1) {
-    let missing = [];
-    try {
-      missing = JSON.parse(r.stdout).missing.map((m) => m.step);
-    } catch {}
+  // Only a parsed `missing` verdict denies: exit 1 also means a usage error or a crash, which says nothing about the route.
+  let parsed;
+  try {
+    parsed = JSON.parse(r.stdout);
+  } catch {}
+  if (r.status === 1 && parsed?.verdict === "missing") {
+    const missing = Array.isArray(parsed.missing) ? parsed.missing.map((m) => m.step) : [];
     out("deny", `parity merge guard: the route for PR #${n} lacks required steps: ${missing.join(", ") || "see \`parity route check\`"}. Add and run them (reason: "escalation: route-check"), then merge again.`);
   }
-  if (r.status !== 0) defer(); // exit 2 (cannot judge), a timeout or no `parity` on PATH: no decision, never an allow
+  // Exit 0 is not enough: the event it wrote must be ok for the head that is on the PR now (a push in between,
+  // or an event without headSha, says nothing about what would merge).
+  if (r.status !== 0 || !checked()) defer(); // exit 2, other exit 1, a timeout or no `parity` on PATH: no decision, never an allow
 }
 
 out("allow", `parity merge guard: route-check ok for PR #${n} and it targets ${base} of ${repo}.`);
