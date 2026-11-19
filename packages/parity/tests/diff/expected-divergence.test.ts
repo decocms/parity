@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyAcceptedFindings,
   matchExpectedDivergence,
   partitionExpectedSections,
+  planDecisionRules,
 } from "../../src/diff/expected-divergence.ts";
-import type { ExpectedDivergence } from "../../src/types/schema.ts";
+import type { CheckResult, ExpectedDivergence, Issue } from "../../src/types/schema.ts";
 
 const SHELF: ExpectedDivergence = {
   match: "ProductShelf",
@@ -61,5 +63,63 @@ describe("partitionExpectedSections", () => {
     const out = partitionExpectedSections(["A", "B"], []);
     expect(out.reportable).toEqual(["A", "B"]);
     expect(out.accepted).toEqual([]);
+  });
+});
+
+describe("plan decisions (#541)", () => {
+  const issue = (summary: string, severity: Issue["severity"] = "high"): Issue => ({
+    id: summary,
+    severity,
+    category: "seo",
+    check: "meta-seo-parity",
+    summary,
+  });
+  const run = (issues: Issue[], rows: { name: string; status: string; note?: string }[]) => {
+    const checks = [
+      { name: "meta-seo-parity", status: "fail", severity: "high", durationMs: 0, summary: "", issues },
+    ] as CheckResult[];
+    const rules = planDecisionRules({
+      components: rows.map((r) => ({
+        ...r,
+        reference: r.note ? { url: "", selector: null, note: r.note } : null,
+      })),
+    } as never);
+    return { acceptance: applyAcceptedFindings(checks, [], rules), issues, rules };
+  };
+
+  it("accepts a finding naming a decided component, keeping it in the report with the note", () => {
+    const { acceptance, issues } = run(
+      [issue("Header menu differs"), issue("Footer links differ")],
+      [{ name: "Header", status: "upgrade", note: "better mega menu" }],
+    );
+    expect(acceptance.accepted).toBe(1);
+    expect(issues[0]?.accepted?.note).toBe("plan upgrade: better mega menu");
+    expect(issues[1]?.accepted).toBeUndefined();
+  });
+
+  it("never accepts without a decision: pending/partial/done rows yield no rule", () => {
+    const { acceptance, rules } = run(
+      [issue("Header menu differs")],
+      [
+        { name: "Header", status: "pending" },
+        { name: "Header", status: "partial" },
+        { name: "Header", status: "done" },
+      ],
+    );
+    expect(rules).toEqual([]);
+    expect(acceptance.accepted).toBe(0);
+  });
+
+  it("does not accept on a substring of another word, or a critical finding", () => {
+    const { acceptance } = run(
+      [issue("Subheader spacing differs"), issue("Header is missing", "critical")],
+      [{ name: "Header", status: "as-is", note: "tolerated" }],
+    );
+    expect(acceptance.accepted).toBe(0);
+  });
+
+  it("a decided component with no findings is not reported as a stale acceptance", () => {
+    const { acceptance } = run([issue("Footer links differ")], [{ name: "Header", status: "skipped" }]);
+    expect(acceptance.stale).toEqual([]);
   });
 });

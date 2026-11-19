@@ -600,6 +600,13 @@ them counted, and `report.json.acceptedFindings` carries `{ count, bySeverity, s
 what kind of findings were accepted; the HTML dashboard shows the same line under the
 verdict.
 
+**Plan decisions (#541).** `parity run --plan-dir <dir>` (default `./.parity` when it holds a
+`migration-plan.json`) also reads the migration plan: a finding whose summary or details name, as a
+whole word, a component the plan decided `as-is`, `upgrade`, `skipped` or `vanished` is accepted the
+same way, tagged with the plan's `--note` (`plan upgrade: <note>`). Rows still `pending`, `partial`
+or `done` decide nothing, a `critical` finding is never accepted this way, and a decided component
+with no findings is not reported stale. `parity replay` does not read the plan.
+
 An acceptance that matched nothing is listed as **stale** (CLI and HTML) — the difference is gone,
 so remove the entry rather than keep it. It is only judged stale when its scope ran: under
 `--only seo`, a `network` acceptance is not evaluated. Other commands (`vitals`, `cache`) do not

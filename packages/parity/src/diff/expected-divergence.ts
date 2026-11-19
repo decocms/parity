@@ -12,7 +12,34 @@
 
 import { recountPassed } from "../checks/lib/counts.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
+import type { MigrationPlan } from "../migrate/plan.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
+
+/**
+ * The migration plan's per-component decisions as acceptance rules (#541). A component the plan
+ * marks `as-is`, `upgrade`, `skipped` or `vanished` was decided by a person (or the standing
+ * `vanished` rule), so a finding that names it is a known difference, not new work. Pending,
+ * partial and done rows decide nothing and yield no rule — a finding is only ever accepted
+ * because a decision exists, and it stays in the report, tagged, with the plan's note.
+ */
+export function planDecisionRules(plan: Pick<MigrationPlan, "components">): ExpectedDivergence[] {
+  const decided = new Set(["as-is", "upgrade", "skipped", "vanished"]);
+  return plan.components
+    .filter((c) => decided.has(c.status) && c.name.trim().length >= 3)
+    .map((c) => ({
+      match: c.name,
+      note: `plan ${c.status}: ${c.reference?.note?.trim() || "no note recorded"}`,
+    }));
+}
+
+/** The component name as a whole word: a plan row `Header` must not accept "subheader" findings. */
+function namesComponent(rule: ExpectedDivergence, issue: Issue): boolean {
+  const name = (rule.match ?? "").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!name) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "iu").test(
+    `${issue.summary}\n${issue.details ?? ""}`,
+  );
+}
 
 /**
  * The first entry whose `match` appears in any of `haystacks` (case-insensitive), or null.
@@ -74,12 +101,14 @@ export function partitionExpectedSections(
 export function applyAcceptedFindings(
   checks: CheckResult[],
   expected: ExpectedDivergence[],
+  planRules: ExpectedDivergence[] = [],
 ): {
   accepted: number;
   bySeverity: Record<Issue["severity"], number>;
   stale: ExpectedDivergence[];
 } {
-  const rules = expected.filter((e) => e.check || e.id);
+  const scoped = expected.filter((e) => e.check || e.id);
+  const rules = [...scoped, ...planRules];
   const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
   if (rules.length === 0) return { accepted: 0, bySeverity, stale: [] };
   const hits = new Set<ExpectedDivergence>();
@@ -87,7 +116,11 @@ export function applyAcceptedFindings(
   for (const check of checks) {
     let acceptedHere = 0;
     for (const issue of check.issues) {
-      const rule = rules.find((r) => ruleMatches(r, issue));
+      const rule = rules.find((r) =>
+        planRules.includes(r)
+          ? issue.severity !== "critical" && namesComponent(r, issue)
+          : ruleMatches(r, issue),
+      );
       if (!rule) continue;
       hits.add(rule);
       issue.accepted = { note: rule.note };
@@ -106,7 +139,8 @@ export function applyAcceptedFindings(
     !Object.hasOwn(MODULES, scope) && !moduleOfCheck(scope)
       ? true
       : ran.some((name) => name === scope || moduleOfCheck(name) === scope);
-  const stale = rules.filter((r) => !hits.has(r) && (!r.check || scopeRan(r.check)));
+  // A plan decision with no finding is the good case (the component is clean), not a stale rule.
+  const stale = scoped.filter((r) => !hits.has(r) && (!r.check || scopeRan(r.check)));
   return { accepted, bySeverity, stale };
 }
 

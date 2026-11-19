@@ -1,6 +1,6 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
-import type { CheckResult, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
+import type { CheckResult, ExpectedDivergence, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
 import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "./verdict.ts";
 
 /**
@@ -16,11 +16,12 @@ export function scoreChecks(
   checks: CheckResult[],
   ignore: Pick<ParityIgnore, "expectedDivergences">,
   pages: { prodPages: PageCapture[]; candPages: PageCapture[] },
+  planRules: ExpectedDivergence[] = [],
 ) {
   const allIssues = checks.flatMap((c) => c.issues);
   // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
   // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
-  const acceptance = applyAcceptedFindings(checks, ignore.expectedDivergences ?? []);
+  const acceptance = applyAcceptedFindings(checks, ignore.expectedDivergences ?? [], planRules);
   const remainingChecks = withoutAccepted(checks);
   const remainingIssues = remainingChecks.flatMap((c) => c.issues);
   // Normalize the score over the number of paired (path × viewport)
