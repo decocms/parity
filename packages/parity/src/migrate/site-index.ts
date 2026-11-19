@@ -196,50 +196,84 @@ export function mergeIndexIntoPlan(plan: MigrationPlan, index: SiteIndex): boole
 }
 
 const SAMPLES = 3;
+/** A section on fewer than this share of a kind's pages is content that varies per instance, not layout. */
+const REQUIRED_SHARE = 0.6;
 
 /**
- * Add the crawled pages the plan lacks, one plan page per TEMPLATE: pages of one kind whose plan
- * components appear in the same order are the same page to port, so a thousand-page crawl adds a
- * handful of rows, not a thousand. The representative is the shortest path (the least specific
- * URL); the rest are `templateInstances` and a few `samples`.
+ * Add the crawled pages the plan lacks, one plan page per TEMPLATE. A template is the page kind plus
+ * the set of REQUIRED sections: those on at least {@link REQUIRED_SHARE} of that kind's pages
+ * (header, footer, product grid, filters...). Banners, SEO text and shelves come and go per
+ * category, so they must not split a template: keyed on the exact section list, a live store had 57
+ * "templates" for category pages. The exact lists survive as `variants` on the template, so nothing
+ * is hidden. A page missing a required section (a listing with no filters) keys differently and
+ * stays its own template. The representative is the shortest path; the rest are
+ * `templateInstances` and a few `samples`.
  *
- * Merge, never overwrite: a template any existing plan page already belongs to is skipped, pages
- * the plan had keep their status and decisions, and only rows this function added (`from:
- * "site-index"`) are refreshed on a rerun. Added pages go after the existing ones, the milestone's
- * kinds first, then by instances.
- * ponytail: the template key counts only sections the plan knows, so lazy/analytics wrappers don't
- * split a template; a plan with no locatable components collapses to one page per kind.
+ * Merge, never overwrite: pages the plan had keep their status and decisions. Rows this function
+ * added (`from: "site-index"`) are refreshed on a rerun, and a stale one (its template no longer
+ * exists, e.g. keyed by the old rule) is dropped while still `pending`; a row someone moved on is kept.
+ * ponytail: frequency is judged per kind over the pages crawled so far, so a bounded crawl can shift
+ * the set; plans with no locatable components collapse to one page per kind.
  */
 function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string, PlanComponent[]>) {
-  const groups = new Map<string, { kind: string; paths: string[]; key: string }>();
-  const planned = new Set(plan.pages.map((p) => p.path));
-  for (const [path, ip] of Object.entries(index.pages)) {
-    const kind = ip.kind || classifyPath(path);
-    const names = ip.sections.flatMap((s) => (byKey.get(s.key) ?? []).map((c) => c.name));
-    const key = `${kind}|${[...new Set(names)].join(",")}`;
-    const g = groups.get(key) ?? { kind, paths: [], key };
-    g.paths.push(path);
-    groups.set(key, g);
+  const entries = Object.entries(index.pages).map(([path, ip]) => ({
+    path,
+    kind: ip.kind || classifyPath(path),
+    names: [...new Set(ip.sections.flatMap((s) => (byKey.get(s.key) ?? []).map((c) => c.name)))],
+  }));
+  const perKind = new Map<string, { total: number; count: Map<string, number> }>();
+  for (const e of entries) {
+    const k = perKind.get(e.kind) ?? { total: 0, count: new Map() };
+    k.total++;
+    for (const n of e.names) k.count.set(n, (k.count.get(n) ?? 0) + 1);
+    perKind.set(e.kind, k);
   }
+  const groups = new Map<string, TemplateGroup>();
+  for (const e of entries) {
+    const k = perKind.get(e.kind) as { total: number; count: Map<string, number> };
+    const required = e.names.filter((n) => (k.count.get(n) ?? 0) / k.total >= REQUIRED_SHARE);
+    const id = templateId(`${e.kind}|${[...required].sort().join(",")}`);
+    const g = groups.get(id) ?? { kind: e.kind, paths: [], variants: new Map() };
+    g.paths.push(e.path);
+    const vk = e.names.join(",");
+    const v = g.variants.get(vk) ?? { sections: e.names, paths: [] };
+    v.paths.push(e.path);
+    g.variants.set(vk, v);
+    groups.set(id, g);
+  }
+  const shortest = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
   const rank = (kind: string) => {
     const i = DEFAULT_MILESTONE.pages.indexOf(kind);
     return i < 0 ? DEFAULT_MILESTONE.pages.length : i;
   };
-  const added = new Map(plan.pages.filter((p) => p.from === "site-index").map((p) => [p.template, p]));
-  const fresh = [...groups.values()]
-    .map((g) => ({ ...g, paths: g.paths.sort((a, b) => a.length - b.length || a.localeCompare(b)) }))
-    .filter((g) => added.has(templateId(g.key)) || !g.paths.some((p) => planned.has(p)))
-    .sort((a, b) => rank(a.kind) - rank(b.kind) || b.paths.length - a.paths.length);
   let changed = false;
+  const before = plan.pages.length;
+  plan.pages = plan.pages.filter(
+    (p) => !(p.from === "site-index" && p.status === "pending" && !(p.template && groups.has(p.template))),
+  );
+  if (plan.pages.length !== before) changed = true;
+  const added = new Map(plan.pages.filter((p) => p.from === "site-index").map((p) => [p.template, p]));
+  const planned = new Set(plan.pages.filter((p) => p.from !== "site-index").map((p) => p.path));
+  const fresh = [...groups.entries()]
+    .map(([template, g]) => ({ template, ...g, paths: g.paths.sort(shortest) }))
+    .filter((g) => added.has(g.template) || !g.paths.some((p) => planned.has(p)))
+    .sort((a, b) => rank(a.kind) - rank(b.kind) || b.paths.length - a.paths.length);
   for (const g of fresh) {
-    const template = templateId(g.key);
     const rep = g.paths[0] as string;
-    const had = added.get(template);
     const samples = g.paths.slice(1, 1 + SAMPLES);
+    const variants = [...g.variants.values()]
+      .map((v) => ({ sections: v.sections, instances: v.paths.length, sample: v.paths.sort(shortest)[0] as string }))
+      .sort((a, b) => b.instances - a.instances || shortest(a.sample, b.sample));
+    const had = added.get(g.template);
     if (had) {
-      if (had.templateInstances !== g.paths.length || had.samples?.join() !== samples.join()) {
+      if (
+        had.templateInstances !== g.paths.length ||
+        had.samples?.join() !== samples.join() ||
+        JSON.stringify(had.variants) !== JSON.stringify(variants)
+      ) {
         had.templateInstances = g.paths.length;
         had.samples = samples;
+        had.variants = variants;
         changed = true;
       }
       continue;
@@ -248,14 +282,21 @@ function discoverPages(plan: MigrationPlan, index: SiteIndex, byKey: Map<string,
       path: rep,
       kind: g.kind,
       status: "pending",
-      template,
+      template: g.template,
       from: "site-index",
       templateInstances: g.paths.length,
       samples,
+      variants,
     });
     changed = true;
   }
   return changed;
+}
+
+interface TemplateGroup {
+  kind: string;
+  paths: string[];
+  variants: Map<string, { sections: string[]; paths: string[] }>;
 }
 
 const templateId = (key: string) =>
