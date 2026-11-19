@@ -28,14 +28,14 @@
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
-| `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it ([below](#parity-heatmap--the-zero-tolerance-gate)) |
-| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task |
+| `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
+| `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task. `--golden <dir>` reads prod's HTML facet from a recording ([`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
-| `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`) |
+| `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`); `--golden <dir>` reads prod's box tree from a recording |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity milestones` | What ships first, resolved to plan page paths: `state.milestones`, else intake `scope.milestones`, else the default purchase journey; unmatched entries listed as `missing` ([below](#parity-milestones--what-ships-first)) |
 | `parity readiness` | Is the migration ready to go live, from files on disk: ten items `pass\|fail\|unknown`, `unknown` never a pass; `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
@@ -1408,6 +1408,28 @@ reports per-check instability rather than a single "±3 points".
 
 It consumes saved runs rather than capturing, so the expensive part stays in
 `parity run` and this can be pointed at runs you already have.
+
+## `--golden` on `section`, `heatmap` and `locate`
+
+`parity probe --golden` was the first single-page command that read prod from a `--record`
+recording; `section`, `heatmap` and `locate` take the same flag so a fix loop touches only the
+candidate and finishes in seconds. `--prod` becomes optional: the page is the path and query of
+`--cand`, on the recording's prod URL.
+
+What a recording can answer, and what it cannot:
+
+| Command | From the recording | Read live from prod instead |
+| --- | --- | --- |
+| `locate` | prod's whole-`body` box tree at the recorded page and viewport | `--selector` other than `body`, a viewport or page the recording lacks, a truncated tree |
+| `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport | `--selector`, a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
+| `section` | the HTML facet (`--output-html` alone) | any of styles, screenshot, `--heatmap`, `--box-tree`, `--css-source`, `--prompt` (no facet flag means all of them), a cookie / login pin, a viewport or page the recording lacks |
+
+Anything the recording cannot answer is read live from prod, with a note (stderr for `section` and
+`heatmap`, so `--json` stays one line; the `caveats` of `locate`), never compared against an empty
+side. A recording that does not load exits 2. The JSON says where prod came from: `section` has
+`prodFrom`, `heatmap` has `prodFrom` per viewport and `goldenRecordedAt`, and `locate` lists it in
+`caveats`. Prod's content drifts under a long loop, so the note carries the recording's age and a
+stale warning past a week.
 
 ## `parity locate` — where is this element on each side?
 

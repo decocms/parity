@@ -1989,8 +1989,12 @@ program
   .description(
     "Is the candidate PIXEL-IDENTICAL to prod — yes, no, or 'nothing was compared'. Zero tolerance, no LLM, no flag to loosen it: one differing pixel fails. Sweeps mobile→2560px so a broken breakpoint cannot hide at the one size you checked, and captures prod twice first so a page that is not identical to itself reports its own noise floor instead of blaming the candidate. Use `parity section` to find out WHY something differs; use this to decide WHETHER it does.",
   )
-  .requiredOption("--prod <url>", "Production URL (the reference)")
+  .option("--prod <url>", "Production URL (the reference). Optional with --golden.")
   .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--golden <dir>",
+    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). Full-page mode with preset viewports only; anything it cannot answer (--selector, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
+  )
   .option(
     "--selector <sel>",
     "Compare only this section instead of the whole page. Without it the comparison is full-page.",
@@ -2035,6 +2039,7 @@ program
     process.exit(
       await heatmapCommand({
         prod: opts.prod,
+        golden: opts.golden,
         cand: opts.cand,
         base: opts.base,
         selector: opts.selector,
@@ -2066,6 +2071,10 @@ program
     "Candidate URL (base, e.g. https://example.deco-cx.workers.dev). Required unless --task; with --task, pass it to point at a local build.",
   )
   .option("--selector <sel>", "CSS selector for the section to compare. Required unless --task.")
+  .option(
+    "--golden <dir>",
+    "A --record recording: prod's HTML facet (--output-html) is read from the recorded page, so prod is not loaded. Styles, screenshot, box tree, css-source and --prompt read geometry, which a recording does not hold: asking for any of them (no facet flag = all of them) reads prod live from --prod (or the recording's prod URL) and says so on stderr. With it, --prod is optional.",
+  )
   .option(
     "--task <dir>",
     "A cockpit task dir (.parity/tasks/<id>): takes the page, the prod/cand pair and the exact frame size the reviewer saw. Explicit flags override it.",
@@ -2148,8 +2157,8 @@ program
     const prod = pick(opts.prod, fromTask?.prod);
     const cand = pick(opts.cand, fromTask?.cand);
     const selector = pick(opts.selector, fromTask?.selector);
-    if (!prod || !cand || !selector) {
-      console.error("section needs --prod, --cand and --selector (or --task <dir>)");
+    if ((!prod && !opts.golden) || !cand || !selector) {
+      console.error("section needs --prod (or --golden), --cand and --selector (or --task <dir>)");
       process.exit(2);
     }
     // The task's device wins over the flag's DEFAULT, never over a flag you typed.
@@ -2158,6 +2167,7 @@ program
       await sectionCommand({
         planDir: opts.planDir,
         prod,
+        golden: opts.golden,
         cand,
         selector,
         candSelector: pick(opts.candSelector, fromTask?.candSelector),
@@ -2580,8 +2590,12 @@ program
   .description(
     "Where is this element on each side? Give it a label — a data-section value or the text the element starts with — and it reports the node it matched on each side, its box and its type, at one or more viewports. It REFUSES when either side has more than one candidate instead of taking the first, which is the mistake every hand-written version of this makes. Exits 1 when any label could not be located on both sides.",
   )
-  .requiredOption("--prod <url>", "Reference URL")
+  .option("--prod <url>", "Reference URL. Optional with --golden.")
   .requiredOption("--cand <url>", "Candidate URL")
+  .option(
+    "--golden <dir>",
+    "A --record recording: prod's box tree comes from it, so prod is not loaded. Only for the default --selector body; a narrower root, a page/viewport the recording lacks or a truncated tree reads prod live from --prod (or the recording's prod URL) and says so in the caveats.",
+  )
   .option(
     "--label <text...>",
     "A data-section/data-testid value, or the text the element starts with. Repeatable.",
@@ -2602,6 +2616,7 @@ program
     process.exit(
       await locateCommand({
         prod: opts.prod,
+        golden: opts.golden,
         cand: opts.cand,
         labels: opts.label ?? [],
         selector: opts.selector,
