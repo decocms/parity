@@ -5,7 +5,7 @@ import { S } from "../lib/strings.ts";
 import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
 
 /** Poll one read route; `null` until it answers (and in a host that has no such route). */
-function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null {
+export function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null {
   const [v, setV] = useState<T | null>(null);
   useEffect(() => {
     let live = true;
@@ -20,7 +20,7 @@ function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000
 
 const Stat = ({ label, value, sub }: { label: string; value: string; sub?: string }) => (
   <div className="min-w-0">
-    <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
+    <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
     <div className="text-xl font-semibold tabular-nums">{value}</div>
     {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
   </div>
@@ -52,7 +52,7 @@ export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | 
             <div key={i} title={s.label ?? "trabalhando"} className={s.kind === "halt" ? "bg-muted-foreground/40" : "bg-success"} style={{ width: `${s.pct}%` }} />
           ))}
         </div>
-        <div className="relative mt-1 h-4 text-[10px] text-muted-foreground">
+        <div className="relative mt-1 h-4 text-xs text-muted-foreground">
           {(() => {
             let at = 0;
             return segs.map((s, i) => {
@@ -62,7 +62,7 @@ export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | 
             });
           })()}
         </div>
-        <div className="mt-1 flex gap-3 text-[11px] text-muted-foreground">
+        <div className="mt-1 flex gap-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-success" />trabalhando</span>
           <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-muted-foreground/40" />parado</span>
         </div>
@@ -101,7 +101,7 @@ export function TimePanel({ hub }: { hub: HubOverview | null }) {
 export function CapacityLine() {
   const c = usePoll(loadCapacity, 0, 60000);
   if (!c) return null;
-  return <p className="text-sm text-muted-foreground" data-testid="capacity">{capacityText(c)}{c.unknown.length > 0 && <span className="text-warning"> · não deu para ler {c.unknown.join(", ")}</span>}</p>;
+  return <p className="text-sm text-muted-foreground" data-testid="capacity">{capacityText(c)}{c.unknown.length > 0 && <span className="text-tone-warn"> · não deu para ler {c.unknown.join(", ")}</span>}</p>;
 }
 
 export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
@@ -124,7 +124,7 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
                 <span className="ml-auto text-3xl font-semibold tabular-nums">{c?.pct === null || c?.pct === undefined ? "—" : `${c.pct}%`}</span>
               </div>
               {c && <SplitBar total={c.inUse} segments={[{ label: "idêntico", n: c.segments.identical, cls: "bg-success" }, { label: "aceito", n: c.segments.accepted + c.segments.dismissed, cls: "bg-chart-1" }, { label: "difere", n: c.segments.differs, cls: "bg-destructive" }, { label: "sem medir", n: c.segments.unmeasured, cls: "bg-warning" }, { label: "não iniciado", n: c.segments.notStarted, cls: "bg-border" }]} />}
-              {m.missing.length > 0 && <p className="mt-2 text-xs text-warning">{mm.missing}: {m.missing.join(", ")}</p>}
+              {m.missing.length > 0 && <p className="mt-2 text-xs text-tone-warn">{mm.missing}: {m.missing.join(", ")}</p>}
             </div>
             <dl className={`grid grid-cols-3 gap-3 text-xs ${wide ? "mt-3 lg:mt-0" : "mt-3"}`}>
               <div>
@@ -132,7 +132,7 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
                 <dd className="text-sm font-medium">{mm.readinessValue(m.readiness.pass, m.readiness.total)}</dd>
                 {(m.readiness.fail > 0 || m.readiness.unknown > 0) && (
                   <dd className="text-muted-foreground">
-                    {m.readiness.fail > 0 && <span className="text-destructive">{mm.fail(m.readiness.fail)}</span>}
+                    {m.readiness.fail > 0 && <span className="text-tone-bad">{mm.fail(m.readiness.fail)}</span>}
                     {m.readiness.fail > 0 && m.readiness.unknown > 0 && " · "}
                     {m.readiness.unknown > 0 && mm.unknown(m.readiness.unknown)}
                   </dd>

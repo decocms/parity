@@ -90,13 +90,13 @@ export function CardsList({ cards, round }: { cards: LoopCard[]; round: number }
           <div key={c.id} className="mt-2 rounded-lg border border-border bg-card p-2.5">
             <div className="flex justify-between gap-2">
               <b className="text-[13px] leading-snug">{c.title}</b>
-              <span className="shrink-0 text-[11px] text-muted-foreground">{c.status === "done" ? "merged" : cur ? `em ${cur.label}` : c.status === "deferred" ? "adiado" : c.status === "unknown" ? "status não registrado" : c.status === "todo" ? "na fila" : "em andamento"}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{c.status === "done" ? "merged" : cur ? `em ${cur.label}` : c.status === "deferred" ? "adiado" : c.status === "unknown" ? "status não registrado" : c.status === "todo" ? "na fila" : "em andamento"}</span>
             </div>
-            <div className="my-1 flex flex-wrap gap-1 text-[11px] text-muted-foreground">
+            <div className="my-1 flex flex-wrap gap-1 text-xs text-muted-foreground">
               <span className="max-w-48 truncate rounded border border-border px-1.5">{c.id}</span>
               {c.component && <span className="rounded border border-border px-1.5">{c.component}</span>}
               {c.where && <span className="rounded border border-border px-1.5">{c.where}</span>}
-              {c.from && <span className="rounded border border-warning/50 px-1.5 text-warning">de: {fromLabel(c.from)}</span>}
+              {c.from && <span className="rounded border border-warning/50 px-1.5 text-tone-warn">de: {fromLabel(c.from)}</span>}
             </div>
             {nodes ? (
               <div className="flex items-start">
@@ -107,18 +107,18 @@ export function CardsList({ cards, round }: { cards: LoopCard[]; round: number }
                         <AgentAvatar agent={n.agent} size="md" now={n.state === "cur" ? c.title : undefined} className={`ring-2 ${n.state === "done" ? "ring-(--loop-ok)" : n.state === "cur" ? "ring-brand" : "ring-border"}`} />
                         {n.state === "cur" && <span className="absolute -inset-1 animate-ping rounded-full border-2 border-brand" />}
                       </span>
-                      <span className={`whitespace-nowrap text-[10px] ${n.state === "cur" ? "font-semibold text-brand" : n.state === "done" ? "text-(--loop-ok)" : "text-muted-foreground"}`}>{agentName(n.agent)}</span>
+                      <span className={`whitespace-nowrap text-xs ${n.state === "cur" ? "font-semibold text-brand" : n.state === "done" ? "text-(--loop-ok)" : "text-muted-foreground"}`}>{agentName(n.agent)}</span>
                     </div>
                     {i < nodes.length - 1 && <span className={`mt-[5px] h-0.5 min-w-1.5 flex-1 ${n.state === "done" ? "bg-(--loop-ok)/60" : "bg-border"}`} />}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-[11px] text-muted-foreground">rota {NOT_RECORDED}</p>
+              <p className="text-xs text-muted-foreground">rota {NOT_RECORDED}</p>
             )}
             {c.backs.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {c.backs.map((b) => <span key={b.gate} className="rounded border border-warning/50 px-1.5 text-[10.5px] text-warning">↺ {b.gate} reprovou {b.n}× → {b.doer.replace(/^parity:/, "")}</span>)}
+                {c.backs.map((b) => <span key={b.gate} className="rounded border border-warning/50 px-1.5 text-[10.5px] text-tone-warn">↺ {b.gate} reprovou {b.n}× → {b.doer.replace(/^parity:/, "")}</span>)}
               </div>
             )}
           </div>
@@ -185,12 +185,12 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
               <span className={`relative size-3.5 rounded-full border-2 ${p.state === "done" ? "border-(--loop-ok) bg-(--loop-ok)" : p.state === "current" ? "border-brand bg-brand" : "border-border bg-card"}`}>
                 {p.state === "current" && <span className="absolute -inset-1 animate-ping rounded-full border-2 border-brand" />}
               </span>
-              <span className={`text-[11px] ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{p.label}</span>
+              <span className={`text-xs ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{p.label}</span>
             </div>
             {i < ph.length - 1 && <span className={`mt-1.5 h-0.5 w-6 ${p.state === "done" ? "bg-(--loop-ok)/60" : "bg-border"}`} />}
           </li>
         ))}
-        <li className="ml-2 mt-[-4px] flex flex-col items-center gap-1 text-[10px] text-muted-foreground"><span className="grid size-6 place-items-center rounded-full border border-dashed border-border">↻</span>loop de rounds</li>
+        <li className="ml-2 mt-[-4px] flex flex-col items-center gap-1 text-xs text-muted-foreground"><span className="grid size-6 place-items-center rounded-full border border-dashed border-border">↻</span>loop de rounds</li>
       </ol>
     </div>
   );
@@ -224,7 +224,7 @@ function LoopSvg(p: {
           <rect x={sx - 48} y={CY - 15} width={96} height={30} rx={15} className="fill-(--loop-ok)/10 stroke-(--loop-ok)/40" />
           <text x={sx} y={CY + 4} textAnchor="middle" className="fill-(--loop-ok) text-[12px]">setup ✓</text>
         </g>
-        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-[11px]">✓ {x.label}</text>)}
+        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-xs">✓ {x.label}</text>)}
         <line x1={sx + 48} y1={CY} x2={endX} y2={CY} className="stroke-border" strokeWidth={3} />
         <line x1={sx + 48} y1={CY} x2={loop.finished ? endX : Math.min(X(liveRound), sel === liveRound ? CX - R : X(liveRound))} y2={CY} className="stroke-(--loop-ok)/60" strokeWidth={3} />
         <path d={`M ${endX} ${CY} L ${endX} ${CY - 34} L ${endX + 22} ${CY - 27} L ${endX} ${CY - 20}`} fill={loop.finished ? "currentColor" : "none"} className={`${loop.finished ? "text-(--loop-ok)" : "text-muted-foreground"} stroke-current`} strokeWidth={1.5} />
@@ -300,7 +300,7 @@ function CompactTimeline({ loop, sel, onPick, openSetup, setOpenSetup }: { loop:
         {loop.rounds.map((r) => (
           <button key={r.round} type="button" disabled={r.state === "upcoming"} aria-current={r.round === sel} onClick={() => onPick(r.round)} className={`flex shrink-0 flex-col items-center rounded-lg border px-2.5 py-1 text-xs ${r.round === sel ? "border-brand" : "border-border"} ${r.state === "done" ? "text-(--loop-ok)" : r.state === "current" ? "text-brand" : "text-muted-foreground opacity-60"}`}>
             <b>{r.round}</b>
-            <span className="text-[10px] text-muted-foreground">{r.score ?? "—"}</span>
+            <span className="text-xs text-muted-foreground">{r.score ?? "—"}</span>
           </button>
         ))}
         <span className={`shrink-0 text-xs ${loop.finished ? "text-(--loop-ok)" : "text-muted-foreground"}`}>⚑ go-live</span>
@@ -321,20 +321,20 @@ function RoundDetail({ loop, round, isCur, stepNow, wide, on }: { loop: LoopView
   return (
     <div className="grid gap-4 border-t border-border pt-4 md:grid-cols-[15rem_1fr] md:gap-6">
       <div>
-        <div className="flex items-center gap-2 text-lg font-bold">Round {round.round} <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${isCur ? "border-brand bg-brand text-brand-foreground" : "border-border font-normal text-muted-foreground"}`}>{isCur ? "agora" : round.state === "done" ? "concluído" : "adiante"}</span></div>
+        <div className="flex items-center gap-2 text-lg font-bold">Round {round.round} <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${isCur ? "border-brand bg-brand text-brand-foreground" : "border-border font-normal text-muted-foreground"}`}>{isCur ? "agora" : round.state === "done" ? "concluído" : "adiante"}</span></div>
         <div className="mt-1 text-xs text-muted-foreground">{round.score !== undefined ? `score ${round.score}` : "score não registrado"}{isCur && loop.stage ? ` · estágio ${loop.stage}` : ""}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">{round.closed !== undefined || round.prs !== undefined ? `${round.closed ?? "?"} cards fechados · ${round.prs ?? "?"} PRs` : cards.length ? `${doing} em andamento · ${cards.filter((c) => c.status === "done").length} merged` : `cards ${NOT_RECORDED}`}</div>
         <div className="mt-2 text-xs text-muted-foreground">Os achados da verificação viram cards na triagem do round seguinte.</div>
       </div>
       <div className="grid gap-1.5 md:grid-cols-[1fr_1.4fr_2fr]">
-        <div className={tile(st(0))}>{title(st(0), "triagem")}<small className="text-[11px] text-muted-foreground">{min(round.minutes.triage)}</small></div>
+        <div className={tile(st(0))}>{title(st(0), "triagem")}<small className="text-xs text-muted-foreground">{min(round.minutes.triage)}</small></div>
         <div
           className={`${tile(st(1))} cursor-pointer hover:border-brand/50`}
           onClick={() => setOpenCards(!openCards)}
           {...(wide ? on(() => <CardsList cards={cards} round={round.round} />, true) : {})}
         >
           {title(st(1), "correção")}
-          <small className="text-[11px] text-muted-foreground">{[min(round.minutes.fix), cards.length ? `${cards.length} cards` : `cards ${NOT_RECORDED}`].filter(Boolean).join(" · ")}</small>
+          <small className="text-xs text-muted-foreground">{[min(round.minutes.fix), cards.length ? `${cards.length} cards` : `cards ${NOT_RECORDED}`].filter(Boolean).join(" · ")}</small>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {cards.map((c) => (
               <span key={c.id} title={c.title} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-background px-1.5 py-px text-[10.5px] text-muted-foreground">
@@ -348,13 +348,13 @@ function RoundDetail({ loop, round, isCur, stepNow, wide, on }: { loop: LoopView
         </div>
         <div className={tile(st(2))}>
           {title(st(2), "verificação")}
-          <small className="text-[11px] text-muted-foreground">{min(round.minutes.verify) || (st(2) === "cur" ? "rodando" : "")} · fontes de achados</small>
+          <small className="text-xs text-muted-foreground">{min(round.minutes.verify) || (st(2) === "cur" ? "rodando" : "")} · fontes de achados</small>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {SOURCE_ORDER.map((s) => {
               const state = sourceState(loop, round, s);
               const f = round.found[s];
               return (
-                <span key={s} {...(wide ? on(() => <SourceTip s={s} v={loop} r={round} />) : {})} title={wide ? undefined : sourceStatusText(loop, round, s)} className={`rounded-full border px-2 py-px text-[10px] ${f ? "border-warning text-warning" : state === "current" ? "border-brand bg-brand text-brand-foreground" : state === "done" ? "border-(--loop-ok)/40 text-(--loop-ok)" : "border-border text-muted-foreground"} ${state === "off" ? "line-through opacity-40" : ""} ${state === "unknown" ? "opacity-50" : ""}`}>
+                <span key={s} {...(wide ? on(() => <SourceTip s={s} v={loop} r={round} />) : {})} title={wide ? undefined : sourceStatusText(loop, round, s)} className={`rounded-full border px-2 py-px text-xs ${f ? "border-warning text-tone-warn" : state === "current" ? "border-brand bg-brand text-brand-foreground" : state === "done" ? "border-(--loop-ok)/40 text-(--loop-ok)" : "border-border text-muted-foreground"} ${state === "off" ? "line-through opacity-40" : ""} ${state === "unknown" ? "opacity-50" : ""}`}>
                   {SOURCES[s].label}{f ? ` · ${f}` : state === "unknown" ? " · ?" : ""}
                 </span>
               );

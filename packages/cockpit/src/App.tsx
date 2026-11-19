@@ -10,6 +10,7 @@ import { Dashboard } from "./components/hub-dashboard.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
 import { StatusChip, StatusDot } from "./components/hub-parts.tsx";
 import { RUN_TONE, S } from "./lib/strings.ts";
+import { pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
@@ -140,7 +141,7 @@ function RunApp({ multi }: { multi: boolean }) {
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
           <div className="flex items-center gap-2">
             {multi && (
-              <a href="/" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title={S.header.allTitle}>{S.header.all}</a>
+              <a href="/?todas" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title={S.header.allTitle}>{S.header.all}</a>
             )}
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
@@ -158,17 +159,17 @@ function RunApp({ multi }: { multi: boolean }) {
           </nav>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             <div className="relative">
-              <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
+              <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
               {siteOpen && (
                 <div className="absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
-                  {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-[11px] text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
-                  {previews.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">nenhum preview do candidato rodando agora</p>}
+                  {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-xs text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
+                  {previews.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">{S.side.noPreview}</p>}
                   {previews.map((p) => p.up ? (
-                    <a key={p.id} className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(p.url)} target="_blank" rel="noreferrer">{p.label} <span className="font-mono text-[11px] text-muted-foreground">:{new URL(p.url).port}</span></a>
+                    <a key={p.id} className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(p.url)} target="_blank" rel="noreferrer">{p.label} <span className="font-mono text-xs text-muted-foreground">:{new URL(p.url).port}</span></a>
                   ) : (
                     <span key={p.id} className="block cursor-not-allowed rounded-md px-2 py-1.5 text-muted-foreground line-through">{p.label} <span className="no-underline">· parado</span></span>
                   ))}
-                  {previews.length > 0 && !defaultPreview(previews) && <p className="px-2 py-1.5 text-muted-foreground">nenhum preview do candidato rodando agora</p>}
+                  {previews.length > 0 && !defaultPreview(previews) && <p className="px-2 py-1.5 text-muted-foreground">{S.side.noPreview}</p>}
                 </div>
               )}
             </div>
@@ -204,7 +205,7 @@ function RunApp({ multi }: { multi: boolean }) {
             />
           )}
           {screen === "side" && (
-            <SideBySide prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
+            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
@@ -213,7 +214,7 @@ function RunApp({ multi }: { multi: boolean }) {
         {/* Phone: the screens are tabs along the bottom, where a thumb is. */}
         <nav className="grid shrink-0 grid-cols-5 border-t border-border bg-background md:hidden" aria-label="screens">
           {NAV.map(({ id, short, Icon }) => (
-            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
+            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
               <Icon className="size-4" />
               {short}
             </button>
@@ -236,8 +237,13 @@ function Routed() {
   useEffect(() => {
     void loadMigrations().then(setList);
   }, []);
-  if (list === "loading") return null;
   const multi = Array.isArray(list) && list.length > 1;
+  // `/` opens the migration that is running; `/?todas` (the "all" link) is always the grid.
+  const root = multi && !scoped && !location.search.includes("todas") ? pickRootMigration(list) : null;
+  useEffect(() => {
+    if (root) location.replace(`/m/${root.id}/`);
+  }, [root]);
+  if (list === "loading" || root) return null;
   if (multi && !scoped) return <HomeScreen initial={list} />;
   return <RunApp multi={multi && scoped} />;
 }

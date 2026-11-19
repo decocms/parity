@@ -44,7 +44,8 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
     else history.pushState(null, "", location.pathname + location.search);
     setOpen(name);
   };
-  const [queue, setQueue] = useState<HunterQueueItem[]>([]);
+  // `null` until the first read answers: an empty board before that is "loading", not "nothing".
+  const [queue, setQueue] = useState<HunterQueueItem[] | null>(null);
   // Lanes follow GitHub: re-read on every new event and every minute, so a merge moves its card without a reload.
   // Keyed on the newest event, not the count: the feed is capped, so at the cap the count stops moving.
   const last = events[events.length - 1];
@@ -58,7 +59,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
     return () => clearInterval(t);
   }, []);
   const cards = useMemo(
-    () => buildCards({ library, verified: new Map((plan?.components ?? []).map((c) => [c.name, c.verified])), tasks, hunter: queue, events }),
+    () => buildCards({ library, verified: new Map((plan?.components ?? []).map((c) => [c.name, c.verified])), tasks, hunter: queue ?? [], events }),
     [library, plan, tasks, queue, events],
   );
   const agents = useMemo(() => [...new Set([...foldActive(events).values()].flat())].sort(), [events]);
@@ -66,14 +67,15 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
     <div className="flex flex-col md:min-h-0 md:flex-1">
       <div className="flex gap-0.5 border-b border-border p-2" role="tablist" aria-label={S.lens.aria}>
         {(["work", "components", "pages"] as const).map((l) => (
-          <button key={l} type="button" role="tab" aria-selected={lens === l} onClick={() => setLens(l)} className={`rounded-md px-3 py-1.5 text-xs ${lens === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
+          <button key={l} type="button" role="tab" aria-selected={lens === l} onClick={() => setLens(l)} className={`rounded-md px-3 py-1.5 text-xs max-md:min-h-11 ${lens === l ? "bg-muted font-semibold" : "text-muted-foreground"}`}>
             {S.lens[l]}
           </button>
         ))}
       </div>
       {lens === "work" ? (
         <div className="flex md:min-h-0 md:flex-1">
-          <div className="flex min-w-0 flex-1 flex-col"><StudioBoard cards={cards} pages={pages} agents={agents} onOpen={(c) => openCard(c.title)} /></div>
+          {/* The card opens as a drawer over the board (fixed), so the lanes keep their width. */}
+          <div className="flex min-w-0 flex-1 flex-col"><StudioBoard cards={cards} pages={pages} agents={agents} loading={queue === null || !hub} onOpen={(c) => openCard(c.ref)} /></div>
           {open && <CardDetailPanel name={open} status={foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events).get(open)?.status} prodUrl={urls.prodUrl} candUrl={urls.candUrl} onClose={() => openCard(null)} onSide={onSide} onChanged={onChanged} />}
         </div>
       ) : lens === "components" ? (

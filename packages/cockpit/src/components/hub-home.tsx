@@ -3,6 +3,7 @@ import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadMigrations, pendingTasks } from "../lib/hub.ts";
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
+import { isArchived } from "../lib/migrations.ts";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
   running: { label: S.status.running!, cls: "border-border", dot: "bg-success" },
@@ -43,9 +44,10 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
     <a href={`/m/${m.id}/`} onClick={onPick ? (e) => { e.preventDefault(); onPick(m.id); } : undefined} className={`block rounded-xl border bg-card p-3 transition-colors hover:bg-accent/40 ${m.reachable ? tone.cls : "border-dashed border-border opacity-70"}`}>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{m.name}</span>
-        {m.kind === "remote" && <Badge variant="outline" className="text-[9px]">remote</Badge>}
+        {isArchived(m) && <StatusChip tone="neutral">{S.archived}</StatusChip>}
+        {m.kind === "remote" && <Badge variant="outline" className="text-xs">remote</Badge>}
       </div>
-      <div className="truncate font-mono text-[11px] text-muted-foreground">{m.site ?? m.id}</div>
+      <div className="truncate font-mono text-xs text-muted-foreground">{m.site ?? m.id}</div>
       {m.reachable ? (
         <>
           <div className="mt-2 flex items-center gap-1.5">
@@ -61,19 +63,19 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
             </div>
             <div className="ml-auto flex items-baseline gap-1.5">
               <span className="font-mono text-xl">{sc.length ? sc[sc.length - 1] : "—"}</span>
-              {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-success" : "text-destructive"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
+              {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
             </div>
           </div>
           {(q > 0 || t > 0 || m.agents > 0) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {q > 0 && <Badge variant="warning" className="text-[10px]">{S.home.questions(q)}</Badge>}
-              {t > 0 && <Badge variant="outline" className="text-[10px]">{S.home.tasks(t)}</Badge>}
-              {m.agents > 0 && <Badge variant="outline" className="text-[10px]">{S.home.agents(m.agents)}</Badge>}
+              {q > 0 && <Badge variant="warning" className="text-xs">{S.home.questions(q)}</Badge>}
+              {t > 0 && <Badge variant="outline" className="text-xs">{S.home.tasks(t)}</Badge>}
+              {m.agents > 0 && <Badge variant="outline" className="text-xs">{S.home.agents(m.agents)}</Badge>}
             </div>
           )}
         </>
       ) : (
-        <p className="mt-2 text-xs text-warning">{S.home.unreachable}</p>
+        <p className="mt-2 text-xs text-tone-warn">{S.home.unreachable}</p>
       )}
     </a>
   );
@@ -82,6 +84,8 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
 /** Home when the hub serves several migrations: urgent first (the server sorts), one tap into the run. */
 export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPick?: (id: string) => void }) {
   const [list, setList] = useState(initial);
+  // Archived runs sink to the end; the server's urgent-first order holds inside each half.
+  const sorted = [...list].sort((a, b) => Number(isArchived(a)) - Number(isArchived(b)));
   useEffect(() => {
     const t = setInterval(() => void loadMigrations().then((l) => l && setList(l)), 10_000);
     return () => clearInterval(t);
@@ -96,7 +100,7 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((m) => <div key={m.id} className="anim-in"><Card m={m} onPick={onPick} /></div>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{sorted.map((m) => <div key={m.id} className="anim-in"><Card m={m} onPick={onPick} /></div>)}</div>
       ) : (
         <Empty>{S.home.none}</Empty>
       )}

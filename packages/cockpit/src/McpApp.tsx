@@ -4,7 +4,8 @@ import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { StatusDot, Empty } from "./components/hub-parts.tsx";
-import { OverviewScreen, QuestionCard } from "./components/hub-overview.tsx";
+import { OverviewScreen } from "./components/hub-overview.tsx";
+import { QuestionCard } from "./components/hub-waiting.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
   type HubEvent,
@@ -51,7 +52,7 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
     <div className="mx-auto w-full max-w-3xl space-y-3 p-3">
       {open.map((q) => (
         <div key={q.id} className="space-y-2">
-          <QuestionCard q={q} onAnswered={onAnswered} />
+          <ul><QuestionCard q={q} onAnswered={onAnswered} /></ul>
           <div className="flex gap-2">
             <input aria-label={`answer ${q.id}`} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && void send(q.id)} placeholder="Or answer in your own words" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
             <Button size="sm" onClick={() => void send(q.id)}>Answer</Button>
@@ -110,7 +111,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
             {SCREENS.map(([id, label]) => (
               <button key={id} type="button" onClick={() => setScreen(id)} data-active={screen === id} className="rounded-md px-2.5 py-1 text-xs text-muted-foreground data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
                 {label}
-                {id === "waiting" && openQs > 0 && <span className="ml-1 rounded-full bg-warning/20 px-1.5 text-[10px] text-warning">{openQs}</span>}
+                {id === "waiting" && openQs > 0 && <span className="ml-1 rounded-full bg-warning/20 px-1.5 text-xs text-tone-warn">{openQs}</span>}
               </button>
             ))}
           </nav>

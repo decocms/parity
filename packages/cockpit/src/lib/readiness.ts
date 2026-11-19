@@ -1,0 +1,31 @@
+/** Go-live readiness grouped by what the owner can do about it. Pure: the grouping is what is tested. */
+import type { Readiness, ReadinessItem } from "./hub.ts";
+import { S } from "./strings.ts";
+
+export interface ReadinessGroups {
+  blocking: ReadinessItem[];
+  unmeasured: ReadinessItem[];
+  ok: ReadinessItem[];
+}
+
+/** `fail` blocks; `unknown` is "never ran", which is not a failure and must not look like one. */
+export function groupReadiness(items: ReadinessItem[]): ReadinessGroups {
+  return {
+    blocking: items.filter((i) => i.status === "fail"),
+    unmeasured: items.filter((i) => i.status === "unknown"),
+    ok: items.filter((i) => i.status === "pass"),
+  };
+}
+
+/** The one button an item gets, from where its evidence lives; `null` when there is nothing to open. */
+export function readinessAction(i: ReadinessItem): { label: string; link: string } | null {
+  const link = i.link;
+  if (!link) return null;
+  if (link === "questions") return { label: S.ready.answer, link };
+  if (i.id === "site-index" && link === "components") return { label: S.ready.seeScan, link };
+  if (link === "components") return { label: S.ready.seeComponents, link };
+  if (link.startsWith("card:")) return { label: S.ready.seeCards, link };
+  return null; // `run:<id>` points at a report the hub does not render
+}
+
+export const readinessSummary = (r: Readiness) => S.ready.summary(r.items.filter((i) => i.status === "pass").length, r.items.length);

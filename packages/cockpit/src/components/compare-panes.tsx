@@ -313,13 +313,13 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
         >
           <div className="flex items-center gap-1.5 border-b border-border bg-muted px-2.5 py-1.5">
             <span className={`size-2 rounded-full ${side === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
-            <span className="truncate font-mono text-[11px] text-muted-foreground">{hostOf(url)}</span>
+            <span className="truncate font-mono text-xs text-muted-foreground">{hostOf(url)}</span>
             {sublabel && (
-              <Badge variant="outline" className="shrink-0 text-[9px] text-muted-foreground">
+              <Badge variant="outline" className="shrink-0 text-xs text-muted-foreground">
                 {sublabel}
               </Badge>
             )}
-            <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/70">{side}</span>
+            <span className="ml-auto text-xs uppercase tracking-wide text-muted-foreground">{side}</span>
           </div>
           <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
             <iframe
@@ -377,27 +377,27 @@ function NoteCard({
         style={{ left, top, width: W }}
       >
         <div className="mb-2 flex items-center gap-2">
-          <Badge variant="outline" className="border-special/40 text-[10px] text-special">
+          <Badge variant="outline" className="border-special/40 text-xs text-special">
             {pick.side}
           </Badge>
-          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={pick.selector}>
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={pick.selector}>
             {pick.selector}
           </code>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
             <XClose className="size-3.5" />
           </button>
         </div>
-        <div className="mb-2 text-[11px] text-muted-foreground">
+        <div className="mb-2 text-xs text-muted-foreground">
           {pick.counterpart ? (
             <>
               {pick.side === "prod" ? "cand" : "prod"} counterpart{" "}
-              <span className={pick.matchedBy === "position" ? "text-warning" : "text-success"}>
+              <span className={pick.matchedBy === "position" ? "text-tone-warn" : "text-tone-ok"}>
                 {pick.matchedBy === "position" ? "guessed by position" : "matched by content"}
               </span>{" "}
               — highlighted
             </>
           ) : (
-            <span className="text-warning">no counterpart found on the other side — the agent will locate it</span>
+            <span className="text-tone-warn">no counterpart found on the other side — the agent will locate it</span>
           )}
         </div>
         <textarea
@@ -768,7 +768,7 @@ function ComparePanesImpl({
             placeholder={String(DEVICES[device].w)}
             value={width ?? ""}
             onChange={(e) => setWidth(e.target.value ? Number(e.target.value) : null)}
-            className="h-6 w-16 rounded border border-input bg-background px-1.5 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring/20"
+            className="h-6 w-16 rounded border border-input bg-background px-1.5 font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/20"
           />
           px
         </label>

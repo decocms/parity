@@ -7,7 +7,7 @@ export function DesignImage({ node, scale = 1, alt, className }: { node: string;
   useEffect(() => setFailed(false), [node, scale]);
   const src = designFrameUrl(node, scale);
   if (!src) return <p className="p-3 text-xs text-muted-foreground">Design renders are drawn by the browser hub, not inside a host.</p>;
-  if (failed) return <p className="p-3 text-xs text-warning">Could not render this node from the design file.</p>;
+  if (failed) return <p className="p-3 text-xs text-tone-warn">Could not render this node from the design file.</p>;
   return <img src={src} alt={alt} onError={() => setFailed(true)} className={className} />;
 }
 
@@ -43,7 +43,7 @@ export function DesignPane({ pages, initial }: { pages: DesignPageInfo[]; initia
             </optgroup>
           ))}
         </select>
-        {frame?.width ? <span className="ml-auto font-mono text-[10px] text-muted-foreground">{frame.width}×{frame.height}</span> : null}
+        {frame?.width ? <span className="ml-auto font-mono text-xs text-muted-foreground">{frame.width}×{frame.height}</span> : null}
       </div>
       <div className="min-h-0 flex-1 overflow-auto bg-muted/30">
         {node ? <DesignImage node={node} alt={`Design frame ${frame?.name ?? node}`} className="mx-auto block max-w-none" /> : <p className="p-3 text-xs text-muted-foreground">The design has no frames.</p>}
