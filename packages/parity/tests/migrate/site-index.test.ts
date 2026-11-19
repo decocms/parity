@@ -561,7 +561,13 @@ describe("resume keeps its pages", () => {
     expect(before).toBeGreaterThan(0);
     saveSiteIndex(dir, idx);
     const calls: string[] = [];
-    const d = { ...deps, renderHtml: async (p: string) => (calls.push(p), deps.renderHtml(p)) };
+    const d = {
+      ...deps,
+      renderHtml: async (p: string) => {
+        calls.push(p);
+        return deps.renderHtml(p);
+      },
+    };
     expect(await siteIndexCommand({ ...opts, prod: undefined }, d)).toBe(0);
     expect(calls).toEqual([]);
     expect(Object.keys(loadSiteIndex(dir)!.pages)).toHaveLength(before);
