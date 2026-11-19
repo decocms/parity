@@ -22,13 +22,23 @@ interface Item {
   openWhenKind?: string;
   /** The question does not exist for this intake (never asked, never defaulted). */
   notApplicable?: (i: Intake) => boolean;
+  /** The item exists only for these intakes; elsewhere it is not listed at all. */
+  only?: (i: Intake) => boolean;
 }
 
-// A design with no legacy site to point at: `redesign` still has one, so it is still asked.
-const designOnly = (i: Intake) => i.source?.design !== undefined && i.source.design.mode !== "redesign";
+// Only a design stated as a new site has no legacy site to point at. An unstated mode is not
+// `new-site`: reading it so would run a redesign with no prod, so `design-mode` is asked instead.
+const designOnly = (i: Intake) => i.source?.design?.mode === "new-site";
 
 const ITEMS: Item[] = [
   { item: "kind", fields: ["kind"] },
+  {
+    item: "design-mode",
+    fields: ["source.design.mode"],
+    // It decides whether prod exists at all: there is no default to let stand.
+    openWhenConfirmed: true,
+    only: (i) => i.source?.design !== undefined,
+  },
   { item: "prod-url", fields: ["site.prodUrl"], notApplicable: designOnly },
   {
     item: "source",
@@ -87,6 +97,7 @@ export function intakeGaps(intake: Intake): IntakeGaps {
   const ask: string[] = [];
   const notApplicable: string[] = [];
   for (const it of ITEMS) {
+    if (it.only && !it.only(intake)) continue;
     const field = it.fields.find((f) => at(intake, f) !== undefined);
     if (!field && it.notApplicable?.(intake)) notApplicable.push(it.item);
     else if (field) answered.push({ item: it.item, field, value: at(intake, field) });

@@ -871,8 +871,12 @@ export interface PageTask {
    * the specification.
    */
   source: string | null;
-  /** Base URL the validation compares against — the reference site, or prod. */
-  against: { url: string; kind: "prod" | "reference" } | null;
+  /**
+   * What the validation compares against — the reference site, prod, or a design node. For
+   * `design`, `url` is `<file>#<nodeId>` (relative to the plan's dir) and `command` is `plan audit`,
+   * not `parity section`: there is no page to load on the reference side.
+   */
+  against: { url: string; kind: "prod" | "reference" | "design" } | null;
   /** Runnable `parity section` invocation, or null when no automatic check is possible. */
   command: string | null;
   /** Why this component is `as-is` / `upgrade`, from its reference note. */
@@ -926,9 +930,10 @@ export function disposition(c: PlanComponent): Disposition {
   if (c.verified && c.verified.verdict !== "inconclusive" && c.verified.verdict !== "inherited")
     return "settled";
   // `upgrade` is only checkable when someone said what to check it against.
-  // A design alone is not something `parity section` can load, so it does not
-  // make the row checkable — it tells the porter what to build.
-  if (c.status === "upgrade") return c.reference?.url ? "validate" : "upgrade";
+  // A design LINK is not something anything can load, so it does not make the
+  // row checkable — it tells the porter what to build. A design NODE is: `plan
+  // audit` renders it and judges the candidate against it.
+  if (c.status === "upgrade") return c.reference?.url || c.reference?.designNode ? "validate" : "upgrade";
   return "validate";
 }
 
@@ -940,7 +945,13 @@ export function disposition(c: PlanComponent): Disposition {
  * `candUrl` is a parameter rather than a plan field on purpose: the plan describes the capture,
  * not whichever environment happens to be running.
  */
-export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): PagePlan | null {
+export function pagePlan(
+  plan: MigrationPlan,
+  path: string,
+  candUrl?: string,
+  /** The plan's dir, so a design row's `plan audit` command finds this plan from any cwd. */
+  planDir?: string,
+): PagePlan | null {
   const page = findPage(plan, path);
   if (!page) return null;
 
@@ -963,9 +974,24 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
       counts[d] += 1;
 
       const selector = c.reference?.selector ?? c.selector ?? null;
-      const refUrl = c.reference?.url || plan.url;
-      const kind: "prod" | "reference" = c.reference?.url ? "reference" : "prod";
-      const checkable = d === "validate" && Boolean(selector) && Boolean(candUrl);
+      const dn = c.reference?.designNode;
+      // A design node is the reference even when a url is also set: `plan audit` judges such a row
+      // against the design only, so the worksheet must not hand out a prod/reference command for it.
+      const kind: "prod" | "reference" | "design" = dn ? "design" : c.reference?.url ? "reference" : "prod";
+      const refUrl = dn ? `${dn.file}#${dn.nodeId}` : c.reference?.url || plan.url;
+      // `plan audit` also finds a design row's element by its section type.
+      const locatable = Boolean(selector) || (kind === "design" && Boolean(c.liveType));
+      const checkable = d === "validate" && locatable && Boolean(candUrl);
+      const command = !checkable || !candUrl
+        ? null
+        : kind === "design"
+          ? // `--only` splits on commas; a name holding one is escaped (`\,`) so it stays one name.
+            `parity plan audit --cand ${shellQuote(candUrl)}${planDir ? ` --dir ${shellQuote(planDir)}` : ""} --only ${shellQuote(c.name.replace(/,/g, "\\,"))}`
+          : selector
+            ? `parity section --prod ${shellQuote(joinUrl(refUrl, page.path))} --cand ${shellQuote(
+                joinUrl(candUrl, page.path),
+              )} --selector ${shellQuote(selector)}`
+            : null;
 
       tasks.push({
         name: c.name,
@@ -976,12 +1002,7 @@ export function pagePlan(plan: MigrationPlan, path: string, candUrl?: string): P
         selector,
         source: sourcePath(plan, c),
         against: d === "validate" ? { url: refUrl, kind } : null,
-        command:
-          checkable && candUrl && selector
-            ? `parity section --prod ${shellQuote(joinUrl(refUrl, page.path))} --cand ${shellQuote(
-                joinUrl(candUrl, page.path),
-              )} --selector ${shellQuote(selector)}`
-            : null,
+        command,
         note: c.reference?.note ?? null,
       });
     }

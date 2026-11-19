@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 /**
  * `parity plan set-status <name> <status>` — the orchestrator's API for
  * marking a component's porting progress in `migration-plan.json`, instead of
@@ -179,11 +179,14 @@ export function planSetReferenceCommand(
       console.error(chalk.red(`--design-node must be <file.fig>#<nodeId>, got "${opts.designNode}"`));
       return 1;
     }
-    designNode = { file: resolve(opts.designNode.slice(0, i)), nodeId: opts.designNode.slice(i + 1) };
-    if (!existsSync(designNode.file)) {
-      console.error(chalk.red(`No design file at ${designNode.file}`));
+    const abs = resolve(opts.designNode.slice(0, i));
+    if (!existsSync(abs)) {
+      console.error(chalk.red(`No design file at ${abs}`));
       return 1;
     }
+    // Stored relative to the plan's dir (`design/source.fig`), never this machine's absolute path:
+    // the plan is committed and read on other checkouts. `plan audit` resolves it against --dir.
+    designNode = { file: relative(resolve(dir), abs), nodeId: opts.designNode.slice(i + 1) };
   }
   const plan = loadPlan(dir);
   if (!plan) {
@@ -297,7 +300,7 @@ export function planPageCommand(
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
   }
-  const page = pagePlan(plan, path, opts.cand);
+  const page = pagePlan(plan, path, opts.cand, dir);
   if (!page) {
     console.error(chalk.red(`No page matching "${path}" in the plan`));
     console.error(chalk.gray(`  known pages: ${plan.pages.map((p) => p.path).join(", ")}`));
@@ -336,8 +339,8 @@ export function planPageCommand(
     for (const t of rows) {
       console.log(`  ${t.name} ${chalk.gray(`(${t.scope}, ${t.origin}, ${t.status})`)}`);
       if (t.note) console.log(chalk.gray(`    why: ${t.note}`));
-      if (t.against?.kind === "reference") {
-        console.log(chalk.cyan(`    reference: ${t.against.url}`));
+      if (t.against?.kind === "reference" || t.against?.kind === "design") {
+        console.log(chalk.cyan(`    ${t.against.kind}: ${t.against.url}`));
       }
       // Source BEFORE the command, deliberately: the file says what the component is, the
       // command only says where the target differs. Printed on `validate` rows as well as

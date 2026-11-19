@@ -55,7 +55,7 @@ import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
 import { gateCommand } from "./commands/gate.ts";
 import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
-import { planAuditCommand } from "./commands/plan-audit.ts";
+import { planAuditCommand, splitNames } from "./commands/plan-audit.ts";
 import { siteIndexCommand, siteIndexStatus, siteIndexStop } from "./commands/site-index.ts";
 import { htmlCommand } from "./commands/html.ts";
 import { iosCommand } from "./commands/ios.ts";
@@ -937,7 +937,7 @@ program
       .requiredOption("--cand <url>", "Candidate base URL")
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
       .option("--limit <n>", "Audit at most N components", (v) => Number.parseInt(v, 10))
-      .option("--only <names>", "Comma-separated component names", (v) => v.split(","))
+      .option("--only <names>", "Comma-separated component names (a comma inside a name: \\,)", splitNames)
       .option("--order <list>", "Bucket priority: never-verified,touched,rotation (rotation = oldest check first)")
       .option("--touched <files...>", "Files or component names changed this round (the `touched` bucket)")
       .option("--viewports <list>", "Comma-separated viewports", DEFAULT_VIEWPORTS)

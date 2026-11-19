@@ -2,9 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decodeMessage } from "../../src/design/fig/decode.ts";
-import { buildScene, pagesOf, view } from "../../src/design/fig/scene.ts";
+import { buildScene, pagesOf, topFrameOf, view } from "../../src/design/fig/scene.ts";
 import { extractCanvas, listZipEntries, readZipEntry } from "../../src/design/fig/zip.ts";
 import { openLocal } from "../../src/design/local.ts";
+import { openCached } from "../../src/design/open.ts";
 import { openDesign } from "../../src/design/provider.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 import { at, figKiwi, g, pixel, pi, rectBlob, solid, zip } from "./fixture.ts";
@@ -189,6 +190,38 @@ describe("local provider", () => {
   it("an unknown node is an error, never an empty render", async () => {
     const p = await open();
     await expect(p.render("9:9")).rejects.toThrow(/not found/);
+  });
+
+  it("openCached decodes a file once and again only when it changes", async () => {
+    const dir = join(tmp.path, "design");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "source.fig");
+    writeFileSync(path, zip({ "canvas.fig": canvas }));
+    const a = openCached(path);
+    expect(openCached(path)).toBe(a); // plan audit: one decode for every component of the run
+    expect((await a).kind).toBe("local");
+    writeFileSync(path, zip({ "canvas.fig": canvas, "meta.json": new TextEncoder().encode("{}") }));
+    expect(openCached(path)).not.toBe(a);
+  });
+
+  it("topFrameOf: the screen a nested node is drawn on, the node itself when top-level", () => {
+    const sc = buildScene(canvas);
+    expect(topFrameOf(sc, "0:3")?.name).toBe("Card"); // RECTANGLE inside FRAME "Card"
+    expect(topFrameOf(sc, "0:2")?.name).toBe("Card");
+    expect(topFrameOf(sc, "9:9")).toBeUndefined();
+  });
+
+  it("topFrameOf: a screen inside a Section, and an instance-internal id resolved through its instance", async () => {
+    const { scene } = await import("./fixture.ts");
+    const sc = scene([
+      { guid: g(0), type: "DOCUMENT" },
+      { guid: g(1), parentIndex: pi(0, "a"), type: "CANVAS" },
+      { guid: g(2), parentIndex: pi(1, "a"), type: "SECTION", name: "Checkout flow", size: { x: 4000, y: 3000 } },
+      { guid: g(3), parentIndex: pi(2, "a"), type: "FRAME", name: "desktop/cart", size: { x: 1440, y: 2000 } },
+      { guid: g(4), parentIndex: pi(3, "a"), type: "INSTANCE", name: "Card", size: { x: 300, y: 420 } },
+    ]);
+    expect(topFrameOf(sc, "0:4")?.name).toBe("desktop/cart");
+    expect(topFrameOf(sc, "I0:4;12:7")?.name).toBe("desktop/cart");
   });
 
   it("openLocal fails loudly on a non-.fig file", async () => {

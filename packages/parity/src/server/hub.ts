@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -179,6 +179,9 @@ function toMigration(s: LocalSource | RemoteSource, version: string): Migration 
   return localMigration(s, version);
 }
 
+/** A `.part` untouched this long is a crashed upload, not a slow one. */
+const STALE_PART_MS = 60 * 60_000;
+
 export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string }> {
   const host = opts.host ?? "127.0.0.1";
   const token = opts.token?.trim() || undefined;
@@ -341,6 +344,17 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     throw new Error("the admin token must differ from the hub token, or it guards nothing");
   }
   const draftsDir = opts.draftsDir ?? join(homedir(), ".config", "parity", "drafts");
+  // Parts a crashed upload left behind. Only stale ones: the drafts dir is per user, not per hub,
+  // and a part another hub is still writing has a fresh mtime.
+  try {
+    for (const f of readdirSync(draftsDir))
+      if (f.endsWith(".part") && Date.now() - statSync(join(draftsDir, f)).mtimeMs > STALE_PART_MS)
+        unlinkSync(join(draftsDir, f));
+  } catch {
+    /* no drafts dir yet */
+  }
+  /** How many times each slug's `.fig` was replaced by an upload (this process): a stale rename is refused. */
+  const generation = new Map<string, number>();
   const fleet = fleetDirectoryFromEnv();
   const directories: SiteDirectory[] = opts.directories ?? [...(fleet ? [fleet] : []), webDirectory()];
   const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
@@ -358,9 +372,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
   /**
    * `POST /api/intake/design?name=<slug>[&publish=1]`: a Figma .fig, streamed to disk. The body is
-   * never held in memory (files run to gigabytes): chunks go straight to `<drafts>/<slug>.fig.part`,
-   * which only becomes `<slug>.fig` once the magic, the size cap and a real index (pages and frames)
-   * all pass. Same gate as launching (admin token): it writes arbitrary-size files on the hub host.
+   * never held in memory (files run to gigabytes): chunks go straight to this upload's own
+   * `<drafts>/<slug>.fig.<uuid>.part`, which only becomes `<slug>.fig` once the magic, the size cap
+   * and a real index (pages and frames) all pass. When another upload under the same slug replaced
+   * `<slug>.fig` after this one began, this one is refused (409) instead of both reporting success
+   * for one file. Same gate as launching (admin token): it writes arbitrary-size files on the hub host.
    */
   async function uploadDesign(req: IncomingMessage, res: ServerResponse, url: URL) {
     const refuse = (status: number, error: string) => sendJson(res, status, { error }, { connection: "close" });
@@ -374,9 +390,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const declared = Number(req.headers["content-length"]);
     if (declared > maxDesign) return refuse(413, `file is larger than the ${Math.round(maxDesign / 1048576)} MB limit`);
 
+    const began = generation.get(slug) ?? 0;
     mkdirSync(draftsDir, { recursive: true });
     const file = join(draftsDir, `${slug}.fig`);
-    const part = `${file}.part`;
+    // One part per upload: two uploads under the same slug must not interleave into one stream.
+    const part = `${file}.${randomUUID()}.part`;
     const out = createWriteStream(part);
     let size = 0;
     let head = Buffer.alloc(0);
@@ -413,16 +431,28 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch (e) {
       return bail(400, `upload failed: ${(e as Error).message}`);
     }
-    renameSync(part, file);
-
+    // Validate the part BEFORE it replaces anything: a bad re-upload must leave the previous good
+    // `<slug>.fig` in place, and only the part it wrote is ever deleted.
     let pages: Awaited<ReturnType<Awaited<ReturnType<typeof openDesign>>["pages"]>>;
     try {
-      pages = await (await openDesign({ local: file })).pages();
+      pages = await (await openDesign({ local: part })).pages();
       if (!pages.some((p) => p.frames.length)) throw new Error("the file has no pages with frames");
     } catch (e) {
-      unlinkSync(file); // never leave a file the pipeline would choke on later
+      try {
+        unlinkSync(part);
+      } catch {
+        /* already gone */
+      }
       return sendJson(res, 422, { error: `cannot read this .fig: ${(e as Error).message}` });
     }
+    // Check and rename in one synchronous step: no other upload can run in between. A newer file won:
+    // answering 200 here would let this client launch with someone else's design.
+    if ((generation.get(slug) ?? 0) !== began) {
+      unlinkSync(part);
+      return sendJson(res, 409, { error: `another upload replaced ${slug}.fig while this one was in flight — upload again or pick another name` });
+    }
+    renameSync(part, file);
+    generation.set(slug, began + 1);
     let published: { fileId: string; images: number; skippedImages: string[] } | null = null;
     let publishError: string | undefined;
     if (url.searchParams.get("publish") === "1") {

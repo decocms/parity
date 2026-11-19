@@ -63,7 +63,13 @@ icons inside instances, which have no id of their own.
 
 `assets` exports what a developer would otherwise export by hand:
 
-- **icons**: vector layers and small vector-only frames as SVG (`icons/<name>.svg`)
+- **icons**: vector layers and small vector-only frames as SVG (`icons/<name>.svg`). Two different
+  glyphs with one name in a run get `<name>-2.svg`; a rerun overwrites the same files instead of
+  numbering past the previous run's. `icons/manifest.json` records what each run wrote, per scope
+  (`--node` id, or `*` for the whole file). A rerun deletes only icons the previous run of the same
+  scope wrote and this one did not (a glyph removed from the design), unless another scope still
+  lists them; with no manifest nothing is deleted. Files parity never wrote (`--out public`'s own
+  icons) are never touched, and a `--node` run never removes another node's icons
 - **images**: every image fill baked onto the element's device-pixel grid (`img/<name>.png`), so
   the browser draws it 1:1 and never resamples. One pass, exact-area box average when shrinking,
   nearest neighbour when enlarging, with the fractional position kept (resize-then-shift blurs).
@@ -118,7 +124,10 @@ import` writes, beside `source.fig`, an `index.json` with the pages and frames, 
 variant `Prop=Value` is folded into its component set), the instance layer names used by each
 frame, and token counts. The source adapter reads only that file, so it needs no decode:
 
-- **detect**: `<target>/.parity/design/source.fig` (or `<dir>/design/source.fig` when `--source` is the `.parity` dir)
+- **detect**: `<dir>/design/source.fig`, i.e. only when `--source` is the `.parity` dir itself. A repo
+  holding `.parity/design/source.fig` is a migration target staging its design, so the source hunt
+  does not score it as a figma source; `--source <target> --source-kind figma` still reads it
+  (inventory and readProject look in `<target>/.parity/design/` too)
 - **inventory**: component sets and plain components; `scope: global` for header/footer/nav-like names
 - **readProject**: frames become pages. Which frames: those listed in the intake's
   `source.design.frames` when it lists any; otherwise only viewport-wide frames (320–1920 px common

@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import type { Browser } from "playwright";
 import { type ApproveResult, approve } from "../design/approve.ts";
-import { openDesign } from "../design/provider.ts";
-import { captureCandidate } from "./design.ts";
+import { topFrameOf } from "../design/fig/scene.ts";
+import type { LocalDesign } from "../design/local.ts";
+import { openCached } from "../design/open.ts";
+import { type CandidateCapture, candidatePreset, captureCandidate } from "./design.ts";
+import { isScreen } from "../migrate/sources/figma.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { scrollFullPage } from "../engine/collect.ts";
@@ -41,6 +44,9 @@ import {
  * `identical` (nothing was compared). And a render-strategy difference is not a defect: the heatmap
  * already downgrades what prod cannot reproduce on its own.
  */
+
+/** `--only a,b`: split on commas, except an escaped one (`\,`), which a component name may hold. */
+export const splitNames = (v: string): string[] => v.split(/(?<!\\),/).map((s) => s.replace(/\\,/g, ","));
 
 export type AuditOrder = "never-verified" | "touched" | "rotation";
 const ORDERS: AuditOrder[] = ["never-verified", "touched", "rotation"];
@@ -372,6 +378,8 @@ export type DesignCompare = (a: {
   outDir: string;
   prefix: string;
   waitMs: number;
+  /** The run's one browser, launched on first use (absent in tests that inject the compare). */
+  browser?: () => Promise<Browser>;
 }) => Promise<ApproveResult & { evidence?: string[] }>;
 
 const SCALE = 2;
@@ -389,33 +397,61 @@ const none = (reason: string): ApproveResult => ({
   pct: 0,
 });
 
-/** Render the node at 2x, screenshot the candidate element at the same size and ratio, approve. */
-export const compareDesignNode: DesignCompare = async (a) => {
-  const design = await (await openDesign({ local: a.file })).render(a.nodeId, { scale: SCALE });
-  const candPath = join(a.outDir, `${a.prefix}-cand.png`);
-  const err = await captureCandidate({
-    url: a.candUrl,
-    width: Math.round(design.width / SCALE),
-    height: Math.round(design.height / SCALE),
-    scale: SCALE,
-    selector: a.selector,
-    waitMs: a.waitMs,
-    outPath: candPath,
-  });
-  // No candidate picture is nothing compared, never a pass.
-  if (err || !existsSync(candPath)) return none(`candidate capture failed: ${err ?? "no screenshot written"}`);
-  const designPath = join(a.outDir, `${a.prefix}-design.png`);
-  writeFileSync(designPath, design.png);
-  const r = approve(design.png, readFileSync(candPath));
-  const evidence = [designPath, candPath];
-  if (r.heatmap) {
-    const hp = join(a.outDir, `${a.prefix}-approve.png`);
-    writeFileSync(hp, r.heatmap);
-    evidence.push(hp);
-  }
-  const { heatmap: _h, ...rest } = r;
-  return { ...rest, evidence };
-};
+/**
+ * The viewport the candidate PAGE opens at for a design node: the screen the node is drawn on, never
+ * the node's own box. A 300x420 card opened in a 300x420 window gets the site's mobile layout and a
+ * 420px `100vh` — a render-strategy difference reported as a defect. The width is the frame's when
+ * the frame is screen-wide (the same widths the figma source reads as screens); a component on a
+ * library page has no screen, so it is measured at desktop. The height is a screen's, not the
+ * frame's: a full-page frame is thousands of px tall and would make `100vh` that tall too.
+ * ponytail: phone-or-desktop heights only; read the frame's device preset if a tablet design bites.
+ */
+export function designViewport(frame: { width?: number } | null | undefined): { width: number; height: number } {
+  const w = frame?.width;
+  if (!isScreen(w)) return { width: 1440, height: 900 };
+  return { width: Math.round(w as number), height: candidatePreset(w as number) === "mobile" ? 812 : 900 };
+}
+
+/**
+ * Render the node at 2x, open the candidate page at the node's screen viewport, crop its element
+ * and approve. `capture` is injectable so the viewport choice is testable without a browser.
+ */
+export const designCompareWith =
+  (capture: CandidateCapture): DesignCompare =>
+  async (a) => {
+    // The cached provider: a .fig decodes to hundreds of MB, once per run, not once per component.
+    const provider = await openCached(a.file);
+    const design = await provider.render(a.nodeId, { scale: SCALE });
+    const frame =
+      provider.kind === "local" ? topFrameOf((provider as LocalDesign).scene, a.nodeId)?.size : undefined;
+    const vp = designViewport(frame ? { width: frame.x } : null);
+    const candPath = join(a.outDir, `${a.prefix}-cand.png`);
+    const err = await capture({
+      url: a.candUrl,
+      width: vp.width,
+      height: vp.height,
+      scale: SCALE,
+      selector: a.selector,
+      waitMs: a.waitMs,
+      outPath: candPath,
+      browser: a.browser ? await a.browser() : undefined,
+    });
+    // No candidate picture is nothing compared, never a pass.
+    if (err || !existsSync(candPath)) return none(`candidate capture failed: ${err ?? "no screenshot written"}`);
+    const designPath = join(a.outDir, `${a.prefix}-design.png`);
+    writeFileSync(designPath, design.png);
+    const r = approve(design.png, readFileSync(candPath));
+    const evidence = [designPath, candPath];
+    if (r.heatmap) {
+      const hp = join(a.outDir, `${a.prefix}-approve.png`);
+      writeFileSync(hp, r.heatmap);
+      evidence.push(hp);
+    }
+    const { heatmap: _h, ...rest } = r;
+    return { ...rest, evidence };
+  };
+
+export const compareDesignNode: DesignCompare = designCompareWith(captureCandidate);
 
 /**
  * Components whose reference carries a `designNode`: judged against the rendered node, not prod.
@@ -425,15 +461,28 @@ export const compareDesignNode: DesignCompare = async (a) => {
  */
 export async function auditDesignNodes(
   plan: MigrationPlan,
-  o: { cand: string; outDir: string; waitMs: number; only?: string[]; skip?: ReadonlySet<string>; limit?: number },
+  o: {
+    cand: string;
+    outDir: string;
+    waitMs: number;
+    only?: string[];
+    skip?: ReadonlySet<string>;
+    limit?: number;
+    /** The plan's dir: a relative `designNode.file` is relative to it (plan set-reference writes it so). */
+    dir?: string;
+    browser?: () => Promise<Browser>;
+  },
   compare: DesignCompare,
-): Promise<AuditRow[]> {
+): Promise<{ rows: AuditRow[]; deferred: string[] }> {
   const only = o.only?.length ? new Set(o.only.map(norm)) : null;
   const rows: AuditRow[] = [];
   const designed = plan.components.filter(
     (c) => c.reference?.designNode && (!only || only.has(norm(c.name))) && !o.skip?.has(norm(c.name)),
   );
-  for (const c of o.limit ? designed.slice(0, o.limit) : designed) {
+  const picked = o.limit ? designed.slice(0, o.limit) : designed;
+  // `deferred`: in scope and not done, cut by `limit` — work left for `--resume`, not a pass.
+  const deferred = designed.slice(picked.length).map((c) => c.name);
+  for (const c of picked) {
     const dn = c.reference?.designNode as { file: string; nodeId: string };
     const t0 = Date.now();
     const page = pickPage(plan, c)?.path ?? null;
@@ -443,13 +492,14 @@ export async function auditDesignNodes(
       r = none(!page ? "on no captured page" : "no selector or section type for the candidate element");
     else
       r = await compare({
-        file: dn.file,
+        file: resolve(o.dir ?? ".", dn.file),
         nodeId: dn.nodeId,
         candUrl: new URL(page, o.cand).toString(),
         selector,
         outDir: o.outDir,
         prefix: `design-${norm(c.name).slice(0, 40)}`,
         waitMs: o.waitMs,
+        browser: o.browser,
       }).catch((e: Error) => none(e.message));
     // Belt over approve: a pass needs pixels behind it.
     const verdict: HeatmapVerdict = r.verdict === "identical" && r.compared === 0 ? "inconclusive" : r.verdict;
@@ -468,7 +518,7 @@ export async function auditDesignNodes(
       seconds: (Date.now() - t0) / 1000,
     });
   }
-  return rows;
+  return { rows, deferred };
 }
 
 /** Run `fn` over `items`, at most `n` at a time, stopping to start new ones at `deadline`. */
@@ -819,6 +869,8 @@ export async function planAuditCommand(
     sitemapPaths?: () => Promise<string[]>;
     compare?: Comparer;
     designCompare?: DesignCompare;
+    /** Replaces the Playwright launch (tests: a launch that fails). */
+    launchBrowser?: () => Promise<Browser>;
     now?: () => Date;
     fetchHtml?: (path: string) => Promise<string | null>;
     /** The rendered DOM of a prod page after the scroll; null = could not render. */
@@ -846,37 +898,69 @@ export async function planAuditCommand(
   mkdirSync(outDir, { recursive: true });
 
   // Resume = skip what THIS run already recorded. The run's start time is the only state needed:
-  // a component whose audited verdict is newer than it was done by this run.
+  // a component whose audited verdict is newer than it was done by this run. A design row that could
+  // not be placed is recorded with `page: ""`; it is done too, or `--limit 1` would retry it forever
+  // and never reach the rows after it.
   const runFile = join(outDir, RUN_FILE);
   let startedAt = now().toISOString();
   const skip = new Set<string>();
   if (opts.resume && existsSync(runFile)) {
     startedAt = (JSON.parse(readFileSync(runFile, "utf8")) as { startedAt: string }).startedAt;
     for (const c of plan.components) {
-      if (c.verified?.page && c.verified.at >= startedAt) skip.add(norm(c.name));
+      const v = c.verified;
+      if (v && v.at >= startedAt && (v.page || v.against === "design")) skip.add(norm(c.name));
     }
   } else {
     writeFileSync(runFile, JSON.stringify({ startedAt }), "utf8");
   }
+  const resumedDone = skip.size;
+
+  // One browser for the whole run (design captures, render scan, comparisons), launched on first
+  // use: a design-only run with an injected compare never starts one.
+  let browserP: Promise<Browser> | null = null;
+  const getBrowser = () => {
+    browserP ??= (deps.launchBrowser ?? (() => launchBrowser({ headless: true })))();
+    return browserP;
+  };
+  // A launch that rejected has no browser to close: each design row already recorded that failure
+  // as inconclusive, and the run must still print them and exit 2, not throw here.
+  const closeBrowser = () => browserP?.then((b) => b.close()).catch(() => undefined);
 
   // Design-node components are judged against the design, never against prod: the prod pass below
   // skips them, and a plan whose only work is design nodes needs no prod at all.
-  const designRows = await auditDesignNodes(
+  const { rows: designRows, deferred: designDeferred } = await auditDesignNodes(
     plan,
-    { cand: opts.cand, outDir, waitMs: Number.parseInt(opts.wait ?? "2000", 10), only: opts.only, skip, limit: opts.limit },
+    {
+      cand: opts.cand,
+      outDir,
+      waitMs: Number.parseInt(opts.wait ?? "2000", 10),
+      only: opts.only,
+      skip,
+      limit: opts.limit,
+      dir: opts.dir,
+      browser: deps.designCompare ? undefined : getBrowser,
+    },
     deps.designCompare ?? compareDesignNode,
   );
-  for (const row of designRows) {
-    recordRow(plan, row, now().toISOString());
-    skip.add(norm(row.name));
-  }
+  for (const row of designRows) recordRow(plan, row, now().toISOString());
   if (designRows.length) savePlan(opts.dir, plan);
+  // Every design-node row leaves the prod pass, audited or not: one cut by --limit has `url: ""` and
+  // would otherwise be judged against prod, which is not its reference. Deferred = left for --resume.
+  for (const c of plan.components) if (c.reference?.designNode) skip.add(norm(c.name));
   if (!opts.prod) {
+    await closeBrowser();
     if (designRows.length === 0) {
       console.error(chalk.red("--prod is required unless components in the plan have a design node (plan set-reference --design-node)."));
       return 2;
     }
-    return reportDesignOnly(designRows, opts.json);
+    // Without prod the rows with no design node have nothing to be compared against. They are named,
+    // and their presence keeps the exit off 0: a read that skipped them is partial, not a pass.
+    // `skipped`/`vanished` rows are decided not to ship: nothing is owed on them.
+    const inScope = (c: PlanComponent) => !opts.only?.length || opts.only.map(norm).includes(norm(c.name));
+    const notMeasured = plan.components
+      .filter((c) => inScope(c) && !skip.has(norm(c.name)) && c.status !== "skipped" && c.status !== "vanished")
+      .map((c) => c.name);
+    return reportDesignOnly(designRows, { notMeasured, deferred: designDeferred }, opts.json);
   }
   const prodUrl = opts.prod;
 
@@ -938,7 +1022,7 @@ export async function planAuditCommand(
   const compare = deps.compare ?? compareViewportSafely;
   // One browser for the render scan and the comparisons. An injected comparer (tests) has no
   // browser, and then only an injected renderer can render.
-  const browser = deps.compare ? null : await launchBrowser({ headless: true });
+  const browser = deps.compare ? null : await getBrowser();
   const render =
     opts.render === false
       ? undefined
@@ -974,11 +1058,11 @@ export async function planAuditCommand(
   });
   const unauditable = unplaced.filter((u) => !parents.has(u.name));
   if (targets.length === 0 && designRows.length === 0) {
-    await browser?.close().catch(() => undefined);
+    await closeBrowser();
     // An empty selection is not a clean audit.
     console.error(
       chalk.red(
-        `Nothing to audit — ${unauditable.length} component(s) cannot be located, ${skip.size} already done this run.`,
+        `Nothing to audit — ${unauditable.length} component(s) cannot be located, ${resumedDone} already done this run.`,
       ),
     );
     return 2;
@@ -1019,7 +1103,7 @@ export async function planAuditCommand(
       );
     }
   } finally {
-    await browser?.close().catch(() => undefined);
+    await closeBrowser();
   }
 
   const counts = { identical: 0, differs: 0, inconclusive: 0 };
@@ -1050,6 +1134,7 @@ export async function planAuditCommand(
     scanFrom: scan.from,
     scanCached: discovery.fromCache,
     audited: rows.length,
+    designDeferred,
     unauditable,
     rows,
     top,
@@ -1058,23 +1143,43 @@ export async function planAuditCommand(
   if (opts.json) console.log(JSON.stringify(summary));
   else printSummary(summary);
   if (counts.differs > 0) return 1;
-  return counts.identical > 0 ? 0 : 2;
+  // Design rows cut by --limit are owed a reading: the run is partial until --resume reaches them.
+  return counts.identical > 0 && designDeferred.length === 0 ? 0 : 2;
 }
 
-/** The summary for a run that had only design nodes to judge: no prod, so no edge scan to report. */
-function reportDesignOnly(rows: readonly AuditRow[], json?: boolean): number {
+/**
+ * The summary for a run with no prod: only design nodes could be judged, so there is no edge scan to
+ * report. `notMeasured` (rows with no design node) and `deferred` (cut by --limit) are printed, and
+ * either keeps the exit at 2 when nothing differs: a pass would claim rows nobody compared.
+ */
+function reportDesignOnly(
+  rows: readonly AuditRow[],
+  left: { notMeasured: string[]; deferred: string[] },
+  json?: boolean,
+): number {
   const counts = { identical: 0, differs: 0, inconclusive: 0 };
   for (const r of rows) counts[r.verdict]++;
-  if (json) console.log(JSON.stringify({ ...counts, audited: rows.length, rows }));
+  if (json)
+    console.log(
+      JSON.stringify({ ...counts, audited: rows.length, notMeasured: left.notMeasured, designDeferred: left.deferred, rows }),
+    );
   else {
     console.log(
       `\n${chalk.bold("plan audit (design)")} — ${rows.length} audited: ${chalk.green(`${counts.identical} identical`)}, ${chalk.red(`${counts.differs} differs`)}, ${chalk.yellow(`${counts.inconclusive} inconclusive`)}`,
     );
     for (const r of rows)
       console.log(`  ${r.verdict === "identical" ? "=" : r.verdict === "differs" ? "≠" : "?"} ${r.name} ${chalk.gray(`${r.page} ${r.diffPct === null ? "" : `${r.diffPct.toFixed(3)}% `}${r.reason ? `— ${r.reason}` : ""}`)}`);
+    if (left.deferred.length)
+      console.log(chalk.yellow(`  ${left.deferred.length} design node(s) deferred by --limit (run again with --resume): ${left.deferred.join(", ")}`));
+    if (left.notMeasured.length)
+      console.log(
+        chalk.yellow(
+          `  ${left.notMeasured.length} component(s) not measured — no design node and no --prod to compare against: ${left.notMeasured.join(", ")}`,
+        ),
+      );
   }
   if (counts.differs > 0) return 1;
-  return counts.identical > 0 ? 0 : 2;
+  return counts.identical > 0 && left.notMeasured.length === 0 && left.deferred.length === 0 ? 0 : 2;
 }
 
 function printSummary(s: {
@@ -1082,6 +1187,7 @@ function printSummary(s: {
   differs: number;
   inconclusive: number;
   audited: number;
+  designDeferred: string[];
   unauditable: { name: string }[];
   inherited: number;
   derivedKeys: number;
@@ -1102,6 +1208,10 @@ function printSummary(s: {
   console.log(
     `\n${chalk.bold("plan audit")} — ${s.audited} audited: ${chalk.green(`${s.identical} identical`)}, ${chalk.red(`${s.differs} differs`)}, ${chalk.yellow(`${s.inconclusive} inconclusive`)}${s.unauditable.length ? chalk.gray(` (${s.unauditable.length} not locatable)`) : ""}${s.inherited ? chalk.gray(` (${s.inherited} inherited from a parent section)`) : ""}`,
   );
+  if (s.designDeferred.length)
+    console.log(
+      chalk.yellow(`  ${s.designDeferred.length} design node(s) deferred by --limit (run again with --resume): ${s.designDeferred.join(", ")}`),
+    );
   const chosen = Object.values(s.scanFrom).reduce((a, b) => a + (b ?? 0), 0);
   const bySource = Object.entries(s.scanFrom)
     .map(([k, v]) => `${v} ${k}`)

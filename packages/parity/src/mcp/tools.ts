@@ -148,7 +148,7 @@ export function createTools(ctx: ToolContext): ToolDef[] {
         const path = str(args, "path");
         if (!path) return fail("path is required");
         const out = withPlan(ctx, (plan) =>
-          pagePlan(plan, path, str(args, "candUrl") ?? ctx.candUrl),
+          pagePlan(plan, path, str(args, "candUrl") ?? ctx.candUrl, ctx.planDir),
         );
         if (out && typeof out === "object" && "missing" in out) return fail(String(out.missing));
         if (out === null) return fail(`the plan has no page at ${path}`);

@@ -31,7 +31,11 @@ export async function designOf(planDir: string, remote = false): Promise<DesignP
     return openDesign({ remote: { fileId } });
   }
   const file = designFile(planDir);
-  if (!existsSync(file)) return null;
+  return existsSync(file) ? openCached(file) : null;
+}
+
+/** A local .fig's provider, decoded once per file+mtime+size and shared by every caller in the process. */
+export function openCached(file: string): Promise<DesignProvider> {
   const key = `${statSync(file).mtimeMs}:${statSync(file).size}`;
   const hit = cache.get(file);
   if (hit?.key === key) return hit.provider;

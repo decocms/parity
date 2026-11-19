@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
+import type { Browser } from "playwright";
 import { buildMigrationPlan, loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
 import { figma } from "../migrate/sources/figma.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
@@ -244,16 +245,38 @@ export async function designAssetsCommand(
     if (only.has("icons")) {
       mkdirSync(join(dir, "icons"), { recursive: true });
       const seen = new Set<string>();
+      // Names are deduped against THIS run only, so a rerun overwrites `logo.svg` instead of
+      // writing `logo-2.svg` next to it (the files on disk are the previous run's, not a clash).
+      const used = new Set<string>();
       for (const id of roots)
         for (const icon of collectIcons(p.scene, id)) {
           if (seen.has(icon.svg)) continue; // the same glyph used on many frames
           seen.add(icon.svg);
           let name = icon.name;
-          for (let i = 2; existsSync(join(dir, "icons", `${name}.svg`)); i++)
-            name = `${icon.name}-${i}`;
+          for (let i = 2; used.has(name); i++) name = `${icon.name}-${i}`;
+          used.add(name);
           writeFileSync(join(dir, "icons", `${name}.svg`), icon.svg);
           counts.icons++;
         }
+      // Only what parity wrote is ever deleted: `icons/manifest.json` records each run's names per
+      // scope (`--node` id, or `*` for the whole file). An icon the PREVIOUS run of this scope wrote
+      // and this run did not is stale (removed from the design, an old `-2`) unless another scope
+      // still lists it. Anything else in the folder (`--out public`) is the site's, never touched.
+      const manifestPath = join(dir, "icons", "manifest.json");
+      let manifest: Record<string, string[]> = {};
+      try {
+        const prev = JSON.parse(readFileSync(manifestPath, "utf8"));
+        manifest = Array.isArray(prev) ? { "*": prev } : prev;
+      } catch {
+        /* first run, or not ours: delete nothing */
+      }
+      const scope = o.node ?? "*";
+      const elsewhere = new Set(Object.entries(manifest).flatMap(([k, v]) => (k === scope ? [] : v)));
+      for (const name of manifest[scope] ?? [])
+        if (!used.has(name) && !elsewhere.has(name) && existsSync(join(dir, "icons", `${name}.svg`)))
+          unlinkSync(join(dir, "icons", `${name}.svg`));
+      manifest[scope] = [...used].sort();
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
     if (only.has("images")) {
       mkdirSync(join(dir, "img"), { recursive: true });
@@ -323,17 +346,28 @@ export type CandidateCapture = (a: {
   selector?: string;
   waitMs: number;
   outPath: string;
+  /** A browser the caller keeps open across captures (`plan audit`); absent = launch and close one. */
+  browser?: Browser;
 }) => Promise<string | null>;
+
+/**
+ * The device preset (UA, `isMobile`, touch) a candidate is opened with. A phone-width design must be
+ * served the phone layout: a storefront that picks the device from the UA on the server would
+ * otherwise send desktop markup into a 390px window, a render-strategy difference read as a defect.
+ */
+export const candidatePreset = (width: number): "mobile" | "desktop" => (width < 768 ? "mobile" : "desktop");
 
 /** Playwright capture of the candidate at the frame's size and device pixel ratio. */
 export const captureCandidate: CandidateCapture = async (a) => {
   const { launchBrowser, newContext } = await import("../engine/browser.ts");
   const { settlePage } = await import("../engine/collect.ts");
   const { captureSectionScreenshot } = await import("../engine/section-capture.ts");
-  const browser = await launchBrowser({ headless: true });
+  const browser = a.browser ?? (await launchBrowser({ headless: true }));
+  // Closing the context is enough on a shared browser; an owned one is closed whole below.
+  let ctx: Awaited<ReturnType<typeof newContext>> | undefined;
   try {
-    const ctx = await newContext(browser, {
-      viewport: "desktop",
+    ctx = await newContext(browser, {
+      viewport: candidatePreset(a.width),
       viewportSize: { width: a.width, height: a.height },
       // The design renders at `scale`; the candidate must be rasterised at the same ratio or
       // every edge differs by construction.
@@ -356,7 +390,8 @@ export const captureCandidate: CandidateCapture = async (a) => {
   } catch (e) {
     return (e as Error).message;
   } finally {
-    await browser.close().catch(() => undefined);
+    await ctx?.close().catch(() => undefined);
+    if (!a.browser) await browser.close().catch(() => undefined);
   }
 };
 

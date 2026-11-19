@@ -57,7 +57,7 @@ function selectedFrames(repoDir: string): Set<string> | null {
 // screens were the 1440- and 395-wide ones. Over-inclusion floods the plan with
 // pages nobody will build; a missed screen is one `source.design.frames` entry away.
 const SCREEN_WIDTHS = [320, 360, 375, 390, 393, 395, 412, 414, 428, 430, 768, 834, 1024, 1280, 1366, 1440, 1536, 1600, 1680, 1920];
-const isScreen = (w?: number) => w !== undefined && SCREEN_WIDTHS.some((s) => Math.abs(w - s) <= 2);
+export const isScreen = (w?: number) => w !== undefined && SCREEN_WIDTHS.some((s) => Math.abs(w - s) <= 2);
 
 const GLOBAL = /header|footer|nav|menu|banner-?top|cookie/i;
 /** Role from the layer name; the design has no code to say more. */
@@ -169,7 +169,11 @@ function readProject(repoDir: string, components: Array<{ name: string; file: st
 export const figma: Source = {
   kind: "figma",
   label: "Figma file (.fig)",
-  detect: (repoDir) => designDir(repoDir) !== null,
+  // Only a `.parity` dir pointed at directly (`--source <target>/.parity`). A repo holding
+  // `.parity/design/source.fig` is a migration TARGET staging its design: detecting it would make
+  // the source hunt (`find.ts`, +5 for a detected kind) suggest the migration's own target as its
+  // source. `--source-kind figma` still reads a target repo through inventory/readProject.
+  detect: (dir) => existsSync(join(dir, "design", "source.fig")),
   inventory,
   readProject,
   playbook: `## Source: Figma
