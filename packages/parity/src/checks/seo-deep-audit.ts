@@ -1,9 +1,11 @@
 import { snapshotDom } from "../diff/dom.ts";
 import {
   diffBreadcrumbSchema,
+  diffJsonLdShape,
   diffOrganizationSchema,
   diffProductSchema,
   extractJsonLd,
+  jsonLdEntities,
 } from "../diff/jsonld.ts";
 import { diffRobots, fetchRobots, parseRobots } from "../diff/robots.ts";
 import { diffSitemap, resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -369,6 +371,46 @@ function checkJsonLd(pair: { prod: PageCapture; cand: PageCapture; key: string }
       page: pair.key,
       check: "seo-deep-audit",
       summary: `Organization JSON-LD sumiu em cand (${pair.key})`,
+    });
+  }
+
+  const shape = diffJsonLdShape(
+    jsonLdEntities(pair.prod.html ?? ""),
+    jsonLdEntities(pair.cand.html ?? ""),
+  );
+  // Product/BreadcrumbList/Organization absence is already reported above; the rest of the graph is not.
+  const covered = new Set(["Product", "BreadcrumbList", "Organization"]);
+  const lostTypes = shape.missingTypes.filter((t) => !covered.has(t));
+  if (lostTypes.length > 0) {
+    out.push({
+      id: `seo:jsonld-types-missing:${pair.key}`,
+      severity: "medium",
+      category: "seo",
+      page: pair.key,
+      check: "seo-deep-audit",
+      summary: `JSON-LD @type ausente(s) em cand (${pair.key}): ${lostTypes.join(", ")}`,
+    });
+  }
+  if (shape.orderOnly) {
+    // Same types, other order: informative only, never scores.
+    out.push({
+      id: `seo:jsonld-type-order:${pair.key}`,
+      severity: "low",
+      inconclusive: true,
+      category: "seo",
+      page: pair.key,
+      check: "seo-deep-audit",
+      summary: `Sequência de @type do JSON-LD difere em ${pair.key} (mesmos tipos, ordem diferente)`,
+    });
+  }
+  for (const { type, key } of shape.missingKeys) {
+    out.push({
+      id: `seo:jsonld-key:${type}.${key}:${pair.key}`,
+      severity: "medium",
+      category: "seo",
+      page: pair.key,
+      check: "seo-deep-audit",
+      summary: `${type} JSON-LD sem a chave "${key}" em cand (${pair.key})`,
     });
   }
 
