@@ -39,15 +39,23 @@ export async function ssrNoJs(ctx: CheckContext): Promise<CheckResult> {
     ? "\n\n⚠ Medido contra um dev server, onde várias frameworks renderizam client-side por padrão. Reconfirme num build de produção antes de tratar isto como defeito."
     : "";
 
-  if (candText.length < 200) {
+  // Same render strategy on both sides is not a defect (#535): a prod that defers every section
+  // (htmx `intersect`, client-only shells) fetches as ~50 chars too, and only bots get the full page.
+  // Compared with the same plain fetch, so the two bodies are measured the same way.
+  const prodDefersToo = prodText !== null && prodText.length < 200;
+  // Prod unreadable = one side judged alone, which cannot be called a regression either way.
+  const prodUnknown = prodText === null;
+  if (candText.length < 200 && prodDefersToo) {
+    // nothing to report: candidate matches prod's strategy (surfaced in the pass summary below)
+  } else if (candText.length < 200) {
     issues.push({
       id: "ssr:blank",
       severity: "critical",
       category: "functional",
       check: "ssr-no-js",
       summary: `SSR do candidato rende só ${candText.length} chars de texto — página em branco sem JS (CLS alto, SEO/acessibilidade quebrados)`,
-      details: `Todo o conteúdo carrega client-side. Marque seções above-the-fold com \`export const neverDefer = true\` ou adicione LoadingFallback.${devServerNote}`,
-      ...(candIsDevServer ? { inconclusive: true } : {}),
+      details: `Todo o conteúdo carrega client-side. Marque seções above-the-fold com \`export const neverDefer = true\` ou adicione LoadingFallback.${prodUnknown ? "\n\nO SSR do prod não pôde ser baixado para comparação — não dá para saber se ele também adia o conteúdo." : ""}${devServerNote}`,
+      ...(candIsDevServer || prodUnknown ? { inconclusive: true } : {}),
     });
   } else if (prodText !== null && prodText.length > 0 && candText.length < prodText.length * 0.3) {
     issues.push({
@@ -72,7 +80,11 @@ export async function ssrNoJs(ctx: CheckContext): Promise<CheckResult> {
     status,
     severity: "critical",
     durationMs: Date.now() - start,
-    summary: issues[0]?.summary ?? `SSR OK — candidato rende ${candText.length} chars sem JS`,
+    summary:
+      issues[0]?.summary ??
+      (candText.length < 200
+        ? `SSR igual ao prod — ambos adiam o conteúdo (${candText.length} vs ${prodText?.length} chars sem JS)`
+        : `SSR OK — candidato rende ${candText.length} chars sem JS`),
     issues,
   };
 }
