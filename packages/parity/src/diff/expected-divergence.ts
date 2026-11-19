@@ -183,3 +183,37 @@ export function formatAcceptedSeverities(by?: Record<Issue["severity"], number>)
   if (!by) return "";
   return ` (${by.critical} critical, ${by.high} high, ${by.medium} medium, ${by.low} low)`;
 }
+
+/**
+ * A card-count gap is a regression only when both sides were read to the end of the grid. A dev
+ * candidate on localhost renders its grid client-side, so a shallow scroll sees fewer cards than
+ * prod's SSR; and a side that is only partway down (depth scroll, load-more, infinite scroll) holds
+ * however many cards the scroll happened to trigger. Either way the gap measures the read, not the
+ * page, so it is `inconclusive`, never a finding and never "same".
+ *
+ * Tolerance: the larger of 2 cards or 10%. Two catalogs synced at different moments differ by a few
+ * sold-out or new products without anything being broken.
+ */
+export function cardCountDivergence(o: {
+  prod: number;
+  cand: number;
+  prodFull: boolean;
+  candFull: boolean;
+  candLocal: boolean;
+}): { verdict: "same" } | { verdict: "inconclusive" | "differs"; why: string } {
+  if (o.prod === o.cand) return { verdict: "same" };
+  if (o.candLocal && !o.candFull)
+    return {
+      verdict: "inconclusive",
+      why: "localhost candidate renders the grid client-side and was not scrolled to the end (--scroll full)",
+    };
+  if (!o.prodFull || !o.candFull)
+    return {
+      verdict: "inconclusive",
+      why: `${o.prodFull ? "cand" : "prod"} grid not read to the end (use --scroll full or a paginated page)`,
+    };
+  const tol = Math.max(2, Math.round(Math.max(o.prod, o.cand) * 0.1));
+  return Math.abs(o.prod - o.cand) <= tol
+    ? { verdict: "same" }
+    : { verdict: "differs", why: `beyond a tolerance of ${tol}, both grids read in full` };
+}

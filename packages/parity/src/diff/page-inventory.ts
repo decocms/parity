@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { cardCountDivergence } from "./expected-divergence.ts";
 import { normalizeHref } from "./inventory.ts";
 
 /**
@@ -97,18 +98,26 @@ export type PageInventory = PlpInventory | PdpInventory;
 
 // ---- PLP ---------------------------------------------------------------------------------------
 
-function hrefKey(href: string | undefined): string | null {
+/**
+ * `ownHosts` (prod + cand hosts) makes an absolute link to the same site share a key with the
+ * relative one: prod renders `https://www.shop.com/p1/p`, a localhost cand renders `/p1/p`, and
+ * without it the card keys, and the "links to ONE product" climb, disagree for the same product.
+ */
+function hrefKey(href: string | undefined, ownHosts: string[]): string | null {
   if (!href || /^(#|javascript:|mailto:|tel:)/i.test(href)) return null;
-  const n = normalizeHref(href);
+  const n = normalizeHref(href, ownHosts);
   if (!n) return null;
-  return n.replace(/^https?:\/\/[^/]+/i, "").split("?")[0] || null;
+  return n.split("?")[0] || null;
 }
 
 /**
  * Cards: for every image link, climb while the parent still holds links to ONE product only; the
  * top of that climb is the card. The grid is the largest set of cards sharing a parent.
  */
-function findCards($: cheerio.CheerioAPI): { grid: Q[]; other: number; firstIndex: number } {
+function findCards(
+  $: cheerio.CheerioAPI,
+  ownHosts: string[],
+): { grid: Q[]; other: number; firstIndex: number; indexOf: Map<unknown, number> } {
   const all = $("body *").toArray();
   const indexOf = new Map<unknown, number>(all.map((e, i) => [e, i]));
   const groups = new Map<unknown, Q[]>();
@@ -121,7 +130,7 @@ function findCards($: cheerio.CheerioAPI): { grid: Q[]; other: number; firstInde
     )
       return;
     if (link.closest(OUTSIDE).length) return;
-    const own = hrefKey(link.attr("href"));
+    const own = hrefKey(link.attr("href"), ownHosts);
     if (!own) return;
     let card: Q = link;
     for (let i = 0; i < 6; i++) {
@@ -131,7 +140,7 @@ function findCards($: cheerio.CheerioAPI): { grid: Q[]; other: number; firstInde
         up
           .find("a[href]")
           .toArray()
-          .map((x) => hrefKey($(x).attr("href")))
+          .map((x) => hrefKey($(x).attr("href"), ownHosts))
           .filter((h): h is string => !!h),
       );
       if (hrefs.size > 1) break;
@@ -155,10 +164,11 @@ function findCards($: cheerio.CheerioAPI): { grid: Q[]; other: number; firstInde
     grid,
     other: Math.max(0, sets.length - 1),
     firstIndex: first ? (indexOf.get(first) ?? -1) : -1,
+    indexOf,
   };
 }
 
-function readCard($: cheerio.CheerioAPI, card: Q): CardRead {
+function readCard($: cheerio.CheerioAPI, card: Q, ownHosts: string[]): CardRead {
   const text = spaced(card);
   const id = card
     .find("[data-product-id],[data-sku],[data-productid],[data-id]")
@@ -169,7 +179,8 @@ function readCard($: cheerio.CheerioAPI, card: Q): CardRead {
     id.attr("data-sku") ??
     id.attr("data-productid") ??
     id.attr("data-id");
-  const href = hrefKey(card.find("a[href]").first().attr("href") ?? card.attr("href")) ?? "";
+  const href =
+    hrefKey(card.find("a[href]").first().attr("href") ?? card.attr("href"), ownHosts) ?? "";
   // Leaf text that looks like a badge: a whole short element, not a sentence that mentions "new".
   const badgeText = card
     .find("*")
@@ -243,13 +254,13 @@ function readSort($: cheerio.CheerioAPI): string[] {
     .filter(Boolean);
 }
 
-function readPlp($: cheerio.CheerioAPI): PlpInventory {
-  const { grid, other, firstIndex } = findCards($);
-  const all = $("body *").toArray();
+function readPlp($: cheerio.CheerioAPI, ownHosts: string[]): PlpInventory {
+  const { grid, other, firstIndex, indexOf } = findCards($, ownHosts);
+  const at = (e: unknown): number => indexOf.get(e) ?? -1;
   const above = $("body img, body picture")
     .toArray()
     .filter((e) => {
-      const i = all.indexOf(e);
+      const i = at(e);
       const img = $(e);
       return (
         firstIndex >= 0 &&
@@ -268,17 +279,17 @@ function readPlp($: cheerio.CheerioAPI): PlpInventory {
     .toArray()
     .some((e) => MORE_TEXT.test(clean($(e).text())));
   const lastCard = grid[grid.length - 1]?.get(0);
-  const lastIndex = lastCard ? all.indexOf(lastCard as (typeof all)[number]) : -1;
+  const lastIndex = lastCard ? at(lastCard) : -1;
   const seoText =
     $('[class*="seo" i]').filter((_, e) => clean($(e).text()).length > 150).length > 0 ||
     $("main p, body p")
       .toArray()
       .some(
-        (e) => clean($(e).text()).length >= 300 && lastIndex >= 0 && all.indexOf(e) > lastIndex,
+        (e) => clean($(e).text()).length >= 300 && lastIndex >= 0 && at(e) > lastIndex,
       );
   return {
     kind: "plp",
-    cards: grid.map((c) => readCard($, c)),
+    cards: grid.map((c) => readCard($, c, ownHosts)),
     otherGroups: other,
     h1: clean($("h1").first().text()).length > 0,
     breadcrumb:
@@ -297,43 +308,113 @@ function readPlp($: cheerio.CheerioAPI): PlpInventory {
 
 // ---- PDP ---------------------------------------------------------------------------------------
 
-function readPdp($: cheerio.CheerioAPI): PdpInventory {
-  // Related-product shelves repeat the price pattern; the buy box is what sits in the first h1's
-  // nearest ancestor that also holds a price, else the whole main.
-  const h1 = $("h1").first();
+/**
+ * What a variant group IS, from its option labels, never from the class or `name` that platform
+ * chose: VTEX IO says `skuSelectorItem`, a Deco site says `<select name="size">`, and both are
+ * "size". Unrecognised groups are `other`, compared by how many there are.
+ */
+export type VariantRole = "size" | "color" | "voltage" | "other";
+const SIZE_LABEL =
+  /^(?:x{0,3}[sml]|x{1,3}l|pp|p|m|g|gg|xg|xgg|eg|u|un|unico|unica|tamanho unico|one size|\d{2}(?:[.,]5)?|\d{1,2}\s*(?:m|cm|anos?|meses))$/;
+const COLOR_LABEL =
+  /^(?:preto|branco|azul|vermelho|verde|amarelo|rosa|roxo|cinza|marrom|bege|laranja|nude|dourado|prata|marinho|off ?white|black|white|blue|red|green|yellow|pink|purple|gr[ae]y|brown|beige|orange|gold|silver|navy)\b/;
+const VOLTAGE_LABEL = /\b(?:110|127|220)\s*v\b|bivolt/;
+
+export function variantRole(labels: string[]): VariantRole {
+  const ls = labels.map(norm).filter(Boolean);
+  if (!ls.length) return "other";
+  const most = (re: RegExp) => ls.filter((l) => re.test(l)).length * 2 >= ls.length;
+  if (ls.some((l) => VOLTAGE_LABEL.test(l))) return "voltage";
+  if (most(SIZE_LABEL)) return "size";
+  if (most(COLOR_LABEL)) return "color";
+  return "other";
+}
+
+/**
+ * The buy box: climb from the h1 until an ancestor holds both a price and a CTA, so a deep VTEX IO
+ * tree does not stop short of the button. Bounded by main/body; falling off the top means "the
+ * whole main" (related shelves then repeat the price pattern, which only makes this side MORE
+ * likely to have one: a miss is still a miss).
+ */
+function buyBoxScope($: cheerio.CheerioAPI, h1: Q): Q {
   let scope: Q = h1;
-  for (let i = 0; i < 6 && scope.length; i++) {
-    if (PRICE.test(scope.text()) && scope.find("button, [role=button], input[type=submit]").length)
-      break;
+  while (scope.length && !scope.is("main, body, html")) {
+    if (PRICE.test(spaced(scope)) && scope.find("button, [role=button], input[type=submit]").length)
+      return scope;
     scope = scope.parent();
   }
-  if (!scope.length || scope.is("body, html"))
-    scope = $("main").length ? $("main").first() : $("body");
+  return $("main").length ? $("main").first() : $("body");
+}
+
+/** The product area (gallery + buy box, no related shelves): the nearest ancestor of the buy box that holds an image. */
+function productArea($: cheerio.CheerioAPI, scope: Q): Q {
+  let area: Q = scope;
+  while (area.length && !area.is("main, body, html")) {
+    if (area.find("img, picture").filter((_, e) => !$(e).closest(OUTSIDE).length).length)
+      return area;
+    area = area.parent();
+  }
+  return $("main").length ? $("main").first() : $("body");
+}
+
+function readPdp($: cheerio.CheerioAPI): PdpInventory {
+  const h1 = $("h1").first();
+  const scope = buyBoxScope($, h1);
+  const area = productArea($, scope);
   const text = spaced(scope);
   const variants: FacetGroup[] = [];
-  const add = (name: string, options: number) => {
-    const n = norm(name) || "(unnamed)";
-    if (options > 0 && !variants.some((v) => v.name === n)) variants.push({ name: n, options });
+  const seen = new Set<string>();
+  const add = (labels: string[]) => {
+    const ls = labels.map(norm).filter(Boolean);
+    const role = variantRole(ls);
+    // A swatch container wrapping radios is read twice (as a swatch group, as a radio group).
+    const sig = `${role}|${[...ls].sort().join(",")}`;
+    if (ls.length < 1 || seen.has(sig)) return;
+    seen.add(sig);
+    variants.push({ name: role, options: ls.length });
   };
+  const labelOf = (e: Q): string =>
+    clean(
+      e.attr("aria-label") ||
+        e.attr("title") ||
+        e.attr("data-value") ||
+        spaced(e) ||
+        e.find("img").first().attr("alt") ||
+        "",
+    );
   scope.find("select").each((_, e) => {
     const s = $(e);
     const meta = `${s.attr("name") ?? ""} ${s.attr("id") ?? ""} ${s.attr("aria-label") ?? ""}`;
     if (/qty|quant|sort|order/i.test(meta)) return;
-    add(meta.trim(), s.find("option").filter((_, o) => !!$(o).attr("value")).length);
+    add(
+      s
+        .find("option")
+        .filter((_, o) => !!$(o).attr("value"))
+        .toArray()
+        .map((o) => clean($(o).text()) || ($(o).attr("value") ?? "")),
+    );
   });
-  const radios = new Map<string, number>();
+  const radios = new Map<string, string[]>();
   scope.find('input[type="radio"]').each((_, e) => {
-    const n = $(e).attr("name") ?? "(unnamed)";
-    radios.set(n, (radios.get(n) ?? 0) + 1);
+    const r = $(e);
+    const id = r.attr("id");
+    const label =
+      (id ? clean(scope.find(`label[for="${id}"]`).first().text()) : "") ||
+      clean(r.closest("label").text()) ||
+      r.attr("aria-label") ||
+      r.attr("value") ||
+      "";
+    const n = r.attr("name") ?? "(unnamed)";
+    radios.set(n, [...(radios.get(n) ?? []), label]);
   });
-  for (const [n, c] of radios) add(n, c);
-  scope.find('[class*="swatch" i],[class*="sku-selector" i],[class*="variant" i]').each((_, e) => {
+  for (const labels of radios.values()) add(labels);
+  const GROUP =
+    '[class*="swatch" i],[class*="sku-selector" i],[class*="skuselector" i],[class*="variant" i]';
+  scope.find(GROUP).each((_, e) => {
     const g = $(e);
-    if (g.parents('[class*="swatch" i],[class*="variant" i],[class*="sku-selector" i]').length)
-      return;
-    const items = g.find("button, a, li, [role=radio]").length;
-    if (items > 1)
-      add(g.attr("aria-label") ?? g.attr("data-testid") ?? g.attr("class") ?? "", items);
+    if (g.parents(GROUP).length) return;
+    const items = g.find("button, a, li, [role=radio]").toArray();
+    if (items.length > 1) add(items.map((i) => labelOf($(i))));
   });
   const buy = scope
     .find("button, a[href], [role=button], input[type=submit]")
@@ -343,9 +424,7 @@ function readPdp($: cheerio.CheerioAPI): PdpInventory {
   return {
     kind: "pdp",
     h1: clean(h1.text()).length > 0,
-    gallery: $("main img, [class*=gallery i] img, [class*=carousel i] img")
-      .toArray()
-      .filter((e) => !$(e).closest(OUTSIDE).length).length,
+    gallery: area.find("img").filter((_, e) => !$(e).closest(OUTSIDE).length).length,
     price: PRICE.test(text),
     installment: INSTALLMENT.test(text),
     variants,
@@ -355,14 +434,46 @@ function readPdp($: cheerio.CheerioAPI): PdpInventory {
         'input[name*="cep" i],input[placeholder*="cep" i],[class*="shipping" i],[class*="frete" i]',
       ).length > 0 || SHIPPING_TEXT.test(text),
     rating:
-      $('[class*="rating" i],[class*="review" i],[itemprop="aggregateRating"],[class*="stars" i]')
-        .length > 0,
+      area.find(
+        '[class*="rating" i],[class*="review" i],[itemprop="aggregateRating"],[class*="stars" i]',
+      ).length > 0 ||
+      scope.find('[class*="rating" i],[class*="review" i],[class*="stars" i]').length > 0,
   };
 }
 
-export function readInventory(html: string, kind: "plp" | "pdp"): PageInventory {
+/**
+ * `ownHosts`: the hosts of the two sides, so same-site absolute and relative links share a key.
+ * Script/style/noscript/template are dropped first: their text is code, and a price or "cep" inside
+ * an inline JSON blob is not on the page.
+ */
+export function readInventory(
+  html: string,
+  kind: "plp" | "pdp",
+  ownHosts: string[] = [],
+): PageInventory {
   const $ = cheerio.load(html);
-  return kind === "plp" ? readPlp($) : readPdp($);
+  $("script, style, noscript, template").remove();
+  return kind === "plp" ? readPlp($, ownHosts) : readPdp($);
+}
+
+/**
+ * The page answered but is not the page: a non-2xx, or a soft 404 (the not-found template served
+ * with 200, or noindexed). Reading its anatomy would report "no cards" as a regression on a page
+ * that was never a listing.
+ */
+const NOT_FOUND =
+  /(?:^|\W)404(?:\W|$)|not found|page (?:does ?n.t|not) exist|n[aã]o (?:foi )?encontrad[oa]|p[aá]gina inexistente|nada encontrado/i;
+export function unreadablePage(status: number, html: string): string | null {
+  if (status < 200 || status >= 300) return `HTTP ${status}: not a page to inventory`;
+  const $ = cheerio.load(html);
+  $("script, style, noscript, template").remove();
+  const heads = `${$("title").first().text()} ${$("h1").first().text()}`;
+  if (NOT_FOUND.test(clean(heads))) return `soft 404: title/h1 reads "${clean(heads).slice(0, 60)}"`;
+  const noindex = /noindex/i.test($('meta[name="robots" i]').attr("content") ?? "");
+  const body = clean($("body").text());
+  if (noindex && body.length < 800 && NOT_FOUND.test(body))
+    return "soft 404: noindex template saying not found";
+  return null;
 }
 
 // ---- the empty read ----------------------------------------------------------------------------
@@ -395,7 +506,15 @@ const share = (cards: CardRead[], f: (c: CardRead) => boolean): number =>
 export function diffInventory(
   prod: PageInventory,
   cand: PageInventory,
-  o: { ordered?: boolean } = {},
+  o: {
+    ordered?: boolean;
+    /** Each side's grid is the whole grid (scrolled to the end, or a pager page). */
+    prodFull?: boolean;
+    candFull?: boolean;
+    candLocal?: boolean;
+    /** Receives why something could not be judged; a finding is never made from it. */
+    inconclusive?: string[];
+  } = {},
 ): Finding[] {
   const out: Finding[] = [];
   // Present on prod, absent on cand is a regression; the reverse is not reported.
@@ -410,11 +529,19 @@ export function diffInventory(
       });
   };
   if (prod.kind === "plp" && cand.kind === "plp") {
-    if (prod.cards.length !== cand.cards.length)
+    const count = cardCountDivergence({
+      prod: prod.cards.length,
+      cand: cand.cards.length,
+      prodFull: !!o.prodFull,
+      candFull: !!o.candFull,
+      candLocal: !!o.candLocal,
+    });
+    if (count.verdict === "inconclusive") o.inconclusive?.push(`card-count: ${count.why}`);
+    else if (count.verdict === "differs")
       out.push({
         code: "card-count",
         severity: cand.cards.length < prod.cards.length ? "high" : "medium",
-        message: `product cards: prod ${prod.cards.length}, cand ${cand.cards.length}`,
+        message: `product cards: prod ${prod.cards.length}, cand ${cand.cards.length} (${count.why})`,
         prod: prod.cards.length,
         cand: cand.cards.length,
       });
@@ -497,14 +624,22 @@ export function diffInventory(
     flag("shipping", "shipping simulation", prod.shipping, cand.shipping);
     flag("rating", "rating / reviews", prod.rating, cand.rating);
     flag("gallery", "gallery images", prod.gallery > 0, cand.gallery > 0);
-    const cv = new Set(cand.variants.map((v) => v.name));
-    for (const v of prod.variants)
-      if (!cv.has(v.name))
+    // By role and how many groups of it, never by the class or name a platform gave the group.
+    const byRole = (inv: PdpInventory) => {
+      const m = new Map<string, number>();
+      for (const v of inv.variants) m.set(v.name, (m.get(v.name) ?? 0) + 1);
+      return m;
+    };
+    const pr = byRole(prod);
+    const cr = byRole(cand);
+    for (const [role, n] of pr)
+      if ((cr.get(role) ?? 0) < n)
         out.push({
           code: "variant-missing",
           severity: "high",
-          message: `variant selector "${v.name}" missing on cand`,
-          prod: v.options,
+          message: `variant selector (${role}) missing on cand: prod ${n} group(s), cand ${cr.get(role) ?? 0}`,
+          prod: n,
+          cand: cr.get(role) ?? 0,
         });
     const cb = new Set(cand.buy);
     const miss = prod.buy.filter((b) => !cb.has(b));

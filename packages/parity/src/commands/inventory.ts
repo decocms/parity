@@ -5,11 +5,14 @@ import {
   diffInventory,
   emptyReason,
   readInventory,
+  unreadablePage,
 } from "../diff/page-inventory.ts";
 import { launchBrowser } from "../engine/browser.ts";
 import type { PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
-import { type LiveArgs, type SideRead, liveSide, unreadable } from "./probe.ts";
+import { runWithConcurrency } from "../util/concurrency.ts";
+import { isLocalhost } from "../util/localhost.ts";
+import { type LiveArgs, type SideRead, liveSide, parseScroll, unreadable } from "./probe.ts";
 
 /**
  * `parity inventory --kind plp|pdp`: what a listing or product page is made of, per side and
@@ -62,28 +65,62 @@ export interface CellReport {
 export function buildCell(
   kind: "plp" | "pdp",
   caps: { prod?: PageCapture; cand?: PageCapture },
-  ordered?: boolean,
+  o: { ordered?: boolean; scrollFull?: boolean } = {},
 ): CellReport {
   const cell: CellReport = { inconclusive: [], findings: [] };
+  const hostOf = (u: string): string[] => {
+    try {
+      return [new URL(u).host];
+    } catch {
+      return [];
+    }
+  };
+  const ownHosts = [
+    ...new Set(
+      [caps.prod, caps.cand].flatMap((c) => (c ? [...hostOf(c.url), ...hostOf(c.finalUrl)] : [])),
+    ),
+  ];
+  const full = { prod: false, cand: false };
   for (const side of ["prod", "cand"] as const) {
     const cap = caps[side];
     if (!cap) continue;
-    const bad = unreadable({ from: "live", url: cap.url, cap, ms: 0 });
-    const inv = bad ? null : readInventory(cap.html ?? "", kind);
+    const bad =
+      unreadable({ from: "live", url: cap.url, cap, ms: 0 }) ??
+      unreadablePage(cap.status, cap.html ?? "");
+    const inv = bad ? null : readInventory(cap.html ?? "", kind, ownHosts);
     const why = bad ?? (inv ? emptyReason(inv) : null);
     if (why) cell.inconclusive.push(`${side}: ${why}`);
-    else if (inv) cell[side] = inv;
+    else if (inv) {
+      cell[side] = inv;
+      // A pager page is the whole page; otherwise only a scroll to the end read the whole grid.
+      full[side] = !!o.scrollFull || (inv.kind === "plp" && inv.pagination.mode === "pager");
+    }
   }
-  if (cell.prod && cell.cand) cell.findings = diffInventory(cell.prod, cell.cand, { ordered });
+  if (cell.prod && cell.cand) {
+    cell.findings = diffInventory(cell.prod, cell.cand, {
+      ordered: o.ordered,
+      prodFull: full.prod,
+      candFull: full.cand,
+      candLocal: !!caps.cand && isLocalhost(caps.cand.finalUrl || caps.cand.url),
+      inconclusive: cell.inconclusive,
+    });
+    const blank = (i: PageInventory) => i.kind === "pdp" && !i.price && i.buy.length === 0;
+    if (blank(cell.prod) && blank(cell.cand))
+      cell.inconclusive.push(
+        "neither side has a price or buy button in the buy-box scope: the read found no product area, not a match",
+      );
+  }
   return cell;
 }
 
 export const exitOf = (cells: CellReport[]): number =>
   cells.some((c) => c.findings.length) ? 1 : cells.some((c) => c.inconclusive.length) ? 2 : 0;
 
-const fail = (message: string, json?: boolean): number => {
+const fail = (message: string, json?: boolean, code?: string): number => {
   console.log(
-    json ? JSON.stringify({ ok: false, exit: 2, error: message }) : `inventory: ${message}`,
+    json
+      ? JSON.stringify({ ok: false, exit: 2, ...(code ? { code } : {}), error: message })
+      : `inventory: ${code ? `${code}: ` : ""}${message}`,
   );
   return 2;
 };
@@ -116,13 +153,8 @@ export async function inventoryCommand(
     if (!r.success) return fail(`--viewports: "${v}" is not mobile, tablet or desktop`, flags.json);
     if (!viewports.includes(r.data)) viewports.push(r.data);
   }
-  const depth = flags.scroll?.match(/^depth:(\d+(?:\.\d+)?)$/);
-  const scroll =
-    flags.scroll === "full"
-      ? { kind: "full" as const }
-      : flags.scroll === "none"
-        ? { kind: "none" as const }
-        : { kind: "depth" as const, n: depth ? Number(depth[1]) : -1 };
+  const scroll = parseScroll(flags.scroll);
+  if ("error" in scroll) return fail(scroll.error, flags.json, "bad_scroll");
   const pages = flags.page
     .split(",")
     .map((p) => p.trim())
@@ -139,25 +171,29 @@ export async function inventoryCommand(
   );
   const browser = await deps.launch();
   const reads = new Map<string, PageCapture>();
+  const errors = new Map<string, string>();
   try {
-    await Promise.all(
-      jobs.map(async (j) => {
-        const r = await deps
-          .live({
-            browser,
-            url: j.url,
-            side: j.side,
-            viewport: j.viewport,
-            scroll,
-            modes: NO_MODES,
-            flags: {},
-            ancestors: 0,
-            steps: [],
-          })
-          .catch((): null => null);
-        if (r) reads.set(`${j.page}|${j.viewport}|${j.side}`, r.cap);
-      }),
-    );
+    // Two contexts at a time: each is a full browser context with a scrolling page, and a
+    // pages x viewports x sides fan-out all at once starves the very sides it is timing.
+    await runWithConcurrency(jobs, 2, async (j) => {
+      const key = `${j.page}|${j.viewport}|${j.side}`;
+      try {
+        const r = await deps.live({
+          browser,
+          url: j.url,
+          side: j.side,
+          viewport: j.viewport,
+          scroll,
+          modes: NO_MODES,
+          flags: {},
+          ancestors: 0,
+          steps: [],
+        });
+        reads.set(key, r.cap);
+      } catch (e) {
+        errors.set(key, e instanceof Error ? e.message : String(e));
+      }
+    });
   } finally {
     await browser.close().catch(() => undefined);
   }
@@ -169,11 +205,13 @@ export async function inventoryCommand(
       const cell = buildCell(
         kind,
         { prod: reads.get(`${page}|${v}|prod`), cand: reads.get(`${page}|${v}|cand`) },
-        flags.ordered,
+        { ordered: flags.ordered, scrollFull: scroll.kind === "full" },
       );
       for (const side of ["prod", "cand"] as const)
         if (flags[side] && !reads.has(`${page}|${v}|${side}`))
-          cell.inconclusive.push(`${side}: no answer`);
+          cell.inconclusive.push(
+            `${side}: no answer${errors.has(`${page}|${v}|${side}`) ? ` (${errors.get(`${page}|${v}|${side}`)})` : ""}`,
+          );
       (cells[page] as Record<string, CellReport>)[v] = cell;
     }
   }
