@@ -241,6 +241,10 @@ program
     "--pages-file <path>",
     'Read paths to compare visually from a text file (one entry per line). Lines starting with # are ignored. Accepts the same "prod->cand" pair syntax as --pages. Overrides --pages when both are present. Same visual-diff/vitals-only scope as --pages — see that flag\'s help. Issue #178.',
   )
+  .option(
+    "--plan-dir <dir>",
+    "Dir holding migration-plan.json (default: ./.parity when it exists). Findings that name a component the plan decided as-is / upgrade / skipped / vanished are counted as accepted: still shown, tagged with the plan's note, out of the defect headline. Never accepts a critical finding or a component with no decision. Issue #541.",
+  )
   .option("--no-visual-diff", "Skip the visual diff capture pass entirely")
   // No-ops since the visual module became deterministic (heatmap engine): there
   // is no LLM verdict left to cache. Kept so existing scripts still parse.

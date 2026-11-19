@@ -14,7 +14,9 @@ import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
 import { describeModuleCounts } from "../checks/lib/counts.ts";
-import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { formatAcceptedSeverities, planDecisionRules } from "../diff/expected-divergence.ts";
+import { loadPlan } from "../migrate/plan.ts";
+import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -188,6 +190,8 @@ export interface RunOptions {
   pages?: string;
   /** Path to a text file with one path per line. Overrides --pages when both are set. */
   pagesFile?: string;
+  /** Dir with `migration-plan.json`; falls back to `./.parity`. Its decided components accept matching findings. */
+  planDir?: string;
   /** Named bundle of defaults. Individual flags still override the preset. */
   preset?: "smoke" | "full" | "ci";
   /**
@@ -866,6 +870,17 @@ async function runCommandInner(
     rc.addToCartConfirmMs = opts.addToCartTimeout;
   }
   const ignore = loadParityIgnore();
+  // Plan decisions (#541). An explicit --plan-dir that holds no plan is an error worth saying; the
+  // implicit ./.parity simply may not exist (a plain `parity run` outside a migration).
+  let planRules: ExpectedDivergence[] = [];
+  try {
+    const plan = loadPlan(resolve(opts.planDir ?? ".parity"));
+    if (plan) planRules = planDecisionRules(plan);
+    else if (opts.planDir)
+      console.error(chalk.yellow(`  --plan-dir: no migration-plan.json in ${opts.planDir}`));
+  } catch (err) {
+    console.error(chalk.yellow(`  plan decisions not read: ${(err as Error).message}`));
+  }
 
   if (isLlmAvailable()) {
     console.log(chalk.dim(`  llm: ${providerLabel()}`));
@@ -1890,7 +1905,7 @@ async function runCommandInner(
       remainingIssues,
       moduleVerdicts,
       verdict: scored,
-    } = scoreChecks(checks, ignore, checkCtx);
+    } = scoreChecks(checks, ignore, checkCtx, planRules);
     // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
     // measured run, so what shipped was the fallback — a bare severity sort that listed one
     // finding ten times. The grouping the report already uses ranks by root cause in
