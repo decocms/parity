@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readJson, readJsonl, runDir } from "../src/engine/io.ts";
+import { acquireLock } from "../src/engine/lock.ts";
 import { load, plan, rollback, transform, verify } from "../src/engine/pipeline.ts";
 import type { Catalog, Ctx, Op } from "../src/modules.ts";
 import { category, memorySource, memoryTarget, product } from "./helpers/memory.ts";
@@ -132,5 +133,62 @@ describe("pipeline", () => {
 
   it("an empty catalog fails transform instead of planning nothing", async () => {
     await expect(transform(memorySource(() => catalog([])), sctx("r1"))).rejects.toThrow(/no product/);
+  });
+
+  describe("write guards", () => {
+    const onStore = (t: ReturnType<typeof memoryTarget>, store: string) => ({
+      ...t.target,
+      open: (c: Ctx) => ({ ...t.target.open(c), store }),
+    });
+    const locks = () => readdirSync(join(".parity", "catalog", "locks"));
+
+    it("refuses to write when the store differs from the one the plan was made for", async () => {
+      const t = memoryTarget();
+      await cycle("g1", catalog(), t);
+      const writes = t.writes.length;
+      expect(writes).toBeGreaterThan(0); // floor: the first cycle really wrote
+      await expect(load(onStore(t, "memory:2"), ctx("g1"))).rejects.toThrow(/refusing to write/);
+      expect(t.writes.length).toBe(writes);
+    });
+
+    it("a load on the planned store still works and releases its lock", async () => {
+      const t = memoryTarget();
+      await cycle("g2", catalog(), t);
+      expect(locks()).toEqual([]);
+    });
+
+    it("a live lock blocks a second writer on the same store", async () => {
+      const t = memoryTarget();
+      await transform(
+        memorySource(() => catalog()),
+        sctx("g3"),
+      );
+      await plan(t.target, ctx("g3"));
+      const release = acquireLock("memory", "memory:1");
+      await expect(load(t.target, ctx("g3"))).rejects.toThrow(/holds the lock/);
+      expect(t.writes).toEqual([]);
+      release();
+      await load(t.target, ctx("g3"));
+      expect(t.writes.length).toBeGreaterThan(0);
+    });
+
+    it("a different store is not blocked", () => {
+      const a = acquireLock("memory", "memory:1");
+      const b = acquireLock("memory", "memory:2");
+      a();
+      b();
+    });
+
+    it("takes over a lock held by a dead pid and one past its TTL", () => {
+      const file = () =>
+        join(".parity", "catalog", "locks", `${encodeURIComponent("memory-memory:1")}.lock`);
+      acquireLock("memory", "memory:1");
+      writeFileSync(file(), JSON.stringify({ pid: 2 ** 22 + 12345, ts: Date.now() }));
+      acquireLock("memory", "memory:1")(); // dead pid
+      expect(existsSync(file())).toBe(false);
+      writeFileSync(file(), JSON.stringify({ pid: process.pid, ts: 0 }));
+      acquireLock("memory", "memory:1")(); // alive but past the TTL
+      expect(existsSync(file())).toBe(false);
+    });
   });
 });
