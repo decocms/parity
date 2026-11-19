@@ -69,24 +69,33 @@ async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): 
 
 export async function queueSync(
   dirIn: string,
-  opts: { dryRun?: boolean } = {},
+  opts: { dryRun?: boolean; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void } = {},
 ): Promise<QueueChange[]> {
   const dir = resolve(dirIn);
   const file = join(dir, "migration.json");
-  const read = () => JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] };
+  // A dry run links in memory only: it has to report (and derive lanes from) the links a real run would write.
+  let draft: { queue?: unknown[] } | undefined;
+  const read = () => draft ?? (JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] });
   const ctx = prCtx(dir);
   // Link first: a PR opened by `runner` carries its card only in the title, so a card with no `pr`
   // would never be looked at below. The listing is the only gh call that can see a PR nobody recorded.
   const since = runStart(dir);
-  const listed = opts.dryRun || !since ? [] : await listRunPrs(ctx, since);
+  const listed = !since ? [] : await listRunPrs(ctx, since);
   const linkedNow: Array<{ card: string; pr: number; via: string }> = [];
   if (listed.length) {
     const cur = read();
+    const q = Array.isArray(cur.queue) ? cur.queue : [];
+    // Eligible = unlinked when the pass began: a card named by CHECK-ZERO-4/6/7 collects all three.
+    const only = new Set(q.flatMap((r) => (r && typeof r === "object" && !String((r as { pr?: unknown }).pr ?? "").trim() ? [String((r as { id?: unknown }).id)] : [])));
     for (const p of listed)
       if (p.number && (p.title || p.headRefName))
-        for (const l of linkPrCards(Array.isArray(cur.queue) ? cur.queue : [], { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, onlyUnlinked: true }))
+        for (const l of linkPrCards(q, { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, only }))
           linkedNow.push({ ...l, pr: p.number });
-    if (linkedNow.length) writeAtomic(file, cur);
+    if (linkedNow.length) {
+      if (opts.dryRun) draft = cur;
+      else writeAtomic(file, cur);
+      opts.onLinks?.(linkedNow);
+    }
   }
   const first = read();
   const all = (Array.isArray(first.queue) ? first.queue : []).flatMap((r) =>
@@ -163,16 +172,19 @@ export async function queueSync(
 
 export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> {
   let changes: QueueChange[];
+  let links: Array<{ card: string; pr: number; via: string }> = [];
   try {
-    changes = await queueSync(opts.dir, { dryRun: opts.dryRun });
+    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onLinks: (l) => { links = l; } });
   } catch (e) {
     console.error(chalk.red(`queue sync: ${(e as Error).message}`));
     return 1;
   }
-  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes }, null, 2));
-  else if (!changes.length) console.log("queue in step with GitHub");
-  else
+  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links }, null, 2));
+  else if (!changes.length && !links.length) console.log("queue in step with GitHub");
+  else {
+    for (const l of links) console.log(`${l.card}  linked PR ${l.pr}  (${l.via})`);
     for (const c of changes)
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
+  }
   return 0;
 }

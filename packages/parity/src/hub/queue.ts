@@ -146,12 +146,12 @@ export function prNumbers(pr: string | undefined, repo?: string): number[] {
  * equal to an id is an exact hit; only with no exact card does the longest id that is a prefix at a hyphen
  * boundary match (title CHECK-ZERO-4, no such card, card CHECK-ZERO), and `via` says so. An id needs a
  * digit or hyphen: a bare-word card ("A", "home") would match ordinary prose. Mutates `queue` rows;
- * `onlyUnlinked` leaves a card that already carries a PR alone. Mirrored in hooks/lib/queue-ops.mjs.
+ * `only` (queue sync: the ids that had no PR when the pass began) leaves every other card alone, while an eligible card still collects all its PRs. Mirrored in hooks/lib/queue-ops.mjs.
  */
 export function linkPrCards(
   queue: unknown[],
   pr: { number: number; title?: string; headRefName?: string },
-  opts: { repo?: string; onlyUnlinked?: boolean } = {},
+  opts: { repo?: string; only?: ReadonlySet<string> } = {},
 ): Array<{ card: string; via: string }> {
   const rows = queue.filter(
     (o): o is Record<string, unknown> =>
@@ -175,7 +175,7 @@ export function linkPrCards(
     if (!via) return;
     const raw = String(o.pr ?? "").trim();
     const own = prNumbers(raw, opts.repo);
-    if (own.includes(pr.number) || (raw && !own.length) || (opts.onlyUnlinked && raw)) return;
+    if (own.includes(pr.number) || (raw && !own.length) || (opts.only && !opts.only.has(String(o.id)))) return;
     o.pr = [...own, pr.number].join(",");
     linked.push({ card: String(o.id), via });
   });
