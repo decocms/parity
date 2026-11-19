@@ -51,6 +51,7 @@ import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
+import { summaryCommand } from "./commands/summary.ts";
 import { extractCommand } from "./commands/extract.ts";
 import { fixCommand } from "./commands/fix.ts";
 import { gateCommand } from "./commands/gate.ts";
@@ -1788,6 +1789,20 @@ program
       setLlmLanguage("pt");
     }
     process.exit(await explainCommand(runId, issueId, opts.output));
+  });
+
+program
+  .command("summary")
+  .argument("<runId>", "Run ID")
+  .description(
+    "A run's measurement in a few lines, so nobody reads report.json: verdict and score, severity counts, issues per check, the top root causes (id, severity, check, count, one line) and, with --vs, the delta against another run by issue id (fixed / new / persisting; the score delta only between runs of the same score formula). An inconclusive run prints no score and exits 2. Exit 0 summary printed, 2 run not found or inconclusive.",
+  )
+  .option("--output <dir>", "Output directory", "./parity-output")
+  .option("--vs <runId>", "Previous run to compare against")
+  .option("--limit <n>", "Top issues to list", (v) => Number.parseInt(v, 10), 10)
+  .option("--json", "Emit JSON", false)
+  .action((runId, opts) => {
+    process.exit(summaryCommand(runId, opts));
   });
 
 program

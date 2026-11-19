@@ -82,7 +82,7 @@ need the production recording to hold them: make it with
 `--record <dir> --flows purchase-journey,plp,pdp,search`. A recording made before `search` joined
 the list does not hold it, and the closing run then reads `inconclusive` (a requested flow judged
 nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
-Extract `score` from report JSON (`parity-output/runs/<id>/report.json`).
+Read the result with `parity summary <id> --json [--vs <previous id>]` (score, verdict, top issues, delta), never by opening `report.json`.
 Update `parity.lastScore`.
 
 ### Source: perf regression — always
