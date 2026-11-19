@@ -6,6 +6,7 @@ import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progr
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
 import { GoLive } from "./hub-golive.tsx";
+import { MilestonesPanel, TimePanel } from "./hub-time.tsx";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
   running: { label: "RUNNING", ring: "border-success/40", dot: "bg-success animate-pulse" },
@@ -185,6 +186,9 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
     <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4">
       <StatusCard hub={hub} />
       <GoLive hub={hub} onRefresh={onRefresh} onOpen={onOpen} />
+
+      <MilestonesPanel hub={hub} />
+      <TimePanel hub={hub} />
 
       <Section title="Where the run is" right={s?.phase ? `phase ${s.phase}` : undefined}>
         <LoopPanel loop={hub.loop} phase={s?.phase} />

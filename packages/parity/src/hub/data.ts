@@ -110,7 +110,7 @@ export interface RunState {
   /** For `waiting`: the agent the turn is waiting on. */
   waitingFor?: { agent: string; task: string; ageMin: number };
   /** Halts still open (`halt-start` with no `halt-end`), in plain words. Absent when none. */
-  halts?: { reason: string; sinceMin: number; sentence: string }[];
+  halts?: { reason: string; sinceMin: number; sentence: string; resetAt?: string }[];
 }
 
 const HALT_SENTENCES: Record<string, string> = {
@@ -159,6 +159,7 @@ export function runState(events: MigrationEvent[], now = Date.now()): RunState {
     reason: h.reason,
     sinceMin: Math.max(0, Math.round((now - h.startMs) / 60000)),
     sentence: `${HALT_SENTENCES[h.reason] ?? h.reason}${h.resetAt ? ` until ${h.resetAt}` : ""}`,
+    ...(h.resetAt ? { resetAt: h.resetAt } : {}),
   }));
   return halts.length ? { ...state, halts } : state;
 }

@@ -24,10 +24,15 @@ describe("cockpit bridge source", () => {
       ["/api/events", "EVENTS_TAIL"],
       ["/api/card?name=Header", "COMPONENT_CARD"],
       ["/api/rounds/round-3.md", "ROUNDS"],
+      ["/api/time", "TIME"],
+      ["/api/time?round=2", "TIME"],
+      ["/api/milestones", "MILESTONES"],
+      ["/api/capacity", "CAPACITY"],
     ];
     expect(routes.length).toBeGreaterThan(5); // floor
     for (const [path, tool] of routes) expect(routeToTool(path)?.name).toBe(tool);
     expect(routeToTool("/api/card?name=Header")?.args).toEqual({ name: "Header" });
+    expect(routeToTool("/api/time?round=2")?.args).toEqual({ round: 2 });
     expect(routeToTool("/api/shot")).toBeNull();
   });
 

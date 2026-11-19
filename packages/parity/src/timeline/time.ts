@@ -159,6 +159,22 @@ const median = (s: number[]) => {
 };
 const p90 = (s: number[]) => s[Math.max(0, Math.ceil(s.length * 0.9) - 1)] as number;
 
+/** Length of the union of the runs' [start, end] intervals inside [from, to]; unfinished runs have no end and count 0. */
+function unionMs(runs: Run[], from: number, to: number): number {
+  const ivs = runs
+    .filter((r) => r.durationMs !== undefined)
+    .map((r) => [Math.max(from, r.startMs), Math.min(to, r.startMs + (r.durationMs as number))] as const)
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const [a, b] of ivs) {
+    total += Math.max(0, b - Math.max(a, end));
+    end = Math.max(end, b);
+  }
+  return total;
+}
+
 export interface TimeUsage {
   runs: Map<string, TranscriptUsage | null>;
   orchestrator?: TranscriptUsage | null;
@@ -330,7 +346,14 @@ export function computeTime(
       activeMs: v.wall - v.halted,
       haltMs: { totalMs: v.halted, byReason: v.halt },
     })),
-    rounds: spans.map((s) => ({ round: s.round, from: s.from, ...slice(halts, s.from, s.to) })),
+    rounds: spans.map((s) => ({
+      round: s.round,
+      from: s.from,
+      ...slice(halts, s.from, s.to),
+      // Wall time with at least one agent running (union, clipped to the round): active minus this is
+      // the orchestrator's own overhead, which the milestone estimate adds once per round.
+      agentWallMs: unionMs(runs, s.from, s.to),
+    })),
     work,
     agentsUnfinished: unfinished,
     tokens,

@@ -160,6 +160,25 @@ tool `SITE_FLEET_LIST`); otherwise the wizard says it is off. **Web** is a guess
 hostname is normalised; a brand name probes `www.<brand>.com.br` and `www.<brand>.com` and offers
 the hosts that answer with the page title, labelled as a guess.
 
+## Time, milestones and machine capacity
+
+The Overview carries two panels and one sentence (all read-only, all also MCP tools so the MCP App shows them):
+
+- **Tempo da migração** (`GET /api/time`, `TIME`): wall time, effective time, and stopped time by reason, a timeline bar with the
+  halts greyed and labelled, "sem paradas teria levado X" (= effective time) and hours per round. An open halt (`runState.halts`,
+  with `resetAt` for a usage limit) is a banner: "parado agora: <motivo> ha Xmin". A stop nobody recorded shows as "sem registro"
+  and is never counted as work.
+- **Marcos** (`GET /api/milestones`, `MILESTONES`): one tile per milestone with the component %, pages the plan could not resolve,
+  readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
+  The estimate is remaining work (components not started, differing or unmeasured, plus open cards with no component) times the
+  median / p90 work time per agent kind measured in THIS migration by `parity time`, in batches of `slots`, plus the median
+  per-round overhead (`rounds[].activeMs - agentWallMs`). Fewer than 10 timed agent runs: "sem dados suficientes: N de 10", never a
+  number. A kind with fewer than 3 runs borrows the pooled figure and says so. Ceiling: one migration's own history
+  (`src/hub/estimate.ts`).
+- **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
+  RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
+  while agents are already loading it is a true answer, and the estimate then assumes one at a time.
+
 ## What it can change
 
 Two appends, one screenshot and (behind the admin token) a launch or a design upload, nothing else:
