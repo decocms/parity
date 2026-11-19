@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -45,6 +45,8 @@ export interface WatchDeps {
   now(): number;
   /** Start a detached `parity queue sync` (lock-guarded); absent = never sync from this step. */
   launchSync?(dir: string): boolean;
+  /** Start the restart command detached; absent = never restart from this step. */
+  restart?(cmd: string, cwd: string): void;
 }
 
 export interface WatchOptions {
@@ -53,6 +55,10 @@ export interface WatchOptions {
   tmux?: string;
   json?: boolean;
   boot?: boolean;
+  /** Command that restarts the session; also read from `watch.json` `restartCmd`. Opt-in. */
+  restartCmd?: string;
+  /** Minutes a crash halt must be open before restarting (default 5); also `watch.json` `restartAfter`. */
+  restartAfter?: number | string;
 }
 
 export interface WatchResult {
@@ -76,6 +82,8 @@ const LIMIT_SCREEN = /usage limit reached|limit resets/i;
 const AUTH_ERROR = /not logged in|please run \/login|invalid api key|oauth token/i;
 
 interface WatchFile {
+  restartCmd?: string;
+  restartAfter?: number;
   lastHeartbeat?: number;
   bootAt?: number;
 }
@@ -92,7 +100,18 @@ const realDeps: WatchDeps = {
   uptimeMs: () => uptime() * 1000,
   now: () => Date.now(),
   launchSync: (dir) => launchQueueSync(dir),
+  restart: (cmd, cwd) => {
+    const c = spawn(cmd, { cwd, shell: true, detached: true, stdio: "ignore" });
+    c.on("error", () => {}); // a missing script must not crash the watcher; the halt stays open and backs off
+    c.unref();
+  },
 };
+
+/** First retry waits this long after the previous attempt; doubles per attempt on the same halt. */
+export const RESTART_BACKOFF_MS = 15 * 60 * 1000;
+/** Attempts on one crash halt before watch stops and says so. */
+export const RESTART_MAX_ATTEMPTS = 4;
+export const RESTART_GAVE_UP = "restart gave up";
 
 /** The queue catches up with GitHub at least this often, whether or not the orchestrator's Stop ever fires. */
 export const SYNC_EVERY_MS = 5 * 60 * 1000;
@@ -238,6 +257,32 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
       );
   }
 
+  // Opt-in restart of a dead session. Attempts are counted from the log (session-restart events
+  // after this crash halt opened), so the backoff survives watch.json being deleted and a halt that
+  // closes (heartbeat resumed) starts the count over.
+  const tryRestart = (cmd: string, afterMin: number) => {
+    const log = readEvents(dir);
+    const halts = openHalts(log);
+    // usage-limit / waiting-owner stop the run on purpose; frozen is the operator's hand on the brake.
+    if (existsSync(join(dir, "frozen")) || halts.some((h) => h.reason === "usage-limit" || h.reason === "waiting-owner"))
+      return;
+    const crash = halts.find((h) => h.reason === "crash");
+    if (!crash || crash.detail === RESTART_GAVE_UP) return;
+    if (now - crash.startMs < (Number.isFinite(afterMin) ? afterMin : 5) * 60_000) return;
+    const tries = log.slice(crash.idx + 1).filter((e) => e.type === "session-restart");
+    const last = Date.parse(String(tries.at(-1)?.ts)) || 0;
+    if (tries.length && now - last < RESTART_BACKOFF_MS * 2 ** (tries.length - 1)) return;
+    if (tries.length >= RESTART_MAX_ATTEMPTS) {
+      endHalt(dir, crash, RESTART_GAVE_UP);
+      startHalt(dir, "crash", { detail: RESTART_GAVE_UP, since: crash.startMs });
+      note("restart gave up");
+      return;
+    }
+    deps.restart?.(cmd, target);
+    emitEvent(dir, "session-restart", { by: "watch", attempt: tries.length + 1 });
+    note(`session restart ${tries.length + 1} started`);
+  };
+
   res.live = deps.live(target);
   const before = readEvents(dir);
 
@@ -301,6 +346,8 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   } else if (phase !== undefined && phase !== "done") {
     const explained = openHalts(readEvents(dir)).some((h) => EXPLAINS_ABSENCE.includes(h.reason));
     if (!explained) open("crash", `no claude session in ${target}, phase ${phase}`);
+    const cmd = opts.restartCmd ?? w.restartCmd;
+    if (cmd && deps.restart) tryRestart(cmd, Number(opts.restartAfter ?? w.restartAfter ?? 5));
   }
 
   // A busy run's Stop hook almost never fires; this does not depend on the session. `syncedAt` is

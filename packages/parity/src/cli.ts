@@ -1216,6 +1216,8 @@ program
   .option("--target <dir>", "Directory a live session's cwd must be in or under (default: parent of --dir)")
   .option("--tmux <session>", "tmux session to read for login errors")
   .option("--boot", "This run is the first after a boot", false)
+  .option("--restart-cmd <path>", "Run this (detached) when a crash halt has been open --restart-after minutes; also `restartCmd` in watch.json")
+  .option("--restart-after <min>", "Minutes a crash halt must be open before --restart-cmd runs (default 5)")
   .option("--json", "Emit the step's result as JSON", false)
   .action((opts) => {
     process.exit(watchCommand(opts));
