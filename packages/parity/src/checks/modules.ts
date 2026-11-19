@@ -53,6 +53,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "pdp-breadcrumbs",
       "plp-sorting",
       "plp-controls",
+      "datalayer-diff",
       "spa-navigation-flow",
       "serverfn-hover-flood",
       "serverfn-error-body",

@@ -19,6 +19,8 @@ function makeMockContext(): {
 
   const ctx: Record<string, unknown> = {
     addInitScript: vi.fn().mockResolvedValue(undefined),
+    exposeBinding: vi.fn().mockResolvedValue(undefined),
+    route: vi.fn().mockResolvedValue(undefined),
     addCookies: vi.fn().mockResolvedValue(undefined),
     tracing: { start: vi.fn().mockResolvedValue(undefined) },
     newCDPSession,
