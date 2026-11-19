@@ -63,8 +63,14 @@ git or long commands.
   it later with one runner call, between other work. A subagent watching a
   30-60 min import spends its whole context on progress lines.
 
-The `PreToolUse` hook denies the first two on any thread during an active
-migration, subagents included; the third is on you.
+- **No symlinked `node_modules`, no kill by name or port.** Each worktree runs
+  its own `bun install`; a server is stopped by the pid its starter recorded
+  (`$!`, a pidfile), never `pkill`/`killall`/`kill $(lsof ...)`. `runner` stays
+  command-only: it edits nothing and creates no repo. `reviewer` fails a diff
+  that adds a symlink or a `node_modules` path.
+
+The `PreToolUse` hook denies the first two and the kill-by-name rule on any thread during an active
+migration, subagents included; the rest is on you.
 
 ## Where the truth is
 

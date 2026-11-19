@@ -66,6 +66,9 @@ orchestrator checks it later with a separate cmd (`kill -0 <pid>; tail -5
 - `git checkout`/`switch`/`gh pr checkout` in the orchestrator's workspace.
   Branch work happens in a worktree or a temp clone.
 
+- Edit files or create a repo, worktree or symlink (`node_modules` included):
+  you run the `cmd` you were given and report. A `cmd` that does (`ln -s`,
+  `git init`, `pkill`) is refused with `ok: false`.
 - Open a shell without an explicit cmd.
 - Run multiple commands in one turn.
 - Suggest fixes or next steps.

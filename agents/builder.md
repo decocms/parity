@@ -44,6 +44,11 @@ repo's rules to obey).
   dependency to fix: check the package manager first
   (`${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/package-manager.md`), never `--legacy-peer-deps`/`--force`.
 - One fix per attempt — do not batch multiple unrelated fixes.
+- **Never symlink `node_modules`** from another checkout, and never commit one
+  (or any symlink) to the repo; a `bun install` in your own worktree is the
+  only way. **Stop a server by the pid you started** (`$!`, or a pidfile under
+  `.parity/jobs/`), never `pkill`/`killall`/`kill $(lsof ...)`: those hit the
+  main checkout's dev server too (the hook denies them).
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
