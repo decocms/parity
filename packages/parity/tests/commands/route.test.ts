@@ -81,7 +81,7 @@ describe("parity route check", () => {
       );
     const logged = vi.spyOn(console, "log").mockImplementation(() => {});
     const go = () => {
-      const code = routeCheckCommand({ dir: tmp.path, pr: "120", diffFiles: f, json: true, prInfo: { title: "fwup V8-STALE-CHUNK: reload", headRefName: "fwup/v8-stale-chunk" } });
+      const code = routeCheckCommand({ dir: tmp.path, pr: "120", diffFiles: f, json: true, headCommittedAt: "2026-11-17T00:00:00Z", prInfo: { title: "fwup V8-STALE-CHUNK: reload", headRefName: "fwup/v8-stale-chunk" } });
       return { code, out: JSON.parse(String(logged.mock.calls.at(-1)?.[0])) };
     };
     stops(["fixer", "qa"]);
