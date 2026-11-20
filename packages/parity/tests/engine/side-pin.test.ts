@@ -76,6 +76,8 @@ describe("a pin reaches the browser context and plain requests", () => {
       addCookies: vi.fn().mockResolvedValue(undefined),
       tracing: { start: vi.fn() },
       newPage: vi.fn(),
+      on: vi.fn(),
+      pages: () => [],
     } as unknown as BrowserContext;
     const browserNewContext = vi.fn().mockResolvedValue(ctx);
     const p = pin();
@@ -99,6 +101,8 @@ describe("a pin reaches the browser context and plain requests", () => {
         if (!("bypassCSP" in options)) {
           warmOptions.push(options);
           return {
+            on: () => undefined,
+            pages: () => [],
             addCookies: async () => undefined,
             newPage: async () => ({ goto: async () => null, waitForLoadState: async () => undefined }),
             close: async () => undefined,
@@ -110,6 +114,9 @@ describe("a pin reaches the browser context and plain requests", () => {
           route: vi.fn().mockResolvedValue(undefined),
           addCookies: async () => undefined,
           browser: () => browser,
+          on: () => undefined,
+          pages: () => [],
+          newPage: async () => undefined,
           cookies: async () => [],
         };
       }),

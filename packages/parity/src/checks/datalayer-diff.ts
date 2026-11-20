@@ -81,7 +81,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
       const prodFlow = findFlow(ctx.prodFlows, flowName, viewport);
       const candFlow = findFlow(ctx.candFlows, flowName, viewport);
       if (!prodFlow || !candFlow) continue;
-      if (!prodFlow.steps?.length) {
+      if (!prodFlow.steps?.length || prodFlow.dataLayerCovered === false) {
         notCovered.add(flowName);
         continue;
       }

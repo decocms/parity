@@ -52,8 +52,8 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
   const deadlineMs = FLOW_DEADLINE_MS[flow];
   // Attach the dataLayer pushes seen between a step's start and end events to the step of that
   // name once the flow ended (`runFlow`, after a flush). Wrapping `onStep` avoids touching the 27 sites that build StepCapture.
-  // Installed here, not in `newContext`: its `context.route()` disables the HTTP cache, which
-  // only the flow context may pay for.
+  // Installed here, not in `newContext`: only the flow context records pushes (the collector sink
+  // is in `newContext`, for every context).
   await installDataLayerRecorder(flowCtx.ctx).catch(() => undefined);
   const dl = trackStepDataLayer(flowCtx.ctx);
   const userOnStep = flowCtx.onStep;
@@ -157,8 +157,10 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cleanup: Promise<unknown> = Promise.resolve();
+  let timedOut = false;
   const timeoutPromise = new Promise<FlowCapture>((resolve) => {
     timer = setTimeout(() => {
+      timedOut = true;
       const pages = ctx.ctx.pages();
       // Seal the timeout result FIRST, synchronously. Closing pages
       // makes any in-flight Playwright op inside `inner()` reject with
@@ -201,8 +203,12 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
   try {
     const result = await Promise.race([innerPromise, timeoutPromise]);
     await cleanup;
-    await dl.flush();
+    // Skipped on the timeout path: its pages were just closed, so there is nothing to scan.
+    if (!timedOut) await dl.flush();
     dl.attach(result.steps ?? []);
+    // A flow that returns steps but never emitted a step event (plp) has no windows to attribute
+    // pushes to: say so, so the check names it instead of counting it as "nothing pushed".
+    if (result.steps?.length && !dl.covered) result.dataLayerCovered = false;
     return result;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
