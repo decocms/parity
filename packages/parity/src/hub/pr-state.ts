@@ -22,6 +22,8 @@ export interface PrInfo {
   checks?: { pass: number; fail: number; pending: number };
   mergedAt?: string;
   mergeSha?: string;
+  /** Written by the merge/close hook from a few fields: settled, but the hub refetches the full ones once. */
+  partial?: boolean;
 }
 
 export interface PrCtx {
@@ -67,12 +69,27 @@ const cache = new Map<string, { at: number; info: PrInfo }>();
  */
 type DiskCache = { syncedAt?: number; syncFail?: { exit: number; at: number; streak: number }; prs?: Record<string, { at: number; info: PrInfo }> };
 export const prStatePath = (dir: string) => join(dir, "pr-state.json");
-export const readDiskCache = (dir: string): DiskCache => readJson<DiskCache>(prStatePath(dir)) ?? {};
+/** Parsed file per (inode, mtime, size): a board poll asks per PR, and re-parsing the whole file each time was the cost. Readers must not mutate the result. */
+const parsed = new Map<string, { k: string; c: DiskCache }>();
+export const readDiskCache = (dir: string): DiskCache => {
+  const f = prStatePath(dir);
+  try {
+    const st = statSync(f);
+    const k = `${st.ino}:${st.mtimeMs}:${st.size}`;
+    const hit = parsed.get(f);
+    if (hit?.k === k) return hit.c;
+    const c = readJson<DiskCache>(f) ?? {};
+    parsed.set(f, { k, c });
+    return c;
+  } catch {
+    return {};
+  }
+};
 export function patchDiskCache(dir: string, f: (c: DiskCache) => void): void {
   try {
     // Under the write lock (dir-lock.ts): the detached sync and the queue hooks write this file too.
     withWriteLock(dir, () => {
-      const c = readDiskCache(dir);
+      const c = readJson<DiskCache>(prStatePath(dir)) ?? {}; // a fresh copy: `f` mutates it
       f(c);
       const tmp = `${prStatePath(dir)}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(c));
@@ -113,14 +130,20 @@ const fromDisk = (ctx: PrCtx, n: number) => {
   const e = ctx.dir ? readDiskCache(ctx.dir).prs?.[String(n)] : undefined;
   return e?.info?.state && typeof e.at === "number" ? e : undefined;
 };
-/** A cached state is usable until it is stale; merged/closed never are. */
-const fresh = (e: { at: number; info: PrInfo }) => settled(e.info) || Date.now() - e.at <= TTL_MS;
+/** A cached state is usable until it is stale; merged/closed never are, unless the hook wrote them `partial` (then they age like an open one, until a full fetch replaces them). */
+const fresh = (e: { at: number; info: PrInfo }) => (settled(e.info) && !e.info.partial) || Date.now() - e.at <= TTL_MS;
 /** Memory first, then disk (which another process may have filled); a usable disk hit is adopted. */
 function lookup(ctx: PrCtx, n: number) {
   const k = key(ctx, n);
   const mem = cache.get(k);
-  if (mem && fresh(mem)) return mem;
   const disk = fromDisk(ctx, n);
+  // A settled state on disk (the hook saw the merge) beats an in-memory open/unknown: a PR does not reopen, and
+  // memory is only older news. A partial one is not adopted into memory, so the full fetch it triggers still runs.
+  if (disk && settled(disk.info) && !(mem && settled(mem.info))) {
+    if (!disk.info.partial) cache.set(k, disk);
+    return disk.info.partial ? { at: Math.max(disk.at, mem?.at ?? 0), info: disk.info } : disk;
+  }
+  if (mem && fresh(mem)) return mem;
   if (disk && fresh(disk)) {
     cache.set(k, disk);
     return disk;
@@ -161,7 +184,17 @@ export function parseGhPr(n: number, raw: unknown): PrInfo {
 
 const key = (ctx: PrCtx, n: number) => `${ctx.repo ?? ctx.cwd ?? ""}#${n}`;
 
-function refresh(ctx: PrCtx, n: number): Promise<void> {
+/** Answers of one batch of lookups, written to disk together once the batch ends (`warmPrs`). */
+type Batch = { infos: PrInfo[]; closed: boolean };
+const store = (ctx: PrCtx, infos: PrInfo[]) => {
+  if (!ctx.dir || ctx.readOnly || !infos.length) return;
+  const at = Date.now();
+  patchDiskCache(ctx.dir, (c) => {
+    for (const info of infos) c.prs = { ...c.prs, [String(info.number)]: { at, info } };
+  });
+};
+
+function refresh(ctx: PrCtx, n: number, batch?: Batch): Promise<void> {
   const k = key(ctx, n);
   const running = inflight.get(k);
   if (running) return running;
@@ -169,10 +202,9 @@ function refresh(ctx: PrCtx, n: number): Promise<void> {
     .then((out) => {
       const info = parseGhPr(n, JSON.parse(out));
       cache.set(k, { at: Date.now(), info });
-      if (ctx.dir && !ctx.readOnly && info.state !== "unknown")
-        patchDiskCache(ctx.dir, (c) => {
-          c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info } };
-        });
+      if (info.state === "unknown") return;
+      if (batch && !batch.closed) batch.infos.push(info);
+      else store(ctx, [info]);
     })
     .catch(() => {
       // Keep the last known value; stamp the time so a dead `gh` is retried every TTL, not every poll.
@@ -207,11 +239,22 @@ export function peekPr(ctx: PrCtx, n: number): PrInfo {
   return hit?.info ?? { number: n, state: "unknown" };
 }
 
-/** Like `peekPr`, but waits (bounded) for a first answer: the card detail is one PR, the board is many. */
-export async function warmPr(ctx: PrCtx, n: number): Promise<void> {
-  const hit = lookup(ctx, n);
-  if (hit && fresh(hit)) return;
-  await Promise.race([refresh(ctx, n), new Promise((r) => setTimeout(r, WARM_MAX_MS))]);
+/**
+ * Like `peekPr`, but waits (bounded) for a first answer of every PR: the card detail is one, the board is many.
+ * The answers reach pr-state.json in ONE write (one lock, one rewrite), not one per PR; an answer that lands
+ * after the bound is written on its own.
+ */
+export async function warmPrs(ctx: PrCtx, ns: number[]): Promise<void> {
+  const batch: Batch = { infos: [], closed: false };
+  const timeout = new Promise((r) => setTimeout(r, WARM_MAX_MS));
+  await Promise.all(
+    [...new Set(ns)].map((n) => {
+      const hit = lookup(ctx, n);
+      return hit && fresh(hit) ? undefined : Promise.race([refresh(ctx, n, batch), timeout]);
+    }),
+  );
+  batch.closed = true;
+  store(ctx, batch.infos);
 }
 
 /** Target repo and checkout of the migration, from `migration.json` (`target.repo`, `target.dir`). */

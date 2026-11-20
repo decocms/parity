@@ -36,7 +36,10 @@ function cacheSettled(parityDir, n, v) {
       let c = {};
       try { c = JSON.parse(readFileSync(file, "utf8")); } catch { /* none yet */ }
       const state = v.mergedAt || String(v.state).toUpperCase() === "MERGED" ? "merged" : "closed";
-      c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}), ...(v.title ? { title: v.title } : {}), ...(v.headRefName ? { headRefName: v.headRefName } : {}) } } };
+      // Settled entries are permanent in the reader, and this view carries only a few fields: an entry that already
+      // says the same is richer, keep it; otherwise write ours `partial` so the hub refetches the full fields once.
+      if (c.prs?.[String(n)]?.info?.state === state && !c.prs[String(n)].info.partial) return;
+      c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, partial: true, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}), ...(v.title ? { title: v.title } : {}), ...(v.headRefName ? { headRefName: v.headRefName } : {}) } } };
       writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(c));
       renameSync(`${file}.${process.pid}.tmp`, file);
     });
@@ -60,8 +63,10 @@ function main() {
   const targetRepo = typeof target === "string" && target ? target : undefined;
   const cwd = (cdPath && resolve(cdPath)) || input.cwd || process.cwd();
   const ops = candidates.filter((o) => {
-    // A PR of some other repo is not this migration's.
-    if (o.repo && targetRepo && o.repo.toLowerCase() !== targetRepo.toLowerCase()) return false;
+    // A PR of some other repo is not this migration's. With no target.repo to compare against, a merge/close that
+    // names a repo explicitly cannot be shown to be ours: leave it to `parity queue sync`. (pr-state.json is keyed by
+    // number alone, which is safe because only this migration's repo ever reaches cacheSettled.)
+    if (o.repo && (targetRepo ? o.repo.toLowerCase() !== targetRepo.toLowerCase() : o.op !== "create")) return false;
     const v = view(o.n, o.repo ?? targetRepo, cwd);
     const ok = confirms(o, v);
     o.view = v;

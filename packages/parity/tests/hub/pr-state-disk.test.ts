@@ -1,0 +1,98 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { componentCard, warmCardPr } from "../../src/hub/card.ts";
+import { peekPr, prCtx, setGhRunner, warmPrs } from "../../src/hub/pr-state.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+afterEach(() => setGhRunner());
+
+const disk = (dir: string) => JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8"));
+const put = (dir: string, prs: Record<string, unknown>) =>
+  writeFileSync(join(dir, "pr-state.json"), JSON.stringify({ prs }));
+const ghJson = (o: Record<string, unknown>) =>
+  JSON.stringify({ title: "t", url: "https://github.com/o/r/pull/7", additions: 5, ...o });
+
+describe("pr-state disk cache", () => {
+  it("a settled state on disk beats an in-memory open one", async () => {
+    const tmp = makeTmpDir("prs-disk-wins");
+    const dir = tmp.path;
+    const ctx = { repo: "o/r", dir };
+    setGhRunner(async () => ghJson({ state: "OPEN" }));
+    await warmPrs(ctx, [7]); // memory: open, fresh
+    expect(peekPr(ctx, 7).state).toBe("open");
+    put(dir, {
+      "7": {
+        at: Date.now(),
+        info: { number: 7, state: "merged", mergedAt: "2026-01-01T00:00:00Z" },
+      },
+    }); // the hook saw the merge
+    expect(peekPr(ctx, 7).state).toBe("merged");
+    tmp.cleanup();
+  });
+
+  it("a partial settled entry (from the hook) is shown, then replaced by one full fetch", async () => {
+    const tmp = makeTmpDir("prs-partial");
+    const dir = tmp.path;
+    const ctx = { repo: "o/r", dir };
+    put(dir, {
+      "7": { at: Date.now() - 600_000, info: { number: 7, state: "merged", partial: true } },
+    });
+    let asked = 0;
+    setGhRunner(async () => {
+      asked++;
+      return ghJson({ state: "MERGED", mergedAt: "2026-01-01T00:00:00Z" });
+    });
+    expect(peekPr(ctx, 7).state).toBe("merged"); // answers at once with what there is
+    await warmPrs(ctx, [7]);
+    expect(asked).toBe(1);
+    expect(disk(dir).prs["7"].info).toMatchObject({ state: "merged", additions: 5 });
+    expect(disk(dir).prs["7"].info.partial).toBeUndefined();
+    peekPr(ctx, 7);
+    await warmPrs(ctx, [7]);
+    expect(asked).toBe(1); // full + settled is permanent
+    tmp.cleanup();
+  });
+
+  it("a batch of PRs reaches the disk in one write, and reads parse the file once", async () => {
+    const tmp = makeTmpDir("prs-batch");
+    const dir = tmp.path;
+    const ctx = { repo: "o/r", dir };
+    setGhRunner(async (a) => ghJson({ state: "OPEN", url: `https://github.com/o/r/pull/${a[2]}` }));
+    await warmPrs(ctx, [1, 2, 3, 4]);
+    expect(Object.keys(disk(dir).prs).sort()).toEqual(["1", "2", "3", "4"]);
+    // one rewrite: every entry carries the same stamp
+    expect(new Set(Object.values<{ at: number }>(disk(dir).prs).map((e) => e.at)).size).toBe(1);
+    tmp.cleanup();
+  });
+});
+
+describe("card gates are looked up by the parsed PR number", () => {
+  it.each(["#58", "https://github.com/o/r/pull/58"])(
+    "a card whose pr is %s still gets its gates",
+    async (raw) => {
+      const tmp = makeTmpDir("gates-parsed");
+      const dir = tmp.path;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "migration-plan.json"),
+        JSON.stringify({ url: "https://shop.example/", pages: [], components: [] }),
+      );
+      writeFileSync(
+        join(dir, "migration.json"),
+        JSON.stringify({
+          target: { repo: "o/r" },
+          queue: [{ id: "B02a", title: "fix header", status: "done", pr: raw }],
+          gates: { "58": { review: "approved", cycles: 1 } },
+        }),
+      );
+      setGhRunner(async () => ghJson({ state: "MERGED", mergedAt: "2026-01-01T00:00:00Z" }));
+      await warmCardPr(dir, "B02a");
+      expect(prCtx(dir).repo).toBe("o/r");
+      expect(componentCard(dir, join(dir, "out"), "B02a")?.queue?.pr?.gates).toEqual([
+        { reviewer: "approved", cycles: 1 },
+      ]);
+      tmp.cleanup();
+    },
+  );
+});

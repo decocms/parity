@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, recordSyncExit, seedPrs, warmPr } from "../hub/pr-state.ts";
+import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, recordSyncExit, seedPrs, warmPrs } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { releaseSyncLock, GH_CALL_MS } from "../hub/queue-sync-launch.ts";
 import { diffOverlay, patchOverlay, queueOf } from "../hub/queue-overlay.ts";
@@ -141,10 +141,10 @@ export async function queueSync(
   // The listing already carries each PR's state: seed the cache with it instead of one `pr view` per PR.
   const onCards = new Set(all);
   seedPrs(ctx, listed.filter((p) => onCards.has(p.number)));
-  // Already bounded: `warmPr` gives up on a PR after WARM_MAX_MS and the lookups run in parallel, so a
+  // Already bounded: `warmPrs` gives up on a PR after WARM_MAX_MS and the lookups run in parallel, so a
   // second deadline here only raced them. What is not answered stays `unknown` (skipped below) and the
   // next sync resumes from the disk cache, which keeps every answer already had.
-  await Promise.all([...new Set(all)].map((n) => warmPr(ctx, n)));
+  await warmPrs(ctx, all);
 
   const changes: QueueChange[] = [];
   let withPrs = 0;

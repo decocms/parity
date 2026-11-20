@@ -5,7 +5,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
 import { gateEntries } from "./loop.ts";
-import { type PrInfo, peekPr, prCtx, warmPr } from "./pr-state.ts";
+import { type PrInfo, peekPr, prCtx, warmPrs } from "./pr-state.ts";
 import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 
@@ -280,6 +280,8 @@ function gatesFor(dir: string, q: QueueCard): GateView[] {
   const verdict = (v: unknown) =>
     typeof v === "string" ? v : v && typeof v === "object" && typeof (v as { verdict?: unknown }).verdict === "string" ? (v as { verdict: string }).verdict : undefined;
   const out: GateView[] = [];
+  // A gate entry may spell the PR "#58" or as a URL; match by number, not by string.
+  const same = (x: unknown) => !!q.pr && (String(x) === q.pr || prNumbers(String(x ?? "")).includes(Number(q.pr)));
   const add = (g: Free) => {
     const steps = g.steps && typeof g.steps === "object" ? Object.fromEntries(Object.entries(g.steps).map(([k, v]) => [k, verdict(v) ?? JSON.stringify(v)])) : undefined;
     out.push({
@@ -294,10 +296,10 @@ function gatesFor(dir: string, q: QueueCard): GateView[] {
   for (const [k, v] of Object.entries(state ?? {})) {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
     if ("pr" in v || "card" in v || "branch" in v) {
-      if ((q.pr && String((v as Free).pr) === q.pr) || (q.id && (v as Free).card === q.id)) add(v as Free);
+      if (same((v as Free).pr) || (q.id && (v as Free).card === q.id)) add(v as Free);
     } else {
       for (const [pr, g] of Object.entries(v as Free))
-        if (g && typeof g === "object" && ((q.pr && pr === q.pr) || (q.id && g.card === q.id))) add(g);
+        if (g && typeof g === "object" && (same(pr) || (q.id && g.card === q.id))) add(g);
     }
   }
   return out;
@@ -307,11 +309,11 @@ function gatesFor(dir: string, q: QueueCard): GateView[] {
 export async function warmCardPr(dir: string, name: string): Promise<void> {
   const q = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json")))).find((x) => x.id === name || x.title === name);
   const ctx = prCtx(dir);
-  await Promise.all(prNumbers(q?.pr, ctx.repo).map((n) => warmPr(ctx, n)));
+  await warmPrs(ctx, prNumbers(q?.pr, ctx.repo));
 }
 
 /**
- * Fetch every queue card's PR (in parallel, each bounded by `warmPr`) before the board reads the
+ * Fetch every queue card's PR (in parallel, bounded by `warmPrs`) before the board reads the
  * queue: `peekPr` answers `unknown` on a cold cache and the board loads the queue once, so without
  * this every badge stayed grey until a card was opened.
  */
@@ -319,7 +321,7 @@ export async function warmQueuePrs(dir: string): Promise<void> {
   const ctx = prCtx(dir);
   const ns = parseQueue(queueOf(dir, readJson<{ queue?: unknown }>(join(dir, "migration.json"))))
     .flatMap((q) => prNumbers(q.pr, ctx.repo));
-  await Promise.all([...new Set(ns)].map((n) => warmPr(ctx, n)));
+  await warmPrs(ctx, ns);
 }
 
 /**
@@ -380,12 +382,12 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
   const planned = q.route?.length ? q.route : (routeEvent ?? []);
   const ranAgent = (a?: string) => !!a && runs.some((r) => r.agent === a || r.agent.endsWith(`:${a}`) || r.agent.endsWith(a));
   const ctx = prCtx(dir);
-  const gates = gatesFor(dir, q);
   // Every PR of the card, each with its own gates; `pr` stays the first for older readers.
   const ns = prNumbers(pr, ctx.repo);
   const prs = ns.map((n) => {
     const info = peekPr(ctx, n);
-    const own = ns.length === 1 ? gates : gatesFor(dir, { ...q, id: undefined, pr: String(n) });
+    // The parsed number, never the raw `pr` text ("#58", a URL, "58, 59") the gates are keyed against.
+    const own = gatesFor(dir, { ...q, id: ns.length === 1 ? q.id : undefined, pr: String(n) });
     return { ...info, mergeSha: info.mergeSha ?? own.find((g) => g.mergeSha)?.mergeSha, gates: own };
   });
   const prBlock = prs[0] ?? null;

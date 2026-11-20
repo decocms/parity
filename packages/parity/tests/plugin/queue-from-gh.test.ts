@@ -28,6 +28,15 @@ describe("ghOps (candidates read from the command, never from gh's TTY-only text
     ["close", "gh pr close 65", "", ["close#65"]],
     ["create reads the URL gh prints even without a TTY", "gh pr create --title t --body 'card: B1'", "https://github.com/o/r/pull/80\n", ["create#80@o/r"]],
     ["create that printed nothing", "gh pr create --title t", "", []],
+    ["quoted -R is seen", 'gh pr merge 5 -R "acme/other" --squash', "", ["merge#5@acme/other"]],
+    ["--repo=value", "gh pr merge 5 --repo=acme/other", "", ["merge#5@acme/other"]],
+    ["quoted PR URL", "gh pr merge 'https://github.com/o/r/pull/9' --squash", "", ["merge#9@o/r"]],
+    ["a number as a flag value is not the PR", "gh pr merge --subject 12 7", "", ["merge#7"]],
+    ["an apostrophe in a heredoc does not swallow the next command", "gh pr create --body-file - <<'EOF'\ndon't\nEOF\ngh pr merge 9", "https://github.com/o/r/pull/80\n", ["merge#9", "create#80@o/r"]],
+    ["two creates: each takes its own URL, in order", "gh pr create --title a; gh pr create --title b", "https://github.com/o/r/pull/80\nhttps://github.com/o/r/pull/81\n", ["create#80@o/r", "create#81@o/r"]],
+    ["two creates, one URL: ambiguous, skipped", "gh pr create --title a; gh pr create --title b", "https://github.com/o/r/pull/80\n", []],
+    ["one create next to a printed foreign URL: ambiguous, skipped", "gh pr create --title a && gh pr view 3 --json url", "https://github.com/o/r/pull/80\nhttps://github.com/o/r/pull/3\n", []],
+    ["create with --repo that disagrees with the URL", "gh pr create --repo acme/x", "https://github.com/o/r/pull/80\n", []],
     ["unrelated command", "cat log.txt", "Merged pull request #9", []],
     ["gh pr view is not an op", "gh pr view 5 --json state", "", []],
   ];
@@ -138,7 +147,7 @@ describe("applyOp: notes and unreadable pr", () => {
 
 describe("queue-from-gh hook", () => {
   // `gh` is a stub on PATH: `view` answers `ghView` (or fails when null); nothing real is touched.
-  function run(command: string, stdout: string, ghView: object | null = { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" }, parityScript?: string) {
+  function run(command: string, stdout: string, ghView: object | null = { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" }, parityScript?: string, target: object = { repo: "o/r" }) {
     const dir = mkdtempSync(join(tmpdir(), "parity-qhook-"));
     mkdirSync(join(dir, ".parity"));
     mkdirSync(join(dir, "bin"));
@@ -154,7 +163,7 @@ describe("queue-from-gh hook", () => {
       JSON.stringify({
         phase: "triage",
         round: 2,
-        target: { repo: "o/r" },
+        target,
         queue: [{ id: "A", status: "in_review", pr: "63" }],
       }),
     );
@@ -219,6 +228,15 @@ describe("queue-from-gh hook", () => {
   it("gh unreachable: no TTY text, no move; the TTY text still counts as the offline fallback", () => {
     expect(run("gh pr merge 63", "", null).state.queue[0].status).toBe("in_review");
     expect(run("gh pr merge 63", "Merged pull request o/r#63", null).state.queue[0].status).toBe("done");
+  });
+  it("with no target.repo, a merge naming another repo is ignored; one naming none still counts", () => {
+    const merged = { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" };
+    expect(run('gh pr merge 63 -R "acme/other"', "", merged, undefined, {}).state.queue[0].status).toBe("in_review");
+    expect(run("gh pr merge 63", "", merged, undefined, {}).state.queue[0].status).toBe("done");
+  });
+  it("the cached settled entry is `partial` so the hub refetches the full fields once", () => {
+    const { dir } = run("gh pr merge 63 --squash", "");
+    expect(JSON.parse(readFileSync(join(dir, ".parity", "pr-state.json"), "utf8")).prs["63"].info).toMatchObject({ state: "merged", partial: true });
   });
   it("a close confirmed CLOSED sends the card back; a PR of another repo is ignored", () => {
     expect(run("gh pr close 63", "", { state: "CLOSED", mergedAt: null }).state.queue[0]).toMatchObject({ status: "todo", note: "PR closed without merge" });
