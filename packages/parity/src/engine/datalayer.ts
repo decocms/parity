@@ -143,7 +143,7 @@ export const SINK_PATTERNS = SINKS.map(([host, , glob]) => `*://*${host}/${glob}
  * The slice of a CDP session this module needs. A Playwright `CDPSession` is one; so is a CHILD
  * target reached through its parent (`childEndpoint`).
  */
-export type Endpoint = {
+type Endpoint = {
   send(method: string, params?: object): Promise<unknown>;
   on(event: string, fn: (params: any) => void): void;
 };
