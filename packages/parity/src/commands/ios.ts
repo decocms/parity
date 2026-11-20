@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { diffScreenshots } from "../diff/visual.ts";
 import { scrollBeacons, startProxyServer } from "../server/proxy-server.ts";
 import { sectionArgsFromTask } from "./pair.ts";
+import { alive } from "../hub/dir-lock.ts";
 
 /**
  * `parity ios` — the page as REAL Mobile Safari renders it, in the Xcode iOS
@@ -43,15 +44,6 @@ const LOCK = join(homedir(), ".parity", "ios.lock");
 
 function simctl(...args: string[]): string {
   return execFileSync("xcrun", ["simctl", ...args], { encoding: "utf8", timeout: 180_000 }).trim();
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function takeLock(): Promise<void> {

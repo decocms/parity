@@ -65,7 +65,7 @@ const cache = new Map<string, { at: number; info: PrInfo }>();
  * re-ask GitHub for what it just said: merged/closed are permanent, open/draft live for TTL_MS.
  * `unknown` (gh failed) is never written. Written read-modify-write under the write lock, then renamed.
  */
-type DiskCache = { syncedAt?: number; prs?: Record<string, { at: number; info: PrInfo }> };
+type DiskCache = { syncedAt?: number; syncFail?: { exit: number; at: number; streak: number }; prs?: Record<string, { at: number; info: PrInfo }> };
 export const prStatePath = (dir: string) => join(dir, "pr-state.json");
 export const readDiskCache = (dir: string): DiskCache => readJson<DiskCache>(prStatePath(dir)) ?? {};
 export function patchDiskCache(dir: string, f: (c: DiskCache) => void): void {
@@ -81,6 +81,33 @@ export function patchDiskCache(dir: string, f: (c: DiskCache) => void): void {
   } catch {
     /* a cache that cannot be written is only a cache */
   }
+}
+/**
+ * Wait after N consecutive failed syncs before the next launch: the normal cadence, then 15 min, then an hour. A sync that
+ * fails keeps no `syncedAt`, so without this every tick (and every Stop) would start it again, silently, for as long as
+ * GitHub or the auth stays down.
+ */
+export const SYNC_BACKOFF_MS = [15 * 60_000, 60 * 60_000];
+/** Is a sync due? `everyMs` after the last good one, or after the last failed attempt scaled by its streak. Mirror: `syncDue` in hooks/lib/queue-ops.mjs. */
+export function syncDue(c: DiskCache, now: number, everyMs: number): boolean {
+  const f = c.syncFail;
+  if (!f || !(f.streak > 0)) return now - (c.syncedAt ?? 0) >= everyMs;
+  const wait = Math.max(everyMs, SYNC_BACKOFF_MS[Math.min(f.streak, SYNC_BACKOFF_MS.length) - 1] as number);
+  return now - Math.max(c.syncedAt ?? 0, f.at) >= wait;
+}
+/** Record how a sync ended; true when this is the first failure of a streak (the one `queue-sync-failed` is emitted for). A good run clears the streak. */
+export function recordSyncExit(dir: string, exit: number): boolean {
+  let first = false;
+  patchDiskCache(dir, (c) => {
+    if (exit === 0) {
+      c.syncFail = undefined;
+      return;
+    }
+    const streak = (c.syncFail?.streak ?? 0) + 1;
+    first = streak === 1;
+    c.syncFail = { exit, at: Date.now(), streak };
+  });
+  return first;
 }
 const fromDisk = (ctx: PrCtx, n: number) => {
   const e = ctx.dir ? readDiskCache(ctx.dir).prs?.[String(n)] : undefined;

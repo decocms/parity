@@ -70,4 +70,25 @@ describe("parity queue sync, as the detached child of a launcher", () => {
     t.cleanup();
     bare.cleanup();
   });
+
+  it("a failing sync records its exit and says so once per streak; a dry run records nothing; a good run clears it", async () => {
+    const t = makeTmpDir();
+    seed(t.path);
+    setGhRunner(async () => {
+      throw new Error("gh down");
+    });
+    const failed = () => (existsSync(join(t.path, "events.jsonl")) ? readFileSync(join(t.path, "events.jsonl"), "utf8").split("\n").filter((l) => l.includes("queue-sync-failed")) : []);
+    const fail = () => JSON.parse(readFileSync(join(t.path, "pr-state.json"), "utf8")).syncFail;
+    await queueSyncCommand({ dir: t.path, dryRun: true });
+    expect(existsSync(join(t.path, "pr-state.json"))).toBe(false);
+    await queueSyncCommand({ dir: t.path });
+    await queueSyncCommand({ dir: t.path });
+    expect(failed()).toHaveLength(1);
+    expect(JSON.parse(failed()[0] as string)).toMatchObject({ type: "queue-sync-failed", exit: 2 });
+    expect(fail()).toMatchObject({ exit: 2, streak: 2 });
+    setGhRunner(async (args) => (args.includes("list") ? "[]" : JSON.stringify({ state: "OPEN", isDraft: false })));
+    await queueSyncCommand({ dir: t.path });
+    expect(fail()).toBeUndefined();
+    t.cleanup();
+  });
 });

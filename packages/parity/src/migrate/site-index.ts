@@ -5,6 +5,7 @@ import { classifyPath } from "../engine/sitemap-discover.ts";
 import { DEFAULT_MILESTONE } from "./milestones.ts";
 import type { MigrationPlan, PlanComponent } from "./plan.ts";
 import { segmentOf } from "./progress.ts";
+import { alive as pidAlive } from "../hub/dir-lock.ts";
 
 /**
  * The site index: what a background crawl of prod found on each page, kept on disk so it survives
@@ -378,14 +379,6 @@ export function isRunning(
   return Boolean(index?.run && alive(index.run.pid));
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 /**
  * What the hub shows: progress, whether the crawler is alive, a time estimate from the pages read

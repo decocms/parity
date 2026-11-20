@@ -310,6 +310,35 @@ describe("parity watch starts the queue sync (the Stop hook rarely fires in a bu
     expect(launches).toHaveLength(2); // no migration.json: nothing to sync
   });
 
+  it("syncs only an active migration: not a done one, not a frozen one", () => {
+    const launches: string[] = [];
+    const d = deps({ at: T0, launchSync: (dir) => launches.push(dir) > 0 });
+    run(setup("done"), d);
+    const frozen = setup("fix");
+    writeFileSync(join(frozen.dir, "frozen"), "");
+    run(frozen, d);
+    expect(launches).toHaveLength(0);
+    run(setup("fix"), d);
+    expect(launches).toHaveLength(1);
+  });
+
+  it("a sync that keeps failing is retried on a 15 min, then an hour wait, not every tick", () => {
+    const s = setup();
+    const launches: string[] = [];
+    const d = (at: number) => deps({ at, launchSync: (dir) => launches.push(dir) > 0 });
+    const fail = (streak: number, at: number) => writeFileSync(join(s.dir, "pr-state.json"), JSON.stringify({ syncFail: { exit: 2, at, streak } }));
+    fail(1, T0);
+    run(s, d(T0 + 14 * MIN));
+    expect(launches).toHaveLength(0);
+    run(s, d(T0 + 15 * MIN));
+    expect(launches).toHaveLength(1);
+    fail(2, T0);
+    run(s, d(T0 + 59 * MIN));
+    expect(launches).toHaveLength(1);
+    run(s, d(T0 + 60 * MIN));
+    expect(launches).toHaveLength(2);
+  });
+
   it("the real launcher is lock-guarded: a live lock refuses a second start", async () => {
     const { launchQueueSync } = await import("../../src/hub/queue-sync-launch.ts");
     const s = setup();

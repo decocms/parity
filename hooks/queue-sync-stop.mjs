@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { launchSync, mergeQueue, prNumbers, readOverlay } from "./lib/queue-ops.mjs";
+import { launchSync, mergeQueue, prNumbers, readOverlay, syncDue } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 function main() {
@@ -14,9 +14,10 @@ function main() {
   if (!active) return;
   const dir = dirname(active.file);
   // A sync that finished under a minute ago already asked GitHub (`pr-state.json`, written by the CLI);
-  // another one this turn would only repeat it. Merged/closed PRs are never re-asked at all.
+  // another one this turn would only repeat it. Merged/closed PRs are never re-asked at all. A sync that keeps
+  // failing waits longer each time (`syncDue`), so a dead gh is not started again every turn.
   const syncedAt = (() => { try { return Number(JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")).syncedAt) || 0; } catch { return 0; } })();
-  if (Date.now() - syncedAt >= 60_000) launchSync(dir);
+  if (syncDue(dir, 60_000)) launchSync(dir);
 
   const log = (() => { try { return readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").slice(-3000); } catch { return []; } })()
     .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);

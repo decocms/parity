@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { alive as pidAlive } from "../hub/dir-lock.ts";
 import { effectiveSettings, getSettings, ghEnv, remoteRepo } from "./cockpit-settings.ts";
 
 /**
@@ -784,15 +785,7 @@ export function stopTask(planDir: string, id: string): { stopped: number } {
   return { stopped };
 }
 
-function alive(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const alive = (pid: number | undefined): boolean => !!pid && pidAlive(pid);
 
 const SECRET =
   /(sk-[\w-]{20,}|gh[pousr]_[\w]{20,}|xox[bap]-[\w-]{10,}|Bearer\s+[\w.-]{16,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g;

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, seedPrs, warmPr } from "../hub/pr-state.ts";
+import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, recordSyncExit, seedPrs, warmPr } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { releaseSyncLock, GH_CALL_MS } from "../hub/queue-sync-launch.ts";
 import { diffOverlay, patchOverlay, queueOf } from "../hub/queue-overlay.ts";
@@ -215,6 +215,12 @@ export async function queueSync(
   return result;
 }
 
+/** Every end of a real sync goes through here: the failure streak is what lets `watch` and the Stop hook back off. A dry run touches nothing. */
+function ended(opts: QueueSyncOptions, exit: number): number {
+  if (!opts.dryRun && recordSyncExit(resolve(opts.dir), exit)) emitEvent(resolve(opts.dir), "queue-sync-failed", { exit });
+  return exit;
+}
+
 export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> {
   let res: QueueSyncResult;
   let stats = { withPrs: 0, compared: 0 };
@@ -230,7 +236,7 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
     res = await queueSync(opts.dir, { dryRun: opts.dryRun, onStats: (s) => { stats = s; } });
   } catch (e) {
     console.error(chalk.red(`queue sync: ${(e as Error).message}`));
-    return 1;
+    return ended(opts, 1);
   } finally {
     release();
   }
@@ -247,7 +253,7 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
     for (const c of changes)
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
   }
-  return blind ? 2 : 0;
+  return ended(opts, blind ? 2 : 0);
 }
 
 /** `parity queue show`: the queue as every reader sees it (migration.json + the sync overlay). */

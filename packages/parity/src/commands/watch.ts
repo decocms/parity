@@ -18,7 +18,7 @@ import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { launchQueueSync } from "../hub/queue-sync-launch.ts";
 import { runningAgents } from "../hub/data.ts";
-import { readDiskCache } from "../hub/pr-state.ts";
+import { readDiskCache, syncDue } from "../hub/pr-state.ts";
 import {
   type HaltReason,
   isProgress,
@@ -489,8 +489,11 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
   }
 
   // A busy run's Stop hook almost never fires; this does not depend on the session. `syncedAt` is
-  // written by a finished sync only, and the lock keeps a slow one from being started twice.
-  if (existsSync(join(dir, "migration.json")) && now - (readDiskCache(dir).syncedAt ?? 0) >= SYNC_EVERY_MS && deps.launchSync?.(dir))
+  // written by a finished sync only, and the lock keeps a slow one from being started twice. Only an
+  // active migration is synced: a finished one has nothing left to move, a frozen one is the operator's brake.
+  // A sync that keeps failing is retried on a growing wait (`syncDue`), not every tick.
+  const syncing = phase !== "done" && !existsSync(join(dir, "frozen"));
+  if (syncing && existsSync(join(dir, "migration.json")) && syncDue(readDiskCache(dir), now, SYNC_EVERY_MS) && deps.launchSync?.(dir))
     note("queue sync started");
 
   // An older watch.json may carry a restart command; agents can write that file, so never keep one.
