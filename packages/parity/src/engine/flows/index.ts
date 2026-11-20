@@ -200,19 +200,20 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
     }, deadlineMs);
   });
 
-  try {
-    const result = await Promise.race([innerPromise, timeoutPromise]);
-    await cleanup;
-    // Skipped on the timeout path: its pages were just closed, so there is nothing to scan.
-    if (!timedOut) await dl.flush();
-    dl.attach(result.steps ?? []);
-    // A flow that returns steps but never emitted a step event (plp) has no windows to attribute
-    // pushes to: say so, so the check names it instead of counting it as "nothing pushed".
-    if (result.steps?.length && !dl.covered) result.dataLayerCovered = false;
-    return result;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  const result = await Promise.race([innerPromise, timeoutPromise]);
+  // Right after the race, not in a `finally`: the flush below can take seconds, and a deadline
+  // firing inside it would close the pages being flushed and double-resolve a finished flow.
+  if (timer !== undefined) clearTimeout(timer);
+  await cleanup;
+  // Skipped on the timeout path: its pages were just closed, so there is nothing to scan.
+  if (!timedOut) await dl.flush();
+  dl.attach(result.steps ?? []);
+  // Coverage is tri-state. `true`: step events were emitted, pushes are attributed per step.
+  // `false`: the flow returned steps but never emitted a step event (plp), so there is no window
+  // to attribute pushes to. Unset: a deadline cut the flow short, its windows are partial and
+  // whether it would have covered is unknown. The check treats both non-true as inconclusive.
+  if (result.steps?.length && !timedOut) result.dataLayerCovered = dl.covered;
+  return result;
 }
 
 function finalize(

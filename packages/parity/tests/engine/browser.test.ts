@@ -27,9 +27,9 @@ function makeMockContext(): {
     on: vi.fn(),
     pages: () => [],
   };
-  ctx.newPage = vi.fn().mockImplementation(
-    async (): Promise<Page> => ({ context: () => ctx }) as unknown as Page,
-  );
+  ctx.newPage = vi
+    .fn()
+    .mockImplementation(async (): Promise<Page> => ({ context: () => ctx }) as unknown as Page);
 
   return { ctx: ctx as unknown as BrowserContext, cdpSend, newCDPSession };
 }
@@ -39,14 +39,14 @@ function makeMockBrowser(ctx: BrowserContext): Browser {
 }
 
 describe("newContext / noCache CDP wiring (issue #186)", () => {
-  it("does not disable the HTTP cache when noCache is not set (only the collector sink opens a session)", async () => {
+  it("does not disable the HTTP cache when noCache is not set (the collector sink is installed by launchBrowser, not here)", async () => {
     const { ctx, cdpSend, newCDPSession } = makeMockContext();
     const browser = makeMockBrowser(ctx);
 
     const result = await newContext(browser, { viewport: "desktop" });
     await result.newPage();
 
-    expect(newCDPSession).toHaveBeenCalledTimes(1);
+    expect(newCDPSession).not.toHaveBeenCalled();
     expect(cdpSend).not.toHaveBeenCalledWith("Network.setCacheDisabled", expect.anything());
     expect(cdpSend).not.toHaveBeenCalledWith("Network.enable");
   });
@@ -58,14 +58,14 @@ describe("newContext / noCache CDP wiring (issue #186)", () => {
     const result = await newContext(browser, { viewport: "desktop", noCache: true });
     await result.newPage();
 
-    expect(newCDPSession).toHaveBeenCalledTimes(2); // cache-disable + collector sink
+    expect(newCDPSession).toHaveBeenCalledTimes(1);
     expect(cdpSend).toHaveBeenCalledWith("Network.enable");
     expect(cdpSend).toHaveBeenCalledWith("Network.setCacheDisabled", { cacheDisabled: true });
 
     // A second page in the same (noCache) context gets it too — the wrapper
     // is installed once on the context, not a one-shot.
     await result.newPage();
-    expect(newCDPSession).toHaveBeenCalledTimes(4);
+    expect(newCDPSession).toHaveBeenCalledTimes(2);
   });
 
   it("still sends the Cache-Control/Pragma no-cache request headers as a fallback", async () => {

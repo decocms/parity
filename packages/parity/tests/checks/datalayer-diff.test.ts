@@ -24,6 +24,7 @@ function flow(side: Side, events?: Record<string, DataLayerEvent[]>, status = "o
     viewport: "mobile",
     pages: [],
     totalDurationMs: 1,
+    dataLayerCovered: true,
     steps: Object.entries(events ?? { pdp: [] }).map(([n, dl], i) => ({
       step: i,
       name: n,
@@ -156,6 +157,32 @@ describe("datalayer-diff", () => {
       }),
     );
     expect(r.summary).toContain("plp");
+    expect(r.summary).toContain("not covered");
+  });
+
+  it("a flow cut short by its deadline (coverage unknown) on either side is inconclusive, never judged", () => {
+    const cut = (f: FlowCapture): FlowCapture => ({ ...f, dataLayerCovered: undefined });
+    const prod = flow("prod", { a: [ev("view_item")] });
+    const cand = flow("cand", { a: [] });
+    for (const [p, c] of [
+      [cut(prod), cand],
+      [prod, cut(cand)],
+    ] as const) {
+      const r = run(p, c);
+      expect(r.issues).toEqual([]); // not even a "missing" finding
+      expect(r.status).toBe("skipped");
+      expect(r.compared).toBe(0);
+      expect(r.inconclusive).toBe(1);
+      expect(r.summary).toContain("coverage unknown");
+    }
+  });
+
+  it("a flow not covered on CAND only is inconclusive too (prod's flag alone used to decide)", () => {
+    const cand = { ...flow("cand", { a: [] }), dataLayerCovered: false };
+    const r = run(flow("prod", { a: [ev("view_item")] }), cand);
+    expect(r.issues).toEqual([]);
+    expect(r.compared).toBe(0);
+    expect(r.inconclusive).toBe(1);
     expect(r.summary).toContain("not covered");
   });
 

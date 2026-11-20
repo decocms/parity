@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
 import type { DataLayerEvent, StepCapture } from "../types/schema.ts";
 import type { StepProgressEvent } from "./flows/shared.ts";
 
@@ -20,10 +20,13 @@ import type { StepProgressEvent } from "./flows/shared.ts";
 const RECORDER = `(() => {
   // An ad or widget iframe has its own dataLayer and is not the site's: don't even poll it.
   if (window !== window.top) return;
-  // Wall-clock from the monotonic clock, anchored before any site script runs, so the page and
-  // Node (\`stampNow\`) read the same scale and a clock step mid-run cannot reorder a push.
+  // Wall-clock from the monotonic clock, anchored before any site script runs, so a clock step
+  // mid-run cannot reorder a push. Node's own monotonic clock is NOT the same scale after a
+  // sleep or an NTP step, so the page also sends \`hello\` beacons: Node pairs each with its own
+  // clock and translates this page's stamps by the latest offset (see \`installDataLayerRecorder\`).
   const origin = performance.timeOrigin;
   const send = (e) => { try { e.t = origin + performance.now(); window.__parityDlPush(JSON.stringify(e)); } catch (_) {} };
+  const hello = () => send({ hello: true });
   const keysOf = (o) => (o && typeof o === "object" ? Object.keys(o).sort() : []);
   const shape = (arg) => {
     let name, payload;
@@ -75,8 +78,10 @@ const RECORDER = `(() => {
   let last;
   const scan = () => { try { const a = window.dataLayer; if (a !== last) { last = a; hook(a); } } catch (_) {} };
   window.__parityDlScan = scan;
+  hello();
   scan();
   setInterval(scan, 50);
+  setInterval(hello, 1000);
 })();`;
 
 /**
@@ -89,79 +94,181 @@ const RECORDER = `(() => {
  * switches the HTTP cache off for the whole context, which would skew every vitals / network /
  * cache number. A raw Fetch session only pauses the requests its patterns match.
  */
+/**
+ * ONE list, two views: `ANALYTICS_SINK_URL` (the regex that decides what is answered) and
+ * `SINK_PATTERNS` (the coarse CDP globs that decide what is paused) are both generated from it,
+ * so a host added or widened here cannot reach one and miss the other. A host that only the regex
+ * knew was silently never paused, hence never answered. `[host, path regex, path glob]`.
+ */
+const SINKS: readonly [host: string, path: string, glob: string][] = [
+  ["google-analytics.com", "(?:[a-z0-9-]+/)?(?:g/|j/|r/)?collect", "*collect*"],
+  ["analytics.google.com", "(?:[a-z0-9-]+/)?(?:g/|j/|r/)?collect", "*collect*"],
+  ["stats.g.doubleclick.net", "(?:[a-z0-9-]+/)?(?:g/|j/|r/)?collect", "*collect*"],
+  ["googleadservices.com", "pagead/conversion", "pagead/conversion*"],
+  ["google.com", "(?:pagead/1p-)?(?:ccm|rmkt)/collect", "*collect*"],
+  ["facebook.com", "tr/?(?:\\?|$)", "tr*"],
+  ["analytics.tiktok.com", "api/v\\d/(?:pixel|track)", "api/*"],
+  ["ct.pinterest.com", "(?:v3|user)", "*"],
+  ["px.ads.linkedin.com", "collect", "collect*"],
+  ["bat.bing.com", "action", "action*"],
+];
+
+/**
+ * Analytics endpoints that RECEIVE events. They are answered with an empty 204 instead of being
+ * sent: a QA run must never add pageviews, carts or checkouts to the client's analytics. Loaders
+ * (gtm.js, gtag/js, fbevents.js) are untouched, they are what makes the dataLayer work; and the
+ * response still fires, so the network capture and `analytics-beacon-parity` still see the call.
+ *
+ * Answered through a raw CDP `Fetch` session per target, NOT `context.route()`: Playwright's
+ * routing switches the HTTP cache off for the whole context, which would skew every vitals /
+ * network / cache number. A raw Fetch session only pauses the requests its patterns match.
+ */
 export const ANALYTICS_SINK_URL = new RegExp(
-  [
-    "(?:google-analytics\\.com|analytics\\.google\\.com|stats\\.g\\.doubleclick\\.net)/(?:[a-z0-9-]+/)?(?:g/|j/|r/)?collect",
-    "googleadservices\\.com/pagead/conversion",
-    "google\\.com/(?:pagead/1p-)?(?:ccm|rmkt)/collect",
-    "facebook\\.com/tr/?(?:\\?|$)",
-    "analytics\\.tiktok\\.com/api/v\\d/(?:pixel|track)",
-    "ct\\.pinterest\\.com/(?:v3|user)",
-    "px\\.ads\\.linkedin\\.com/collect",
-    "bat\\.bing\\.com/action",
-  ]
+  SINKS
     // Anchored to the host: a first-party URL carrying a collector URL in its query string
     // (a redirect, a share link) must not be answered 204.
-    .map((p) => `^https?://(?:[^/?#]*\\.)?${p}`)
+    .map(([host, path]) => `^https?://(?:[^/?#]*\\.)?${host.replaceAll(".", "\\.")}/${path}`)
     .join("|"),
 );
 
 /**
  * Coarse CDP URL patterns (glob), a SUPERSET of `ANALYTICS_SINK_URL`: they only decide which
  * requests are paused. The regex decides which of those are answered, so a first-party URL that
- * merely carries a collector URL in its query is paused, then continued untouched.
+ * merely carries a collector URL in its query is paused, then continued untouched. The leading
+ * `*` on the host covers subdomains (`a.stats.g.doubleclick.net`) like the regex does.
  */
-const SINK_PATTERNS = [
-  "*://*google-analytics.com/*collect*",
-  "*://analytics.google.com/*collect*",
-  "*://stats.g.doubleclick.net/*collect*",
-  "*://*googleadservices.com/pagead/conversion*",
-  "*://*google.com/*collect*",
-  "*://*facebook.com/tr*",
-  "*://analytics.tiktok.com/api/*",
-  "*://ct.pinterest.com/*",
-  "*://px.ads.linkedin.com/collect*",
-  "*://bat.bing.com/action*",
-];
+export const SINK_PATTERNS = SINKS.map(([host, , glob]) => `*://*${host}/${glob}`);
+
+/**
+ * The slice of a CDP session this module needs. A Playwright `CDPSession` is one; so is a CHILD
+ * target reached through its parent (`childEndpoint`).
+ */
+export type Endpoint = {
+  send(method: string, params?: object): Promise<unknown>;
+  on(event: string, fn: (params: any) => void): void;
+};
+
+const asEndpoint = (cdp: CDPSession): Endpoint => ({
+  send: (m, p) => (cdp as any).send(m, p),
+  on: (e, f) => (cdp as any).on(e, f),
+});
+
+/**
+ * A child target over `Target.sendMessageToTarget`. The flat protocol (`flatten: true`) would be
+ * simpler, but a Playwright `CDPSession` cannot address a session id it did not create, so the
+ * only public way to talk to an iframe or worker target is the older tunnelled mode.
+ */
+function childEndpoint(
+  parent: Endpoint,
+  routes: Map<string, (m: any) => void>,
+  sessionId: string,
+): Endpoint {
+  let seq = 0;
+  const pending = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void }>();
+  const handlers = new Map<string, ((p: any) => void)[]>();
+  routes.set(sessionId, (m) => {
+    if (m.method === "$detached") {
+      for (const p of pending.values()) p.fail(new Error("target detached"));
+      pending.clear();
+    } else if (m.id !== undefined) {
+      const p = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) p?.fail(new Error(m.error.message));
+      else p?.ok(m.result);
+    } else {
+      for (const h of handlers.get(m.method) ?? []) h(m.params);
+    }
+  });
+  return {
+    send: (method, params) =>
+      new Promise((ok, fail) => {
+        const id = ++seq;
+        pending.set(id, { ok, fail });
+        parent
+          .send("Target.sendMessageToTarget", {
+            sessionId,
+            message: JSON.stringify({ id, method, params }),
+          })
+          .catch(fail);
+      }),
+    on: (event, fn) => void handlers.set(event, [...(handlers.get(event) ?? []), fn]),
+  };
+}
+
+/** Pause nothing but the collectors, on `ep` and (recursively) on every iframe/worker below it. */
+async function sinkEndpoint(ep: Endpoint): Promise<void> {
+  const routes = new Map<string, (m: any) => void>();
+  ep.on("Fetch.requestPaused", (e) => {
+    const done = ANALYTICS_SINK_URL.test(e.request.url)
+      ? ep.send("Fetch.fulfillRequest", {
+          requestId: e.requestId,
+          responseCode: 204,
+          // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
+          // into a console error the site never had.
+          responseHeaders: [
+            { name: "access-control-allow-origin", value: e.request.headers.Origin ?? "*" },
+            { name: "access-control-allow-credentials", value: "true" },
+          ],
+        })
+      : ep.send("Fetch.continueRequest", { requestId: e.requestId });
+    done.catch(() => undefined);
+  });
+  ep.on("Target.receivedMessageFromTarget", (e) =>
+    routes.get(e.sessionId)?.(JSON.parse(e.message)),
+  );
+  ep.on("Target.detachedFromTarget", (e) => {
+    routes.get(e.sessionId)?.({ method: "$detached" });
+    routes.delete(e.sessionId);
+  });
+  ep.on("Target.attachedToTarget", (e) => {
+    void (async () => {
+      const child = childEndpoint(ep, routes, e.sessionId);
+      try {
+        await sinkEndpoint(child);
+      } catch {
+        // A target that went away mid-setup has nothing to sink.
+      } finally {
+        // Always resume: a target held on `waitForDebuggerOnStart` hangs its frame forever.
+        if (e.waitingForDebugger)
+          await child.send("Runtime.runIfWaitingForDebugger").catch(() => {});
+      }
+    })();
+  });
+  await ep.send("Fetch.enable", {
+    patterns: SINK_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: "Request" as const })),
+  });
+  // Cross-origin iframes (OOPIF) and workers (Partytown) are other targets: each is held until
+  // its own Fetch is on, so even its first request is covered.
+  await ep
+    .send("Target.setAutoAttach", {
+      autoAttach: true,
+      waitForDebuggerOnStart: true,
+      flatten: false,
+    })
+    .catch(() => {});
+}
 
 async function sinkPage(page: Page): Promise<void> {
   try {
-    const cdp = await page.context().newCDPSession(page);
-    cdp.on("Fetch.requestPaused", (e) => {
-      const done = ANALYTICS_SINK_URL.test(e.request.url)
-        ? cdp.send("Fetch.fulfillRequest", {
-            requestId: e.requestId,
-            responseCode: 204,
-            // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
-            // into a console error the site never had.
-            responseHeaders: [
-              { name: "access-control-allow-origin", value: e.request.headers.Origin ?? "*" },
-              { name: "access-control-allow-credentials", value: "true" },
-            ],
-          })
-        : cdp.send("Fetch.continueRequest", { requestId: e.requestId });
-      done.catch(() => undefined);
-    });
-    await cdp.send("Fetch.enable", {
-      patterns: SINK_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: "Request" as const })),
-    });
+    await sinkEndpoint(asEndpoint(await page.context().newCDPSession(page)));
   } catch {
     // Best-effort, like `disableHttpCache`: a page that closes mid-setup has nothing to sink.
   }
 }
 
+const sunk = new WeakMap<BrowserContext, Promise<void>>();
+
 /**
  * Sink the collectors on every page of `ctx`, current and future. Pages made by `ctx.newPage()`
- * are guarded before the caller can navigate; a popup (`window.open`) is guarded as soon as it is
- * announced, which can lose a race with its first request. Ceiling: requests from cross-origin
- * iframes and workers belong to other CDP targets and are not covered.
+ * are guarded before the caller can navigate; a popup as soon as Playwright announces it (see the
+ * ceiling on `sinkBrowser`). Idempotent; resolves once the pages that exist now are guarded.
  */
-export function sinkAnalyticsCollectors(ctx: BrowserContext): void {
+export function sinkAnalyticsCollectors(ctx: BrowserContext): Promise<void> {
+  const known = sunk.get(ctx);
+  if (known) return known;
   const guarded = new WeakMap<Page, Promise<void>>();
   const guard = (p: Page): Promise<void> => {
-    const known = guarded.get(p);
-    if (known) return known;
-    const g = sinkPage(p);
+    const g = guarded.get(p) ?? sinkPage(p);
     guarded.set(p, g);
     return g;
   };
@@ -172,7 +279,37 @@ export function sinkAnalyticsCollectors(ctx: BrowserContext): void {
     return page;
   }) as BrowserContext["newPage"];
   ctx.on("page", (p) => void guard(p));
-  for (const p of ctx.pages()) void guard(p);
+  const ready = Promise.all(ctx.pages().map(guard)).then(() => undefined);
+  sunk.set(ctx, ready);
+  return ready;
+}
+
+/**
+ * THE choke point (`launchBrowser` calls it): every context and every `browser.newPage()` of the
+ * returned browser is sunk, so no call site has to remember. An opt-in per call site had already
+ * missed one (`report/brand.ts`, which loads the client's live site).
+ *
+ * Ceiling, measured: a popup (`window.open`) is announced to Playwright after Playwright has
+ * already resumed it, so requests its first inline script fires in the first milliseconds can
+ * leave before `context.on("page")` guards it. A collector loaded by a tag (gtm.js first) is
+ * covered. Holding the popup is not possible through Playwright's API: browser-level
+ * auto-attach is flat-only, and a second client holding `waitForDebuggerOnStart` is resumed over
+ * by Playwright's own `runIfWaitingForDebugger`. Closing it needs our own CDP socket.
+ */
+export async function sinkBrowser(browser: Browser): Promise<Browser> {
+  const rawNewContext = browser.newContext.bind(browser);
+  browser.newContext = (async (o?: Parameters<Browser["newContext"]>[0]) => {
+    const ctx = await rawNewContext(o);
+    await sinkAnalyticsCollectors(ctx);
+    return ctx;
+  }) as Browser["newContext"];
+  const rawNewPage = browser.newPage.bind(browser);
+  browser.newPage = (async (o?: Parameters<Browser["newPage"]>[0]) => {
+    const page = await rawNewPage(o);
+    await sinkAnalyticsCollectors(page.context());
+    return page;
+  }) as Browser["newPage"];
+  return browser;
 }
 
 /** Node-side counterpart of the page's stamp: same monotonic-anchored wall clock. */
@@ -181,16 +318,33 @@ export const stampNow = (): number => performance.timeOrigin + performance.now()
 type Recorded = DataLayerEvent & { t: number };
 const buffers = new WeakMap<BrowserContext, Recorded[]>();
 
-/** Idempotent; called by `runFlow` for its own context. */
-export async function installDataLayerRecorder(ctx: BrowserContext): Promise<void> {
+/**
+ * Idempotent; called by `runFlow` for its own context.
+ *
+ * Each page's stamps are translated onto Node's clock by an offset taken from its latest `hello`
+ * beacon (Node's reading minus the page's, so only the beacon's IPC latency is left in it). The
+ * two monotonic clocks agree at start and then part ways across a sleep or an NTP step, and a
+ * step window cut on Node's clock would otherwise slide off the pushes it should contain.
+ */
+export async function installDataLayerRecorder(
+  ctx: BrowserContext,
+  now: () => number = stampNow,
+): Promise<void> {
   if (buffers.has(ctx)) return;
   const buf: Recorded[] = [];
   buffers.set(ctx, buf);
+  const offsets = new WeakMap<Page, number>();
   await ctx.exposeBinding("__parityDlPush", (source, json: string) => {
     // Main frame only: an ad or widget iframe pushing to its own dataLayer is not the site's.
     if (source.frame !== source.page.mainFrame()) return;
     try {
-      buf.push(JSON.parse(json) as Recorded);
+      const e = JSON.parse(json) as Recorded & { hello?: boolean };
+      if (e.hello) {
+        offsets.set(source.page, now() - e.t);
+        return;
+      }
+      // No beacon yet (cannot happen: `hello` is the recorder's first message): fall back to arrival.
+      buf.push({ ...e, t: e.t + (offsets.get(source.page) ?? now() - e.t) });
     } catch {}
   });
   await ctx.addInitScript({ content: RECORDER });
@@ -250,11 +404,14 @@ export function trackStepDataLayer(ctx: BrowserContext, now: () => number = stam
       for (const s of steps) {
         if (s.dataLayer) continue;
         // Index first, name as the fallback for flows whose event index is not `StepCapture.step`.
-        const w =
-          windows.find((x) => !x.used && x.index === s.step && x.name === s.name) ??
-          windows.find((x) => !x.used && x.name === s.name);
-        if (!w || w.to === undefined) continue;
+        // The step's own window (by index) first, closed or not; otherwise a CLOSED same-name one,
+        // never an unclosed stranger (its end event never came, it belongs to some other step).
+        // Whatever matches is marked used, so an unclosed window cannot be matched twice.
+        const cands = windows.filter((x) => !x.used && x.name === s.name);
+        const w = cands.find((x) => x.index === s.step) ?? cands.find((x) => x.to !== undefined);
+        if (!w) continue;
         w.used = true;
+        if (w.to === undefined) continue;
         const { from, to } = w;
         const ev = buf
           .filter((e) => e.t >= from && e.t < to)

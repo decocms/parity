@@ -75,14 +75,27 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
   // Flows that expose no step events (homepage, pdp) record no per-step pushes: said out loud,
   // never silently counted as "nothing to compare".
   const notCovered = new Set<string>();
+  // Flows cut short by their deadline: attribution is partial, so never judged.
+  const unknown = new Set<string>();
 
   for (const viewport of ctx.viewports) {
     for (const flowName of new Set(ctx.prodFlows.map((f) => f.flow))) {
       const prodFlow = findFlow(ctx.prodFlows, flowName, viewport);
       const candFlow = findFlow(ctx.candFlows, flowName, viewport);
       if (!prodFlow || !candFlow) continue;
-      if (!prodFlow.steps?.length || prodFlow.dataLayerCovered === false) {
+      // Either side: a flow whose pushes could not be attributed per step on ONE side makes every
+      // comparison against the other side a guess. `true` is the only judged state; false (no
+      // step events) and unset (a deadline cut the flow, coverage unknown) are both inconclusive.
+      if (!prodFlow.steps?.length || !candFlow.steps?.length) {
         notCovered.add(flowName);
+        continue;
+      }
+      if (prodFlow.dataLayerCovered !== true || candFlow.dataLayerCovered !== true) {
+        (prodFlow.dataLayerCovered === undefined || candFlow.dataLayerCovered === undefined
+          ? unknown
+          : notCovered
+        ).add(flowName);
+        unjudged.push(`${viewport}/${flowName}`);
         continue;
       }
       const candPushedAny = candFlow.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0) ?? false;
@@ -151,6 +164,9 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
   const coverage = notCovered.size
     ? `; not covered (flow has no step events): ${[...notCovered].join(", ")}`
     : "";
+  const aborted = unknown.size
+    ? `; coverage unknown (flow aborted by its deadline): ${[...unknown].join(", ")}`
+    : "";
   return done({
     status,
     summary:
@@ -158,7 +174,9 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
         ? "nothing compared: the steps that pushed events did not run on both sides"
         : `${compared} step(s) compared, ${live.length} dataLayer finding(s)${
             counts.inconclusive ? `, ${counts.inconclusive} not judgeable` : ""
-          }`) + coverage,
+          }`) +
+      coverage +
+      aborted,
     issues,
     ...counts,
   });

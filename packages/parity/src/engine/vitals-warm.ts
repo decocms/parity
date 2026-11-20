@@ -1,7 +1,6 @@
 import type { BrowserContext } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { VIEWPORT_PRESETS, contextPinHeaders } from "./browser.ts";
-import { sinkAnalyticsCollectors } from "./datalayer.ts";
 
 /**
  * Pre-measurement warm-up for Web Vitals and CLS (the "cold first hit" problem).
@@ -107,7 +106,6 @@ export async function warmBeforeCapture(
         ignoreHTTPSErrors: true,
         extraHTTPHeaders: headers,
       });
-      sinkAnalyticsCollectors(warm);
       if (cookies.length > 0) await warm.addCookies(cookies);
       const page = await warm.newPage();
       // Not `load`: third-party tags hold it back past 15s on real stores (a
