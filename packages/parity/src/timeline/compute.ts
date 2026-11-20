@@ -8,7 +8,7 @@
  *    log records no file lists, so there is nothing honest to compute.
  */
 import type { MigrationEvent } from "../events.ts";
-import { type Tokens, type TranscriptUsage, addTokens, zeroTokens } from "./transcript.ts";
+import { type Tokens, type TranscriptUsage, addTokens, inputSide, zeroTokens } from "./transcript.ts";
 
 export interface Run {
   key: string;
@@ -193,7 +193,13 @@ const at = (spans: Array<{ from: number }>, t: number) => {
   return hit;
 };
 
-const inputSide = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
+/** first/last/max/turns of a context series; a loop for max, a spread of a long run's turns overflows the stack. */
+export const stat = (xs: number[]) => ({
+  first: xs[0] as number,
+  last: xs.at(-1) as number,
+  max: xs.reduce((a, b) => Math.max(a, b), 0),
+  turns: xs.length,
+});
 
 /**
  * The orchestrator's own context size entering each of its turns. Kept apart
@@ -228,12 +234,6 @@ function orchestratorContext(
       restarts,
       restartsSkipped: skipped,
     };
-  const stat = (xs: number[]) => ({
-    first: xs[0] as number,
-    last: xs.at(-1) as number,
-    max: Math.max(...xs),
-    turns: xs.length,
-  });
   const by = new Map<string, number[]>();
   for (const m of orch.messages) {
     const k = roundOf(m.ts);
