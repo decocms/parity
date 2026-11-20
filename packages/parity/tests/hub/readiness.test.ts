@@ -36,11 +36,22 @@ describe("readiness", () => {
   });
   afterEach(() => tmp.cleanup());
 
-  it("a merge the route policy never judged shows as a failing item, and only then", () => {
+  it("a merge the route policy never judged shows as a failing item with the real note, and only then", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
-    expect(status(readiness(dir), "route-unenforced")).toBeUndefined();
-    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ type: "route-check-unenforced", pr: 117 })}\n`);
-    expect(status(readiness(dir), "route-unenforced")).toBe("fail");
+    const log = (...e: object[]) => writeFileSync(join(dir, "events.jsonl"), e.map((x) => `${JSON.stringify({ ts: "2026-11-18T12:00:00Z", ...x })}\n`).join(""));
+    const item = () => readiness(dir).items.find((i) => i.id === "route-unenforced");
+    expect(item()).toBeUndefined();
+    const un = { type: "route-check-unenforced", pr: 117, note: "no diff to read" };
+    log(un); // attempted, not merged: nothing entered yet
+    expect(item()).toBeUndefined();
+    log(un, { type: "pr-merged", pr: 117 });
+    expect(item()?.status).toBe("fail");
+    expect(item()?.detail).toContain("#117 (no diff to read)");
+    // a later ok route-check for the same PR clears it; one for another PR does not
+    log(un, { type: "pr-merged", pr: 117 }, { type: "route-check", pr: "118", verdict: "ok" });
+    expect(item()).toBeDefined();
+    log(un, { type: "pr-merged", pr: 117 }, { type: "route-check", pr: "117", verdict: "ok" });
+    expect(item()).toBeUndefined();
   });
 
   it("empty queue and no measurement is NOT ready, and never reads as a pass", () => {

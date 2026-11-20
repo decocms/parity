@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
+import { readEvents } from "../halts.ts";
 import { linkPrCards, parseQueue, prNumbers, type RouteStep } from "../hub/queue.ts";
 import { queueOf } from "../hub/queue-overlay.ts";
 
@@ -150,6 +151,8 @@ export interface RouteCheckOptions {
   json?: boolean;
   /** The PR's title and branch, when the caller has them; otherwise read with `gh` (only needed for a PR no queue row carries). */
   prInfo?: { title?: string; headRefName?: string };
+  /** ISO time of the PR's head commit, when the caller has it; otherwise read with `gh`. Agent evidence older than this is about other code. */
+  headCommittedAt?: string;
 }
 
 /** Which gate step an agent's ok stop is evidence for. A stop is not an approval: only the step it ran. */
@@ -182,6 +185,20 @@ function headOf(pr: string, repo?: string): string | undefined {
   }
 }
 
+/** When the PR's current head commit was made: an agent that finished before it judged other code. */
+function headTimeOf(pr: string, repo?: string): number {
+  try {
+    const out = execFileSync("gh", ["pr", "view", pr, ...repoArgs(repo), "--json", "commits"], { encoding: "utf8", timeout: GH_TIMEOUT });
+    const c = (JSON.parse(out) as { commits?: Array<{ committedDate?: string }> }).commits ?? [];
+    return Date.parse(String(c.at(-1)?.committedDate));
+  } catch {
+    return Number.NaN;
+  }
+}
+
+// Steps that JUDGE the code: a run that began before the head commit reviewed a different diff.
+const JUDGES = new Set(["reviewer", "security", "qa"]);
+
 export function routeCheckCommand(opts: RouteCheckOptions): number {
   const dir = resolve(opts.dir);
   const state = readJson(join(dir, "migration.json"));
@@ -196,21 +213,18 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   const matches = opts.card
     ? rows.filter((c) => c.id === opts.card || c.title === opts.card).slice(0, 1)
     : rows.filter((c) => opts.pr && prNumbers(c.pr, repo).includes(Number(opts.pr)));
-  // Read the log once: the card can only be resolved from it when no queue row carries the PR.
-  const events: Json[] = [];
-  const ev = join(dir, "events.jsonl");
-  if (existsSync(ev))
-    for (const l of readFileSync(ev, "utf8").split("\n")) {
-      try {
-        events.push(JSON.parse(l));
-      } catch {}
-    }
+  // The log is read only when needed: a card with a route is judged from the queue and state.gates alone.
+  let log: Json[] | undefined;
+  const events = (): Json[] => {
+    if (!log) log = readEvents(dir) as Json[];
+    return log;
+  };
   // A card that was dispatched but never queued (framework-upgrade cards seen live) exists only as `card`
   // on its agent events and as an id in its PR's title/branch. Same strict token matcher as the queue link.
   const cards = new Set(matches.map((m) => m.id ?? m.title));
   if (!opts.card && !matches.length && opts.pr) {
     const seen = new Set<string>(rows.flatMap((c) => (c.id ? [c.id] : [])));
-    for (const e of events) if (e.type === "agent-start" && typeof e.card === "string" && e.card) seen.add(e.card);
+    for (const e of events()) if (e.type === "agent-start" && typeof e.card === "string" && e.card) seen.add(e.card);
     const info = opts.prInfo ?? prInfoOf(opts.pr, repo);
     for (const l of linkPrCards([...seen].map((id) => ({ id })), { number: Number(opts.pr), ...info })) {
       cards.add(l.card);
@@ -228,16 +242,31 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   // Agents that finished ok for this card: weaker evidence than `state.gates` (a stop is not an approval),
   // used only when the card has no route to compare against.
   const ran = new Set<string>();
-  for (const e of events) {
-    // The route is re-emitted when a step is added: the latest `card-route` wins.
-    if (!union.length && e.type === "card-route" && e.card === card && Array.isArray(e.route))
-      route = (e.route as unknown[])
-        .map((s) => (typeof s === "string" ? { step: s } : s) as RouteStep)
-        .filter((s) => s?.step);
-    if (e.type === "agent-stop" && cards.has(e.card) && e.ok !== false) {
+  if (!union.length) {
+    const headMs = opts.pr ? (opts.headCommittedAt ? Date.parse(opts.headCommittedAt) : headTimeOf(opts.pr, repo)) : Number.NaN;
+    const startedAt = new Map<string, number>();
+    for (const e of events()) {
+      // The route is re-emitted when a step is added: the latest `card-route` wins.
+      if (e.type === "card-route" && e.card === card && Array.isArray(e.route))
+        route = (e.route as unknown[])
+          .map((s) => (typeof s === "string" ? { step: s } : s) as RouteStep)
+          .filter((s) => s?.step);
+      if (e.type === "agent-start" && e.id) startedAt.set(String(e.id), Date.parse(e.ts));
+      // Only an explicit ok counts (no PARITY_RESULT leaves it undefined; the hook folds `approved` into ok),
+      // and with a PR only a stop that is about its CURRENT head: same card is also an earlier or closed PR.
+      if (e.type !== "agent-stop" || e.ok !== true || !cards.has(e.card)) continue;
       const a = String(e.agent).replace(/^parity:/, "");
-      ran.add(AGENT_STEP[a] ?? a);
+      const step = AGENT_STEP[a] ?? a;
+      if (opts.pr) {
+        if (e.pr != null && String(e.pr) !== opts.pr) continue;
+        if (e.pr == null) {
+          const began = startedAt.get(String(e.id)) ?? Date.parse(e.ts);
+          if (!(Date.parse(e.ts) >= headMs) || (JUDGES.has(step) && !(began >= headMs))) continue;
+        }
+      }
+      ran.add(step);
     }
+    if (route?.length === 0) route = undefined;
   }
   let text = "";
   if (opts.diffFiles) text = readFileSync(opts.diffFiles === "-" ? 0 : opts.diffFiles, "utf8");
@@ -287,7 +316,8 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
     return finish("inconclusive", [], "the card has no route and nothing is recorded for it (no state.gates, no agent-stop)");
 
   const budget = Number(state?.budget?.maxPrLines);
-  const floor = computeFloor(diff, route ?? [], Number.isFinite(budget) && budget > 0 ? budget : 40);
+  // With no route, what ran stands in for it: perf-optimizer / cms-writer carry extra requirements.
+  const floor = computeFloor(diff, route ?? [...ran].map((step) => ({ step }) as RouteStep), Number.isFinite(budget) && budget > 0 ? budget : 40);
   const missing: Array<{ step: string; why: string; state: string }> = [];
   for (const n of floor.needs) {
     if (floorOnly) {
