@@ -16,29 +16,75 @@ import { delimiter, join } from "node:path";
 const CLOSED_NOTE = "PR closed without merge";
 const PR_URL = /https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i;
 
+/**
+ * Shell words per simple command: split on `& | ; \n` outside quotes, quotes removed but their content kept as
+ * ONE token (so `-R "acme/other"` and a quoted PR URL are seen, and a quoted body stays a single non-number).
+ * Heredoc bodies are dropped first: an apostrophe in one would otherwise open a quote that swallows every later command.
+ */
+export function shellSegments(command) {
+  const src = String(command ?? "").replace(/<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "\n");
+  const segs = [];
+  let toks = [];
+  let cur = "";
+  let has = false;
+  let q = "";
+  const word = () => { if (has) toks.push(cur); cur = ""; has = false; };
+  const end = () => { word(); if (toks.length) segs.push(toks); toks = []; };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (q) {
+      if (c === q) q = "";
+      else if (q === '"' && c === "\\" && i + 1 < src.length) cur += src[++i];
+      else cur += c;
+    } else if (c === '"' || c === "'") { q = c; has = true; }
+    else if (c === "\\" && i + 1 < src.length) { cur += src[++i]; has = true; }
+    else if (/\s/.test(c) && c !== "\n") word();
+    else if (c === "\n" || c === "&" || c === "|" || c === ";") end();
+    else { cur += c; has = true; }
+  }
+  end();
+  return segs;
+}
+
+/** merge/close flags whose NEXT token is a value, never the PR. */
+const VALUE_FLAGS = new Set(["--body", "-b", "--body-file", "-F", "--subject", "-t", "--match-head-commit", "--author-email", "-A", "--comment", "-c"]);
+
 /** Candidate ops from the command text: `{op, n, repo?}`. `create` has no number until gh prints its URL. */
 export function ghOps(command, output = "") {
-  const cmd = String(command ?? "");
   const ops = [];
-  // Each `gh pr <verb> ...` runs to the next shell separator; quoted flag values (bodies, titles) are dropped first.
-  for (const m of cmd.replace(/"[^"]*"|'[^']*'/g, " ").matchAll(/\bgh\s+pr\s+(merge|close|create)\b([^&|;\n]*)/g)) {
-    const [, op, rest] = m;
-    const repo = rest.match(/(?:--repo|-R)[\s=]+(\S+)/)?.[1];
-    if (op === "create") {
-      const u = String(output ?? "").match(PR_URL);
-      if (u) ops.push({ op, n: Number(u[2]), repo: u[1] });
-      continue;
+  const creates = [];
+  for (const toks of shellSegments(command)) {
+    const at = toks.findIndex((t, i) => t === "gh" && toks[i + 1] === "pr" && /^(merge|close|create)$/.test(toks[i + 2] ?? ""));
+    if (at < 0) continue;
+    const op = toks[at + 2];
+    const rest = toks.slice(at + 3);
+    let repo;
+    let positional;
+    for (let i = 0; i < rest.length; i++) {
+      const t = rest[i];
+      const eq = t.match(/^(?:--repo|-R)=(.+)$/);
+      if (eq) repo = eq[1];
+      else if (t === "--repo" || t === "-R") repo = rest[++i];
+      else if (VALUE_FLAGS.has(t)) i++;
+      else if (!positional && !t.startsWith("-") && (/^#?\d+$/.test(t) || PR_URL.test(t))) positional = t;
     }
-    // The PR is the first positional: a number, `#n`, or a PR URL. Flag values that are bare numbers
-    // do not exist for merge/close, so the first numeric token is it.
-    for (const t of rest.split(/\s+/)) {
-      const bare = t.match(/^#?(\d+)$/);
-      const url = t.match(PR_URL);
-      if (bare || url) {
-        ops.push({ op, n: Number(bare?.[1] ?? url?.[2]), repo: url?.[1] ?? repo });
-        break;
-      }
-    }
+    if (op === "create") { creates.push({ repo }); continue; }
+    if (!positional) continue;
+    const url = positional.match(PR_URL);
+    ops.push({ op, n: Number(url?.[2] ?? positional.replace("#", "")), repo: url?.[1] ?? repo });
+  }
+  // gh prints one URL per create, in order. Pair them only when the counts agree: with more URLs than creates
+  // (a view, an echo) or fewer (a failed create) a create cannot be told from its neighbour, and the
+  // `parity queue sync` listing links it later. Never "the first URL anywhere".
+  if (creates.length) {
+    const urls = [];
+    for (const m of String(output ?? "").matchAll(new RegExp(PR_URL.source, "gi")))
+      if (!urls.some((u) => u[1].toLowerCase() === m[1].toLowerCase() && u[2] === m[2])) urls.push(m);
+    if (urls.length === creates.length)
+      creates.forEach((c, i) => {
+        if (c.repo && c.repo.toLowerCase() !== urls[i][1].toLowerCase()) return;
+        ops.push({ op: "create", n: Number(urls[i][2]), repo: urls[i][1] });
+      });
   }
   return ops.filter((o, i) => ops.findIndex((x) => x.op === o.op && x.n === o.n) === i);
 }
