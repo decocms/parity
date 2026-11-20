@@ -142,6 +142,23 @@ describe("datalayer-diff", () => {
     expect(r2.summary).toContain("not covered (flow has no step events): homepage");
   });
 
+  it("a flow that has steps but emitted no step events (plp) is named as not covered", () => {
+    const plp = (side: Side): FlowCapture => ({
+      ...flow(side, { a: [ev("view_item_list")] }),
+      flow: "plp",
+      dataLayerCovered: false,
+    });
+    const r = datalayerDiff(
+      makeContext({
+        prodFlows: [flow("prod", { a: [ev("view_item")] }), plp("prod")],
+        candFlows: [flow("cand", { a: [ev("view_item")] }), plp("cand")],
+        viewports: ["mobile"],
+      }),
+    );
+    expect(r.summary).toContain("plp");
+    expect(r.summary).toContain("not covered");
+  });
+
   it("a step that did not run on cand is inconclusive, not compared", () => {
     const c = flow("cand", { a: [] }, "skipped");
     const r = run(flow("prod", { a: [ev("view_item")] }), c);

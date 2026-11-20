@@ -1,4 +1,4 @@
-import type { BrowserContext } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 import type { DataLayerEvent, StepCapture } from "../types/schema.ts";
 import type { StepProgressEvent } from "./flows/shared.ts";
 
@@ -13,12 +13,17 @@ import type { StepProgressEvent } from "./flows/shared.ts";
  * never fakes an instrumented page. It hooks the array when the site assigns one. GTM replaces
  * `push` after it loads but keeps and calls the previous one, which is ours.
  *
- * Installed by `runFlow` on the FLOW context only, never by `newContext`: `context.route()`
- * (the analytics sink below) disables Chromium's HTTP cache for the whole context, which would
- * skew every vitals / network / cache number measured in the contexts that share `newContext`.
+ * Installed by `runFlow` on the FLOW context only. The analytics sink below is the opposite: it
+ * guards EVERY context (`newContext`, the vitals warm-up, probes), because any page that loads
+ * the site fires collectors, and none of them may reach the client's analytics.
  */
 const RECORDER = `(() => {
-  const send = (e) => { try { e.t = Date.now(); window.__parityDlPush(JSON.stringify(e)); } catch (_) {} };
+  // An ad or widget iframe has its own dataLayer and is not the site's: don't even poll it.
+  if (window !== window.top) return;
+  // Wall-clock from the monotonic clock, anchored before any site script runs, so the page and
+  // Node (\`stampNow\`) read the same scale and a clock step mid-run cannot reorder a push.
+  const origin = performance.timeOrigin;
+  const send = (e) => { try { e.t = origin + performance.now(); window.__parityDlPush(JSON.stringify(e)); } catch (_) {} };
   const keysOf = (o) => (o && typeof o === "object" ? Object.keys(o).sort() : []);
   const shape = (arg) => {
     let name, payload;
@@ -44,9 +49,11 @@ const RECORDER = `(() => {
   };
   // Entries already reported, by identity: a site doing \`dataLayer = dataLayer.slice()\` hands us a
   // new array holding the SAME entry objects, and those must not be replayed as new pushes.
+  // Only the REPLAY of an array found on hook consults it: a live push is always an event, and a
+  // site that pushes one object twice fired it twice.
   const seen = new WeakSet();
-  const report = (it) => {
-    if (!it || typeof it !== "object" || seen.has(it)) return;
+  const report = (it, live) => {
+    if (!it || typeof it !== "object" || (!live && seen.has(it))) return;
     seen.add(it);
     const s = shape(it);
     if (s) send(s);
@@ -57,7 +64,7 @@ const RECORDER = `(() => {
     for (const it of arr.slice()) { try { report(it); } catch (_) {} }
     const orig = arr.push;
     arr.push = function () {
-      for (const a of arguments) { try { report(a); } catch (_) {} }
+      for (const a of arguments) { try { report(a, true); } catch (_) {} }
       return orig.apply(this, arguments);
     };
   };
@@ -77,6 +84,10 @@ const RECORDER = `(() => {
  * sent: a QA run must never add pageviews, carts or checkouts to the client's analytics. Loaders
  * (gtm.js, gtag/js, fbevents.js) are untouched, they are what makes the dataLayer work; and the
  * response still fires, so the network capture and `analytics-beacon-parity` still see the call.
+ *
+ * Answered through a raw CDP `Fetch` session per page, NOT `context.route()`: Playwright's routing
+ * switches the HTTP cache off for the whole context, which would skew every vitals / network /
+ * cache number. A raw Fetch session only pauses the requests its patterns match.
  */
 export const ANALYTICS_SINK_URL = new RegExp(
   [
@@ -95,6 +106,78 @@ export const ANALYTICS_SINK_URL = new RegExp(
     .join("|"),
 );
 
+/**
+ * Coarse CDP URL patterns (glob), a SUPERSET of `ANALYTICS_SINK_URL`: they only decide which
+ * requests are paused. The regex decides which of those are answered, so a first-party URL that
+ * merely carries a collector URL in its query is paused, then continued untouched.
+ */
+const SINK_PATTERNS = [
+  "*://*google-analytics.com/*collect*",
+  "*://analytics.google.com/*collect*",
+  "*://stats.g.doubleclick.net/*collect*",
+  "*://*googleadservices.com/pagead/conversion*",
+  "*://*google.com/*collect*",
+  "*://*facebook.com/tr*",
+  "*://analytics.tiktok.com/api/*",
+  "*://ct.pinterest.com/*",
+  "*://px.ads.linkedin.com/collect*",
+  "*://bat.bing.com/action*",
+];
+
+async function sinkPage(page: Page): Promise<void> {
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    cdp.on("Fetch.requestPaused", (e) => {
+      const done = ANALYTICS_SINK_URL.test(e.request.url)
+        ? cdp.send("Fetch.fulfillRequest", {
+            requestId: e.requestId,
+            responseCode: 204,
+            // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
+            // into a console error the site never had.
+            responseHeaders: [
+              { name: "access-control-allow-origin", value: e.request.headers.Origin ?? "*" },
+              { name: "access-control-allow-credentials", value: "true" },
+            ],
+          })
+        : cdp.send("Fetch.continueRequest", { requestId: e.requestId });
+      done.catch(() => undefined);
+    });
+    await cdp.send("Fetch.enable", {
+      patterns: SINK_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: "Request" as const })),
+    });
+  } catch {
+    // Best-effort, like `disableHttpCache`: a page that closes mid-setup has nothing to sink.
+  }
+}
+
+/**
+ * Sink the collectors on every page of `ctx`, current and future. Pages made by `ctx.newPage()`
+ * are guarded before the caller can navigate; a popup (`window.open`) is guarded as soon as it is
+ * announced, which can lose a race with its first request. Ceiling: requests from cross-origin
+ * iframes and workers belong to other CDP targets and are not covered.
+ */
+export function sinkAnalyticsCollectors(ctx: BrowserContext): void {
+  const guarded = new WeakMap<Page, Promise<void>>();
+  const guard = (p: Page): Promise<void> => {
+    const known = guarded.get(p);
+    if (known) return known;
+    const g = sinkPage(p);
+    guarded.set(p, g);
+    return g;
+  };
+  const rawNewPage = ctx.newPage.bind(ctx);
+  ctx.newPage = (async () => {
+    const page = await rawNewPage();
+    await guard(page);
+    return page;
+  }) as BrowserContext["newPage"];
+  ctx.on("page", (p) => void guard(p));
+  for (const p of ctx.pages()) void guard(p);
+}
+
+/** Node-side counterpart of the page's stamp: same monotonic-anchored wall clock. */
+export const stampNow = (): number => performance.timeOrigin + performance.now();
+
 type Recorded = DataLayerEvent & { t: number };
 const buffers = new WeakMap<BrowserContext, Recorded[]>();
 
@@ -111,25 +194,37 @@ export async function installDataLayerRecorder(ctx: BrowserContext): Promise<voi
     } catch {}
   });
   await ctx.addInitScript({ content: RECORDER });
-  await ctx.route(ANALYTICS_SINK_URL, (route) => route.fulfill({ status: 204, body: "" }));
 }
+
+const FLUSH_TIMEOUT_MS = 3_000;
 
 /**
  * Pushes cross an async binding while step ends are signalled synchronously, so a slice cut at
  * step end would lose late pushes or hand them to the next step. Events carry the page's own
  * timestamp instead and are assigned to step windows once, after a flush.
+ *
+ * Windows are half-open `[from, to)` so a push on the boundary belongs to exactly one step, and
+ * are kept per start event (not per name): a flow that repeats a step name gets one window each.
  */
-export function trackStepDataLayer(ctx: BrowserContext) {
-  const windows = new Map<string, { from: number; to?: number }>();
+export function trackStepDataLayer(ctx: BrowserContext, now: () => number = stampNow) {
+  type Win = { index: number; name: string; from: number; to?: number; used?: boolean };
+  const windows: Win[] = [];
   return {
     onStep(e: StepProgressEvent): void {
-      const w = windows.get(e.name);
-      if (e.phase === "start") windows.set(e.name, { from: Date.now() });
-      else if (w && w.to === undefined) w.to = Date.now();
+      if (e.phase === "start") {
+        windows.push({ index: e.index, name: e.name, from: now() });
+        return;
+      }
+      const open = [...windows].reverse().find((w) => w.name === e.name && w.to === undefined);
+      if (open) open.to = now();
+    },
+    /** Whether the flow emitted any step event: one that did not cannot be attributed per step. */
+    get covered(): boolean {
+      return windows.length > 0;
     },
     /** Force a scan on every open page and round-trip, so in-flight pushes have been delivered. */
     async flush(): Promise<void> {
-      await Promise.all(
+      const scans = Promise.all(
         ctx
           .pages()
           .map((p) =>
@@ -140,15 +235,29 @@ export function trackStepDataLayer(ctx: BrowserContext) {
               .catch(() => undefined),
           ),
       );
+      // A page wedged in a long task would otherwise hold the whole run past the flow deadline.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        scans,
+        new Promise<void>((r) => {
+          timer = setTimeout(r, FLUSH_TIMEOUT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
     },
     attach(steps: StepCapture[]): void {
       const buf = buffers.get(ctx) ?? [];
       for (const s of steps) {
-        const w = windows.get(s.name);
-        if (!w || w.to === undefined || s.dataLayer) continue;
-        const to = w.to;
+        if (s.dataLayer) continue;
+        // Index first, name as the fallback for flows whose event index is not `StepCapture.step`.
+        const w =
+          windows.find((x) => !x.used && x.index === s.step && x.name === s.name) ??
+          windows.find((x) => !x.used && x.name === s.name);
+        if (!w || w.to === undefined) continue;
+        w.used = true;
+        const { from, to } = w;
         const ev = buf
-          .filter((e) => e.t >= w.from && e.t <= to)
+          .filter((e) => e.t >= from && e.t < to)
           .map(({ t: _t, ...rest }) => rest as DataLayerEvent);
         if (ev.length > 0) s.dataLayer = ev;
       }

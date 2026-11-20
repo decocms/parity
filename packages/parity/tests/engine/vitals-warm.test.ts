@@ -36,6 +36,8 @@ function fakeSide(opts: { cookies?: Cookie[]; failGoto?: boolean } = {}) {
       const rec = { options, cookies: [] as Cookie[], closed: false };
       warmContexts.push(rec);
       return {
+        on: () => undefined,
+        pages: () => [],
         addCookies: async (c: Cookie[]) => {
           rec.cookies.push(...c);
         },

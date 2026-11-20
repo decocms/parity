@@ -5,6 +5,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playw
 import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
+import { sinkAnalyticsCollectors } from "./datalayer.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -429,6 +430,9 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
       return page;
     }) as BrowserContext["newPage"];
   }
+
+  // Collectors are answered 204 in every context, never sent (see `sinkAnalyticsCollectors`).
+  sinkAnalyticsCollectors(ctx);
 
   // Disable animations on every page in this context — unless the caller is
   // the one measuring them (see `keepMotion`).

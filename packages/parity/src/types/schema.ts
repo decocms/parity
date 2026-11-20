@@ -677,6 +677,8 @@ export const FlowCapture = z.object({
   totalDurationMs: z.number(),
   /** `parity sweep`: one .webm per page the flow opened, renamed `<flow>-<viewport>-<n>.webm`. */
   videoPaths: z.array(z.string()).optional(),
+  /** `false` = the flow returned steps but emitted no step events, so dataLayer pushes could not be attributed to them. */
+  dataLayerCovered: z.boolean().optional(),
 });
 export type FlowCapture = z.infer<typeof FlowCapture>;
 
