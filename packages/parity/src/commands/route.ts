@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { parseQueue, prNumbers, type RouteStep } from "../hub/queue.ts";
+import { linkPrCards, parseQueue, prNumbers, type RouteStep } from "../hub/queue.ts";
 import { queueOf } from "../hub/queue-overlay.ts";
 
 /**
@@ -148,6 +148,21 @@ export interface RouteCheckOptions {
   repo?: string;
   diffFiles?: string;
   json?: boolean;
+  /** The PR's title and branch, when the caller has them; otherwise read with `gh` (only needed for a PR no queue row carries). */
+  prInfo?: { title?: string; headRefName?: string };
+}
+
+/** Which gate step an agent's ok stop is evidence for. A stop is not an approval: only the step it ran. */
+const AGENT_STEP: Record<string, string> = { builder: "build", fixer: "fix", porter: "fix" };
+
+function prInfoOf(pr: string, repo?: string): { title?: string; headRefName?: string } {
+  try {
+    return JSON.parse(
+      execFileSync("gh", ["pr", "view", pr, ...repoArgs(repo), "--json", "title,headRefName"], { encoding: "utf8", timeout: GH_TIMEOUT }),
+    );
+  } catch {
+    return {};
+  }
 }
 
 // Each gh call is bounded: the merge guard runs this under a hook timeout, and a hung gh must not eat it whole.
@@ -181,8 +196,31 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   const matches = opts.card
     ? rows.filter((c) => c.id === opts.card || c.title === opts.card).slice(0, 1)
     : rows.filter((c) => opts.pr && prNumbers(c.pr, repo).includes(Number(opts.pr)));
+  // Read the log once: the card can only be resolved from it when no queue row carries the PR.
+  const events: Json[] = [];
+  const ev = join(dir, "events.jsonl");
+  if (existsSync(ev))
+    for (const l of readFileSync(ev, "utf8").split("\n")) {
+      try {
+        events.push(JSON.parse(l));
+      } catch {}
+    }
+  // A card that was dispatched but never queued (framework-upgrade cards seen live) exists only as `card`
+  // on its agent events and as an id in its PR's title/branch. Same strict token matcher as the queue link.
+  const cards = new Set(matches.map((m) => m.id ?? m.title));
+  if (!opts.card && !matches.length && opts.pr) {
+    const seen = new Set<string>(rows.flatMap((c) => (c.id ? [c.id] : [])));
+    for (const e of events) if (e.type === "agent-start" && typeof e.card === "string" && e.card) seen.add(e.card);
+    const info = opts.prInfo ?? prInfoOf(opts.pr, repo);
+    for (const l of linkPrCards([...seen].map((id) => ({ id })), { number: Number(opts.pr), ...info })) {
+      cards.add(l.card);
+      const row = rows.find((c) => c.id === l.card);
+      if (row) matches.push(row);
+    }
+  }
   const q = matches[0];
-  const card = opts.card ?? q?.id ?? `pr-${opts.pr}`;
+  const card = opts.card ?? q?.id ?? (cards.size ? [...cards][0] as string : `pr-${opts.pr}`);
+  if (opts.card) cards.add(card);
   const union: RouteStep[] = [];
   for (const m of matches)
     for (const s of m.route ?? []) if (!union.some((u) => u.step === s.step)) union.push(s);
@@ -190,20 +228,17 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   // Agents that finished ok for this card: weaker evidence than `state.gates` (a stop is not an approval),
   // used only when the card has no route to compare against.
   const ran = new Set<string>();
-  const ev = join(dir, "events.jsonl");
-  if (existsSync(ev))
-    for (const l of readFileSync(ev, "utf8").split("\n")) {
-      try {
-        const e = JSON.parse(l);
-        // The route is re-emitted when a step is added: the latest `card-route` wins.
-        if (!union.length && e.type === "card-route" && e.card === card && Array.isArray(e.route))
-          route = e.route
-            .map((s: unknown) => (typeof s === "string" ? { step: s } : s))
-            .filter((s: RouteStep) => s?.step);
-        if (e.type === "agent-stop" && e.card === card && e.ok !== false)
-          ran.add(String(e.agent).replace(/^parity:/, "").replace(/^builder$/, "build"));
-      } catch {}
+  for (const e of events) {
+    // The route is re-emitted when a step is added: the latest `card-route` wins.
+    if (!union.length && e.type === "card-route" && e.card === card && Array.isArray(e.route))
+      route = (e.route as unknown[])
+        .map((s) => (typeof s === "string" ? { step: s } : s) as RouteStep)
+        .filter((s) => s?.step);
+    if (e.type === "agent-stop" && cards.has(e.card) && e.ok !== false) {
+      const a = String(e.agent).replace(/^parity:/, "");
+      ran.add(AGENT_STEP[a] ?? a);
     }
+  }
   let text = "";
   if (opts.diffFiles) text = readFileSync(opts.diffFiles === "-" ? 0 : opts.diffFiles, "utf8");
   else if (opts.pr) {

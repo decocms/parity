@@ -66,6 +66,35 @@ describe("parity route check", () => {
     expect(ev.at(-1)).toMatchObject({ card: "c9", verdict: "ok" });
   });
 
+  it("no queue row: the card is the id in the PR title seen on agent-start, and its ok agent-stops are the evidence", () => {
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [] }));
+    const ev = (o: object) => `${JSON.stringify({ ts: "2026-11-18T00:00:00Z", ...o })}\n`;
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, loaderDiff);
+    const stops = (agents: string[]) =>
+      writeFileSync(
+        join(tmp.path, "events.jsonl"),
+        ev({ type: "agent-start", agent: "fixer", card: "V8-STALE-CHUNK" }) +
+          ev({ type: "agent-start", agent: "qa", card: "V8-OTHER" }) +
+          agents.map((a) => ev({ type: "agent-stop", agent: a, card: "V8-STALE-CHUNK", ok: true })).join("") +
+          ev({ type: "agent-stop", agent: "reviewer", card: "V8-OTHER", ok: true }),
+      );
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const go = () => {
+      const code = routeCheckCommand({ dir: tmp.path, pr: "120", diffFiles: f, json: true, prInfo: { title: "fwup V8-STALE-CHUNK: reload", headRefName: "fwup/v8-stale-chunk" } });
+      return { code, out: JSON.parse(String(logged.mock.calls.at(-1)?.[0])) };
+    };
+    stops(["fixer", "qa"]);
+    let r = go();
+    expect(r.out.card).toBe("V8-STALE-CHUNK");
+    expect(r.out.verdict).toBe("missing"); // logic: build + reviewer never ran for THIS card (V8-OTHER's reviewer is not its)
+    expect(r.out.missing.map((m: { step: string }) => m.step)).toEqual(expect.arrayContaining(["gate", "build", "reviewer"]));
+    stops(["fixer", "qa", "gate", "builder", "reviewer"]);
+    r = go();
+    expect(r.out.verdict).toBe("ok");
+    expect(r.code).toBe(0);
+  });
+
   it("neither --card nor --pr is a usage error and emits no event", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [] }));

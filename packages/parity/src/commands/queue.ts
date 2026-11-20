@@ -67,9 +67,33 @@ async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): 
   }
 }
 
+/**
+ * Rows for card ids seen on agent-start events that no queue row carries. `observed: true` marks them for the
+ * orchestrator to adopt (write a real row); they are a safety net, and their count is a readiness warning.
+ * Only ids shaped like cards (a digit or hyphen, as in `linkPrCards`) and never `pr-<n>` placeholders.
+ */
+function observedCards(dir: string, q: unknown[]): Array<Record<string, unknown>> {
+  const have = new Set(q.flatMap((r) => (r && typeof r === "object" ? [String((r as { id?: unknown }).id ?? (r as { title?: unknown }).title ?? "").toLowerCase()] : [])));
+  const out = new Map<string, Record<string, unknown>>();
+  try {
+    for (const l of readFileSync(join(dir, "events.jsonl"), "utf8").split("\n")) {
+      let e: { type?: string; card?: unknown };
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      const id = typeof e.card === "string" ? e.card.trim() : "";
+      if (e.type !== "agent-start" || !id || !/[\d-]/.test(id) || /^pr-\d+$/i.test(id) || have.has(id.toLowerCase())) continue;
+      out.set(id, { id, title: id, status: "in_progress", from: "observed", observed: true });
+    }
+  } catch {}
+  return [...out.values()];
+}
+
 export async function queueSync(
   dirIn: string,
-  opts: { dryRun?: boolean; budgetMs?: number; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void } = {},
+  opts: { dryRun?: boolean; budgetMs?: number; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void; onObserved?: (ids: string[]) => void } = {},
 ): Promise<QueueChange[]> {
   const dir = resolve(dirIn);
   const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS);
@@ -78,8 +102,13 @@ export async function queueSync(
   // migration.json belongs to the orchestrator, whose whole-state write would undo a patch made there.
   const base = JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] };
   const q = queueOf(dir, base);
-  const before = JSON.parse(JSON.stringify(q)) as unknown[];
   const ctx = prCtx(dir);
+  // Cards that ran (agent-start carries `card`) but have no queue row: surface them so the board shows
+  // them. They join `q` BEFORE the snapshot, so linking and the PR-state pass below treat them as any row;
+  // their whole row is written to the overlay at the end (`observed`), never to migration.json.
+  const fresh = observedCards(dir, q);
+  q.push(...fresh);
+  const before = JSON.parse(JSON.stringify(q)) as unknown[];
   // Link first: a PR opened by `runner` carries its card only in the title, so a card with no `pr`
   // would never be looked at below. The listing is the only gh call that can see a PR nobody recorded.
   const since = runStart(dir);
@@ -92,6 +121,12 @@ export async function queueSync(
       if (p.number && (p.title || p.headRefName))
         for (const l of linkPrCards(q, { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, only }))
           linkedNow.push({ ...l, pr: p.number });
+    // An observed card has no title of its own: the PR that named it does.
+    for (const l of linkedNow) {
+      const row = fresh.find((r) => r.id === l.card);
+      const t = listed.find((p) => p.number === l.pr)?.title;
+      if (row && t) row.title = t;
+    }
     if (linkedNow.length) opts.onLinks?.(linkedNow);
   }
   // Write the links NOW, before the slow per-PR lookups: a sync killed or timed out in those
@@ -138,6 +173,12 @@ export async function queueSync(
     }
   }
   const patches = diffOverlay(before, q, base.queue);
+  // `before` already held the new rows, so diffOverlay saw their PR/status as unchanged: record the row itself.
+  for (const r of fresh) {
+    const id = String(r.id);
+    patches[id] = { ...patches[id], observed: { ...r } };
+  }
+  const observed = fresh.map((r) => r.id as string);
   // The Stop hook skips a sync this recent; a dry run reads only and must not vouch for the queue.
   if (!opts.dryRun)
     patchDiskCache(dir, (c) => {
@@ -145,6 +186,7 @@ export async function queueSync(
     });
   if (opts.dryRun) return changes;
   patchOverlay(dir, patches);
+  if (observed.length) opts.onObserved?.(observed);
   for (const c of changes) {
     emitEvent(dir, "status", {
       kind: "queue",
@@ -167,16 +209,19 @@ export async function queueSync(
 export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> {
   let changes: QueueChange[];
   let links: Array<{ card: string; pr: number; via: string }> = [];
+  let observed: string[] = [];
   try {
-    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onLinks: (l) => { links = l; } });
+    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onLinks: (l) => { links = l; }, onObserved: (o) => { observed = o; } });
   } catch (e) {
     console.error(chalk.red(`queue sync: ${(e as Error).message}`));
     return 1;
   }
-  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links }, null, 2));
-  else if (!changes.length && !links.length) console.log("queue in step with GitHub");
+  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links, observed }, null, 2));
+  else if (!changes.length && !links.length && !observed.length) console.log("queue in step with GitHub");
   else {
     for (const l of links) console.log(`${l.card}  linked PR ${l.pr}  (${l.via})`);
+    if (observed.length)
+      console.log(`${observed.length} observed card(s) with no queue row, added to the board: ${observed.join(", ")}. Queue them before dispatch.`);
     for (const c of changes)
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
   }
