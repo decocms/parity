@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
-import { ghCall, patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
+import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, seedPrs, warmPr } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { releaseSyncLock, GH_CALL_MS } from "../hub/queue-sync-launch.ts";
 import { diffOverlay, patchOverlay, queueOf } from "../hub/queue-overlay.ts";
@@ -37,7 +37,10 @@ const TASK_STATUS: Record<string, string> = {
   done: "done",
 };
 
-type ListedPr = { number: number; title?: string; headRefName?: string; state?: string; mergedAt?: string };
+/** A `gh pr list` row: the `pr view` fields too, so it can seed the PR-state cache. */
+type ListedPr = { number: number; title?: string; headRefName?: string };
+type Link = { card: string; pr: number; via: string };
+export type QueueSyncResult = { changes: QueueChange[]; links: Link[]; observed: string[] };
 
 /** The run's start: its first event. No log, no start, no listing (an unbounded `gh pr list` would link old PRs). */
 function runStart(dir: string): string | undefined {
@@ -54,7 +57,7 @@ function runStart(dir: string): string | undefined {
 async function listRunPrs(ctx: { repo?: string; cwd?: string }, since: string): Promise<ListedPr[]> {
   try {
     const out = await ghCall(
-      ["pr", "list", ...(ctx.repo ? ["--repo", ctx.repo] : []), "--state", "all", "--search", `created:>=${since}`, "--limit", "200", "--json", "number,title,headRefName,state,mergedAt"],
+      ["pr", "list", ...(ctx.repo ? ["--repo", ctx.repo] : []), "--state", "all", "--search", `created:>=${since}`, "--limit", "200", "--json", `number,headRefName,${FIELDS}`],
       ctx.cwd,
       GH_CALL_MS,
     );
@@ -90,15 +93,16 @@ function observedCards(dir: string, q: unknown[]): Array<Record<string, unknown>
 
 export async function queueSync(
   dirIn: string,
-  opts: { dryRun?: boolean; onStats?: (s: { withPrs: number; compared: number }) => void; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void; onObserved?: (ids: string[]) => void } = {},
-): Promise<QueueChange[]> {
+  opts: { dryRun?: boolean; onStats?: (s: { withPrs: number; compared: number }) => void } = {},
+): Promise<QueueSyncResult> {
   const dir = resolve(dirIn);
   const file = join(dir, "migration.json");
   // Work on the merged queue (migration.json + overlay) and write only the difference to the overlay:
   // migration.json belongs to the orchestrator, whose whole-state write would undo a patch made there.
   const base = JSON.parse(readFileSync(file, "utf8")) as { queue?: unknown[] };
   const q = queueOf(dir, base);
-  const ctx = prCtx(dir);
+  // A dry run writes nothing anywhere: no overlay, no events, no PR-state cache.
+  const ctx = { ...prCtx(dir), readOnly: Boolean(opts.dryRun) };
   // Cards that ran (agent-start carries `card`) but have no queue row: surface them so the board shows
   // them. They join `q` BEFORE the snapshot, so linking and the PR-state pass below treat them as any row;
   // their whole row is written to the overlay at the end (`observed`), never to migration.json.
@@ -109,13 +113,15 @@ export async function queueSync(
   // would never be looked at below. The listing is the only gh call that can see a PR nobody recorded.
   const since = runStart(dir);
   const listed = !since ? [] : await listRunPrs(ctx, since);
-  const linkedNow: Array<{ card: string; pr: number; via: string }> = [];
+  const linkedNow: Link[] = [];
   if (listed.length) {
-    // Eligible = unlinked when the pass began: a card named by CHECK-ZERO-4/6/7 collects all three.
-    const only = new Set(q.flatMap((r) => (r && typeof r === "object" && !String((r as { pr?: unknown }).pr ?? "").trim() ? [String((r as { id?: unknown }).id)] : [])));
+    // Per PR: a PR that is on no card when the pass began goes to every card it names, so CHECK-ZERO-4/6/7
+    // collect all three and a later CHECK-ZERO-9 is appended to a CHECK-ZERO that already has a PR. A PR
+    // some card carries was linked (or deliberately left) already: never moved, which keeps this idempotent.
+    const owned = new Set(q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo)));
     for (const p of listed)
-      if (p.number && (p.title || p.headRefName))
-        for (const l of linkPrCards(q, { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo, only }))
+      if (p.number && !owned.has(p.number) && (p.title || p.headRefName))
+        for (const l of linkPrCards(q, { number: p.number, title: p.title, headRefName: p.headRefName }, { repo: ctx.repo }))
           linkedNow.push({ ...l, pr: p.number });
     // An observed card has no title of its own: the PR that named it does.
     for (const l of linkedNow) {
@@ -123,7 +129,6 @@ export async function queueSync(
       const t = listed.find((p) => p.number === l.pr)?.title;
       if (row && t) row.title = t;
     }
-    if (linkedNow.length) opts.onLinks?.(linkedNow);
   }
   // Write the links NOW, before the slow per-PR lookups: a sync killed or timed out in those
   // lookups used to leave `card-pr-linked` events in the log and no link on disk. Events follow
@@ -133,6 +138,9 @@ export async function queueSync(
     for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
   }
   const all = q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo));
+  // The listing already carries each PR's state: seed the cache with it instead of one `pr view` per PR.
+  const onCards = new Set(all);
+  seedPrs(ctx, listed.filter((p) => onCards.has(p.number)));
   // Already bounded: `warmPr` gives up on a PR after WARM_MAX_MS and the lookups run in parallel, so a
   // second deadline here only raced them. What is not answered stays `unknown` (skipped below) and the
   // next sync resumes from the disk cache, which keeps every answer already had.
@@ -178,7 +186,8 @@ export async function queueSync(
   }
   const observed = fresh.map((r) => r.id as string);
   opts.onStats?.({ withPrs, compared });
-  if (opts.dryRun) return changes;
+  const result: QueueSyncResult = { changes, links: linkedNow, observed };
+  if (opts.dryRun) return result;
   patchOverlay(dir, patches);
   // The Stop hook skips a sync this recent and reads drift against it, so it is written AFTER the overlay,
   // and only when something was compared: a sync GitHub never answered must not vouch for the queue.
@@ -187,7 +196,6 @@ export async function queueSync(
     patchDiskCache(dir, (c) => {
       c.syncedAt = Date.now();
     });
-  if (observed.length) opts.onObserved?.(observed);
   for (const c of changes) {
     emitEvent(dir, "status", {
       kind: "queue",
@@ -204,13 +212,11 @@ export async function queueSync(
         by: "queue-sync",
       });
   }
-  return changes;
+  return result;
 }
 
 export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> {
-  let changes: QueueChange[];
-  let links: Array<{ card: string; pr: number; via: string }> = [];
-  let observed: string[] = [];
+  let res: QueueSyncResult;
   let stats = { withPrs: 0, compared: 0 };
   // Detached by the Stop hook / watch with a lock that names this process: drop it however this exits.
   // A killed one (SIGKILL) still ages out (LOCK_STALE_MS).
@@ -221,22 +227,23 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
       process.exit(1);
     });
   try {
-    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onStats: (s) => { stats = s; }, onLinks: (l) => { links = l; }, onObserved: (o) => { observed = o; } });
+    res = await queueSync(opts.dir, { dryRun: opts.dryRun, onStats: (s) => { stats = s; } });
   } catch (e) {
     console.error(chalk.red(`queue sync: ${(e as Error).message}`));
     return 1;
   } finally {
     release();
   }
+  const { changes, links, observed } = res;
   // Cards carry PRs and GitHub answered for none of them: that is not "in step", it is nothing compared.
   const blind = stats.withPrs > 0 && stats.compared === 0;
   if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links, observed, ...stats }, null, 2));
   else if (blind) console.log(`nothing compared (GitHub did not answer for ${stats.withPrs} card(s) with a PR)`);
   else if (!changes.length && !links.length && !observed.length) console.log("queue in step with GitHub");
   else {
-    for (const l of links) console.log(`${l.card}  linked PR ${l.pr}  (${l.via})`);
+    for (const l of links) console.log(`${l.card}  ${opts.dryRun ? "would link (dry run)" : "linked"} PR ${l.pr}  (${l.via})`);
     if (observed.length)
-      console.log(`${observed.length} observed card(s) with no queue row, added to the board: ${observed.join(", ")}. Queue them before dispatch.`);
+      console.log(`${observed.length} observed card(s) with no queue row, ${opts.dryRun ? "would be added" : "added"} to the board: ${observed.join(", ")}. Queue them before dispatch.`);
     for (const c of changes)
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
   }

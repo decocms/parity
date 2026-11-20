@@ -29,11 +29,13 @@ export interface PrCtx {
   cwd?: string;
   /** The `.parity` dir: where the PR states are cached on disk, shared with the hook and `queue sync`. */
   dir?: string;
+  /** Never write the disk cache (a dry run): reads, memory and `gh` only. */
+  readOnly?: boolean;
 }
 
 type Runner = (args: string[], cwd?: string, timeoutMs?: number) => Promise<string>;
 
-const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup";
+export const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup";
 const TTL_MS = 120_000;
 const TIMEOUT_MS = 4000;
 /** `warmPr` gives up on a PR after this: the bound on a whole sync's lookups, which run in parallel. */
@@ -140,7 +142,7 @@ function refresh(ctx: PrCtx, n: number): Promise<void> {
     .then((out) => {
       const info = parseGhPr(n, JSON.parse(out));
       cache.set(k, { at: Date.now(), info });
-      if (ctx.dir && info.state !== "unknown")
+      if (ctx.dir && !ctx.readOnly && info.state !== "unknown")
         patchDiskCache(ctx.dir, (c) => {
           c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info } };
         });
@@ -152,6 +154,20 @@ function refresh(ctx: PrCtx, n: number): Promise<void> {
     .finally(() => inflight.delete(k));
   inflight.set(k, p);
   return p;
+}
+
+/**
+ * Seed the cache from rows `gh pr list` already returned (same fields as `pr view`), so a sync does not
+ * re-ask GitHub for each. A row with no readable state is skipped: `unknown` is never cached.
+ */
+export function seedPrs(ctx: PrCtx, rows: Array<{ number: number }>): void {
+  const got = rows.map((r) => parseGhPr(r.number, r)).filter((i) => i.state !== "unknown");
+  const at = Date.now();
+  for (const info of got) cache.set(key(ctx, info.number), { at, info });
+  if (ctx.dir && !ctx.readOnly && got.length)
+    patchDiskCache(ctx.dir, (c) => {
+      for (const info of got) c.prs = { ...c.prs, [String(info.number)]: { at, info } };
+    });
 }
 
 /** Terminal states do not change: no refetch. */

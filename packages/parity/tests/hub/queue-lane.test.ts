@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { queueSync } from "../../src/commands/queue.ts";
@@ -151,7 +151,7 @@ describe("parity queue sync", () => {
     const tmp = fixture(rows(), { currentPage: "/keep-me" });
     const dir = tmp.path;
     writeFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify({ id: "A", text: "owner task" })}\n`);
-    const changes = await queueSync(dir);
+    const { changes } = await queueSync(dir);
     expect(changes.map((c) => `${c.card}:${c.to}`)).toEqual(["A:done", "M:done", "X:todo"]);
     const q = queueOf(dir);
     expect(q[0]).toMatchObject({
@@ -178,7 +178,7 @@ describe("parity queue sync", () => {
       { task: "A", status: "done" },
     ]);
     const before = readFileSync(join(dir, "migration.json"), "utf8");
-    expect(await queueSync(dir)).toEqual([]);
+    expect((await queueSync(dir)).changes).toEqual([]);
     expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe(before);
     expect(events(dir)).toHaveLength(ev.length);
     tmp.cleanup();
@@ -188,14 +188,15 @@ describe("parity queue sync", () => {
     setGhRunner(gh(states));
     const tmp = fixture(rows());
     const before = readFileSync(join(tmp.path, "migration.json"), "utf8");
-    expect((await queueSync(tmp.path, { dryRun: true })).length).toBe(3);
+    expect((await queueSync(tmp.path, { dryRun: true })).changes.length).toBe(3);
     expect(readFileSync(join(tmp.path, "migration.json"), "utf8")).toBe(before);
-    expect(JSON.parse(readFileSync(join(tmp.path, "pr-state.json"), "utf8")).syncedAt).toBeUndefined();
+    // this used to read pr-state.json: a dry run wrote the PR-state cache, which is what the test must not allow
+    expect(existsSync(join(tmp.path, "pr-state.json"))).toBe(false);
     tmp.cleanup();
     // a fresh dir has no cache (merged/closed are kept on disk for good), so gh down means no move
     const cold = fixture(rows());
     setGhRunner(gh({}));
-    expect(await queueSync(cold.path)).toEqual([]);
+    expect((await queueSync(cold.path)).changes).toEqual([]);
     expect(events(cold.path)).toEqual([]);
     cold.cleanup();
   });
@@ -215,7 +216,7 @@ describe("queue sync: what it must not touch, and what it clears", () => {
       { id: "Z", title: "z", status: "done", pr: "31" },
       { id: "P", title: "p", status: "in_review", pr: "follow-up of 12" },
     ]);
-    const changes = await queueSync(tmp.path);
+    const { changes } = await queueSync(tmp.path);
     expect(changes).toEqual([]);
     expect(new Set(asked)).toEqual(new Set(["31", "40"])); // never 12, 32 or text-derived numbers
     const q = queueOf(tmp.path);
