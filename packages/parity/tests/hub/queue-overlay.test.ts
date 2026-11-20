@@ -41,6 +41,18 @@ describe("queue-sync overlay", () => {
     ["prUnlink removes a wrong link", [{ id: "A", pr: "5" }], { A: { pr: "5,6", prUnlink: [6] } }, { pr: "5" }],
     ["legacy patch without was still overrides", [{ id: "A", status: "todo" }], { A: { status: "done" } }, { status: "done" }],
   ];
+  it("an observed row joins the queue until the base has one of that id: no duplicate, base wins (pkg and hook)", () => {
+    const ov = { "V8-X": { observed: { id: "V8-X", title: "t", status: "in_progress", from: "observed" }, pr: "9" } };
+    for (const fn of [mergeQueue, hookMerge as typeof mergeQueue]) {
+      const a = fn([{ id: "A", status: "todo" }], ov as never) as Array<Record<string, unknown>>;
+      expect(a.map((r) => r.id)).toEqual(["A", "V8-X"]);
+      expect(a[1]).toMatchObject({ from: "observed", pr: "9" });
+      const b = fn([{ id: "A", status: "todo" }, { id: "v8-x", title: "real", status: "todo" }], ov as never) as Array<Record<string, unknown>>;
+      expect(b.length).toBe(2);
+      expect(b[1]).not.toHaveProperty("observed");
+    }
+  });
+
   it("recency table: the same answers from the package and the hook's mirror", () => {
     expect(mergeTable.length).toBeGreaterThan(5);
     for (const [name, q, ov, want] of mergeTable)
@@ -91,6 +103,34 @@ describe("queue-sync overlay", () => {
     cards(dir);
     await new Promise((r) => setTimeout(r, 30));
     expect(cards(dir).queue[0]).toMatchObject({ status: "done", pr: "12" });
+    tmp.cleanup();
+  });
+});
+
+describe("queue sync observed cards", () => {
+  it("a card seen only on agent-start gets an overlay row, titled by its PR, and no duplicate once queued", async () => {
+    const tmp = makeTmpDir();
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [{ id: "A-1", title: "a", status: "todo" }] }));
+    const ev = (o: object) => `${JSON.stringify({ ts: "2026-11-18T00:00:00Z", ...o })}\n`;
+    writeFileSync(
+      join(tmp.path, "events.jsonl"),
+      ev({ type: "agent-start", agent: "fixer", card: "V8-STALE-CHUNK" }) + ev({ type: "agent-start", agent: "qa", card: "pr-5" }) + ev({ type: "agent-start", agent: "qa", card: "A-1" }),
+    );
+    setGhRunner(async (args: string[]) =>
+      args.includes("list")
+        ? JSON.stringify([{ number: 120, title: "fwup V8-STALE-CHUNK: reload", headRefName: "fwup/v8-stale-chunk", state: "OPEN" }])
+        : JSON.stringify({ state: "OPEN", isDraft: false }),
+    );
+    await queueSync(tmp.path);
+    const q = queueOf(tmp.path, JSON.parse(readFileSync(join(tmp.path, "migration.json"), "utf8"))) as Array<Record<string, unknown>>;
+    expect(q.map((r) => r.id)).toEqual(["A-1", "V8-STALE-CHUNK"]); // not pr-5, not A-1 twice
+    expect(q[1]).toMatchObject({ title: "fwup V8-STALE-CHUNK: reload", from: "observed", pr: "120" });
+    await queueSync(tmp.path); // idempotent: the row is in the merged queue now
+    expect(readOverlay(tmp.path)["V8-STALE-CHUNK"]?.observed).toBeTruthy();
+    expect(JSON.parse(readFileSync(join(tmp.path, "migration.json"), "utf8")).queue).toHaveLength(1);
+    // the orchestrator queues it: one row, the base's
+    const state = { queue: [{ id: "V8-STALE-CHUNK", title: "real", status: "todo" }] };
+    expect(queueOf(tmp.path, state)).toHaveLength(1);
     tmp.cleanup();
   });
 });

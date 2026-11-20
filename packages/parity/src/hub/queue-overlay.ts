@@ -30,6 +30,12 @@ export type CardPatch = {
   was?: Record<string, unknown>;
   /** PR numbers to drop from the merged `pr` (a wrong link, which a union alone can never remove). */
   prUnlink?: Array<number | string>;
+  /**
+   * The whole row of a card that has none in `migration.json`: dispatched (agent events carry its id) but
+   * never queued. Appended by `mergeQueue` only while the base has no row of that id; once the orchestrator
+   * queues it the base row wins and this is ignored, so the board never shows it twice.
+   */
+  observed?: Record<string, unknown>;
 };
 export type Overlay = Record<string, CardPatch>;
 type Row = Record<string, unknown>;
@@ -63,14 +69,19 @@ function unionPr(base: unknown, extra: unknown, unlink: Array<number | string> =
 
 /** A copy of `queue` with the overlay applied; rows without a patch (and non-rows) pass through untouched. */
 export function mergeQueue(queue: unknown, overlay: Overlay): unknown[] {
-  return (Array.isArray(queue) ? queue : []).map((r) => {
+  const base = Array.isArray(queue) ? queue : [];
+  const have = new Set(base.filter(isRow).map((r) => idOf(r).toLowerCase()));
+  const extra = Object.entries(overlay).flatMap(([id, p]) =>
+    p.observed && !have.has(id.toLowerCase()) ? [{ ...p.observed, id }] : [],
+  );
+  return [...base, ...extra].map((r) => {
     const p = isRow(r) ? overlay[idOf(r)] : undefined;
     if (!isRow(r)) return r;
     // Always a copy: callers mutate the merged rows, and `diffOverlay` needs the raw ones untouched for `was`.
     const o: Row = { ...r };
     if (!p) return o;
     for (const [k, v] of Object.entries(p)) {
-      if (v === undefined || k === "was" || k === "prUnlink") continue;
+      if (v === undefined || k === "was" || k === "prUnlink" || k === "observed") continue;
       // Edited in migration.json since the patch was written: the later word wins, patch or not.
       const edited = p.was && k in p.was && JSON.stringify(r[k] ?? null) !== JSON.stringify(p.was[k] ?? null);
       if (k === "pr") {

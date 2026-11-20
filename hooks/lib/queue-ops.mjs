@@ -178,13 +178,17 @@ function unionPr(base, extra, unlink = []) {
 
 /** A copy of `queue` with the overlay applied (the same merge as `mergeQueue` in the package; tests/hub/queue-overlay.test.ts runs one table against both). */
 export function mergeQueue(queue, overlay) {
-  return (Array.isArray(queue) ? queue : []).map((r) => {
+  const base = Array.isArray(queue) ? queue : [];
+  const have = new Set(base.filter(isRow).map((r) => idOf(r).toLowerCase()));
+  // Observed rows (a dispatched card with no queue row): appended only while the base has none of that id.
+  const extra = Object.entries(overlay).flatMap(([id, p]) => (p.observed && !have.has(id.toLowerCase()) ? [{ ...p.observed, id }] : []));
+  return [...base, ...extra].map((r) => {
     const p = isRow(r) ? overlay[idOf(r)] : undefined;
     if (!isRow(r)) return r;
     const o = { ...r }; // a copy: callers mutate it, and `diffOverlay` needs the raw rows untouched for `was`
     if (!p) return o;
     for (const [k, v] of Object.entries(p)) {
-      if (v === undefined || k === "was" || k === "prUnlink") continue;
+      if (v === undefined || k === "was" || k === "prUnlink" || k === "observed") continue;
       const edited = p.was && k in p.was && JSON.stringify(r[k] ?? null) !== JSON.stringify(p.was[k] ?? null);
       if (k === "pr") {
         if (String(o.pr ?? "").trim() && !/\d/.test(String(o.pr))) continue; // free text is the orchestrator's own

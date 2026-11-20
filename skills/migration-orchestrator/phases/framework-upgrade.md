@@ -124,6 +124,8 @@ and the default is shown in the contract message.
    and put the script tag, the commit SHA and the card counts in the round file. Then advance to
    `build-green` (already satisfied when step 8 passed: say so) → the normal loop.
 
+**Cards are created in the queue before dispatch.** `parity queue sync` adds an `observed` row (`from: "observed"`, in `.parity/queue-sync.json`) for any card an agent ran on that has no queue row: a safety net so the board shows it, not a workflow. Adopt each one (write the real row, with its route) and treat a non-zero observed count in the sync output as a readiness warning.
+
 The cards of this phase carry their PR in `queue[].pr`; never hand-edit their `status`. A hook
 moves a card on `gh pr merge`, and at every round close `parity queue sync --dir
 <target.dir>/.parity` (via `runner`) reconciles the rest with GitHub.

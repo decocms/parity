@@ -76,6 +76,8 @@ the conservative answer is to stay in the stage, go on to `parity`, and park
 
 ### The queue in `migration.json`
 
+**Cards are created in the queue before dispatch.** `parity queue sync` adds an `observed` row (`from: "observed"`, in `.parity/queue-sync.json`) for any card an agent ran on that has no queue row: a safety net so the board shows it, not a workflow. Adopt each one (write the real row, with its route) and treat a non-zero observed count in the sync output as a readiness warning.
+
 Write each new card as an object, never free text:
 `{"id": "R5-A", "title": "PLP sort does not reorder", "status": "todo", "severity": "high", "page": "plp", "component": "SortBy", "pr": "31", "reason": "…"}`.
 The triager's route rides on the card (see "Route per card"; copy it, do not recompute): `"kind": "style", "route":
