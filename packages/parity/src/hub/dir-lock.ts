@@ -23,7 +23,8 @@ export function startOf(pid: number): string {
   }
 }
 
-const alive = (pid: number, pst?: string) => {
+/** Is `pid` a live process (EPERM = alive, just not ours), and, when `pst` is given, the one that started then? The one liveness check of the CLI. */
+export const alive = (pid: number, pst?: string) => {
   try {
     process.kill(pid, 0);
   } catch (e) {

@@ -72,8 +72,16 @@ function main() {
   });
   if (!ops.length) return;
   // The merge is confirmed: let the full sync (listing, other cards) catch up now, detached, not at some later Stop.
-  if (ops.some((o) => o.op === "merge")) launchSync(parityDir);
+  // Launched AFTER this hook has written its own overlay change and events: a sync started first would move
+  // the card itself and the hook would then move it again (two `done` transitions).
+  try {
+    apply(input, cmd, ops, active, parityDir, targetRepo);
+  } finally {
+    if (ops.some((o) => o.op === "merge")) launchSync(parityDir);
+  }
+}
 
+function apply(input, cmd, ops, active, parityDir, targetRepo) {
   const events = [];
   try {
     for (const l of readFileSync(join(parityDir, "events.jsonl"), "utf8").split("\n").slice(-2000)) {

@@ -304,6 +304,16 @@ export function withWriteLock(dir, f) {
   try { return f(); } finally { if (held) releaseLock(lock, rec); }
 }
 
+/** Mirror of `syncDue` in packages/parity/src/hub/pr-state.ts: the normal cadence, or the failure backoff (15 min after one failed sync, an hour after two). */
+export function syncDue(dir, everyMs, now = Date.now()) {
+  let c = {};
+  try { c = JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")) ?? {}; } catch { /* none yet */ }
+  const synced = Number(c.syncedAt) || 0;
+  const streak = Number(c.syncFail?.streak) || 0;
+  if (streak <= 0) return now - synced >= everyMs;
+  return now - Math.max(synced, Number(c.syncFail.at) || 0) >= Math.max(everyMs, [15, 60][Math.min(streak, 2) - 1] * 60_000);
+}
+
 const onPath = (bin) =>
   (bin.includes("/") ? [bin] : String(process.env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, bin))).some((f) => {
     try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; }

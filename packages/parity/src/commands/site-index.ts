@@ -23,6 +23,7 @@ import {
   siteIndexSummary,
 } from "../migrate/site-index.ts";
 import { collectTouchedRoutes, readDom, renderPage, selectScanPages } from "./plan-audit.ts";
+import { alive } from "../hub/dir-lock.ts";
 
 /**
  * `parity site index` — a background crawl that maps components to pages while the migration runs.
@@ -129,14 +130,6 @@ export const sameSite = (u: string): string | null => {
 };
 
 const LOCK = "site-index.lock";
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 const readLockPid = (dir: string): number | null => {
   try {
     return (JSON.parse(readFileSync(join(dir, LOCK), "utf8")) as { pid?: number }).pid ?? null;

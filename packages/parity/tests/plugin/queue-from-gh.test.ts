@@ -5,9 +5,10 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs, no types
-import { applyOp, confirms, ghOps, launchSync, LOCK_STALE_MS, prNumbers as hookPrNumbers, ttyConfirms } from "../../../../hooks/lib/queue-ops.mjs";
+import { applyOp, confirms, ghOps, launchSync, LOCK_STALE_MS, syncDue, prNumbers as hookPrNumbers, ttyConfirms } from "../../../../hooks/lib/queue-ops.mjs";
 import { prNumbers } from "../../src/hub/queue.ts";
-import { LOCK_STALE_MS as TS_LOCK_STALE_MS } from "../../src/hub/queue-sync-launch.ts";
+import { launchQueueSync, LOCK_STALE_MS as TS_LOCK_STALE_MS } from "../../src/hub/queue-sync-launch.ts";
+import { syncDue as tsSyncDue } from "../../src/hub/pr-state.ts";
 import { queueOf } from "../../src/hub/queue-overlay.ts";
 import { reapSync, stubParity } from "../helpers/stub-parity.ts";
 
@@ -137,7 +138,7 @@ describe("applyOp: notes and unreadable pr", () => {
 
 describe("queue-from-gh hook", () => {
   // `gh` is a stub on PATH: `view` answers `ghView` (or fails when null); nothing real is touched.
-  function run(command: string, stdout: string, ghView: object | null = { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" }) {
+  function run(command: string, stdout: string, ghView: object | null = { state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" }, parityScript?: string) {
     const dir = mkdtempSync(join(tmpdir(), "parity-qhook-"));
     mkdirSync(join(dir, ".parity"));
     mkdirSync(join(dir, "bin"));
@@ -146,7 +147,7 @@ describe("queue-from-gh hook", () => {
       ghView ? `#!/bin/sh\necho '${JSON.stringify(ghView)}'\n` : "#!/bin/sh\nexit 1\n",
     );
     chmodSync(join(dir, "bin", "gh"), 0o755);
-    stubParity(join(dir, "bin"));
+    stubParity(join(dir, "bin"), parityScript);
     const f = join(dir, ".parity", "migration.json");
     writeFileSync(
       f,
@@ -200,6 +201,15 @@ describe("queue-from-gh hook", () => {
     expect(lock(run("gh pr merge 63 --squash", ""))).toBe(true);
     expect(lock(run("gh pr merge 63 --auto", "", { state: "OPEN", mergedAt: null }))).toBe(false);
     expect(lock(run("gh pr close 63", "", { state: "CLOSED", mergedAt: null }))).toBe(false);
+  });
+  it("the sync is launched AFTER the hook's own overlay change and events, so the card moves once", async () => {
+    // The stub sync records what it finds when it starts ($4 is `--dir`'s value).
+    const { dir } = run("gh pr merge 63 --squash", "", undefined, `cp "$4/queue-sync.json" "$4/seen.json" 2>/dev/null || echo none > "$4/seen.json"; grep -cE '"type": ?"status"' "$4/events.jsonl" > "$4/seen-events"`);
+    const seen = join(dir, ".parity", "seen.json");
+    for (let i = 0; i < 100 && !existsSync(join(dir, ".parity", "seen-events")); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(JSON.parse(readFileSync(seen, "utf8")).cards.A).toMatchObject({ status: "done" });
+    expect(readFileSync(join(dir, ".parity", "seen-events"), "utf8").trim()).toBe("1");
+    reapSync(join(dir, ".parity"));
   });
   it("a merge the view says did not happen (--auto, refused) changes nothing", () => {
     const { state, ev } = run("gh pr merge 63 --auto", "", { state: "OPEN", mergedAt: null });
@@ -349,5 +359,55 @@ describe("queue-sync-stop hook: drift is judged against a sync that ran after th
   });
   it("a sync that finished after the merge and left the card open is", () => {
     expect(setup(Date.now() + 1000)).toBe(1);
+  });
+});
+
+describe("the hook's launcher and the CLI's are one protocol", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) reapSync(d); });
+  const fresh = () => { const d = mkdtempSync(join(tmpdir(), "pinned-")); dirs.push(d); return d; };
+  const fake = () => { const b = fresh(); stubParity(b, "sleep 30"); return join(b, "parity"); };
+
+  it("both write a lock of the same shape, naming the sync, and read the same stale window", () => {
+    const shape = (launch: (dir: string, bin: string) => boolean) => {
+      const dir = fresh();
+      expect(launch(dir, fake())).toBe(true);
+      const l = JSON.parse(readFileSync(join(dir, "queue-sync.lock"), "utf8"));
+      expect(l.pid).not.toBe(process.pid);
+      expect(typeof l.token).toBe("string");
+      const keys = Object.keys(l).sort();
+      // a lock the OTHER side wrote, aged just past / just inside the shared window
+      for (const [age, takes] of [[LOCK_STALE_MS + 1000, true], [LOCK_STALE_MS - 5000, false]] as const) {
+        const d = fresh();
+        writeFileSync(join(d, "queue-sync.lock"), JSON.stringify({ pid: process.pid, start: Date.now() - age }));
+        expect(launch(d, fake())).toBe(takes);
+      }
+      return keys;
+    };
+    expect(shape((d, b) => launchSync(d, b))).toEqual(shape((d, b) => launchQueueSync(d, b)));
+  });
+
+  it("each refuses a lock the other holds and takes the one the other left dead", () => {
+    const dir = fresh();
+    expect(launchQueueSync(dir, fake())).toBe(true);
+    expect(launchSync(dir, fake())).toBe(false);
+    writeFileSync(join(dir, "queue-sync.lock"), JSON.stringify({ pid: 2 ** 22 + 1, start: Date.now() }));
+    expect(launchSync(dir, fake())).toBe(true);
+    expect(launchQueueSync(dir, fake())).toBe(false);
+  });
+
+  it("syncDue answers alike on both sides for every streak", () => {
+    const E = 5 * 60_000;
+    const now = Date.now();
+    const cases = [
+      {}, { syncedAt: now - E }, { syncedAt: now - E + 5000 },
+      ...[1, 2, 5].flatMap((streak) => [14, 15, 59, 60, 61].map((m) => ({ syncedAt: now - 99 * 60_000, syncFail: { exit: 2, at: now - m * 60_000, streak } }))),
+    ];
+    expect(cases.length).toBeGreaterThan(10);
+    for (const c of cases) {
+      const dir = fresh();
+      writeFileSync(join(dir, "pr-state.json"), JSON.stringify(c));
+      expect(syncDue(dir, E, now)).toBe(tsSyncDue(c, now, E));
+    }
   });
 });
