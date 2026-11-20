@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playw
 import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
-import { sinkAnalyticsCollectors } from "./datalayer.ts";
+import { sinkBrowser } from "./datalayer.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -114,7 +114,16 @@ export interface LaunchOptions {
   showScrollbars?: boolean;
 }
 
+/**
+ * The only place a browser is made, so the only place the analytics sink is installed: every
+ * context and page of the returned browser answers collectors 204 instead of sending them (see
+ * `sinkBrowser`). `tests/engine/sink-choke-point.test.ts` fails on any other launch in `src/`.
+ */
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
+  return sinkBrowser(await launchRawBrowser(opts));
+}
+
+async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
   const doLaunch = () =>
     // JS-level race as a 35 s backstop: Playwright's own pipe-level timeout
     // (30 s) sometimes doesn't fire on macOS when the Chromium subprocess
@@ -430,9 +439,6 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
       return page;
     }) as BrowserContext["newPage"];
   }
-
-  // Collectors are answered 204 in every context, never sent (see `sinkAnalyticsCollectors`).
-  sinkAnalyticsCollectors(ctx);
 
   // Disable animations on every page in this context — unless the caller is
   // the one measuring them (see `keepMotion`).

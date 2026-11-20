@@ -16,7 +16,6 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sinkAnalyticsCollectors } from "../engine/datalayer.ts";
 import { alive as pidAlive } from "../hub/dir-lock.ts";
 import { effectiveSettings, getSettings, ghEnv, remoteRepo } from "./cockpit-settings.ts";
 
@@ -125,8 +124,8 @@ function withPath(base: string, path: string): string {
 }
 
 async function capture(task: Task, dir: string): Promise<Pick<Task, "shots" | "captureError">> {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch();
+  const { launchBrowser } = await import("../engine/browser.ts");
+  const browser = await launchBrowser();
   const shots: Task["shots"] = { prod: null, cand: null };
   const misses: string[] = [];
   try {
@@ -145,7 +144,6 @@ async function capture(task: Task, dir: string): Promise<Pick<Task, "shots" | "c
         deviceScaleFactor: seen?.dpr ?? 1,
         ...(task.device === "desktop" ? {} : { userAgent: MOBILE_UA, isMobile: true }),
       });
-      sinkAnalyticsCollectors(ctx);
       try {
         const page = await ctx.newPage();
         await page.goto(withPath(side === "prod" ? task.prodUrl : task.candUrl, task.page), {

@@ -21,7 +21,6 @@ import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/scor
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
-import { sinkAnalyticsCollectors } from "../engine/datalayer.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
@@ -2540,7 +2539,6 @@ async function preflightCheck(
       ignoreHTTPSErrors: true,
       extraHTTPHeaders: pins[label].headers,
     });
-    sinkAnalyticsCollectors(ctx);
     if (pins[label].cookies.length > 0) await ctx.addCookies(pins[label].cookies);
     const page = await ctx.newPage();
     try {
