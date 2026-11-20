@@ -5,9 +5,9 @@
  */
 import { useMemo, useState } from "react";
 import { GoLive } from "./hub-golive.tsx";
-import { MilestonesPanel, TimePanel } from "./hub-time.tsx";
+import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
-import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
+import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
 import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
@@ -399,6 +399,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
   const measure = useMemo(() => measureComponents(comps), [comps]);
   const series = useMemo(() => componentSeries(comps, events), [comps, events]);
   const open = questions.filter((q) => q.status === "open");
+  const ms = useMilestones(hub);
 
   if (!hub)
     return (
@@ -414,7 +415,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
   const pagesTotal = plan?.progress?.pages.total ?? 0;
   return (
     <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
-      <div className="col-span-12 min-w-0"><VerdictStrip hub={hub} questions={questions} onRefresh={onRefresh} /></div>
+      <div className="col-span-12 min-w-0"><VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} /></div>
 
       <div className="col-span-7 min-w-0"><GoLive hub={hub} onOpen={onOpen} /></div>
       <div className="col-span-5 min-w-0 space-y-6">
@@ -424,7 +425,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
 
       <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
 
-      <div className="col-span-12 min-w-0"><MilestonesPanel hub={hub} /></div>
+      <div className="col-span-12 min-w-0"><MilestonesPanel data={ms} /></div>
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
       <div className="col-span-12 min-w-0">
         <Section title={S.section.now}>

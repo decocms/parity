@@ -4,9 +4,9 @@ import { REASON_LABEL, capacityText, estimateText, fmtDur, timelineSegments } fr
 import { S } from "../lib/strings.ts";
 import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
 
-/** Poll one read route; `null` until it answers (and in a host that has no such route). */
-export function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null {
-  const [v, setV] = useState<T | null>(null);
+/** Poll one read route; `undefined` until it first answers, `null` when it answered with nothing (a failed read, or a host that has no such route). */
+export function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null | undefined {
+  const [v, setV] = useState<T | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     const go = () => void load().then((x) => live && setV(x));
@@ -93,19 +93,20 @@ export function TimePanel({ hub }: { hub: HubOverview | null }) {
   const t = usePoll(loadTime, hub?.summaries.length);
   return (
     <Section title={S.section.time} right={t && !t.noData ? `${fmtDur(t.activeMs)} efetivas de ${fmtDur(t.wallMs)}` : undefined}>
-      <TimeBody t={t} hub={hub} />
+      <TimeBody t={t ?? null} hub={hub} />
     </Section>
   );
 }
 
 export function CapacityLine() {
-  const c = usePoll(loadCapacity, 0, 60000);
+  const c = usePoll(loadCapacity, 0, 60000) ?? null;
   if (!c) return null;
   return <p className="text-sm text-muted-foreground" data-testid="capacity">{capacityText(c)}{c.unknown.length > 0 && <span className="text-tone-warn"> · não deu para ler {c.unknown.join(", ")}</span>}</p>;
 }
 
-export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
-  if (!data) return <p className="text-sm text-muted-foreground">Lendo os marcos…</p>;
+export function MilestoneTiles({ data }: { data: MilestonesReport | null | undefined }) {
+  if (data === undefined) return <p className="text-sm text-muted-foreground">Lendo os marcos…</p>;
+  if (data === null) return <p className="text-sm text-muted-foreground">Marcos indisponíveis agora.</p>;
   if (!data.milestones.length) return <p className="text-sm text-muted-foreground">Nenhum marco definido.</p>;
   // One milestone is the common case: it takes the whole row as three blocks instead of half a row of one.
   const wide = data.milestones.length === 1;
@@ -163,8 +164,10 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null }) {
   );
 }
 
-export function MilestonesPanel({ hub }: { hub: HubOverview | null }) {
-  const d = usePoll(loadMilestones, hub?.summaries.length);
+/** The screen's one milestones poll: the verdict strip's ETA and the milestones panel read the same answer. */
+export const useMilestones = (hub: HubOverview | null) => usePoll(loadMilestones, hub?.summaries.length);
+
+export function MilestonesPanel({ data: d }: { data: MilestonesReport | null | undefined }) {
   return (
     <Section title={S.section.milestones}>
       <MilestoneTiles data={d} />

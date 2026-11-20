@@ -326,6 +326,11 @@ function QueueBody({ c, q, prodUrl, candUrl, onSide, reload, onChanged }: { c: C
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const focusables = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+/** A text field holding something: Escape there belongs to the person typing, not to the drawer. */
+const typingDraft = (t: EventTarget | null) => (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && t.value.trim() !== "";
+
 export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSide, onChanged }: {
   name: string;
   /** The live status (plan + `status` events); the API's is the plan file's, which can lag. */
@@ -352,10 +357,29 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // Escape while typing a comment must not throw the draft away: only an empty field lets it through.
+        if (typingDraft(e.target)) return;
+        return closeRef.current();
+      }
+      if (e.key !== "Tab" || !ref.current) return;
+      const f = focusables(ref.current);
+      if (!f.length) return e.preventDefault();
+      const first = f[0]!;
+      const last = f[f.length - 1]!;
+      const at = document.activeElement;
+      if (e.shiftKey && (at === first || at === ref.current)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (at === last || !ref.current.contains(at))) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      // The drawer is modal: closing hands focus back to the card that opened it.
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
   return (
     <>

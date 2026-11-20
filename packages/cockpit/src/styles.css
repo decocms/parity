@@ -69,5 +69,8 @@
 /* Phone: a thumb target is 44px. Chips and inline text links keep their size; controls do not. */
 @media (max-width: 767px) {
   header button, header a, nav[aria-label="screens"] button, [role="tab"], [data-tap] { min-height: 44px; }
-  header button, header a { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  /* The header's own controls, not the "Ver site" menu's rows: those are block links that stack, and
+     centring them as inline-flex would put the label and the host side by side in a 44px square. */
+  header button, header a:not(.site-menu a) { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .site-menu a, .site-menu span.block { padding-block: 12px; }
 }

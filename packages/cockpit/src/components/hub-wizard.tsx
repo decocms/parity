@@ -337,7 +337,7 @@ function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>
             <Button variant="brand" size="sm" disabled={busy || !caps?.launch || !admin || !who.trim() || errors.length > 0} onClick={launch}>Launch</Button>
             <Button variant="outline" size="sm" disabled={busy || errors.length > 0} onClick={draft}>Save draft</Button>
           </div>
-          {msg && <p role="status" className={`text-sm ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}{msg.id && <> <a className="underline" href="/">Open the home</a></>}</p>}
+          {msg && <p role="status" className={`text-sm ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}{msg.id && <> <a className="underline" href="/?todas">Open the home</a></>}</p>}
         </div>
       </Section>
     </div>
@@ -358,7 +358,7 @@ export function Wizard() {
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
-        <a href="/" className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">← all</a>
+        <a href="/?todas" className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">← all</a>
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">New migration</span>
       </header>

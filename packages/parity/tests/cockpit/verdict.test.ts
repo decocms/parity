@@ -46,10 +46,27 @@ describe("verdict strip data", () => {
     expect(v.score).toEqual({ value: 94, delta: 1 });
   });
   it("no estimate is never rendered as a number", () => {
-    expect(buildVerdict(hub(), 0, null, NOW).eta.kind).toBe("loading");
+    expect(buildVerdict(hub(), 0, undefined, NOW).eta.kind).toBe("loading");
+    // A failed read is "no estimate", not "calculating" forever.
+    expect(buildVerdict(hub(), 0, null, NOW).eta).toMatchObject({ kind: "none", text: "—", qualifier: "Sem previsão" });
     const none = buildVerdict(hub(), 0, ms({ status: "none", reason: "sem execuções medidas", timedRuns: 0 }), NOW).eta;
     expect(none.kind).toBe("none");
     expect(none.text).toBe("—");
     expect(none.qualifier).toContain("sem execuções medidas");
+  });
+  it("the last round running is not a spent budget; only consumed rounds with the run not working are", () => {
+    const running = { status: "running" as const, lastEventAt: null, ageMin: 1, reason: null, halts: [] };
+    const last = { phase: "fix", round: 10, budget: { fixRounds: 10, used: 9 } };
+    expect(buildVerdict(hub({ runState: running, state: last }), 0, undefined, NOW).blockers).toEqual([]);
+    // Every round consumed but still working in it: not blocked.
+    expect(buildVerdict(hub({ runState: running, state: { ...last, budget: { fixRounds: 10, used: 10 } } }), 0, undefined, NOW).blockers).toEqual([]);
+    // round == total but used < total (the old false alarm), run stopped: not spent.
+    expect(buildVerdict(hub({ state: last }), 0, undefined, NOW).blockers).toEqual([]);
+    expect(buildVerdict(hub({ state: { ...last, budget: { fixRounds: 10, used: 10 } } }), 0, undefined, NOW).blockers.map((b) => b.kind)).toEqual(["budget"]);
+  });
+  it("'in the phase for X' only when the phase clock gave X; otherwise it is the last event's age", () => {
+    const running = { status: "running" as const, lastEventAt: "2026-11-19T05:50:00Z", ageMin: 10, reason: null, halts: [] };
+    expect(buildVerdict(hub({ runState: running, stepSince: "2026-11-19T05:30:00Z" }), 0, undefined, NOW).run).toMatchObject({ since: "30min", sinceKind: "phase" });
+    expect(buildVerdict(hub({ runState: running, stepSince: null }), 0, undefined, NOW).run).toMatchObject({ since: "10min", sinceKind: "event" });
   });
 });

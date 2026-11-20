@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HubEvent } from "../../../cockpit/src/lib/fold.ts";
 import type { LibComponent, OwnerTask } from "../../../cockpit/src/lib/hub.ts";
-import { applyFilters, buildCards, emptyFilters, groupByLane, laneOf, prBadge } from "../../../cockpit/src/lib/studio-board.ts";
+import { applyFilters, badgeRepeatsStatus, buildCards, emptyFilters, groupByLane, laneOf, prBadge } from "../../../cockpit/src/lib/studio-board.ts";
 import { LANE_TO_STUDIO } from "../../src/board/studio.ts";
 
 const lib = (name: string, status: string, over: Partial<LibComponent> = {}): LibComponent => ({
@@ -63,6 +63,10 @@ describe("Studio board adapter", () => {
     expect(lane(cards, "t:3")).toBe("in_progress");
     expect(cards.find((c) => c.id === "t:4")).toMatchObject({ lane: "done", badge: "PR", badgeText: "#9" });
     expect(cards.find((c) => c.id === "t:5")?.hidden).toBe(true); // dropped
+    expect(cards.find((c) => c.id === "t:5")?.status).toBe("skipped"); // chip says Dispensado, not Na fila
+    const deferred = cards.find((c) => c.id === "t:2")!;
+    expect(badgeRepeatsStatus(deferred)).toBe(true); // one Adiado chip, the reason on its tooltip
+    expect(badgeRepeatsStatus({ badge: "PR", status: "deferred" })).toBe(false);
     const h = cards.filter((c) => c.kind === "hunter");
     expect(h).toHaveLength(1); // the finding with no card text is not a card
     expect(h[0]).toMatchObject({ lane: "triage", priority: "high" });

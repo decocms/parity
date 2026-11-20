@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
-import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText, tool } from "../lib/hub.ts";
+import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
-import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
+import { Elapsed, Empty, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
 import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
 import { WaitingList } from "./hub-waiting.tsx";
 import { GoLive } from "./hub-golive.tsx";
-import { MilestonesPanel, TimePanel } from "./hub-time.tsx";
+import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { S } from "../lib/strings.ts";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
@@ -100,12 +100,13 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   const m = useMemo(() => measureComponents(libraryRows(library, events)), [library, events]);
   const pagesBy = plan?.progress?.pages.byStatus ?? {};
   const pagesTotal = plan?.progress?.pages.total ?? 0;
+  const ms = useMilestones(hub);
 
   if (!hub) return <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4" aria-busy aria-label={S.empty.reading}><Skeleton className="h-28" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>;
   const taskSummary = Object.entries(hub.counts.tasks).map(([k, v]) => `${v} ${k}`).join(" · ");
   return (
     <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4">
-      <VerdictStrip hub={hub} questions={questions} onRefresh={onRefresh} />
+      <VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} />
       <WaitingList questions={questions} onAnswered={onRefresh} />
       <GoLive hub={hub} onOpen={onOpen} />
       <WhereSection hub={hub} />
@@ -116,7 +117,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
         </p>
       </Section>
 
-      <MilestonesPanel hub={hub} />
+      <MilestonesPanel data={ms} />
       <TimePanel hub={hub} />
 
       <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
