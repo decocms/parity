@@ -68,6 +68,41 @@ describe("decideRestart — framework-upgrade (one round, no boundary)", () => {
   });
 });
 
+describe("decideRestart — framework-upgrade keyed on the phase", () => {
+  const stop = (id: string, extra: Record<string, unknown> = {}) => ({ type: "agent-stop", id, ts: at(0), ...extra });
+  const cfg = { handoverMtimeMs: T + 60_000, loop: {} };
+  it("kind framework-upgrade but phase fix: normal round rules, no mid-round restart", () => {
+    const s = state({ kind: "framework-upgrade", phase: "fix", round: 2 });
+    expect(run({ state: s, events: [stop("a"), stop("b")], ...cfg })).toMatchObject({ action: "none", reason: "mid-round" });
+  });
+  it("kind framework: the framework-upgrade phase restarts, and names the epoch", () => {
+    const s = state({ kind: "framework", phase: "framework-upgrade", round: 0 });
+    expect(run({ state: s, events: [stop("a"), stop("b")], ...cfg })).toMatchObject({ action: "restart", epoch: 2 });
+    expect(run({ state: s, events: [stop("a")], ...cfg, handoverMtimeMs: null })).toMatchObject({ action: "block", epoch: 1 });
+  });
+  it("epoch counts distinct agents that finished ok: double stops, failures and denials are not work", () => {
+    const s = state({ phase: "framework-upgrade", round: 0 });
+    const events = [
+      stop("a"),
+      stop("a", { agentId: "x" }), // PostToolUse + SubagentStop for one agent
+      stop("b", { ok: false, signal: "denied" }),
+      stop("c", { ok: false }),
+      { type: "agent-stop", agentId: "bg", ts: at(0) },
+    ];
+    // agent "c" failed (ok:false) and "b" was denied: only a and bg count
+    expect(run({ state: s, events, ...cfg }).epoch).toBe(2);
+  });
+  it("freshness: agent work without a commit makes an older handover stale", () => {
+    const s = state({ phase: "framework-upgrade", round: 0 });
+    const events = [{ type: "commit", ts: at(0) }, stop("a", { ts: at(5) })];
+    expect(run({ state: s, events, ...cfg, handoverMtimeMs: T + 60_000 })).toMatchObject({ action: "block" });
+    expect(run({ state: s, events, ...cfg, handoverMtimeMs: T + 6 * 60_000 })).toMatchObject({ action: "restart" });
+  });
+  it("a non-upgrade run has no epoch field", () => {
+    expect(run().epoch).toBeUndefined();
+  });
+});
+
 describe("decideRestart — drain then restart", () => {
   const fwup = state({ kind: "framework-upgrade", phase: "framework-upgrade", round: 0 });
   const stops = Array.from({ length: 3 }, (_, i) => ({ type: "agent-stop", id: `t${i}`, ts: at(0) }));
@@ -179,7 +214,7 @@ describe("decideRestart — drain then restart", () => {
   it("context mode, nothing in flight, above the threshold, mid-round: restarts at once", () => {
     const s = state({ phase: "fix" }, { contextRestart: { mode: "context", contextTokens: 150000 } });
     const go = (p: Record<string, unknown>) => run({ state: s, loop: { restartRound: 1 }, ...p });
-    expect(go({})).toMatchObject({ action: "restart", reason: "round-boundary" });
+    expect(go({})).toMatchObject({ action: "restart", reason: "context-threshold" });
     expect(go({ contextNow: 60_000 })).toMatchObject({ action: "none", reason: "mid-round" });
     expect(go({ contextNow: null })).toMatchObject({ action: "none", reason: "mid-round" });
   });
@@ -596,6 +631,17 @@ describe("the Stop hook, end to end with fake binaries", () => {
 
 describe("plugin text", () => {
   const read = (...s: string[]) => readFileSync(resolve(root, ...s), "utf8");
+  it("the context-budget block lives in one shared reference that the heavy agents point at", () => {
+    const ref = read("skills", "knowledge-map", "context-budget.md");
+    expect(ref).toContain("Never read");
+    const agents = ["porter", "fixer", "reviewer", "security"];
+    expect(agents.length).toBe(4);
+    for (const a of agents) {
+      const t = read("agents", `${a}.md`);
+      expect(t).toContain("skills/knowledge-map/context-budget.md");
+      expect(t).not.toContain("averaged 70 turns");
+    }
+  });
   it("resume reads the handover first; the round end writes it; the contract documents the field", () => {
     expect(read("commands", "resume.md")).toContain(".parity/rounds/handover.md");
     expect(read("skills", "migration-orchestrator", "phases", "parity.md")).toContain(

@@ -14,7 +14,7 @@
 // A guess; tune it with `parity timeline`'s orchestrator context block. For scale: a
 // brand-new session with this plugin loaded already enters its first turn at ~46k
 // (measured, Claude Code 2.1.326), so that is the floor a restart returns to.
-import { isStop, liveAgent } from "./loop.mjs";
+import { isProgress, isStop, liveAgent } from "./loop.mjs";
 
 export const DEFAULT_CONTEXT_TOKENS = 150000;
 export const MODES = ["round", "context", "off"];
@@ -67,11 +67,30 @@ export function agentsInFlight(events, sessionId, now = Date.now()) {
   return open.size;
 }
 
-/** Newest commit/phase-change/score event, ms; 0 when there is none. */
-export function lastWorkEventMs(events) {
+/**
+ * Newest commit/phase-change/score event, ms; 0 when there is none. `withStops` also counts
+ * an agent that finished (any progress stop): in a framework-upgrade an agent can change the
+ * run's state, a card or a PR without committing in the log, and the handover must not predate it.
+ */
+export function lastWorkEventMs(events, withStops = false) {
   let t = 0;
-  for (const e of events) if (HANDOVER_STALE_EVENTS.has(e.type)) t = Math.max(t, Date.parse(e.ts) || 0);
+  for (const e of events)
+    if (HANDOVER_STALE_EVENTS.has(e.type) || (withStops && e.type === "agent-stop" && isProgress(e)))
+      t = Math.max(t, Date.parse(e.ts) || 0);
   return t;
+}
+
+/**
+ * The epoch of a framework-upgrade: distinct agents that finished ok. PostToolUse and
+ * SubagentStop both emit a stop for one agent (same `id`, the second also an `agentId`), and a
+ * denied/failed dispatch is not work, so a raw count of `agent-stop` ran ahead of the work.
+ * Across sessions on purpose: a restart starts a new session and the epoch must keep growing
+ * past the one recorded at the last restart.
+ */
+export function upgradeEpoch(events) {
+  const done = new Set();
+  for (const e of events) if (e.type === "agent-stop" && e.ok !== false && (e.id || e.agentId)) done.add(e.id ?? e.agentId);
+  return done.size;
 }
 
 /**
@@ -90,10 +109,20 @@ export function lastWorkEventMs(events) {
  *   skipped-this-round, drain-timeout (skip), drain-started (drain), draining, below-threshold,
  *   mid-round, agents-running, job-running, context-unreadable (skip), handover-requested (block),
  *   handover-missing / handover-stale / no-tmux-and-no-claude-binary (skip), and for a restart
- *   round-boundary | drained | drain-cap. While `loop.drainForRestart` was set, every "none" either
+ *   round-boundary | context-threshold | drained | drain-cap. While `loop.drainForRestart` was set, every "none" either
  *   clears it or (draining, agents-running, job-running) counts the turn in `drainTurns`.
  */
-export function decideRestart({
+export function decideRestart(p) {
+  const r = decide(p);
+  // The upgrade's "round" is an epoch (state.round never moves there): name it, so the handover
+  // prompt and the events do not say "round 0".
+  return isUpgrade(p.state) ? { ...r, epoch: upgradeEpoch(p.events) } : r;
+}
+
+// Keyed on the PHASE: a later fix/parity round of a framework-upgrade run has real rounds.
+const isUpgrade = (state) => state?.phase === "framework-upgrade";
+
+function decide({
   state,
   events,
   loop,
@@ -111,8 +140,8 @@ export function decideRestart({
   // in flight and context above the threshold", and the epoch that stands in for the
   // round is the count of finished agents: it grows with work, so one restart (or one
   // skip) is recorded per stretch of work instead of for ever.
-  const fwup = state.kind === "framework-upgrade";
-  const round = fwup ? events.filter((e) => e.type === "agent-stop").length : (state.round ?? 0);
+  const fwup = isUpgrade(state);
+  const round = fwup ? upgradeEpoch(events) : (state.round ?? 0);
   const prev = loop ?? {};
   const draining = prev.drainForRestart === true;
   // Any give-up or restart ends the drain: a flag left set would block admission for ever.
@@ -173,7 +202,7 @@ export function decideRestart({
   // A forced restart cannot wait for a handover newer than agents' commits that are still
   // landing, so it needs one written after the drain began (never a stale one: no drainAt
   // means no freshness).
-  const since = forced ? (Number.isFinite(prev.drainAt) ? prev.drainAt : Number.POSITIVE_INFINITY) : lastWorkEventMs(events);
+  const since = forced ? (Number.isFinite(prev.drainAt) ? prev.drainAt : Number.POSITIVE_INFINITY) : lastWorkEventMs(events, fwup);
   const fresh = handoverMtimeMs !== null && handoverMtimeMs >= since;
   if (!fresh) {
     if (prev.handoverAskedRound !== round)
@@ -189,14 +218,14 @@ export function decideRestart({
   if (!via) return skip("no-tmux-and-no-claude-binary");
   return {
     action: "restart",
-    reason: forced ? "drain-cap" : draining ? "drained" : "round-boundary",
+    reason: forced ? "drain-cap" : draining ? "drained" : thresholded ? "context-threshold" : "round-boundary",
     via,
     loop: { restartRound: round, ...undrain },
   };
 }
 
-export const HANDOVER_INSTRUCTION = (round) =>
-  `parity context restart: round ${round} is finished and the run will continue in a session with an empty context, which only knows what is on disk. Before ending this turn, write .parity/rounds/handover.md through runner (a few lines, not a paste): round, merged PRs, open PRs and their gate state, open cards, parked questions, goldens and the measuring command in use, ports in use, and the next three actions. Stop any dev server or shell you no longer need. Then end the turn; do not summarise in chat.`;
+export const HANDOVER_INSTRUCTION = (round, epoch) =>
+  `parity context restart: ${epoch === undefined ? `round ${round} is finished` : `framework-upgrade epoch ${epoch} (${epoch} agents finished; there are no rounds in this phase)`} and the run will continue in a session with an empty context, which only knows what is on disk. Before ending this turn, write .parity/rounds/handover.md through runner (a few lines, not a paste): round, merged PRs, open PRs and their gate state, open cards, parked questions, goldens and the measuring command in use, ports in use, and the next three actions. Stop any dev server or shell you no longer need. Then end the turn; do not summarise in chat.`;
 
 export const DRAIN_INSTRUCTION = (contextTokens) =>
   `parity context drain: the main-thread context is ${contextTokens} tokens, above the restart threshold, and agents are still in flight, so the run cannot restart yet. Do NOT dispatch any new agent (\`drainForRestart\` is set in .parity/loop.json; cards stay in \`todo\`): let the ones in flight finish and handle their results (merge or hand back), then write .parity/rounds/handover.md through runner (a few lines: open PRs and gate state, open cards, parked questions, ports in use, next three actions). When no agent is in flight the hook restarts the session with an empty context. If agents are still running after a few more turns it restarts anyway: say in the handover that their work is recoverable from their worktrees (.parity/worktrees/<card>) and PRs. End the turn; do not summarise in chat.`;

@@ -136,7 +136,8 @@ function restartStep({ active, parityDir, events, input, resumerWaiting }) {
     env: { tmux, headless: onPath(CLAUDE) },
   });
   const round = state.round ?? 0;
-  if (r.action === "skip") emit(parityDir, "context-restart-skipped", { round, reason: r.reason });
+  const epoch = r.epoch === undefined ? {} : { epoch: r.epoch };
+  if (r.action === "skip") emit(parityDir, "context-restart-skipped", { round, ...epoch, reason: r.reason });
   if (r.action === "restart") {
     const arg = JSON.stringify({
       parityDir,
@@ -144,6 +145,7 @@ function restartStep({ active, parityDir, events, input, resumerWaiting }) {
       via: r.via,
       pane: process.env.TMUX_PANE,
       round,
+      ...epoch,
       contextTokens: contextNow,
       sessionBefore: input.session_id ?? null,
       parentPid: process.ppid,
@@ -262,7 +264,7 @@ try {
         emit(parityDir, "context-drain", { contextTokens: r.contextNow });
         blockMessage = DRAIN_INSTRUCTION(r.contextNow);
       }
-      if (r.action === "block") blockMessage = HANDOVER_INSTRUCTION(active.state.round ?? 0);
+      if (r.action === "block") blockMessage = HANDOVER_INSTRUCTION(active.state.round ?? 0, r.epoch);
       if (r.action === "restart") blockMessage = null;
       if (r.loop) Object.assign(result.loop, r.loop, r.action === "restart" ? { continued: false, noProgress: 0 } : {});
       // While draining, decide()'s "then dispatch" continuation would contradict the drain.

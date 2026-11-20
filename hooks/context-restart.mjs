@@ -25,9 +25,10 @@ const POLL_MS = Number(process.env.PARITY_RESTART_POLL_MS) || 1500;
 const WAIT_MS = Number(process.env.PARITY_RESTART_WAIT_MS) || 120_000;
 const TMUX = process.env.PARITY_TMUX_BIN ?? "tmux";
 const a = JSON.parse(process.argv[2]);
-const { parityDir, round } = a;
+const { parityDir, round, epoch } = a;
+const tag = epoch === undefined ? {} : { epoch };
 const skip = (reason) => {
-  emit(parityDir, "context-restart-skipped", { round, reason });
+  emit(parityDir, "context-restart-skipped", { round, ...tag, reason });
   process.exit(0);
 };
 const alive = (pid) => {
@@ -121,6 +122,7 @@ try {
   }
   emit(parityDir, "context-restart", {
     round,
+    ...tag,
     contextTokens: a.contextTokens,
     via: a.via,
     sessionBefore: a.sessionBefore,

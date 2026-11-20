@@ -14,8 +14,14 @@
  *      nothing to the orchestrator's log).
  */
 import type { MigrationEvent } from "../events.ts";
-import { type Run, pairRuns, roundSpans } from "./compute.ts";
-import { type Tokens, type TranscriptUsage, addTokens, zeroTokens } from "./transcript.ts";
+import { type Run, pairRuns, roundSpans, stat } from "./compute.ts";
+import {
+  type Tokens,
+  type TranscriptUsage,
+  addTokens,
+  inputSide,
+  zeroTokens,
+} from "./transcript.ts";
 
 export const GAP_MS = 30 * 60_000;
 export const REASONS = [
@@ -328,9 +334,7 @@ export function computeTime(
         turns: orch.turns,
         tokens: orch.tokens,
         byModel: orch.byModel,
-        peakInput: Math.max(
-          ...orch.messages.map((m) => m.tokens.input + m.tokens.cacheRead + m.tokens.cacheCreation),
-        ),
+        peakInput: stat(orch.messages.map((m) => inputSide(m.tokens))).max,
       },
       byAgent: [...agentAcc]
         .map(([agent, v]) => ({ agent, ...v }))

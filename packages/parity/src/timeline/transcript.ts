@@ -56,6 +56,9 @@ const SCRIPT_RUN =
 export const isScriptRun = (cmd: unknown): boolean =>
   typeof cmd === "string" && SCRIPT_RUN.test(cmd);
 
+/** What a turn re-reads: the context size entering it. */
+export const inputSide = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
+
 export const zeroTokens = (): Tokens => ({
   input: 0,
   output: 0,
@@ -166,7 +169,6 @@ export function parseTranscript(text: string): TranscriptUsage | null {
     const k = x.model ?? "unknown";
     byModel[k] = addTokens(byModel[k] ?? zeroTokens(), x.tokens);
   }
-  const inputSide = (t: Tokens) => t.input + t.cacheRead + t.cacheCreation;
   return {
     turns: messages.length,
     model: last.model,
