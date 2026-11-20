@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { accessSync, constants, linkSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 
 // A `gh pr merge|create|close` that succeeded moves the queue card that carries that PR, at
 // once, so the board never waits for an orchestrator to remember. Pure parsing here; the hook
@@ -223,43 +224,117 @@ export function diffOverlay(before, after, raw) {
 
 export function patchOverlay(dir, patches) {
   if (!Object.keys(patches).length) return;
-  const cards = readOverlay(dir);
-  for (const [id, p] of Object.entries(patches)) {
-    const was = { ...cards[id]?.was, ...p.was };
-    cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
-  }
-  const file = join(dir, "queue-sync.json");
-  writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
-  renameSync(`${file}.${process.pid}.tmp`, file);
+  // Re-read INSIDE the write lock: the detached sync and this hook both read-modify-write this file.
+  withWriteLock(dir, () => {
+    const cards = readOverlay(dir);
+    for (const [id, p] of Object.entries(patches)) {
+      const was = { ...cards[id]?.was, ...p.was };
+      cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
+    }
+    const file = join(dir, "queue-sync.json");
+    writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
+    renameSync(`${file}.${process.pid}.tmp`, file);
+  });
 }
 
-const LOCK_STALE_MS = 5 * 60_000;
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+// ---- lock files. Mirror of packages/parity/src/hub/dir-lock.ts + queue-sync-launch.ts (tests/hub/dir-lock.test.ts compares the constants) ----
+/** A sync's longest run (one 10 s `gh pr list` + the 4.5 s per-PR bound, in parallel) plus a minute of slack. */
+export const LOCK_STALE_MS = 10_000 + 4_500 + 60_000;
+const WRITE_LOCK_STALE_MS = 10_000;
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Process start time as `ps` prints it: with the pid it identifies a process, so a reused pid is not mistaken for the holder. "" when ps cannot say. */
+export function startOf(pid) {
+  try {
+    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 });
+    return r.status === 0 ? r.stdout.trim() : "";
+  } catch {
+    return "";
+  }
+}
+const alive = (pid, pst) => {
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
+  return !pst || startOf(pid) === pst;
+};
+
+/**
+ * Claim `lock` (O_EXCL create). A stale holder is taken over by renaming ITS file away: rename is atomic, so of two
+ * claimants that both judged the same lock stale only one moves it. The loser of that race may have moved the
+ * winner's fresh lock instead; the moved content says so, and it is linked back.
+ */
+export function claimLock(lock, staleMs, rec) {
+  const body = JSON.stringify(rec);
+  const create = () => { try { writeFileSync(lock, body, { flag: "wx" }); return "ok"; } catch (e) { return e.code === "EEXIST" ? "held" : "error"; } };
+  const first = create();
+  if (first !== "held") return first === "ok";
+  let seen, mtime;
+  try { seen = readFileSync(lock, "utf8"); mtime = statSync(lock).mtimeMs; } catch { return false; }
+  const l = (() => { try { return JSON.parse(seen) ?? {}; } catch { return {}; } })();
+  const age = Date.now() - (Number(l.start) || mtime);
+  // No readable pid: a claimer between its create and its write, or garbage; garbage ages out in seconds.
+  const pid = Number(l.pid);
+  if (pid > 0 ? age < staleMs && alive(pid, l.pst) : age < 2000) return false;
+  const grave = `${lock}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
+  try { renameSync(lock, grave); } catch { return false; }
+  let moved = "";
+  try { moved = readFileSync(grave, "utf8"); } catch {}
+  if (moved !== seen) {
+    try { linkSync(grave, lock); } catch {} // we moved a live lock: give it back (EEXIST: someone claimed since, fine)
+    try { unlinkSync(grave); } catch {}
+    return false;
+  }
+  try { unlinkSync(grave); } catch {}
+  return create() === "ok";
+}
+
+/** Remove `lock` only while it is still the one `rec` wrote (matched by token). */
+export function releaseLock(lock, rec) {
+  try {
+    if (JSON.parse(readFileSync(lock, "utf8")).token === rec.token) unlinkSync(lock);
+  } catch {}
+}
+
+/** Run `f` holding the short write lock (`queue-sync.write.lock`) that serializes writers of queue-sync.json / pr-state.json. Proceeds unlocked after 3 s rather than lose the write. */
+export function withWriteLock(dir, f) {
+  const lock = join(dir, "queue-sync.write.lock");
+  const rec = { pid: process.pid, start: Date.now(), pst: "", token: randomBytes(8).toString("hex") };
+  const end = Date.now() + 3000;
+  let held = claimLock(lock, WRITE_LOCK_STALE_MS, rec);
+  while (!held && Date.now() < end) { sleep(20); held = claimLock(lock, WRITE_LOCK_STALE_MS, rec); }
+  try { return f(); } finally { if (held) releaseLock(lock, rec); }
+}
+
+const onPath = (bin) =>
+  (bin.includes("/") ? [bin] : String(process.env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, bin))).some((f) => {
+    try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; }
+  });
 
 /**
  * Start `parity queue sync` DETACHED and return at once. The Stop hook's own budget (20 s) killed a
  * first sync mid-way — after it emitted its events, before it wrote — so the sync must outlive the
- * hook. `.parity/queue-sync.lock` (`{pid, start}`, claimed with O_EXCL) keeps two from running at
- * once; it is live while its pid is and it is under 5 minutes old, so a killed sync cannot wedge it.
- * Returns false when another sync holds the lock or `parity` cannot be started.
+ * hook. `.parity/queue-sync.lock` (`{pid, start, pst, token}`) keeps two from running at once: live while its
+ * pid is (pid AND start time, so a reused pid does not hold it) and it is under LOCK_STALE_MS old. The sync removes
+ * it on exit (the token rides in PARITY_QUEUE_SYNC_TOKEN); the age bound only catches a killed one.
+ * Returns false when another sync holds the lock or `parity` is not on PATH (checked first: spawn
+ * reports a missing binary asynchronously, after this function has said true).
  */
-export function launchSync(dir) {
+export function launchSync(dir, bin = "parity") {
+  if (!onPath(bin)) return false;
   const lock = join(dir, "queue-sync.lock");
-  const claim = () => writeFileSync(lock, JSON.stringify({ pid: process.pid, start: Date.now() }), { flag: "wx" });
+  const rec = { pid: process.pid, start: Date.now(), pst: startOf(process.pid), token: randomBytes(8).toString("hex") };
+  if (!claimLock(lock, LOCK_STALE_MS, rec)) return false;
   try {
-    try { claim(); } catch (e) {
-      if (e.code !== "EEXIST") return false;
-      const l = (() => { try { return JSON.parse(readFileSync(lock, "utf8")); } catch { return {}; } })();
-      if (Date.now() - Number(l.start) < LOCK_STALE_MS && alive(Number(l.pid))) return false;
-      unlinkSync(lock);
-      claim();
-    }
-    const child = spawn("parity", ["queue", "sync", "--dir", dir], { detached: true, stdio: "ignore" });
-    child.on("error", () => { try { unlinkSync(lock); } catch {} });
+    const child = spawn(bin, ["queue", "sync", "--dir", dir], { detached: true, stdio: "ignore", env: { ...process.env, PARITY_QUEUE_SYNC_TOKEN: rec.token } });
+    child.on("error", () => releaseLock(lock, rec));
     child.unref();
-    if (child.pid) writeFileSync(lock, JSON.stringify({ pid: child.pid, start: Date.now() }));
+    if (!child.pid) { releaseLock(lock, rec); return false; }
+    // The lock now names the sync, not this hook (which exits within the second).
+    const next = `${lock}.${process.pid}.tmp`;
+    writeFileSync(next, JSON.stringify({ pid: child.pid, start: Date.now(), pst: startOf(child.pid), token: rec.token }));
+    renameSync(next, lock);
     return true;
   } catch {
+    releaseLock(lock, rec);
     return false;
   }
 }

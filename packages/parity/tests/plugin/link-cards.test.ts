@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { queueSync } from "../../src/commands/queue.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { linkPrCards } from "../../src/hub/queue.ts";
 import { queueOf, readOverlay } from "../../src/hub/queue-overlay.ts";
+import { stubParity } from "../helpers/stub-parity.ts";
 
 afterEach(() => setGhRunner());
 
@@ -143,6 +144,7 @@ describe("queue-from-gh hook links by title", () => {
     const view = { number: 90, state: "MERGED", mergedAt: "2026-01-02T00:00:00Z", title: "fwup F-THUMB+S-MAP: y", headRefName: "fwup/x" };
     writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\necho '${JSON.stringify(view)}'\n`);
     chmodSync(join(dir, "bin", "gh"), 0o755);
+    stubParity(join(dir, "bin"));
     const f = join(dir, ".parity", "migration.json");
     writeFileSync(f, JSON.stringify({ phase: "triage", target: { repo: "o/r" }, queue: rows("F-THUMB", "S-MAP", "P-HOME") }));
     execFileSync("node", [hook], {
@@ -162,15 +164,22 @@ describe("queueSync killed mid-way", () => {
     const dir = mkdtempSync(join(tmpdir(), "sync-killed-"));
     writeFileSync(join(dir, "migration.json"), JSON.stringify({ target: { repo: "o/r" }, queue: [{ id: "B-1", title: "one", status: "todo", pr: null }] }));
     writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ ts: "2026-01-01T00:00:00Z", type: "phase-change" })}\n`);
-    // `gh pr view` never answers: the sync is stuck in the per-PR lookups, as when the hook killed it.
-    setGhRunner((args: string[]) =>
-      args[1] === "list" ? Promise.resolve(JSON.stringify([{ number: 12, title: "fix B-1", headRefName: "x", state: "OPEN" }])) : new Promise(() => {}),
-    );
-    await queueSync(dir, { budgetMs: 50 });
+    // Every `gh pr view` fails, as when GitHub is down. The link must already be on disk when the
+    // lookups start (it used to be written after them, so a sync killed there left events and no link).
+    const linkedBeforeLookup: boolean[] = [];
+    setGhRunner((args: string[]) => {
+      if (args[1] === "list") return Promise.resolve(JSON.stringify([{ number: 12, title: "fix B-1", headRefName: "x", state: "OPEN" }]));
+      linkedBeforeLookup.push(readOverlay(dir)["B-1"]?.pr === "12");
+      return Promise.reject(new Error("gh down"));
+    });
+    await queueSync(dir);
+    expect(linkedBeforeLookup).toEqual([true]);
+    // nothing compared: no `syncedAt`, so the next Stop/watch tries again instead of trusting this one
+    expect(existsSync(join(dir, "pr-state.json")) && JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")).syncedAt).toBeFalsy();
     const events = () => readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter((l) => l.includes("card-pr-linked"));
     expect(readOverlay(dir)["B-1"]).toMatchObject({ pr: "12" });
     expect(events().length).toBe(1);
-    await queueSync(dir, { budgetMs: 50 });
+    await queueSync(dir);
     expect(events().length).toBe(1);
   });
 });

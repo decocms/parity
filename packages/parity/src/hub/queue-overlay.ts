@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withWriteLock } from "./dir-lock.ts";
 
 /**
  * `.parity/queue-sync.json`: what the queue hook and `parity queue sync` learned from GitHub, kept
@@ -127,16 +128,18 @@ export function diffOverlay(before: unknown[], after: unknown[], raw?: unknown):
   return out;
 }
 
-/** Merge `patches` into the overlay file: re-read right before writing, then write-then-rename. */
+/** Merge `patches` into the overlay file: under the write lock (the detached sync and the hooks both write it), re-read, write-then-rename. */
 export function patchOverlay(dir: string, patches: Overlay): void {
   if (!Object.keys(patches).length) return;
-  const cards = readOverlay(dir);
-  for (const [id, p] of Object.entries(patches)) {
-    const was = { ...cards[id]?.was, ...p.was };
-    cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
-  }
-  const file = join(dir, OVERLAY_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ cards }, null, 2)}\n`);
-  renameSync(tmp, file);
+  withWriteLock(dir, () => {
+    const cards = readOverlay(dir);
+    for (const [id, p] of Object.entries(patches)) {
+      const was = { ...cards[id]?.was, ...p.was };
+      cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
+    }
+    const file = join(dir, OVERLAY_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ cards }, null, 2)}\n`);
+    renameSync(tmp, file);
+  });
 }
