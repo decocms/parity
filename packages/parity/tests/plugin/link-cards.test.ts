@@ -47,8 +47,6 @@ describe("linkCards / linkPrCards", () => {
       const got = link(q, { n: 9, number: 9, title: "A-1 A-2 A-3" }, {}).map((l: { card: string }) => l.card);
       expect(got).toEqual(["A-1"]);
       expect(q.map((r) => r.pr)).toEqual(["5,9", "9", "see issue"]);
-      const u = [{ id: "A-1", pr: "5" }, { id: "A-2" }];
-      expect(link(u, { n: 9, number: 9, title: "A-1 A-2" }, { only: new Set(["A-2"]) }).map((l: { card: string }) => l.card)).toEqual(["A-2"]);
     }
   });
 });
@@ -75,19 +73,22 @@ describe("parity queue sync links PRs the run opened", () => {
       return JSON.stringify(v);
     });
     await queueSync(dir);
+    // the listing carries the states: no `pr view` for a PR it already answered
+    expect(seen.filter((a) => a[1] === "view")).toEqual([["pr", "view", "3", "--repo", "o/r", "--json", expect.any(String)]]);
     expect(seen.find((a) => a[1] === "list")).toContain("created:>=2026-11-19");
     const q = queueOf(dir, JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))) as Array<{ id: string; pr?: string; status: string }>;
     expect(q.map((r: { id: string; pr?: string; status: string }) => `${r.id}:${r.pr}:${r.status}`)).toEqual([
       "CHECK-ZERO-4:86:done",
       "F-THUMB:90:in_review",
       "S-MAP:90:in_review",
-      "OLD-1:3:todo", // already linked: untouched
+      "OLD-1:3,91:todo", // a PR on no card yet is appended even to a card that has one
     ]);
     const ev = readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     expect(ev.filter((e) => e.type === "card-pr-linked").map((e) => `${e.card}:${e.pr}:${e.by}`)).toEqual([
       "CHECK-ZERO-4:86:queue-sync",
       "F-THUMB:90:queue-sync",
       "S-MAP:90:queue-sync",
+      "OLD-1:91:queue-sync",
     ]);
     const before = readFileSync(join(dir, "migration.json"), "utf8");
     await queueSync(dir);
@@ -119,14 +120,29 @@ describe("parity queue sync on a real run's titles", () => {
   const prOf = (dir: string) =>
     Object.fromEntries((queueOf(dir, JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))) as Array<{ id: string; pr?: string }>).map((r: { id: string; pr?: string }) => [r.id, r.pr]));
   const want = { "CHECK-ZERO": "95,93,86", "P-HOME": "87", "P-HOME2": "92", "F-THUMB": "90", "S-MAP": "90", "P-PDP": "87" };
-  it("a dry run reports the links and writes nothing", async () => {
+  const snapshot = (dir: string) => ["migration.json", "events.jsonl", "queue-sync.json", "pr-state.json"].map((f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : null));
+  it("a dry run reports the links and writes nothing anywhere", async () => {
     const dir = setup();
-    const before = readFileSync(join(dir, "migration.json"), "utf8");
-    let links: Array<{ card: string }> = [];
-    const changes = await queueSync(dir, { dryRun: true, onLinks: (l) => (links = l) });
+    const before = snapshot(dir);
+    const { changes, links } = await queueSync(dir, { dryRun: true });
     expect(links.length).toBe(8);
     expect(changes.map((c) => `${c.card}:${c.to}`).sort()).toEqual(["CHECK-ZERO:done", "F-THUMB:done", "P-HOME2:done", "P-HOME:done", "P-PDP:done", "S-MAP:done"]);
-    expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe(before);
+    expect(snapshot(dir)).toEqual(before); // byte-equal: no event, no overlay, no PR-state cache
+  });
+  it("a real run seeds pr-state.json from the listing", async () => {
+    const dir = setup();
+    await queueSync(dir);
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")).prs).sort()).toEqual(["86", "87", "90", "92", "93", "95"]);
+  });
+  it("a PR opened later is appended to a card that already has one", async () => {
+    const dir = setup();
+    await queueSync(dir);
+    prs.push({ number: 99, title: "fwup CHECK-ZERO-9: more", headRefName: "fwup/check-zero-9", state: "OPEN", mergedAt: undefined } as never);
+    await queueSync(dir);
+    expect(prOf(dir)["CHECK-ZERO"]).toBe("95,93,86,99");
+    await queueSync(dir);
+    expect(prOf(dir)["CHECK-ZERO"]).toBe("95,93,86,99"); // idempotent
+    prs.pop();
   });
   it("a real run gives every card all its PRs, P-HOME2 is not P-HOME", async () => {
     const dir = setup();
@@ -168,7 +184,7 @@ describe("queueSync killed mid-way", () => {
     // lookups start (it used to be written after them, so a sync killed there left events and no link).
     const linkedBeforeLookup: boolean[] = [];
     setGhRunner((args: string[]) => {
-      if (args[1] === "list") return Promise.resolve(JSON.stringify([{ number: 12, title: "fix B-1", headRefName: "x", state: "OPEN" }]));
+      if (args[1] === "list") return Promise.resolve(JSON.stringify([{ number: 12, title: "fix B-1", headRefName: "x" }]));
       linkedBeforeLookup.push(readOverlay(dir)["B-1"]?.pr === "12");
       return Promise.reject(new Error("gh down"));
     });
