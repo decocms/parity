@@ -161,7 +161,7 @@ function RunApp({ multi }: { multi: boolean }) {
             <div className="relative">
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
               {siteOpen && (
-                <div className="absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
+                <div className="site-menu absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
                   {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-xs text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
                   {previews.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">{S.side.noPreview}</p>}
                   {previews.map((p) => p.up ? (

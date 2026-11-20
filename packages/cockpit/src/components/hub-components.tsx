@@ -3,7 +3,7 @@ import { Badge } from "@ui/components/badge.tsx";
 import type { HubEvent, LibComponent, PlanOverview, SiteIndexSummary } from "../lib/hub.ts";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Empty, SplitBar, StatusChip } from "./hub-parts.tsx";
-import { S, statusTone, statusWord } from "../lib/strings.ts";
+import { statusTone, statusWord } from "../lib/strings.ts";
 
 const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone-bad", inconclusive: "text-muted-foreground" };
 

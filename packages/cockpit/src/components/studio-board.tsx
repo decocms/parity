@@ -33,6 +33,7 @@ import {
   LANE_LABEL,
   type Lane,
   applyFilters,
+  badgeRepeatsStatus,
   emptyFilters,
   groupByLane,
   prBadge,
@@ -122,7 +123,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
       {(c.status || c.kind === "hunter") && (
         <div className="flex flex-wrap items-center gap-1.5">
           {c.kind === "hunter" && <StatusChip tone={PRIORITY_TONE[c.priority]}>{S.board.priority[c.priority]}</StatusChip>}
-          {c.status && <StatusChip tone={statusTone(c.status)}>{statusWord(c.status)}</StatusChip>}
+          {c.status && <StatusChip tone={statusTone(c.status)} title={badgeRepeatsStatus(c) ? c.badgeText : undefined}>{statusWord(c.status)}</StatusChip>}
         </div>
       )}
       {c.tags.length > 0 && (
@@ -134,7 +135,7 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
       <div className="flex items-center gap-2 text-muted-foreground">
         <T.Icon className="size-3.5" aria-label={T.label} />
         <P.Icon className={`size-3.5 ${P.cls}`} aria-label={S.board.priority[c.priority]} />
-        {c.badge && <BadgeView c={c} />}
+        {c.badge && !badgeRepeatsStatus(c) && <BadgeView c={c} />}
         <span className="ml-auto"><Agents agents={c.agents} card={c.title} /></span>
       </div>
     </Wrap>
@@ -167,8 +168,8 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
                   <T.Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={T.label} />
                   <span className={`min-w-0 flex-1 truncate ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
-                  {c.status && <StatusChip tone={statusTone(c.status)}>{statusWord(c.status)}</StatusChip>}
-                  {c.badge && <BadgeView c={c} />}
+                  {c.status && <StatusChip tone={statusTone(c.status)} title={badgeRepeatsStatus(c) ? c.badgeText : undefined}>{statusWord(c.status)}</StatusChip>}
+                  {c.badge && !badgeRepeatsStatus(c) && <BadgeView c={c} />}
                   <P.Icon className={`size-3.5 shrink-0 ${P.cls}`} />
                   <Agents agents={c.agents} card={c.title} />
                 </li>

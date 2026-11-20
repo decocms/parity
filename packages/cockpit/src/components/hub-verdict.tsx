@@ -5,13 +5,12 @@
  */
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type HubOverview, type Question, loadMilestones } from "../lib/hub.ts";
+import type { HubOverview, MilestonesReport, Question } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { buildVerdict } from "../lib/verdict.ts";
 import { BudgetDialog } from "./hub-golive.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
 import { Section, StatusDot } from "./hub-parts.tsx";
-import { usePoll } from "./hub-time.tsx";
 
 const hhmm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -23,8 +22,8 @@ const Cell = ({ n, title, children, className = "" }: { n: string; title: string
 );
 const Head = ({ children }: { children: React.ReactNode }) => <div className="mt-1.5 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{children}</div>;
 
-export function VerdictStrip({ hub, questions, onRefresh }: { hub: HubOverview; questions: Question[]; onRefresh: () => void }) {
-  const ms = usePoll(loadMilestones, hub.summaries.length);
+/** `ms`: the screen's one milestones poll (`useMilestones`), shared with the milestones panel; `undefined` while reading. */
+export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOverview; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void }) {
   const [dialog, setDialog] = useState(false);
   const open = questions.filter((q) => q.status === "open").length;
   const v = buildVerdict(hub, open, ms);
@@ -32,6 +31,7 @@ export function VerdictStrip({ hub, questions, onRefresh }: { hub: HubOverview; 
   const total = run.total;
   const used = hub.state?.budget?.used ?? run.round ?? 0;
   const hasBudget = v.blockers.some((b) => b.kind === "budget");
+  const lastRound = typeof total === "number" && used >= total - 1;
   const req = hub.budgetRequest;
   const reqNote = req && (req.status === "applied" ? `pedido de ${req.fixRounds} rounds aplicado` : `pedido de ${req.fixRounds} rounds enviado, esperando o run aplicar`);
   const ring = run.tone === "bad" || run.tone === "warn" ? "border-warning/50" : "border-border";
@@ -45,7 +45,8 @@ export function VerdictStrip({ hub, questions, onRefresh }: { hub: HubOverview; 
           </span>
         </Head>
         <p className="mt-2 text-sm text-muted-foreground">
-          {run.status === "running" && run.since ? `${S.verdict.inStep(run.since)} ` : ""}{S.verdict.lastEvent(hhmm(run.lastEventAt))}{" "}
+          {run.status === "running" && run.since && run.sinceKind === "phase" ? `${S.verdict.inStep(run.since)} ` : ""}
+          {run.status === "running" && run.since && run.sinceKind === "event" ? S.verdict.lastEventAgo(run.since, hhmm(run.lastEventAt)) : S.verdict.lastEvent(hhmm(run.lastEventAt))}{" "}
           {run.phase && <>{S.verdict.phaseRound} <b className="text-foreground">{run.phase}</b></>}
           {typeof run.round === "number" && <>, <b className="text-foreground">{S.verdict.roundOf(run.round, total)}</b></>}.
         </p>
@@ -55,10 +56,11 @@ export function VerdictStrip({ hub, questions, onRefresh }: { hub: HubOverview; 
         <Head>{v.blockTitle}</Head>
         <p className="mt-2 text-sm text-muted-foreground">{v.blockSub}</p>
         {reqNote && <p className="mt-1 text-xs text-muted-foreground">{reqNote}</p>}
-        {v.blockers.length > 0 && (
+        {(open > 0 || typeof total === "number") && (
           <div className="mt-3 flex flex-wrap gap-2">
             {open > 0 && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{S.verdict.answer}</Button>}
-            {typeof total === "number" && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
+            {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud on the last round. */}
+            {typeof total === "number" && <Button variant={(hasBudget || lastRound) && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
           </div>
         )}
       </Cell>

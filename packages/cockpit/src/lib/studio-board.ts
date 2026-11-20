@@ -173,7 +173,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
       title: t.text,
       ref: t.text,
       lane: lane ?? "done",
-      status: t.status === "done" ? "resolved" : t.status === "in-progress" ? "in-progress" : t.status === "deferred" ? "deferred" : "queued",
+      status: t.status === "done" ? "resolved" : t.status === "in-progress" ? "in-progress" : t.status === "deferred" ? "deferred" : t.status === "dropped" ? "skipped" : "queued",
       hidden: lane === null,
       badge: t.pr ? "PR" : t.status === "deferred" ? "deferred" : undefined,
       badgeText: t.pr ? `#${t.pr}` : t.reason,
@@ -258,6 +258,9 @@ export function groupByLane(cards: BoardCard[]): Record<Lane, BoardCard[]> {
   }
   return out;
 }
+
+/** The status chip already says "Adiado"; the same word again as a badge is noise. The reason moves to the chip's tooltip. */
+export const badgeRepeatsStatus = (c: Pick<BoardCard, "badge" | "status">) => c.badge === "deferred" && c.status === "deferred";
 
 export const PR_CLS: Record<PrState, string> = {
   open: "border-tone-info/40 text-tone-info",

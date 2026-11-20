@@ -13,7 +13,7 @@ export interface Blocker {
 }
 
 export interface Verdict {
-  run: { status: string; tone: Tone; label: string; since: string | null; lastEventAt: string | null; phase?: string; round?: number; total?: number; reason: string | null };
+  run: { status: string; tone: Tone; label: string; since: string | null; sinceKind: "phase" | "event" | null; lastEventAt: string | null; phase?: string; round?: number; total?: number; reason: string | null };
   blockers: Blocker[];
   blockTitle: string;
   blockSub: string;
@@ -25,21 +25,30 @@ type Input = Pick<HubOverview, "runState" | "state" | "round" | "stepSince" | "s
 
 const minutesSince = (iso: string | null | undefined, now: number) => (iso ? Math.max(0, Math.round((now - Date.parse(iso)) / 60000)) : null);
 
-export function budgetSpent(state: Input["state"]): boolean {
+/**
+ * Spent = every round the budget allows has been consumed AND the run is not working. `round` is the
+ * round number, not the rounds consumed: round 10 of 10 is the last round *running*, not a spent
+ * budget, so the strip must not tell the owner a live run is blocked. Without `used` we cannot tell,
+ * so it is not spent (the old fallback to `round` is exactly the false alarm).
+ */
+export function budgetSpent(state: Input["state"], runStatus?: string): boolean {
   const total = state?.budget?.fixRounds;
-  const used = state?.budget?.used ?? state?.round ?? 0;
-  return typeof total === "number" && total > 0 && used >= total && (state?.round ?? 0) >= total;
+  const used = state?.budget?.used ?? 0;
+  return typeof total === "number" && total > 0 && used >= total && runStatus !== "running";
 }
 
-export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesReport | null, now = Date.now()): Verdict {
+export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesReport | null | undefined, now = Date.now()): Verdict {
   const rs = hub.runState;
   const halts = rs.halts ?? [];
   // How long it has been in this state: the open halt's own clock when there is one, else the age of the last event.
-  const min = halts[0]?.sinceMin ?? (rs.status === "running" ? minutesSince(hub.stepSince, now) : null) ?? rs.ageMin ?? minutesSince(rs.lastEventAt, now);
+  const stepMin = rs.status === "running" ? minutesSince(hub.stepSince, now) : null;
+  const min = halts[0]?.sinceMin ?? stepMin ?? rs.ageMin ?? minutesSince(rs.lastEventAt, now);
+  // "Na fase há X" is only true when the phase's own clock gave X; the last event's age is a different claim.
+  const sinceKind = min === null ? null : halts[0] || stepMin === null ? "event" : "phase";
 
   const blockers: Blocker[] = [];
   if (openQuestions > 0) blockers.push({ kind: "questions", label: S.verdict.questions(openQuestions) });
-  if (budgetSpent(hub.state)) blockers.push({ kind: "budget", label: S.verdict.budget });
+  if (budgetSpent(hub.state, rs.status)) blockers.push({ kind: "budget", label: S.verdict.budget });
   // A halt for "waiting on the owner" is the questions again, said by another source: not a second blocker.
   for (const h of halts) if (!(h.reason === "waiting-owner" && openQuestions > 0)) blockers.push({ kind: "halt", label: REASON_LABEL[h.reason as keyof typeof REASON_LABEL] ?? h.reason });
 
@@ -54,6 +63,7 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
       tone: RUN_TONE[rs.status] ?? "neutral",
       label: S.status[rs.status] ?? rs.status,
       since: min === null ? null : fmtDur(min * 60000),
+      sinceKind,
       lastEventAt: rs.lastEventAt,
       phase: hub.state?.phase,
       round: hub.state?.round,
@@ -68,8 +78,10 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
   };
 }
 
-function etaOf(ms: MilestonesReport | null, m: MilestoneView | undefined, blocked: boolean): Verdict["eta"] {
-  if (!ms) return { kind: "loading", text: "—", qualifier: S.verdict.etaLoading };
+/** `undefined` = still reading; `null` = the read failed (or this host has no such route): "no estimate", never "calculating" forever. */
+function etaOf(ms: MilestonesReport | null | undefined, m: MilestoneView | undefined, blocked: boolean): Verdict["eta"] {
+  if (ms === undefined) return { kind: "loading", text: "—", qualifier: S.verdict.etaLoading };
+  if (ms === null) return { kind: "none", text: "—", qualifier: S.verdict.etaNone };
   if (!m) return { kind: "none", text: "—", qualifier: S.verdict.etaNone };
   const e = m.estimate;
   const qualifier = S.verdict.etaFor(m.name);
