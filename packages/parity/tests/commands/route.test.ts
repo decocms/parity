@@ -201,12 +201,53 @@ describe("parity route check without a recorded route (policy floor alone)", () 
     expect(code).toBe(1);
     expect(out.missing.map((m: { step: string }) => m.step)).toContain("security");
   });
+  const stop = (o: object) => ({ type: "agent-stop", card: "c1", ok: true, ts: "2026-11-18T12:00:00Z", ...o });
+  const floorAt = (evs: object[], headCommittedAt = "2026-11-18T10:00:00Z", diff = serverFn) => {
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [{ id: "c1", title: "t", pr: "7" }] }));
+    writeFileSync(join(tmp.path, "events.jsonl"), [stop({ agent: "scout", id: "g" }), ...evs].map((e) => `${JSON.stringify(e)}\n`).join(""));
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, diff);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = routeCheckCommand({ dir: tmp.path, pr: "7", diffFiles: f, json: true, headCommittedAt });
+    const out = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+    return { code, out, missing: (out.missing ?? []).map((m: { step: string }) => m.step) as string[] };
+  };
+
   it("an ok agent-stop for the card counts as evidence; with nothing recorded it is inconclusive", () => {
-    const r = floorRun({}, serverFn, [{ type: "agent-stop", agent: "parity:reviewer", card: "c1", ok: true }]);
+    const r = floorAt([stop({ agent: "parity:reviewer", id: "a", ts: "2026-11-18T12:00:00Z" }), { type: "agent-start", id: "a", ts: "2026-11-18T11:00:00Z" }]);
     expect(r.out.verdict).toBe("missing");
-    expect(r.out.missing.map((m: { step: string }) => m.step)).toContain("gate");
+    expect(r.missing).toContain("gate");
+    expect(r.missing).not.toContain("reviewer"); // the ok stop IS reviewer evidence
     const none = floorRun({}, serverFn);
     expect(none.code).toBe(2);
     expect(none.out.verdict).toBe("inconclusive");
+  });
+  it("a stop without an explicit ok (no PARITY_RESULT) or with ok:false is not a passed step", () => {
+    const r = floorAt([stop({ agent: "gate", ok: undefined }), stop({ agent: "reviewer", ok: false }), stop({ agent: "builder" })]);
+    expect(r.missing).toEqual(expect.arrayContaining(["gate", "reviewer"]));
+    expect(r.missing).not.toContain("build");
+  });
+  it("evidence from before the PR's head commit, or tagged with another PR, does not count", () => {
+    const old = stop({ agent: "reviewer", id: "o", ts: "2026-11-18T09:00:00Z" });
+    expect(floorAt([old]).missing).toContain("reviewer");
+    // started before the head commit, finished after: it judged the previous diff
+    const slow = [{ type: "agent-start", id: "s", ts: "2026-11-18T09:00:00Z" }, stop({ agent: "reviewer", id: "s" })];
+    expect(floorAt(slow).missing).toContain("reviewer");
+    expect(floorAt([stop({ agent: "reviewer", id: "p", pr: 6 })]).missing).toContain("reviewer");
+    expect(floorAt([stop({ agent: "reviewer", id: "p", pr: 7, ts: "2026-11-18T09:00:00Z" })]).missing).not.toContain("reviewer");
+  });
+  it("a bundled PR collects the stops of every card on it", () => {
+    writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [{ id: "c1", title: "a", pr: "7" }, { id: "c2", title: "b", pr: "7" }] }));
+    writeFileSync(join(tmp.path, "events.jsonl"), `${JSON.stringify(stop({ agent: "reviewer", card: "c2", id: "r", ts: "2026-11-18T12:00:00Z" }))}\n`);
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, serverFn);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    routeCheckCommand({ dir: tmp.path, pr: "7", diffFiles: f, json: true, headCommittedAt: "2026-11-18T10:00:00Z" });
+    const out = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+    expect(out.missing.map((m: { step: string }) => m.step)).not.toContain("reviewer");
+  });
+  it("without a route, a perf-optimizer that ran brings the benchmark requirement", () => {
+    const r = floorAt([stop({ agent: "perf-optimizer", id: "p" })], "2026-11-18T10:00:00Z", cssDiff);
+    expect(r.missing).toContain("benchmark");
   });
 });

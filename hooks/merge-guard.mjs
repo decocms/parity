@@ -19,9 +19,9 @@
 // to checks this run did not look at. Fails open to "no decision", never to allow.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { activeMigration } from "./lib/state.mjs";
+import { activeMigration, emit } from "./lib/state.mjs";
 
 const out = (decision, reason) => {
   process.stdout.write(
@@ -126,9 +126,7 @@ if (!checked()) {
   if (r.status !== 0 || !checked()) {
     // Inconclusive means the policy judged nothing; the merge may still go through the normal flow, but not unseen.
     if (parsed?.verdict === "inconclusive")
-      try {
-        appendFileSync(join(dirname(active.file), "events.jsonl"), `${JSON.stringify({ ts: new Date().toISOString(), type: "route-check-unenforced", pr: Number(n), note: parsed.note })}\n`);
-      } catch {}
+      emit(dirname(active.file), "route-check-unenforced", { pr: Number(n), note: parsed.note });
     defer();
   } // exit 2, other exit 1, a timeout or no `parity` on PATH: no decision, never an allow
 }

@@ -4,7 +4,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { listRuns } from "../storage/fs.ts";
-import { readJson, readQuestions } from "./data.ts";
+import { readEvents, readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 
@@ -182,15 +182,19 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const open = readQuestions(dir).filter((q) => q.status === "open");
   add({ id: "questions", label: siteWide("Nenhuma pergunta parada"), status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
 
-  // 9b. merges the route policy never judged: the merge guard could not read a verdict (no route, no gate record).
+  // 9b. merges the route policy never judged: the merge guard could not read a verdict. Only a MERGED PR
+  // counts (`pr-merged`, written by queue sync), and a later ok route-check for it clears the item.
   // Shown only when it happened: an absent item is "nothing unenforced", never a pass the run earned.
-  const unenforced = new Set<string>();
-  try {
-    for (const l of readFileSync(join(dir, "events.jsonl"), "utf8").split("\n"))
-      if (l.includes('"route-check-unenforced"')) unenforced.add(String(JSON.parse(l).pr));
-  } catch {}
-  if (unenforced.size)
-    add({ id: "route-unenforced", label: siteWide("Merges sem route check"), status: "fail", detail: `PR ${[...unenforced].map((n) => `#${n}`).join(", ")} entraram sem a política de rota avaliada (sem rota nem gates registrados)` });
+  const evs = readEvents(dir);
+  const merged = new Set(evs.filter((e) => e.type === "pr-merged").map((e) => String(e.pr)));
+  const unenforced = new Map<string, string | undefined>();
+  for (const e of evs) {
+    if (e.type === "route-check-unenforced") unenforced.set(String(e.pr), typeof e.note === "string" ? e.note : undefined);
+    else if (e.type === "route-check" && e.verdict === "ok") unenforced.delete(String(e.pr));
+  }
+  const entered = [...unenforced].filter(([n]) => merged.has(n));
+  if (entered.length)
+    add({ id: "route-unenforced", label: siteWide("Merges sem route check"), status: "fail", detail: `entraram sem a política de rota avaliada: ${entered.map(([n, note]) => `#${n}${note ? ` (${note})` : ""}`).join(", ")}` });
 
   // 10. source drift reconciled since the last measurement
   const reports = (() => {
