@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { ghCall, patchDiskCache, peekPr, prCtx, warmPr } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
+import { releaseSyncLock, GH_CALL_MS } from "../hub/queue-sync-launch.ts";
 import { diffOverlay, patchOverlay, queueOf } from "../hub/queue-overlay.ts";
 import { readTasks } from "../task/inbox.ts";
 
@@ -35,10 +36,6 @@ const TASK_STATUS: Record<string, string> = {
   in_review: "in-progress",
   done: "done",
 };
-
-/** One `gh` call, and the whole sync: the Stop hook runs this detached, so neither is the hook's budget. */
-const GH_CALL_MS = 10_000;
-const SYNC_BUDGET_MS = 90_000;
 
 type ListedPr = { number: number; title?: string; headRefName?: string; state?: string; mergedAt?: string };
 
@@ -93,10 +90,9 @@ function observedCards(dir: string, q: unknown[]): Array<Record<string, unknown>
 
 export async function queueSync(
   dirIn: string,
-  opts: { dryRun?: boolean; budgetMs?: number; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void; onObserved?: (ids: string[]) => void } = {},
+  opts: { dryRun?: boolean; onStats?: (s: { withPrs: number; compared: number }) => void; onLinks?: (l: Array<{ card: string; pr: number; via: string }>) => void; onObserved?: (ids: string[]) => void } = {},
 ): Promise<QueueChange[]> {
   const dir = resolve(dirIn);
-  const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS);
   const file = join(dir, "migration.json");
   // Work on the merged queue (migration.json + overlay) and write only the difference to the overlay:
   // migration.json belongs to the orchestrator, whose whole-state write would undo a patch made there.
@@ -137,14 +133,14 @@ export async function queueSync(
     for (const l of linkedNow) emitEvent(dir, "card-pr-linked", { card: l.card, pr: l.pr, by: "queue-sync", via: l.via });
   }
   const all = q.flatMap((r) => prNumbers(parseQueueItem(r)?.pr, ctx.repo));
-  // Bounded: what is not answered by the deadline stays `unknown` (skipped below) and the next
-  // sync resumes from the disk cache, which keeps every answer already had.
-  await Promise.race([
-    Promise.all([...new Set(all)].map((n) => warmPr(ctx, n))),
-    new Promise((r) => setTimeout(r, Math.max(0, deadline - Date.now())).unref()),
-  ]);
+  // Already bounded: `warmPr` gives up on a PR after WARM_MAX_MS and the lookups run in parallel, so a
+  // second deadline here only raced them. What is not answered stays `unknown` (skipped below) and the
+  // next sync resumes from the disk cache, which keeps every answer already had.
+  await Promise.all([...new Set(all)].map((n) => warmPr(ctx, n)));
 
   const changes: QueueChange[] = [];
+  let withPrs = 0;
+  let compared = 0;
   const tasks = new Set(readTasks(dir).tasks.map((t) => t.id));
   for (const raw of q) {
     if (!raw || typeof raw !== "object") continue; // legacy free-text rows carry no PR evidence
@@ -152,9 +148,11 @@ export async function queueSync(
     const card = parseQueueItem(o);
     const ns = card ? prNumbers(card.pr, ctx.repo) : [];
     if (!card || !ns.length) continue;
+    withPrs++;
     const prs = ns.map((n) => peekPr(ctx, n));
     const d = deriveLane(card, prs);
     if (d.prState === "unknown") continue;
+    compared++;
     const patch: Record<string, unknown> = { status: d.status, prState: d.prState };
     if (d.mergedAt) patch.mergedAt = d.mergedAt;
     if (d.note) patch.note = d.note;
@@ -179,13 +177,16 @@ export async function queueSync(
     patches[id] = { ...patches[id], observed: { ...r } };
   }
   const observed = fresh.map((r) => r.id as string);
-  // The Stop hook skips a sync this recent; a dry run reads only and must not vouch for the queue.
-  if (!opts.dryRun)
+  opts.onStats?.({ withPrs, compared });
+  if (opts.dryRun) return changes;
+  patchOverlay(dir, patches);
+  // The Stop hook skips a sync this recent and reads drift against it, so it is written AFTER the overlay,
+  // and only when something was compared: a sync GitHub never answered must not vouch for the queue.
+  // A dry run reads only and never does.
+  if (!withPrs || compared)
     patchDiskCache(dir, (c) => {
       c.syncedAt = Date.now();
     });
-  if (opts.dryRun) return changes;
-  patchOverlay(dir, patches);
   if (observed.length) opts.onObserved?.(observed);
   for (const c of changes) {
     emitEvent(dir, "status", {
@@ -210,13 +211,27 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
   let changes: QueueChange[];
   let links: Array<{ card: string; pr: number; via: string }> = [];
   let observed: string[] = [];
+  let stats = { withPrs: 0, compared: 0 };
+  // Detached by the Stop hook / watch with a lock that names this process: drop it however this exits.
+  // A killed one (SIGKILL) still ages out (LOCK_STALE_MS).
+  const release = () => releaseSyncLock(resolve(opts.dir));
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+    process.once(sig, () => {
+      release();
+      process.exit(1);
+    });
   try {
-    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onLinks: (l) => { links = l; }, onObserved: (o) => { observed = o; } });
+    changes = await queueSync(opts.dir, { dryRun: opts.dryRun, onStats: (s) => { stats = s; }, onLinks: (l) => { links = l; }, onObserved: (o) => { observed = o; } });
   } catch (e) {
     console.error(chalk.red(`queue sync: ${(e as Error).message}`));
     return 1;
+  } finally {
+    release();
   }
-  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links, observed }, null, 2));
+  // Cards carry PRs and GitHub answered for none of them: that is not "in step", it is nothing compared.
+  const blind = stats.withPrs > 0 && stats.compared === 0;
+  if (opts.json) console.log(JSON.stringify({ dryRun: Boolean(opts.dryRun), changes, links, observed, ...stats }, null, 2));
+  else if (blind) console.log(`nothing compared (GitHub did not answer for ${stats.withPrs} card(s) with a PR)`);
   else if (!changes.length && !links.length && !observed.length) console.log("queue in step with GitHub");
   else {
     for (const l of links) console.log(`${l.card}  linked PR ${l.pr}  (${l.via})`);
@@ -225,7 +240,7 @@ export async function queueSyncCommand(opts: QueueSyncOptions): Promise<number> 
     for (const c of changes)
       console.log(`${c.card}  ${c.from} -> ${c.to}  (PR ${c.pr}${c.note ? `, ${c.note}` : ""})`);
   }
-  return 0;
+  return blind ? 2 : 0;
 }
 
 /** `parity queue show`: the queue as every reader sees it (migration.json + the sync overlay). */

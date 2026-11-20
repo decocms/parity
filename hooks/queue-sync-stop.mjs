@@ -20,7 +20,13 @@ function main() {
 
   const log = (() => { try { return readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").slice(-3000); } catch { return []; } })()
     .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  const merged = new Set(log.filter((e) => e.type === "pr-merged").map((e) => Number(e.pr)));
+  // Drift is "a sync that ran AFTER the merge still left the card open". Judged right after launching one
+  // (or while it runs), the card has simply not been written yet, so a merge counts only once `syncedAt`
+  // is later than its event.
+  const mergedAt = new Map();
+  for (const e of log) if (e.type === "pr-merged") mergedAt.set(Number(e.pr), Date.parse(e.ts));
+  const merged = new Set(mergedAt.keys());
+  const settled = (p) => syncedAt > mergedAt.get(p); // no ts (NaN) is false: unjudgeable, silent
   const told = new Set(log.filter((e) => e.type === "queue-drift").map((e) => `${e.card}#${e.pr}`));
   const state = JSON.parse(readFileSync(active.file, "utf8"));
   const queue = mergeQueue(state.queue, readOverlay(dir));
@@ -30,7 +36,7 @@ function main() {
     const ns = prNumbers(o.pr, repo);
     const card = String(o.id ?? o.title ?? o.card ?? "");
     for (const n of ns.filter((p) => merged.has(p))) {
-      if (ns.every((p) => merged.has(p)) && !told.has(`${card}#${n}`)) emit(dir, "queue-drift", { card, pr: n });
+      if (ns.every((p) => merged.has(p) && settled(p)) && !told.has(`${card}#${n}`)) emit(dir, "queue-drift", { card, pr: n });
     }
   }
 }

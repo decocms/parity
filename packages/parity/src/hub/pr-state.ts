@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readJson } from "./data.ts";
+import { withWriteLock } from "./dir-lock.ts";
 
 /**
  * A card's PR as GitHub says it right now. The hub never trusts `queue[].pr` alone: a number says
@@ -35,6 +36,8 @@ type Runner = (args: string[], cwd?: string, timeoutMs?: number) => Promise<stri
 const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup";
 const TTL_MS = 120_000;
 const TIMEOUT_MS = 4000;
+/** `warmPr` gives up on a PR after this: the bound on a whole sync's lookups, which run in parallel. */
+export const WARM_MAX_MS = TIMEOUT_MS + 500;
 
 const ghRunner: Runner = (args, cwd, timeoutMs = TIMEOUT_MS) =>
   new Promise((resolve, reject) =>
@@ -58,19 +61,21 @@ const cache = new Map<string, { at: number; info: PrInfo }>();
  * `<dir>/pr-state.json`: `{ syncedAt?, prs: { "<n>": { at, info } } }`. One file per migration (one
  * target repo), read by the hub, `parity queue sync` and the Stop hook alike, so a turn does not
  * re-ask GitHub for what it just said: merged/closed are permanent, open/draft live for TTL_MS.
- * `unknown` (gh failed) is never written. Written read-modify-write, then renamed: a lost update
- * between two writers only costs one refetch.
+ * `unknown` (gh failed) is never written. Written read-modify-write under the write lock, then renamed.
  */
 type DiskCache = { syncedAt?: number; prs?: Record<string, { at: number; info: PrInfo }> };
 export const prStatePath = (dir: string) => join(dir, "pr-state.json");
 export const readDiskCache = (dir: string): DiskCache => readJson<DiskCache>(prStatePath(dir)) ?? {};
 export function patchDiskCache(dir: string, f: (c: DiskCache) => void): void {
   try {
-    const c = readDiskCache(dir);
-    f(c);
-    const tmp = `${prStatePath(dir)}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(c));
-    renameSync(tmp, prStatePath(dir));
+    // Under the write lock (dir-lock.ts): the detached sync and the queue hooks write this file too.
+    withWriteLock(dir, () => {
+      const c = readDiskCache(dir);
+      f(c);
+      const tmp = `${prStatePath(dir)}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(c));
+      renameSync(tmp, prStatePath(dir));
+    });
   } catch {
     /* a cache that cannot be written is only a cache */
   }
@@ -163,7 +168,7 @@ export function peekPr(ctx: PrCtx, n: number): PrInfo {
 export async function warmPr(ctx: PrCtx, n: number): Promise<void> {
   const hit = lookup(ctx, n);
   if (hit && fresh(hit)) return;
-  await Promise.race([refresh(ctx, n), new Promise((r) => setTimeout(r, TIMEOUT_MS + 500))]);
+  await Promise.race([refresh(ctx, n), new Promise((r) => setTimeout(r, WARM_MAX_MS))]);
 }
 
 /** Target repo and checkout of the migration, from `migration.json` (`target.repo`, `target.dir`). */

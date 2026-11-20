@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXPLAINS_ABSENCE, GAP_MS, type WatchDeps, startRestart, watchStep } from "../../src/commands/watch.ts";
 import { haltIntervals, openHalts, readEvents } from "../../src/halts.ts";
+import { stubParity } from "../helpers/stub-parity.ts";
 
 const T0 = Date.parse("2026-11-18T12:00:00Z");
 const MIN = 60_000;
@@ -312,8 +313,14 @@ describe("parity watch starts the queue sync (the Stop hook rarely fires in a bu
   it("the real launcher is lock-guarded: a live lock refuses a second start", async () => {
     const { launchQueueSync } = await import("../../src/hub/queue-sync-launch.ts");
     const s = setup();
+    const bin = mkdtempSync(join(tmpdir(), "parity-watch-bin-"));
+    stubParity(bin);
     writeFileSync(join(s.dir, "queue-sync.lock"), JSON.stringify({ pid: process.pid, start: Date.now() }));
+    expect(launchQueueSync(s.dir, join(bin, "parity"))).toBe(false);
+    expect(launchQueueSync(s.dir, "/nonexistent-parity")).toBe(false); // not on disk: no lock taken, none left
+    rmSync(join(s.dir, "queue-sync.lock"));
     expect(launchQueueSync(s.dir, "/nonexistent-parity")).toBe(false);
+    expect(existsSync(join(s.dir, "queue-sync.lock"))).toBe(false);
   });
 });
 

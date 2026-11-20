@@ -10,7 +10,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isStop } from "./lib/loop.mjs";
 import { readInbox } from "./lib/inbox.mjs";
-import { applyOp, confirms, diffOverlay, ghOps, launchSync, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms } from "./lib/queue-ops.mjs";
+import { applyOp, confirms, diffOverlay, ghOps, launchSync, linkCards, mergeQueue, patchOverlay, readOverlay, ttyConfirms, withWriteLock } from "./lib/queue-ops.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 const TASK = { todo: "queued", in_progress: "in-progress", in_review: "in-progress", done: "done" };
@@ -31,12 +31,15 @@ function view(n, repo, cwd) {
 function cacheSettled(parityDir, n, v) {
   try {
     const file = join(parityDir, "pr-state.json");
-    let c = {};
-    try { c = JSON.parse(readFileSync(file, "utf8")); } catch { /* none yet */ }
-    const state = v.mergedAt || String(v.state).toUpperCase() === "MERGED" ? "merged" : "closed";
-    c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}), ...(v.title ? { title: v.title } : {}), ...(v.headRefName ? { headRefName: v.headRefName } : {}) } } };
-    writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(c));
-    renameSync(`${file}.${process.pid}.tmp`, file);
+    // Read-modify-write under the write lock: the detached sync patches this file too (`syncedAt`, its PR answers).
+    withWriteLock(parityDir, () => {
+      let c = {};
+      try { c = JSON.parse(readFileSync(file, "utf8")); } catch { /* none yet */ }
+      const state = v.mergedAt || String(v.state).toUpperCase() === "MERGED" ? "merged" : "closed";
+      c.prs = { ...c.prs, [String(n)]: { at: Date.now(), info: { number: n, state, ...(v.mergedAt ? { mergedAt: v.mergedAt } : {}), ...(v.title ? { title: v.title } : {}), ...(v.headRefName ? { headRefName: v.headRefName } : {}) } } };
+      writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(c));
+      renameSync(`${file}.${process.pid}.tmp`, file);
+    });
   } catch { /* a cache */ }
 }
 
