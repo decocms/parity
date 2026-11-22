@@ -115,6 +115,7 @@ import {
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
 import { timeCommand } from "./commands/time.ts";
+import { learnCommand } from "./commands/learn.ts";
 import { timelineCommand } from "./commands/timeline.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
@@ -1163,6 +1164,41 @@ program
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timelineCommand(opts));
+  });
+
+program
+  .command("learn")
+  .description(
+    "What finished migrations should teach the next one. Reads each --dir's events.jsonl (and the transcripts the events point at, for tokens), gives every agent run an outcome, clusters failure signals and probeGaps across migrations, and matches each cluster against skills/knowledge/INDEX.md: a gap (no knowledge file), covered but not loaded (refsUsed never named it), or covered. Writes <out>/report.md, report.json and one draft per gap in <out>/drafts/ — a knowledge file with its INDEX row, an INDEX re-route, or a command-gap issue — for a human to review; never edits skills/. Tokens of a run with no readable transcript are `not measured`, never 0. Exits 0, or 2 when no --dir has events.",
+  )
+  .option(
+    "--dir <dir>",
+    "A migration's .parity/ (repeatable; `name=path` to label it). Default .parity",
+    (v: string, acc: string[]) => [...acc, v],
+    [] as string[],
+  )
+  .option(
+    "--knowledge <file>",
+    "skills/knowledge/INDEX.md to check coverage against (default: the one shipped with parity)",
+  )
+  .option(
+    "--transcripts <dir>",
+    "A Claude Code project dir (~/.claude/projects/<project>) to search for transcripts (repeatable)",
+    (v: string, acc: string[]) => [...acc, v],
+    [] as string[],
+  )
+  .option(
+    "--out <dir>",
+    "Where to write report.md, report.json and drafts/ (default <first dir>/learn)",
+  )
+  .option("--all", "Draft single occurrences too, not only patterns seen twice or more", false)
+  .option(
+    "--llm <provider>",
+    "Write the Cause/Fix/Verify of knowledge drafts with an LLM: auto | anthropic | openrouter | claude-code | none (default none: template drafts)",
+  )
+  .option("--json", "Print the report as JSON", false)
+  .action(async (opts) => {
+    process.exit(await learnCommand(opts));
   });
 
 program

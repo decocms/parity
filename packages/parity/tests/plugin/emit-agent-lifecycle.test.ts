@@ -135,6 +135,27 @@ describe("emit-agent-lifecycle hook", () => {
     );
   });
 
+  it("records the refsUsed an agent declared, strings only, capped", () => {
+    const dir = migration();
+    fire(dir, pre(dir));
+    const refs = [...Array.from({ length: 14 }, (_, i) => `skills/knowledge/x/${i}.md`), 7, ""];
+    fire(dir, {
+      ...pre(dir),
+      hook_event_name: "PostToolUse",
+      tool_response: {
+        content: [
+          {
+            type: "text",
+            text: `done\nPARITY_RESULT: {"ok": false, "signal": "hydration mismatch", "refsUsed": ${JSON.stringify(refs)}}`,
+          },
+        ],
+      },
+    });
+    const stop = events(dir).find((e) => e.type === "agent-stop");
+    expect(stop.refsUsed).toHaveLength(12);
+    expect(stop.refsUsed[0]).toBe("skills/knowledge/x/0.md");
+  });
+
   it("records a foreground stop with PARITY_RESULT, duration, tool uses", () => {
     const dir = migration();
     fire(dir, {
@@ -192,6 +213,7 @@ describe("emit-agent-lifecycle hook", () => {
     });
     const ev = events(dir);
     expect(ev.map((e) => e.type)).toEqual(["agent-start", "agent-backgrounded", "agent-stop"]);
+    expect(ev[2].refsUsed).toBeUndefined();
     const t = computeTimeline(parseEvents(ev.map((e) => JSON.stringify(e)).join("\n")).events);
     expect(t.agents.total).toBe(1);
     expect(t.agents.finished).toBe(1);

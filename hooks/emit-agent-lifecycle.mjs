@@ -69,6 +69,11 @@ function result(text) {
         signal: str(r.signal) ? brief(r.signal, 160) : undefined,
         // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
         probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
+        // The knowledge files the agent says it loaded (agents/fixer.md): `parity learn` tells a
+        // failure nobody documented from one whose reference file existed but was not read.
+        refsUsed: Array.isArray(r.refsUsed)
+          ? r.refsUsed.filter((x) => typeof x === "string" && x).slice(0, 12).map((x) => brief(x, 160))
+          : undefined,
       };
     } catch {
       return {};
