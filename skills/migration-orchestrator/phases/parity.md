@@ -330,16 +330,20 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    rounds remain the exit test would have sent the run back to `triage`, so here it is
    `deferred`, said out loud, until the owner raises the budget. Emit
    `parity event go-live --data '{"ready":<bool>,"failing":["<item id>",...]}'` after each run.
-2. **Final report.** Generate it with the stakeholder-report skill (pass
+2. **Host it, if the contract said `end`.** `target.hosting: "end"` → dispatch `deployer`
+   now, exactly as `phases/workflows.md` Step 2 (the contract authorised `create-site:<slug>`),
+   then Step 3's verification. The site must exist before the cutover items below. A
+   `start` run already did this in `workflows`; check `SITE_LIST` is still `hosted`.
+3. **Final report.** Generate it with the stakeholder-report skill (pass
    `skills/stakeholder-report/SKILL.md` to the dispatched agent by path). It wears the migrated
    brand (`.parity/report-brand.json`); the agent checks that file's `flags` first.
-3. **Human-only cutover.** Park each as `[ask:hard-stop]` in `.parity/questions.jsonl`,
+4. **Human-only cutover.** Park each as `[ask:hard-stop]` in `.parity/questions.jsonl`,
    with the exact command or place, never doing it yourself: the DNS / domain switch;
    **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true`,
    Actions have been off since `repo-setup`; if `autonomy.authorized` holds
    `enable-actions:<repo>` do it, cite the contract and set `target.actions: "enabled"`);
    production analytics ids; deploy/publish to the production CMS; and anything in
    `autonomy.hardStops`. List them all in the final report.
-4. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
+5. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
    Otherwise stay in `go-live` (the phase id) and say which: "ready, waiting for the owner" or
    "not ready: N items" (the failing ids).

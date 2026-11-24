@@ -194,6 +194,7 @@ never into a second one.
 | Item | Why it is in the contract | Lands in |
 |---|---|---|
 | Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
+| Deploy timing | `tanstack-deco` only: is the repo born with deploy (`start`, default: the control-plane site is created in `workflows`, pushes deploy, PRs get previews) or hosted only at go-live (`end`). Either answer names and authorises `create-site:<slug>`, so the deployer never parks it | `target.hosting`, `autonomy.authorized` |
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
 | Budgets | fix rounds, parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
@@ -690,6 +691,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "target": {
     "name": "faststore-v4",       // tanstack-deco | faststore-v4
     "commerce": "vtex",           // vtex | nuvemshop — the target's backend; differs from prod's on a replatform
+    "hosting": "start",           // tanstack-deco: start = born with deploy (site created in workflows) | end = created at go-live; from the contract
     "repo": "owner/repo",         // GitHub repo of the candidate
     "actions": "disabled",        // GitHub Actions state; absent = not yet disabled (see phases/workflows.md)
     "dir": "/path/to/candidate"   // local clone path

@@ -111,6 +111,12 @@ const IntakeSchema = z.object({
         .enum(["vtex", "nuvemshop"])
         .optional()
         .describe("Backend the NEW store runs on; differs from prod's on a replatform."),
+      hosting: z
+        .enum(["start", "end"])
+        .optional()
+        .describe(
+          "When the site is created on the deco control plane (tanstack-deco): start = the repo is born with deploy (every push to main deploys, PRs get previews); end = only at go-live. Parity's default: start.",
+        ),
     })
     .optional(),
   upgrade: z

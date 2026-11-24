@@ -166,6 +166,15 @@ describe("intakeGaps (what discovery still asks)", () => {
     expect(g.sendContract).toBe(true);
   });
 
+  it("hosting: asked for tanstack-deco, settled by the intake, not applicable elsewhere", () => {
+    const ask = intakeGaps({ ...minimal, target: { id: "tanstack-deco" } } as never);
+    expect(ask.ask).toContain("hosting");
+    const set = intakeGaps({ ...minimal, target: { id: "tanstack-deco", hosting: "end" } } as never);
+    expect(set.answered.find((a) => a.item === "hosting")?.value).toBe("end");
+    const upgrade = intakeGaps({ ...minimal, kind: "framework-upgrade" } as never);
+    expect([...upgrade.ask, ...upgrade.defaulted]).not.toContain("hosting");
+  });
+
   it("an explicit false/0 counts as an answer", () => {
     const g = intakeGaps({
       ...minimal,

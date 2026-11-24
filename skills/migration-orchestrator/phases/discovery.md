@@ -39,6 +39,7 @@ parity intake gaps .parity/intake.json
 | `source` | `source.design` / `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
 | `target` | `target.id` | `target.platform` |
 | `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
+| `hosting` | `target.hosting` (`start` \| `end`; only for a `tanstack-deco` target, not an upgrade) | `target.hosting`; default `start`. Either answer authorises `create-site:<slug>` for the slug in the contract line, at the moment it names (`phases/workflows.md`) |
 | `stage` | `scope.stage` | `stage` |
 | `milestones` | `scope.milestones` | `state.milestones` (default when open: the one `purchase` milestone, shown in the contract so the owner can edit it) |
 | `pr-mode` | `scope.prMode` | `budget.stackPrs` |
@@ -306,6 +307,7 @@ procedure.
    > Run contract for `<host>` → `<target>` (`<commerce>`):
    > - Source: `<dir>` (`deco-fresh`, cut at `<sha7>`, `behind: N`, `dirty: false`) — or `live-only`
    > - Target repo: `<owner>/<slug>` private, created from `<template>` (authorised: `create-repo:<owner>/<slug>`)
+   > - Deploy: the repo is born with deploy — I create the site `<slug>` on the deco control plane (org `<org>`) during `workflows`, so every push to `main` deploys and each PR gets a preview (authorised: `create-site:<slug>`). Or `end`: I create it only at go-live and measure on the dev server until then.
    > - Scope: stage `pages`, starting at `/`; fixes merge into `main` after review + QA + security; fixer: `plugin`
    > - Done = parity ≥ `<target>`, no benchmark regression, `qa-sweep` run, `source-drift` reconciled (the sources of the pre-go-live verification), readiness passing. I never run a deploy (a merge to `main` triggers the control plane's own build, as before).
    > - Budgets: `<fixRounds>` fix rounds, `<maxParallel>` agents at once, PRs ≤ `<files>` files / `<lines>` lines
