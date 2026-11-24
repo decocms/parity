@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
-import { emitEvent } from "../events.ts";
+import { emitEvent, followupSource } from "../events.ts";
 import { FIELDS, ghCall, patchDiskCache, peekPr, prCtx, recordSyncExit, seedPrs, warmPrs } from "../hub/pr-state.ts";
 import { CLOSED_NOTE, deriveLane, linkPrCards, parseQueueItem, prNumbers } from "../hub/queue.ts";
 import { releaseSyncLock, GH_CALL_MS } from "../hub/queue-sync-launch.ts";
@@ -89,6 +89,42 @@ function observedCards(dir: string, q: unknown[]): Array<Record<string, unknown>
     }
   } catch {}
   return [...out.values()];
+}
+
+/**
+ * `card-followup` for each queue row that names its origin (`followupOf`, with `foundBy` and `reason`
+ * when the orchestrator wrote them) and has no such event yet: the queue row is where a follow-up
+ * card is created, so the link reaches the log even when nobody emitted it at creation. Idempotent.
+ */
+function followupEvents(dir: string, q: unknown[]): Array<Record<string, unknown>> {
+  const linked = new Set<string>();
+  try {
+    for (const l of readFileSync(join(dir, "events.jsonl"), "utf8").split("\n")) {
+      if (!l.includes('"card-followup"')) continue;
+      try {
+        const e = JSON.parse(l) as { type?: string; card?: unknown };
+        if (e.type === "card-followup" && typeof e.card === "string") linked.add(e.card);
+      } catch {}
+    }
+  } catch {}
+  const out: Array<Record<string, unknown>> = [];
+  for (const r of q) {
+    if (!r || typeof r !== "object") continue;
+    const o = r as Record<string, unknown>;
+    const card = typeof o.id === "string" ? o.id.trim() : "";
+    const raw = o.followupOf ?? o.followUpOf;
+    const of = typeof raw === "string" ? raw.trim() : "";
+    if (!card || !of || card === of || linked.has(card)) continue;
+    linked.add(card);
+    out.push({
+      card,
+      of,
+      foundBy: followupSource(o.foundBy) ?? "unknown",
+      reason: typeof o.reason === "string" ? o.reason : typeof o.title === "string" ? o.title : "",
+      by: "queue-sync",
+    });
+  }
+  return out;
 }
 
 export async function queueSync(
@@ -189,6 +225,7 @@ export async function queueSync(
   const result: QueueSyncResult = { changes, links: linkedNow, observed };
   if (opts.dryRun) return result;
   patchOverlay(dir, patches);
+  for (const f of followupEvents(dir, q)) emitEvent(dir, "card-followup", f);
   // The Stop hook skips a sync this recent and reads drift against it, so it is written AFTER the overlay,
   // and only when something was compared: a sync GitHub never answered must not vouch for the queue.
   // A dry run reads only and never does.

@@ -96,6 +96,39 @@ describe("parity queue sync links PRs the run opened", () => {
   });
 });
 
+describe("parity queue sync records follow-up links", () => {
+  it("emits card-followup once for a queue row that names its origin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parity-fwup-"));
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({
+        queue: [
+          { id: "B04b", title: "port hero", status: "done" },
+          { id: "B04b-3", title: "hero srcset", status: "todo", followupOf: "B04b", foundBy: "parity", reason: "srcset widths lost" },
+          { id: "R-SEG", title: "segments", status: "todo", followupOf: "B04b" },
+        ],
+      }),
+    );
+    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ ts: "2026-11-19T10:00:00Z", type: "x" })}\n`);
+    setGhRunner(async () => {
+      throw new Error("gh down");
+    });
+    await queueSync(dir);
+    await queueSync(dir);
+    const ev = readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const f = ev.filter((e) => e.type === "card-followup");
+    expect(f).toHaveLength(2);
+    expect(f[0]).toMatchObject({ card: "B04b-3", of: "B04b", foundBy: "parity-compare", reason: "srcset widths lost", by: "queue-sync" });
+    expect(f[1]).toMatchObject({ card: "R-SEG", of: "B04b", foundBy: "unknown", reason: "segments" });
+    // a dry run writes nothing
+    const d2 = mkdtempSync(join(tmpdir(), "parity-fwup-"));
+    writeFileSync(join(d2, "migration.json"), JSON.stringify({ queue: [{ id: "X-2", status: "todo", followupOf: "X" }] }));
+    writeFileSync(join(d2, "events.jsonl"), "");
+    await queueSync(d2, { dryRun: true });
+    expect(readFileSync(join(d2, "events.jsonl"), "utf8")).toBe("");
+  });
+});
+
 describe("parity queue sync on a real run's titles", () => {
   const prs = [
     [95, "fwup CHECK-ZERO-7: widen legacy saved shapes", "fwup/check-zero-7"],

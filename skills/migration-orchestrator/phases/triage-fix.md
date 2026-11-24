@@ -82,6 +82,15 @@ Write each new card as an object, never free text:
 `{"id": "R5-A", "title": "PLP sort does not reorder", "status": "todo", "severity": "high", "page": "plp", "component": "SortBy", "pr": "31", "reason": "…"}`.
 The triager's route rides on the card (see "Route per card"; copy it, do not recompute): `"kind": "style", "route":
 [{"step":"fixer","agent":"fixer","reason":"…"},{"step":"gate","reason":"…"},{"step":"deterministic","reason":"…"},{"step":"merge","reason":"…"}], "routeReason": "CSS only, one component"`.
+**A follow-up card** — a card opened because an earlier card's work shipped a defect (a gate sent
+it back after merge, a parity comparison or the hunter found it, the owner reported it) — names
+its origin on the row: `"followupOf": "<origin card id>", "foundBy": "review|qa|security|parity-compare|hunt|human"`
+and the defect in `reason`. In the same step, through `runner`:
+`parity event card-followup --dir <target.dir>/.parity --data '{"card":"<new id>","of":"<origin id>","foundBy":"<source>","reason":"<the defect, one line>"}'`.
+`parity queue sync` emits it for a row that carries `followupOf` and has none yet, so a missed
+emit is caught at round close; the id alone (`B04b-3`) is never the link. This is what
+`parity learn` reads as "the origin card's work shipped a defect" (`skills/parity-events/SKILL.md`).
+
 `status` is `todo | in_progress | in_review | done | deferred` (`reason` is required with
 `deferred`; `pr` once there is one). **Update the item in place** — change `status` (and set
 `pr`) — and never prefix the text with `CLOSED <date>:` or similar: the Work board and the
