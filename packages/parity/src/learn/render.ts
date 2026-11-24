@@ -18,6 +18,18 @@ const STATUS: Record<Cluster["status"], string> = {
   covered: "covered and loaded",
 };
 
+function defects(d: LearnReport["totals"]["defects"]): string {
+  if (!d.total) return "Defects shipped by work that succeeded: none recorded.";
+  const by = Object.entries(d.byFoundBy)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([k, n]) => `${k} ${n}`)
+    .join(", ");
+  const src = d.guessed
+    ? `${d.fromEvents} from card-followup/review-verdict, ${d.guessed} guessed from an old log`
+    : "all from card-followup/review-verdict";
+  return `Defects shipped by work that succeeded: ${d.total} (found by ${by}; ${src})${d.unattributed ? `, ${d.unattributed} not pinned on a run` : ""}.`;
+}
+
 export function renderLearn(r: LearnReport, drafts: Draft[]): string {
   const t = r.totals;
   const L: string[] = [];
@@ -30,6 +42,7 @@ export function renderLearn(r: LearnReport, drafts: Draft[]): string {
     `- Tokens: ${tok(t.tokens, t.runs)} in total, ${tok(t.wastedTokens)} spent on runs that did not succeed${t.tokens.total && t.wastedTokens.measuredRuns ? ` (${pct(t.wastedTokens.total, t.tokens.total)})` : ""}.`,
     `- Hand-written scripts: ${t.scripts.measuredRuns ? t.scripts.total : "not measured"}; command gaps reported: ${t.toolGaps}.`,
     `- Failure patterns: ${t.gaps} gap(s) with no knowledge file, ${t.coveredNotLoaded} covered but not loaded, ${t.covered} covered and loaded.`,
+    `- ${defects(t.defects)}`,
     "",
   );
   if (r.migrations.length > 1) {
@@ -40,7 +53,8 @@ export function renderLearn(r: LearnReport, drafts: Draft[]): string {
       "|---|---|---:|---:|---:|---:|---:|",
     );
     for (const m of [...r.migrations].sort((a, b) => (a.from ?? "").localeCompare(b.from ?? ""))) {
-      const failed = m.runs - m.outcomes.ok - m.outcomes.unmatched;
+      const o = m.outcomes;
+      const failed = o.failed + o.denied + o.orphaned + o["api-error"];
       L.push(
         `| ${m.name} | ${m.from?.slice(0, 10) ?? "?"} | ${m.runs} | ${failed} | ${m.failuresSeenBefore}/${m.failuresWithSignal} (${pct(m.failuresSeenBefore, m.failuresWithSignal)}) | ${tok(m.tokens)} | ${tok(m.wastedTokens)} |`,
       );

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type MigrationInput, analyze } from "../learn/analyze.ts";
@@ -30,9 +30,23 @@ export interface LearnOptions {
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-function findIndex(explicit?: string): string | null {
+const isDir = (p: string) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * `--knowledge` may name the INDEX.md itself, the `skills/knowledge/` dir that holds it, or the
+ * `skills/` dir above that.
+ */
+export function findIndex(explicit?: string): string | null {
   const cands = explicit
-    ? [resolve(explicit)]
+    ? isDir(resolve(explicit))
+      ? [resolve(explicit, "INDEX.md"), resolve(explicit, "knowledge", "INDEX.md")]
+      : [resolve(explicit)]
     : [
         resolve(here, "../../../../skills/knowledge/INDEX.md"), // src/commands in the monorepo
         resolve(here, "../../../skills/knowledge/INDEX.md"), // dist/
@@ -41,10 +55,40 @@ function findIndex(explicit?: string): string | null {
   return cands.find((c) => existsSync(c)) ?? null;
 }
 
+/** `events.jsonl` and the dated copies a long run rotates into (`events.2026-11-23.jsonl`). */
+const LOG = /^events(?:[.-]\d{4}-\d{2}-\d{2}(?:[T_.-][\w.-]*)?)?\.jsonl$/;
+
+/**
+ * The log files of one `--dir`: every events*.jsonl in it, or the one file `--dir` names. A dated
+ * copy and the live log are read together (the same event in both is counted once).
+ */
+export function logFiles(dir: string): string[] {
+  const abs = resolve(dir);
+  if (!isDir(abs)) return existsSync(abs) ? [abs] : [];
+  return readdirSync(abs)
+    .filter((f) => LOG.test(f))
+    .sort()
+    .map((f) => join(abs, f));
+}
+
+export function readLogs(files: string[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const f of files)
+    for (const line of readFileSync(f, "utf8").split("\n")) {
+      const l = line.trim();
+      if (!l || seen.has(l)) continue;
+      seen.add(l);
+      out.push(l);
+    }
+  return out.join("\n");
+}
+
 function nameOf(dir: string): { name: string; dir: string } {
   const eq = dir.indexOf("=");
   if (eq > 0) return { name: dir.slice(0, eq), dir: dir.slice(eq + 1) };
-  const abs = resolve(dir);
+  let abs = resolve(dir);
+  if (!isDir(abs) && LOG.test(basename(abs))) abs = dirname(abs);
   return { name: basename(abs) === ".parity" ? basename(dirname(abs)) : basename(abs), dir };
 }
 
@@ -58,12 +102,12 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
   const migrations: MigrationInput[] = [];
   for (const raw of o.dir.length ? o.dir : [".parity"]) {
     const { name, dir } = nameOf(raw);
-    const file = join(dir, "events.jsonl");
-    if (!existsSync(file)) {
-      console.error(`parity learn: ${file} not found, skipped`);
+    const files = logFiles(dir);
+    if (!files.length) {
+      console.error(`parity learn: no events*.jsonl in ${dir}, skipped`);
       continue;
     }
-    const { events, skipped } = parseEvents(readFileSync(file, "utf8"));
+    const { events, skipped } = parseEvents(readLogs(files));
     if (skipped) console.error(`parity learn: ${name}: ${skipped} unreadable line(s) skipped`);
     if (!events.length) continue;
     const window: [number, number] = [
@@ -120,7 +164,8 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
         : templateDraft(c, runsOf(c), knowledge),
     );
 
-  const out = resolve(o.out ?? join(nameOf(o.dir[0] ?? ".parity").dir, "learn"));
+  const first = resolve(nameOf(o.dir[0] ?? ".parity").dir);
+  const out = resolve(o.out ?? join(isDir(first) ? first : dirname(first), "learn"));
   mkdirSync(join(out, "drafts"), { recursive: true });
   const md = renderLearn(report, drafts);
   writeFileSync(join(out, "report.md"), md);

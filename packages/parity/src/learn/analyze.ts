@@ -12,6 +12,16 @@
  *    load (`refsUsed`) is a routing problem, not a knowledge problem.
  *  - `probeGap`s (an agent had to write its own browser script) are clustered
  *    the same way: they are missing commands, the costliest kind of waste.
+ *  - A card's work that "succeeded" can still have shipped a defect. The log
+ *    says so with `card-followup {card, of, foundBy, reason}` (a follow-up card
+ *    opened against `of`) and `review-verdict {card, verdict: "changes", by,
+ *    reasons}`: the run that produced `of`'s work gets the defect, and the
+ *    reason is clustered with the failures. Older logs have neither: then a
+ *    gate's `ok: false` stop is the verdict and a card id `<origin>-<n>` the
+ *    follow-up, and the report says the defects were guessed.
+ *  - Hook-made outcomes are not knowledge: an API error (`reason: "api-error"`)
+ *    is its own outcome, a missing PARITY_RESULT (`reason: "no-result"`) and a
+ *    stop with no `ok` are unknown, never failures. Neither is clustered.
  *
  * Honesty rules, same as `parity timeline`: a run with no readable transcript
  * has tokens `null` ("not measured"), never 0, and every token sum says how
@@ -23,7 +33,27 @@ import type { TranscriptUsage } from "../timeline/transcript.ts";
 import { type KnowledgeEntry, bestCoverage } from "./knowledge.ts";
 import { overlap, slug, tokenSet } from "./text.ts";
 
-type Outcome = "ok" | "failed" | "denied" | "orphaned" | "unmatched" | "unknown";
+type Outcome =
+  | "ok"
+  | "failed"
+  | "denied"
+  | "orphaned"
+  | "api-error"
+  | "no-result"
+  | "unmatched"
+  | "unknown";
+
+/** Who found the defect a card's work shipped: a `card-followup` foundBy or a `review-verdict` by. */
+export interface Defect {
+  /** `card-followup` / `review-verdict` events, or the fallbacks for logs that have none. */
+  via: "card-followup" | "review-verdict" | "followup-id" | "gate-stop";
+  card: string;
+  /** The follow-up card (card-followup / followup-id only). */
+  followup?: string;
+  foundBy: string;
+  reason: string;
+  ts: string;
+}
 
 export interface MigrationInput {
   name: string;
@@ -52,6 +82,8 @@ export interface LearnRun {
   scripts: number | null;
   /** A later run went back to the same target after this one did not succeed. */
   reworked: boolean;
+  /** Defects found later in this run's work (it was the last producing run on the card before them). */
+  defects: Defect[];
 }
 
 type ClusterStatus = "gap" | "covered-not-loaded" | "covered";
@@ -77,6 +109,16 @@ export interface Cluster {
   recurring: boolean;
 }
 
+interface DefectSummary {
+  total: number;
+  /** Defects no run could be pinned on: the card was never dispatched with a `card:` line before them. */
+  unattributed: number;
+  byFoundBy: Record<string, number>;
+  /** How many came from the events (card-followup, review-verdict) vs the old-log fallbacks. */
+  fromEvents: number;
+  guessed: number;
+}
+
 interface MigrationSummary {
   name: string;
   events: number;
@@ -89,6 +131,7 @@ interface MigrationSummary {
   /** Failures (with a signal) whose cluster already had a member in an earlier migration. */
   failuresSeenBefore: number;
   failuresWithSignal: number;
+  defects: DefectSummary;
 }
 
 export interface LearnReport {
@@ -108,11 +151,16 @@ export interface LearnReport {
     coveredNotLoaded: number;
     covered: number;
     toolGaps: number;
+    defects: DefectSummary;
   };
   notes: string[];
 }
 
-const NOT_OK: ReadonlySet<Outcome> = new Set(["failed", "denied", "orphaned", "unknown"]);
+/** Did not succeed. `unknown` and `no-result` are not here: nothing says the run failed. */
+const NOT_OK: ReadonlySet<Outcome> = new Set(["failed", "denied", "orphaned", "api-error"]);
+/** The merge gates: their runs judge a card's work, they do not produce it. */
+const GATES = new Set(["reviewer", "qa", "security", "card-reviewer"]);
+const baseAgent = (a: string) => a.replace(/^parity:/, "");
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 /**
  * Two signals are the same failure when they share at least 3 content words and
@@ -140,9 +188,12 @@ function targetOf(r: Run): string {
 
 function outcomeOf(r: Run, orphaned: Set<string>): Outcome {
   if (r.stopMs === undefined) return "unmatched";
-  if (orphaned.has(r.key)) return "orphaned";
+  if (orphaned.has(r.key) || r.signal === "orphaned") return "orphaned";
+  if (r.reason === "api-error") return "api-error";
+  if (r.reason === "no-result") return "no-result";
+  // `ok: null` (or absent) is not a failure: the stop did not say.
   if (r.ok === true) return "ok";
-  if (r.ok === false) return r.signal === "denied" ? "denied" : "failed";
+  if (r.ok === false) return r.signal === "denied" || r.reason === "denied" ? "denied" : "failed";
   return "unknown";
 }
 
@@ -175,6 +226,7 @@ function runsOf(m: MigrationInput): LearnRun[] {
       tokens: u ? u.tokens.total : null,
       scripts: u ? u.scripts : null,
       reworked: false,
+      defects: [],
     };
   });
   // Rework: a run that did not succeed, and the same target was dispatched again afterwards.
@@ -187,6 +239,113 @@ function runsOf(m: MigrationInput): LearnRun[] {
     });
   }
   return out;
+}
+
+const reasonsOf = (e: MigrationEvent): string[] => {
+  const r = e.reasons;
+  if (Array.isArray(r)) return r.filter((x): x is string => typeof x === "string" && !!x.trim());
+  return str(r) ? [r as string] : [];
+};
+
+/**
+ * The defects one migration's log records. `card-followup` and `review-verdict` when the log has
+ * them; otherwise (a log from before they existed) a gate's `ok: false` stop is a "changes" verdict
+ * and a card id `<origin>-<n>` dispatched after `<origin>` is its follow-up. Each kind falls back
+ * on its own: a log with verdicts but no follow-ups still guesses follow-ups.
+ */
+export function defectsOf(events: MigrationEvent[], runs: LearnRun[]): Defect[] {
+  const out: Defect[] = [];
+  const followups = events.filter((e) => e.type === "card-followup" && str(e.card) && str(e.of));
+  const verdicts = events.filter((e) => e.type === "review-verdict" && str(e.card));
+  for (const e of followups)
+    out.push({
+      via: "card-followup",
+      card: e.of as string,
+      followup: e.card as string,
+      foundBy: str(e.foundBy) ?? "unknown",
+      reason: str(e.reason) ?? "",
+      ts: e.ts,
+    });
+  for (const e of verdicts) {
+    if (e.verdict !== "changes") continue;
+    const reasons = reasonsOf(e);
+    for (const reason of reasons.length ? reasons : [""])
+      out.push({
+        via: "review-verdict",
+        card: e.card as string,
+        foundBy: str(e.by) ?? "review",
+        reason,
+        ts: e.ts,
+      });
+  }
+  if (!verdicts.length)
+    for (const r of runs) {
+      const card = r.target.startsWith("card:") ? r.target.slice(5) : undefined;
+      if (!card || !GATES.has(baseAgent(r.agent)) || r.outcome !== "failed") continue;
+      out.push({
+        via: "gate-stop",
+        card,
+        foundBy: baseAgent(r.agent) === "reviewer" ? "review" : baseAgent(r.agent),
+        reason: r.signal ?? "",
+        ts: new Date(r.stopMs ?? r.startMs).toISOString(),
+      });
+    }
+  if (!followups.length) {
+    // First dispatch of each card; `B04b-3` is a follow-up of `B04b` only when `B04b` ran first.
+    const first = new Map<string, number>();
+    for (const r of runs)
+      if (r.target.startsWith("card:")) {
+        const c = r.target.slice(5);
+        first.set(c, Math.min(first.get(c) ?? Number.POSITIVE_INFINITY, r.startMs));
+      }
+    for (const [card, at] of first) {
+      const m = card.match(/^(.+)-\d+$/);
+      const origin = m?.[1];
+      if (!origin || !first.has(origin) || (first.get(origin) as number) >= at) continue;
+      out.push({
+        via: "followup-id",
+        card: origin,
+        followup: card,
+        foundBy: "unknown",
+        reason: "",
+        ts: new Date(at).toISOString(),
+      });
+    }
+  }
+  return out;
+}
+
+/** The run a defect is pinned on: the last producing (non-gate) run on the card that started before it. */
+function attach(defects: Defect[], runs: LearnRun[]): number {
+  let unattributed = 0;
+  for (const d of defects) {
+    const at = Date.parse(d.ts);
+    let best: LearnRun | undefined;
+    for (const r of runs) {
+      if (r.target !== `card:${d.card}` || GATES.has(baseAgent(r.agent)) || r.startMs > at)
+        continue;
+      if (r.outcome !== "ok" && r.outcome !== "unknown" && r.outcome !== "no-result") continue;
+      if (!best || r.startMs > best.startMs) best = r;
+    }
+    if (best) best.defects.push(d);
+    else unattributed++;
+  }
+  return unattributed;
+}
+
+function summarizeDefects(defects: Defect[], unattributed: number): DefectSummary {
+  const byFoundBy: Record<string, number> = {};
+  for (const d of defects) byFoundBy[d.foundBy] = (byFoundBy[d.foundBy] ?? 0) + 1;
+  const fromEvents = defects.filter(
+    (d) => d.via === "card-followup" || d.via === "review-verdict",
+  ).length;
+  return {
+    total: defects.length,
+    unattributed,
+    byFoundBy,
+    fromEvents,
+    guessed: defects.length - fromEvents,
+  };
 }
 
 const sum = (runs: LearnRun[], f: (r: LearnRun) => number | null) => {
@@ -241,7 +400,8 @@ function toCluster(
   ids: Set<string>,
   recordsRefs: Set<string>,
 ): Cluster {
-  const runs = g.map((x) => x.run);
+  // A run can be in a cluster twice (two blockers of one verdict that say the same thing).
+  const runs = [...new Set(g.map((x) => x.run))];
   const words = new Map<string, number>();
   for (const x of g) for (const w of x.words) words.set(w, (words.get(w) ?? 0) + 1);
   const all = new Set(words.keys());
@@ -295,20 +455,42 @@ function toCluster(
 
 export function analyze(migrations: MigrationInput[], knowledge: KnowledgeEntry[]): LearnReport {
   const notes: string[] = [];
-  const runs = migrations.flatMap(runsOf);
+  const perMigration = migrations.map((m) => {
+    const mine = runsOf(m);
+    const defects = defectsOf(m.events, mine);
+    const unattributed = attach(defects, mine);
+    return { name: m.name, runs: mine, defects, unattributed };
+  });
+  const runs = perMigration.flatMap((p) => p.runs);
   const failing = runs.filter((r) => NOT_OK.has(r.outcome));
-  const withSignal = failing.filter((r) => r.signal && r.signal !== "denied");
-  const unexplained = failing.length - withSignal.length;
+  // An API error, a denial and an orphan say nothing about the work: not clustered. Nor is a gate's
+  // rejection: it is the defect of the run that produced the work (defectsOf), not a failure of the gate.
+  const withSignal = failing.filter(
+    (r) => r.signal && r.outcome === "failed" && !GATES.has(baseAgent(r.agent)),
+  );
+  // An API error explains itself (the note below); the rest of what did not succeed and cannot be clustered is unexplained.
+  const unexplained =
+    failing.filter(
+      (r) =>
+        r.outcome !== "api-error" && !(r.outcome === "failed" && GATES.has(baseAgent(r.agent))),
+    ).length - withSignal.length;
   const ids = new Set<string>();
   const recordsRefs = new Set(runs.filter((r) => r.refsUsed.length).map((r) => r.migration));
 
-  const failureClusters = cluster(
-    withSignal.map((run) => ({
+  // A defect found later in a run's work is a failure of that run, clustered with the rest.
+  const defectItems = runs.flatMap((run) =>
+    run.defects
+      .filter((d) => d.reason.trim())
+      .map((d) => ({ run, text: d.reason, words: tokenSet(d.reason) })),
+  );
+  const failureClusters = cluster([
+    ...withSignal.map((run) => ({
       run,
       text: run.signal as string,
       words: tokenSet(run.signal as string),
     })),
-  ).map((g) => toCluster("failure", g, knowledge, ids, recordsRefs));
+    ...defectItems,
+  ]).map((g) => toCluster("failure", g, knowledge, ids, recordsRefs));
   const toolClusters = cluster(
     runs
       .filter((r) => r.probeGap)
@@ -331,13 +513,16 @@ export function analyze(migrations: MigrationInput[], knowledge: KnowledgeEntry[
   const clusterOfRun = new Map<string, Cluster>();
   for (const c of failureClusters) for (const k of c.runs) clusterOfRun.set(k, c);
 
-  const summaries: MigrationSummary[] = migrations.map((m) => {
+  const summaries: MigrationSummary[] = migrations.map((m, i) => {
     const mine = runs.filter((r) => r.migration === m.name);
+    const pm = perMigration[i] as (typeof perMigration)[number];
     const outcomes: Record<Outcome, number> = {
       ok: 0,
       failed: 0,
       denied: 0,
       orphaned: 0,
+      "api-error": 0,
+      "no-result": 0,
       unmatched: 0,
       unknown: 0,
     };
@@ -346,6 +531,7 @@ export function analyze(migrations: MigrationInput[], knowledge: KnowledgeEntry[
     let seen = 0;
     let explained = 0;
     for (const r of mine) {
+      if (!NOT_OK.has(r.outcome)) continue; // a defect's cluster is not a failure of the run itself
       const c = clusterOfRun.get(`${r.migration}/${r.key}`);
       if (!c) continue;
       explained++;
@@ -369,8 +555,30 @@ export function analyze(migrations: MigrationInput[], knowledge: KnowledgeEntry[
       scripts: sum(mine, (r) => r.scripts),
       failuresSeenBefore: seen,
       failuresWithSignal: explained,
+      defects: summarizeDefects(pm.defects, pm.unattributed),
     };
   });
+  for (const p of perMigration) {
+    const guessed = p.defects.filter((d) => d.via === "followup-id" || d.via === "gate-stop");
+    if (guessed.length)
+      notes.push(
+        `${p.name}: ${guessed.length} defect(s) guessed (no card-followup / review-verdict events in this log): ${[...new Set(guessed.map((d) => d.via))].join(", ")}`,
+      );
+    if (p.unattributed)
+      notes.push(
+        `${p.name}: ${p.unattributed} defect(s) not pinned on a run (no dispatch with that card: line before them)`,
+      );
+  }
+  const api = runs.filter((r) => r.outcome === "api-error").length;
+  if (api)
+    notes.push(
+      `${api} run(s) ended on an API error: not clustered, they say nothing about the work`,
+    );
+  const noResult = runs.filter((r) => r.outcome === "no-result").length;
+  if (noResult)
+    notes.push(
+      `${noResult} run(s) returned no PARITY_RESULT: outcome unknown, not counted as failures`,
+    );
 
   if (unexplained)
     notes.push(
@@ -400,6 +608,10 @@ export function analyze(migrations: MigrationInput[], knowledge: KnowledgeEntry[
       coveredNotLoaded: failureClusters.filter((c) => c.status === "covered-not-loaded").length,
       covered: failureClusters.filter((c) => c.status === "covered").length,
       toolGaps: toolClusters.length,
+      defects: summarizeDefects(
+        perMigration.flatMap((p) => p.defects),
+        perMigration.reduce((a, p) => a + p.unattributed, 0),
+      ),
     },
     notes,
   };

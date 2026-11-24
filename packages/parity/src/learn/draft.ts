@@ -40,6 +40,16 @@ function evidence(c: Cluster, runs: LearnRun[]): string {
   ];
   const reworked = runs.filter((r) => r.reworked).length;
   if (reworked) L.push(`- ${reworked} of these runs had to be redone (same card dispatched again)`);
+  const found = runs.flatMap((r) => r.defects);
+  if (found.length) {
+    const by = [...new Set(found.map((d) => d.foundBy))].join(", ");
+    const fups = [
+      ...new Set(found.flatMap((d) => (d.followup ? [`${d.followup} (of ${d.card})`] : []))),
+    ];
+    L.push(
+      `- ${found.length} defect(s) found after the work was reported done, by ${by}${fups.length ? `; follow-up card(s): ${fups.slice(0, 6).join(", ")}` : ""}`,
+    );
+  }
   L.push("", "Signals as the agents reported them:", "", ...c.examples.map((e) => `> ${e}`));
   return L.join("\n");
 }

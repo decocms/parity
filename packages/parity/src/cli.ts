@@ -1169,17 +1169,17 @@ program
 program
   .command("learn")
   .description(
-    "What finished migrations should teach the next one. Reads each --dir's events.jsonl (and the transcripts the events point at, for tokens), gives every agent run an outcome, clusters failure signals and probeGaps across migrations, and matches each cluster against skills/knowledge/INDEX.md: a gap (no knowledge file), covered but not loaded (refsUsed never named it), or covered. Writes <out>/report.md, report.json and one draft per gap in <out>/drafts/ — a knowledge file with its INDEX row, an INDEX re-route, or a command-gap issue — for a human to review; never edits skills/. Tokens of a run with no readable transcript are `not measured`, never 0. Exits 0, or 2 when no --dir has events.",
+    "What finished migrations should teach the next one. Reads each --dir's events.jsonl (and the transcripts the events point at, for tokens), gives every agent run an outcome, pins the defects card-followup / review-verdict events report on the run that shipped them, clusters failure signals, defects and probeGaps across migrations, and matches each cluster against skills/knowledge/INDEX.md: a gap (no knowledge file), covered but not loaded (refsUsed never named it), or covered. Writes <out>/report.md, report.json and one draft per gap in <out>/drafts/ — a knowledge file with its INDEX row, an INDEX re-route, or a command-gap issue — for a human to review; never edits skills/. Tokens of a run with no readable transcript are `not measured`, never 0. Exits 0, or 2 when no --dir has events.",
   )
   .option(
     "--dir <dir>",
-    "A migration's .parity/ (repeatable; `name=path` to label it). Default .parity",
+    "A migration's .parity/ (repeatable; `name=path` to label it), read with every events*.jsonl in it (dated copies like events.2026-11-23.jsonl too), or one log file. Default .parity",
     (v: string, acc: string[]) => [...acc, v],
     [] as string[],
   )
   .option(
-    "--knowledge <file>",
-    "skills/knowledge/INDEX.md to check coverage against (default: the one shipped with parity)",
+    "--knowledge <path>",
+    "skills/knowledge/INDEX.md to check coverage against, or the directory holding it (skills/knowledge/ or skills/); default: the one shipped with parity",
   )
   .option(
     "--transcripts <dir>",
