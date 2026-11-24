@@ -102,6 +102,16 @@ park "provision the site's KV namespace and bind its id in `wrangler.jsonc`" (`k
 `blocks`: deploy and everything after it) and carry on with the local build; never commit the
 placeholder as the shipped value.
 
+**TanStack pins follow the binding (`tanstack-deco`).** After the install and before the
+build, via `runner`: `parity deps --dir <target.dir> --json`. The template pins
+`@tanstack/react-router` / `@tanstack/react-start` exactly while `@decocms/*` floats on
+`^8.4`, so a fresh install can pair a new `@decocms/tanstack` with an older router: the build
+passes and every page answers 500 at runtime (`decoStreamHandler requires
+@tanstack/react-router >=…`; haight-tanstack shipped 40 PRs like that). Exit 1 → run the
+printed `fix` with the lockfile's package manager (the versions the installed binding is built
+against, never `latest`: a newer line can require another Vite major), commit `package.json` +
+the lockfile with the build. Exit 2 (not installed yet) → install first, then re-run.
+
 Via `runner`: run the target's build command, with the tool in
 `conventions.packageManager` (`skills/migration-orchestrator/package-manager.md`).
 A failing install or a peer-dependency error before any edit is that rule's

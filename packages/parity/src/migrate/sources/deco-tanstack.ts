@@ -119,3 +119,45 @@ and async section rendering. **v8**: that is site code — \`.deco/index.ts\` (b
 entry and cache; no async rendering. Read the major from \`package.json\` /
 \`.deco/schema.gen.json\` (\`blocksMajor\`) before assuming either layout.`,
 };
+
+/** The TanStack packages `@decocms/tanstack` binds to. */
+const TANSTACK_BOUND = ["@tanstack/react-router", "@tanstack/react-start"] as const;
+
+const semverTuple = (v: unknown): [number, number, number] | null => {
+  const m = typeof v === "string" ? /(\d+)\.(\d+)\.(\d+)/.exec(v) : null;
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+};
+const older = (a: [number, number, number], b: [number, number, number]) =>
+  a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
+
+export interface TanstackPinDrift {
+  name: string;
+  installed: string;
+  /** The exact version the installed `@decocms/tanstack` is built and tested against. */
+  builtAgainst: string;
+}
+
+/**
+ * TanStack packages installed OLDER than what the installed `@decocms/tanstack`
+ * is built against. The deco packages float (`^8.4`) while the template pins
+ * TanStack exactly, so a fresh install pairs a new binding with an old router:
+ * the build passes and every page answers 500 at runtime ("decoStreamHandler
+ * requires @tanstack/react-router >=…"). Read from `node_modules`, so run it after
+ * an install. `null` = cannot tell (no install, no binding, unreadable).
+ */
+export function tanstackPinDrift(dir: string): TanstackPinDrift[] | null {
+  const binding = readJson(join(dir, "node_modules", "@decocms", "tanstack", "package.json"));
+  const dev = binding?.devDependencies as Record<string, string> | undefined;
+  if (!dev) return null;
+  const drift: TanstackPinDrift[] = [];
+  for (const name of TANSTACK_BOUND) {
+    const want = semverTuple(dev[name]);
+    const installedVersion = readJson(join(dir, "node_modules", name, "package.json"))?.version;
+    const have = semverTuple(installedVersion);
+    if (!want || !have) return null;
+    if (older(have, want)) {
+      drift.push({ name, installed: String(installedVersion), builtAgainst: want.join(".") });
+    }
+  }
+  return drift;
+}
