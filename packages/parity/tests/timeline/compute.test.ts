@@ -139,3 +139,21 @@ describe("minutesPerCard by kind", () => {
     ).toEqual([]);
   });
 });
+
+describe("agent-stop-detail", () => {
+  it("fills fields of the one stop, never closes a run or counts as a stray", () => {
+    const { runs, orphanStops } = pairRuns([
+      ev(0, "agent-start", { agent: "porter", id: "t1" }),
+      // SubagentStop fired first for a foreground agent: a detail with the agentId and the real result
+      ev(5, "agent-stop-detail", { agent: "porter", agentId: "a1", ok: true, signal: "ported" }),
+      ev(6, "agent-stop", { agent: "porter", id: "t1", agentId: "a1", ok: false, signal: "no-result", reason: "no-result" }),
+      ev(7, "agent-stop-detail", { agent: "porter", agentId: "zz" }),
+      ev(8, "agent-start", { agent: "fixer", id: "t2" }),
+      ev(9, "agent-stop-detail", { agent: "fixer", id: "t2", ok: true }),
+    ]);
+    expect(orphanStops).toBe(0);
+    expect(runs[0]).toMatchObject({ key: "t1", ok: true, signal: "ported", durationMs: 6 * MIN });
+    expect(runs[0]?.reason).toBeUndefined();
+    expect(runs[1]?.stopMs).toBeUndefined();
+  });
+});

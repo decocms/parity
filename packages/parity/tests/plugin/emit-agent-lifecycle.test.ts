@@ -310,6 +310,100 @@ describe("emit-agent-lifecycle hook", () => {
     expect(events(dir).map((e) => e.signal)).toEqual([undefined, undefined]);
   });
 
+  const post = (dir: string, text: string, extra: Record<string, unknown> = {}) => ({
+    hook_event_name: "PostToolUse",
+    tool_name: "Agent",
+    tool_use_id: "toolu_1",
+    cwd: dir,
+    tool_input: { subagent_type: "parity:porter", prompt: "target: component=hero\ncard: B04b\nport it" },
+    tool_response: { status: "completed", agentId: "a1", totalDurationMs: 900, content: [{ type: "text", text }] },
+    ...extra,
+  });
+  const subStop = (dir: string, text: string, agentType = "parity:porter") => ({
+    hook_event_name: "SubagentStop",
+    agent_id: "a1",
+    agent_type: agentType,
+    cwd: dir,
+    agent_transcript_path: "/Users/x/.claude/projects/p/s1/subagents/agent-a1.jsonl",
+    last_assistant_message: text,
+  });
+  const stops = (dir: string) => events(dir).filter((e) => e.type === "agent-stop");
+
+  it("an API error with no PARITY_RESULT is ok:false with its status code", () => {
+    const dir = migration();
+    fire(dir, post(dir, 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}'));
+    expect(stops(dir)[0]).toMatchObject({ ok: false, signal: "api-error 429", reason: "api-error" });
+    const d2 = migration();
+    fire(d2, {
+      hook_event_name: "PostToolUseFailure",
+      tool_name: "Agent",
+      tool_use_id: "toolu_2",
+      cwd: d2,
+      tool_input: { subagent_type: "porter" },
+      error: "API Error: 529 overloaded",
+    });
+    expect(stops(d2)[0]).toMatchObject({ ok: false, signal: "api-error 529", reason: "api-error" });
+  });
+
+  it("no PARITY_RESULT: a plugin agent failed its contract, another agent's outcome stays unknown", () => {
+    const dir = migration();
+    fire(dir, post(dir, "I ported the hero."));
+    expect(stops(dir)[0]).toMatchObject({ ok: false, signal: "no-result", reason: "no-result" });
+    const d2 = migration();
+    fire(d2, post(d2, "found 3 files", { tool_input: { subagent_type: "Explore" } }));
+    expect(stops(d2)[0]).toMatchObject({ reason: "no-result" });
+    expect(stops(d2)[0].ok).toBeUndefined();
+  });
+
+  it("one agent-stop per agent: PostToolUse then SubagentStop, or the other way round", () => {
+    const ok = 'done\nPARITY_RESULT: {"ok": true}';
+    for (const order of ["post-first", "sub-first"]) {
+      const dir = migration();
+      fire(dir, pre(dir, { prompt: "target: component=hero\ncard: B04b\nport it" }));
+      if (order === "post-first") {
+        fire(dir, post(dir, ok));
+        fire(dir, subStop(dir, ok));
+      } else {
+        fire(dir, subStop(dir, ok));
+        fire(dir, post(dir, ok));
+      }
+      fire(dir, post(dir, ok)); // a hook that ran twice
+      const ev = events(dir);
+      expect(stops(dir), order).toHaveLength(1);
+      expect(stops(dir)[0], order).toMatchObject({ id: "toolu_1", agentId: "a1", card: "B04b", ok: true });
+      const details = ev.filter((e) => e.type === "agent-stop-detail");
+      expect(details.some((e) => e.agentTranscript?.endsWith("agent-a1.jsonl")), order).toBe(true);
+      const t = computeTimeline(parseEvents(ev.map((e) => JSON.stringify(e)).join("\n")).events);
+      expect(t.agents.finished, order).toBe(1);
+      expect(t.agents.unmatched, order).toEqual([]);
+    }
+  });
+
+  it("a gate's PARITY_RESULT becomes one review-verdict", () => {
+    const dir = migration();
+    const reviewer = (id: string, agentId: string, text: string, agent = "parity:reviewer") => ({
+      ...post(dir, text),
+      tool_use_id: id,
+      tool_input: { subagent_type: agent, prompt: "target: component=hero\ncard: B04b\nreview PR" },
+      tool_response: { status: "completed", agentId, content: [{ type: "text", text }] },
+    });
+    const no = 'PARITY_RESULT: {"approved": false, "blockers": ["Hero.tsx:12 — keep the srcset widths"]}';
+    fire(dir, reviewer("r1", "ra", no));
+    fire(dir, reviewer("r1", "ra", no)); // duplicate hook: no second verdict
+    fire(dir, reviewer("q1", "qa1", 'PARITY_RESULT: {"approved": true, "verdict": "identical", "blockers": []}', "qa"));
+    fire(dir, reviewer("p1", "pa", 'PARITY_RESULT: {"approved": true}', "parity:porter"));
+    const v = events(dir).filter((e) => e.type === "review-verdict");
+    expect(v).toHaveLength(2);
+    expect(v[0]).toMatchObject({
+      card: "B04b",
+      verdict: "changes",
+      by: "reviewer",
+      reasons: ["Hero.tsx:12 — keep the srcset widths"],
+      id: "r1",
+    });
+    expect(v[1]).toMatchObject({ card: "B04b", verdict: "approve", by: "qa", detail: "identical", reasons: [] });
+  });
+
   it("includes capacity when `parity capacity` is on PATH", () => {
     const dir = migration();
     const bin = mkdtempSync(join(tmpdir(), "bin-"));

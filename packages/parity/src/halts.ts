@@ -51,9 +51,19 @@ const NOT_WORK_SIGNALS = new Set(["denied", "orphaned"]);
 /** Closes an agent-start. `agent-orphaned` is the old spelling of an orphan stop; old logs keep it. */
 export const isStop = (e: { type: string }): boolean =>
   e.type === "agent-stop" || e.type === "agent-orphaned";
-export const isProgress = (e: { type: string; ok?: unknown; signal?: unknown }): boolean =>
+/** An agent that died on an API error (`reason: "api-error"`) did no work either; same rule in hooks/lib/loop.mjs. */
+export const isProgress = (e: {
+  type: string;
+  ok?: unknown;
+  signal?: unknown;
+  reason?: unknown;
+}): boolean =>
   PROGRESS_EVENTS.has(e.type) &&
-  !(e.type === "agent-stop" && e.ok === false && NOT_WORK_SIGNALS.has(String(e.signal)));
+  !(
+    e.type === "agent-stop" &&
+    e.ok === false &&
+    (NOT_WORK_SIGNALS.has(String(e.signal)) || e.reason === "api-error")
+  );
 
 // A stop that means "waiting for the owner". `blocked` is a work blocker the loop can still route around.
 const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget"]);

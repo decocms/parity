@@ -27,9 +27,10 @@
 // redacted task description.
 
 import { spawnSync } from "node:child_process";
-import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { brief } from "./lib/redact.mjs";
 import { activeMigration, emit, pagePath } from "./lib/state.mjs";
 
@@ -55,7 +56,11 @@ const { state } = active;
 const str = (v) => (typeof v === "string" && v ? v : undefined);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-// The last PARITY_RESULT line is the agents' own contract (agents/*.md).
+const strings = (v, n, len) =>
+  Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, n).map((x) => brief(x, len)) : undefined;
+
+// The last PARITY_RESULT line is the agents' own contract (agents/*.md). `found` says whether
+// there was one at all: a run with none still gets an outcome (`outcome` below).
 function result(text) {
   const lines = String(text ?? "").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -65,21 +70,56 @@ function result(text) {
       const r = JSON.parse(m[1]);
       const ok = typeof r.ok === "boolean" ? r.ok : typeof r.approved === "boolean" ? r.approved : undefined;
       return {
+        found: true,
+        // A gate's own verdict (reviewer / qa / security), turned into `review-verdict` below.
+        approved: typeof r.approved === "boolean" ? r.approved : undefined,
+        reasons: strings(r.blockers, 8, 200)?.length ? strings(r.blockers, 8, 200) : strings(r.findings, 8, 200),
+        detail: str(r.verdict) ? brief(r.verdict, 40) : undefined,
         ok,
         signal: str(r.signal) ? brief(r.signal, 160) : undefined,
         // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
         probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
         // The knowledge files the agent says it loaded (agents/fixer.md): `parity learn` tells a
         // failure nobody documented from one whose reference file existed but was not read.
-        refsUsed: Array.isArray(r.refsUsed)
-          ? r.refsUsed.filter((x) => typeof x === "string" && x).slice(0, 12).map((x) => brief(x, 160))
-          : undefined,
+        refsUsed: strings(r.refsUsed, 12, 160),
       };
     } catch {
-      return {};
+      return { found: true, ok: false, signal: "unreadable PARITY_RESULT", reason: "bad-result" };
     }
   }
-  return {};
+  return { found: false };
+}
+
+// An API error ends an agent without a PARITY_RESULT: Claude Code puts "API Error: 429 {…}" (or
+// 500/529, "overloaded", "rate limit") where the answer would be. Its status code, when it has one.
+function apiError(text) {
+  const t = String(text ?? "");
+  const m = t.match(/\bAPI Error\b\D{0,12}(\d{3})?/i);
+  if (m) return m[1] ? `api-error ${m[1]}` : "api-error";
+  const c = t.match(/\b(429|5\d\d)\b[^\n]{0,80}\b(rate[_ ]limit|overloaded|server[_ ]error|internal[_ ]error)/i);
+  if (c) return `api-error ${c[1]}`;
+  if (/\b(rate_limit_error|overloaded_error)\b/.test(t)) return "api-error";
+  return undefined;
+}
+
+// The plugin's own agents (agents/<name>.md) owe a PARITY_RESULT; Claude Code's (Explore,
+// general-purpose…) never write one, so their silence is not a failure.
+const agentsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "agents");
+const isContractAgent = (agent) => {
+  const name = String(agent ?? "").replace(/^parity:/, "");
+  return /^[\w-]+$/.test(name) && existsSync(join(agentsDir, `${name}.md`));
+};
+const GATES = new Set(["reviewer", "qa", "security"]);
+
+// Every stop gets an outcome a learner can read: the agent's own PARITY_RESULT, else an API error
+// (`ok: false, reason: "api-error"`), else `reason: "no-result"` — `ok: false` for a plugin agent
+// that owed a result, no `ok` (unknown) for one that never writes one.
+function outcome(text, agent) {
+  const { found, approved, reasons, detail, ...r } = result(text);
+  if (found) return { stop: r, verdict: approved === undefined ? undefined : { approved, reasons, detail } };
+  const api = apiError(text);
+  if (api) return { stop: { ok: false, signal: api, reason: "api-error" } };
+  return { stop: isContractAgent(agent) ? { ok: false, signal: "no-result", reason: "no-result" } : { reason: "no-result" } };
 }
 
 const textOf = (content) =>
@@ -165,15 +205,43 @@ function readLog() {
 function startOf(agentId) {
   if (!agentId) return undefined;
   const ev = readLog();
-  const id = ev.find((e) => e.agentId === agentId && e.id && (e.type === "agent-backgrounded" || e.type === "agent-stop"))?.id;
+  const id = ev.find((e) => e.agentId === agentId && e.id && (e.type === "agent-backgrounded" || e.type === "agent-stop" || e.type === "agent-stop-detail"))?.id;
   return id ? { id, start: ev.find((e) => e.type === "agent-start" && e.id === id) } : undefined;
 }
 
-// PermissionDenied and the empty PostToolUse that follows it describe ONE refusal: one stop per dispatch id.
+// ONE `agent-stop` per agent. PostToolUse and SubagentStop both fire for a foreground agent, a
+// PermissionDenied is followed by an empty PostToolUse, and a hook can run twice: a stop whose `id`
+// or `agentId` is already on a stop in the log is written as `agent-stop-detail` instead, so the
+// extra fields (the transcript pointer, telemetry) are kept and nobody counts the agent twice.
+function stopped(id, agentId) {
+  if (!id && !agentId) return false;
+  return readLog().some((e) => e.type === "agent-stop" && ((id && e.id === id) || (agentId && e.agentId === agentId)));
+}
+function emitStop(data, verdict) {
+  if (stopped(data.id, data.agentId)) {
+    emit(parityDir, "agent-stop-detail", data);
+    return;
+  }
+  emit(parityDir, "agent-stop", data);
+  // A gate's decision as its own event: what review sent back is the defect signal `parity learn` reads.
+  const gate = String(data.agent ?? "").replace(/^parity:/, "");
+  if (verdict && GATES.has(gate))
+    emit(parityDir, "review-verdict", {
+      card: data.card,
+      verdict: verdict.approved ? "approve" : "changes",
+      by: gate,
+      reasons: verdict.reasons ?? [],
+      detail: verdict.detail,
+      id: data.id,
+      agentId: data.agentId,
+      round: data.round,
+    });
+}
+
 function denied(ti) {
   const id = str(input.tool_use_id);
   if (id && readLog().some((e) => e.type === "agent-stop" && e.id === id)) return;
-  emit(parityDir, "agent-stop", { agent: str(ti.subagent_type) ?? "general-purpose", id, round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied" });
+  emit(parityDir, "agent-stop", { agent: str(ti.subagent_type) ?? "general-purpose", id, round: num(state.round), card: card(ti.prompt), ok: false, signal: "denied", reason: "denied" });
 }
 
 // Only an explicit refusal is a denial. A response that carries a result (content, telemetry, a
@@ -228,28 +296,42 @@ try {
     } else if (tr.status === "async_launched") {
       emit(parityDir, "agent-backgrounded", { agent, id: str(input.tool_use_id), agentId: str(tr.agentId) });
     } else {
-      emit(parityDir, "agent-stop", {
-        agent,
-        id: str(input.tool_use_id),
-        agentId: str(tr.agentId),
-        round: num(state.round),
-        card: card(ti.prompt),
-        ...result(textOf(tr.content)),
-        durationMs: num(tr.totalDurationMs),
-        toolUses: num(tr.totalToolUseCount),
-        // The docs: the final API request only, not a run total. Named so.
-        lastRequestTokens: num(tr.totalTokens),
-      });
+      const o = outcome(`${textOf(tr.content)}\n${typeof tr.error === "string" ? tr.error : ""}`, agent);
+      emitStop(
+        {
+          agent,
+          id: str(input.tool_use_id),
+          agentId: str(tr.agentId),
+          round: num(state.round),
+          card: card(ti.prompt),
+          ...o.stop,
+          durationMs: num(tr.totalDurationMs),
+          toolUses: num(tr.totalToolUseCount),
+          // The docs: the final API request only, not a run total. Named so.
+          lastRequestTokens: num(tr.totalTokens),
+        },
+        o.verdict,
+      );
     }
   } else if (event === "PermissionDenied") {
     // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.
     denied(ti);
   } else if (event === "PostToolUseFailure") {
-    emit(parityDir, "agent-stop", { agent, id: str(input.tool_use_id), round: num(state.round), card: card(ti.prompt), ok: false, signal: brief(input.error, 160) || undefined });
+    const api = apiError(input.error);
+    emitStop({
+      agent,
+      id: str(input.tool_use_id),
+      round: num(state.round),
+      card: card(ti.prompt),
+      ok: false,
+      signal: api ?? (brief(input.error, 160) || "tool-failure"),
+      reason: api ? "api-error" : "tool-failure",
+    });
   } else if (event === "SubagentStop") {
     const from = startOf(str(input.agent_id));
     const began = Date.parse(from?.start?.ts);
-    emit(parityDir, "agent-stop", {
+    const o = outcome(input.last_assistant_message, input.agent_type);
+    const data = {
       agent: input.agent_type,
       id: from?.id,
       agentId: str(input.agent_id),
@@ -257,10 +339,15 @@ try {
       round: num(from?.start?.round),
       card: str(from?.start?.card),
       durationMs: Number.isFinite(began) ? Math.max(0, Date.now() - began) : undefined,
-      ...result(input.last_assistant_message),
+      ...o.stop,
       agentTranscript: tilde(input.agent_transcript_path),
       source: "SubagentStop",
-    });
+    };
+    // Nothing joins this agent to a start: it is a FOREGROUND agent whose PostToolUse (which knows
+    // the dispatch id and card) has not fired yet. That PostToolUse writes the one stop; this one
+    // only keeps the transcript pointer and the outcome, as a detail.
+    if (!from) emit(parityDir, "agent-stop-detail", data);
+    else emitStop(data, o.verdict);
     if (typeof input.cwd === "string")
       for (const l of staleProcesses(input.cwd))
         emit(parityDir, "stale-process", { agent: input.agent_type, agentId: str(input.agent_id), pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command) });

@@ -215,6 +215,8 @@ describe("the two copies agree", () => {
       [{ type: "agent-stop", ok: false, signal: "boom" }, true],
       [{ type: "agent-stop", ok: false, signal: "denied" }, false],
       [{ type: "agent-stop", ok: false, signal: "orphaned" }, false],
+      [{ type: "agent-stop", ok: false, signal: "api-error 429", reason: "api-error" }, false],
+      [{ type: "agent-stop", ok: false, signal: "no-result", reason: "no-result" }, true],
       [{ type: "agent-orphaned" }, false],
       [{ type: "commit" }, true],
     ];
