@@ -55,7 +55,7 @@ the whole directory. Each entry: path | when to load.
 
 | Path | When to load |
 |---|---|
-| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12 |
+| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12. Also when items saved in the CMS do not show up (a menu child, a banner, a list entry missing on the page) while the editor shows the toggle on: `@default` in the props schema vs a saved value with the key absent (`display`/`visible`/`enabled` read as `undefined`) |
 
 ## Security
 
