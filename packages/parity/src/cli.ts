@@ -43,6 +43,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
@@ -2424,6 +2425,17 @@ program
     process.exit(
       readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
     );
+  });
+
+program
+  .command("deps")
+  .description(
+    "Are @tanstack/react-router and @tanstack/react-start at least the versions the installed @decocms/tanstack is built against? The deco packages float (^8.4) while templates pin TanStack exactly; the build passes and every page 500s at runtime. Run after an install, in the target. Exits 0 aligned, 1 drift (prints the `bun add` fix), 2 cannot tell.",
+  )
+  .option("--dir <path>", "The target checkout", ".")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(depsCommand({ dir: opts.dir, json: opts.json }));
   });
 
 program

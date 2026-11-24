@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { detectFromPage, routeDecoTanstack } from "../../src/intake/detect.ts";
 import { intakeGaps } from "../../src/intake/gaps.ts";
 import { parseIntake } from "../../src/intake/schema.ts";
-import { candidateMajor, detectDecoTanstackMajor } from "../../src/migrate/sources/deco-tanstack.ts";
+import { candidateMajor, detectDecoTanstackMajor, tanstackPinDrift } from "../../src/migrate/sources/deco-tanstack.ts";
 import { detectSource, getSource } from "../../src/migrate/sources/index.ts";
 import { DECO_V8_VERSIONS, getTarget } from "../../src/migrate/targets/index.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -191,5 +191,34 @@ describe("tanstack-deco target is v8", () => {
   it("the playbook describes the v8 layout and keeps a v7 note", () => {
     const p = getTarget("tanstack-deco")!.playbook;
     for (const s of [".deco/index.ts", "src/cms.ts", "$.tsx", "tanstack-worker-smoke", "Site still on v7"]) expect(p).toContain(s);
+  });
+});
+
+describe("tanstackPinDrift", () => {
+  const mk = (bindingDev: Record<string, string> | null, installed: Record<string, string>) => {
+    const dir = makeTmpDir("pins-").path;
+    const put = (name: string, pkg: object) => {
+      mkdirSync(join(dir, "node_modules", name), { recursive: true });
+      writeFileSync(join(dir, "node_modules", name, "package.json"), JSON.stringify(pkg));
+    };
+    if (bindingDev) put("@decocms/tanstack", { version: "8.22.0", devDependencies: bindingDev });
+    for (const [n, v] of Object.entries(installed)) put(n, { version: v });
+    return dir;
+  };
+  const built = { "@tanstack/react-router": "1.170.42", "@tanstack/react-start": "1.168.61" };
+
+  it("flags a router/start older than the binding is built against (haight: 1.166.x vs 8.22)", () => {
+    const d = tanstackPinDrift(mk(built, { "@tanstack/react-router": "1.166.7", "@tanstack/react-start": "1.166.8" }));
+    expect(d?.map((x) => `${x.name}@${x.builtAgainst}`)).toEqual([
+      "@tanstack/react-router@1.170.42",
+      "@tanstack/react-start@1.168.61",
+    ]);
+  });
+  it("equal or newer is aligned", () => {
+    expect(tanstackPinDrift(mk(built, { "@tanstack/react-router": "1.170.42", "@tanstack/react-start": "1.169.7" }))).toEqual([]);
+  });
+  it("no install / no binding → cannot tell", () => {
+    expect(tanstackPinDrift(mk(null, {}))).toBeNull();
+    expect(tanstackPinDrift(mk(built, {}))).toBeNull();
   });
 });

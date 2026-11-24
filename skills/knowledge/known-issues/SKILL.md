@@ -50,6 +50,7 @@ against this one. The same goes for prose saying "deste repo": it means
 | [`references/htmx-islands.md`](./references/htmx-islands.md) | HTMX / Islands |
 | [`references/cms-studio-decofile.md`](./references/cms-studio-decofile.md) | CMS / Studio / decofile |
 | [`references/deploy-ci-secrets.md`](./references/deploy-ci-secrets.md) | Deploy / CI / secrets |
+| [`references/dependency-pins.md`](./references/dependency-pins.md) | Dependency pins on v8 (`@decocms/*` floating vs TanStack pinned): green build, 500 on every page |
 | [`references/seo.md`](./references/seo.md) | SEO |
 | [`references/native-app-companion.md`](./references/native-app-companion.md) | Companion native app — only relevant if the store has a React Native app |
 | [`references/worker-memory-kv.md`](./references/worker-memory-kv.md) | Cloudflare Worker memory / offloading to KV |

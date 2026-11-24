@@ -44,6 +44,7 @@ accidental v7 build).
 
 ### CLI
 - \`bun run dev\` / \`bun run build\`
+- \`parity deps --dir .\` after every install — \`@tanstack/react-router\`/\`react-start\` must be at least what the installed \`@decocms/tanstack\` is built against (older builds fine, then every page 500s).
 - \`bunx deco schema && bunx deco content && bunx deco check\` — 0 errors is the content gate; run after adding a section.
 
 ### Styling

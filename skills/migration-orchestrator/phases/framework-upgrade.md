@@ -37,7 +37,10 @@ and the default is shown in the contract message.
    installed**: the script vendors the app loaders the content calls out of `node_modules`.
    The versions are the `tanstack-deco` target's pinned `DECO_V8_VERSIONS`
    (`packages/parity/src/migrate/targets/index.ts`, `@decocms/blocks ^8.4` and its siblings),
-   never a `latest` resolved on the day.
+   never a `latest` resolved on the day. Then `parity deps --dir <worktree>`: exit 1 →
+   apply its printed `bun add @tanstack/react-router@… @tanstack/react-start@…` (what the
+   installed `@decocms/tanstack` is built against; an older router builds fine and 500s every
+   page at runtime).
 3. **Obtain the script, pinned.** Shallow-clone `decocms/blocks` at a tag, once:
    `git clone --depth 1 --branch <tag> https://github.com/decocms/blocks .parity/blocks-ref`.
    `<tag>` is the `blocks-v8.x` release matching the installed `@decocms/blocks`
