@@ -60,7 +60,7 @@ export function emitStatusChange(
  * the hunter, `human` the owner (a task or a card comment). `unknown`: a queue row that names its
  * origin but not who found the defect (queue sync writes it so; say who when you know).
  */
-export const FOLLOWUP_SOURCES = [
+const FOLLOWUP_SOURCES = [
   "review",
   "qa",
   "security",

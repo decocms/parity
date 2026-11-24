@@ -44,7 +44,7 @@ type Outcome =
   | "unknown";
 
 /** Who found the defect a card's work shipped: a `card-followup` foundBy or a `review-verdict` by. */
-export interface Defect {
+interface Defect {
   /** `card-followup` / `review-verdict` events, or the fallbacks for logs that have none. */
   via: "card-followup" | "review-verdict" | "followup-id" | "gate-stop";
   card: string;
@@ -253,7 +253,7 @@ const reasonsOf = (e: MigrationEvent): string[] => {
  * and a card id `<origin>-<n>` dispatched after `<origin>` is its follow-up. Each kind falls back
  * on its own: a log with verdicts but no follow-ups still guesses follow-ups.
  */
-export function defectsOf(events: MigrationEvent[], runs: LearnRun[]): Defect[] {
+function defectsOf(events: MigrationEvent[], runs: LearnRun[]): Defect[] {
   const out: Defect[] = [];
   const followups = events.filter((e) => e.type === "card-followup" && str(e.card) && str(e.of));
   const verdicts = events.filter((e) => e.type === "review-verdict" && str(e.card));

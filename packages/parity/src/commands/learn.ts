@@ -71,7 +71,7 @@ export function logFiles(dir: string): string[] {
     .map((f) => join(abs, f));
 }
 
-export function readLogs(files: string[]): string {
+function readLogs(files: string[]): string {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const f of files)
