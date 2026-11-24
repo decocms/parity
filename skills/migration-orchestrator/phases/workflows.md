@@ -52,6 +52,15 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `"name"` (top level) and `"vars".DECO_SITE_NAME`. Leave `account_id`,
   `kv_namespaces` and `tail_consumers` untouched. Commit with the first PR.
 
+  **When — `target.hosting`.** The contract asked whether the repo is born with deploy.
+  `start` (the default) → run Step 2 now. `end` → skip Step 2 and Step 3 here: emit
+  `parity event decision --data '{"surface":"hosting","decision":"end","why":"per the run contract"}'`,
+  measure on the dev server, and `deployer` runs at go-live (`phases/parity.md`, "Go-live").
+  Absent (a state from before the question) → treat as `start`, but since nothing
+  authorised it, a `needs_approval` is parked as below **and said in the next status
+  line every round** until it is answered: a site that never gets created is the
+  failure this question exists for (the repo pushes to `main` and nothing deploys).
+
   **Step 2 — Host the site (dispatch `deployer`).** One agent replaces the old
   manual steps (platform flag + Cloudflare "Connect to Git"). It talks to the
   control plane through the `deco-control-plane` MCP server in the plugin's

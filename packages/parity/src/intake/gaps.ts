@@ -55,6 +55,15 @@ const ITEMS: Item[] = [
   // owner's decision (v8 / hosted), so they are `defaulted`, never silently `answered`.
   { item: "upgrade-vtex-invoke", fields: ["upgrade.vtexInvoke"], only: isUpgrade },
   { item: "upgrade-content", fields: ["upgrade.content"], only: isUpgrade },
+  // When the control-plane site is created. Only tanstack-deco is hosted by the deployer; an
+  // upgrade is already hosted. Asked on purpose: left implicit, the create-site hard stop got
+  // parked while porting kept going, so the repo never deployed and nobody saw the question.
+  {
+    item: "hosting",
+    fields: ["target.hosting"],
+    notApplicable: (i) =>
+      isUpgrade(i) || (i.target?.id !== undefined && i.target.id !== "tanstack-deco"),
+  },
   { item: "stage", fields: ["scope.stage"] },
   // Always shown with the purchase journey as the recommendation: see DEFAULT_MILESTONE.
   { item: "milestones", fields: ["scope.milestones"] },
