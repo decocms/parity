@@ -11,7 +11,7 @@ import { checkContractEvent, emitEvent } from "../events.ts";
  *   parity event phase-change --data '{"phase":"porting","page":"/"}'
  *   parity event dispatch --data '{"agent":"porter","component":"hero"}'
  *   parity event bench --data '{"component":"hero","deltas":23,"clean":false}'
- *   parity event card-followup --data '{"card":"B04b-3","of":"B04b","foundBy":"review","reason":"…"}'
+ *   parity event card-followup --data '{"card":"C12-3","of":"C12","foundBy":"review","reason":"…"}'
  *
  * `card-followup` and `review-verdict` are checked against their contract (events.ts); exit 1 when
  * they break it, so a malformed link is never written.

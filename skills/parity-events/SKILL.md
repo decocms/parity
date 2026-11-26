@@ -97,8 +97,8 @@ or when a person reviews.
 
 | field | required | meaning |
 |---|---|---|
-| `card` | yes | the new (follow-up) card, e.g. `B04b-3` or `R-SEG` |
-| `of` | yes | the origin card whose work shipped the defect, e.g. `B04b`; never equal to `card` |
+| `card` | yes | the new (follow-up) card, e.g. `C12-3` or `R-FIX` |
+| `of` | yes | the origin card whose work shipped the defect, e.g. `C12`; never equal to `card` |
 | `foundBy` | yes | `review` \| `qa` \| `security` \| `parity-compare` \| `hunt` \| `human` \| `unknown` |
 | `reason` | yes (may be `""`) | the defect, one line |
 | `by` | optional | who wrote the event (`queue-sync`…) |
@@ -107,7 +107,7 @@ Emit it **when the follow-up card is created**, in the same step (the
 orchestrator writes the queue row with `followupOf`, `foundBy` and `reason`,
 then emits the event). As a safety net `parity queue sync` emits it once for a
 queue row that carries `followupOf` and has no event yet. The card id is never
-the link: `B04b-3` may or may not be about `B04b`; only this event says so.
+the link: `C12-3` may or may not be about `C12`; only this event says so.
 
 `foundBy` sources: `review`/`qa`/`security` — the merge gates; `parity-compare`
 — a parity measurement (`parity run`, `gate`, `heatmap`, plan audit); `hunt` — the
@@ -135,15 +135,15 @@ hunter; `human` — the owner (a task, a card comment); `unknown` — nobody rec
 ## Minimal example
 
 ```jsonl
-{"ts":"2026-11-20T10:00:00Z","type":"agent-start","agent":"parity:porter","id":"t1","task":"port hero","card":"B04b"}
-{"ts":"2026-11-20T10:20:00Z","type":"agent-stop","agent":"parity:porter","id":"t1","agentId":"a1","card":"B04b","ok":true}
+{"ts":"2026-11-20T10:00:00Z","type":"agent-start","agent":"parity:porter","id":"t1","task":"port hero","card":"C12"}
+{"ts":"2026-11-20T10:20:00Z","type":"agent-stop","agent":"parity:porter","id":"t1","agentId":"a1","card":"C12","ok":true}
 {"ts":"2026-11-20T10:20:01Z","type":"agent-stop-detail","agent":"parity:porter","agentId":"a1","agentTranscript":"~/.claude/projects/p/s/subagents/agent-a1.jsonl"}
-{"ts":"2026-11-20T10:30:00Z","type":"agent-start","agent":"parity:reviewer","id":"t2","task":"review B04b","card":"B04b"}
-{"ts":"2026-11-20T10:35:00Z","type":"agent-stop","agent":"parity:reviewer","id":"t2","card":"B04b","ok":false}
-{"ts":"2026-11-20T10:35:00Z","type":"review-verdict","card":"B04b","verdict":"changes","by":"reviewer","reasons":["Hero.tsx:12 — srcset widths dropped"],"id":"t2"}
-{"ts":"2026-11-20T10:40:00Z","type":"agent-start","agent":"parity:fixer","id":"t3","task":"fix B04b","card":"B04b"}
-{"ts":"2026-11-20T10:50:00Z","type":"agent-stop","agent":"parity:fixer","id":"t3","card":"B04b","ok":false,"signal":"api-error 429","reason":"api-error"}
-{"ts":"2026-11-21T09:00:00Z","type":"card-followup","card":"B04b-3","of":"B04b","foundBy":"parity-compare","reason":"segment banner missing on mobile"}
+{"ts":"2026-11-20T10:30:00Z","type":"agent-start","agent":"parity:reviewer","id":"t2","task":"review C12","card":"C12"}
+{"ts":"2026-11-20T10:35:00Z","type":"agent-stop","agent":"parity:reviewer","id":"t2","card":"C12","ok":false}
+{"ts":"2026-11-20T10:35:00Z","type":"review-verdict","card":"C12","verdict":"changes","by":"reviewer","reasons":["Hero.tsx:12 — srcset widths dropped"],"id":"t2"}
+{"ts":"2026-11-20T10:40:00Z","type":"agent-start","agent":"parity:fixer","id":"t3","task":"fix C12","card":"C12"}
+{"ts":"2026-11-20T10:50:00Z","type":"agent-stop","agent":"parity:fixer","id":"t3","card":"C12","ok":false,"signal":"api-error 429","reason":"api-error"}
+{"ts":"2026-11-21T09:00:00Z","type":"card-followup","card":"C12-3","of":"C12","foundBy":"parity-compare","reason":"segment banner missing on mobile"}
 ```
 
 Here `t1` shipped two defects (the review's and the follow-up's), `t3` hit an

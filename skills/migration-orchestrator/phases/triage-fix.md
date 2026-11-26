@@ -88,7 +88,7 @@ its origin on the row: `"followupOf": "<origin card id>", "foundBy": "review|qa|
 and the defect in `reason`. In the same step, through `runner`:
 `parity event card-followup --dir <target.dir>/.parity --data '{"card":"<new id>","of":"<origin id>","foundBy":"<source>","reason":"<the defect, one line>"}'`.
 `parity queue sync` emits it for a row that carries `followupOf` and has none yet, so a missed
-emit is caught at round close; the id alone (`B04b-3`) is never the link. This is what
+emit is caught at round close; the id alone (`C12-3`) is never the link. This is what
 `parity learn` reads as "the origin card's work shipped a defect" (`skills/parity-events/SKILL.md`).
 
 `status` is `todo | in_progress | in_review | done | deferred` (`reason` is required with

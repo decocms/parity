@@ -136,7 +136,7 @@ export function templateDraft(c: Cluster, runs: LearnRun[], knowledge: Knowledge
   };
 }
 
-const SYSTEM = `You write reference files for the agents that migrate e-commerce storefronts (deco Fresh/Preact → TanStack/React, VTEX, FastStore) with the parity tool.
+const SYSTEM = `You write reference files for the agents that migrate e-commerce storefronts with the parity tool, whatever the migration: deco Fresh/Preact → TanStack/React, deco v7 → v8, FastStore, on VTEX or another platform. Write the lesson for that kind of migration, and say which kind it applies to when it does not apply to all.
 A reference file is short, imperative Markdown that an agent loads when it sees a symptom: "# Title", "## Symptom", "## Cause", "## Fix", "## How to verify".
 Rules:
 - Use ONLY what the evidence says plus well-known framework behaviour. When you infer a cause, write "Likely:" in front of it.

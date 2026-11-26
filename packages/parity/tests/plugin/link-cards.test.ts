@@ -103,9 +103,9 @@ describe("parity queue sync records follow-up links", () => {
       join(dir, "migration.json"),
       JSON.stringify({
         queue: [
-          { id: "B04b", title: "port hero", status: "done" },
-          { id: "B04b-3", title: "hero srcset", status: "todo", followupOf: "B04b", foundBy: "parity", reason: "srcset widths lost" },
-          { id: "R-SEG", title: "segments", status: "todo", followupOf: "B04b" },
+          { id: "C12", title: "port hero", status: "done" },
+          { id: "C12-3", title: "hero srcset", status: "todo", followupOf: "C12", foundBy: "parity", reason: "srcset widths lost" },
+          { id: "R-FIX", title: "segments", status: "todo", followupOf: "C12" },
         ],
       }),
     );
@@ -118,8 +118,8 @@ describe("parity queue sync records follow-up links", () => {
     const ev = readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     const f = ev.filter((e) => e.type === "card-followup");
     expect(f).toHaveLength(2);
-    expect(f[0]).toMatchObject({ card: "B04b-3", of: "B04b", foundBy: "parity-compare", reason: "srcset widths lost", by: "queue-sync" });
-    expect(f[1]).toMatchObject({ card: "R-SEG", of: "B04b", foundBy: "unknown", reason: "segments" });
+    expect(f[0]).toMatchObject({ card: "C12-3", of: "C12", foundBy: "parity-compare", reason: "srcset widths lost", by: "queue-sync" });
+    expect(f[1]).toMatchObject({ card: "R-FIX", of: "C12", foundBy: "unknown", reason: "segments" });
     // a dry run writes nothing
     const d2 = mkdtempSync(join(tmpdir(), "parity-fwup-"));
     writeFileSync(join(d2, "migration.json"), JSON.stringify({ queue: [{ id: "X-2", status: "todo", followupOf: "X" }] }));

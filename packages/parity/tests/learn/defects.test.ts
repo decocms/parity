@@ -83,24 +83,24 @@ describe("outcomes a learner can trust", () => {
 
 describe("defects: card-followup and review-verdict first", () => {
   const acme = [
-    ...on("B04b", "parity:porter", "p1", 0, { ok: true }),
-    ...on("B04b", "parity:reviewer", "r1", 10, { ok: false, signal: "blockers" }),
+    ...on("C12", "parity:porter", "p1", 0, { ok: true }),
+    ...on("C12", "parity:reviewer", "r1", 10, { ok: false, signal: "blockers" }),
     ev(16, "review-verdict", {
-      card: "B04b",
+      card: "C12",
       verdict: "changes",
       by: "reviewer",
       reasons: ["createServerFn CORS failure on invoke"],
     }),
-    ...on("B04b", "parity:fixer", "f1", 20, { ok: true }),
-    ...on("B04b", "parity:reviewer", "r2", 30, { ok: true }),
-    ev(36, "review-verdict", { card: "B04b", verdict: "approve", by: "reviewer", reasons: [] }),
+    ...on("C12", "parity:fixer", "f1", 20, { ok: true }),
+    ...on("C12", "parity:reviewer", "r2", 30, { ok: true }),
+    ev(36, "review-verdict", { card: "C12", verdict: "approve", by: "reviewer", reasons: [] }),
     ev(60, "card-followup", {
-      card: "R-SEG",
-      of: "B04b",
+      card: "R-FIX",
+      of: "C12",
       foundBy: "parity-compare",
       reason: "segment banner missing on mobile after the hero port",
     }),
-    ...on("R-SEG", "parity:fixer", "f2", 70, { ok: true }),
+    ...on("R-FIX", "parity:fixer", "f2", 70, { ok: true }),
   ];
   const other = [
     ...on("C1", "parity:fixer", "x1", 200, {
@@ -121,7 +121,7 @@ describe("defects: card-followup and review-verdict first", () => {
     expect(run("p1")?.defects.map((d) => d.via)).toEqual(["review-verdict"]);
     // the follow-up came after the fixer's run: the fixer's work is what shipped
     expect(run("f1")?.defects).toMatchObject([
-      { via: "card-followup", card: "B04b", followup: "R-SEG", foundBy: "parity-compare" },
+      { via: "card-followup", card: "C12", followup: "R-FIX", foundBy: "parity-compare" },
     ]);
     expect(run("r1")?.defects).toEqual([]);
     expect(run("r2")?.defects).toEqual([]);
@@ -158,12 +158,12 @@ describe("defects: old logs fall back to gate stops and follow-up ids", () => {
       {
         name: "acme",
         events: [
-          ...on("B04b", "parity:porter", "p1", 0, { ok: true }),
-          ...on("B04b", "parity:qa", "q1", 10, {
+          ...on("C12", "parity:porter", "p1", 0, { ok: true }),
+          ...on("C12", "parity:qa", "q1", 10, {
             ok: false,
             signal: "hero image 12px taller than prod",
           }),
-          ...on("B04b-3", "parity:fixer", "f1", 30, { ok: true }),
+          ...on("C12-3", "parity:fixer", "f1", 30, { ok: true }),
           ...on("B07-2", "parity:fixer", "f2", 40, { ok: true }), // B07 never ran: not a follow-up
         ],
       },
@@ -175,7 +175,7 @@ describe("defects: old logs fall back to gate stops and follow-up ids", () => {
     const p1 = r.runs.find((x) => x.key === "p1");
     expect(p1?.defects.map((d) => `${d.via}:${d.foundBy}:${d.followup ?? ""}`)).toEqual([
       "gate-stop:qa:",
-      "followup-id:unknown:B04b-3",
+      "followup-id:unknown:C12-3",
     ]);
     expect(r.totals.defects).toMatchObject({ total: 2, fromEvents: 0, guessed: 2 });
     expect(r.notes.join("\n")).toContain("acme: 2 defect(s) guessed");

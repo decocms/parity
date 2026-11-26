@@ -291,7 +291,7 @@ function defectsOf(events: MigrationEvent[], runs: LearnRun[]): Defect[] {
       });
     }
   if (!followups.length) {
-    // First dispatch of each card; `B04b-3` is a follow-up of `B04b` only when `B04b` ran first.
+    // First dispatch of each card; `C12-3` is a follow-up of `C12` only when `C12` ran first.
     const first = new Map<string, number>();
     for (const r of runs)
       if (r.target.startsWith("card:")) {
