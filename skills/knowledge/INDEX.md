@@ -22,7 +22,7 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/vtex/apps-porting.md` | Mapping VTEX IO blocks to components |
-| `skills/knowledge/vtex/fetch-cache.md` | SWR in-memory cache for VTEX API calls |
+| `skills/knowledge/vtex/fetch-cache.md` | Porting or editing the VTEX client (`vtexCachedFetch`, `intelligentSearch`, `fetchWithCache`): SWR in-memory cache for VTEX API calls, stale responses, and the cache key — load before wiring the request context or forwarding `vtex_segment` (region, sales channel, price tables), or when one shopper could see another's prices/availability |
 | `skills/knowledge/vtex/invoke.md` | Server functions, createServerFn, CORS, invoke.gen.ts |
 | `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections (the on-demand pattern itself: `tanstack/on-demand.md`) |
 
@@ -77,6 +77,12 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/analytics/gtm-porting.md` | Carrying a tag container, pixels or a cookie banner across a migration; a third-party-scripts or analytics-beacon gap; tracking volume dropping after cutover |
+
+## Deco v8
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/deco-v8/references/content.md` | Wiring `createCMS` / `matchRoute` / `src/cms.ts`: a URL serving a different page than production, two pages with the same path (duplicate or shadowed page paths), a stale page winning a route, a sitemap listing a path twice; `deco check` rejections, redirects, editing or publishing content |
 
 ## Parity
 
