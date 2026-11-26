@@ -210,12 +210,8 @@ const ENTRIES: SyncEntry[] = [
     path: ".cursor/skills/deco-server-functions-invoke/troubleshooting.md",
     ref: BLOCKS_V7_REF,
   },
-  {
-    dest: "skills/knowledge/vtex/fetch-cache.md",
-    repo: "decocms/blocks",
-    path: ".cursor/skills/deco-vtex-fetch-cache/SKILL.md",
-    ref: BLOCKS_V7_REF,
-  },
+  // skills/knowledge/vtex/fetch-cache.md is no longer synced: blocks deleted the v7 skill it
+  // came from, and parity now carries a lesson upstream never had (the segment in the cache key).
   // Deco v8: the blocks repo's own v7→v8 migration skill (script excluded —
   // it runs from a blocks checkout, not from here).
   {
