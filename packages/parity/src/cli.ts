@@ -1197,6 +1197,30 @@ program
     "Write the Cause/Fix/Verify of knowledge drafts with an LLM: auto | anthropic | openrouter | claude-code | none (default none: template drafts)",
   )
   .option("--json", "Print the report as JSON", false)
+  .option(
+    "--write",
+    "For each card that shipped a defect (or each --card), an agent writes the lesson into the knowledge base of a parity checkout (--repo), on its own branch in a fresh worktree, after a check that nothing names the store",
+    false,
+  )
+  .option(
+    "--card <id>",
+    "With --write: learn from this card or follow-up only, detected or not (repeatable)",
+    (v: string, acc: string[]) => [...acc, v],
+    [] as string[],
+  )
+  .option(
+    "--store <path>",
+    "With --write: the store repo, to find the commits that fixed the card (`name=path`, repeatable)",
+    (v: string, acc: string[]) => [...acc, v],
+    [] as string[],
+  )
+  .option(
+    "--repo <path>",
+    "With --write: the parity checkout to branch from (default: the one holding --knowledge)",
+  )
+  .option("--pr", "With --write: push the branch and open a draft PR", false)
+  .option("--model <model>", "With --write: the agent's model", "sonnet")
+  .option("--budget <usd>", "With --write: spend cap per lesson, in USD", "3")
   .action(async (opts) => {
     process.exit(await learnCommand(opts));
   });

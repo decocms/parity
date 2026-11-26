@@ -5,6 +5,7 @@ import { type MigrationInput, analyze } from "../learn/analyze.ts";
 import { type Draft, llmDraft, templateDraft } from "../learn/draft.ts";
 import { parseKnowledgeIndex } from "../learn/knowledge.ts";
 import { renderLearn } from "../learn/render.ts";
+import { lessonTargets, writeLesson } from "../learn/write.ts";
 import { disableLlm, getProvider, setForcedProvider } from "../llm/client.ts";
 import type { Provider } from "../llm/models.ts";
 import { parseEvents } from "../timeline/compute.ts";
@@ -26,6 +27,13 @@ export interface LearnOptions {
   all?: boolean;
   llm?: string;
   json?: boolean;
+  write?: boolean;
+  card?: string[];
+  store?: string[];
+  repo?: string;
+  pr?: boolean;
+  model?: string;
+  budget?: string;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -100,6 +108,7 @@ const LLM: Record<string, Provider> = {
 
 export async function learnCommand(o: LearnOptions): Promise<number> {
   const migrations: MigrationInput[] = [];
+  const dirs = new Map<string, string>();
   for (const raw of o.dir.length ? o.dir : [".parity"]) {
     const { name, dir } = nameOf(raw);
     const files = logFiles(dir);
@@ -126,6 +135,7 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
           ).runs
         : undefined;
     migrations.push({ name, events, usage });
+    dirs.set(name, dir);
   }
   if (!migrations.length) {
     console.error("parity learn: nothing recorded — no events.jsonl with events in any --dir");
@@ -179,6 +189,8 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
     writeFileSync(file, `${head}${d.body}\n`);
   }
 
+  if (o.write) return await writeLessons(o, migrations, report.runs, indexPath);
+
   if (o.json) console.log(JSON.stringify({ ...report, drafts }, null, 2));
   else {
     console.log(md);
@@ -187,4 +199,62 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
     );
   }
   return 0;
+}
+
+/** `--write`: one agent per defect target, each on its own branch; prints what it did. */
+async function writeLessons(
+  o: LearnOptions,
+  migrations: MigrationInput[],
+  runs: Parameters<typeof lessonTargets>[0],
+  indexPath: string | null,
+): Promise<number> {
+  const repo = resolve(o.repo ?? (indexPath ? join(dirname(indexPath), "..", "..") : "."));
+  if (!existsSync(join(repo, "skills", "knowledge", "INDEX.md"))) {
+    console.error(
+      `parity learn --write: ${repo} is not a parity checkout (no skills/knowledge/INDEX.md); pass --repo`,
+    );
+    return 2;
+  }
+  const stores = new Map<string, string>();
+  for (const s of o.store ?? []) {
+    const eq = s.indexOf("=");
+    if (eq > 0) stores.set(s.slice(0, eq), resolve(s.slice(eq + 1)));
+    else for (const m of migrations) stores.set(m.name, resolve(s));
+  }
+  const targets = lessonTargets(runs, o.card ?? []);
+  if (!targets.length) {
+    console.error(
+      "parity learn --write: no card shipped a defect in these logs; name one with --card",
+    );
+    return 2;
+  }
+  let failed = 0;
+  for (const t of targets) {
+    const events =
+      migrations.find((m) => m.name === t.migration)?.events ?? migrations[0]?.events ?? [];
+    console.error(
+      `parity learn --write: ${t.migration} · ${t.card}${t.followups.length ? ` → ${t.followups.join(", ")}` : ""}`,
+    );
+    const r = await writeLesson({
+      repo,
+      target: t,
+      events,
+      store: stores.get(t.migration),
+      model: o.model,
+      budgetUsd: Number(o.budget) || 3,
+      pr: o.pr,
+    });
+    const cost = r.costUsd != null ? ` · US$ ${r.costUsd.toFixed(2)}` : "";
+    if (r.ok)
+      console.log(
+        `lesson: ${r.title} · ${r.files.join(", ")} · ${r.branch} @ ${r.commit}${cost}${r.pr ? ` · ${r.pr}` : ` · worktree ${r.worktree}`}${r.error ? ` · ${r.error}` : ""}`,
+      );
+    else {
+      failed++;
+      console.log(
+        `no lesson for ${t.card}: ${r.error}${r.worktree ? ` (worktree ${r.worktree})` : ""}${cost}`,
+      );
+    }
+  }
+  return failed === targets.length ? 1 : 0;
 }
