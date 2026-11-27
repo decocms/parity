@@ -106,18 +106,25 @@ const LLM: Record<string, Provider> = {
   "claude-code": "claude-agent-sdk",
 };
 
-export async function learnCommand(o: LearnOptions): Promise<number> {
+/**
+ * Each `--dir` (`name=path` names it) as one migration: its logs read together, and the
+ * transcripts' usage when the events point at them. `warn` gets what was skipped and why.
+ */
+export function loadMigrations(
+  dirList: string[],
+  transcripts: string[] = [],
+  warn: (msg: string) => void = () => {},
+): MigrationInput[] {
   const migrations: MigrationInput[] = [];
-  const dirs = new Map<string, string>();
-  for (const raw of o.dir.length ? o.dir : [".parity"]) {
+  for (const raw of dirList.length ? dirList : [".parity"]) {
     const { name, dir } = nameOf(raw);
     const files = logFiles(dir);
     if (!files.length) {
-      console.error(`parity learn: no events*.jsonl in ${dir}, skipped`);
+      warn(`no events*.jsonl in ${dir}, skipped`);
       continue;
     }
     const { events, skipped } = parseEvents(readLogs(files));
-    if (skipped) console.error(`parity learn: ${name}: ${skipped} unreadable line(s) skipped`);
+    if (skipped) warn(`${name}: ${skipped} unreadable line(s) skipped`);
     if (!events.length) continue;
     const window: [number, number] = [
       Date.parse(events[0]?.ts as string),
@@ -127,16 +134,42 @@ export async function learnCommand(o: LearnOptions): Promise<number> {
       (e) => typeof e.transcript === "string" || typeof e.agentTranscript === "string",
     );
     const usage =
-      hasPointers || o.transcripts?.length
+      hasPointers || transcripts.length
         ? loadUsage(
             events,
             window,
-            (o.transcripts ?? []).map((t) => resolve(t)),
+            transcripts.map((t) => resolve(t)),
           ).runs
         : undefined;
     migrations.push({ name, events, usage });
-    dirs.set(name, dir);
   }
+  return migrations;
+}
+
+/** The parity checkout a lesson is written into: `--repo`, or the one holding the INDEX.md read. */
+export function lessonRepo(repo: string | undefined, indexPath: string | null): string | null {
+  const r = resolve(repo ?? (indexPath ? join(dirname(indexPath), "..", "..") : "."));
+  return existsSync(join(r, "skills", "knowledge", "INDEX.md")) ? r : null;
+}
+
+/** `--store name=path` (or a bare path for every migration) → migration name → store checkout. */
+export function storeMap(
+  store: string[] | undefined,
+  migrations: MigrationInput[],
+): Map<string, string> {
+  const stores = new Map<string, string>();
+  for (const s of store ?? []) {
+    const eq = s.indexOf("=");
+    if (eq > 0) stores.set(s.slice(0, eq), resolve(s.slice(eq + 1)));
+    else for (const m of migrations) stores.set(m.name, resolve(s));
+  }
+  return stores;
+}
+
+export async function learnCommand(o: LearnOptions): Promise<number> {
+  const migrations = loadMigrations(o.dir, o.transcripts, (m) =>
+    console.error(`parity learn: ${m}`),
+  );
   if (!migrations.length) {
     console.error("parity learn: nothing recorded — no events.jsonl with events in any --dir");
     return 2;
@@ -208,19 +241,14 @@ async function writeLessons(
   runs: Parameters<typeof lessonTargets>[0],
   indexPath: string | null,
 ): Promise<number> {
-  const repo = resolve(o.repo ?? (indexPath ? join(dirname(indexPath), "..", "..") : "."));
-  if (!existsSync(join(repo, "skills", "knowledge", "INDEX.md"))) {
+  const repo = lessonRepo(o.repo, indexPath);
+  if (!repo) {
     console.error(
-      `parity learn --write: ${repo} is not a parity checkout (no skills/knowledge/INDEX.md); pass --repo`,
+      `parity learn --write: ${resolve(o.repo ?? ".")} is not a parity checkout (no skills/knowledge/INDEX.md); pass --repo`,
     );
     return 2;
   }
-  const stores = new Map<string, string>();
-  for (const s of o.store ?? []) {
-    const eq = s.indexOf("=");
-    if (eq > 0) stores.set(s.slice(0, eq), resolve(s.slice(eq + 1)));
-    else for (const m of migrations) stores.set(m.name, resolve(s));
-  }
+  const stores = storeMap(o.store, migrations);
   const targets = lessonTargets(runs, o.card ?? []);
   if (!targets.length) {
     console.error(

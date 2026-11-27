@@ -18,6 +18,7 @@ import {
 import { timeReport } from "../commands/time.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { designTools } from "./design-tools.ts";
+import { type LearnToolContext, learnTools } from "./learn-tools.ts";
 import { type ToolDef, fail, json, ok } from "./rpc.ts";
 
 /**
@@ -44,6 +45,8 @@ export interface ToolContext {
   prodUrl?: string;
   /** Read the DESIGN_* tools from the hosted figma-file instead of `<planDir>/design/source.fig`. */
   designRemote?: boolean;
+  /** For tests: replaces the LEARN_WRITE agent. */
+  lessonAgent?: LearnToolContext["lessonAgent"];
 }
 
 const STR = { type: "string" } as const;
@@ -84,6 +87,7 @@ const str = (args: Record<string, unknown>, key: string): string | null =>
 export function createTools(ctx: ToolContext): ToolDef[] {
   return [
     ...designTools(ctx),
+    ...learnTools(ctx),
     {
       name: "MIGRATION_STATE",
       description:

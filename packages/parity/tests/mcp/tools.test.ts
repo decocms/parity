@@ -59,6 +59,8 @@ describe("MCP tools", () => {
       "DESIGN_SEARCH",
       "DESIGN_TEXTS",
       "DESIGN_TOKENS",
+      "LEARN_REPORT",
+      "LEARN_WRITE",
       "MIGRATION_STATE",
       "PAGE_WORKSHEET",
       "PLAN_BOARD",
@@ -77,7 +79,7 @@ describe("MCP tools", () => {
   // that writes and forgets the flag is silently callable by any client.
   it("marks every mutating tool as writing, and no read tool", () => {
     const writes = tools.filter((t) => t.writes).map((t) => t.name).sort();
-    expect(writes).toEqual(["SET_PAGE_STATUS", "SET_PROVENANCE", "SET_STATUS", "TOUCH"]);
+    expect(writes).toEqual(["LEARN_WRITE", "SET_PAGE_STATUS", "SET_PROVENANCE", "SET_STATUS", "TOUCH"]);
   });
 
   it("reports plan status with the reuse and touch numbers", async () => {

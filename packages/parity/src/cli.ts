@@ -2437,7 +2437,7 @@ program
 program
   .command("mcp")
   .description(
-    "Expose the migration over MCP on stdio: state, plan status, the per-page board, a page worksheet, saved run verdicts, and (with --allow-writes) the status/provenance/touch verbs. Thin wrappers over what the CLI already computes — no second brain. This is a server, not a UI: rendering a board is a job for whatever host consumes MCP, and keeping the lane rules here is what stops a second implementation of them drifting somewhere else.",
+    "Expose the migration over MCP on stdio: state, plan status, the per-page board, a page worksheet, saved run verdicts, what finished migrations should teach (LEARN_REPORT), and (with --allow-writes) the status/provenance/touch verbs and LEARN_WRITE. Thin wrappers over what the CLI already computes — no second brain. This is a server, not a UI: rendering a board is a job for whatever host consumes MCP, and keeping the lane rules here is what stops a second implementation of them drifting somewhere else.",
   )
   .option(
     "--dir <dir>",
