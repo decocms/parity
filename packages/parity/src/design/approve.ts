@@ -21,6 +21,8 @@ export type ApproveOptions = {
   texts?: Box[];
   /** Max |Δw| and |Δh| (device px) still compared, over the overlap. Default 2. */
   sizeTolerance?: number;
+  /** Boxes in device px (design layers): real error px are counted per box, in `regionReal`. */
+  regions?: Box[];
 };
 
 export type ApproveResult = {
@@ -41,6 +43,8 @@ export type ApproveResult = {
   realText: number;
   /** real / compared, in percent. */
   pct: number;
+  /** Real error px inside each of `opts.regions`, same order. A pixel under two boxes counts in both. */
+  regionReal?: number[];
   /** PNG: design | candidate | heatmap (red = real, yellow = accepted edge). */
   heatmap?: Uint8Array;
 };
@@ -140,6 +144,10 @@ export function approve(
       for (let x = Math.max(0, Math.floor(l - PAD)); x < Math.min(W, Math.ceil(r + PAD)); x++)
         text[y * W + x] = 1;
 
+  // Real error px per row prefix, so a box sum is two lookups per row instead of a second pass.
+  const regions = opts.regions;
+  const rowReal = regions?.length ? new Uint32Array((W + 1) * H) : null;
+
   const heat = new PNG({ width: W, height: H });
   let diff = 0;
   let edge = 0;
@@ -170,8 +178,19 @@ export function approve(
           }
         }
       }
+      if (rowReal) rowReal[y * (W + 1) + x + 1] = rowReal[y * (W + 1) + x]! + (c[0] === 230 && c[1] === 30 ? 1 : 0);
       heat.data.set([c[0]!, c[1]!, c[2]!, 255], i);
     }
+  const regionReal = rowReal
+    ? (regions as Box[]).map(([l, t, r, b]) => {
+        const [x0, x1] = [Math.max(0, Math.floor(l)), Math.min(W, Math.ceil(r))];
+        let n = 0;
+        if (x1 > x0)
+          for (let y = Math.max(0, Math.floor(t)); y < Math.min(H, Math.ceil(b)); y++)
+            n += rowReal[y * (W + 1) + x1]! - rowReal[y * (W + 1) + x0]!;
+        return n;
+      })
+    : undefined;
 
   const gap = 16;
   const out = new PNG({ width: W * 3 + gap * 2, height: H });
@@ -191,6 +210,7 @@ export function approve(
     edgeText,
     realText,
     pct: (100 * real) / compared,
+    ...(regionReal ? { regionReal } : {}),
     heatmap: new Uint8Array(PNG.sync.write(out)),
   };
 }

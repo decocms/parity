@@ -14,6 +14,8 @@ parity design tokens [--json]             # styles + variables, resolved
 parity design render <node> [--layer <name>] [--scale 2] [--area drawn|box] [--out f.png]
 parity design assets [--out dir] [--node <id>] [--only icons,images,fonts]
 parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH]
+parity design changes [--prev old.fig] [--frame <node>...]   # what a newer file changed
+parity design plan [--path /route] [--target <name>] [--force]
 ```
 
 Every read command takes `--dir` (default `.parity`), `--file <path|id>` and `--json`.
@@ -21,6 +23,9 @@ Every read command takes `--dir` (default `.parity`), `--file <path|id>` and `--
 (pages, frames, components; a Section is a container, so the frames inside it, nested Sections
 included, are listed in its place, as `pages` lists them); the other commands read that copy unless `--file` points elsewhere.
 An import with no pages or frames fails (exit 1) instead of "succeeding" empty.
+Importing a **newer file over an existing one** keeps the old one as `design/source.prev.fig`,
+writes `design/changes.json` and says how many frames changed; importing the same bytes again
+rotates nothing (see [A new version of the file](#a-new-version-of-the-file)).
 `render` draws what Figma's export draws (`--area drawn`): a child that overflows a node that
 does not clip (a badge above a card) is in the picture. `diff` and `plan audit` compare the
 node's own box (`box`), because the candidate's element screenshot is its box too.
@@ -107,6 +112,71 @@ hub lower the scale so the longest side stays within 8000 px (4096 in the hub) a
 
 Artifacts go to `parity-output/design/<frame>/`: `design.png`, `cand.png`, `approve.png`
 (design | candidate | heatmap, red = real error, yellow = accepted edge) and `result.json`.
+
+### Why it differs: offsets and layers
+
+A page is a stack of sections, and one section a few px taller pushes everything under it down.
+The strict compare then paints the rest of the page red: a 26% error that localises nothing. So
+when the verdict is `differs` (or `inconclusive` for a size mismatch), `diff` also explains it
+(`src/design/align.ts`), in `result.json` under `aligned` and in the text output:
+
+```
+differs — 9332844 real error px of 35450880 compared (26.326%)
+offsets: y 160-928 sits 24px lower; y 928-2176 sits 22px lower; …
+with offsets compensated: differs — 9.987% real error over the first 6834px (approve-aligned.png)
+layers holding that error:
+  12:228  INSTANCE "header"  y=36  95.2% of its box
+  12:174  FRAME "Group 87"  y=1673  78.4% of its box
+```
+
+- **offsets**: per 64 device px band, the vertical offset at which the candidate matches the
+  design. Each run is ONE defect to fix (a height, a margin), not N million pixels. A band only
+  takes a new offset when that removes most of the disagreement, and a flat band (a solid colour
+  matches anywhere) inherits: a real error is never explained away as an offset.
+- **with offsets compensated**: the judge again, the candidate re-rowed by those offsets
+  (`approve-aligned.png`). What is still red is drawn wrong, not merely displaced. A candidate
+  shorter than the frame is judged on the rows it has (`rowsCompared`), so a page built section
+  by section gets a signal before its last section exists.
+- **layers**: the judged node's direct children, ranked by the real error inside each one's box
+  (a child covering most of the node is its background and is left out). A layer the design
+  draws in a state (a hover tile, a selected tab) shows up here by design; so do the frame's
+  header and footer when the page lives in an existing site that has its own.
+
+None of it changes the verdict or the exit code: a displaced page still `differs`.
+
+## A new version of the file
+
+```
+parity design import updated.fig        # keeps the old one as design/source.prev.fig
+parity design changes [--json]          # exit 0 no changes · 1 changes · 2 nothing compared
+```
+
+Node ids survive a save, so the two files are joined by id and compared on the values Figma
+draws, plus the image fill's content hash: a photo replaced by another of the same layer name and
+size changes nothing else. Per frame, top to bottom:
+
+```
+12:150  Landing  21 changed, 0 added, 5 removed (of 110 nodes)
+  changed image           12:192  ROUNDED_RECTANGLE "look-1"  y=3896
+  changed position+image  12:208  ROUNDED_RECTANGLE "look-16"  y=5034
+  removed                 12:222  TEXT "Corner bar"  y=4215
+```
+
+`fields` is any of `name`, `position`, `size`, `text`, `image`, `style`; `--json` carries the
+before/after line of every node and its frame-relative box. Exit 2 when there is no earlier
+version or the two files share no frame: "no changes" is only ever said about frames read on
+both sides. A float that moves in its last digits on a re-save is not a change (values are
+compared to a tenth of a px). Local only: the hosted server holds one version.
+
+## Planning from a design
+
+`parity design plan` writes `migration-plan.json` from the import. Its components are the file's
+**component definitions** (header, button, icon), and its pages are the screen frames, with the
+route read off the frame's name; `--path /route` sets it when the design is one page. A page drawn
+as loose layers has sections that are in no component list: add each one with
+`parity plan add-component <Name> --page <path> [--design-node <file>#<node> --selector <css>]`.
+It refuses to replace the plan of another source (a landing page designed for a site that is
+mid-migration): import and plan into a directory of its own, `--dir .parity/<name>`.
 
 The judge (`src/design/approve.ts`) is edge-tolerant on purpose. Two rasterisers draw the same
 outline with different antialiasing, so a byte-exact compare fails forever on text and curves;

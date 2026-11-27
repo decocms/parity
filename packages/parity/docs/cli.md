@@ -53,7 +53,7 @@
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
 | `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
-| `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
+| `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff\|changes\|plan` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive, with the vertical offsets and the layers holding the error when it differs), list what a newer file changed (`changes`); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
 | `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
 | `parity extract` | Single-site AI-ready component extraction (no prod×cand) — see `docs/extract.md` |
 | `parity capture` | Single-site, phased migration capture (theme → sitemap → components) — see `docs/migrate.md`. `parity migrate` is a deprecated alias |
@@ -2835,7 +2835,9 @@ parity design inspect <node>                  # resolved tree: the values Figma 
 parity design search <query> [--type TEXT|FRAME|SYMBOL|INSTANCE] [--under <node>]
 parity design render <node> [--layer <name>] [--scale 2] [--out f.png]
 parity design assets [--out dir] [--node <id>] [--only icons,images,fonts]   # exit 2 when nothing exported
-parity design plan [--dir .parity] [--target <name>]   # migration-plan.json from the design (no live URL needed)
+parity design plan [--dir .parity] [--target <name>] [--path /route] [--force]   # migration-plan.json from the design (no live URL needed)
+parity design changes [--dir .parity] [--prev old.fig] [--frame <node>...] [--json]   # what a newer import changed; exit 0 none / 1 changes / 2 nothing compared
+parity plan add-component <Name> --page <path> [--design-node <file>#<node> --selector <css>]   # a section the design plan does not list
 parity design diff --frame <node> --cand <url> [--selector css] [--viewport WxH] [--scale 2] [--out-dir d]
 ```
 

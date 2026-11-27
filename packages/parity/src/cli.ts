@@ -34,6 +34,7 @@ import {
   designAssetsCommand,
   designDiffCommand,
   designPlanCommand,
+  designChangesCommand,
   designImportCommand,
   designInspectCommand,
   designPagesCommand,
@@ -78,6 +79,7 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
+  planAddComponentCommand,
   planAddPageCommand,
   planSetPageStatusCommand,
   planSetProvenanceCommand,
@@ -791,6 +793,32 @@ program
       }),
   )
   .addCommand(
+    new Command("add-component")
+      .description(
+        "Add a component the plan does not list to a page (merge: an existing row only gains the page). For a page built from a design whose sections are loose layers, not Figma components: the row is what `set-reference`, `set-status` and `audit` work on. With --design-node and --selector it also sets the design reference in one step.",
+      )
+      .argument("<name>", "Component name, e.g. GuideHero")
+      .requiredOption("--page <path>", "A page already in the plan (plan add-page adds one)")
+      .option("--design-node <file#nodeId>", "A node in an imported .fig to judge it against (needs --selector)")
+      .option("--selector <css>", "The candidate element that node is judged against")
+      .option("--note <why>", "Recorded on the reference (default: from the design)")
+      .option(
+        "--dir <path>",
+        "Directory holding migration-plan.json (default: the target repo's .parity/)",
+        ".parity",
+      )
+      .action((name, opts) => {
+        process.exit(
+          planAddComponentCommand(opts.dir, name, {
+            page: opts.page,
+            designNode: opts.designNode,
+            selector: opts.selector,
+            note: opts.note,
+          }),
+        );
+      }),
+  )
+  .addCommand(
     new Command("status")
       .description(
         "Migration inventory: components settled vs remaining, pages done vs awaiting CMS content",
@@ -1407,12 +1435,28 @@ program
     }),
   )
   .addCommand(
+    new Command("changes")
+      .description(
+        "What changed between the imported design and the version it replaced (`import` keeps it as design/source.prev.fig): nodes added, removed or changed (position, size, text, image, style), per frame, top to bottom. Exit 0 no changes, 1 changes, 2 nothing compared (no earlier version).",
+      )
+      .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
+      .option("--file <path>", "The newer .fig (default <dir>/design/source.fig)")
+      .option("--prev <path>", "The older .fig (default: source.prev.fig next to the newer one)")
+      .option("--frame <node...>", "Only these frames (ids or names)")
+      .option("--json", "Machine-readable output", false)
+      .action(async (opts) => {
+        process.exit(await designChangesCommand(opts));
+      }),
+  )
+  .addCommand(
     new Command("plan")
       .description(
         "Write <dir>/migration-plan.json from the imported design (components, frames as pages): the plan a new site from a design has instead of a `parity migrate` capture. Existing decisions are kept.",
       )
       .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
       .option("--target <name>", "Target playbook name recorded on the plan")
+      .option("--path <route>", "The route of the page, when the design is one page (default: from the frame's name)")
+      .option("--force", "Replace a plan that belongs to another source", false)
       .action((opts) => {
         process.exit(designPlanCommand(opts));
       }),

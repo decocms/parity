@@ -43,7 +43,8 @@ const shownSize = (n: any) => {
 
 export type InspectLine = { depth: number; text: string; id?: string };
 
-function describe(scene: Scene, n: VNode): string {
+/** One node as `inspect` prints it: the values Figma draws. Also what `design changes` compares. */
+export function describe(scene: Scene, n: VNode): string {
   const t = n.transform ?? {};
   const b: string[] = [
     `${n.type} "${n.name}" ${r(n.size?.x)}x${r(n.size?.y)} @${r(t.m02 ?? 0)},${r(t.m12 ?? 0)}`,

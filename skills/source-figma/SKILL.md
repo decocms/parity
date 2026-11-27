@@ -14,10 +14,19 @@ design, not what to build it in.
 
 1. **Import.** The launcher already imported `source.design.file` into `<target>/.parity/design/`.
    Check with `parity design pages --dir .parity`. Not there: `parity design import <file.fig> --dir .parity`.
+   **A page for a site that already has a `.parity/` of its own** (a landing page designed for a
+   store that is mid-migration or live): import and plan into a directory of the design's own,
+   `--dir .parity/<name>` on every `parity design` / `parity plan` call, and commit none of it.
+   `design plan` refuses to replace another source's plan for this reason.
 2. **Plan.** New site (no live URL to capture): `parity design plan --dir .parity --target <target>`
    writes `migration-plan.json` (components, frames as pages with the components they instantiate)
-   and `source-project.json`. A redesign has a prod URL: `reconcile` runs `parity migrate` as usual
-   with `--source <target.dir> --source-kind figma`.
+   and `source-project.json`. When the design is one page, `--path /the-route` names its route (the
+   default is the frame's layer name, which is rarely a route). A redesign has a prod URL:
+   `reconcile` runs `parity migrate` as usual with `--source <target.dir> --source-kind figma`.
+   **The plan's components are the file's component definitions** (header, button, icon). The
+   sections of a page are often loose layers, not components, and are then in no list: add each
+   section you will build with `parity plan add-component <Name> --page <path>`, so it has a row
+   for a status, a reference and an audit.
 3. **Read the values Figma draws.** Per frame, `parity design inspect <node>`: layout, colours
    through variables, baked font size, per-side borders, sizing hug/fixed. Never port from a
    screenshot or from stored properties alone. Rules and traps: `skills/knowledge/design/pixel-perfect.md`.
@@ -39,6 +48,43 @@ design, not what to build it in.
    `differs` names the real error pixels (open `approve.png`); `inconclusive` is an instrument
    problem (selector, size, capture), fix that, it is not a pass. A whole frame:
    `parity design diff --frame <node> --cand <url>`.
+   A section with no node of its own (loose layers) cannot be tied with `--design-node`; it is
+   judged through the frame diff below.
+8. **Read a frame diff by its explanation, not its percentage.** On `differs`, `design diff`
+   prints (and writes under `aligned` in `result.json`) three things, in the order to act on them:
+   - `offsets`: "y 160-928 sits 24px lower". Each run is ONE defect, a height or a margin above
+     that y. Fix the first one and re-run: everything under it moves with it.
+   - `with offsets compensated`: the verdict once displacement is taken out
+     (`approve-aligned.png`). This is what is drawn wrong.
+   - `layers holding that error`: design node ids ranked by error inside their box. Inspect the
+     top ones (`parity design inspect <id>`) and compare with the built element.
+   Do not write your own image comparison to "compensate the shift": that is this output, with
+   the judge's edge tolerance. A page shorter than the frame is judged on the rows it has, so run
+   it after every section, not only when the page is complete.
+   The frame's own header and footer are in the picture. On a page that lives in an existing site
+   they are the site's, and will rank as layers with error: say so in the report, and treat a
+   header drawn differently (transparent over the hero, another height) as a decision for the
+   owner, never as noise. A layer the design draws in a state (one tile in hover, one tab
+   selected) also ranks: verify it by putting the candidate in that state.
+
+## A new version of the file
+
+The designer hands over an updated `.fig`. Nothing read from the old one can be trusted until
+you know what moved.
+
+1. `parity design import <new.fig> --dir <dir>`: the old file is kept as
+   `design/source.prev.fig` and the import says how many frames changed.
+2. `parity design changes --dir <dir> --json` (exit 1 = changes, 0 = none, **2 = nothing was
+   compared**, which is not "no changes"). Per frame: the nodes added, removed and changed, with
+   the value that moved (`position`, `size`, `text`, `image`, `style`) and each node's y.
+3. Map each change to the section that draws it (by its y and its `top` layer) and requeue only
+   those: `parity plan set-status <Section> pending --note "design updated: <what>"`. A removed
+   node is work too (delete what was built for it). A node added on a reference frame (copy,
+   hover content, a link) is content for the CMS, not a new section.
+4. Re-export what changed (`parity design assets --node <id>` for a swapped image), rebuild those
+   sections, and run the frame diff again. Leave the sections the file did not touch alone.
+5. Record a `decision` event naming the new file and the count of changes, and list them in the
+   PR body under "Design update".
 
 ## What the design cannot tell you
 
