@@ -101,6 +101,7 @@ is not enough: check current docs through Context7 (see your agent's own rules).
 - `${CLAUDE_PLUGIN_ROOT}/skills/migration-orchestrator/SKILL.md` — read when the phase router (orchestrator only)
 - `${CLAUDE_PLUGIN_ROOT}/skills/migration-discovery/SKILL.md` — read when finding prod URL, source stack, target conventions
 - `${CLAUDE_PLUGIN_ROOT}/skills/tools-reconcile-snapshot/SKILL.md` — read when porting source changes made after the migration cut
+- `${CLAUDE_PLUGIN_ROOT}/skills/parity-events/SKILL.md` — read when emitting or reading `.parity/events.jsonl`: agent-stop outcomes, review-verdict, card-followup (what `parity learn` reads)
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` — read when the upstream index of the knowledge tree
 
 ## Deco v8 (blocks 8.x) — v7 files elsewhere in this map are v7 only

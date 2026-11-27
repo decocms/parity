@@ -65,7 +65,7 @@ export function loadUsage(
     if (e.type === "agent-start" && typeof e.id === "string" && typeof e.transcript === "string")
       sessionOf.set(e.id, e.transcript);
     if (
-      e.type === "agent-stop" &&
+      (e.type === "agent-stop" || e.type === "agent-stop-detail") &&
       typeof e.agentId === "string" &&
       typeof e.agentTranscript === "string"
     )

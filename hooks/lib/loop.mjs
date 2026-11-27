@@ -34,8 +34,10 @@ export const PROGRESS_EVENTS = new Set([
 export const NOT_WORK_SIGNALS = new Set(["denied", "orphaned"]);
 /** Closes an agent-start. `agent-orphaned` is the old spelling of an orphan stop; old logs keep it. */
 export const isStop = (e) => e.type === "agent-stop" || e.type === "agent-orphaned";
+// An agent that died on an API error (429, 5xx; `reason: "api-error"`) did no work either.
 export const isProgress = (e) =>
-  PROGRESS_EVENTS.has(e.type) && !(e.type === "agent-stop" && e.ok === false && NOT_WORK_SIGNALS.has(e.signal));
+  PROGRESS_EVENTS.has(e.type) &&
+  !(e.type === "agent-stop" && e.ok === false && (NOT_WORK_SIGNALS.has(e.signal) || e.reason === "api-error"));
 
 const stop = (reason, loop) => ({ action: "stop", reason, loop });
 

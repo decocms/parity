@@ -31,6 +31,8 @@ export interface Run {
   durationMs?: number;
   ok?: boolean;
   signal?: string;
+  /** Set by the hook when the outcome is not the agent's own PARITY_RESULT: api-error, no-result, denied, tool-failure, bad-result. */
+  reason?: string;
   toolUses?: number;
   /** The `probeGap` the agent declared in its PARITY_RESULT. */
   probeGap?: string;
@@ -126,7 +128,11 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
   for (const e of events) {
     const id = str(e.id);
     const aid = str(e.agentId);
-    if (id && aid && (e.type === "agent-backgrounded" || e.type === "agent-stop"))
+    if (
+      id &&
+      aid &&
+      (e.type === "agent-backgrounded" || e.type === "agent-stop" || e.type === "agent-stop-detail")
+    )
       byAgentId.set(aid, id);
   }
   const runs: Run[] = [];
@@ -155,17 +161,28 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
   let orphanStops = 0;
   for (const e of events) {
     // `agent-orphaned`: the dispatch never became an agent (hooks/lib/orphans.mjs); it closes the run.
-    if (e.type !== "agent-stop" && e.type !== "agent-orphaned") continue;
+    // `agent-stop-detail`: a second report on an agent that already has its stop (the hook writes one
+    // stop per agent); it fills fields, never closes a run or counts as a stray stop.
+    const detail = e.type === "agent-stop-detail";
+    if (e.type !== "agent-stop" && e.type !== "agent-orphaned" && !detail) continue;
     const key = str(e.id) ?? (str(e.agentId) ? byAgentId.get(e.agentId as string) : undefined);
     const run = key ? byKey.get(key) : undefined;
     if (!run || ms(e) < run.startMs) {
-      orphanStops++;
+      if (!detail) orphanStops++;
       continue;
     }
-    if (run.stopMs === undefined) {
+    if (run.stopMs === undefined && !detail) {
       run.stopMs = ms(e);
       run.durationMs = run.stopMs - run.startMs;
     }
+    // A hook-made "no-result" yields to a real PARITY_RESULT another report of the same agent carried.
+    const own = typeof e.ok === "boolean" && !str(e.reason);
+    if (own && run.reason === "no-result") {
+      run.ok = e.ok as boolean;
+      run.signal = str(e.signal);
+      run.reason = undefined;
+    }
+    if (run.ok === undefined) run.reason ??= str(e.reason);
     run.ok ??= typeof e.ok === "boolean" ? e.ok : undefined;
     run.signal ??= str(e.signal);
     run.toolUses ??= num(e.toolUses);

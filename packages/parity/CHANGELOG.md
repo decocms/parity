@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Event log: one outcome per agent, and the links a learner needs (`skills/parity-events/SKILL.md`).**
+  The lifecycle hook writes exactly one `agent-stop` per agent (a second report is
+  `agent-stop-detail`), and every stop carries an outcome: with no `PARITY_RESULT`, an API error is
+  `ok: false, signal: "api-error <status>", reason: "api-error"` (not progress for the autonomy
+  loop), otherwise `reason: "no-result"` (`ok: false` for a plugin agent that owed a result,
+  unknown for Claude Code's own). New events: `review-verdict {card, verdict: approve|changes, by,
+  reasons[]}` from the reviewer/qa/security result, and `card-followup {card, of, foundBy, reason}`
+  when a follow-up card is created (orchestrator, and `parity queue sync` for a queue row with
+  `followupOf`). `parity event` rejects a malformed `card-followup` / `review-verdict`.
+* **`parity learn` reads defects from the log.** `card-followup` and `review-verdict` pin "this
+  card's work shipped a defect" on the run that produced it, and the reasons are clustered with the
+  failures; old logs fall back to gate stops and `<origin>-<n>` card ids, marked as guessed.
+  `ok: null`/missing and `no-result` are unknown (not failures), `api-error` is never clustered,
+  duplicate stops are one run, `--dir` reads dated logs (`events.2026-11-23.jsonl`) and `--knowledge`
+  takes a directory.
+
 * **`parity probe`: one question about one page, in seconds, instead of a throwaway browser script.**
   `--sections` (section tops/heights per side, pairing, deltas), `--links` / `--images` / `--text`
   (multiset diff naming WHICH differ, normalised, scopable with `--within`), `--console --match`,
