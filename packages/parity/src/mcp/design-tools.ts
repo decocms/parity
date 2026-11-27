@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { designChanges } from "../design/changes.ts";
+import { openLocal } from "../design/local.ts";
 import { designOf, renderCached } from "../design/open.ts";
 import type { DesignProvider } from "../design/provider.ts";
 import { type ToolDef, fail, image, json } from "./rpc.ts";
@@ -61,6 +65,25 @@ export function designTools(ctx: ToolContext): ToolDef[] {
       description: "The file's styles and variables with their resolved values (colours, type, effects).",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: () => run(async (d) => json(await d.tokens())),
+    },
+    {
+      name: "DESIGN_CHANGES",
+      description:
+        "What changed in the design since the version it replaced (a designer handed over a new file and it was re-imported): per frame, the nodes added, removed or changed, with which value moved (position, size, text, image, style). `compared: 0` means there is no earlier version to compare with, NOT that nothing changed. Call it when resuming work on a design, before trusting anything read from it earlier.",
+      inputSchema: { type: "object", properties: { frames: { type: "array", items: STR } }, additionalProperties: false },
+      handler: async (a) => {
+        try {
+          const dir = join(ctx.planDir, "design");
+          const [cur, prev] = [join(dir, "source.fig"), join(dir, "source.prev.fig")];
+          if (!existsSync(cur)) return fail(`no design in ${dir} — run \`parity design import <file.fig>\``);
+          if (!existsSync(prev))
+            return json({ compared: 0, changed: 0, frames: [], note: "no earlier version (design/source.prev.fig): nothing was compared" });
+          const only = Array.isArray(a.frames) && a.frames.length ? new Set(a.frames.map(String)) : undefined;
+          return json(designChanges(await openLocal(prev), await openLocal(cur), only));
+        } catch (e) {
+          return fail((e as Error).message);
+        }
+      },
     },
     {
       name: "DESIGN_RENDER",

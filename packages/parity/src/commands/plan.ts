@@ -27,6 +27,7 @@ import {
   type PageColumn,
   type PageStatus,
   type ScopeConflict,
+  addPlanComponent,
   addPlanPage,
   key,
   loadPlan,
@@ -172,9 +173,16 @@ export function planAddPageCommand(dir: string, rawPath: string, opts: { kind?: 
   try {
     // A full URL is accepted, but only for this site: a page from another origin is not a page of
     // this plan.
-    const u = new URL(rawPath, plan.url);
-    if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) && u.origin !== new URL(plan.url).origin) {
+    // A plan built from a design (`parity design plan`) has no site: `url` is "". There is no
+    // origin to check a full URL against, and a bare path is still a page of this plan. Without
+    // the fallback base `new URL("/x", "")` throws and EVERY path read as invalid.
+    const u = new URL(rawPath, plan.url || "http://no-site.invalid");
+    if (plan.url && /^[a-z][a-z0-9+.-]*:/i.test(rawPath) && u.origin !== new URL(plan.url).origin) {
       console.error(chalk.red(`${rawPath} is not on ${new URL(plan.url).origin}`));
+      return 1;
+    }
+    if (!plan.url && /^[a-z][a-z0-9+.-]*:/i.test(rawPath)) {
+      console.error(chalk.red(`this plan has no site URL (built from a design): pass a path like /about, not ${rawPath}`));
       return 1;
     }
     path = u.pathname.replace(/\/+$/, "") || "/";
@@ -265,7 +273,9 @@ export function planSetReferenceCommand(
     ...(designNode ? { designNode } : {}),
   });
   if (!component) {
-    console.error(chalk.red(`No component matching "${name}" in the plan`));
+    console.error(
+      chalk.red(`No component matching "${name}" in the plan — add it to a page first: parity plan add-component ${name} --page <path>`),
+    );
     return 1;
   }
   savePlan(dir, plan);
@@ -273,6 +283,42 @@ export function planSetReferenceCommand(
     `${chalk.green("✓")} ${component.name} → reference ${designNode ? `${designNode.file}#${designNode.nodeId}` : component.reference?.url}`,
   );
   return 0;
+}
+
+/**
+ * `parity plan add-component` — put a component the plan does not have on a page. A plan built
+ * from a design lists the file's COMPONENT definitions (header, button, icon); the sections of a
+ * page drawn as loose layers are in no list, so there was no row to hang a design reference or a
+ * status on, and `set-reference` answered "No component matching". Merge: an existing row is left
+ * as it is and only gains the page edge.
+ */
+export function planAddComponentCommand(
+  dir: string,
+  name: string,
+  opts: { page: string; designNode?: string; selector?: string; note?: string },
+): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  if (!name.trim()) {
+    console.error(chalk.red("component name is empty"));
+    return 2;
+  }
+  const { component, added, page } = addPlanComponent(plan, { name: name.trim(), page: opts.page });
+  if (!page) {
+    console.error(chalk.red(`No page "${opts.page}" in the plan — add it first: parity plan add-page ${opts.page}`));
+    return 1;
+  }
+  savePlan(dir, plan);
+  console.log(`${chalk.green("✓")} ${component.name} ${added ? "added" : "already in the plan"} on ${page.path}`);
+  if (opts.designNode === undefined) return 0;
+  return planSetReferenceCommand(dir, component.name, {
+    designNode: opts.designNode,
+    selector: opts.selector,
+    note: opts.note ?? "from the design",
+  });
 }
 
 /**

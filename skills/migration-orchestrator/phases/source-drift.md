@@ -37,6 +37,12 @@ The base is `state.source.reconciledTo.sha ?? state.source.snapshot.sha`.
   Record the current HEAD now as a *floor*, and **say plainly** in the final report
   that every source change between the real start of the migration and today is
   unaccounted for and cannot be recovered by diff. Do not paper over this.
+- **`source.kind` is `figma`** — there is no commit either; the source moves when a person hands
+  over a new file. `parity design changes --dir <target.dir>/.parity --json` is the diff: exit 1
+  lists the nodes that changed since the version the sections were built from, exit 0 says the
+  frames were read and are the same, exit 2 says there is no earlier version to compare (say so;
+  it is not "no drift"). Each changed node is a `drift_findings` entry for the section that
+  draws it. `skills/source-figma/SKILL.md` has the steps.
 - **`live-only`** — there is no source commit. Re-run `parity run` against prod
   and treat new deltas as drift; say that this is the weaker check.
 

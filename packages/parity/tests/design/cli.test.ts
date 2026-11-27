@@ -7,6 +7,7 @@ describe("parity design (CLI wiring)", () => {
     const names = (design?.commands ?? []).map((c) => c.name()).sort();
     expect(names).toEqual([
       "assets",
+      "changes",
       "diff",
       "import",
       "inspect",
@@ -16,8 +17,9 @@ describe("parity design (CLI wiring)", () => {
       "search",
       "tokens",
     ]);
-    // every read command can target the hosted server (plan works from the local import only)
-    for (const c of design?.commands.filter((c) => !["import", "plan"].includes(c.name())) ?? [])
+    // every read command can target the hosted server (plan works from the local import only,
+    // and changes compares two files on disk: the hosted server holds one version)
+    for (const c of design?.commands.filter((c) => !["import", "plan", "changes"].includes(c.name())) ?? [])
       expect(
         c.options.map((o) => o.long),
         c.name(),

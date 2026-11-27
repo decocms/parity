@@ -845,6 +845,27 @@ export function addPlanPage(
   return { page, added: true };
 }
 
+/**
+ * A component added by hand, on a page. `origin: "manual"`: nobody captured it and no source code
+ * defines it, a person (or an agent reading a design) said it exists. An existing row keeps
+ * everything it has and only gains the page edge.
+ */
+export function addPlanComponent(
+  plan: MigrationPlan,
+  input: { name: string; page: string },
+): { component: PlanComponent; added: boolean; page: PlanPage | null } {
+  const page = findPage(plan, input.page) ?? null;
+  const k = key(input.name);
+  let component = plan.components.find((c) => key(c.name) === k);
+  const added = !component;
+  if (!component) {
+    component = { name: input.name, role: "component", scope: "page", origin: "manual", status: "pending", file: null, selector: null };
+    if (page) plan.components.push(component);
+  }
+  if (page && !(page.components ?? []).some((c) => key(c) === k)) page.components = [...(page.components ?? []), component.name];
+  return { component, added, page };
+}
+
 /** Remember which card mirrors a page. Returns the page, or null when the path is unknown. */
 export function setPageBoardItemId(
   plan: MigrationPlan,

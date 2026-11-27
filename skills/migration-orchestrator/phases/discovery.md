@@ -90,7 +90,8 @@ under `kind: "storefront-replatform"`, no code access is the expected case and s
 **`source.design` set: a Figma file is the source.** The intake answers `source` with the design,
 so there is no repo to find: set `source.kind: "figma"` and `source.confirmed: "design"`
 (provenance `intake`), skip the source ladder and the cut-commit snapshot below (there is no
-commit; drift for this migration is a new version of the file, which a person hands over), and
+commit; drift for this migration is a new version of the file, which a person hands over and
+`parity design import` + `parity design changes` turn into a list of changed nodes), and
 load `skills/source-figma/SKILL.md`. The launcher already imported the file: through `runner`,
 `parity design pages --dir .parity --json` must list at least one frame. Zero frames or no
 `.parity/design/source.fig` is not a design: `[ask:contract]` ask for the file again, never go on

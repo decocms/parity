@@ -46,6 +46,7 @@ disagree with the first one is worse than no second surface at all.
 | `DESIGN_SEARCH` | nodes by name or text (`query`, `type`, `under`) |
 | `DESIGN_TEXTS` | every text string under a node: the initial CMS content for a frame |
 | `DESIGN_TOKENS` | styles and variables, resolved |
+| `DESIGN_CHANGES` | what changed since the version this design replaced: nodes added, removed, changed (position, size, text, image, style), per frame (`frames` narrows it). `compared: 0` = no earlier version, not "no changes" |
 | `DESIGN_RENDER` | a node as a PNG, returned as MCP **image content** (`id`, `scale` 0.25-4, `layer`) |
 
 ## Design tools

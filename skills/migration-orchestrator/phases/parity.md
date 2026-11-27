@@ -262,8 +262,17 @@ is judged against, in place of (new site) or besides (redesign) prod. Through `r
 2. Whole frames, once the page route exists: `parity design diff --frame <node> --cand <page url>
    --dir <target.dir>/.parity --json` (exit 0 identical, 1 differs, 2 inconclusive).
 
+0. First, every round: `parity design changes --dir <target.dir>/.parity --json`. Exit 1 means the
+   design was re-imported since the sections were built: each changed node is a
+   `design_findings` entry for the section that draws it, ahead of any pixel finding, and the
+   steps for it are in `skills/source-figma/SKILL.md` ("A new version of the file"). Exit 2
+   (no earlier version) is the normal case and not a finding.
+
 A `differs` is a `design_findings` entry for the next triage: the frame or component, the real
-error pixel count, and the `approve.png` path (`parity-output/design/...`). An `inconclusive`
+error pixel count, and the `approve.png` path (`parity-output/design/...`). For a frame, pass the
+fixer `result.json`'s `aligned` block as it is: one entry per `offsets` run (a height or margin
+to fix above that y) and one per layer in `aligned.layers` (the design node id to inspect). The
+full-page percentage alone tells a fixer nothing. An `inconclusive`
 (size mismatch, capture failed, no selector) says so in the round file and is not a finding and
 not a pass: the instrument needs fixing first. Emit `source-run` with `"source":"hunt"` and `found` = the `design_findings` count (the hub has no design column yet; `design_findings` tells the two apart).
 

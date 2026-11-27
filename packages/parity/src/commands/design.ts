@@ -1,11 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser } from "playwright";
 import { buildMigrationPlan, loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
 import { figma, isScreen } from "../migrate/sources/figma.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
-import { type ApproveResult, approve } from "../design/approve.ts";
+import { align } from "../design/align.ts";
+import { type ApproveResult, type Box, approve } from "../design/approve.ts";
 import { collectIcons } from "../design/assets/icons.ts";
 import {
   bakeImage,
@@ -15,6 +17,7 @@ import {
   encodePng,
 } from "../design/assets/images.ts";
 import { buildFont, listFonts } from "../design/assets/fonts.ts";
+import { type DesignChanges, designChanges, formatChanges } from "../design/changes.ts";
 import { LocalDesign, openLocal } from "../design/local.ts";
 import { type DesignProvider, type DesignSource, openDesign } from "../design/provider.ts";
 import { flattenPng } from "../design/png.ts";
@@ -88,7 +91,17 @@ export async function designImportCommand(
     const dir = join(resolve(opts.dir ?? ".parity"), "design");
     mkdirSync(dir, { recursive: true });
     const dest = join(dir, "source.fig");
-    if (resolve(dest) !== src) copyFileSync(src, dest);
+    // A newer file replaces the design, and the version it replaces is the only way to say what
+    // changed: keep it as `source.prev.fig`. Importing the same bytes again rotates nothing, or a
+    // re-run would compare the file with itself and report "no changes" over a real update.
+    let replaced = false;
+    if (resolve(dest) !== src) {
+      if (existsSync(dest) && !sameFile(dest, src)) {
+        renameSync(dest, join(dir, PREV));
+        replaced = true;
+      }
+      copyFileSync(src, dest);
+    }
     const byId = design.scene.byId;
     const components = [...byId.values()]
       .filter((n) => n.type === "SYMBOL" && n.name)
@@ -137,7 +150,59 @@ export async function designImportCommand(
     console.log(
       `${chalk.green("imported")} ${dest} — ${pages.length} pages, ${frames} frames, ${components.length} components${published}`,
     );
+    if (replaced) {
+      const c = designChanges(await openLocal(join(dir, PREV)), design);
+      writeFileSync(join(dir, "changes.json"), `${JSON.stringify({ at: index.importedAt, ...c }, null, 2)}\n`);
+      console.log(
+        `${chalk.yellow("this replaces an earlier import")} — ${c.changed} of ${c.compared} compared frame(s) changed. \`parity design changes --dir ${opts.dir ?? ".parity"}\` lists the nodes.`,
+      );
+    }
     return 0;
+  } catch (e) {
+    console.error(chalk.red((e as Error).message));
+    return 1;
+  }
+}
+
+const PREV = "source.prev.fig";
+
+function sameFile(a: string, b: string): boolean {
+  if (statSync(a).size !== statSync(b).size) return false;
+  const sha = (f: string) => createHash("sha1").update(readFileSync(f)).digest("hex");
+  return sha(a) === sha(b);
+}
+
+/**
+ * `parity design changes` — what differs between the imported design and the one it replaced
+ * (`design/source.prev.fig`, kept by `import`), or `--prev <file>`. Exit 0 no changes, 1 changes,
+ * 2 nothing compared: no earlier version, or no frame the two files share. "No changes" is only
+ * said about frames that were read on both sides.
+ */
+export async function designChangesCommand(
+  o: DesignSourceOptions & { prev?: string; frame?: string[] },
+  deps: { write?: (c: DesignChanges) => void } = {},
+): Promise<number> {
+  try {
+    const cur = figPath(o);
+    const prev = resolve(o.prev ?? join(dirname(cur), PREV));
+    if (!existsSync(cur)) throw new Error(`no design at ${cur} — run \`parity design import <file.fig>\``);
+    if (!existsSync(prev)) {
+      console.error(
+        chalk.yellow(
+          `nothing to compare — no earlier version at ${prev}. Import the updated .fig over this one (\`parity design import\` keeps the old one), or pass --prev <file.fig>.`,
+        ),
+      );
+      return 2;
+    }
+    const only = o.frame?.length ? new Set(o.frame.map((f) => f.replace(/^(\d+)-(\d+)$/, "$1:$2"))) : undefined;
+    const c = designChanges(await openLocal(prev), await openLocal(cur), only);
+    deps.write?.(c);
+    out(o, c, () => formatChanges(c));
+    if (c.compared === 0) {
+      console.error(chalk.yellow("nothing compared — the two files share no frame in scope (ids differ: is it the same design file?)"));
+      return 2;
+    }
+    return c.changed ? 1 : 0;
   } catch (e) {
     console.error(chalk.red((e as Error).message));
     return 1;
@@ -438,19 +503,72 @@ export const captureCandidate: CandidateCapture = async (a) => {
 const EXIT = { identical: 0, differs: 1, inconclusive: 2 } as const;
 
 /** Judges two PNGs and writes the artifacts; the exit code is the verdict. */
+/** A design layer the errors are attributed to: the judged node's direct children, device px. */
+export type DiffLayer = { id: string; name: string; type: string; box: Box };
+
+/**
+ * Why it differs, when it does: the vertical offsets at which the candidate matches (`align`), the
+ * verdict with those compensated, and the design layers holding the remaining error. Null when
+ * the strict compare passed or the pictures cannot be aligned. Never changes the verdict.
+ */
+function explain(design: Uint8Array, cand: Uint8Array, strict: ApproveResult, layers: DiffLayer[], scale: number, outDir: string) {
+  // A size mismatch is the one `inconclusive` worth explaining: a page shorter or taller than its
+  // frame still has rows to compare.
+  if (strict.verdict === "identical" || (strict.verdict === "inconclusive" && !strict.reason?.startsWith("size mismatch"))) return null;
+  const a = align(design, cand, layers.map((l) => l.box));
+  if (!a) return null;
+  if (a.result.heatmap) writeFileSync(join(outDir, "approve-aligned.png"), a.result.heatmap);
+  const css = (n: number) => Math.round(n / scale);
+  const worst = layers
+    .map((l, i) => {
+      const area = Math.max(1, (Math.min(l.box[2], a.result.width) - Math.max(0, l.box[0])) * (Math.min(l.box[3], a.rows) - Math.max(0, l.box[1])));
+      const real = a.result.regionReal?.[i] ?? 0;
+      return { id: l.id, name: l.name, type: l.type, y: css(l.box[1]), real, pct: Math.round((1000 * real) / area) / 10 };
+    })
+    .filter((l) => l.real > 0)
+    .sort((x, y) => y.real - x.real)
+    .slice(0, 15);
+  return {
+    // CSS px, the unit the page is built in. `dy` > 0: the candidate draws that stretch lower.
+    offsets: a.offsets.map((o) => ({ fromY: css(o.fromY), toY: css(o.toY), dy: css(o.dy) })),
+    rowsCompared: css(a.rows),
+    verdict: a.result.verdict,
+    real: a.result.real,
+    compared: a.result.compared,
+    pct: a.result.pct,
+    layers: worst,
+  };
+}
+
 export function judgeAndWrite(
   design: Uint8Array,
   cand: Uint8Array,
   outDir: string,
   json: boolean | undefined,
+  ctx: { layers?: DiffLayer[]; scale?: number } = {},
 ): number {
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "design.png"), design);
   writeFileSync(join(outDir, "cand.png"), cand);
   const r: ApproveResult = approve(design, cand);
   if (r.heatmap) writeFileSync(join(outDir, "approve.png"), r.heatmap);
-  const { heatmap: _h, ...summary } = r;
+  const { heatmap: _h, ...strict } = r;
+  const aligned = explain(design, cand, r, ctx.layers ?? [], ctx.scale ?? 1, outDir);
+  const summary = { ...strict, ...(aligned ? { aligned } : {}) };
   writeFileSync(join(outDir, "result.json"), `${JSON.stringify(summary, null, 2)}\n`);
+  let alignedText = "";
+  if (!json && aligned) {
+    const moved = aligned.offsets.filter((o) => o.dy !== 0);
+    alignedText = [
+      moved.length
+        ? `offsets: ${moved.map((o) => `y ${o.fromY}-${o.toY} sits ${Math.abs(o.dy)}px ${o.dy > 0 ? "lower" : "higher"}`).join("; ")}`
+        : "offsets: none — nothing is displaced vertically",
+      `with offsets compensated: ${aligned.verdict} — ${aligned.pct.toFixed(3)}% real error over the first ${aligned.rowsCompared}px (approve-aligned.png)`,
+      ...(aligned.layers.length
+        ? ["layers holding that error:", ...aligned.layers.map((l) => `  ${l.id}  ${l.type} "${l.name.slice(0, 50)}"  y=${l.y}  ${l.pct}% of its box`)]
+        : []),
+    ].join("\n");
+  }
   if (json) console.log(JSON.stringify({ ...summary, outDir }));
   else {
     const colour =
@@ -462,6 +580,7 @@ export function judgeAndWrite(
           : `${r.verdict} — ${r.real} real error px of ${r.compared} compared (${r.pct.toFixed(3)}%), ${r.edge} antialiasing edge px accepted`,
       ),
     );
+    if (alignedText) console.log(alignedText);
     console.log(`artifacts: ${outDir}`);
   }
   return EXIT[r.verdict];
@@ -512,7 +631,17 @@ export async function designDiffCommand(
       );
       return 2;
     }
-    return judgeAndWrite(flattenPng(design.png, meta.background ?? [255, 255, 255]), readFileSync(candPath), outDir, o.json);
+    // The node's direct children, as boxes in the render: what the remaining error is pinned on.
+    // A child covering most of the node is its background, and would own every error.
+    const node = await p.node(o.frame, 1).catch(() => null);
+    const layers: DiffLayer[] = ((node?.children ?? []) as any[])
+      .filter((c) => c.visible !== false && c.size?.x > 0 && c.size?.y > 0)
+      .filter((c) => c.size.x * c.size.y < 0.6 * frame.width * frame.height)
+      .map((c) => {
+        const [x, y] = [c.transform?.m02 ?? 0, c.transform?.m12 ?? 0];
+        return { id: String(c.id), name: String(c.name ?? ""), type: String(c.type ?? ""), box: [x * scale, y * scale, (x + c.size.x) * scale, (y + c.size.y) * scale] as Box };
+      });
+    return judgeAndWrite(flattenPng(design.png, meta.background ?? [255, 255, 255]), readFileSync(candPath), outDir, o.json, { layers, scale });
   } catch (e) {
     console.error(chalk.red((e as Error).message));
     return 1;
@@ -526,15 +655,33 @@ export async function designDiffCommand(
  * the rest of the pipeline (set-status, audit, triage) reads one contract. Decisions already in an
  * existing plan carry over, like `plan merge`.
  */
-export function designPlanCommand(o: { dir?: string; target?: string }): number {
+export function designPlanCommand(o: { dir?: string; target?: string; path?: string; force?: boolean }): number {
   try {
     const dir = resolve(o.dir ?? ".parity");
+    // A design staged in a repo that is mid-migration from another source (a new landing page on
+    // a site being ported): this command would replace that migration's plan with the design's
+    // ten components. The merge below keeps decisions by NAME, and no name matches.
+    const existing = loadPlan(dir);
+    if (existing && existing.source.kind !== figma.kind && !o.force)
+      throw new Error(
+        `${join(dir, "migration-plan.json")} is the plan of a ${existing.source.kind} migration — a design plan would replace it. Use a directory of its own (import and plan with --dir .parity/<name>), or --force.`,
+      );
     if (!figma.detect(dir))
       throw new Error(`no design under ${dir} — run \`parity design import <file.fig>\` first`);
     const inventory = figma.inventory(dir);
     const project = (figma.readProject as NonNullable<typeof figma.readProject>)(dir, inventory.components);
     if (project.pages.length === 0)
       throw new Error("the design has no frames that read as pages — nothing to plan");
+    // The route is a decision of the site, not of the layer name: a frame called "Brand._Home"
+    // is the page at /summer-guide. Only unambiguous with one page.
+    if (o.path !== undefined) {
+      if (!o.path.startsWith("/")) throw new Error(`--path must start with /, got "${o.path}"`);
+      if (project.pages.length !== 1)
+        throw new Error(
+          `--path names one page and the design reads as ${project.pages.length} (${project.pages.map((p) => p.path).join(", ")}): pick one frame in source.design.frames`,
+        );
+      (project.pages[0] as { path: string }).path = o.path;
+    }
     const bundle = {
       url: "",
       timestamp: new Date().toISOString(),
@@ -553,8 +700,7 @@ export function designPlanCommand(o: { dir?: string; target?: string }): number 
       source: { kind: figma.kind, label: figma.label, dir: null },
       inventory,
     });
-    const prev = loadPlan(dir);
-    const plan = mergePlanDecisions(fresh, prev).plan;
+    const plan = mergePlanDecisions(fresh, existing).plan;
     savePlan(dir, plan);
     writeFileSync(join(dir, "source-project.json"), `${JSON.stringify(project, null, 2)}\n`);
     console.log(

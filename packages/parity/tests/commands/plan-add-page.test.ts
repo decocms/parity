@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { planAddPageCommand } from "../../src/commands/plan.ts";
+import { planAddComponentCommand, planAddPageCommand } from "../../src/commands/plan.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const base = {
@@ -84,5 +84,36 @@ describe("plan add-page", () => {
     tmp = makeTmpDir();
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(planAddPageCommand(tmp.path, "/x", {})).toBe(1);
+  });
+
+  it("a plan built from a design has no site URL: a bare path is still a page", () => {
+    // `parity design plan` writes url "". `new URL("/x", "")` throws, and every path was "invalid".
+    const dir = seed({ url: "", pages: [] });
+    expect(planAddPageCommand(dir, "/guide", { kind: "other" })).toBe(0);
+    expect(pages(dir)).toEqual([expect.objectContaining({ path: "/guide", status: "pending" })]);
+    // A full URL has no origin to be checked against: refused, not silently reduced to its path.
+    expect(planAddPageCommand(dir, "https://shop.example/other", {})).toBe(1);
+    expect(pages(dir)).toHaveLength(1);
+  });
+
+  describe("plan add-component", () => {
+    const comps = (dir: string) => JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8")).components;
+    it("adds a manual row on a page that exists, once", () => {
+      const dir = seed();
+      expect(planAddComponentCommand(dir, "GuideHero", { page: "/blog" })).toBe(0);
+      expect(planAddComponentCommand(dir, "guide-hero", { page: "/blog" })).toBe(0);
+      expect(comps(dir)).toEqual([expect.objectContaining({ name: "GuideHero", origin: "manual", status: "pending" })]);
+      expect(pages(dir)[1]!.components).toEqual(["post-list", "GuideHero"]);
+    });
+    it("an unknown page is refused and nothing is written", () => {
+      const dir = seed();
+      expect(planAddComponentCommand(dir, "GuideHero", { page: "/nowhere" })).toBe(1);
+      expect(comps(dir)).toEqual([]);
+      expect(pages(dir)).toEqual(base.pages);
+    });
+    it("--design-node without --selector fails like set-reference does", () => {
+      const dir = seed();
+      expect(planAddComponentCommand(dir, "GuideHero", { page: "/blog", designNode: "design/source.fig#1:2" })).toBe(1);
+    });
   });
 });
