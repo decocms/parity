@@ -132,8 +132,10 @@ see above. The Admin's own create form is broken on FastStore accounts.)
 - `| tail -40` anything that can run long.
 - Never paste an entry's JSON into your reply — it is thousands of lines. Report
   the section summary the commands already print.
-- Full reference is the `@decocms/vtex-cms` README (https://www.npmjs.com/package/@decocms/vtex-cms); `parity cms <command> --help` covers
-  the flags. Read it only if a command surprises you.
+- `parity cms skill` prints the CLI's own agent guide (workflow, IO → FastStore, stop
+  conditions); `parity cms <command> --help` covers the flags. The full reference is the
+  `@decocms/vtex-cms` README (https://www.npmjs.com/package/@decocms/vtex-cms). Read them only if
+  a command surprises you.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
