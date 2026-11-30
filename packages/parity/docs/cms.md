@@ -10,3 +10,11 @@ committing and names the failing path (`✗ sections[0] RichText: …`). An unre
 does not list the entry's content type, fails the push; `--no-validate` skips validation, and in
 those two cases it also skips the renderability check and says so.
 See "`push` validates against the published schema first" in the reference.
+
+`parity cms io pages|show|media|pull` reads the **source** side of a VTEX IO → FastStore migration:
+what the merchant edited in the IO store's Site Editor, per page and block, read-only. Log into the
+IO account for it. See "Read a VTEX IO store's content: `io`" in the reference.
+
+`parity cms skill` prints the agent guide that ships with the CLI. Give it to Copilot, Cursor or any
+agent outside the parity plugin. `parity cms update --check` says whether a newer `vtex-cms` exists;
+update it by updating parity: `npm install -g @decocms/parity@latest`.

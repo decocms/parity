@@ -40,12 +40,15 @@ static JSON files for knowing the actual content. Prefer the bundle's
 The block tree is complete for **structure** and wrong for **content**. Treat it
 as a map and the rendered page as the authority.
 
-- **`?__pickRuntime=extensions,route,page` returns the blocks' defaults, not the
-  merchant's Site Editor edits.** A port built from it ships the placeholder text
-  and images. Take text, images and links from the rendered DOM, per block
-  (Playwright). `window.__RUNTIME__` in the page HTML is a different payload: do
-  not assume it has the same gap or the opposite one; compare one block the
-  merchant is known to have edited before trusting either.
+- **Read the Site Editor content with `parity cms io`** (read-only, logged into
+  the IO account): `io pages` lists the routes, `io media <page>` the images per
+  block, `io show <page>` the edited blocks, `io pull <page…>` writes the JSON a
+  port maps onto the target's sections. It reads each block's `content` from
+  `?__pickRuntime=extensions`, never `props`: `props` are the theme's
+  `blocks.json` defaults (placeholder banners), `content` is what renders and
+  matches `vtex.pages-graphql`. The page HTML's `__RUNTIME__` arrives with
+  `extensions` empty. It gives the variant that is live now, not scheduled ones.
+  Use the rendered DOM to verify, not as the source.
 - **Circular carousels clone the last slide to the front.** Rotate the captured
   array back to its natural order and drop the fallback hrefs the clones carry
   (they are not real links).
