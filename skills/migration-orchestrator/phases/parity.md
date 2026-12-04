@@ -59,7 +59,8 @@ diff, `phases/source-drift.md` Step 2); it is *run* (manifest, cards) when it re
    <target.dir>/.parity --json` (exit 0 ready, 1 not ready, 2 could not judge: not a pass).
    - Readiness passes → set `phase` to `go-live` (`phase-change` event).
    - Not ready and `round < budget.fixRounds` → the failing items and every source finding
-     are the next round's cards: back to `triage`.
+     are the next round's cards: back to `triage`. A failing `coverage` item is capture work,
+     not a card: its uncovered pages are compared next (Go-live, "Coverage").
    - Not ready and the budget is spent → `[ask:judgement]` do not raise it and do not loop (the
      budget is the owner's: you never raise it, delegated or not; an owner `budget` request arrives
      through the inbox and is applied as SKILL.md says). Record the score and what is still open,
@@ -353,6 +354,24 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    rounds remain the exit test would have sent the run back to `triage`, so here it is
    `deferred`, said out loud, until the owner raises the budget. Emit
    `parity event go-live --data '{"ready":<bool>,"failing":["<item id>",...]}'` after each run.
+
+   **Coverage.** Go-live waits on the `coverage` item like every other: it fails while any plan
+   page is `partial` or `unseen` (one side, some viewports, or never compared), and a plan with no
+   pages fails as nothing compared. It is not a question for the owner: the uncovered pages are the
+   next queue. Through `runner`, `parity coverage --dir <target.dir>/.parity --json` lists them
+   (`pages.rows` whose `state` is not `covered` and with no `waived`, with `gap` saying what is
+   missing); dispatch `parity-specialist` + `runner` to compare exactly those paths on both sides and
+   every viewport (`parity run --pages <paths>`, `skills/parity-validation/SKILL.md`), then re-run
+   readiness. What that comparison finds goes to triage like any other finding. A page that cannot
+   be compared (gone from prod, behind a login with no test account) is `[ask:judgement]`: under
+   `autonomy.decisions: "delegated"` waive it with the reason, through `runner`:
+   `parity coverage waive <path> --reason "<why>" --delegated --dir <target.dir>/.parity` (refused
+   without the grant; it records the `decision` event and `state.decisions` entry itself, and the
+   final report lists it under the delegated decisions); under `"owner"` park "waive `<path>`?" and
+   keep comparing the rest. The owner waives with the same command without `--delegated`, or with
+   *Dispensar* in the cockpit. Route coverage beyond the plan blocks only when `migration.json` sets
+   `coverage.minRoutes`; when it does, the never-compared routes in `routes.unseenPaths` are the
+   queue, in the same way.
 2. **Host it, if the contract said `end`.** `target.hosting: "end"` → dispatch `deployer`
    now, exactly as `phases/workflows.md` Step 2 (the contract authorised `create-site:<slug>`),
    then Step 3's verification. The site must exist before the cutover items below. A

@@ -21,6 +21,7 @@ import { classifyPath } from "../engine/sitemap-discover.ts";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { withdrawVerification } from "../learned/lessons.ts";
 import { decidePageKind } from "../migrate/routes.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import {
   type Board,
   type ComponentStatus,
@@ -987,10 +988,11 @@ export function planReconcileCommand(
     : null;
   let reportFile = opts.report;
   if (!reportFile) {
-    const runs = join(dir, "parity-output", "runs");
-    const ids = existsSync(runs) ? readdirSync(runs).sort() : [];
-    const last = ids.map((i) => join(runs, i, "report.json")).filter((f) => existsSync(f)).pop();
-    reportFile = last;
+    // The newest paired run wherever the orchestrator wrote it (most live under .parity/runs); a
+    // sweep report has no `issues` and would read as "no evidence" for every component.
+    reportFile = discoverRuns(dir)
+      .slice(0, 20)
+      .find((r) => Array.isArray(readJson<{ issues?: unknown } | null>(r.reportPath, null)?.issues))?.reportPath;
   }
   const report = reportFile ? readJson<{ issues?: EvidenceInputs["issues"] } | null>(reportFile, null) : null;
   const knownRaw = readJson<{ items?: EvidenceInputs["known"] } | null>(join(dir, "hunt", "known.json"), null);

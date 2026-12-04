@@ -47,7 +47,7 @@ import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
-import { coverageCommand } from "./commands/coverage.ts";
+import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -2753,7 +2753,20 @@ program
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(coverageCommand({ dir: opts.dir, output: opts.output, json: opts.json }));
-  });
+  })
+  .addCommand(
+    new Command("waive")
+      .description(
+        "Owner decision: an uncovered plan page stops blocking go-live (readiness `coverage`), with a written reason. Recorded as a `decision` event plus a `state.decisions` entry (`surface: \"coverage\"`). The page is listed as waived, never as covered. An agent passes --delegated (or runs with PARITY_AGENT set) and is refused unless the run contract has `autonomy.decisions: \"delegated\"`.",
+      )
+      .argument("<path>", "The plan page's path, as listed by `parity coverage`")
+      .requiredOption("--reason <why>", "Why this page does not need a both-sides comparison before go-live")
+      .option("--delegated", "Waived by an agent under the run contract (recorded `delegated: true`)", false)
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .action((path, opts) => {
+        process.exit(waiveCommand({ dir: opts.dir, path, reason: opts.reason, delegated: opts.delegated }));
+      }),
+  );
 
 program
   .command("readiness")

@@ -226,6 +226,7 @@ describe("parity hub serves the cockpit app", () => {
         ["POST", "/api/plan/component"],
         ["POST", "/api/plan/component/selector"],
         ["POST", "/api/plan/page"],
+        ["POST", "/api/coverage/waive"],
         ["POST", "/api/reindex"],
         ["GET", "/api/jobs/reindex"],
         ["POST", "/api/settings"],
@@ -347,6 +348,20 @@ describe("parity hub serves the cockpit app", () => {
       // The hub's read routes still answer on the same server.
       const comps = await (await fetch(`${url}/api/components`)).json();
       expect(comps[0]).toMatchObject({ name: "Header", status: "as-is" });
+    });
+
+    it("waives an uncovered page as the owner (never delegated), and the coverage read lists it as waived", async () => {
+      plan();
+      const url = await cockpit();
+      const before = await (await fetch(`${url}/api/coverage`)).json();
+      expect(before.pages).toMatchObject({ total: 1, unseen: 1, waived: 0 });
+      const r = await fetch(`${url}/api/coverage/waive`, { method: "POST", headers: json, body: JSON.stringify({ path: "/", reason: "home is a redirect on prod" }) });
+      expect(r.status).toBe(200);
+      const after = await (await fetch(`${url}/api/coverage`)).json();
+      expect(after.pages).toMatchObject({ total: 1, covered: 0, unseen: 0, waived: 1 });
+      expect(after.pages.rows[0].waived).toMatchObject({ why: "home is a redirect on prod", delegated: false, by: "cockpit" });
+      const empty = await fetch(`${url}/api/coverage/waive`, { method: "POST", headers: json, body: JSON.stringify({ path: "/" }) });
+      expect(empty.status).toBeGreaterThanOrEqual(400);
     });
 
     it("refuses a cross-origin write", async () => {

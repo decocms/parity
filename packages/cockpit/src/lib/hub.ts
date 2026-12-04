@@ -12,9 +12,10 @@ export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
+import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { LoopView } from "./loop.ts";
 
-export type { ComponentMeasure, SessionEntry, SessionsView, UsageSummary };
+export type { ComponentMeasure, Coverage, CoverageRow, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -101,6 +102,17 @@ export interface HubOverview {
   loop: LoopView | null;
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
+  /**
+   * Counts only (#770); the rows are `GET /api/coverage`. `inconclusive` = no inventory at all, or no run report read, which
+   * must read as "nothing compared", never as 0% or 100%. `score` is null when the verdict was.
+   */
+  coverage?: {
+    inconclusive: boolean;
+    runs: number;
+    pages: { total: number; covered: number; partial: number; unseen: number; waived?: number };
+    routes: { total: number; covered: number; partial: number; unseen: number } | null;
+    score: number | null;
+  };
   /** The newest owner request to raise the round budget: `requested` until the run applies it. */
   budgetRequest?: { fixRounds: number; ts: string; status: "requested" | "applied" } | null;
 }
@@ -221,6 +233,25 @@ export async function setComponentStatus(name: string, status: string, note?: st
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, status, ...(note ? { note } : {}) }),
+    });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => null);
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+/** `GET /api/coverage`: the ledger with its rows (src/migrate/coverage.ts). */
+export const loadCoverage = () => get<Coverage>("/api/coverage");
+
+/** Owner waiver of an uncovered page (`POST /api/coverage/waive`, cockpit only): same function as `parity coverage waive`. */
+export async function waiveCoveragePage(path: string, reason: string): Promise<{ ok: true } | { error: string }> {
+  if (source().kind !== "http") return { error: "waivers happen in the local cockpit, not inside a host" };
+  try {
+    const r = await fetch(`${base()}/api/coverage/waive`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, reason }),
     });
     if (r.ok) return { ok: true };
     const b = await r.json().catch(() => null);

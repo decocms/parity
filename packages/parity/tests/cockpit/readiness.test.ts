@@ -20,6 +20,10 @@ describe("readiness grouping", () => {
     const by = Object.fromEntries(items.map((i) => [i.id, readinessAction(i)?.label ?? null]));
     expect(by).toMatchObject({ cards: "Ver cards", components: "Ver componentes", "site-index": "Ver varredura", questions: "Responder", login: null });
   });
+  it("the coverage item opens the first uncovered page's worksheet, or the coverage list", () => {
+    expect(readinessAction(item("coverage", "fail", "page:/p/sku"))).toEqual({ label: "Ver página", link: "page:/p/sku" });
+    expect(readinessAction(item("coverage", "fail", "coverage"))?.label).toBe("Ver cobertura");
+  });
   it("a link to a report the hub does not render gets no button", () => {
     expect(readinessAction(item("score", "pass", "run:2"))).toBeNull();
   });

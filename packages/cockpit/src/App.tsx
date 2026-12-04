@@ -92,7 +92,9 @@ function RunApp({ multi }: { multi: boolean }) {
   const openLink = (link: string) => {
     if (link.startsWith("card:")) location.hash = `card=${encodeURIComponent(link.slice(5))}`;
     else if (link === "components") location.hash = "lens=components";
+    else if (link.startsWith("page:")) location.hash = `lens=pages&page=${encodeURIComponent(link.slice(5))}`;
     else if (link === "questions") return void document.getElementById("waiting-on-you")?.scrollIntoView();
+    else if (link === "coverage") return void document.getElementById("coverage-list")?.scrollIntoView();
     else return;
     setScreen("board");
   };

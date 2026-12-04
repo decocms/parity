@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readiness, readinessExit } from "../../src/hub/readiness.ts";
+import { coverageWaivers, loadCoverage, waiveCoverage } from "../../src/migrate/coverage.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { requestBudget } from "../../src/hub/data.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -12,17 +13,23 @@ const json = (p: string, v: unknown) => {
 };
 const status = (r: ReturnType<typeof readiness>, id: string) => r.items.find((i) => i.id === id)?.status;
 
+const LOGIN_OK = [
+  { flow: "login", side: "cand", steps: [{ name: "verify-account-area", status: "ok" }] },
+  { flow: "checkout", side: "cand", steps: [{ name: "select-payment", status: "ok" }] },
+];
+/** A page captured on `sides` at one viewport: what coverage reads. */
+const both = (path: string, sides = ["prod", "cand"]) =>
+  sides.map((side) => ({ flow: "pages", side, viewport: "desktop", pages: [{ url: `https://${side}.example${path}`, status: 200 }] }));
+
 /** One run report with the shapes the readiness items read. */
 const run = (dir: string, id: string, over: Record<string, unknown> = {}) =>
   json(join(dir, "parity-output", "runs", id, "report.json"), {
     timestamp: id,
     flows: ["login"],
+    viewports: ["desktop"],
     verdict: { status: "pass", score: 98 },
     checks: [{ name: "web-vitals", status: "pass", issues: [] }],
-    flowCaptures: [
-      { flow: "login", side: "cand", steps: [{ name: "verify-account-area", status: "ok" }] },
-      { flow: "checkout", side: "cand", steps: [{ name: "select-payment", status: "ok" }] },
-    ],
+    flowCaptures: LOGIN_OK,
     ...over,
   });
 
@@ -63,7 +70,10 @@ describe("readiness", () => {
     expect(status(r, "login")).toBe("unknown");
     expect(status(r, "checkout")).toBe("unknown");
     expect(status(r, "site-index")).toBe("unknown");
-    expect(readinessExit(r)).toBe(2);
+    // No plan pages is "nothing compared", which the coverage rule makes a failure (#810), so the
+    // empty store now exits 1 (not ready) rather than 2: still never a pass.
+    expect(status(r, "coverage")).toBe("fail");
+    expect(readinessExit(r)).toBe(1);
   });
 
   it("a loop run that never exercised login leaves login unknown, not ok", () => {
@@ -89,7 +99,7 @@ describe("readiness", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 } });
     run(dir, "2026-01-01", { verdict: { status: "pass", score: 99 } });
     // Real migrations leave these behind: report.json written, process killed before the verdict.
-    run(dir, "2026-01-02", { verdict: undefined });
+    run(dir, "2026-01-02", { verdict: undefined, prodUrl: "https://prod.example.com", candUrl: "http://localhost:3000" });
     const r = readiness(dir);
     const score = r.items.find((i) => i.id === "score");
     expect(score?.status).toBe("unknown");
@@ -100,11 +110,12 @@ describe("readiness", () => {
 
   it("all green is ready", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, source: { kind: "repo" }, queue: [{ id: "c1", title: "t", status: "done", severity: "high" }] });
-    run(dir, "2026-01-02");
+    run(dir, "2026-01-02", { flowCaptures: [...LOGIN_OK, ...both("/")] });
     run(dir, "2026-01-03", { flows: ["adversarial"], flowCaptures: [] });
+    // A plan with no pages used to pass here; an empty inventory is "nothing compared" now (#810).
     json(join(dir, "migration-plan.json"), {
       components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass" } }],
-      pages: [],
+      pages: [{ path: "/", kind: "home" }],
     });
     json(join(dir, "site-index.json"), { version: 1, prod: "x", queue: ["/"], pages: { "/": { sections: [] } }, unreadable: {}, complete: true, legacyCandidates: [], components: {} });
     writeFileSync(join(dir, "source-drift-abc1234.md"), "# drift\n");
@@ -122,6 +133,100 @@ describe("readiness", () => {
     const r = readiness(dir);
     expect(status(r, "site-index")).toBe("fail");
     expect(status(r, "questions")).toBe("fail");
+  });
+});
+
+describe("readiness: coverage (#810)", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let dir: string;
+  const PAGES = ["/", "/c/shoes", "/p/sku", "/about"];
+  const item = () => readiness(dir).items.find((i) => i.id === "coverage");
+  const plan = (pages = PAGES) => json(join(dir, "migration-plan.json"), { components: [], pages: pages.map((path) => ({ path, kind: "other" })) });
+  const state = (over: Record<string, unknown> = {}) => json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [], ...over });
+  beforeEach(() => {
+    tmp = makeTmpDir("readiness-cov-");
+    dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    state();
+  });
+  afterEach(() => tmp.cleanup());
+
+  it("an empty inventory fails as nothing compared, never passes", () => {
+    plan([]);
+    expect(item()).toMatchObject({ status: "fail" });
+    expect(item()?.detail).toContain("nada comparado");
+  });
+
+  it("no run report read fails as nothing compared and names where it looked", () => {
+    plan();
+    expect(item()?.status).toBe("fail");
+    expect(item()?.detail).toMatch(/^nada comparado: nenhum relatório de run desta prod foi lido \(0 em \S*parity-output\/runs, 0 em \S*\.parity\/runs\)$/);
+  });
+
+  it("runs under .parity/runs count, and the score reads the newest run with a verdict wherever it is", () => {
+    plan();
+    run(dir, "2026-01-01T00-00-00-000Z", { timestamp: "2026-01-01T00:00:00.000Z", verdict: { status: "pass", score: 80 }, flowCaptures: PAGES.flatMap((p) => both(p)) });
+    const nested = (id: string, ts: string, over: Record<string, unknown>) =>
+      json(join(dir, "runs", "round-2", "runs", id, "report.json"), { timestamp: ts, viewports: ["desktop"], ...over });
+    nested("2026-01-02T00-00-00-000Z", "2026-01-02T00:00:00.000Z", { verdict: { status: "pass", score: 98 }, flowCaptures: [] });
+    // newer still, but a sweep: no verdict, so never "the last measurement"
+    nested("2026-01-03T00-00-00-000Z", "2026-01-03T00:00:00.000Z", { runId: "s", mode: "sweep", url: "https://prod.example", pages: [] });
+    const score = readiness(dir).items.find((i) => i.id === "score");
+    expect(score).toMatchObject({ status: "pass", link: "run:2026-01-02T00-00-00-000Z" });
+    expect(item()?.detail).toMatch(/de 3 relatório\(s\) de run \(1 em \S*parity-output\/runs, 2 em \S*\.parity\/runs\)$/);
+  });
+
+  it("a partial page fails with why; all covered passes with the count it judged", () => {
+    plan();
+    run(dir, "r1", { flowCaptures: [...both("/"), ...both("/c/shoes"), ...both("/p/sku", ["prod"]), ...both("/about")] });
+    expect(item()?.status).toBe("fail");
+    expect(item()?.detail).toContain("1 de 4 página(s) sem cobertura: /p/sku (só prod)");
+    expect(item()?.link).toBe("page:/p/sku");
+    run(dir, "r2", { flowCaptures: PAGES.flatMap((p) => both(p)) });
+    expect(item()?.status).toBe("pass");
+    // the count it judged, and where it read it: two reports, both under <output>/runs
+    expect(item()?.detail).toMatch(/^4 de 4 páginas cobertas nos dois lados · de 2 relatório\(s\) de run \(2 em \S*parity-output\/runs\)$/);
+  });
+
+  it("a waived page unblocks, is listed as waived and never counted as covered", () => {
+    plan();
+    run(dir, "r1", { flowCaptures: ["/", "/c/shoes", "/about"].flatMap((p) => both(p)) });
+    expect(item()?.detail).toContain("/p/sku (nunca comparada)");
+    waiveCoverage(dir, "/p/sku/", { why: "retired on prod next week", delegated: false, by: "cli" });
+    expect(item()?.status).toBe("pass");
+    expect(item()?.detail).toMatch(/^3 de 4 páginas cobertas nos dois lados · 1 dispensada\(s\) pelo dono · de 1 relatório/);
+    const c = loadCoverage(dir);
+    expect(c.pages).toMatchObject({ total: 4, covered: 3, partial: 0, unseen: 0, waived: 1 });
+    expect(c.pages.rows.find((r) => r.path === "/p/sku")).toMatchObject({ state: "unseen", waived: { why: "retired on prod next week", delegated: false } });
+    // recorded both ways, and the event alone is enough: the orchestrator rewrites migration.json whole
+    const st = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    expect(st.decisions).toEqual([expect.objectContaining({ surface: "coverage", decision: "waive", page: "/p/sku", delegated: false })]);
+    state();
+    expect(item()?.status).toBe("pass");
+  });
+
+  it("an agent may waive only under a delegated contract, and is then recorded delegated", () => {
+    plan();
+    expect(() => waiveCoverage(dir, "/about", { why: "x", delegated: true, by: "orchestrator" })).toThrow(/refused/);
+    expect(coverageWaivers(dir).size).toBe(0);
+    expect(() => waiveCoverage(dir, "/about", { why: " ", delegated: false, by: "cli" })).toThrow(/reason/);
+    expect(() => waiveCoverage(dir, "/nope", { why: "x", delegated: false, by: "cli" })).toThrow(/no plan page/);
+    state({ autonomy: { decisions: "delegated" } });
+    waiveCoverage(dir, "/about", { why: "prod 404s it", delegated: true, by: "orchestrator" });
+    expect(coverageWaivers(dir).get("/about")).toMatchObject({ delegated: true, by: "orchestrator" });
+  });
+
+  it("route coverage is shown, and blocks only when coverage.minRoutes is set and unmet", () => {
+    plan(["/"]);
+    json(join(dir, "site-index.json"), { version: 1, prod: "x", queue: ["/", "/p/1", "/p/2", "/p/3"], pages: {}, unreadable: {}, complete: true, legacyCandidates: [], components: {} });
+    run(dir, "r1", { flowCaptures: both("/") });
+    expect(item()).toMatchObject({ status: "pass" });
+    expect(item()?.detail).toContain("rotas do mapa: 1 de 4 comparadas");
+    state({ coverage: { minRoutes: 0.5 } });
+    expect(item()?.status).toBe("fail");
+    expect(item()?.detail).toContain("(mínimo 50%)");
+    state({ coverage: { minRoutes: 0.25 } });
+    expect(item()?.status).toBe("pass");
   });
 });
 

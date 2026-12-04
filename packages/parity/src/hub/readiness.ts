@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { type CoverageRow, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
-import { listRuns } from "../storage/fs.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import { readEvents, readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -52,9 +53,10 @@ const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
 const DECIDED = new Set(["as-is", "upgrade", "skipped", "vanished"]);
 const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
 
-function recentRuns(output: string, max = 20) {
+/** The newest `max` run reports, wherever the orchestrator wrote them (`discoverRuns`), not only `<output>/runs`. */
+function recentRuns(dir: string, output: string, max = 20) {
   const out: Array<{ id: string; path: string; r: RawRun }> = [];
-  for (const { id, reportPath } of listRuns(output)) {
+  for (const { id, reportPath } of discoverRuns(dir, output)) {
     const r = readJson<RawRun>(reportPath);
     if (r) out.push({ id, path: reportPath, r });
     if (out.length >= max) break;
@@ -80,13 +82,72 @@ function flowStep(r: RawRun, flow: string, step: string): { status: string; note
   return null;
 }
 
+const LISTED = 5;
+const gapWhy = (r: CoverageRow) =>
+  r.state === "unseen"
+    ? "nunca comparada"
+    : r.gap?.side
+      ? `só ${r.gap.side}`
+      : r.gap?.viewports?.length
+        ? `faltam viewports: ${r.gap.viewports.join(", ")}`
+        : "parcial";
+
+/**
+ * Every plan page compared on both sides, on every viewport, in one run — or waived by the owner
+ * with a reason. `fail`, not `unknown`, on an empty inventory: "nothing was compared" is the answer
+ * a go-live gate is most tempted to read as clean, and the issue's rule is that it blocks.
+ * Route coverage (site-index routes beyond the plan) is shown and blocks only when the migration
+ * set `coverage.minRoutes` (a 0..1 ratio in migration.json): a crawl queues thousands of PDPs, and
+ * requiring every one by default would make the gate unreachable rather than honest.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+function coverageItem(dir: string, output: string, state: Record<string, any> | null, pages?: string[]): ReadinessItem {
+  const label = pages ? "Páginas do marco comparadas nos dois lados" : "Páginas do plano comparadas nos dois lados";
+  const c = loadCoverage(dir, output);
+  const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
+  if (!rows.length)
+    return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : "nada comparado: o plano não tem páginas (parity plan)" };
+  // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
+  // the walk did not find. Still `fail`: nothing compared never opens the gate.
+  if (!c.runs)
+    return { id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" };
+  const covered = rows.filter((r) => r.state === "covered").length;
+  const waived = rows.filter((r) => r.waived).length;
+  const open = rows.filter((r) => r.state !== "covered" && !r.waived);
+  const min = typeof state?.coverage?.minRoutes === "number" ? state.coverage.minRoutes : null;
+  const rt = c.routes;
+  const ratio = rt?.total ? rt.covered / rt.total : null;
+  const routeText = rt?.total
+    ? `rotas do mapa: ${rt.covered} de ${rt.total} comparadas${min !== null ? ` (mínimo ${Math.round(min * 100)}%)` : ""}`
+    : min !== null
+      ? `mínimo de rotas ${Math.round(min * 100)}% definido, mas nenhuma rota no mapa do site: nada comparado`
+      : "";
+  const routesFail = min !== null && (ratio === null || ratio < min);
+  const parts = [
+    open.length
+      ? `${open.length} de ${rows.length} página(s) sem cobertura: ${open.slice(0, LISTED).map((r) => `${r.path} (${gapWhy(r)})`).join(", ")}${open.length > LISTED ? `, e mais ${open.length - LISTED}` : ""}`
+      : `${covered} de ${rows.length} páginas cobertas nos dois lados`,
+    waived ? `${waived} dispensada(s) pelo dono` : "",
+    routeText,
+    `de ${c.runs} relatório(s) de run (${sourcesText(c, "em")})`,
+  ].filter(Boolean);
+  const first = open[0];
+  return {
+    id: "coverage",
+    label,
+    status: open.length || routesFail ? "fail" : "pass",
+    detail: parts.join(" · "),
+    link: first ? `page:${first.path}` : "coverage",
+  };
+}
+
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const output = opts.output ?? join(dir, "parity-output");
   const min = opts.minIdentical ?? 90;
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
   const queue = parseQueue(queueOf(dir, state));
-  const runs = recentRuns(output);
+  const runs = recentRuns(dir, output);
   const full = runs.filter((x) => !x.r.partial);
   const items: ReadinessItem[] = [];
   const add = (i: ReadinessItem) => items.push(i);
@@ -96,7 +157,11 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // 1. score
   const target = state?.parity?.target;
-  const last = full[0];
+  // The newest PAIRED run (prod × cand): a sweep / e2e report measures one site and has no verdict
+  // by design, so it is not a measurement of the score and is skipped. A paired run with no verdict
+  // was killed mid-write — that IS the last measurement, and it did not finish: unknown, never a
+  // silent fall-back to an older run's number.
+  const last = full.find((x) => x.r.verdict || (x.r as { candUrl?: string }).candUrl);
   const verdict = last?.r.verdict;
   if (typeof target !== "number") {
     add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });
@@ -165,6 +230,9 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     const undecided = idx.legacyCandidates.filter((n) => !DECIDED.has(status.get(n) ?? ""));
     add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
   }
+
+  // 6b. coverage (#810): a score over a thin sample must not read as done.
+  add(coverageItem(dir, output, state, opts.pages));
 
   // 7. qa-sweep (a run with the sweep-only `adversarial` flow) and its open findings
   const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial"));
