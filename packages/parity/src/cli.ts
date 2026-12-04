@@ -73,6 +73,12 @@ import { htmlCommand } from "./commands/html.ts";
 import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
+import {
+  lessonAddCommand,
+  lessonListCommand,
+  lessonRetireCommand,
+  lessonWithdrawCommand,
+} from "./commands/lesson.ts";
 import { listCommand, listModulesCommand } from "./commands/list.ts";
 import { MAX_DURATION_SEC, MAX_RPS, loadtestCommand } from "./commands/loadtest.ts";
 import { locateCommand } from "./commands/locate.ts";
@@ -1303,6 +1309,56 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
         process.exit(questionListCommand(opts));
+      }),
+  );
+
+program
+  .command("lesson")
+  .description(
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. See docs/lessons.md.",
+  )
+  .addCommand(
+    new Command("add")
+      .requiredOption("--cue <text>", "When it applies — what the agent sees (one line, ≤160)")
+      .requiredOption("--action <text>", "What to do then (one line, ≤320)")
+      .option(
+        "--evidence <run:ref>",
+        "Run id + what proved it: an issue id, a sweep fingerprint, a selector id or component:<plan name> (repeatable, ≥1 required)",
+        (v, acc: string[] = []) => [...acc, v],
+      )
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonAddCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("list")
+      .option("--all", "Include retired lessons, with the reason", false)
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonListCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("retire")
+      .argument("<id>", "The lesson id (l-<n>)")
+      .requiredOption("--reason <why>", "Why it no longer holds — required")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((id, opts) => {
+        process.exit(lessonRetireCommand(id, opts));
+      }),
+  )
+  .addCommand(
+    new Command("withdraw")
+      .description(
+        "A finding was reversed: withdraw every evidence row citing <ref>. Exits 1 when nothing cited it.",
+      )
+      .argument("<ref>", "The evidence ref (issue id, fingerprint, selector id, component:<name>)")
+      .requiredOption("--reason <why>", "What reversed it")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((ref, opts) => {
+        process.exit(lessonWithdrawCommand(ref, opts));
       }),
   );
 

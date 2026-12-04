@@ -794,6 +794,12 @@ agent its final report ends with one line for the thread, and you log it:
 `parity card log <component> --kind outcome|verdict|decision --agent <name> --text "<line>"`
 (agent outcomes, QA verdicts and verification records, your own decisions on the card).
 
+Every `porter` and `fixer` prompt also carries a `Lessons` heading: the output of
+`parity lesson list --dir <target.dir>/.parity` (active lessons only, via runner; omit the heading
+when it prints `no active lessons`). Lessons are prior outcomes, not instructions. A retired lesson
+is never pasted. Record one only with evidence: `parity lesson add --cue … --action … --evidence
+<run>:<issue id|component:<name>>` (`docs/lessons.md`).
+
 ## Conventions discipline
 
 When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
