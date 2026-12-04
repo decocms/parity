@@ -1,20 +1,18 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { startCockpit } from "../server/cockpit.ts";
+import { startPrSweep } from "../server/cockpit.ts";
+import { startHub } from "../server/hub.ts";
 
 /**
- * `parity cockpit` — the migration, on a screen.
+ * `parity cockpit` — the migration, on a screen, with the controls.
  *
- * The board, the per-page worksheet, the bench deltas and the run verdict are
- * all artifacts on disk already. What was missing was a way to look at them
- * that is not a terminal or a regenerated multi-megabyte report — which is why
- * one real session's feedback loop was fourteen manually pasted screenshot
- * pairs.
+ * It is `parity hub`'s server and React app with the writes switched on (plan
+ * decisions, headless tasks, settings, PRs) and bound to loopback only. One UI
+ * for both commands: the hub is the same screens, remote and read-only. See
+ * src/server/hub.ts for the split and docs/cockpit.md for the screens.
  *
- * Local, single-user, read-only. It is the dev-time instrument, not the
- * client-facing board: that one is a rendering job over `parity mcp`, and the
- * lane rules stay in `plan.ts` either way so the two cannot disagree about what
- * "done" means.
+ * The lane rules stay in `plan.ts` either way, so no screen can disagree with
+ * the CLI about what "done" means.
  */
 export interface CockpitOptions {
   dir: string;
@@ -28,49 +26,43 @@ export interface CockpitOptions {
 }
 
 export async function cockpitCommand(opts: CockpitOptions): Promise<number> {
-  const ctx = {
-    planDir: resolve(opts.dir),
-    output: resolve(opts.output),
-    benchDir: resolve(opts.benchDir),
-    prodUrl: opts.prodUrl,
-    candUrl: opts.candUrl,
-  };
+  const planDir = resolve(opts.dir);
+  const output = resolve(opts.output);
+  const benchDir = resolve(opts.benchDir);
 
-  let handle: Awaited<ReturnType<typeof startCockpit>>;
+  let handle: Awaited<ReturnType<typeof startHub>>;
   try {
-    handle = await startCockpit(ctx, {
+    handle = await startHub({
+      host: opts.host ?? "127.0.0.1",
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
-      host: opts.host,
+      migrations: [
+        { id: "default", dir: planDir, output, benchDir, prodUrl: opts.prodUrl, candUrl: opts.candUrl, writes: true },
+      ],
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the cockpit: ${(err as Error).message}`));
     return 2;
   }
+  const stopSweep = startPrSweep(planDir);
+  const url = `${handle.url}/`;
 
   console.log("");
   console.log(chalk.bold("  parity cockpit"));
-  console.log(`  ${chalk.green("●")} ${handle.url}`);
-  console.log(chalk.dim(`  plan   ${ctx.planDir}`));
-  console.log(chalk.dim(`  runs   ${ctx.output}`));
-  console.log(chalk.dim(`  bench  ${ctx.benchDir}`));
-  if (opts.host && opts.host !== "127.0.0.1" && opts.host !== "localhost") {
-    // Worth one loud line: it reads a client's repo and proxies arbitrary URLs
-    // with frame protections stripped, with no auth in front of any of it.
-    console.log(
-      chalk.yellow(
-        `  ⚠ bound to ${opts.host} — this server is unauthenticated, reads the repo, and proxies arbitrary URLs`,
-      ),
-    );
-  }
+  console.log(`  ${chalk.green("●")} ${url}`);
+  console.log(chalk.dim(`  plan   ${planDir}`));
+  console.log(chalk.dim(`  runs   ${output}`));
+  console.log(chalk.dim(`  bench  ${benchDir}`));
+  console.log(chalk.dim(`  legacy ${url}legacy`));
   console.log(chalk.dim("  Ctrl+C to stop.\n"));
 
   if (opts.open !== false) {
     const { default: openUrl } = await import("open");
-    await openUrl(handle.url).catch(() => undefined);
+    await openUrl(url).catch(() => undefined);
   }
 
   await new Promise<void>((done) => {
     const stop = () => {
+      stopSweep();
       handle.close().finally(() => done());
     };
     process.once("SIGINT", stop);

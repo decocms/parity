@@ -5,9 +5,10 @@ import { defineConfig, type ProxyOptions } from "vite";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-// The app talks to `parity hub` only (reads, the inbox, the scoped /proxy). For UI work run
-// `parity hub --dir <.parity> --cand <url>` and `bun run dev`; with no hub up, the app shows its
-// empty states instead of spamming ECONNREFUSED.
+// The app talks to the hub server only (reads, the inbox, the scoped /proxy). For UI work run
+// `parity hub --dir <.parity> --cand <url> --port 4400` (or `parity cockpit … --port 4400` to see the
+// write controls) and `bun run dev`; with no server up, the app shows its empty states instead of
+// spamming ECONNREFUSED.
 const HUB = process.env.PARITY_HUB ?? "http://127.0.0.1:4400";
 
 const quiet = (target: string): ProxyOptions => ({

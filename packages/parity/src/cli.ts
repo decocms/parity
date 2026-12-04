@@ -1283,7 +1283,7 @@ program
   .command("event")
   .argument("<type>", "Event type: phase-change | dispatch | bench | score | note | …")
   .description(
-    "Record a migration event into <dir>/events.jsonl — the sanctioned emission path for hooks and the orchestrator. The cockpit daemon tails this file into its live activity feed.",
+    "Record a migration event into <dir>/events.jsonl — the sanctioned emission path for hooks and the orchestrator. `parity hub` and `parity cockpit` tail this file into their live activity feed.",
   )
   .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
   .option(
@@ -2566,7 +2566,7 @@ program
 program
   .command("cockpit")
   .description(
-    "Serve the migration on a local page: the per-page board, a page worksheet, the box-tree and motion deltas from `parity bench`, and the latest run's verdict. Reads artifacts already on disk — nothing new is computed, and the lane rules stay in the plan so the page cannot disagree with the CLI. Local, single-user, read-only.",
+    "Serve the migration on a local page: the same React app as `parity hub`, with the writes on (component status and as-is / upgrade decisions, headless tasks, settings, PRs). Loopback only. The pre-React page (per-page board, worksheet, bench deltas, run verdict) stays at /legacy.",
   )
   .option(
     "--dir <dir>",
@@ -2580,7 +2580,7 @@ program
   .option("--port <port>", "Port to bind (default: an open one)")
   .option(
     "--host <host>",
-    "Interface to bind. Defaults to loopback: the server is unauthenticated, reads the repo, and proxies arbitrary URLs with frame protections stripped.",
+    "Interface to bind. Loopback only (127.0.0.1, localhost, ::1): the server is unauthenticated and its writes start agents in the repo; anything else is refused. Use `parity hub` to reach a run from elsewhere.",
     "127.0.0.1",
   )
   .option("--no-open", "Do not open a browser")

@@ -3,8 +3,8 @@
  * hook, the orchestrator) records that something happened, so the cockpit's
  * activity feed reflects the real process.
  *
- * Append-only JSONL at `<dir>/events.jsonl`. The cockpit daemon tails that file
- * and fans it out over SSE, so an emitter never needs to know a daemon exists —
+ * Append-only JSONL at `<dir>/events.jsonl`. The hub server tails that file
+ * and fans it out over SSE, so an emitter never needs to know a server exists —
  * it just appends. This is deliberately the same shape `parity plan set-status`
  * has: a thin, deterministic write, not a prose convention.
  */

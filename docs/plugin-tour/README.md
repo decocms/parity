@@ -45,9 +45,9 @@ To preview locally, run `bunx wrangler dev`, or open `public/index.html` directl
 2. `parity run --prod <sf> --cand <sf>` gives you the run report.
 3. The heatmap triptych (landing and tour) uses the staged `img/demo-*.webp` images; see below.
 4. For the cockpit, run `parity plan merge parity-migrate/<host> --dir <scratch>/.parity`, then start
-   `bash packages/cockpit/scripts/demo-real-up.sh <scratch> <sf> <sf>` and drive
-   `localhost:5599` (Page, then Annotate, then click an element). **Don't press "Fix with agents"
-   for a screenshot.** It starts a headless `claude` that opens PRs.
+   `parity cockpit --dir <scratch>/.parity --prod <sf> --cand <sf>` and drive the page it opens
+   (Lado a lado, then Annotate, then click an element). **Don't save a Decisão for a screenshot.**
+   `parity cockpit` writes the plan.
 5. Crop, then export as WebP at quality ~0.72 and at most 1600px wide.
 
 ## The landing's diff demo (`img/demo-*.webp`)

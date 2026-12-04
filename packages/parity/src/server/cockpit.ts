@@ -1,19 +1,14 @@
 import { readFileSync } from "node:fs";
-import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import {
-  componentDetail,
-  componentShot,
   lastJob,
-  migrationOverview,
   setComponent,
   setComponentSelector,
   setPage,
   startReindex,
 } from "./cockpit-actions.ts";
-import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
-import { COCKPIT_HTML } from "./cockpit-html.ts";
+import type { CockpitContext } from "./cockpit-api.ts";
 import { detectSettings, getSettings, saveSettings } from "./cockpit-settings.ts";
 import {
   type TaskNote,
@@ -29,126 +24,63 @@ import {
   taskShot,
   validTaskId,
 } from "./cockpit-tasks.ts";
-import { type ServerHandle, proxyRequest } from "./proxy-server.ts";
 
 /**
- * The cockpit server: three views over artifacts already on disk.
+ * The cockpit's write routes. They have no server of their own: the hub
+ * (`hub-migration.ts`) mounts them when it is started as `parity cockpit` —
+ * loopback, one migration — and `parity hub` never does. The hub may sit behind
+ * a LAN port or a tunnel, and these start headless agents in the client's repo,
+ * edit the plan and open PRs.
  *
- * Bound to 127.0.0.1 and unauthenticated, because it reads a client's repo and
- * proxies arbitrary URLs with `X-Frame-Options` stripped. That combination is
- * fine on a loopback socket for the person running the migration and is not
- * something to expose; `--host` exists but says so.
+ * Only the writes and the reads that exist for them (the task list and its
+ * shots, settings, job state) live here; every read the React app shares with
+ * the hub is the hub's, so the two commands cannot drift apart on what a board
+ * or a card says. Returns false when the path is not one of these.
  */
-export async function startCockpit(
+export async function cockpitWriteRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
   ctx: CockpitContext,
-  opts: { port?: number; host?: string } = {},
-): Promise<ServerHandle> {
-  const server = createServer((req, res) => {
-    handle(req, res, ctx).catch((err) => {
-      try {
-        res.statusCode = 500;
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ error: (err as Error).message }));
-      } catch {
-        /* response already sent */
-      }
-    });
-  });
+): Promise<boolean> {
+  if (path.startsWith("/api/tasks")) {
+    await tasks(req, res, path, ctx);
+    return true;
+  }
+  const planWrite =
+    req.method === "POST" &&
+    (path === "/api/plan/component" ||
+      path === "/api/plan/component/selector" ||
+      path === "/api/plan/page" ||
+      path === "/api/reindex");
+  if (planWrite || path === "/api/settings" || path.startsWith("/api/jobs/")) {
+    await actions(req, res, path, ctx);
+    return true;
+  }
+  return false;
+}
 
-  // Done tasks without a PR get one (the reviewer's standing instruction).
+/**
+ * Done tasks without a PR get one (the reviewer's standing instruction). It
+ * opens and merges PRs, so it runs only where the write routes are mounted.
+ */
+export function startPrSweep(planDir: string): () => void {
   const sweep = () => {
     try {
-      autoOpenPrs(ctx.planDir);
-      autoMergePrs(ctx.planDir);
+      autoOpenPrs(planDir);
+      autoMergePrs(planDir);
     } catch {
       /* a broken task dir must not stop the server */
     }
   };
   const tick = setInterval(sweep, 30_000);
   tick.unref();
-  setTimeout(sweep, 5_000).unref();
-
-  await new Promise<void>((ready, reject) => {
-    server.once("error", reject);
-    server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => ready());
-  });
-
-  const addr = server.address() as AddressInfo | string | null;
-  const port = typeof addr === "object" && addr ? addr.port : 0;
-  const host = opts.host ?? "127.0.0.1";
-  return {
-    port,
-    url: `http://${host}:${port}/`,
-    close: () =>
-      new Promise<void>((done) => {
-        try {
-          server.closeAllConnections?.();
-          server.closeIdleConnections?.();
-        } catch {
-          /* older node */
-        }
-        clearInterval(tick);
-        server.close(() => done());
-        setTimeout(() => done(), 1_000);
-      }),
+  const first = setTimeout(sweep, 5_000);
+  first.unref();
+  return () => {
+    clearInterval(tick);
+    clearTimeout(first);
   };
-}
-
-async function handle(
-  req: IncomingMessage,
-  res: ServerResponse,
-  ctx: CockpitContext,
-): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://placeholder");
-  const path = decodeURIComponent(url.pathname);
-
-  if (path.startsWith("/api/tasks")) return tasks(req, res, path, ctx);
-  if (
-    path === "/api/overview" ||
-    path === "/api/settings" ||
-    path.startsWith("/api/plan/") ||
-    path === "/api/reindex" ||
-    path.startsWith("/api/jobs/")
-  ) {
-    return actions(req, res, path, ctx);
-  }
-
-  const api = cockpitApi(path, url.searchParams, ctx);
-  if (api) {
-    res.statusCode = api.status;
-    res.setHeader("content-type", "application/json; charset=utf-8");
-    // The views re-fetch on every tab switch and read live files; a cached
-    // board is worse than a slow one.
-    res.setHeader("cache-control", "no-store");
-    res.end(JSON.stringify(api.body));
-    return;
-  }
-
-  // Same proxy `parity ios` uses — one implementation of
-  // "strip X-Frame-Options and CSP", not two.
-  if (path === "/proxy") {
-    const target = url.searchParams.get("url");
-    if (!target) {
-      res.statusCode = 400;
-      res.end("missing ?url=");
-      return;
-    }
-    return proxyRequest(req, res, target, {
-      forceMobile: url.searchParams.get("viewport") === "mobile",
-    });
-  }
-
-  if (path === "/" || path === "/index.html") {
-    res.statusCode = 200;
-    res.setHeader("content-type", "text/html; charset=utf-8");
-    res.setHeader("cache-control", "no-store");
-    res.end(COCKPIT_HTML);
-    return;
-  }
-
-  res.statusCode = 404;
-  res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ error: `no route ${path}` }));
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -297,7 +229,7 @@ async function jsonBody(
   }
 }
 
-/** The overview's reads and the plan decisions a person makes in the UI. */
+/** Settings, the re-index job, and the plan decisions a person makes in the UI. */
 async function actions(
   req: IncomingMessage,
   res: ServerResponse,
@@ -329,28 +261,8 @@ async function actions(
       return json(res, 400, { error: (err as Error).message });
     }
   }
-  if (path === "/api/overview" && req.method === "GET") {
-    const o = migrationOverview(ctx.planDir);
-    return o
-      ? json(res, 200, o)
-      : json(res, 404, { error: "no migration.json or plan in this dir" });
-  }
   if (path === "/api/jobs/reindex" && req.method === "GET")
     return json(res, 200, lastJob(ctx.planDir, "reindex"));
-  const q = new URL(req.url ?? "/", "http://x").searchParams;
-  if (path === "/api/plan/component" && req.method === "GET") {
-    const c = componentDetail(ctx.planDir, q.get("name") ?? "");
-    return c ? json(res, 200, c) : json(res, 404, { error: `no component "${q.get("name")}"` });
-  }
-  if (path === "/api/plan/component/shot" && req.method === "GET") {
-    const buf = componentShot(ctx.planDir, q.get("name") ?? "");
-    if (!buf) return json(res, 404, { error: "no captured screenshot" });
-    res.statusCode = 200;
-    res.setHeader("content-type", "image/png");
-    res.setHeader("cache-control", "no-store");
-    res.end(buf);
-    return;
-  }
   if (req.method !== "POST") return json(res, 405, { error: "POST only" });
   const body = await jsonBody(req, res);
   if (!body) return;

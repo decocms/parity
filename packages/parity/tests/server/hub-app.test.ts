@@ -190,7 +190,8 @@ describe("parity hub serves the cockpit app", () => {
     it("answers the read routes the app calls", async () => {
       const url = await start();
       const get = async (p: string) => (await fetch(`${url}${p}`, { headers: bearer })).json();
-      expect(await get("/api/context")).toEqual({ prodUrl: prod.origin, candUrl: cand.origin, hasPlan: false });
+      // `writes: false` is what keeps every plan-write control out of the hub's app.
+      expect(await get("/api/context")).toEqual({ prodUrl: prod.origin, candUrl: cand.origin, hasPlan: false, writes: false });
       expect((await get("/api/state")).phase).toBe("fix");
       expect(await get("/api/events")).toHaveLength(1);
       expect(await get("/api/embeddable?url=x")).toEqual({ embed: false });
@@ -285,6 +286,79 @@ describe("parity hub serves the cockpit app", () => {
       });
       expect(JSON.stringify(await r.json())).toContain("hub-shots");
       expect(existsSync(join(dir, "inbox.jsonl"))).toBe(false);
+    });
+  });
+
+  // `parity cockpit` is this server with `writes` on the source: same app, same reads, plus the
+  // cockpit's write routes and the legacy page, on loopback only.
+  describe("served as parity cockpit (writes on)", () => {
+    const plan = () =>
+      writeFileSync(
+        join(dir, "migration-plan.json"),
+        JSON.stringify({
+          url: prod.origin,
+          timestamp: "2026-01-01T00:00:00Z",
+          source: { kind: "deco-fresh" },
+          target: { name: "tanstack-deco" },
+          pages: [{ path: "/", kind: "home", status: "pending", components: ["Header"] }],
+          components: [{ name: "Header", scope: "global", status: "pending" }],
+        }),
+      );
+    const cockpit = async (host?: string) => {
+      handle = await startHub({
+        host,
+        port: 0,
+        uiDir: ui,
+        migrations: [{ id: "default", dir, prodUrl: prod.origin, candUrl: cand.origin, writes: true }],
+      });
+      return handle.url;
+    };
+    const json = { "content-type": "application/json" };
+
+    it("refuses a non-loopback bind, token or not", async () => {
+      await expect(cockpit("0.0.0.0")).rejects.toThrow(/loopback only/);
+      await expect(
+        startHub({ host: "0.0.0.0", token: TOKEN, port: 0, uiDir: ui, migrations: [{ id: "default", dir, writes: true }] }),
+      ).rejects.toThrow(/loopback only/);
+    });
+
+    it("serves the same app, says writes in /api/context, and links the legacy page", async () => {
+      const url = await cockpit();
+      expect(await (await fetch(`${url}/`)).text()).toContain("COCKPIT-APP");
+      const ctx = await (await fetch(`${url}/api/context`)).json();
+      expect(ctx).toMatchObject({ writes: true, legacy: "/legacy", planDir: dir });
+      const legacy = await fetch(`${url}/legacy`);
+      expect(await legacy.text()).toContain("<title>parity cockpit</title>");
+      expect(legacy.headers.get("content-security-policy")).toContain("frame-src 'self'");
+    });
+
+    it("sets a component status through the same write the CLI uses, and emits the event", async () => {
+      plan();
+      const url = await cockpit();
+      const r = await fetch(`${url}/api/plan/component`, {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ name: "Header", status: "as-is", note: "prod's spacing is a known bug" }),
+      });
+      expect(r.status).toBe(200);
+      const saved = JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
+      expect(saved.components[0].status).toBe("as-is");
+      expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toContain('"to":"as-is"');
+      // The hub's read routes still answer on the same server.
+      const comps = await (await fetch(`${url}/api/components`)).json();
+      expect(comps[0]).toMatchObject({ name: "Header", status: "as-is" });
+    });
+
+    it("refuses a cross-origin write", async () => {
+      plan();
+      const url = await cockpit();
+      const r = await fetch(`${url}/api/plan/component`, {
+        method: "POST",
+        headers: { ...json, origin: "http://evil.example" },
+        body: JSON.stringify({ name: "Header", status: "done" }),
+      });
+      expect(r.status).toBe(403);
+      expect(JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8")).components[0].status).toBe("pending");
     });
   });
 });

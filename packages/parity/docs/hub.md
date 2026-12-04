@@ -9,14 +9,18 @@ parity hub --dir <target>/.parity --host 0.0.0.0 --port 4400
 One server, two faces:
 
 - **`/`** — the `packages/cockpit` React app (built into `dist/cockpit` by the parity build and
-  shipped in the npm package). It was written for the local cockpit, so the hub answers only
-  its **read** routes (`/api/context|state|plan|board|page|components|overview|events|bench*`,
+  shipped in the npm package). It is the same app `parity cockpit` serves — one server, one UI;
+  the cockpit is this server with the writes on and bound to loopback (see
+  [cockpit.md](./cockpit.md)). The hub answers only
+  the **read** routes (`/api/context|state|plan|board|page|components|overview|events|bench*`,
   `/api/plan/component`, the SSE at `/events`) and the compare panes' `/proxy`. The SSE sends each
   event with `id: <seq>` (its line number in `events.jsonl`, also on every `/api/events` row) and
   replays from `?since=<seq>` or the `Last-Event-ID` a reconnect sends, so neither a reconnect nor
   the gap between the backfill and the stream opening drops events. Everything that
   would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
-  `/api/reindex`, `/api/settings`, PRs — answers 404. `--prod` / `--cand` give the panes their
+  `/api/reindex`, `/api/settings`, PRs, `/legacy` — answers 404, and `/api/context` says
+  `writes: false`, so the app renders none of the controls that would call them (the card's
+  *Decisão* section is the one today). `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).
   Screens (bottom tabs on a phone): **Overview** (a STOPPED / PAUSED / STALE banner with the
   `loop-stop` reason; "Where the run is": setup phases as a line only while the run is in
@@ -54,7 +58,8 @@ One server, two faces:
 - **Navigation.** From 768 px the screens sit in a left sidebar in two groups — *Migração*
   (Visão geral, Sessões, Quadro, Lado a lado, Tarefas, Atividade) and *Sistema* (Uso de LLM) — with
   live counts: subagents running on Sessões, open questions on Visão geral. A phone keeps the bottom
-  tabs (all seven, same badges).
+  tabs (all seven, same badges). Under `parity cockpit` a third group, *Legado*, links the
+  pre-React page at `/legacy`; the hub's context carries no `legacy` path, so the group is absent.
 - **Sessões** (`GET /api/sessions`, `SESSIONS`, folded by `src/hub/sessions.ts`). Left rail
   (`lg:grid-cols-[18rem_1fr]`): every agent in the log grouped by role — orchestrator, porter, fixer,
   triager, runner, other, and *system* for halts, usage-limit pauses, resumes and restarts — each
@@ -293,7 +298,8 @@ page it returns is served **under the hub**, not at the site's address:
 ## Security
 
 - Loopback with no token is open (same trust as `parity cockpit`). **Any other `--host`
-  refuses to start without `--token` / `PARITY_HUB_TOKEN`.**
+  refuses to start without `--token` / `PARITY_HUB_TOKEN`.** A source with the cockpit's writes on
+  refuses any non-loopback host, token or not.
 - Web: `?token=` once, then an `HttpOnly; SameSite=Strict` cookie holding a hash of the
   token. MCP: `Authorization: Bearer <token>`. Comparison is constant-time.
 - No CORS headers, ever. A request with an `Origin` that is not the hub's own host is

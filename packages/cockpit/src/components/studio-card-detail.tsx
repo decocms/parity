@@ -14,7 +14,8 @@ import { PR_CLS, PR_WORD } from "../lib/studio-board.ts";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
 import { Skeleton, StatusChip } from "./hub-parts.tsx";
 import { DesignImage } from "./design-pane.tsx";
-import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, loadCard, shotUrl, takeShot, tool } from "../lib/hub.ts";
+import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, contextOnce, loadCard, setComponentStatus, shotUrl, takeShot, tool } from "../lib/hub.ts";
+import { COMPONENT_COLUMNS } from "../lib/fold.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">{S.card.notMeasured}</span>;
 
@@ -116,6 +117,42 @@ function ProdCand({ c, prodUrl, candUrl, onSide }: { c: CardDetail; prodUrl: str
         <Button size="xs" variant="outline" disabled={!prodUrl || !candUrl || shot.state === "taking"} onClick={capture}>Capturar os dois lados</Button>
         <Button size="xs" variant="outline" onClick={onSide}>Abrir lado a lado</Button>
       </div>
+    </div>
+  );
+}
+
+/** Statuses that accept a divergence instead of fixing it: the reason is what keeps it reviewable later. */
+const NEEDS_REASON = new Set(["as-is", "upgrade", "vanished"]);
+
+/**
+ * The owner's decision on a component (status, as-is / upgrade with the reason). Rendered only when
+ * the server says it takes writes (`parity cockpit`); the read-only hub never shows it.
+ */
+function Decision({ c, onSaved }: { c: CardDetail; onSaved: () => void }) {
+  const [status, setStatus] = useState(c.status);
+  const [note, setNote] = useState("");
+  const [state, setState] = useState<{ s: "idle" | "saving" | "saved" } | { s: "failed"; error: string }>({ s: "idle" });
+  const needsReason = NEEDS_REASON.has(status) && !note.trim();
+  async function save() {
+    setState({ s: "saving" });
+    const r = await setComponentStatus(c.name, status, note.trim() || undefined);
+    if ("error" in r) return setState({ s: "failed", error: r.error });
+    setState({ s: "saved" });
+    setNote("");
+    onSaved();
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={status} onChange={(e) => { setStatus(e.target.value); setState({ s: "idle" }); }} aria-label="Status" className="h-8 rounded-lg border border-input bg-background px-2 text-xs">
+          {COMPONENT_COLUMNS.map((s) => <option key={s} value={s}>{statusWord(s)}</option>)}
+        </select>
+        <Button size="xs" disabled={(status === c.status && !note.trim()) || needsReason || state.s === "saving"} onClick={save}>Salvar</Button>
+        {state.s === "saved" && <span className="text-xs text-tone-ok">salvo no plano</span>}
+        {state.s === "failed" && <span className="text-xs text-tone-bad">{state.error}</span>}
+      </div>
+      <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder={NEEDS_REASON.has(status) ? "Motivo (obrigatório): por que essa diferença não é um defeito" : "Nota (opcional)"} aria-label="Motivo" className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-xs" />
+      <p className="text-xs text-muted-foreground">Grava em migration-plan.json pelo mesmo caminho de <code>parity plan set-status</code>; o orquestrador lê esse status.</p>
     </div>
   );
 }
@@ -344,6 +381,8 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
   const [c, setC] = useState<CardDetail | null | "missing">(null);
   const [copied, setCopied] = useState(false);
   const reload = () => void loadCard(name).then((r) => setC(r ?? "missing"));
+  const [writes, setWrites] = useState(false);
+  useEffect(() => void contextOnce().then((x) => setWrites(x?.writes === true)), []);
   useEffect(() => {
     setC(null);
     reload();
@@ -429,6 +468,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
               <>
                 <Collapsible title="Produção × candidata"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} /></Collapsible>
                 <Collapsible title="O que está errado"><Wrong c={c} /></Collapsible>
+                {writes && <Collapsible title="Decisão" right="status · as-is · upgrade"><Decision key={c.status} c={c} onSaved={() => { reload(); onChanged(); }} /></Collapsible>}
                 <Collapsible title="Conversa e histórico" right={`${c.thread.length} comentário(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>
               </>
             )}
