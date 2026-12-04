@@ -1,12 +1,7 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import {
-  addLesson,
-  isLive,
-  readLessons,
-  retireLesson,
-  withdrawEvidence,
-} from "../learned/lessons.ts";
+import { addLesson, isLive, retireLesson, withdrawEvidence } from "../learned/lessons.ts";
+import { draftKnowledge, mergedLessons, promoteLessons } from "../learned/shared-lessons.ts";
 
 /**
  * `parity lesson add|list|retire|withdraw` — the CLI face of `src/learned/lessons.ts`. `list`
@@ -31,8 +26,7 @@ export function lessonAddCommand(opts: {
 }
 
 export function lessonListCommand(opts: { dir: string; all?: boolean; json?: boolean }): number {
-  const all = readLessons(resolve(opts.dir));
-  const ls = opts.all ? all : all.filter((l) => l.status === "active");
+  const ls = mergedLessons(resolve(opts.dir), opts.all);
   if (opts.json) {
     console.log(JSON.stringify(ls, null, 2));
     return 0;
@@ -53,7 +47,8 @@ export function lessonListCommand(opts: { dir: string; all?: boolean; json?: boo
       l.status === "retired"
         ? chalk.yellow(`retired: ${l.retiredReason ?? "?"}`)
         : chalk.dim(`evidence: ${live.map((e) => `${e.run}:${e.ref}`).join(", ")}`);
-    console.log(`${l.id}  when ${l.cue} → ${l.action}\n    ${tail}`);
+    const id = l.from === "local" ? l.id : `${l.id} [${l.from}]`;
+    console.log(`${id}  when ${l.cue} → ${l.action}\n    ${tail}`);
   }
   return 0;
 }
@@ -71,5 +66,42 @@ export function lessonWithdrawCommand(ref: string, opts: { dir: string; reason: 
   if (!withdrawn) return fail(`no live evidence cites ${ref}`);
   const tail = retired.length ? chalk.yellow(`retired ${retired.join(", ")}`) : "no lesson retired";
   console.log(`withdrew ${withdrawn} evidence row(s) citing ${ref}; ${tail}`);
+  return 0;
+}
+
+export function lessonPromoteCommand(opts: { dir: string }): number {
+  const r = promoteLessons(resolve(opts.dir));
+  // No home is the default, not an error: the orchestrator runs this at `done` unconditionally.
+  if (!r.ok && r.reason === "no-home") {
+    console.log(
+      "no shared lessons home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome); nothing promoted",
+    );
+    return 0;
+  }
+  if (!r.ok)
+    return fail("migration.json has no source.kind / target.name yet: the stack is unknown");
+  console.log(
+    `promoted to ${r.path} as ${r.origin}: ${r.added} new, ${r.merged} merged, ${r.rows} evidence row(s)`,
+  );
+  return 0;
+}
+
+export function lessonDraftKnowledgeCommand(opts: {
+  dir: string;
+  min: string;
+  redact?: string;
+}): number {
+  const min = Number(opts.min);
+  if (!Number.isInteger(min) || min < 1)
+    return fail(`--min must be a positive integer, got ${opts.min}`);
+  const r = draftKnowledge(resolve(opts.dir), { min, redact: opts.redact?.split(",") });
+  if (!r.ok)
+    return fail("no shared lessons home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome)");
+  // An empty draft must not read as one: exit 2, the same "nothing to report" as `knowledge gaps`.
+  if (!r.count) {
+    console.error(`no shared lesson is seen in ${min}+ migrations`);
+    return 2;
+  }
+  console.log(r.markdown);
   return 0;
 }

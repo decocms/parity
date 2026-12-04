@@ -81,7 +81,9 @@ import { journeyCommand } from "./commands/journey.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
 import {
   lessonAddCommand,
+  lessonDraftKnowledgeCommand,
   lessonListCommand,
+  lessonPromoteCommand,
   lessonRetireCommand,
   lessonWithdrawCommand,
 } from "./commands/lesson.ts";
@@ -1354,7 +1356,7 @@ program
 program
   .command("lesson")
   .description(
-    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. See docs/lessons.md.",
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. See docs/lessons.md.",
   )
   .addCommand(
     new Command("add")
@@ -1398,6 +1400,28 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((ref, opts) => {
         process.exit(lessonWithdrawCommand(ref, opts));
+      }),
+  )
+  .addCommand(
+    new Command("promote")
+      .description(
+        "Merge active lessons with live evidence into the shared home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome), keyed by source → target stack. A no-op with no home.",
+      )
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonPromoteCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("draft-knowledge")
+      .description(
+        "Print a markdown draft of shared lessons seen in >= N migrations, evidence dropped and URLs/hosts/emails stripped, for a person to review into skills/knowledge/. Never writes. Exits 2 when nothing qualifies.",
+      )
+      .option("--min <n>", "Minimum distinct migrations", "3")
+      .option("--redact <terms>", "Comma-separated terms (client names) to replace with <client>")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonDraftKnowledgeCommand(opts));
       }),
   );
 

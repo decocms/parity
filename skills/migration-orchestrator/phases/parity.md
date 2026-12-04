@@ -370,3 +370,6 @@ before the human cutover is done". The orchestrator never does the cutover itsel
 5. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
    Otherwise stay in `go-live` (the phase id) and say which: "ready, waiting for the owner" or
    "not ready: N items" (the failing ids).
+6. **Share lessons.** On entering `done`, via `runner`: `parity lesson promote --dir
+   <target.dir>/.parity`. With no shared home configured it prints so and writes nothing; it is
+   not a question (`docs/lessons.md`).
