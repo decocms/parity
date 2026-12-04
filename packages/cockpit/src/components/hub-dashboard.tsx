@@ -8,7 +8,7 @@ import { GoLive } from "./hub-golive.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
-import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, pendingTasks } from "../lib/hub.ts";
+import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
@@ -102,8 +102,10 @@ function Sparkline({ pts }: { pts: number[] }) {
   );
 }
 
-function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onComponents }: {
+function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onComponents, usage, onUsage }: {
   onComponents?: (notSeen?: boolean) => void;
+  usage: UsageSummary | null;
+  onUsage?: () => void;
   hub: HubOverview;
   scores: RoundPoint[];
   measure: ComponentMeasure;
@@ -123,8 +125,10 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
   const pend = pendingTasks(hub.counts.tasks);
   const taskLine = Object.entries(hub.counts.tasks).filter(([k, v]) => v > 0 && k !== "done" && k !== "dropped").map(([k, v]) => `${v} ${k}`).join(" · ");
   const names = [...new Set(hub.agents.map((a) => agentName(a.agent)))];
+  const findings = hub.counts.findings;
+  const nFindings = findings ? Object.values(findings).reduce((a, b) => a + b, 0) : null;
   return (
-    <div className="col-span-12 grid grid-cols-4 gap-3 xl:grid-cols-8">
+    <div className="col-span-12 grid grid-cols-5 gap-3 2xl:grid-cols-10">
       <Tile label={S.tile.runState} ring={t.ring}>
         <div className="flex items-center gap-2">
           <StatusDot status={status} active={hub.agents.length > 0} size="size-3" />
@@ -156,8 +160,8 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
         )}
       </Tile>
       <Tile label={S.tile.pages}>
-        <Big><Num value={pagesTotal ? (pDone / pagesTotal) * 100 : 0} />%</Big>
-        <Sub>{pDone} {S.sub.done} · {pagesBy.code ?? 0} {S.sub.inCode} · {pRest} {S.sub.left}</Sub>
+        <Big>{pagesTotal ? <><Num value={(pDone / pagesTotal) * 100} />%</> : "—"}</Big>
+        <Sub>{pagesTotal ? <>{pDone} {S.sub.done} · {pagesBy.code ?? 0} {S.sub.inCode} · {pRest} {S.sub.left}</> : S.usage.noData}</Sub>
         <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "prontas" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "em código" }, { n: pRest, cls: "bg-border", label: "faltam" }]} />
       </Tile>
       <Tile label={S.tile.waiting} onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
@@ -169,6 +173,14 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
         <Sub>{taskLine || S.sub.noneOpen}</Sub>
         <Sub><Tip tip={S.tip.queue}>{hub.counts.queue} {S.sub.queue}</Tip></Sub>
       </Tile>
+      <Tile label={S.tile.findings} tip={S.tip.queue}>
+        <Big>{nFindings === null ? "—" : <Num value={nFindings} />}</Big>
+        <Sub>{findings ? Object.entries(findings).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · ") || S.sub.noneOpen : S.usage.noData}</Sub>
+      </Tile>
+      <Tile label={S.tile.llm} tip={S.usage.scope} onClick={onUsage}>
+        <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
+        <Sub>{usage?.calls ? <>{usage.costUsd == null ? S.usage.costUnmeasured : fmtUsd(usage.costUsd)} · {usage.calls} {S.usage.calls.toLowerCase()}</> : S.usage.noData}</Sub>
+      </Tile>
       <Tile label={S.tile.agents}>
         <Big><Num value={hub.agents.length} /></Big>
         <Sub>{names.join(", ") || S.sub.noneRunning}</Sub>
@@ -179,6 +191,75 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
 }
 
 // ── charts (inline SVG; the cockpit has no chart lib) ───────────────────────────────────────────
+
+const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
+
+/** One bar per UTC day with a call. A day whose calls reported no tokens is a dashed stub, not a zero bar. */
+function TokenBars({ days }: { days: UsageSummary["days"] }) {
+  if (!days.length) return <Empty>{S.usage.notMeasured}</Empty>;
+  const shown = days.slice(-30);
+  const max = Math.max(1, ...shown.map((d) => d.tokens ?? 0));
+  return (
+    <div className="flex h-40 items-end gap-1" role="img" aria-label={shown.map((d) => `${d.day}: ${d.tokens ?? S.usage.noData}`).join(", ")}>
+      {shown.map((d) => (
+        <div key={d.day} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${d.day} · ${d.tokens == null ? S.usage.noData : `${fmtTokens(d.tokens)} tokens`} · ${d.calls}×${d.costUsd == null ? "" : ` · ${fmtUsd(d.costUsd)}`}`}>
+          {d.tokens == null ? (
+            <div className="h-2 w-full max-w-10 rounded-sm border border-dashed border-muted-foreground/50" />
+          ) : (
+            <div className="w-full max-w-10 rounded-sm bg-primary" style={{ height: `${Math.max(2, (d.tokens / max) * 128)}px` }} />
+          )}
+          <span className="truncate text-[10px] text-muted-foreground">{d.day.slice(5)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** System > Usage: the CLI's LLM ledger, totals over the daily bars and the per-feature table. */
+export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
+  const none = !usage?.calls;
+  return (
+    <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
+      <p className="text-xs text-muted-foreground">{S.usage.scope}</p>
+      <div className="grid grid-cols-3 gap-3">
+        <Tile label={S.usage.tokens}>
+          <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
+          <Sub>{none ? S.usage.noData : usage?.unmeasured ? S.usage.unmeasured(usage.unmeasured) : `${fmtTokens(usage?.input ?? 0)} in · ${fmtTokens(usage?.output ?? 0)} out`}</Sub>
+        </Tile>
+        <Tile label={S.usage.cost}>
+          <Big>{usage?.costUsd == null ? "—" : fmtUsd(usage.costUsd)}</Big>
+          <Sub>{usage?.costUsd == null ? S.usage.noData : ""}</Sub>
+        </Tile>
+        <Tile label={S.usage.calls}>
+          <Big>{none ? "—" : usage?.calls}</Big>
+          <Sub>{none ? S.usage.noData : S.usage.errors(usage?.errors ?? 0)}</Sub>
+        </Tile>
+      </div>
+      <Section title={S.usage.daily}>
+        <TokenBars days={usage?.days ?? []} />
+      </Section>
+      <Section title={S.usage.byFeature}>
+        {usage?.byFeature.length ? (
+          <table className="w-full text-sm">
+            <tbody>
+              {usage.byFeature.map((f) => (
+                <tr key={f.feature} className="border-b border-border last:border-0">
+                  <td className="py-1.5 font-mono text-xs">{f.feature}</td>
+                  <td className="py-1.5 text-right tabular-nums">{f.tokens == null ? "—" : fmtTokens(f.tokens)}</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted-foreground">{f.calls}×</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted-foreground">{f.costUsd == null ? "—" : fmtUsd(f.costUsd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <Empty>{S.usage.notMeasured}</Empty>
+        )}
+      </Section>
+    </div>
+  );
+}
 
 const W = 800;
 const H = 220;
@@ -385,7 +466,9 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
 
 // ── screen ──────────────────────────────────────────────────────────────────────────────────────
 
-export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents, onOpen }: {
+export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents, onOpen, usage, onUsage }: {
+  usage: UsageSummary | null;
+  onUsage?: () => void;
   onOpen?: (link: string) => void;
   onComponents?: (notSeen?: boolean) => void;
   hub: HubOverview | null;
@@ -423,7 +506,12 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
         <WhereSection hub={hub} />
       </div>
 
-      <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} />
+      <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} usage={usage} onUsage={onUsage} />
+      <div className="col-span-12 min-w-0">
+        <Section title={S.usage.daily} right={S.tile.llm}>
+          <TokenBars days={usage?.days ?? []} />
+        </Section>
+      </div>
 
       <div className="col-span-12 min-w-0"><MilestonesPanel data={ms} /></div>
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>

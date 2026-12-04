@@ -100,3 +100,74 @@ export async function recordUsage<T>(
     }
   }
 }
+
+export interface UsageBucket {
+  calls: number;
+  /** input + output + cache tokens of the calls that reported any; null = none of them did. */
+  tokens: number | null;
+  costUsd: number | null;
+}
+export interface UsageSummary extends UsageBucket {
+  errors: number;
+  /** Calls that reported no tokens at all: counted, never folded in as 0. */
+  unmeasured: number;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  /** UTC days, oldest first; only days with a call. */
+  days: Array<UsageBucket & { day: string }>;
+  /** Biggest spender first. */
+  byFeature: Array<UsageBucket & { feature: string }>;
+}
+
+const bucket = (): UsageBucket => ({ calls: 0, tokens: null, costUsd: null });
+const lineTokens = (l: Partial<UsageTokens>) =>
+  [l.input, l.output, l.cacheRead, l.cacheWrite].reduce<number | null>((a, b) => add(a, b), null);
+const fold = (b: UsageBucket, l: Partial<UsageLine>) => {
+  b.calls++;
+  b.tokens = add(b.tokens, lineTokens(l));
+  b.costUsd = add(b.costUsd, l.costUsd);
+};
+const at = <K>(m: Map<K, UsageBucket>, k: K) => {
+  const b = m.get(k) ?? bucket();
+  m.set(k, b);
+  return b;
+};
+
+/**
+ * The ledger aggregated for the hub. An empty ledger answers `calls: 0` with every total null: the
+ * screen prints "not measured", never a zero that reads as "spent nothing".
+ */
+export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
+  const sum: UsageSummary = {
+    ...bucket(),
+    errors: 0,
+    unmeasured: 0,
+    input: null,
+    output: null,
+    cacheRead: null,
+    cacheWrite: null,
+    days: [],
+    byFeature: [],
+  };
+  const days = new Map<string, UsageBucket>();
+  const feats = new Map<string, UsageBucket>();
+  for (const l of lines) {
+    if (typeof l.ts !== "string") continue;
+    fold(sum, l);
+    if (l.outcome === "error") sum.errors++;
+    if (lineTokens(l) === null) sum.unmeasured++;
+    sum.input = add(sum.input, l.input);
+    sum.output = add(sum.output, l.output);
+    sum.cacheRead = add(sum.cacheRead, l.cacheRead);
+    sum.cacheWrite = add(sum.cacheWrite, l.cacheWrite);
+    fold(at(days, l.ts.slice(0, 10)), l);
+    fold(at(feats, l.feature || "unknown"), l);
+  }
+  sum.days = [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, b]) => ({ day, ...b }));
+  sum.byFeature = [...feats]
+    .map(([feature, b]) => ({ feature, ...b }))
+    .sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1));
+  return sum;
+}

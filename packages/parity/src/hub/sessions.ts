@@ -1,0 +1,177 @@
+/**
+ * The Sessions view: every agent the log knows about, grouped by role, each with its own slice of
+ * events.jsonl. Pure (events in, view out) so the honesty rules are testable:
+ *  - an agent is `running` only by the same rule the run overview and the Stop hook use
+ *    (`liveRule`); an unmatched start from a dead session is `lost`, never running;
+ *  - the main session has no `agent-start` of its own, so the orchestrator is one synthetic entry
+ *    built from the events that carry no `agent`;
+ *  - halts, usage-limit pauses and resumes are the `system` entry, not anybody's agent;
+ *  - `running: 0` with entries is "nothing running"; no entries at all is "nothing ever ran". The
+ *    view says both apart and the screen prints them apart.
+ */
+import type { MigrationEvent } from "../events.ts";
+import { openHalts } from "../halts.ts";
+import { type Run, pairRuns } from "../timeline/compute.ts";
+import { NOISE_TYPES, liveRule, runState } from "./data.ts";
+
+export const ROLES = [
+  "orchestrator",
+  "porter",
+  "fixer",
+  "triager",
+  "runner",
+  "other",
+  "system",
+] as const;
+export type Role = (typeof ROLES)[number];
+
+export interface SessionEntry {
+  key: string;
+  agent: string;
+  role: Role;
+  state: "running" | "finished" | "lost" | "halted";
+  task: string;
+  page?: string;
+  component?: string;
+  card?: string;
+  round?: number;
+  startedAt: string;
+  stoppedAt?: string;
+  ageMin: number;
+  ok?: boolean;
+  /** The transcript the hook recorded (the subagent's own when SubagentStop gave one). A path, never read here. */
+  transcript?: string;
+  /** This entry's events, oldest first, capped at TIMELINE. */
+  timeline: MigrationEvent[];
+}
+
+export interface SessionsView {
+  running: number;
+  total: number;
+  /** Non-empty groups only, in ROLES order. */
+  groups: Array<{ role: Role; entries: SessionEntry[] }>;
+}
+
+const TIMELINE = 100;
+const MAX_RUNS = 200;
+const LIFECYCLE = new Set(["agent-start", "agent-stop", "agent-backgrounded", "agent-orphaned"]);
+const SYSTEM = new Set([
+  "halt-start",
+  "halt-end",
+  "paused",
+  "resumed",
+  "resume-gave-up",
+  "resume-failed",
+  "resume-skipped",
+  "loop-stop",
+  "run-parked",
+  "stalled",
+  "stale-background",
+  "restart",
+  "session-restart",
+  "context-restart",
+]);
+
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+const iso = (ms: number) => new Date(ms).toISOString();
+const roleOf = (agent: string): Role => {
+  const k = agent.split(":").pop() ?? agent;
+  return (ROLES as readonly string[]).includes(k) && k !== "system" ? (k as Role) : "other";
+};
+
+export function sessionsView(events: MigrationEvent[], now = Date.now()): SessionsView {
+  const { runs } = pairRuns(events);
+  const live = liveRule(events, now);
+  const status = runState(events, now).status;
+  const entries: SessionEntry[] = [];
+
+  for (const r of runs.slice(-MAX_RUNS)) {
+    const end = r.stopMs ?? now;
+    const ids = new Set([r.id, r.agentId].filter(Boolean));
+    // ponytail: non-lifecycle events are attributed by agent name inside the run's window, so two
+    // concurrent agents of one type share them; key on a dispatch id once events carry one.
+    const mine = events.filter((e) => {
+      if (ids.has(str(e.id)) || ids.has(str(e.agentId))) return true;
+      if (LIFECYCLE.has(e.type) || e.agent !== r.agent) return false;
+      const t = Date.parse(e.ts);
+      return t >= r.startMs && t <= end;
+    });
+    const stop = [...mine].reverse().find((e) => e.type === "agent-stop");
+    entries.push({
+      key: r.key,
+      agent: r.agent,
+      role: roleOf(r.agent),
+      state: r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost",
+      task: r.task,
+      page: r.page,
+      component: r.component,
+      card: r.card,
+      round: r.round,
+      startedAt: iso(r.startMs),
+      stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
+      ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
+      ok: r.ok,
+      transcript:
+        str(stop?.agentTranscript) ?? str(mine.find((e) => e.type === "agent-start")?.transcript),
+      timeline: mine.slice(-TIMELINE),
+    });
+  }
+
+  const own = events.filter(
+    (e) => typeof e.agent !== "string" && !SYSTEM.has(e.type) && !NOISE_TYPES.has(e.type),
+  );
+  if (own.length) {
+    const first = own[0] as MigrationEvent;
+    const phase = str([...own].reverse().find((e) => e.type === "phase-change")?.phase);
+    const startMs = Date.parse(first.ts);
+    entries.push({
+      key: "orchestrator",
+      agent: "orchestrator",
+      role: "orchestrator",
+      state:
+        status === "running" || status === "waiting"
+          ? "running"
+          : status === "paused"
+            ? "halted"
+            : "finished",
+      task: phase ? `phase: ${phase}` : "",
+      startedAt: first.ts,
+      ageMin: Math.max(0, Math.round((now - startMs) / 60000)),
+      timeline: own.slice(-TIMELINE),
+    });
+  }
+
+  const sys = events.filter((e) => SYSTEM.has(e.type));
+  if (sys.length) {
+    const halts = openHalts(events);
+    const first = sys[0] as MigrationEvent;
+    entries.push({
+      key: "system",
+      agent: "system",
+      role: "system",
+      state: halts.length || status === "paused" ? "halted" : "finished",
+      task: halts.length
+        ? halts.map((h) => h.reason).join(", ")
+        : (sys.at(-1) as MigrationEvent).type,
+      startedAt: first.ts,
+      ageMin: Math.max(0, Math.round((now - Date.parse(first.ts)) / 60000)),
+      timeline: sys.slice(-TIMELINE),
+    });
+  }
+
+  const rank = (e: SessionEntry) => (e.state === "running" ? 0 : e.state === "halted" ? 1 : 2);
+  const groups = ROLES.map((role) => ({
+    role,
+    entries: entries
+      .filter((e) => e.role === role)
+      .sort((a, b) => rank(a) - rank(b) || b.startedAt.localeCompare(a.startedAt)),
+  })).filter((g) => g.entries.length);
+  return {
+    // The orchestrator counts only as itself working; a subagent in flight is what "running" means here.
+    running: entries.filter(
+      (e) => e.state === "running" && e.role !== "orchestrator" && e.role !== "system",
+    ).length,
+    total: entries.length,
+    groups,
+  };
+}

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type UsageLine, noteUsage, recordUsage, usageLogPath } from "../../src/llm/usage.ts";
+import { type UsageLine, noteUsage, recordUsage, summarizeUsage, usageLogPath } from "../../src/llm/usage.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const meta = { kind: "tool" as const, feature: "triage", provider: "anthropic", model: "m" };
@@ -79,5 +79,42 @@ describe("llm usage ledger", () => {
     } finally {
       process.chdir(cwd);
     }
+  });
+});
+
+describe("summarizeUsage", () => {
+  it("an empty ledger is not measured: zero calls, every total null", () => {
+    const s = summarizeUsage([]);
+    expect(s.calls).toBe(0);
+    expect(s.tokens).toBeNull();
+    expect(s.costUsd).toBeNull();
+    expect(s.days).toEqual([]);
+  });
+
+  it("calls that reported no tokens are counted, not folded in as 0", () => {
+    const s = summarizeUsage([
+      { ts: "2026-12-01T10:00:00Z", feature: "triage", input: null, output: null, costUsd: null, outcome: "error" },
+    ]);
+    expect(s.calls).toBe(1);
+    expect(s.unmeasured).toBe(1);
+    expect(s.errors).toBe(1);
+    expect(s.tokens).toBeNull();
+  });
+
+  it("sums by UTC day and by feature, biggest spender first", () => {
+    const s = summarizeUsage([
+      { ts: "2026-12-01T10:00:00Z", feature: "triage", input: 100, output: 10, cacheRead: 5, costUsd: 0.5 },
+      { ts: "2026-12-02T23:59:00Z", feature: "card", input: 1000, output: 50 },
+      { ts: "2026-12-02T01:00:00Z", feature: "triage", input: 1, output: 1, costUsd: null },
+    ]);
+    expect(s.days.length).toBeGreaterThan(0); // floor
+    expect(s.days.map((d) => [d.day, d.tokens, d.calls])).toEqual([
+      ["2026-12-01", 115, 1],
+      ["2026-12-02", 1052, 2],
+    ]);
+    expect(s.byFeature.map((f) => f.feature)).toEqual(["card", "triage"]);
+    expect(s.tokens).toBe(1167);
+    expect(s.costUsd).toBe(0.5);
+    expect(s.unmeasured).toBe(0);
   });
 });

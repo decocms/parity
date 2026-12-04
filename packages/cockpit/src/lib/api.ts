@@ -25,8 +25,14 @@ export interface Source {
    * so nothing between the backfill and the stream opening is lost). The bridge has no stream
    * (returns a no-op): the app polls `/api/events`.
    */
-  subscribe(onEvent: (e: { ts: string; type: string; seq?: number; [k: string]: unknown }) => void, since?: number): () => void;
+  subscribe(
+    onEvent: (e: { ts: string; type: string; seq?: number; [k: string]: unknown }) => void,
+    since?: number,
+    onStatus?: (s: StreamStatus) => void,
+  ): () => void;
 }
+/** `live`: the stream is open. `reconnecting`: it dropped and EventSource is retrying. `polling`: no stream (the bridge). */
+export type StreamStatus = "live" | "reconnecting" | "polling";
 
 /** The app is served at `/` (one migration) or under `/m/<id>/` (several). */
 export const httpBase = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
@@ -63,10 +69,16 @@ export const httpSource: Source = {
       return { isError: true, text: (err as Error).message };
     }
   },
-  subscribe(onEvent, since) {
-    if (typeof EventSource === "undefined") return () => {};
+  subscribe(onEvent, since, onStatus) {
+    if (typeof EventSource === "undefined") {
+      onStatus?.("polling");
+      return () => {};
+    }
     // EventSource resends the last `id:` as Last-Event-ID on its own reconnects; `since` covers the first open.
     const es = new EventSource(`${httpBase()}/events${since ? `?since=${since}` : ""}`);
+    es.onopen = () => onStatus?.("live");
+    // EventSource retries by itself after an error; the pill says so until onopen fires again.
+    es.onerror = () => onStatus?.("reconnecting");
     es.onmessage = (m) => {
       try {
         // The line on disk carries no seq (readers number lines); the stream sends it as the SSE id.
@@ -94,6 +106,10 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "READINESS", args: {} };
     case "/api/time":
       return { name: "TIME", args: u.searchParams.has("round") ? { round: Number(u.searchParams.get("round")) } : {} };
+    case "/api/sessions":
+      return { name: "SESSIONS", args: {} };
+    case "/api/usage":
+      return { name: "LLM_USAGE", args: {} };
     case "/api/milestones":
       return { name: "MILESTONES", args: {} };
     case "/api/capacity":
@@ -153,7 +169,10 @@ export function bridgeSource(rpc: (method: string, params: unknown) => Promise<u
       return (await raw(path))?.text ?? null;
     },
     call,
-    subscribe: () => () => {},
+    subscribe: (_onEvent, _since, onStatus) => {
+      onStatus?.("polling");
+      return () => {};
+    },
   };
 }
 
