@@ -96,9 +96,9 @@ const limitsFile = (dir) => join(dir, ".limits.json");
 export function readLimits(dir) {
   try {
     const j = JSON.parse(readFileSync(limitsFile(dir), "utf8"));
-    return { limited: j.limited ?? {}, switches: j.switches ?? [] };
+    return { limited: j.limited ?? {}, switches: j.switches ?? [], trips: j.trips ?? {} };
   } catch {
-    return { limited: {}, switches: [] };
+    return { limited: {}, switches: [], trips: {} };
   }
 }
 
@@ -115,6 +115,37 @@ export function markLimited(dir, label, untilMs) {
   const l = readLimits(dir);
   l.limited[label] = new Date(untilMs).toISOString();
   writeLimits(dir, l);
+}
+
+// Circuit breaker for failures that are about the ACCOUNT, not the moment: no
+// credit left, a revoked or invalid token. Retrying such an account fails the
+// same way every time, so the first failure trips it, and because the trip is
+// written to `.limits.json` (the one file every session in the pool reads) the
+// next session skips it without paying for its own failure. A trip is an entry
+// in `limited`, which is all `decide` needs. The cooldown steps 1m -> 5m -> 30m
+// by trip count: a key that was rotated comes back in a minute, one that stays
+// broken stops being probed every round.
+const MIN_MS = 60 * 1000;
+export const TRIP_LADDER_MS = [MIN_MS, 5 * MIN_MS, 30 * MIN_MS];
+
+// The StopFailure `error` kinds that say the account itself is unusable.
+// `rate_limit` is not one: it carries its own reset time (markLimited).
+export const HARD_FAILURES = new Set(["authentication_failed", "billing_error"]);
+
+export function tripAccount(dir, label, now) {
+  const l = readLimits(dir);
+  const prev = l.trips[label];
+  // ponytail: no success signal reaches this file, so the ladder resets on time
+  // instead: a trip more than an hour after the last one starts over at 1m.
+  const n = prev && now - Date.parse(prev.at) < HOUR_MS ? prev.n + 1 : 1;
+  const until = now + TRIP_LADDER_MS[Math.min(n, TRIP_LADDER_MS.length) - 1];
+  l.trips[label] = { n, at: new Date(now).toISOString() };
+  // Never shorten a longer block already there (a usage limit's 5h window).
+  l.limited[label] = new Date(
+    Math.max(until, Date.parse(l.limited[label] ?? "") || 0),
+  ).toISOString();
+  writeLimits(dir, l);
+  return until;
 }
 
 export function recordSwitch(dir, now) {

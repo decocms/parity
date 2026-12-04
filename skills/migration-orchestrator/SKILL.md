@@ -547,7 +547,10 @@ question has nobody to answer it.
 directory of two or more long-lived OAuth token files (one file per label, plus
 an `active` symlink), a usage limit on the running account marks that label
 limited in `.limits.json` (labels and times only) and the run resumes at once on
-the next unlimited label, emitting `token-switched {from, to, limitedUntil}`. Unset,
+the next unlimited label, emitting `token-switched {from, to, limitedUntil}`. An
+account failure (`authentication_failed`, `billing_error`) trips the label on the
+first occurrence, for every session sharing the pool, with a 1m → 5m → 30m
+cooldown by trip count (back to 1m after an hour without a trip). Unset,
 or fewer than two tokens, changes nothing. It applies to the `claude` resume path
 only, not Conductor cloud workspaces, and the variable must be in the environment
 of the Claude Code process itself (the hook inherits it). Using several accounts

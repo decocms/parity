@@ -75,7 +75,7 @@
     ],
     "StopFailure": [
       {
-        "matcher": "rate_limit|overloaded|server_error",
+        "matcher": "rate_limit|overloaded|server_error|authentication_failed|billing_error",
         "hooks": [
           {
             "type": "command",
