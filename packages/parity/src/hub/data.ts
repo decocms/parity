@@ -10,6 +10,7 @@ import { queueOf } from "./queue-overlay.ts";
 import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
+import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { pairRuns, parseEvents } from "../timeline/compute.ts";
@@ -273,49 +274,19 @@ export function runningAgents(events: MigrationEvent[], now = Date.now()) {
 
 // --- questions ------------------------------------------------------------
 
-export interface Question {
-  id: string;
-  status?: string;
-  kind?: string;
-  phase?: string;
-  question?: string;
-  options?: string[];
-  applied?: string;
-  blocks?: string;
-  answer?: string;
-  [k: string]: unknown;
-}
-
-/** Last line per id wins — the file is append-only and an answer is a later line. */
-export function readQuestions(dir: string): Question[] {
-  const byId = new Map<string, Question>();
-  for (const q of readJsonl<Question>(join(dir, "questions.jsonl"))) {
-    if (typeof q.id !== "string") continue;
-    byId.set(q.id, { ...byId.get(q.id), ...q });
-  }
-  return [...byId.values()];
-}
+export { type Question, readQuestions } from "../questions.ts";
 
 const openQuestions = (dir: string) => readQuestions(dir).filter((q) => q.status === "open");
 
+/** The hub's answer: the same validated line `parity question answer` writes, `via: "hub"`. */
 export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
 ): { ok: true } | { ok: false; error: string } {
-  const text = answer.trim();
-  if (!id || !text) return { ok: false, error: "id and answer are required" };
-  if (text.length > 4000) return { ok: false, error: "answer is longer than 4000 characters" };
-  const q = readQuestions(dir).find((x) => x.id === id);
-  if (!q) return { ok: false, error: `no question ${id}` };
-  if (q.status !== "open")
-    return { ok: false, error: `question ${id} is already ${q.status ?? "closed"}` };
-  // Same line `/parity:decide` appends; one JSON line is one write(), so a
-  // concurrent writer cannot interleave inside it.
-  const line = { id, ts: new Date().toISOString(), status: "answered", answer: text, by: "user" };
-  appendFileSync(join(dir, "questions.jsonl"), `${JSON.stringify(line)}\n`);
-  emitEvent(dir, "question-answered", { id });
-  return { ok: true };
+  if (!id || !answer.trim()) return { ok: false, error: "id and answer are required" };
+  const r = answerQuestionLine(dir, id, answer.trim(), { via: "hub" });
+  return r.ok ? { ok: true } : r;
 }
 
 // --- owner tasks ------------------------------------------------------------

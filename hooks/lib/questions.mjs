@@ -6,7 +6,10 @@
 // (or of migration.json) would lose whichever write landed first.
 //
 //   park:   {"id","ts","status":"open","kind","phase","question","options":[],"applied","blocks"}
-//   answer: {"id","ts","status":"answered","answer","by"}
+//   answer: {"id","ts","status":"answered","answer","by","via"}
+//
+// Written only by `parity question add|answer` (packages/parity/src/questions.ts),
+// which validates each line; this reader stays tolerant of older hand-written ones.
 //
 // The current state of an id is its LAST line. `applied` is the default the run
 // went on with, or "blocked" when it could not continue past the question.

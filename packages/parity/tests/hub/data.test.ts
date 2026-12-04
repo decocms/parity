@@ -256,8 +256,14 @@ describe("hub data", () => {
       writeFileSync(join(dir, "questions.jsonl"), `${q("q-1")}\n`);
       expect(answerQuestion(dir, "q-1", "a")).toEqual({ ok: true });
       const last = lines(join(dir, "questions.jsonl")).pop();
-      expect(Object.keys(last).sort()).toEqual(["answer", "by", "id", "status", "ts"]);
-      expect(last).toMatchObject({ id: "q-1", status: "answered", answer: "a", by: "user" });
+      expect(Object.keys(last).sort()).toEqual(["answer", "by", "id", "status", "ts", "via"]);
+      expect(last).toMatchObject({
+        id: "q-1",
+        status: "answered",
+        answer: "a",
+        by: "user",
+        via: "hub",
+      });
       expect(lines(join(dir, "events.jsonl")).pop()).toMatchObject({
         type: "question-answered",
         id: "q-1",

@@ -269,19 +269,22 @@ own heading, **Delegated decisions**, next to **Parked questions** and **Deferre
 ### Parked questions
 
 A parked question goes to `.parity/questions.jsonl` (append-only, in the target repo
-beside `migration.json`) and the run goes on. Append through `runner`, one line, so
-a second session answering another question never overwrites it:
+beside `migration.json`) and the run goes on. Park it through `runner` with the one
+validated writer (never a heredoc: a hand-typed line the hook cannot parse is a
+question nobody will ever answer):
 
 ```
-cat >> <target.dir>/.parity/questions.jsonl <<'EOF'
-{"id":"q-<phase>-<n>","ts":"<iso>","status":"open","kind":"judgement|hard-stop|credential","phase":"<phase>","question":"<one line>","options":["<a>","<b>"],"applied":"<the default the run went on with, or blocked>","blocks":"<what cannot advance until answered>"}
-EOF
+parity question add --dir <target.dir>/.parity --kind judgement|hard-stop|credential \
+  --phase <phase> --question "<one line>" --option "<a>" --option "<b>" \
+  --applied "<the default the run went on with, or blocked>" \
+  --blocks "<what cannot advance until answered>"
 ```
 
-then `parity event question-parked --dir <target.dir>/.parity --data '{"id":"q-…"}'`.
-The user answers with `/parity:decide <id> <answer>` (any time, from any session),
-which appends `{"id","ts","status":"answered","answer","by":"user"}`. The last line
-per id wins. `/parity:status` lists the open ones.
+It prints the id (`q-<phase>-<n>`) and emits `question-parked` itself. The user
+answers with `/parity:decide <id> <answer>` (any time, from any session), which runs
+`parity question answer` and appends `{"id","ts","status":"answered","answer","by","via"}`.
+The last line per id wins. `/parity:status` (or `parity question list --open`) lists
+the open ones.
 
 When nothing is left that parked questions do not block, emit
 `parity event run-parked --dir <target.dir>/.parity --data '{"reason":"parked|hard-stop|blocked"}'`
