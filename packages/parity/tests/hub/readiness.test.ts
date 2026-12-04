@@ -85,6 +85,19 @@ describe("readiness", () => {
     expect(readinessExit(r)).toBe(1);
   });
 
+  it("a newest run that died before writing its verdict reads as unknown, not a crash", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 } });
+    run(dir, "2026-01-01", { verdict: { status: "pass", score: 99 } });
+    // Real migrations leave these behind: report.json written, process killed before the verdict.
+    run(dir, "2026-01-02", { verdict: undefined });
+    const r = readiness(dir);
+    const score = r.items.find((i) => i.id === "score");
+    expect(score?.status).toBe("unknown");
+    expect(score?.detail).toContain("não tem veredito");
+    // and the older run's 99 does not stand in for a measurement that never finished
+    expect(score?.detail).not.toContain("99");
+  });
+
   it("all green is ready", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, source: { kind: "repo" }, queue: [{ id: "c1", title: "t", status: "done", severity: "high" }] });
     run(dir, "2026-01-02");
