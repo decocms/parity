@@ -19,6 +19,7 @@ import {
 } from "../board/studio.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { emitEvent, emitStatusChange } from "../events.ts";
+import { withdrawVerification } from "../learned/lessons.ts";
 import { decidePageKind } from "../migrate/routes.ts";
 import {
   type Board,
@@ -428,6 +429,7 @@ export function planVerifyCommand(
     return 1;
   }
   savePlan(dir, plan);
+  if (verdict === "fail") withdrawVerification(dir, component.name, component.verified?.at ?? "");
   const mark =
     verdict === "pass"
       ? chalk.green("✓")

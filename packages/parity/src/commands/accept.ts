@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
+import { withdrawAccepted } from "../learned/lessons.ts";
 import { ExpectedDivergence } from "../types/schema.ts";
 
 /**
@@ -73,6 +74,15 @@ export function acceptAdd(
   raw.expectedDivergences = [...entries(raw), parsed.data];
   write(cwd, raw);
   console.log(chalk.green(`✔ accepted as-is: ${describe(parsed.data)}`));
+  if (parsed.data.id) {
+    const { retired } = withdrawAccepted(join(cwd, ".parity"), parsed.data.id);
+    if (retired.length)
+      console.log(
+        chalk.yellow(
+          `⚠ lesson(s) retired, their only evidence was this finding: ${retired.join(", ")}`,
+        ),
+      );
+  }
   if (!parsed.data.id) {
     console.log(
       chalk.yellow(

@@ -15,6 +15,7 @@ import { launchBrowser, newContext } from "../engine/browser.ts";
 import { scrollFullPage } from "../engine/collect.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
+import { withdrawVerification } from "../learned/lessons.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -308,24 +309,27 @@ export function summarize(
 
 const PLAN_VERDICT = { identical: "pass", differs: "fail", inconclusive: "inconclusive" } as const;
 
-/** The same door `parity plan verify` goes through. */
-export function recordRow(plan: MigrationPlan, row: AuditRow, at: string): boolean {
-  return (
-    setComponentVerified(
-      plan,
-      row.name,
-      PLAN_VERDICT[row.verdict],
-      at,
-      row.reason ? `audit: ${row.reason}` : "audit",
-      {
-        page: row.page,
-        viewport: row.viewport,
-        parityVersion: getPackageVersion(),
-        diffPct: row.diffPct,
-        evidence: row.evidence,
-      },
-    ) !== null
+/**
+ * The same door `parity plan verify` goes through. With `dir`, a `differs` also withdraws the
+ * component's lesson evidence, like a failed `plan verify` does.
+ */
+export function recordRow(plan: MigrationPlan, row: AuditRow, at: string, dir?: string): boolean {
+  const c = setComponentVerified(
+    plan,
+    row.name,
+    PLAN_VERDICT[row.verdict],
+    at,
+    row.reason ? `audit: ${row.reason}` : "audit",
+    {
+      page: row.page,
+      viewport: row.viewport,
+      parityVersion: getPackageVersion(),
+      diffPct: row.diffPct,
+      evidence: row.evidence,
+    },
   );
+  if (c && dir && row.verdict === "differs") withdrawVerification(dir, c.name, at);
+  return c !== null;
 }
 
 const FROM_PLAN = { pass: "identical", fail: "differs", inconclusive: "inconclusive" } as const;
@@ -946,7 +950,7 @@ export async function planAuditCommand(
     },
     deps.designCompare ?? compareDesignNode,
   );
-  for (const row of designRows) recordRow(plan, row, now().toISOString());
+  for (const row of designRows) recordRow(plan, row, now().toISOString(), opts.dir);
   if (designRows.length) savePlan(opts.dir, plan);
   // Every design-node row leaves the prod pass, audited or not: one cut by --limit has `url: ""` and
   // would otherwise be judged against prod, which is not its reference. Deferred = left for --resume.
@@ -1095,7 +1099,7 @@ export async function planAuditCommand(
       }
       const row = summarize(t, results, (Date.now() - t0) / 1000);
       rows.push(row);
-      recordRow(plan, row, now().toISOString());
+      recordRow(plan, row, now().toISOString(), opts.dir);
       savePlan(opts.dir, plan);
     });
     if (started < targets.length) {
