@@ -84,6 +84,37 @@ describe("coverageOf", () => {
     expect(c.routes).toMatchObject({ covered: 1, partial: 0, unseen: 3, unseenPaths: ["/p/1", "/p/2", "/p/3"] });
   });
 
+  it("plan pages measured through pagePairs count, and a cand that answered another page does not", () => {
+    const pair = (viewport: string, path: string, cand: string | null, match = true) => ({
+      viewport,
+      requested: { prod: path, cand: path },
+      measured: { prod: `${PROD}${path}`, cand: cand && `http://localhost:3000${cand}` },
+      match,
+    });
+    const r: CoverageRun = {
+      id: "pages-run",
+      prodUrl: PROD,
+      viewports: ["desktop", "mobile"],
+      // A `--pages` measurement: no flowCaptures for these pages at all, only the pairing.
+      pagePairs: [
+        pair("desktop", "/about", "/about"),
+        pair("mobile", "/about", "/about"),
+        pair("desktop", "/blog", "/blog"),
+        pair("mobile", "/blog", null),
+        pair("desktop", "/cart", "/", false),
+        pair("mobile", "/cart", "/", false),
+      ],
+    };
+    const c = coverageOf(plan(pages), null, [r]);
+    const row = (p: string) => c.pages.rows.find((x) => x.path === p);
+    expect(c.pages.rows).toHaveLength(6);
+    expect(row("/about")?.state).toBe("covered");
+    expect(row("/blog")?.state).toBe("partial");
+    // the candidate redirected elsewhere: prod alone was measured for /cart
+    expect(row("/cart")).toMatchObject({ state: "partial", gap: { side: "prod" } });
+    expect(row("/")?.state).toBe("unseen");
+  });
+
   it("an empty inventory is inconclusive, not 100%", () => {
     const runs = [run("r", ["mobile"], [["prod", "mobile", "/"], ["cand", "mobile", "/"]])];
     for (const c of [coverageOf(null, null, runs), coverageOf(plan([]), index([]), runs)]) {

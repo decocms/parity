@@ -101,6 +101,18 @@ export interface CoverageRun {
   flowCaptures?: { side?: string; viewport?: string; pages?: RawPage[] }[];
   /** Single-site reports: every page captured, the crawl's included (they are not in flowCaptures). */
   pages?: RawPage[];
+  /**
+   * The measurement run's page-by-page pairing — where a `--pages` run records each plan page it
+   * compared, per viewport. Plan pages measured this way never appear in `flowCaptures` (those are
+   * the homepage/plp/pdp flows), so ignoring this field reported pages measured on both sides in
+   * every round as "never compared".
+   */
+  pagePairs?: {
+    viewport?: string;
+    requested?: { prod?: string; cand?: string };
+    measured?: { prod?: string | null; cand?: string | null };
+    match?: boolean;
+  }[];
 }
 
 /**
@@ -155,6 +167,19 @@ function compared(runs: CoverageRun[]): Map<string, Hit> {
         byVp.set(f.viewport, sides);
         sides.add(f.side);
       }
+    }
+    for (const pair of run.pagePairs ?? []) {
+      const req = pair.requested?.prod;
+      if (!req || !pair.viewport) continue;
+      const path = normPath(req);
+      const byVp = seen.get(path) ?? new Map<string, Set<string>>();
+      seen.set(path, byVp);
+      const sides = byVp.get(pair.viewport) ?? new Set<string>();
+      byVp.set(pair.viewport, sides);
+      if (pair.measured?.prod) sides.add("prod");
+      // `match: false` = the candidate answered with a different page (a redirect, a 404 route): the
+      // pair was not a comparison of this page, so the cand half does not count.
+      if (pair.measured?.cand && pair.match !== false) sides.add("cand");
     }
     for (const [path, byVp] of seen) {
       const viewports = new Set([...(run.viewports ?? []), ...byVp.keys()]);
