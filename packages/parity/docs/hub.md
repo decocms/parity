@@ -68,7 +68,10 @@ One server, two faces:
   which has no stream) and the CLI's LLM token total from `/api/usage`. `running` follows the same
   rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`. The main
   session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
-  `agent`. With no subagent in flight the rail says *Nada rodando agora* and the run's state; a log
+  `agent`; its list leaves out the live feed's bookkeeping types (`NOISE_TYPES`, which includes
+`parity watch`'s once-a-minute `heartbeat`) before the 100-event cap and says how many it hid
+(*+300 heartbeat ocultos*). With no subagent in flight the rail says *Nenhum subagente rodando
+agora* and the run's state (the orchestrator itself may still be `rodando` below it); a log
   with no agent at all says *Nenhum agente rodou ainda* — two different screens. The right pane is
   the chosen entry's own events (by dispatch `id`/`agentId`, plus events naming the agent inside
   its run window), the transcript **path** the hook recorded (the subagent's own from SubagentStop

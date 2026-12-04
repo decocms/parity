@@ -82,6 +82,7 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
 
 function Detail({ e }: { e: SessionsView["groups"][number]["entries"][number] }) {
   const rows = activityRows(e.timeline, true);
+  const hidden = Object.entries(e.hidden ?? {});
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div className="flex items-center gap-3">
@@ -100,6 +101,7 @@ function Detail({ e }: { e: SessionsView["groups"][number]["entries"][number] })
         {e.transcript ? <code className="break-all font-mono">{e.transcript}</code> : <span className="text-muted-foreground">{S.sessions.noTranscript}</span>}
       </div>
       <Section title={S.sessions.timeline(e.timeline.length)}>
+        {hidden.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{hidden.map(([t, n]) => S.sessions.hidden(n, t)).join(" · ")}</p>}
         {rows.length ? (
           <ol className="space-y-1 text-sm">
             {rows.map((r) => (

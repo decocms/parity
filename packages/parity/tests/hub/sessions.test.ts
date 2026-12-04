@@ -95,4 +95,23 @@ describe("sessionsView", () => {
     expect(sys?.state).toBe("halted");
     expect(sys?.task).toBe("usage-limit");
   });
+
+  it("watch heartbeats do not crowd the orchestrator's own events out of the cap", () => {
+    const real = ["phase-change", "decision", "dispatch", "round-start", "round-end"];
+    const events: MigrationEvent[] = [];
+    for (let i = 0; i < 300; i++) events.push(ev(400 - i, "heartbeat"));
+    real.forEach((type, i) => events.push(ev(300 - i * 50, type, { phase: "fix" })));
+    events.sort((a, b) => a.ts.localeCompare(b.ts));
+    const orch = sessionsView(events, NOW).groups.find((g) => g.role === "orchestrator")?.entries[0];
+    expect(orch?.timeline.length).toBe(5); // floor: the real events survived the cap
+    expect(orch?.hidden).toEqual({ heartbeat: 300 });
+    expect(orch?.timeline.map((e) => e.type)).toEqual(real);
+  });
+
+  it("an orchestrator with only noise is still listed, its hidden count intact", () => {
+    const orch = sessionsView([ev(3, "heartbeat"), ev(2, "heartbeat")], NOW).groups[0]?.entries[0];
+    expect(orch?.key).toBe("orchestrator");
+    expect(orch?.timeline).toEqual([]);
+    expect(orch?.hidden).toEqual({ heartbeat: 2 });
+  });
 });

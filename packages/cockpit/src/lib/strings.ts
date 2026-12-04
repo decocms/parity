@@ -11,14 +11,16 @@ export const S = {
   sessions: {
     role: { orchestrator: "Orquestrador", porter: "Porter", fixer: "Fixer", triager: "Triager", runner: "Runner", other: "Outros", system: "Sistema" } as Record<string, string>,
     state: { running: "rodando", finished: "terminou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
-    nothingRunning: "Nada rodando agora",
-    nothingRunningSub: (status: string) => `nenhum subagente em execução · run ${status}`,
+    // "Subagente", not "nada": the orchestrator entry can be `rodando` right below this card.
+    nothingRunning: "Nenhum subagente rodando agora",
+    nothingRunningSub: (status: string) => `run: ${status}`,
     neverRan: "Nenhum agente rodou ainda neste run.",
     pick: "Escolha uma sessão à esquerda.",
     transcript: "Transcrição",
     noTranscript: "o hook não registrou transcrição para esta sessão",
     timeline: (n: number) => `Eventos (${n})`,
     noTimeline: "Nenhum evento desta sessão no log.",
+    hidden: (n: number, type: string) => `+${n} ${type} ocultos`,
     tokens: (n: string) => `${n} tokens de LLM da CLI`,
     tokensNone: "tokens: sem medição",
     send: "Enviar mensagem",
