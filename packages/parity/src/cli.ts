@@ -56,7 +56,11 @@ import {
 } from "./commands/question.ts";
 import { loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
-import { workersUpCommand } from "./commands/workers.ts";
+import {
+  workersDownCommand,
+  workersStatusCommand,
+  workersUpCommand,
+} from "./commands/workers.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
 import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
@@ -1367,14 +1371,34 @@ program
   .addCommand(
     new Command("up")
       .description(
-        "Start N workers, each looping claim -> port -> set-page-status --token -> release. `local` spawns detached `claude -p` (logs in <dir>/workers/). `conductor-cloud` and `deco-sandbox` are not wired yet: --dry-run prints the request they would send, otherwise they exit 1.",
+        "Start N workers and record them in <dir>/workers.json. `local` spawns detached `claude -p` looping claim -> port -> set-page-status --token -> release (logs in <dir>/workers/). `conductor-cloud` creates one Conductor cloud workspace per worker via the `conductor` CLI, each given a disjoint slice of the open pages. `deco-sandbox` is not wired: --dry-run prints the SANDBOX_ENSURE request, otherwise it exits 1.",
       )
       .option("--backend <name>", "local | conductor-cloud | deco-sandbox", "local")
       .option("-n <count>", "Number of workers", "1")
       .option("--dir <path>", "The target's .parity/ (holds migration-plan.json)", ".parity")
+      .option("--project-id <id>", "conductor-cloud: Conductor project (default: the repo's origin URL)")
+      .option("--branch <name>", "conductor-cloud: branch the workspaces start from (default: current)")
       .option("--dry-run", "Print what would be started, start nothing", false)
       .action((opts) => {
         process.exit(workersUpCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("status")
+      .description("List the workers in <dir>/workers.json and whether each is still running.")
+      .option("--dir <path>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(workersStatusCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("down")
+      .description(
+        "Stop every worker in <dir>/workers.json (local: SIGTERM its process group; conductor-cloud: archive the workspace). Exit 1 if any could not be stopped; those stay recorded.",
+      )
+      .option("--dir <path>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(workersDownCommand(opts));
       }),
   );
 
