@@ -51,6 +51,33 @@ One server, two faces:
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+- **Navigation.** From 768 px the screens sit in a left sidebar in two groups — *Migração*
+  (Visão geral, Sessões, Quadro, Lado a lado, Tarefas, Atividade) and *Sistema* (Uso de LLM) — with
+  live counts: subagents running on Sessões, open questions on Visão geral. A phone keeps the bottom
+  tabs (all seven, same badges).
+- **Sessões** (`GET /api/sessions`, `SESSIONS`, folded by `src/hub/sessions.ts`). Left rail
+  (`lg:grid-cols-[18rem_1fr]`): every agent in the log grouped by role — orchestrator, porter, fixer,
+  triager, runner, other, and *system* for halts, usage-limit pauses, resumes and restarts — each
+  `running | finished | lost | halted` with its task and age, the stream pill (*Ao vivo* while the
+  SSE is open, *Reconectando* while EventSource retries, *Atualizando a cada 10 s* in an MCP host,
+  which has no stream) and the CLI's LLM token total from `/api/usage`. `running` follows the same
+  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`. The main
+  session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
+  `agent`. With no subagent in flight the rail says *Nada rodando agora* and the run's state; a log
+  with no agent at all says *Nenhum agente rodou ainda* — two different screens. The right pane is
+  the chosen entry's own events (by dispatch `id`/`agentId`, plus events naming the agent inside
+  its run window), the transcript **path** the hook recorded (the subagent's own from SubagentStop
+  when present; the hub does not read transcripts), and *Enviar mensagem*: a `TASK_ADD` inbox line
+  prefixed with the agent (a card comment when the session has a component, so it reaches the agent
+  on that card), with the equivalent `parity task add` command printed under it.
+- **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
+  `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
+  UTC day (last 30) and a per-feature table. Only parity's own LLM calls are in that ledger; Claude
+  Code agent tokens are not. An empty ledger answers `calls: 0` with null totals and every tile
+  reads "sem dados" — never a 0. The desktop Overview adds two KPI tiles — *Achados abertos* (open
+  queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
+  queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the
+  tile row. The Pages tile reads "—" without a plan instead of 0%.
 
 - **Queue card and PR state.** A queue card (`/api/card?name=<id>`) carries an additive `queue` block:
   the PR (link, state, title, +/- lines, files, CI, merge SHA), the gates (`gates[<pr>]`), the
@@ -90,7 +117,7 @@ One server, two faces:
 - **`/mcp`** — Streamable HTTP MCP endpoint. Every `parity mcp` tool, plus `RUN_OVERVIEW`,
   `EVENTS_TAIL`, `ROUNDS`, `HUNT`, `CARDS`, `QUESTIONS`, `ANSWER_QUESTION`, `TASK_ADD`,
   `TASK_LIST`, and the cockpit's reads `PLAN_OVERVIEW`, `COMPONENTS`, `COMPONENT_CARD`,
-  `HUB_CONTEXT`, and the read-only `DESIGN_PAGES|NODE|SEARCH|TEXTS|TOKENS|RENDER` (the latter returns image
+  `HUB_CONTEXT`, `SESSIONS`, `LLM_USAGE`, and the read-only `DESIGN_PAGES|NODE|SEARCH|TEXTS|TOKENS|RENDER` (the latter returns image
   content; see [mcp.md](./mcp.md)). `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the React
   cockpit, one file), so a host that renders MCP Apps shows it inline; others just get the JSON.
 

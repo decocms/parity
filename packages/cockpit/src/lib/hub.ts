@@ -5,11 +5,15 @@
  * Reads are plain GETs; the only writes are `TASK_ADD`, `ANSWER_QUESTION` (through the hub's tool
  * route) and `POST /api/shot` — the hub has no other route that changes anything.
  */
-import { httpBase, source } from "./api.ts";
+import { type StreamStatus, httpBase, source } from "./api.ts";
+
+export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
+import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
+import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { LoopView } from "./loop.ts";
 
-export type { ComponentMeasure };
+export type { ComponentMeasure, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -87,7 +91,8 @@ export interface HubOverview {
   agents: Agent[];
   /** Starts whose session ended: counted, never listed as running. */
   lostAgents: number;
-  counts: { queue: number; openQuestions: number; tasks: Record<string, number> };
+  /** `findings`: open queue cards by severity; null when no card was ever filed (not "zero"). */
+  counts: { queue: number; findings?: Record<string, number> | null; openQuestions: number; tasks: Record<string, number> };
   phases: PhaseStep[];
   round: { steps: RoundStep[]; current: string } | null;
   stepSince: string | null;
@@ -274,7 +279,12 @@ export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? 
 export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 
 /** Live events: SSE over http; a no-op in a host, where the app polls instead. */
-export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number): (() => void) => source().subscribe(onEvent, since);
+export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number, onStatus?: (s: StreamStatus) => void): (() => void) =>
+  source().subscribe(onEvent, since, onStatus);
+
+export const loadSessions = () => get<SessionsView>("/api/sessions");
+
+export const loadUsage = () => get<UsageSummary>("/api/usage");
 
 /** The highest `seq` in a backfill — where the live stream should resume. */
 export const lastSeq = (events: HubEvent[]): number => events.reduce((m, e) => (typeof e.seq === "number" && e.seq > m ? e.seq : m), 0);

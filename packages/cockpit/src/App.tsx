@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
-import { Dashboard } from "./components/hub-dashboard.tsx";
+import { Dashboard, UsageScreen } from "./components/hub-dashboard.tsx";
+import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
 import { StatusChip, StatusDot } from "./components/hub-parts.tsx";
 import { RUN_TONE, S } from "./lib/strings.ts";
@@ -35,14 +36,21 @@ import {
   loadTasks,
   lastSeq,
   subscribeEvents,
+  type SessionsView,
+  type StreamStatus,
+  type UsageSummary,
+  loadSessions,
+  loadUsage,
 } from "./lib/hub.ts";
 
 const NAV = [
-  { id: "overview", label: S.nav.overview, short: S.navShort.overview, Icon: Grid01 },
-  { id: "board", label: S.nav.board, short: S.navShort.board, Icon: Columns03 },
-  { id: "side", label: S.nav.side, short: S.navShort.side, Icon: SwitchHorizontal01 },
-  { id: "tasks", label: S.nav.tasks, short: S.navShort.tasks, Icon: Zap },
-  { id: "activity", label: S.nav.activity, short: S.navShort.activity, Icon: Activity },
+  { id: "overview", group: "migration", label: S.nav.overview, short: S.navShort.overview, Icon: Grid01 },
+  { id: "sessions", group: "migration", label: S.nav.sessions, short: S.navShort.sessions, Icon: Users01 },
+  { id: "board", group: "migration", label: S.nav.board, short: S.navShort.board, Icon: Columns03 },
+  { id: "side", group: "migration", label: S.nav.side, short: S.navShort.side, Icon: SwitchHorizontal01 },
+  { id: "tasks", group: "migration", label: S.nav.tasks, short: S.navShort.tasks, Icon: Zap },
+  { id: "activity", group: "migration", label: S.nav.activity, short: S.navShort.activity, Icon: Activity },
+  { id: "usage", group: "system", label: S.nav.usage, short: S.navShort.usage, Icon: BarChart01 },
 ] as const;
 type Screen = (typeof NAV)[number]["id"];
 
@@ -75,6 +83,9 @@ function RunApp({ multi }: { multi: boolean }) {
   const [candId, setCandId] = useState<string | null>(null);
   const [siteOpen, setSiteOpen] = useState(false);
   const [spin, setSpin] = useState(false);
+  const [sessions, setSessions] = useState<SessionsView | null>(null);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [stream, setStream] = useState<StreamStatus | null>(null);
 
   const openLink = (link: string) => {
     if (link.startsWith("card:")) location.hash = `card=${encodeURIComponent(link.slice(5))}`;
@@ -84,7 +95,9 @@ function RunApp({ multi }: { multi: boolean }) {
     setScreen("board");
   };
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q, pv] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews()]);
+    const [h, p, lib, t, q, pv, ss, u] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews(), loadSessions(), loadUsage()]);
+    setSessions(ss);
+    setUsage(u);
     setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
@@ -120,7 +133,7 @@ function RunApp({ multi }: { multi: boolean }) {
         setEvents((prev) => [...prev.slice(-3999), e]);
         window.clearTimeout(debounce.current);
         debounce.current = window.setTimeout(refresh, 1500);
-      }, seen.current);
+      }, seen.current, setStream);
     });
     return () => {
       live = false;
@@ -152,6 +165,11 @@ function RunApp({ multi }: { multi: boolean }) {
     setDark(!dark);
     document.documentElement.classList.toggle("dark", !dark);
   };
+  // Live counts on the nav: subagents in flight (Sessions) and questions waiting on the owner (Overview).
+  const badges: Partial<Record<Screen, number>> = {
+    sessions: sessions?.running ?? 0,
+    overview: questions.filter((q) => q.status === "open").length,
+  };
   const openPage = (p: string) => {
     setPage(p);
     setScreen("side");
@@ -171,14 +189,6 @@ function RunApp({ multi }: { multi: boolean }) {
               {hub ? (S.status[hub.runState.status] ?? hub.runState.status) : "…"}
             </StatusChip>
           </div>
-          <nav className="ml-2 hidden items-center gap-0.5 rounded-lg bg-muted p-[3px] md:flex" aria-label="screens">
-            {NAV.map(({ id, label, Icon }) => (
-              <button key={id} type="button" onClick={() => setScreen(id)} data-active={screen === id} className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
-                <Icon className="size-3.5" />
-                {label}
-              </button>
-            ))}
-          </nav>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             <div className="relative">
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
@@ -206,8 +216,24 @@ function RunApp({ multi }: { multi: boolean }) {
           </div>
         </header>
 
+        <div className="flex min-h-0 flex-1">
+        {/* md+: the screens as a sidebar in two groups, each with its live count. */}
+        <nav className="hidden w-48 shrink-0 flex-col gap-4 overflow-auto border-r border-border p-2 md:flex" aria-label="screens">
+          {(["migration", "system"] as const).map((g) => (
+            <div key={g}>
+              <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.navGroup[g]}</div>
+              {NAV.filter((n) => n.group === g).map(({ id, label, Icon }) => (
+                <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent aria-[current=page]:bg-accent aria-[current=page]:text-foreground">
+                  <Icon className="size-4" />
+                  <span className="flex-1 text-left">{label}</span>
+                  {badges[id] ? <span className="rounded-full bg-primary px-1.5 text-xs tabular-nums text-primary-foreground">{badges[id]}</span> : null}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && desktop && <Dashboard hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
+          {screen === "overview" && desktop && <Dashboard usage={usage} onUsage={() => setScreen("usage")} hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
           {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
             <BoardScreen
@@ -231,13 +257,19 @@ function RunApp({ multi }: { multi: boolean }) {
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
+          {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} tokens={usage?.tokens ?? null} runStatus={st ?? "no-events"} />}
+          {screen === "usage" && <UsageScreen usage={usage} />}
         </main>
+        </div>
 
         {/* Phone: the screens are tabs along the bottom, where a thumb is. */}
-        <nav className="grid shrink-0 grid-cols-5 border-t border-border bg-background md:hidden" aria-label="screens">
+        <nav className="grid shrink-0 grid-cols-7 border-t border-border bg-background md:hidden" aria-label="screens">
           {NAV.map(({ id, short, Icon }) => (
             <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
-              <Icon className="size-4" />
+              <span className="relative">
+                <Icon className="size-4" />
+                {badges[id] ? <span className="absolute -top-1.5 -right-2.5 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{badges[id]}</span> : null}
+              </span>
               {short}
             </button>
           ))}

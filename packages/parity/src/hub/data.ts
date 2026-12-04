@@ -12,7 +12,7 @@ import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
-import { pairRuns, parseEvents } from "../timeline/compute.ts";
+import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
 
 /**
  * What the hub shows, read straight from `.parity/`.
@@ -38,7 +38,7 @@ const STOP_TYPES = new Set(["loop-stop", "run-parked", "paused", "stale-backgrou
 const TAIL_TYPES = new Set(["agent-stop", "agent-backgrounded"]);
 
 /** Hidden from the live feed by default: hundreds a round, none of them a decision. */
-const NOISE_TYPES = new Set([
+export const NOISE_TYPES = new Set([
   "work",
   "measure",
   "build",
@@ -69,7 +69,7 @@ export function readJson<T = Record<string, unknown>>(p: string): T | null {
 }
 
 /** Valid JSONL lines only; a torn last line (a writer mid-append) is dropped, not fatal. */
-function readJsonl<T = Record<string, unknown>>(p: string): T[] {
+export function readJsonl<T = Record<string, unknown>>(p: string): T[] {
   const out: T[] = [];
   for (const line of (readText(p) ?? "").split("\n")) {
     if (!line.trim()) continue;
@@ -248,14 +248,18 @@ function runStateBase(events: MigrationEvent[], now: number): RunState {
  */
 const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
-export function runningAgents(events: MigrationEvent[], now = Date.now()) {
+/** The rule above as a predicate over unmatched runs; the Sessions view applies the same one. */
+export function liveRule(events: MigrationEvent[], now = Date.now()) {
   // The live session is whoever wrote the newest event that names one.
   const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
     | string
     | undefined;
+  return (r: Run) => r.stopMs === undefined && (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+}
+
+export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
-  const live = (r: (typeof open)[number]) =>
-    (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+  const live = liveRule(events, now);
   const shape = (r: (typeof open)[number]) => ({
     agent: r.agent,
     task: r.task.slice(0, 160),
@@ -575,6 +579,18 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
   const tasks = listTasks(dir, events);
   const byStatus: Record<string, number> = {};
   for (const t of tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
+  const queue = parseQueue(queueOf(dir, state));
+  // Open cards by severity. Null when the queue has never held a card: "nothing filed yet" is not
+  // "zero open findings", and a tile must not read the empty queue as green.
+  let findings: Record<string, number> | null = null;
+  if (queue.length) {
+    findings = {};
+    for (const c of queue) {
+      if (c.status === "done") continue;
+      const k = c.severity ?? "unrated";
+      findings[k] = (findings[k] ?? 0) + 1;
+    }
+  }
   return {
     hasState: state !== null,
     state: state && {
@@ -594,7 +610,8 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     agents: agents.running,
     lostAgents: agents.lost.length,
     counts: {
-      queue: parseQueue(queueOf(dir, state)).length,
+      queue: queue.length,
+      findings,
       openQuestions: openQuestions(dir).length,
       tasks: byStatus,
     },

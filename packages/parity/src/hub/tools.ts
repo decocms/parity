@@ -8,12 +8,16 @@ import { wakeSession } from "../task/wake.ts";
 import { componentCard } from "./card.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
+import { sessionsView } from "./sessions.ts";
+import { summarizeUsage } from "../llm/usage.ts";
 import {
   addTask,
   cards,
   answerQuestion,
   eventsTail,
   huntSummary,
+  readEvents,
+  readJsonl,
   listTasks,
   hubOverview,
   readQuestions,
@@ -113,6 +117,20 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
           candUrl: ctx.candUrl ?? null,
           hasPlan: existsSync(join(dir, "migration-plan.json")),
         }),
+    },
+    {
+      name: "SESSIONS",
+      description:
+        "Every agent the log knows, grouped by role (orchestrator, porter, fixer, triager, runner, other, system for halts/pauses/resumes): running | finished | lost | halted, task, age, transcript path, and its own events. `running: 0` = no subagent in flight.",
+      inputSchema: NONE,
+      handler: () => json(sessionsView(readEvents(dir))),
+    },
+    {
+      name: "LLM_USAGE",
+      description:
+        "The CLI's LLM usage ledger (llm-usage.jsonl) aggregated: calls, errors, tokens and cost in total, per UTC day and per feature. Totals are null when nothing reported tokens (not measured, never 0).",
+      inputSchema: NONE,
+      handler: () => json(summarizeUsage(readJsonl(join(dir, "llm-usage.jsonl")))),
     },
     {
       name: "EVENTS_TAIL",

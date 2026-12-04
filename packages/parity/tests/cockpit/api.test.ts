@@ -28,6 +28,8 @@ describe("cockpit bridge source", () => {
       ["/api/time?round=2", "TIME"],
       ["/api/milestones", "MILESTONES"],
       ["/api/capacity", "CAPACITY"],
+      ["/api/sessions", "SESSIONS"],
+      ["/api/usage", "LLM_USAGE"],
     ];
     expect(routes.length).toBeGreaterThan(5); // floor
     for (const [path, tool] of routes) expect(routeToTool(path)?.name).toBe(tool);
