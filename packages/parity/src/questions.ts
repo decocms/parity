@@ -17,7 +17,7 @@ import { z } from "zod";
 import { emitEvent } from "./events.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
-export const ANSWER_VIA = ["cli", "cockpit", "hub"] as const;
+const ANSWER_VIA = ["cli", "cockpit", "hub"] as const;
 
 const ParkLine = z.object({
   id: z.string().regex(/^q-[\w.-]+$/, "id must look like q-<phase>-<n>"),

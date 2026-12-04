@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const NOTIFY_EVENTS = new Set(["halt-start", "question-parked", "round-summary"]);
+const NOTIFY_EVENTS = new Set(["halt-start", "question-parked", "round-summary"]);
 
 interface Sink {
   url: string;
@@ -75,7 +75,7 @@ export function refuseUrl(url: string): string | null {
 }
 
 /** Loopback, private, link-local, CGNAT, unspecified — v4, v6 and v4-mapped v6. Self-contained (sent to the child). */
-export function isPrivateAddress(addr: string): boolean {
+function isPrivateAddress(addr: string): boolean {
   let a = addr.toLowerCase().replace(/^::ffff:/, "");
   // WHATWG URL rewrites [::ffff:127.0.0.1] to [::ffff:7f00:1]: read the hex form back as v4.
   const hex = a.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
