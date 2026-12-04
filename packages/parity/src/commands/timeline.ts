@@ -237,11 +237,16 @@ export function renderTimeline(t: Timeline): string {
     L.push(
       `  by kind: cache read ${k(bk.cacheRead.tokens)} (${pct(bk.cacheRead.share)}), cache creation ${k(bk.cacheCreation.tokens)} (${pct(bk.cacheCreation.share)}), fresh input ${k(bk.input.tokens)} (${pct(bk.input.share)}), output ${k(bk.output.tokens)} (${pct(bk.output.share)})`,
     );
-    L.push("  by agent type:");
-    for (const b of k2.byAgent)
+    // Wall time sits next to tokens so a type that is cheap in tokens but slow (or the reverse)
+    // reads off one line; it is the same total as the Agents table, finished runs only.
+    L.push("  by agent type (tokens, share, wall time of finished runs):");
+    const wallOf = new Map(t.agents.byType.map((b) => [b.agent, b]));
+    for (const b of k2.byAgent) {
+      const w = wallOf.get(b.agent);
       L.push(
-        `    ${b.agent.padEnd(18)} ${k(b.tokens.total).padStart(8)}  ${pct(b.share).padStart(4)}  (${b.measured}/${b.runs} runs measured)`,
+        `    ${b.agent.padEnd(18)} ${k(b.tokens.total).padStart(8)}  ${pct(b.share).padStart(4)}  ${(w?.finished ? dur(w.totalMs) : "-").padStart(7)}  (${b.measured}/${b.runs} runs measured)`,
       );
+    }
     L.push("  top runs:");
     for (const r of k2.topRuns)
       L.push(

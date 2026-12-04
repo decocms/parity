@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderTimeline } from "../../src/commands/timeline.ts";
 import { computeTimeline, parseEvents } from "../../src/timeline/compute.ts";
 import { mergeUsage, parseTranscript, readTranscript } from "../../src/timeline/transcript.ts";
 import { ev, fixtureLog, toJsonl } from "./helpers.ts";
@@ -163,6 +164,14 @@ describe("token breakdowns", () => {
     ).tokens;
     expect(ok?.cost?.unpriced).toEqual([]);
     expect(ok?.cost?.total).toBeCloseTo((k?.total.total ?? 0) / 1e6);
+  });
+  it("prints each agent type's wall time next to its tokens (#800)", () => {
+    const wall = Object.fromEntries(t.agents.byType.map((b) => [b.agent, b]));
+    expect(wall.fixer?.finished).toBeGreaterThan(0);
+    const line = renderTimeline(t)
+      .split("\n")
+      .find((l) => /^ {4}fixer /.test(l) && l.includes("runs measured"));
+    expect(line).toMatch(/\d+%\s+\d+m\d{2}s\s+\(/);
   });
   it("no transcripts located: tokens null with a note, not zeros", () => {
     const n = computeTimeline(events, {}, { runs: new Map() });
