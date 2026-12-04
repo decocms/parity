@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { linkSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -40,10 +40,16 @@ export const newRec = (withStart = true): LockRec => ({
   token: randomBytes(8).toString("hex"),
 });
 
+/** A takeover holds `<lock>.break` for microseconds; one older than this is a breaker that died inside it. */
+const BREAK_STALE_MS = 2000;
+
 /**
- * Claim `lock` (O_EXCL create). A stale holder is taken over by renaming ITS file away: rename is atomic, so of
- * two claimants that both judged the same lock stale only one moves it. The loser of that race may have moved
- * the winner's fresh lock instead; the moved content says so, and it is linked back.
+ * Claim `lock` (O_EXCL create). A stale holder is taken over only by the one claimant holding `<lock>.break`
+ * (O_EXCL too), which re-reads the lock under it and removes it only while it is still the stale one it judged.
+ * Taking over without that mutex (rename the stale file away, link it back when the rename turned out to move a
+ * winner's fresh lock) left the lock path empty during the give-back, and a third claimant's plain create landed
+ * there: two holders (#809). With one breaker at a time nobody moves a lock it did not judge, so there is no
+ * give-back and no window.
  */
 export function claimLock(lock: string, staleMs: number, rec: LockRec): boolean {
   const body = JSON.stringify(rec);
@@ -76,29 +82,34 @@ export function claimLock(lock: string, staleMs: number, rec: LockRec): boolean 
   const pid = Number(l.pid);
   // No readable pid: a claimer between its create and its write, or garbage; garbage ages out in seconds.
   if (pid > 0 ? age < staleMs && alive(pid, l.pst) : age < 2000) return false;
-  const grave = `${lock}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
+  const brk = `${lock}.break`;
   try {
-    renameSync(lock, grave);
+    writeFileSync(brk, "", { flag: "wx" });
+  } catch {
+    // Another claimant is taking it over (it, or a plain create, wins). A dead breaker's file is cleared for the next try.
+    // ponytail: two claimants clearing the same dead breaker at once can both break; needs a breaker killed mid-takeover.
+    try {
+      if (Date.now() - statSync(brk).mtimeMs > BREAK_STALE_MS) unlinkSync(brk);
+    } catch {}
+    return false;
+  }
+  try {
+    let now: string | null = null;
+    try {
+      now = readFileSync(lock, "utf8");
+    } catch {} // released since: fall through to a plain create
+    if (now !== null) {
+      if (now !== seen) return false; // taken over (or rewritten by the launcher) since we judged it
+      unlinkSync(lock);
+    }
+    return create() === "ok";
   } catch {
     return false;
-  }
-  let moved = "";
-  try {
-    moved = readFileSync(grave, "utf8");
-  } catch {}
-  if (moved !== seen) {
+  } finally {
     try {
-      linkSync(grave, lock); // we moved a live lock: give it back (EEXIST: someone claimed since, fine)
+      unlinkSync(brk);
     } catch {}
-    try {
-      unlinkSync(grave);
-    } catch {}
-    return false;
   }
-  try {
-    unlinkSync(grave);
-  } catch {}
-  return create() === "ok";
 }
 
 /** Remove `lock` only while it is still the one carrying `token`. */

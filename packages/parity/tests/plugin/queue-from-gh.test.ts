@@ -212,8 +212,10 @@ describe("queue-from-gh hook", () => {
     expect(lock(run("gh pr close 63", "", { state: "CLOSED", mergedAt: null }))).toBe(false);
   });
   it("the sync is launched AFTER the hook's own overlay change and events, so the card moves once", async () => {
-    // The stub sync records what it finds when it starts ($4 is `--dir`'s value).
-    const { dir } = run("gh pr merge 63 --squash", "", undefined, `cp "$4/queue-sync.json" "$4/seen.json" 2>/dev/null || echo none > "$4/seen.json"; grep -cE '"type": ?"status"' "$4/events.jsonl" > "$4/seen-events"`);
+    // The stub sync records what it finds when it starts ($4 is `--dir`'s value). `seen-events` is the barrier the
+    // test waits on, so it appears whole: a bare `> seen-events` creates it empty before grep writes, and a loaded
+    // run read that empty file (#809).
+    const { dir } = run("gh pr merge 63 --squash", "", undefined, `cp "$4/queue-sync.json" "$4/seen.json" 2>/dev/null || echo none > "$4/seen.json"; grep -cE '"type": ?"status"' "$4/events.jsonl" > "$4/seen-events.tmp"; mv "$4/seen-events.tmp" "$4/seen-events"`);
     const seen = join(dir, ".parity", "seen.json");
     for (let i = 0; i < 100 && !existsSync(join(dir, ".parity", "seen-events")); i++) await new Promise((r) => setTimeout(r, 50));
     expect(JSON.parse(readFileSync(seen, "utf8")).cards.A).toMatchObject({ status: "done" });
