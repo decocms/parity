@@ -57,7 +57,7 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `parity event decision --data '{"surface":"hosting","decision":"end","why":"per the run contract"}'`,
   measure on the dev server, and `deployer` runs at go-live (`phases/parity.md`, "Go-live").
   Absent (a state from before the question) → treat as `start`, but since nothing
-  authorised it, a `needs_approval` is parked as below **and said in the next status
+  authorised it, `[ask:hard-stop]` a `needs_approval` is parked as below **and said in the next status
   line every round** until it is answered: a site that never gets created is the
   failure this question exists for (the repo pushes to `main` and nothing deploys).
 
