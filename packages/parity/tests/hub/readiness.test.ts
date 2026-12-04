@@ -99,7 +99,7 @@ describe("readiness", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 } });
     run(dir, "2026-01-01", { verdict: { status: "pass", score: 99 } });
     // Real migrations leave these behind: report.json written, process killed before the verdict.
-    run(dir, "2026-01-02", { verdict: undefined });
+    run(dir, "2026-01-02", { verdict: undefined, prodUrl: "https://prod.example.com", candUrl: "http://localhost:3000" });
     const r = readiness(dir);
     const score = r.items.find((i) => i.id === "score");
     expect(score?.status).toBe("unknown");

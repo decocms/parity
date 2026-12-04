@@ -157,9 +157,11 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // 1. score
   const target = state?.parity?.target;
-  // The newest run that wrote a verdict: a sweep report has none by design, a run killed mid-write
-  // has none yet, and neither is "the last measurement" of the score.
-  const last = full.find((x) => x.r.verdict);
+  // The newest PAIRED run (prod × cand): a sweep / e2e report measures one site and has no verdict
+  // by design, so it is not a measurement of the score and is skipped. A paired run with no verdict
+  // was killed mid-write — that IS the last measurement, and it did not finish: unknown, never a
+  // silent fall-back to an older run's number.
+  const last = full.find((x) => x.r.verdict || (x.r as { candUrl?: string }).candUrl);
   const verdict = last?.r.verdict;
   if (typeof target !== "number") {
     add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });
