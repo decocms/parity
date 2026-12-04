@@ -193,8 +193,8 @@ requests + VTEX Intelligent Search GraphQL (`ClientProductGalleryQuery`,
 `source.liveKind: "faststore"` with that evidence — even when the repo is never
 found and the user confirms `live-only`: `source.kind` says what is on DISK,
 `liveKind` says what the store IS, and a run that only wrote `live-only` lost
-the second. Then load `skills/source-faststore-v4/SKILL.md` and name it in every
-`porter`/`fixer` dispatch next to the target playbook. The CLI has no `faststore-v4` source kind: do not pass
+the second. Then load `skills/source-faststore-v4/SKILL.md` and put its path in
+every `porter`/`fixer` brief's `References:` next to the target playbook. The CLI has no `faststore-v4` source kind: do not pass
 `--source-kind faststore-v4` to `parity migrate` (it exits 2); the bundle's
 `stack.frontend: "faststore"` is the CLI-side record.
 

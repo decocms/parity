@@ -21,9 +21,12 @@ number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
 <!-- before-you-start:begin -->
 ## Before you start
 
-1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
-2. Load the 1-3 references that match your card. If the dispatch prompt names
-   reference paths, read those first. Do not load more than three.
+1. Your dispatch is a **Task brief**: its `References:` line names the 1-2 paths
+   picked for this task. Read those and start; do not read anything to "get
+   context" beyond the brief and the source files it names.
+2. Only when the brief names no reference, or the ones named do not cover what you
+   hit, read the knowledge map (`${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`)
+   and load the one that matches. Never more than three references in total.
 3. For any library or framework API you use, change or judge (React, TanStack
    Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
    with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
@@ -143,8 +146,8 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
   `scrollbar-gutter: stable` on `html` while the lock is active (or
   scrollbar-width padding), in the shared lock, not by touching each overlay. A
   permanent gutter narrows every page where the scrollbar is overlay/hidden.
-- **Load the knowledge file that matches the symptom** before editing. Match the
-  issue's symptom against a row in `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` and read THAT file
+- **Load the knowledge file that matches the symptom** before editing, unless the
+  brief's `References:` already names it. Match the issue's symptom against a row in `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
   loader and variant double-fetch all have a written fix already. Rediscovering it
   from the code costs more than reading it.

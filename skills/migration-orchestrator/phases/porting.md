@@ -57,9 +57,9 @@ them:
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.
 
-**Every `porter` prompt carries the checklist in `triage-fix.md` ("What EVERY ... dispatch prompt
-must carry"):** `cand_url` (own preview port), `pages`, `golden_dir`, a recorded gate baseline, and
-"measure with `parity probe`, verify with `parity gate`; never write a browser script".
+**Every `porter` is dispatched with a Task brief** (orchestrator skill, "Task brief"): its `Run:`
+line carries `cand_url` (own preview port), `pages`, `golden_dir` and a recorded gate baseline, and
+its last line is "measure with `parity probe`, verify with `parity gate`; never write a browser script".
 
 When a porter signals done, record **where the component came from** as well as
 its status:
@@ -74,8 +74,8 @@ is priced on store N costing less than store N-1, and reuse is the only
 mechanism that delivers that — unrecorded, "the next one is cheaper" is an
 assertion nobody can check. The porter reports which it did in its `notes`.
 
-Each porter gets the component name, its `migration-plan.json` entry, the target
-conventions, **`source_dir`** — `state.source.repo`, or null when the plan's
+Each porter's brief carries the component name, its `migration-plan.json` entry (copied, or a
+`jq` selector for it — never the whole plan), the target conventions + gates, **`source_dir`** — `state.source.repo`, or null when the plan's
 source is `live-only` — and the path to `source-project.json` when the plan's
 `source.project` names one. Passing it is not optional: the porter's first rule is to
 open `component.file` and translate it, and without `source_dir` it cannot, so it

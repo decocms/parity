@@ -211,7 +211,9 @@ whole extra round; the gate finds it before the commit, in seconds.
 
 **What EVERY `fixer` / `porter` / `fallbacker` dispatch prompt must carry** (the agent file is
 its system prompt, a long handoff file gets read with `head`, so the dispatch prompt itself is the
-only place measuring instructions are reliably seen):
+only place measuring instructions are reliably seen). `fixer` and `porter` get it as the **Task
+brief** in the orchestrator skill (the card, its findings, target `conventions.rules` + `gates`,
+1-2 reference paths); the `Run:` line and the last line of that template are this list:
 - `cand_url`: its OWN preview port (`bun run preview -- --port <n> --strictPort`, one per agent), never the dev server;
 - `pages`: the paths it owns (what `parity gate --only` and `probe --page` take);
 - `golden_dir`: the prod recording, so prod is not hit in a fix loop (`--golden`);
@@ -224,8 +226,8 @@ fixers in one run were told to script, and none was told to gate.
 merged one at a time. For each card this round filed or updated (up to 5 per
 round, each admitted as above; get their numbers by matching the titles `parity qa file` printed against
 `parity studio tasks --repo <target.repo> --search "[QA]" --json`, via `runner`):
-1. Spawn `fixer` with the card (`card: {number, title, body}`) and
-   `base_branch: <target default branch>` → it creates a commit + PR off `main`.
+1. Spawn `fixer` with a Task brief for the card (`card: {number, title, body}` in `Findings`,
+   `base_branch: <target default branch>` in `Run`) → it creates a commit + PR off `main`.
 2. Run `runner` with the build command to catch regressions (`style` / `content` /
    `cls-fallback` routes: the pre-commit `parity gate` the fixer already ran is the regression
    check; run the build only when the escalation check below upgrades the card).
