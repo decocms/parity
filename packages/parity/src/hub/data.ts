@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
@@ -536,7 +537,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     .filter((e) => e.type === "score")
     .slice(-6)
     .map((e) => ({ ts: e.ts, page: e.page, score: e.score, trend: e.trend, note: e.note }));
-  let verdict: unknown = null;
+  let verdict: { runId: string; timestamp: string; status: string; score: number } | null = null;
   try {
     const id = listRuns(output)[0]?.id;
     if (id) {
@@ -546,6 +547,19 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
   } catch {
     /* a run dir without a readable report is "no verdict", not an error */
   }
+  // The score only means something next to what it was measured over (#770): the latest score
+  // rides with the coverage counts, so no surface can show one without the other. Rows are left
+  // out — `parity coverage --json` has them; the overview is polled.
+  const cov = loadCoverage(dir, output);
+  const coverage = {
+    inconclusive: cov.inconclusive,
+    runs: cov.runs,
+    pages: { total: cov.pages.total, covered: cov.pages.covered, partial: cov.pages.partial, unseen: cov.pages.unseen },
+    routes: cov.routes && { total: cov.routes.total, covered: cov.routes.covered, partial: cov.routes.partial, unseen: cov.routes.unseen },
+    components: cov.components,
+    // An inconclusive verdict's score is 0 and carries no meaning (Verdict.status): null, not 0.
+    score: verdict && verdict.status !== "inconclusive" ? verdict.score : null,
+  };
   const agents = runningAgents(events, now);
   const tasks = listTasks(dir, events);
   const byStatus: Record<string, number> = {};
@@ -578,6 +592,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     runState: runState(events, now),
     scores,
     verdict,
+    coverage,
     agents: agents.running,
     lostAgents: agents.lost.length,
     counts: {

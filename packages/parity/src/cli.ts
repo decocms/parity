@@ -46,6 +46,7 @@ import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
+import { coverageCommand } from "./commands/coverage.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -2579,6 +2580,18 @@ program
         designRemote: opts.designRemote,
       }),
     );
+  });
+
+program
+  .command("coverage")
+  .description(
+    "How much of the migration surface any run compared: plan pages, site-index routes and plan components, each covered (both sides, every viewport, in one run), partial or unseen. Lists what was never compared — the next work queue. Exits 0 all covered, 1 something partial/unseen, 2 no inventory (nothing to compare, never 100%).",
+  )
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output)")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(coverageCommand({ dir: opts.dir, output: opts.output, json: opts.json }));
   });
 
 program
