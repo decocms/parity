@@ -50,6 +50,9 @@ export const NOISE_TYPES = new Set([
   "parity",
   "setup",
   "agent-backgrounded",
+  // `parity watch` writes one a minute for as long as the session lives: over a day it buries
+  // every decision under the feed's and the Sessions view's caps.
+  "heartbeat",
 ]);
 
 const readText = (p: string): string | null => {

@@ -43,6 +43,11 @@ export interface SessionEntry {
   transcript?: string;
   /** This entry's events, oldest first, capped at TIMELINE. */
   timeline: MigrationEvent[];
+  /**
+   * Orchestrator only: NOISE_TYPES events left out of `timeline`, by type. Filtered before the cap,
+   * or a day of watch heartbeats fills all TIMELINE slots; counted so the screen can say so.
+   */
+  hidden?: Record<string, number>;
 }
 
 export interface SessionsView {
@@ -117,11 +122,12 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
     });
   }
 
-  const own = events.filter(
-    (e) => typeof e.agent !== "string" && !SYSTEM.has(e.type) && !NOISE_TYPES.has(e.type),
-  );
-  if (own.length) {
-    const first = own[0] as MigrationEvent;
+  const main = events.filter((e) => typeof e.agent !== "string" && !SYSTEM.has(e.type));
+  const own = main.filter((e) => !NOISE_TYPES.has(e.type));
+  const hidden: Record<string, number> = {};
+  for (const e of main) if (NOISE_TYPES.has(e.type)) hidden[e.type] = (hidden[e.type] ?? 0) + 1;
+  if (main.length) {
+    const first = (own[0] ?? main[0]) as MigrationEvent;
     const phase = str([...own].reverse().find((e) => e.type === "phase-change")?.phase);
     const startMs = Date.parse(first.ts);
     entries.push({
@@ -138,6 +144,7 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
       startedAt: first.ts,
       ageMin: Math.max(0, Math.round((now - startMs) / 60000)),
       timeline: own.slice(-TIMELINE),
+      hidden,
     });
   }
 
