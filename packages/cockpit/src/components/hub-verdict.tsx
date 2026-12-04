@@ -72,6 +72,7 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
           <p className="mt-2 text-sm text-muted-foreground">
             {S.verdict.score} <b className="font-mono text-foreground">{v.score.value}</b>
             {v.score.delta !== null && <> ({S.verdict.scoreDelta(v.score.delta)})</>}
+            {v.score.runId && <span className="ml-1 font-mono text-xs">{S.verdict.scoreRun(v.score.runId, v.score.declared === true)}</span>}
           </p>
         )}
       </Cell>

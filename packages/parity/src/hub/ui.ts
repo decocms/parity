@@ -90,8 +90,12 @@ function renderHead(o) {
   }
   var r1 = h("div", "row");
   r1.append(h("span", "pill", s.phase || "no state"), h("span", "k", "stage " + (s.stage || "-")), h("span", "k", "round " + (s.round == null ? "-" : s.round) + (s.budget ? " / budget " + s.budget.used + " of " + s.budget.fixRounds : "")));
-  var last = o.scores[o.scores.length - 1], r2 = h("div", "row");
-  r2.append(h("span", "big", last ? last.score : "-"), h("span", "k", last ? (last.trend || "") + " " + (last.page || "") : "no score yet"));
+  // The score of record (#816), with the run it came from; the score events are only the trail.
+  var sr = o.scoreOfRecord, r2 = h("div", "row");
+  r2.append(
+    h("span", "big", sr && sr.measured && sr.score != null ? sr.score : "-"),
+    h("span", "k", !sr ? "no score yet" : !sr.measured ? sr.reason : "run " + sr.runId + (sr.caveat ? " (" + sr.caveat + ")" : "")),
+  );
   var trail = h("div", "t", "scores: " + (o.scores.map(function (x) { return x.score; }).join(" → ") || "-"));
   var v = o.verdict ? h("div", "t", "last run verdict: " + o.verdict.status + " (" + o.verdict.score + ")") : null;
   var cp = h("div", "t", (s.currentPage || "").slice(0, 160));

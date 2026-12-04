@@ -13,6 +13,7 @@ import { type ComponentMeasure, type HubEvent, type HubOverview, type LibCompone
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
+import { scoreOf } from "../lib/verdict.ts";
 import { NowAgents, RoundCard, TONE } from "./hub-overview.tsx";
 import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
 import { WaitingList } from "./hub-waiting.tsx";
@@ -135,8 +136,8 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
   const { status } = hub.runState;
   const t = TONE[status] ?? TONE.stopped!;
   const step = hub.round?.steps.find((x) => x.state === "current")?.label ?? s?.phase;
-  const last = scores.at(-1)?.score;
-  const delta = scores.length > 1 ? last! - scores.at(-2)!.score : null;
+  // The big number is the score of record (#816); the sparkline stays the per-round history.
+  const rec = scoreOf(hub, scores.map((p) => p.score));
   const pDone = (pagesBy.done ?? 0) + (pagesBy.skipped ?? 0);
   const pRest = Math.max(0, pagesTotal - pDone - (pagesBy.code ?? 0));
   const pend = pendingTasks(hub.counts.tasks);
@@ -156,9 +157,10 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       </Tile>
       <Tile label={S.tile.score} tip={S.tip.score}>
         <div className="flex items-baseline gap-2">
-          <Big>{last === undefined ? "—" : <Num value={last} />}</Big>
-          {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
+          <Big>{rec === null ? "—" : <Num value={rec.value} />}</Big>
+          {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
         </div>
+        {rec?.runId && <Sub>{S.verdict.scoreRun(rec.runId, rec.declared === true)}</Sub>}
         <Sparkline pts={scores.map((p) => p.score)} />
       </Tile>
       <Tile label={S.tile.round} tip={S.tip.round}>

@@ -1,0 +1,108 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { readEvents } from "../halts.ts";
+import { discoverRuns } from "../storage/fs.ts";
+import { hostOf, normPath } from "./coverage.ts";
+import { type MigrationPlan, loadPlan } from "./plan.ts";
+import { loadSiteIndex } from "./site-index.ts";
+
+/**
+ * "The score" of a migration (#816): one answer, read by every surface (readiness, the hub
+ * overview, the coverage tile, the cockpit). Before this, each surface picked its own "newest"
+ * run, and every diagnostic `parity run` an agent started (a grid check, an A/B reference against
+ * the old site, a single-card re-measure) silently became the number the go-live gate read.
+ *
+ * - `declared`: the run the orchestrator named as the round's closing measurement — the newest
+ *   `source-run` event with `source: "measure"` or `round-summary` event that carries a `runId`
+ *   (phases/parity.md). Taken as is, even when scoped: the closing run is the loop form with
+ *   `--pages`, and the orchestrator chose it.
+ * - fallback, only when nothing usable is declared: the newest FULL paired run against this
+ *   store's prod, flagged with a caveat so no surface shows it as a closing measurement.
+ * - never: a run whose prod host is not the plan's prod (a reference comparison against the old
+ *   site measures something else entirely), a partial report, a `--pages` subset of the plan.
+ *
+ * `score` is null when the chosen run has no verdict (killed mid-write) or an inconclusive one
+ * (its 0 means nothing): that run IS the latest measurement, and an older run's number must not
+ * stand in for it.
+ */
+export type ScoreOfRecord =
+  | {
+      measured: true;
+      score: number | null;
+      /** The verdict status, absent when the report has no verdict. */
+      status?: string;
+      runId: string;
+      path: string;
+      declared: boolean;
+      caveat?: string;
+    }
+  | { measured: false; reason: string };
+
+// biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
+type RawRun = Record<string, any>;
+
+const UNDECLARED = "not a declared closing measurement";
+
+/** The run id of the newest closing-measurement declaration, or null. */
+function declaredRunId(dir: string): string | null {
+  const events = readEvents(dir);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (!e || typeof e.runId !== "string" || !e.runId) continue;
+    if (e.type === "round-summary" || (e.type === "source-run" && e.source === "measure")) return e.runId;
+  }
+  return null;
+}
+
+/**
+ * A `--pages` run that compared fewer pages than the plan holds is a spot check, however recent.
+ * ponytail: `--only` module subsets are not detected — report.json does not record the requested
+ * selection; add it to the report if diagnostic `--only` runs start winning the fallback.
+ */
+function scoped(r: RawRun, plan: MigrationPlan | null): boolean {
+  if (!Array.isArray(r.pagePairs) || r.pagePairs.length === 0) return false;
+  const paths = new Set(r.pagePairs.map((p: RawRun) => normPath(String(p?.requested?.prod ?? ""))));
+  return !plan || paths.size < plan.pages.length;
+}
+
+export function scoreOfRecord(dir: string, output = join(dir, "parity-output")): ScoreOfRecord {
+  const plan = loadPlan(dir);
+  const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
+  // No known prod (no plan url, no site index): nothing to tell a reference run from a real one,
+  // so every paired run is eligible, as coverage does.
+  const onProd = (r: RawRun) => !prodHost || hostOf(r.prodUrl) === prodHost;
+  const read = (p: string): RawRun | null => {
+    try {
+      return JSON.parse(readFileSync(p, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const reading = (id: string, path: string, r: RawRun, declared: boolean, caveat?: string): ScoreOfRecord => {
+    const v = r.verdict;
+    const score = v && v.status !== "inconclusive" && typeof v.score === "number" ? v.score : null;
+    return { measured: true, score, status: v?.status, runId: id, path, declared, ...(caveat ? { caveat } : {}) };
+  };
+
+  const runs = discoverRuns(dir, output);
+  let caveat = UNDECLARED;
+  const id = declaredRunId(dir);
+  if (id) {
+    const found = runs.find((r) => r.id === id);
+    const r = found && read(found.reportPath);
+    if (found && r && onProd(r)) return reading(id, found.reportPath, r, true);
+    caveat = !r
+      ? `${UNDECLARED}: the declared closing run ${id} has no readable report`
+      : `${UNDECLARED}: the declared closing run ${id} measured ${hostOf(r.prodUrl) ?? "no prod"}, not ${prodHost}`;
+  }
+  for (const { id: rid, reportPath } of runs) {
+    const r = read(reportPath);
+    // Paired = it has a verdict or a candidate: a sweep / e2e report measured one site, no score.
+    if (!r || r.partial || !(r.verdict || r.candUrl) || !onProd(r) || scoped(r, plan)) continue;
+    return reading(rid, reportPath, r, false, caveat);
+  }
+  return {
+    measured: false,
+    reason: `no declared closing measurement and no full paired run${prodHost ? ` against ${prodHost}` : ""}`,
+  };
+}

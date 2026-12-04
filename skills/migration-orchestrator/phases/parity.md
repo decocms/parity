@@ -37,6 +37,12 @@ diff, `phases/source-drift.md` Step 2); it is *run* (manifest, cards) when it re
    `found` counts the findings it hands to the next triage (for `measure`: the issues, not
    the score). A source that could not judge (exit 2, localhost candidate) says so in the round
    file and emits no `found`: nothing was compared is not zero findings.
+   The `measure` event **declares the closing run**: add its id,
+   `--data '{"round":N,"source":"measure","found":3,"runId":"<closing run id>"}'`. That run is
+   the score of record on every surface (readiness, the cockpit tiles, `parity readiness`);
+   without it they fall back to the newest full run against prod and flag it "not a declared
+   closing measurement". Never declare a diagnostic run (a grid check, an A/B or old-site
+   reference, a single-card re-measure): those are not the round's score.
 3. Hand every source's findings to the next `triage` as its inputs (`perf_regressions`,
    `perf_opportunities`, `perf_findings`, `hunt_path`, `qa_findings`, `drift_findings`, `design_findings`, the
    benchmark regressions). Do not fix, port or re-run anything on a finding inside the
@@ -307,7 +313,7 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
   facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
   round's `decision` events, the deferred list):
-  `parity event round-summary --data '{"round":N,"score":94,"scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"sources":[{"id":"measure","ran":true,"found":3},{"id":"hunt","ran":true,"found":4},{"id":"performance","ran":true,"found":0},{"id":"benchmark","ran":false}],"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  `parity event round-summary --data '{"round":N,"score":94,"runId":"<closing run id>","scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"sources":[{"id":"measure","ran":true,"found":3},{"id":"hunt","ran":true,"found":4},{"id":"performance","ran":true,"found":0},{"id":"benchmark","ran":false}],"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
   `sources` lists every source of the table above with `ran` and, when it ran and could judge,
   `found` (the same numbers as the `source-run` events); `ran: false` is a source this round's
   conditions left out. Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`

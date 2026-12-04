@@ -246,4 +246,4 @@ export function summaryDue({ state, events, loop }) {
 }
 
 export const SUMMARY_INSTRUCTION = (round) =>
-  `parity round summary: round ${round} is closed but no \`round-summary\` event was emitted for it. Before ending this turn, emit it through runner as phases/parity.md ("Round summary") describes: \`parity event round-summary --data '{"round":${round},"score":...,"prs":[...],"cardsClosed":...,"cardsOpened":...,"next":[...],"text":"3-6 plain sentences"}'\`, from the facts on disk (score events, merged PRs, hunt file, decisions, deferred). Omit a field you cannot know. Then carry on (the handover comes after it).`;
+  `parity round summary: round ${round} is closed but no \`round-summary\` event was emitted for it. Before ending this turn, emit it through runner as phases/parity.md ("Round summary") describes: \`parity event round-summary --data '{"round":${round},"score":...,"runId":"<closing run id>","prs":[...],"cardsClosed":...,"cardsOpened":...,"next":[...],"text":"3-6 plain sentences"}'\`, from the facts on disk (score events, merged PRs, hunt file, decisions, deferred). Omit a field you cannot know. Then carry on (the handover comes after it).`;

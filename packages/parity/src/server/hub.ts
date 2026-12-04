@@ -262,6 +262,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           state: st,
           runState: (s?.runState ?? null) as { status?: string; reason?: string; lastEventAt?: string } | null,
           scores: ((s?.scores as unknown[]) ?? []).slice(-6),
+          // The card's big number (#816); absent from an older remote, which falls back to `scores`.
+          scoreOfRecord: s?.scoreOfRecord,
           phases: s?.phases ?? [],
           counts: (s?.counts ?? null) as { openQuestions?: number; tasks?: Record<string, number> } | null,
           agents: Array.isArray(s?.agents) ? s.agents.length : 0,

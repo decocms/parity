@@ -66,7 +66,7 @@ export const S = {
     coverage: "Cobertura",
   },
   tip: {
-    score: "Nota de paridade do último round e a diferença para o round anterior.",
+    score: "Nota da medição de fechamento declarada pelo orquestrador (o run ao lado). Sem uma declarada, o run completo mais novo contra a prod, marcado como não declarado. Runs contra o site antigo e runs parciais nunca contam.",
     round: "Cada round é uma volta de triagem, correção e verificação. O orçamento limita quantas voltas o run pode dar.",
     components: "Porcentagem dos componentes em uso que foram medidos como idênticos, aceitos ou dispensados. Zero costuma significar “ainda sem medição”, não “errado”.",
     readiness: "Itens do checklist de go-live que pertencem a este marco: ok, falharam ou ainda sem medição.",
@@ -156,6 +156,7 @@ export const S = {
     batches: (b: number, s: number) => `${b} lotes em ${s} vagas`,
     score: "Nota de paridade",
     scoreDelta: (d: number) => `${d >= 0 ? "+" : ""}${d} no último round`,
+    scoreRun: (id: string, declared: boolean) => `run ${id}${declared ? "" : " · não declarada"}`,
     aria: "veredito do run",
   },
   ready: {

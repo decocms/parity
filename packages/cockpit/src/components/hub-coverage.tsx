@@ -86,13 +86,13 @@ export function CoverageSection({ hub, onOpen }: { hub: HubOverview; onOpen?: (l
           </Empty>
         </>
       ) : (
-        <CoverageRows c={c} score={score ?? null} writes={writes} onOpen={onOpen} onWaived={() => setTick((t) => t + 1)} />
+        <CoverageRows c={c} score={score ?? null} scoreRun={hub.coverage?.scoreRun ?? null} writes={writes} onOpen={onOpen} onWaived={() => setTick((t) => t + 1)} />
       )}
     </Section>
   );
 }
 
-function CoverageRows({ c, score, writes, onOpen, onWaived }: { c: Coverage; score: number | null; writes: boolean; onOpen?: (link: string) => void; onWaived: () => void }) {
+function CoverageRows({ c, score, scoreRun, writes, onOpen, onWaived }: { c: Coverage; score: number | null; scoreRun: string | null; writes: boolean; onOpen?: (link: string) => void; onWaived: () => void }) {
   const open = c.pages.rows.filter((r) => r.state !== "covered" && !r.waived);
   const waived = c.pages.rows.filter((r) => r.waived);
   const routes = c.routes;
@@ -103,7 +103,7 @@ function CoverageRows({ c, score, writes, onOpen, onWaived }: { c: Coverage; sco
           <span>
             páginas do plano: <b className="font-mono">{c.pages.covered}</b> de <b className="font-mono">{c.pages.total}</b> cobertas nos dois lados
           </span>
-          <span className="text-xs text-muted-foreground">nota {score === null ? "—" : <span className="font-mono text-foreground">{score}</span>} sobre esta amostra</span>
+          <span className="text-xs text-muted-foreground">nota {score === null ? "—" : <span className="font-mono text-foreground">{score}</span>} sobre esta amostra{scoreRun ? <> · run <span className="font-mono">{scoreRun}</span></> : null}</span>
         </div>
         {c.pages.total > 0 ? <SplitBar total={c.pages.total} segments={coverageSegments(c.pages)} /> : <p className="text-xs text-muted-foreground">o plano não tem páginas: o gate de go-live falha como "nada comparado"</p>}
       </div>
