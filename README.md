@@ -249,7 +249,13 @@ bun run test         # 1477 tests, ~5s
 bun run lint | fmt
 bun run check-refs   # fails when a skill/agent references a path that does not exist
 bun run sync-skills:check   # drift check on vendorized knowledge
+scripts/verify.sh    # every CI gate, in CI's order (--all for the full suite)
 ```
+
+Releases are automated: every merge to `main` runs `.github/workflows/publish.yml`,
+which bumps the version (`chore(release): plugin vX`), tags, publishes to npm and
+writes the announcement from the PR titles since the last tag. There is no manual
+release step and `packages/parity/CHANGELOG.md` is not read by it.
 
 `scripts/check-refs.ts` runs in CI and catches the plugin layer's one real
 failure mode: a broken path makes an agent work *without* the knowledge instead
