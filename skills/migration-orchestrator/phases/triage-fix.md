@@ -22,10 +22,18 @@ GitHub issues:
    `parity qa file --issues <issues_path> --url <cand_url> --repo <target.repo> --min-severity low --json`.
    It writes `card-review.json` next to the file (rewrites, held cards with reasons).
 2. **File**, via `runner`:
-   `parity qa file --issues <issues_path> --url <cand_url> --repo <target.repo> --min-severity low --yes`.
+   `parity qa file --issues <issues_path> --url <cand_url> --repo <target.repo> --min-severity low --yes --dir <target.dir>/.parity --round <state.round> --source triage`.
    `--min-severity low` because the triager's `low` findings (editor labels, dead
    code) are migration work too; the sweep's `medium` default is for a live store.
-   It dedups against the board (an open card is updated, not duplicated). If it
+   `--dir`/`--round` record a `findings-filed` event (cards the board had never seen),
+   which `parity loop stagnation` reads in `phases/parity.md`; file even when the triager
+   wrote no issue, so the round still records its zero.
+   It dedups against the board (an open card is updated, not duplicated), and findings
+   from different sources that share a `rootCause` become one card. **Proof gate:** a
+   finding with neither an evidence file on disk nor a `verify` command, or citing
+   evidence that is not on disk, is printed as `unproven` with its reason and not filed.
+   Send each one back to the triager (or hunter) to attach the artifact or the command,
+   or list it under **Deferred** with the reason; never drop it silently. If it
    refuses because the board's `triage` column has an automation, `[ask:hard-stop]`
    park it: filing would start one agent run per card, which is the `board` fix mode's
    decision, not the filer's. Keep the drafts in the issues file and go on with what

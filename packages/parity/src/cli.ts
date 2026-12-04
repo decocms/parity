@@ -11,6 +11,7 @@ import { auditCommand } from "./commands/audit.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
 import { benchCommand } from "./commands/bench.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
+import { budgetCommand } from "./commands/budget.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { capacityCommand } from "./commands/capacity.ts";
@@ -55,7 +56,7 @@ import {
   questionAnswerCommand,
   questionListCommand,
 } from "./commands/question.ts";
-import { loopStateCommand } from "./commands/loop.ts";
+import { loopStagnationCommand, loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
 import {
   workersDownCommand,
@@ -1421,7 +1422,30 @@ program
       .action((opts) => {
         process.exit(loopStateCommand(opts));
       }),
+  )
+  .addCommand(
+    new Command("stagnation")
+      .description(
+        "The round-level stagnation gate: did the last 2 rounds file any finding the board had never seen (`findings-filed` events from `parity qa file --dir --round`), and did the score rise? Exits 0 moving, 1 stagnant (no new finding and no score gain), 2 cannot judge (a round with no filing or no score recorded).",
+      )
+      .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+      .option("--json", "Emit one-line JSON", false)
+      .action((opts) => {
+        process.exit(loopStagnationCommand(opts));
+      }),
   );
+
+program
+  .command("budget")
+  .description(
+    "The run's token budget (`budget.tokens` in migration.json) against what it spent: the orchestrator and agent transcripts the event log points at (as `parity timeline` reads them) plus parity's own LLM ledger (llm-usage.jsonl). Records a `budget-usage` event the autonomy Stop hook stops on at 100%. Exits 0 ok/warn (warn at 80%), 1 spent, 2 cannot judge (no budget set, nothing measured).",
+  )
+  .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+  .option("--transcripts <dir>", "Extra directory to look for Claude Code transcripts in")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(budgetCommand(opts));
+  });
 
 program
   .command("watch")
@@ -3159,7 +3183,7 @@ const qa = program
 qa.addCommand(
   new Command("file")
     .description(
-      "File a JSON list of findings (Issue[] or {issues}) as cards on the Studio board through the same core as `sweep file`: grouping, card-reviewer holds/rewrites from card-review.json next to the file, Library evidence, regression-spec section, update instead of duplicate. No summary card. Dry run unless --yes.",
+      "File a JSON list of findings (Issue[] or {issues}) as cards on the Studio board through the same core as `sweep file`: grouping (findings sharing a `rootCause` are one card, across checks and sources), card-reviewer holds/rewrites from card-review.json next to the file, Library evidence, regression-spec section, update instead of duplicate. Proof gate: a finding with no evidence file on disk and no `verify` command, or citing evidence that is not on disk, is held as `unproven` with its reason, never filed and never dropped silently. No summary card. Dry run unless --yes.",
     )
     .requiredOption("--issues <file>", "JSON file with the findings")
     .requiredOption("--url <url>", "Site the findings are about")
@@ -3169,9 +3193,23 @@ qa.addCommand(
     .option("--min-severity <sev>", "critical|high|medium|low", "medium")
     .option("--repo <owner/name>", "Repository on the cards")
     .option("--json", "Emit JSON (dry run includes each card's body)", false)
+    .option(
+      "--dir <dir>",
+      "The migration's .parity/ directory: a real filing records a `findings-filed` event there",
+    )
+    .option("--round <n>", "Round the findings belong to, carried on the event", (v) =>
+      Number.parseInt(v, 10),
+    )
+    .option(
+      "--source <name>",
+      "Finding source (measure, hunt, perf, benchmark, drift…), carried on the event",
+    )
     .action(async (opts) => {
       process.exit(
         await qaFileCommand({
+          dir: opts.dir,
+          round: opts.round,
+          source: opts.source,
           issues: opts.issues,
           url: opts.url,
           board: opts.board,

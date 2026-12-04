@@ -36,7 +36,7 @@ const done = () => process.exit(0);
 // agents", "everything is parked", "no progress" no longer hold. Not on the list:
 // usage-limit-pause (the resumer brings the session back and the task goes in
 // then), foreign-reentry (another hook is driving), resume-gave-up and
-// fix-round-budget (the run is over, a task would not change that). A supervised
+// fix-round-budget and token-budget (the run is over, a task would not change that). A supervised
 // run IS on it: the owner is the human who sent the task, and the message only
 // asks for bookkeeping, not for the loop.
 const INBOX_OVER = new Set(["background-work", "parked-only", "stalled", "no-progress", "not-autonomous"]);

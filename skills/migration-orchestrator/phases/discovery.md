@@ -45,7 +45,7 @@ parity intake gaps .parity/intake.json
 | `pr-mode` | `scope.prMode` | `budget.stackPrs` |
 | `fix-mode` | `scope.fixMode` | `qa.fixMode` |
 | `pr-size` | `budget.maxPrFiles`, `budget.maxPrLines` | `budget.maxPrFiles`, `budget.maxPrLines` |
-| `budgets` | `budget.fixRounds`, `budget.maxParallel` | `budget.fixRounds`, `budget.maxParallel` |
+| `budgets` | `budget.fixRounds`, `budget.maxParallel`, `budget.tokens` (optional) | `budget.fixRounds`, `budget.maxParallel`, `budget.tokens` |
 | `board` | `board.destination`, `board.org` | `board.destination`, `board.org` |
 | `decision-policy` | `autonomy.mode`, `autonomy.decisions`, `autonomy.onDoubt` | `autonomy.*` |
 | `authorized` | `autonomy.authorized`, `autonomy.hardStops` | `autonomy.authorized`, `autonomy.hardStops` |
@@ -311,7 +311,7 @@ procedure.
    > - Deploy: the repo is born with deploy — I create the site `<slug>` on the deco control plane (org `<org>`) during `workflows`, so every push to `main` deploys and each PR gets a preview (authorised: `create-site:<slug>`). Or `end`: I create it only at go-live and measure on the dev server until then.
    > - Scope: stage `pages`, starting at `/`; fixes merge into `main` after review + QA + security; fixer: `plugin`
    > - Done = parity ≥ `<target>`, no benchmark regression, `qa-sweep` run, `source-drift` reconciled (the sources of the pre-go-live verification), readiness passing. I never run a deploy (a merge to `main` triggers the control plane's own build, as before).
-   > - Budgets: `<fixRounds>` fix rounds, `<maxParallel>` agents at once, PRs ≤ `<files>` files / `<lines>` lines
+   > - Budgets: `<fixRounds>` fix rounds, `<tokens or "no">` token ceiling, `<maxParallel>` agents at once, PRs ≤ `<files>` files / `<lines>` lines
    > - Measured at: candidate `<dev server | PR preview>`, prod `<prodUrl>`
    > - Out of bounds: deploys, publishing CMS content to production, domains, deleting anything, `<anything you name>`
    > - Judgement calls (`as-is` / `upgrade`, spec vs prod): `[delegate to me, conservative | I decide, park them for me]`

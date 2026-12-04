@@ -39,6 +39,21 @@ export const isProgress = (e) =>
 
 const stop = (reason, loop) => ({ action: "stop", reason, loop });
 
+export const TOKEN_WARN_AT = 0.8;
+
+// The latest `budget-usage` event (written by `parity budget`) against `state.budget.tokens`.
+// null when there is no budget or no measurement: nothing measured never stops a run, and never
+// reads as "under budget" either; it simply says nothing.
+export function tokenBudget(state, events) {
+  const limit = state?.budget?.tokens;
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  let last;
+  for (const e of events) if (e.type === "budget-usage" && Number.isFinite(e.used)) last = e;
+  if (!last) return null;
+  const pct = Math.round((last.used / limit) * 100);
+  return { limit, used: last.used, pct, spent: last.used >= limit, warn: last.used < limit && last.used >= TOKEN_WARN_AT * limit };
+}
+
 export function contractConfirmed(state) {
   const a = state?.autonomy;
   return Boolean(a && a.mode === "autonomous" && typeof a.confirmedAt === "string" && a.confirmedAt);
@@ -187,6 +202,13 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
     return stop("fix-round-budget", next);
   }
 
+  // The token budget (`parity budget` records `budget-usage`). Judged against the limit in state
+  // NOW, not the one on the event: an owner who raised `budget.tokens` lifts the stop on the next
+  // Stop without a fresh measurement. Spent stops in any phase but done: the go-live proof spends
+  // tokens too, and going on past the budget is the owner's call, not the loop's.
+  const tokens = tokenBudget(state, events);
+  if (tokens?.spent && state.phase !== "done") return stop("token-budget", next);
+
   const noProgress = prev.continued && !progressed ? (prev.noProgress ?? 0) + 1 : 0;
   if (noProgress >= MAX_NO_PROGRESS) {
     const text = String(input.last_assistant_message ?? "").replace(/\s+/g, " ").trim();
@@ -208,8 +230,12 @@ export function decide({ state, events, input, loop, openQuestions = 0, resumerW
         .map((s) => `${s.name} (${s.id}, ${Math.round(s.ageMs / 3600_000)}h)`)
         .join("; ")}. It has finished its job and is holding a shell or server. Stop each one now (TaskStop, through runner for shells) and carry on; do not wait for them.`
     : "";
+  const tokenNote = tokens?.warn
+    ? `Token budget at ${tokens.pct}% (${tokens.used} of ${tokens.limit} tokens). Take the cheapest route per card and open no work outside the queue; at 100% the loop stops and the run parks for the owner, who alone raises \`budget.tokens\`.`
+    : "";
   const message = [
     staleNote,
+    tokenNote,
     `parity autonomous loop (contract confirmed ${state.autonomy.confirmedAt}, mode autonomous): the migration is not done (phase \`${now.phase}\`${now.page ? `, page \`${now.page}\`` : ""}, round ${now.round}).`,
     asked
       ? "Your last message ended with a question. Do not ask: decide by the contract's decision policy, record it, and go on."

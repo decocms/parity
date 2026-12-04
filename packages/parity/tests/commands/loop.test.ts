@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loopStateCommand } from "../../src/commands/loop.ts";
+import { loopStateCommand, stagnation } from "../../src/commands/loop.ts";
 
 function migration(loop?: string) {
   const root = mkdtempSync(join(tmpdir(), "parity-loop-"));
@@ -33,5 +33,37 @@ describe("parity loop state", () => {
   it("false-positive fixture: unreadable is never 'not draining'", () => {
     expect(run(migration("{nope").sub).code).toBe(2);
     expect(run(mkdtempSync(join(tmpdir(), "parity-nomig-"))).code).toBe(2);
+  });
+});
+
+describe("stagnation gate", () => {
+  // Rounds are windows of events stamped with `round`; `score` events carry none.
+  let t = 0;
+  const at = (e: Record<string, unknown>) => ({
+    ts: new Date(Date.UTC(2026, 0, 1, 0, t++)).toISOString(),
+    type: "",
+    ...e,
+  });
+  const round = (r: number, created: number, score: number | null) => [
+    at({ type: "phase-change", round: r }),
+    ...(score === null ? [] : [at({ type: "score", score })]),
+    at({ type: "findings-filed", round: r, created, regressions: 0, updated: 3 }),
+  ];
+
+  it("two rounds with nothing new and a flat score is stagnant", () => {
+    const s = stagnation([...round(1, 4, 80), ...round(2, 0, 85), ...round(3, 0, 85)]);
+    expect(s.verdict).toBe("stagnant");
+    expect(s.rounds.map((r) => r.round)).toEqual([2, 3]);
+  });
+
+  it("false positive: no new findings while the score still rises is a converging loop", () => {
+    expect(stagnation([...round(1, 0, 80), ...round(2, 0, 88)]).verdict).toBe("moving");
+    expect(stagnation([...round(1, 0, 80), ...round(2, 2, 80)]).verdict).toBe("moving");
+  });
+
+  it("nothing recorded is inconclusive, never a verdict", () => {
+    expect(stagnation([]).verdict).toBe("inconclusive");
+    expect(stagnation(round(5, 0, 80)).verdict).toBe("inconclusive");
+    expect(stagnation([...round(1, 0, null), ...round(2, 0, 80)]).verdict).toBe("inconclusive");
   });
 });

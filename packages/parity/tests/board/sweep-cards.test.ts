@@ -224,6 +224,41 @@ describe("planCards: decisions and identity across sweeps", () => {
   });
 });
 
+describe("dedup across finding sources (rootCause)", () => {
+  // The hunter and the measurement see one dead sort button through different checks and words.
+  const hunt = issue({
+    id: "hunt:plp:sort:price-asc:no-change:desktop",
+    check: "price-asc",
+    page: "/plp",
+    summary: "Ordenação: menor preço não reordena",
+    rootCause: "plp|sort|price-asc|no-change|desktop",
+  });
+  const measured = issue({
+    id: "triage:functional:/plp:sortby",
+    check: "SortBy",
+    page: "/plp",
+    summary: "SortBy: ordem igual antes e depois do clique",
+    rootCause: "plp|sort|price-asc|no-change|desktop",
+  });
+
+  it("two sources naming one rootCause are one card, and one board fingerprint", () => {
+    expect(selectIssues([hunt, measured], "low")).toHaveLength(1);
+    expect(issueFingerprint(hunt, "x.test")).toBe(issueFingerprint(measured, "x.test"));
+    // a card filed from the hunt is updated, not duplicated, when the triager files its twin
+    const filed = task(issueCardTitle(hunt), "todo", 3);
+    filed.description = `<!-- parity-sweep fp=${issueFingerprint(hunt, "shop.example")} host=shop.example -->`;
+    expect(planCards([measured], [filed], run)[0]!.action).toBe("update");
+  });
+
+  it("false positive: different checks without a rootCause, or with different ones, stay apart", () => {
+    const bare = (x: Issue) => ({ ...x, rootCause: undefined });
+    expect(selectIssues([bare(hunt), bare(measured)], "low")).toHaveLength(2);
+    const other = { ...measured, rootCause: "plp|sort|price-asc|no-change|mobile" };
+    expect(selectIssues([hunt, other], "low")).toHaveLength(2);
+    expect(issueFingerprint(hunt, "x.test")).not.toBe(issueFingerprint(other, "x.test"));
+  });
+});
+
 describe("fileSweepCards", () => {
   it("dry run touches nothing on the board but still reports the plan", async () => {
     const r = recorder();

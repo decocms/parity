@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
 import { type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
+import { emitEvent } from "../events.ts";
+import type { Issue } from "../types/schema.ts";
 import { agentIssues, applyCardReview, countTotals, readCardReview } from "./sweep.ts";
 
 /**
@@ -27,6 +29,42 @@ export interface QaFileOptions {
   minSeverity?: string;
   repo?: string;
   json?: boolean;
+  /** The migration's `.parity` dir: a real filing (`--yes`) records a `findings-filed` event there. */
+  dir?: string;
+  /** The round the findings belong to, carried on the event (the stagnation gate reads it). */
+  round?: number;
+  /** Which finding source this file is (measure, hunt, perf, benchmark, drift…), for the event. */
+  source?: string;
+}
+
+/**
+ * The proof gate. A finding is an agent's claim until it carries something a person can re-run or
+ * open: an artifact on disk (screenshot, diff, HAR, response body…) or a paste-ready `verify`
+ * command. Cited evidence that is not on disk is worse than none — the card would link to nothing
+ * while reading as proven — so it holds the finding even when a `verify` is also there. Held
+ * findings are returned with the reason and printed; never silently dropped. Pure but for `exists`.
+ */
+export function proofGate(
+  issues: Issue[],
+  exists: (p: string) => boolean = existsSync,
+): { proven: Issue[]; unproven: { id: string; reason: string }[] } {
+  const proven: Issue[] = [];
+  const unproven: { id: string; reason: string }[] = [];
+  for (const i of issues) {
+    const missing = (i.evidence ?? []).filter((e) => !exists(e.path)).map((e) => e.path);
+    if (missing.length)
+      unproven.push({
+        id: i.id,
+        reason: `evidence not on disk: ${missing.slice(0, 3).join(", ")}`,
+      });
+    else if (!i.evidence?.length && !i.verify?.trim())
+      unproven.push({
+        id: i.id,
+        reason: "no artifact and no verify command: an assertion, not a finding",
+      });
+    else proven.push(i);
+  }
+  return { proven, unproven };
 }
 
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -55,7 +93,10 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
   const review = readCardReview(dir);
   for (const i of [...parsed.data, ...review.issues])
     for (const e of i.evidence ?? []) if (!e.path.startsWith("/")) e.path = join(dir, e.path);
-  const { issues, held } = applyCardReview(parsed.data, review);
+  const reviewed = applyCardReview(parsed.data, review);
+  const held = reviewed.held;
+  // After the review: a reviewer rewrite can add the evidence an agent's draft lacked.
+  const { proven: issues, unproven } = proofGate(reviewed.issues);
 
   const cfg = studioConfigFromEnv();
   if (!cfg) {
@@ -68,7 +109,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     url: opts.url,
     timestamp: new Date().toISOString(),
     totals: countTotals(issues),
-    unverified: held,
+    unverified: [...held, ...unproven.map((u) => `unproven ${u.id}: ${u.reason}`)],
     trend: null,
     flows: [],
   };
@@ -81,11 +122,24 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
       hold: new Set(review.hold.keys()),
       summary: false,
     });
+    // `created` and `regressions` are the findings the board had never seen (or had closed): the
+    // board is the memory across rounds and sources, so they are the round's new findings.
+    if (opts.yes && opts.dir)
+      emitEvent(opts.dir, "findings-filed", {
+        ...(Number.isInteger(opts.round) ? { round: opts.round } : {}),
+        ...(opts.source ? { source: opts.source } : {}),
+        file: opts.issues,
+        created: result.created,
+        regressions: result.regressions,
+        updated: result.updated,
+        unproven: unproven.length,
+      });
     if (opts.json) {
       console.log(
         JSON.stringify({
           dryRun: !opts.yes,
           held,
+          unproven,
           ...result,
           entries: result.entries.map((e) => ({
             action: e.action,
@@ -106,9 +160,10 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
       for (const w of e.warnings ?? []) console.log(chalk.yellow(`             warning: ${w}`));
     }
     for (const h of held) console.log(chalk.dim(`  ${h}`));
+    for (const u of unproven) console.log(chalk.yellow(`  unproven   ${u.id} — ${u.reason}`));
     console.log(
       chalk.dim(
-        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions`,
+        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)`,
       ),
     );
     return 0;

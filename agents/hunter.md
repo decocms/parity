@@ -498,7 +498,12 @@ writes (`${CLAUDE_PLUGIN_ROOT}/skills/board-task-writing/SKILL.md` is the rubric
      `expected` in PT-BR (the board's audience); commands, paths, URLs as they are.
    - `verify`: the `command` rendered from the stored `steps`, paste-ready. `reproduction` is numbered steps a person
      can follow on both sites.
-   - `evidence`: screenshots you actually saved (`{kind: "screenshot", path}`).
+   - `evidence`: screenshots you actually saved (`{kind: "screenshot", path}`). The filer
+     holds as `unproven` a finding that cites a path not on disk, or has neither evidence
+     nor `verify`.
+   - `rootCause`: the fingerprint itself (`route|area|control|symptom|viewport`). The filer
+     makes one card of every finding sharing it, so the triager's or a perf card for the
+     same divergence lands on this card instead of beside it.
    You do **not** run `parity qa file`: the orchestrator sends this draft through
    `card-reviewer` and then files it, the same path as the triager's.
 
