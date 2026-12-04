@@ -18,7 +18,7 @@ import {
   syncBoardToStudio,
 } from "../board/studio.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
-import { emitStatusChange } from "../events.ts";
+import { emitEvent, emitStatusChange } from "../events.ts";
 import { decidePageKind } from "../migrate/routes.ts";
 import {
   type Board,
@@ -29,6 +29,8 @@ import {
   type ScopeConflict,
   addPlanComponent,
   addPlanPage,
+  claimRow,
+  heartbeat,
   key,
   loadPlan,
   mergePlanDecisions,
@@ -38,6 +40,7 @@ import {
   planProgress,
   provenanceCounts,
   recordTouch,
+  releaseRow,
   savePlan,
   setComponentProvenance,
   setComponentReference,
@@ -130,7 +133,12 @@ export function planSetStatusCommand(
   return 0;
 }
 
-export function planSetPageStatusCommand(dir: string, path: string, status: string): number {
+export function planSetPageStatusCommand(
+  dir: string,
+  path: string,
+  status: string,
+  opts: { token?: string } = {},
+): number {
   if (!PAGE_STATUSES.includes(status as PageStatus)) {
     console.error(chalk.red(`Invalid status "${status}". Use one of: ${PAGE_STATUSES.join(", ")}`));
     return 1;
@@ -139,6 +147,12 @@ export function planSetPageStatusCommand(dir: string, path: string, status: stri
   if (!plan) {
     console.error(chalk.red(`No migration-plan.json found in ${dir}`));
     return 1;
+  }
+  // A worker writes under its lease: a write whose token no longer holds the row is the stale
+  // worker overwriting whoever took it over, so it is refused, not applied.
+  if (opts.token && heartbeat(plan, path, opts.token, Date.now()) === "claim-lost") {
+    console.error(chalk.red(`claim-lost: ${path} is no longer held under this token`));
+    return 2;
   }
   const before = new Map(plan.pages.map((p) => [p, p.status]));
   const page = setPageStatus(plan, path, status as PageStatus);
@@ -154,6 +168,65 @@ export function planSetPageStatusCommand(dir: string, path: string, status: stri
     to: status,
   });
   console.log(`${chalk.green("✓")} ${page.path} → ${status}`);
+  return 0;
+}
+
+/**
+ * `parity plan claim|heartbeat|release` — the lease a worker holds on a page while it works it,
+ * so N workers on one plan never build the same page. Exit 2 = `held` / `claim-lost` (expected
+ * contention, not an error); the token is the only stdout line on a successful claim, so a worker
+ * can `TOKEN=$(parity plan claim ...)`.
+ */
+export function planClaimCommand(dir: string, path: string | undefined, by: string): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  const r = claimRow(plan, path, by, Date.now());
+  if (r === null) {
+    console.error(path ? chalk.red(`No page matching "${path}" in the plan`) : "nothing to claim");
+    return path ? 1 : 2;
+  }
+  if (r === "held") {
+    console.error(chalk.yellow(`held: ${path} has a live claim`));
+    return 2;
+  }
+  savePlan(dir, plan);
+  emitEvent(dir, "claim", { page: r.page.path, by });
+  console.error(`${chalk.green("✓")} claimed ${r.page.path}`);
+  console.log(r.token);
+  return 0;
+}
+
+export function planLeaseCommand(
+  dir: string,
+  action: "heartbeat" | "release",
+  path: string,
+  token: string,
+): number {
+  const plan = loadPlan(dir);
+  if (!plan) {
+    console.error(chalk.red(`No migration-plan.json found in ${dir}`));
+    return 1;
+  }
+  const r =
+    action === "heartbeat"
+      ? heartbeat(plan, path, token, Date.now())
+      : releaseRow(plan, path, token);
+  if (r === null) {
+    console.error(chalk.red(`No page matching "${path}" in the plan`));
+    return 1;
+  }
+  if (r === "claim-lost") {
+    console.error(chalk.red(`claim-lost: ${path} is no longer held under this token`));
+    emitEvent(dir, "claim-lost", { page: path });
+    return 2;
+  }
+  savePlan(dir, plan);
+  // A heartbeat every 15 s per worker would drown the activity feed; only the release is news.
+  if (action === "release") emitEvent(dir, "claim-released", { page: path });
+  console.log(`${chalk.green("✓")} ${action} ${path}`);
   return 0;
 }
 

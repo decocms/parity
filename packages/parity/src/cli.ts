@@ -50,6 +50,7 @@ import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
+import { workersUpCommand } from "./commands/workers.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
 import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
@@ -75,6 +76,8 @@ import { overlayCommand } from "./commands/overlay.ts";
 import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
 import {
   planBoardCommand,
+  planClaimCommand,
+  planLeaseCommand,
   planMergeCommand,
   planNotesCommand,
   planPageCommand,
@@ -772,8 +775,44 @@ program
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
         ".parity",
       )
+      .option(
+        "--token <token>",
+        "Lease token from `plan claim`: the write is refused (exit 2, claim-lost) when the page is no longer held under it",
+      )
       .action((path, status, opts) => {
-        process.exit(planSetPageStatusCommand(opts.dir, path, status));
+        process.exit(planSetPageStatusCommand(opts.dir, path, status, { token: opts.token }));
+      }),
+  )
+  .addCommand(
+    new Command("claim")
+      .description(
+        "Take a 90 s lease on a page so parallel workers never build the same one (renew with `plan heartbeat` every 15 s). Prints the token. No path = the first pending, then code, page nobody holds. Exit 2 = held by a live claim / nothing to claim; an expired claim is taken over.",
+      )
+      .argument("[path]", "Page path (omit to take the next free page)")
+      .option("--by <name>", "Who holds the lease (worker id)", process.env.PARITY_AGENT || "cli")
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .action((path, opts) => {
+        process.exit(planClaimCommand(opts.dir, path, opts.by));
+      }),
+  )
+  .addCommand(
+    new Command("heartbeat")
+      .description("Renew a page lease. Exit 2 = claim-lost: stop working the page.")
+      .argument("<path>", "Page path")
+      .argument("<token>", "Token printed by `plan claim`")
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .action((path, token, opts) => {
+        process.exit(planLeaseCommand(opts.dir, "heartbeat", path, token));
+      }),
+  )
+  .addCommand(
+    new Command("release")
+      .description("Drop a page lease (only under its own token). Exit 2 = claim-lost.")
+      .argument("<path>", "Page path")
+      .argument("<token>", "Token printed by `plan claim`")
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .action((path, token, opts) => {
+        process.exit(planLeaseCommand(opts.dir, "release", path, token));
       }),
   )
   .addCommand(
@@ -1251,6 +1290,23 @@ program
   .action((opts) => {
     process.exit(watchCommand(opts));
   });
+
+program
+  .command("workers")
+  .description("Parallel headless workers on one migration plan, coordinated by the page lease (plan claim).")
+  .addCommand(
+    new Command("up")
+      .description(
+        "Start N workers, each looping claim -> port -> set-page-status --token -> release. `local` spawns detached `claude -p` (logs in <dir>/workers/). `conductor-cloud` and `deco-sandbox` are not wired yet: --dry-run prints the request they would send, otherwise they exit 1.",
+      )
+      .option("--backend <name>", "local | conductor-cloud | deco-sandbox", "local")
+      .option("-n <count>", "Number of workers", "1")
+      .option("--dir <path>", "The target's .parity/ (holds migration-plan.json)", ".parity")
+      .option("--dry-run", "Print what would be started, start nothing", false)
+      .action((opts) => {
+        process.exit(workersUpCommand(opts));
+      }),
+  );
 
 program
   .command("site")
