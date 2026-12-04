@@ -13,6 +13,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MigrationEvent } from "./events.ts";
+import { notifyEvent } from "./notify.ts";
 
 export type HaltReason =
   | "usage-limit"
@@ -66,6 +67,7 @@ const put = (dir: string, type: string, data: Record<string, unknown>) => {
       join(dir, "events.jsonl"),
       `${JSON.stringify({ ts: new Date().toISOString(), type, ...data })}\n`,
     );
+    notifyEvent(dir, type, data);
   } catch {
     /* a halt record must never break the command that wrote it */
   }
