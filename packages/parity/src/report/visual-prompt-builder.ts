@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { Run, Severity, VisualDiffPage } from "../types/schema.ts";
 import { notComparedBreakdown } from "./visual-split.ts";
 
@@ -94,7 +95,13 @@ export function buildVisualPrompt(
   }
 
   sections.push("", `## Pages to fix (${pages.length}/${summary.pagesChecked})`, "");
-  for (const page of pages) sections.push(renderPageBlock(page, runDir));
+  // Findings name elements by the page's own selectors and text, and legacy `differences` are a
+  // model's description of the page — page-derived either way, so framed as data (#771).
+  sections.push(
+    UNTRUSTED_DATA_RULE,
+    "",
+    wrapUntrusted("visual-findings", pages.map((page) => renderPageBlock(page, runDir)).join("\n")),
+  );
   sections.push(buildInstructions());
   return sections.join("\n");
 }

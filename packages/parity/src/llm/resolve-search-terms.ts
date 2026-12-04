@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ParityRc } from "../types/schema.ts";
 import { callTool, isLlmAvailable } from "./client.ts";
 import { compactHtmlForSelectors } from "./discover-selectors.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 const CACHE_DIR = ".parity-cache";
 
@@ -85,7 +86,7 @@ async function suggestTermViaLlm(url: string, html: string): Promise<string | nu
   const input = await callTool<{ term?: string }>({
     feature: "search-terms",
     systemPrompt: SYSTEM_PROMPT,
-    userText: `URL: ${url}\n\nHTML compactado da home:\n\`\`\`html\n${compacted}\n\`\`\``,
+    userText: `URL: ${url}\n\nHTML compactado da home:\n${wrapUntrusted("home-html", compacted)}`,
     maxTokens: 200,
     tool: {
       name: TOOL.name,

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { callTool } from "./client.ts";
 import { compactHtmlForSelectors, computeHtmlFingerprint } from "./html-compact.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 export { compactHtmlForSelectors } from "./html-compact.ts";
 
@@ -384,16 +385,16 @@ export async function discoverSelectors(
 
   const sections: string[] = [`URL: ${urls.home}`];
   sections.push(
-    `### HOME\n\`\`\`html\n${compactHtmlForSelectors(html.home, HOME_MAX_CHARS)}\n\`\`\``,
+    `### HOME\n${wrapUntrusted("home-html", compactHtmlForSelectors(html.home, HOME_MAX_CHARS))}`,
   );
   if (html.plp) {
     sections.push(
-      `### PLP${urls.plp ? ` (${urls.plp})` : ""}\n\`\`\`html\n${compactHtmlForSelectors(html.plp, PLP_MAX_CHARS)}\n\`\`\``,
+      `### PLP${urls.plp ? ` (${urls.plp})` : ""}\n${wrapUntrusted("plp-html", compactHtmlForSelectors(html.plp, PLP_MAX_CHARS))}`,
     );
   }
   if (html.pdp) {
     sections.push(
-      `### PDP${urls.pdp ? ` (${urls.pdp})` : ""}\n\`\`\`html\n${compactHtmlForSelectors(html.pdp, PDP_MAX_CHARS)}\n\`\`\``,
+      `### PDP${urls.pdp ? ` (${urls.pdp})` : ""}\n${wrapUntrusted("pdp-html", compactHtmlForSelectors(html.pdp, PDP_MAX_CHARS))}`,
     );
   }
 

@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import { callTool } from "./client.ts";
 import { isSemanticClassToken } from "./html-compact.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 export type RecoveryAction = "click" | "fill" | "press";
 
@@ -165,7 +166,7 @@ export async function suggestRecovery(input: RecoverInput): Promise<RecoverySugg
   }>({
     feature: "step-recovery",
     systemPrompt: RECOVERY_SYSTEM_PROMPT,
-    userText: `Step: ${input.stepName}\nAção desejada: ${input.intendedAction}\n${input.alreadyTried?.length ? `Já tentei (não repita estes): ${input.alreadyTried.join(", ")}\n` : ""}${input.diagnostics ? `Diagnóstico: ${input.diagnostics}\n` : ""}\nHTML compactado da página NESTE momento:\n\`\`\`html\n${compacted}\n\`\`\``,
+    userText: `Step: ${input.stepName}\nAção desejada: ${input.intendedAction}\n${input.alreadyTried?.length ? `Já tentei (não repita estes): ${input.alreadyTried.join(", ")}\n` : ""}${input.diagnostics ? `Diagnóstico: ${input.diagnostics}\n` : ""}\nHTML compactado da página NESTE momento:\n${wrapUntrusted("page-html", compacted)}`,
     maxTokens: 400,
     tool: {
       name: "suggest_recovery",
