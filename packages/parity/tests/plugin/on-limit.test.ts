@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { noProcessWith, waitFor } from "../helpers/wait-for.ts";
 
 // Repo root: tests/plugin -> packages/parity -> packages -> <root>
 const root = resolve(__dirname, "..", "..", "..", "..");
@@ -68,18 +69,21 @@ const events = (dir: string) =>
         .filter((e) => !e.type.startsWith("halt-"))
     : [];
 
-async function waitFor(pred: () => boolean, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!pred() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
-  return pred();
-}
+// `resumed` is written before the resumer's release() drops its pid from paused.json: done is
+// that event AND the detached resumer has exited (#815).
+const resumed = (dir: string) =>
+  waitFor(
+    () =>
+      events(dir).some((e) => e.type === "resumed") &&
+      noProcessWith(join(dir, ".parity", "paused.json")),
+  );
 
 describe("on-limit StopFailure hook", () => {
   it("pauses, then resumes the same session once the probe passes", async () => {
     const dir = migrationDir("fix");
     fire(dir);
     expect(events(dir)[0]).toMatchObject({ type: "paused", errorType: "rate_limit", attempts: 1 });
-    expect(await waitFor(() => events(dir).some((e) => e.type === "resumed"))).toBe(true);
+    expect(await resumed(dir)).toBe(true);
 
     const calls = readFileSync(join(dir, "calls.log"), "utf8");
     expect(calls).toContain("-p ok"); // the probe
@@ -93,7 +97,7 @@ describe("on-limit StopFailure hook", () => {
   it("resumes into the same chat in a Conductor cloud workspace", async () => {
     const dir = migrationDir("fix");
     fire(dir, {}, { CONDUCTOR_SESSION_ID: "chat-1", CONDUCTOR_API_TOKEN: "t" });
-    expect(await waitFor(() => events(dir).some((e) => e.type === "resumed"))).toBe(true);
+    expect(await resumed(dir)).toBe(true);
     expect(events(dir).find((e) => e.type === "resumed").via).toBe("conductor");
     expect(readFileSync(join(dir, "calls.log"), "utf8")).toContain(
       "message create --session chat-1 --message /parity:resume",
@@ -104,7 +108,7 @@ describe("on-limit StopFailure hook", () => {
     const dir = migrationDir("fix");
     const env = { CONDUCTOR_SESSION_ID: "chat-1", CONDUCTOR_API_KEY: "k", CONDUCTOR_IS_LOCAL: "1" };
     fire(dir, {}, env);
-    expect(await waitFor(() => events(dir).some((e) => e.type === "resumed"))).toBe(true);
+    expect(await resumed(dir)).toBe(true);
     expect(events(dir).find((e) => e.type === "resumed").via).toBe("claude --bg");
     expect(readFileSync(join(dir, "calls.log"), "utf8")).not.toContain("message create");
   });

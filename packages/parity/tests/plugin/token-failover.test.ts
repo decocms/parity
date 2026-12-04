@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { lineWritten, noProcessWith, waitFor } from "../helpers/wait-for.ts";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const script = resolve(root, "hooks", "on-limit.mjs");
@@ -93,12 +94,15 @@ const events = (dir: string) =>
         .filter((e) => !e.type.startsWith("halt-"))
     : [];
 
-async function waitFor(pred: () => boolean, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!pred() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
-  return pred();
-}
-const done = (dir: string) => waitFor(() => events(dir).some((e) => e.type === "resumed"));
+// Done = `resumed` is written AND the detached resumer has exited. `resumed` alone is not the end:
+// release() still rewrites paused.json after it (a readdir then lists a `.tmp` that is renamed away
+// before it can be read), and closes the halt.
+const done = (dir: string) =>
+  waitFor(
+    () =>
+      events(dir).some((e) => e.type === "resumed") &&
+      noProcessWith(join(dir, ".parity", "paused.json")),
+  );
 const lines = (f: string) => readFileSync(f, "utf8").trim().split("\n");
 
 describe("token-pool: pure decisions", () => {
@@ -277,7 +281,8 @@ describe("on-limit with a token pool", () => {
     expect(Date.parse(sw.limitedUntil)).toBeGreaterThan(Date.now());
     expect(readlinkSync(join(tokens, "active"))).toBe("secondary");
 
-    expect(await waitFor(() => existsSync(join(dir, "env.log")))).toBe(true);
+    // The spy is detached from the resumer and writes calls.log, then env.log.
+    expect(await waitFor(() => lineWritten(join(dir, "env.log")))).toBe(true);
     // the resumed process got the secondary token, from the file, via env
     expect(lines(join(dir, "env.log")).at(-1)).toBe(T.secondary);
     const calls = readFileSync(join(dir, "calls.log"), "utf8");
@@ -324,13 +329,15 @@ describe("on-limit with a token pool", () => {
     expect(readlinkSync(join(tokens, "active"))).toBe("primary");
   });
 
-  it("does nothing different without a usable pool (unset, one token, missing dir)", async () => {
-    const cases: Record<string, string>[] = [
-      {},
-      { PARITY_CLAUDE_TOKEN_DIR: tokenDir({ primary: T.primary }) },
-      { PARITY_CLAUDE_TOKEN_DIR: "/nonexistent/parity-pool" },
-    ];
-    for (const env of cases) {
+  // One test per case: three hook + resumer round trips in one test shared one timeout, and on a
+  // loaded machine their sum ran past it (#815).
+  it.each([
+    ["unset", {}],
+    ["one token", { PARITY_CLAUDE_TOKEN_DIR: tokenDir({ primary: T.primary }) }],
+    ["missing dir", { PARITY_CLAUDE_TOKEN_DIR: "/nonexistent/parity-pool" }],
+  ] as [string, Record<string, string>][])(
+    "does nothing different without a usable pool: %s",
+    async (_, env) => {
       const dir = migrationDir();
       fire(dir, { ...env, CLAUDE_CODE_OAUTH_TOKEN: T.primary });
       expect(await done(dir)).toBe(true);
@@ -342,8 +349,8 @@ describe("on-limit with a token pool", () => {
       expect(
         JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8")).tokenLabel,
       ).toBeUndefined();
-    }
-  });
+    },
+  );
 
   it("records `paused` before the resumer can emit, and leaves no pid behind", async () => {
     const dir = migrationDir();
@@ -362,10 +369,9 @@ require("node:module").syncBuiltinESMExports();`,
     fire(dir, { NODE_OPTIONS: `--require ${stall}` });
     expect(await done(dir)).toBe(true);
     expect(events(dir).map((e) => e.type)).toEqual(["paused", "resumed"]);
-    // the hook's late write must not re-add the pid the resumer already released
-    await waitFor(
-      () => !("pid" in JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8"))),
-    );
+    // the hook's late write must not re-add the pid the resumer already released. Both processes
+    // have exited (fire() is blocking, done() waits for the resumer), so this is the final file,
+    // read once: polling for the pid to go away would wait out exactly the bug it checks for.
     const paused = JSON.parse(readFileSync(join(dir, ".parity", "paused.json"), "utf8"));
     expect(paused.pid).toBeUndefined();
   });
@@ -390,7 +396,7 @@ require("node:module").syncBuiltinESMExports();`,
     const out = fire(dir, { PARITY_CLAUDE_TOKEN_DIR: tokens, CLAUDE_CODE_OAUTH_TOKEN: T.primary });
     expect(await done(dir)).toBe(true);
     // the detached child may still be starting when `resumed` is emitted
-    expect(await waitFor(() => existsSync(join(dir, "calls.log")))).toBe(true);
+    expect(await waitFor(() => lineWritten(join(dir, "calls.log")))).toBe(true);
     const files = [
       ...readdirSync(join(dir, ".parity")).map((n) => join(dir, ".parity", n)),
       join(tokens, ".limits.json"),

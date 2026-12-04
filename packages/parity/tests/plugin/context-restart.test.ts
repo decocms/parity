@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { lineWritten, waitFor as poll } from "../helpers/wait-for.ts";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const hook = resolve(root, "hooks", "autonomy-loop.mjs");
@@ -453,10 +454,14 @@ describe("the Stop hook, end to end with fake binaries", () => {
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l));
-  const waitFor = async (cond: () => boolean) => {
-    for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(cond()).toBe(true);
-  };
+  const waitFor = async (cond: () => boolean) => expect(await poll(cond)).toBe(true);
+  // The detached helper is done once its event is written AND it has released its lock (its
+  // `exit` handler): the event is written while it still holds it.
+  const helperDone = (pd: string, type: string) =>
+    waitFor(
+      () =>
+        events(pd).some((e) => e.type === type) && !existsSync(join(pd, "context-restart.lock")),
+    );
 
   it("round summary: asked once before the handover, then reported missing and the loop goes on", () => {
     const { dir, pd } = setup(state(), {
@@ -501,13 +506,13 @@ describe("the Stop hook, end to end with fake binaries", () => {
     const claude = bin(dir, "claude-fake", `echo "$@" >> "${join(dir, "args.txt")}"`);
     const out = fire(dir, { PARITY_CLAUDE_BIN: claude });
     expect(out).toBe(""); // the turn ends; no block
-    await waitFor(() => events(pd).some((e) => e.type === "context-restart"));
+    await helperDone(pd, "context-restart");
     expect(events(pd).find((e) => e.type === "context-restart")).toMatchObject({
       round: 2,
       via: "headless",
       sessionBefore: "s1",
     });
-    await waitFor(() => existsSync(join(dir, "args.txt")));
+    await waitFor(() => lineWritten(join(dir, "args.txt")));
     const args = readFileSync(join(dir, "args.txt"), "utf8");
     expect(args).toContain("-p /parity:resume");
     expect(args).not.toContain("--resume");
@@ -530,7 +535,7 @@ describe("the Stop hook, end to end with fake binaries", () => {
       TMUX_PANE: "%7",
       PARITY_CLAUDE_BIN: "/bin/echo",
     });
-    await waitFor(() => events(pd).some((e) => e.type === "context-restart"));
+    await helperDone(pd, "context-restart");
     expect(events(pd).find((e) => e.type === "context-restart")?.via).toBe("tmux");
     expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
       "send-keys -t %7 -l /clear",
@@ -554,7 +559,7 @@ describe("the Stop hook, end to end with fake binaries", () => {
       TMUX_PANE: "%7",
       PARITY_CLAUDE_BIN: "/bin/echo",
     });
-    await waitFor(() => events(pd).some((e) => e.type === "context-restart-skipped"));
+    await helperDone(pd, "context-restart-skipped");
     expect(events(pd).find((e) => e.type === "context-restart-skipped")).toMatchObject({
       reason: "dialog-open",
     });
@@ -604,6 +609,30 @@ describe("the Stop hook, end to end with fake binaries", () => {
       expect(out.reason).not.toContain("then dispatch");
       expect(loopOf(pd).drainTurns).toBe(1);
     });
+  });
+
+  it("single instance: a live holder's lock is left alone, a dead holder's is taken over", () => {
+    const { dir, pd } = setup(state(), { handover: true });
+    const lock = join(pd, "context-restart.lock");
+    const helper = (env: Record<string, string>) =>
+      execFileSync(
+        "node",
+        [
+          resolve(root, "hooks", "context-restart.mjs"),
+          JSON.stringify({ parityDir: pd, cwd: dir, via: "headless", round: 2, parentPid: 0 }),
+        ],
+        { env: { PATH: process.env.PATH ?? "", ...env } },
+      );
+    const claude = bin(dir, "claude-fake", "true");
+    const live = JSON.stringify({ pid: process.pid, start: Date.now(), pst: "", token: "live" });
+    writeFileSync(lock, live);
+    helper({ PARITY_CLAUDE_BIN: claude });
+    expect(readFileSync(lock, "utf8")).toBe(live);
+    expect(events(pd).some((e) => e.type === "context-restart")).toBe(false);
+    writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead" }));
+    helper({ PARITY_CLAUDE_BIN: claude });
+    expect(events(pd).filter((e) => e.type === "context-restart")).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false); // released on exit, its own token
   });
 
   it("neither tmux nor a claude binary: skip event, the loop continues as before", () => {
