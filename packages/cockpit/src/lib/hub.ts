@@ -90,6 +90,11 @@ export interface HubOverview {
   };
   scores: Array<{ ts: string; page?: string; score?: number; trend?: string }>;
   verdict: { status?: string; score?: number } | null;
+  /**
+   * The one score every surface shows (#816): the declared closing run, else the newest full run
+   * against prod with a caveat. Absent from an older server, which only had the score events.
+   */
+  scoreOfRecord?: ScoreOfRecord;
   agents: Agent[];
   /** Starts whose session ended: counted, never listed as running. */
   lostAgents: number;
@@ -112,6 +117,8 @@ export interface HubOverview {
     pages: { total: number; covered: number; partial: number; unseen: number; waived?: number };
     routes: { total: number; covered: number; partial: number; unseen: number } | null;
     score: number | null;
+    /** The run `score` came from (#816); absent from an older server. */
+    scoreRun?: string | null;
   };
   /** The newest owner request to raise the round budget: `requested` until the run applies it. */
   budgetRequest?: { fixRounds: number; ts: string; status: "requested" | "applied" } | null;
@@ -422,6 +429,10 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 }
 
 /** One card of the home grid (`GET /api/migrations`, never scoped). */
+export type ScoreOfRecord =
+  | { measured: true; score: number | null; status?: string; runId: string; path: string; declared: boolean; caveat?: string }
+  | { measured: false; reason: string };
+
 export interface MigrationCard {
   id: string;
   name: string;
@@ -431,6 +442,7 @@ export interface MigrationCard {
   state: { phase?: string; round?: number; budget?: { fixRounds?: number; used?: number } } | null;
   runState: HubOverview["runState"] | null;
   scores: Array<{ score?: number }>;
+  scoreOfRecord?: ScoreOfRecord;
   phases: PhaseStep[];
   counts: { openQuestions?: number; tasks?: Record<string, number> } | null;
   agents: number;

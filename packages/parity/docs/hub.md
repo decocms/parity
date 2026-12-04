@@ -87,7 +87,7 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the
   tile row. The Pages tile reads "—" without a plan instead of 0%.
 - **Coverage (#810).** A *Cobertura* KPI tile: share of plan pages covered on both sides, the
-  covered / partial / never / waived counts and the latest score beside it (the score only means
+  covered / partial / never / waived counts and the score of record with its run id beside it (the score only means
   something over what was compared). No inventory reads "—" / "nada comparado", distinct from 0%.
   Below the tiles (and on the phone's Overview, under the go-live checklist) *Cobertura: a próxima
   fila* lists the uncovered pages with why (one side, missing viewports, never), each opening that
@@ -263,11 +263,25 @@ session like `parity task add`. The Overview shows "Round N de M" (last round hi
 request as `requested` until `budget.fixRounds` reaches it, then `applied`.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
-`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: score vs `parity.target`,
+`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target`,
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last
 measurement.
+**The score of record** (#816, `src/migrate/score.ts`) is the one number every surface shows: the
+readiness item, `RUN_OVERVIEW.scoreOfRecord` (additive; `{measured, score, status, runId, path,
+declared, caveat}` or `{measured: false, reason}`), `coverage.score` / `coverage.scoreRun`, the
+cockpit's *Nota de paridade* tile, the verdict strip, the coverage list and the home cards (each
+with the run id beside the number), and `/lite`. It is the run the orchestrator declared as the
+round's closing measurement: the newest `source-run {source: "measure", runId}` or
+`round-summary {runId}` event. With nothing declared (or the declared run unreadable, or measured
+against another host) it falls back to the newest full paired run against the plan's prod, marked
+`declared: false` with the caveat "not a declared closing measurement" (readiness: "não é uma
+medição de fechamento declarada"). Never a run whose prod host differs from the plan's (a reference
+comparison against the old site), a `partial` report, or a `--pages` subset smaller than the plan;
+none left is "not measured", never the score of such a run. A chosen run with no verdict or an
+inconclusive one is that measurement and reads `unknown`, not an older run's number. The `score`
+events stay the per-round history (sparkline, score-over-rounds), not the current score.
 **Coverage** (#810, from `parity coverage`) fails while any plan page is `partial` or `unseen`
 (compared on one side only, on some viewports only, or never); its detail lists them with the reason
 and links the first one's worksheet (`page:<path>`). A plan with no pages fails as "nada comparado",

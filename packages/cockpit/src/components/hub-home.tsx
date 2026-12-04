@@ -4,6 +4,7 @@ import { type MigrationCard, ago, loadMigrations, pendingTasks } from "../lib/hu
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
 import { isArchived } from "../lib/migrations.ts";
+import { scoreOf } from "../lib/verdict.ts";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
   running: { label: S.status.running!, cls: "border-border", dot: "bg-success" },
@@ -35,8 +36,7 @@ function MiniStepper({ phases }: { phases: MigrationCard["phases"] }) {
 function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }) {
   const st = m.runState?.status ?? "no-events";
   const tone = TONE[st] ?? TONE["no-events"]!;
-  const sc = m.scores.map((s) => s.score).filter((n): n is number => typeof n === "number");
-  const delta = sc.length > 1 ? sc[sc.length - 1]! - sc[sc.length - 2]! : null;
+  const rec = scoreOf(m, m.scores.map((s) => s.score).filter((n): n is number => typeof n === "number"));
   const q = m.counts?.openQuestions ?? 0;
   const t = pendingTasks(m.counts?.tasks);
   const b = m.state?.budget;
@@ -62,8 +62,8 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
               <span className="text-muted-foreground"> · round {m.state?.round ?? "—"}{b?.fixRounds ? ` · ${b.used ?? 0}/${b.fixRounds}` : ""}</span>
             </div>
             <div className="ml-auto flex items-baseline gap-1.5">
-              <span className="font-mono text-xl">{sc.length ? sc[sc.length - 1] : "—"}</span>
-              {delta !== null && <span className={`font-mono text-xs ${delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{delta >= 0 ? "+" : ""}{delta}</span>}
+              <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>
+              {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
             </div>
           </div>
           {(q > 0 || t > 0 || m.agents > 0) && (

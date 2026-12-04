@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 
 import { basename, dirname, join } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { scoreOfRecord } from "../migrate/score.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
 import { foldLoop } from "./loop.ts";
@@ -557,14 +558,18 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
   // rides with the coverage counts, so no surface can show one without the other. Rows are left
   // out — `parity coverage --json` has them; the overview is polled.
   const cov = loadCoverage(dir, output);
+  // The one score every surface shows (#816), never "the newest run" nor "the last score event":
+  // either can be a diagnostic run or a reference comparison against the old site.
+  const sor = scoreOfRecord(dir, output);
   const coverage = {
     inconclusive: cov.inconclusive,
     runs: cov.runs,
     pages: { total: cov.pages.total, covered: cov.pages.covered, partial: cov.pages.partial, unseen: cov.pages.unseen, waived: cov.pages.waived },
     routes: cov.routes && { total: cov.routes.total, covered: cov.routes.covered, partial: cov.routes.partial, unseen: cov.routes.unseen },
     components: cov.components,
-    // An inconclusive verdict's score is 0 and carries no meaning (Verdict.status): null, not 0.
-    score: verdict && verdict.status !== "inconclusive" ? verdict.score : null,
+    // Null when not measured, or when the run of record has no verdict or an inconclusive one.
+    score: sor.measured ? sor.score : null,
+    scoreRun: sor.measured ? sor.runId : null,
   };
   const agents = runningAgents(events, now);
   const tasks = listTasks(dir, events);
@@ -598,6 +603,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     runState: runState(events, now),
     scores,
     verdict,
+    scoreOfRecord: sor,
     coverage,
     agents: agents.running,
     lostAgents: agents.lost.length,

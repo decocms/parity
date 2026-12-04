@@ -5,6 +5,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import { scoreOfRecord } from "../migrate/score.ts";
 import { readEvents, readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -157,26 +158,26 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // 1. score
   const target = state?.parity?.target;
-  // The newest PAIRED run (prod × cand): a sweep / e2e report measures one site and has no verdict
-  // by design, so it is not a measurement of the score and is skipped. A paired run with no verdict
-  // was killed mid-write — that IS the last measurement, and it did not finish: unknown, never a
-  // silent fall-back to an older run's number.
-  const last = full.find((x) => x.r.verdict || (x.r as { candUrl?: string }).candUrl);
-  const verdict = last?.r.verdict;
+  // The score of record (#816): the orchestrator's declared closing run, else the newest full
+  // paired run against prod, flagged. A run without a verdict or an inconclusive one IS that
+  // measurement and it did not finish: unknown, never a silent fall-back to an older run's number.
+  const sor = scoreOfRecord(dir, output);
+  const label = siteWide("Score na meta");
   if (typeof target !== "number") {
-    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });
-  } else if (!last || !verdict || verdict.status === "inconclusive") {
-    // A run that died mid-write leaves a report.json with no verdict; on a real migration the newest
-    // run is often one of those. It says the last measurement did not finish — unknown, not a crash
-    // of the whole readiness view, and not a fall-back to an older run's score.
-    const why = !last
-      ? "nenhuma medição de fechamento ainda"
-      : !verdict
-        ? `a última medição (${last.id}) não terminou: o relatório não tem veredito`
-        : `a última medição (${last.id}) foi inconclusiva: não mediu o bastante`;
-    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: why, evidence: last?.path, link: last ? `run:${last.id}` : undefined });
+    add({ id: "score", label, status: "unknown", detail: "parity.target não está no estado da migração" });
+  } else if (!sor.measured) {
+    add({ id: "score", label, status: "unknown", detail: "nenhuma medição de fechamento ainda (nem run completo contra a prod do plano)" });
   } else {
-    add({ id: "score", label: siteWide("Score na meta"), status: verdict.score >= target ? "pass" : "fail", detail: `${verdict.score} de meta ${target} (run ${last.id})`, evidence: last.path, link: `run:${last.id}` });
+    const which = sor.declared ? `run ${sor.runId}` : `run ${sor.runId}, não é uma medição de fechamento declarada`;
+    const at = { evidence: sor.path, link: `run:${sor.runId}` };
+    if (sor.score === null) {
+      const why = !sor.status
+        ? `a última medição (${which}) não terminou: o relatório não tem veredito`
+        : `a última medição (${which}) foi inconclusiva: não mediu o bastante`;
+      add({ id: "score", label, status: "unknown", detail: why, ...at });
+    } else {
+      add({ id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${sor.score} de meta ${target} (${which})`, ...at });
+    }
   }
 
   // 2. open high/critical cards
@@ -281,7 +282,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     }
   })();
   const newest = reports.map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
-  const lastRunAt = last && existsSync(last.path) ? statSync(last.path).mtimeMs : 0;
+  const lastRunAt = sor.measured && existsSync(sor.path) ? statSync(sor.path).mtimeMs : 0;
   const drift = (status: ReadinessStatus, detail: string): ReadinessItem => ({ id: "drift", label: siteWide("Drift da origem reconciliado"), status, detail, evidence: newest && join(dir, newest.f) });
   if (state?.source?.kind === "live-only") add(drift("unknown", "origem live-only: não há repositório para medir drift"));
   else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)"));

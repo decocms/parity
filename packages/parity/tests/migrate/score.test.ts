@@ -1,0 +1,109 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { scoreOf } from "../../../cockpit/src/lib/verdict.ts";
+import { overview } from "../../src/hub/data.ts";
+import { readiness } from "../../src/hub/readiness.ts";
+import { scoreOfRecord } from "../../src/migrate/score.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const PROD = "https://prod.example.com";
+const OLD = "https://old.example.com";
+const PAGES = ["/", "/c/shoes", "/p/sku"];
+
+const json = (p: string, v: unknown) => {
+  mkdirSync(join(p, ".."), { recursive: true });
+  writeFileSync(p, JSON.stringify(v));
+};
+
+describe("scoreOfRecord (#816): one score, every surface", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let dir: string;
+  /** A paired run under a per-round dir, the way the orchestrator lays them out. */
+  const run = (round: string, id: string, score: number, over: Record<string, unknown> = {}) =>
+    json(join(dir, "runs", round, "runs", id, "report.json"), {
+      timestamp: `2026-11-${id}T00:00:00.000Z`,
+      prodUrl: PROD,
+      candUrl: "https://cand.example.com",
+      viewports: ["desktop"],
+      verdict: { status: "warn", score },
+      ...over,
+    });
+  const events = (...e: object[]) =>
+    writeFileSync(join(dir, "events.jsonl"), e.map((x) => `${JSON.stringify({ ts: "2026-11-20T00:00:00Z", ...x })}\n`).join(""));
+  const scoped = { pagePairs: [{ viewport: "desktop", requested: { prod: "/" }, measured: { prod: "/", cand: "/" } }] };
+  const surfaces = () => {
+    const o = overview(dir);
+    const r = readiness(dir).items.find((i) => i.id === "score");
+    return { sor: scoreOfRecord(dir), o, r, cockpit: scoreOf(o, [55]) };
+  };
+
+  beforeEach(() => {
+    tmp = makeTmpDir("score-of-record-");
+    dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    json(join(dir, "migration.json"), { parity: { target: 97 } });
+    json(join(dir, "migration-plan.json"), { url: PROD, components: [], pages: PAGES.map((path) => ({ path, kind: "other" })) });
+    // The closing run, then everything an agent runs after it: a full diagnostic, a scoped spot
+    // check, and a reference comparison against the old site — each newer, each a trap.
+    run("r3-prod", "10", 91);
+    run("r3-ab-ref", "11", 70);
+    run("r3-grid-check", "12", 99, scoped);
+    run("r3-v7", "13", 79, { prodUrl: OLD });
+  });
+  afterEach(() => tmp.cleanup());
+
+  it("a declared closing run wins over newer diagnostic, scoped and old-site runs, on every surface, with its id", () => {
+    // The last score event is the old-site reference: the cockpit used to show it.
+    events({ type: "source-run", round: 3, source: "measure", found: 4, runId: "10" }, { type: "score", score: 79 });
+    const { sor, o, r, cockpit } = surfaces();
+    expect(sor).toMatchObject({ measured: true, score: 91, runId: "10", declared: true });
+    expect(sor.measured && sor.caveat).toBeFalsy();
+    expect(o.scoreOfRecord).toEqual(sor);
+    expect(o.coverage).toMatchObject({ score: 91, scoreRun: "10" });
+    expect(r).toMatchObject({ status: "fail", link: "run:10" });
+    expect(r?.detail).toBe("91 de meta 97 (run 10)");
+    expect(cockpit).toEqual({ value: 91, delta: null, runId: "10", declared: true });
+  });
+
+  it("a round-summary naming the run declares it too, the newest declaration wins", () => {
+    events({ type: "source-run", source: "measure", runId: "11" }, { type: "round-summary", round: 3, score: 91, runId: "10" });
+    expect(scoreOfRecord(dir)).toMatchObject({ runId: "10", declared: true });
+  });
+
+  it("nothing declared falls back to the newest full prod run, and says it is not declared", () => {
+    events({ type: "source-run", source: "measure", found: 2 }); // no runId: not a declaration
+    const { sor, o, r, cockpit } = surfaces();
+    // 13 is the old site and 12 a 1-of-3-pages subset: the full prod run 11 is the fallback.
+    expect(sor).toMatchObject({ measured: true, score: 70, runId: "11", declared: false, caveat: "not a declared closing measurement" });
+    expect(o.coverage).toMatchObject({ score: 70, scoreRun: "11" });
+    expect(r?.detail).toBe("70 de meta 97 (run 11, não é uma medição de fechamento declarada)");
+    expect(cockpit).toMatchObject({ value: 70, runId: "11", declared: false });
+  });
+
+  it("a declared run that measured another host is not taken; the fallback says why", () => {
+    events({ type: "round-summary", round: 3, runId: "13" });
+    const sor = scoreOfRecord(dir);
+    expect(sor).toMatchObject({ runId: "11", declared: false });
+    expect(sor.measured && sor.caveat).toContain("old.example.com");
+  });
+
+  it("old-site runs alone are 'not measured', never their score, even with score events on file", () => {
+    tmp.cleanup();
+    tmp = makeTmpDir("score-of-record-old-");
+    dir = join(tmp.path, ".parity");
+    json(join(dir, "migration.json"), { parity: { target: 70 } });
+    json(join(dir, "migration-plan.json"), { url: PROD, components: [], pages: [{ path: "/", kind: "home" }] });
+    run("r1-v7", "13", 79, { prodUrl: OLD });
+    run("r1-v7", "14", 81, { prodUrl: OLD });
+    events({ type: "source-run", source: "measure", runId: "14" }, { type: "score", score: 81 });
+    const { sor, o, r, cockpit } = surfaces();
+    expect(sor.measured).toBe(false);
+    expect(o.coverage.score).toBeNull();
+    expect(o.coverage.scoreRun).toBeNull();
+    expect(r?.status).toBe("unknown");
+    expect(r?.detail).not.toMatch(/79|81/);
+    // the cockpit does not fall back to the score events when the server answered "not measured"
+    expect(cockpit).toBeNull();
+  });
+});

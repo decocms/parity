@@ -18,10 +18,10 @@ export interface Verdict {
   blockTitle: string;
   blockSub: string;
   eta: { kind: "loading" | "range" | "done" | "none"; text: string; qualifier: string; milestone?: string; batches?: string };
-  score: { value: number; delta: number | null } | null;
+  score: { value: number; delta: number | null; runId?: string; declared?: boolean } | null;
 }
 
-type Input = Pick<HubOverview, "runState" | "state" | "round" | "stepSince" | "scores">;
+type Input = Pick<HubOverview, "runState" | "state" | "round" | "stepSince" | "scores"> & Partial<Pick<HubOverview, "scoreOfRecord">>;
 
 const minutesSince = (iso: string | null | undefined, now: number) => (iso ? Math.max(0, Math.round((now - Date.parse(iso)) / 60000)) : null);
 
@@ -56,7 +56,6 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
 
   const active = ms?.milestones.find((m) => m.id === ms.active) ?? ms?.milestones[0];
   const scores = hub.scores.map((s) => s.score).filter((n): n is number => typeof n === "number");
-  const last = scores.at(-1);
   return {
     run: {
       status: rs.status,
@@ -74,8 +73,20 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
     blockTitle: blockers.length ? S.verdict.blockedBy(blockers.map((b) => b.label)) : S.verdict.nothingBlocks,
     blockSub: blockers.length ? sub : S.verdict.nothingBlocksSub,
     eta: etaOf(ms, active, blockers.length > 0),
-    score: last === undefined ? null : { value: last, delta: scores.length > 1 ? last - scores.at(-2)! : null },
+    score: scoreOf(hub, scores),
   };
+}
+
+/**
+ * The score of record when the server sends one (#816): the last `score` event can be a reference
+ * comparison against the old site, so it never stands in, not even when the record is empty. No
+ * delta then: the events are a different series. Only an older server falls back to the events.
+ */
+export function scoreOf(hub: Pick<Input, "scoreOfRecord">, scores: number[]): Verdict["score"] {
+  const sr = hub.scoreOfRecord;
+  if (sr) return sr.measured && sr.score !== null ? { value: sr.score, delta: null, runId: sr.runId, declared: sr.declared } : null;
+  const last = scores.at(-1);
+  return last === undefined ? null : { value: last, delta: scores.length > 1 ? last - scores.at(-2)! : null };
 }
 
 /** `undefined` = still reading; `null` = the read failed (or this host has no such route): "no estimate", never "calculating" forever. */

@@ -131,7 +131,7 @@ function asPaired(r: CoverageRun): CoverageRun {
 const RANK: Record<CoverageState, number> = { unseen: 0, partial: 1, covered: 2 };
 
 /** `/a/`, `a` and `https://host/a` are one route; the query stays, it can select a different page. */
-function normPath(p: string): string {
+export function normPath(p: string): string {
   try {
     const u = new URL(p, "http://x");
     return (u.pathname.replace(/\/+$/, "") || "/") + u.search;
@@ -140,7 +140,7 @@ function normPath(p: string): string {
   }
 }
 
-const hostOf = (u: string | undefined) => {
+export const hostOf = (u: string | undefined) => {
   try {
     return u ? new URL(u).hostname : null;
   } catch {
