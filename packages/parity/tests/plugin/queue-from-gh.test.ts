@@ -327,20 +327,26 @@ describe("launchSync (the Stop hook never waits on, or kills, the sync)", () => 
     const dir = mk("launch-race-");
     const lock = join(dir, "queue-sync.lock");
     const mod = pathToFileURL(resolve(__dirname, "..", "..", "..", "..", "hooks", "lib", "queue-ops.mjs")).href;
-    // Each claimant holds on after claiming, so a live holder is what the others meet.
+    // Each claimant holds on until every one of them has answered, so a live holder is what the others meet.
+    // A fixed 700 ms hold let a winner exit before a claimant starved by a loaded machine even started, and
+    // that claimant then rightly took over a dead holder's lock: two "won" with no bug (#815).
     const src = `import { claimLock } from ${JSON.stringify(mod)};
       const won = claimLock(${JSON.stringify(lock)}, 60000, { pid: process.pid, start: Date.now(), pst: "", token: String(process.pid) });
-      console.log(won ? "won" : "lost"); setTimeout(() => {}, 700);`;
+      console.log(won ? "won" : "lost"); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
     for (let round = 0; round < 5; round++) {
       writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 1, start: Date.now() - 1 })); // dead holder
+      const kids = Array.from({ length: 8 }, () => spawn("node", ["--input-type=module", "-e", src], { stdio: ["pipe", "pipe", "ignore"] }));
       const outs = await Promise.all(
-        Array.from({ length: 8 }, () => new Promise<string>((done) => {
-          const c = spawn("node", ["--input-type=module", "-e", src], { stdio: ["ignore", "pipe", "ignore"] });
+        kids.map((c) => new Promise<string>((done) => {
           let out = "";
-          c.stdout.on("data", (d) => { out += d; });
+          c.stdout.on("data", (d) => {
+            out += d;
+            if (out.includes("\n")) done(out.trim());
+          });
           c.on("close", () => done(out.trim()));
         })),
       );
+      await Promise.all(kids.map((c) => new Promise((r) => { c.on("close", r); c.stdin.end(); })));
       expect(outs.filter((o) => o === "won")).toHaveLength(1);
     }
   });
