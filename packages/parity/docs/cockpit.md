@@ -1,97 +1,96 @@
-# `parity cockpit` — the migration on a screen
-
-The board, the per-page worksheet, the component deltas and the run verdict are
-all artifacts on disk already. What was missing was a way to look at them that is
-not a terminal or a regenerated multi-megabyte report — which is why one real
-session's feedback loop was fourteen manually pasted screenshot pairs.
+# `parity cockpit` — the migration on a screen, with the controls
 
 ```bash
 parity cockpit --dir <target>/.parity --output ./parity-output
 parity cockpit --dir <target>/.parity --prod https://www.example.com --cand http://localhost:3000
 ```
 
-Opens a local page with three views.
+Opens the cockpit on a loopback port. It is the same server and the same React app as
+[`parity hub`](./hub.md): every screen described there (Overview, Sessions, Board and the
+Components / Pages lenses, Side by side, Tasks, Activity, LLM usage) is here too, with the same
+read routes and the same MCP endpoint. The difference between the two commands is one switch:
 
-## Board
+| | `parity hub` | `parity cockpit` |
+| --- | --- | --- |
+| Bind | any host (a token is required off loopback; Cloudflare Access in front) | loopback only — any other `--host` is refused |
+| Plan writes, headless tasks, settings, PRs | 404 | mounted |
+| `/api/context` | `writes: false` | `writes: true`, `legacy: "/legacy"`, `planDir` |
+| Write controls in the app | not rendered | rendered |
+| `/legacy` (the pre-React page) | 404 | served |
+| PR sweep (done tasks get a PR) | no | every 30 s |
 
-Every sampled page in its lane, derived from the page's components — so a page
-cannot read as done while something it needs is missing. Cards carry the page
-kind, what blocks them, and counts per disposition. Clicking one opens its
-worksheet.
+The app never infers which one it is talking to: it renders a write control only when
+`/api/context` says `writes: true`. Inside an MCP host (`ui://parity/hub`) the context comes from
+`HUB_CONTEXT`, which never says it, so the MCP App stays read-only too.
 
-Two strips sit outside the lanes, for the two things a per-page board cannot
-show:
+`--prod` defaults to `migration.json` `source.prodUrl`. `--bench-dir` (default
+`./parity-output/bench`) is where the card detail reads `bench-*.json`.
 
-- **Shell** — global components still to build. They block every page at once,
-  so they are reported once instead of on every card.
-- **No page** — components the code defines that no sampled page uses. Listed
-  rather than hidden: real work with no lane.
+## Where the old views went
 
-Above the lanes, the four numbers that say whether the migration is converging:
-components done, pending, how many came from the library rather than being
-written here, and how many human touches it has cost.
+The cockpit used to be one server-rendered page with three tabs. Each is now reachable from the
+React app's sidebar:
 
-## Diff
+| Old view | Now |
+| --- | --- |
+| Board (pages in lanes) | **Quadro**, Pages lens: each page with its gate and how many of its components are measured identical |
+| Per-page worksheet | **Quadro** › a page card: the page's components, last verdicts, "ver lado a lado" |
+| Component deltas (Diff) | a component card › *O que está errado*: every `bench-*.json` delta (selector, property, prod → cand, Δ px) and the motion findings |
+| Side-by-side panes | **Lado a lado** |
+| Run verdict | the run view of the Overview (score trend, findings by severity); the per-check table of the latest saved run is on the legacy page |
+| Decisions (status, as-is / upgrade) | a component card › *Decisão* (cockpit only, below) |
+| Owner tasks | **Tarefas** |
 
-The component deltas from `parity bench`, dirty first — a clean component is not
-what anyone opened this for. One row per difference:
+The pre-React page is kept, unchanged, at **`/legacy`** (sidebar › *Legado* › *Cockpit antigo*).
+It still has the things the app does not draw: the Shell and No-page strips, the convergence
+numbers above the lanes, and the per-check table of the latest run. It calls unscoped `/api/*`,
+which is right only because the cockpit serves one migration; that is why the hub does not serve it.
 
-| selector | property | prod | cand | Δ |
-|---|---|---|---|---|
-| `header` | `rect.height` | 72px | 64px | **−8** |
-| `header > div[0]` | `margin-top` | 32px | 24px | **−8** |
-| `header > div[0]` | `justify-self` | center | start | — |
-| `header > div[1] > img[0]` | `object-fit` | cover | contain | — |
+## Decisão — the one write the app draws
 
-Plus the motion findings underneath (`missing-transition`, `property-set`,
-`keyframes`, …) and, when `--prod` and `--cand` are both given, the two pages
-side by side through the same proxy `parity ios` uses (`src/server/proxy-server.ts`). This is
-the only prod × cand live view — the HTML report's Side-by-side tab was removed in its favor.
+A component card has a *Decisão* section when `writes` is on: a status (`pending`, `partial`,
+`done`, `as-is`, `upgrade`, `skipped`, `vanished`) and a reason. It posts to
+`POST /api/plan/component`, which calls the same function as `parity plan set-status` and emits the
+same `status` event (`by: "cockpit"`), so the orchestrator reads the decision on its next look.
 
-It reads `bench-*.json` from `--bench-dir`, so the view fills in as
-`parity bench` runs. Nothing to wire up.
+`as-is` and `upgrade` are user decisions (AGENTS.md): this is where a person makes them. The app
+requires a reason for `as-is`, `upgrade` and `vanished` before it lets you save — a divergence
+accepted with no reason is a gap nobody can review later.
 
-## Run
+## Write routes
 
-The latest run's verdict with its receipts: score and trend, critical/high
-counts, checks passed, and every check with its status, issue count and summary.
+Mounted only by `parity cockpit` (`src/server/cockpit.ts`, `cockpitWriteRoute`):
 
-## What this is not
+| Route | Does |
+| --- | --- |
+| `POST /api/plan/component` `{name, status, note?, url?, design?}` | set a component's status / decision |
+| `POST /api/plan/component/selector` `{name, selector}` | pin the selector a person pointed at |
+| `POST /api/plan/page` `{path, status}` | set a page's gate status |
+| `POST /api/reindex`, `GET /api/jobs/reindex` | re-run the capture, merged into the plan |
+| `GET\|POST /api/settings` | GitHub user, PR base, cut-from |
+| `/api/tasks*` | headless-claude tasks: create, retry, stop, open a PR (`confirm: true`), shots |
 
-It is the **dev-time** instrument: local, single-user, read-only. The
-client-facing board is a different thing and stays a rendering job over
-[`parity mcp`](./mcp.md).
-
-Both surfaces call the same functions in `src/migrate/plan.ts`, where the lanes
-and dispositions are **derived, never stored**. That is deliberate: two
-definitions of "done" would disagree on the first round, and the one on a
-client's screen would be the wrong one.
+The headless-task routes have no screen in the app (none had since the hub's board replaced the
+old task panel); they stay mounted for scripts. The app's *Tarefas* is the owner inbox.
 
 ## Security posture
 
-Bound to `127.0.0.1`, unauthenticated, and it will proxy an arbitrary URL with
-`X-Frame-Options` and CSP stripped while reading a client's repository. That
-combination is fine on a loopback socket for the person running the migration
-and is not something to expose. `--host` exists and prints a warning when it is
-used for anything but loopback.
+Bound to loopback, unauthenticated. Off loopback it refuses to start, even with a token: the
+writes start agents in a client's repository and open PRs, and the hub token is shared with
+every agent-facing surface. To reach a run from a phone, use `parity hub`.
 
-Two smaller guards worth knowing about:
+The hub server's guards apply to the cockpit as well:
 
-- `/api/bench/result?file=` accepts only a `bench-*.json` basename. The query
-  decides *which* result, never which directory — a traversal string on a
-  loopback server is still a file read.
-- Every value from the API reaches the DOM as a text node. Component names, page
-  paths and CSS selectors are the client's content, not ours, and the page never
-  touches `innerHTML`.
+- the `Host` header must be loopback (DNS rebinding), and a request whose `Origin` is not the
+  server's own host is refused; the write routes additionally take `application/json` only, so a
+  cross-site form cannot reach them without a preflight nobody answers;
+- `/proxy` fetches only the prod and candidate hosts and the previews the hub found — not an
+  arbitrary URL, as the old cockpit's proxy did;
+- `/api/bench/result?file=` accepts only a `bench-*.json` basename.
 
-## No build step
+## The legacy page has no build step
 
-The page is one HTML string in `src/server/cockpit-html.ts` — markup, CSS and
-about 250 lines of vanilla JS, the same way `src/report/deck-template.ts` holds
-its markup. `package.json`'s `files` ships only `dist/`, so a template read from
-disk works in the repo and 404s for everyone who installed from npm.
-
-It also means editing it has one hazard: a literal backtick or `${` inside that
-template literal breaks the module. `tsc` catches that instantly; the subtler
-case — an over-escaped `\${` that still parses and renders `${item.path}` into
-the page — is what `tests/server/cockpit-html.test.ts` is for.
+It is one HTML string in `src/server/cockpit-html.ts`. Editing it has one hazard: a literal
+backtick or `${` inside that template literal breaks the module. `tsc` catches that instantly; the
+subtler case — an over-escaped `\${` that still parses and renders `${item.path}` into the page — is
+what `tests/server/cockpit-html.test.ts` is for.

@@ -1,5 +1,5 @@
 /**
- * The one SSE stream over `events.jsonl`, shared by `parity hub` and the cockpit daemon.
+ * The one SSE stream over `events.jsonl`, served by the hub server (`parity hub` and `parity cockpit`).
  *
  * Each event goes out with `id: <seq>`, its line number in the file. A client that reconnects —
  * `EventSource` does so on its own, sending the last id as `Last-Event-ID` — or that opens the

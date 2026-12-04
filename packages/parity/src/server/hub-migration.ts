@@ -17,6 +17,8 @@ import { hubAppHtml } from "../hub/app.ts";
 import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
 import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
+import { cockpitWriteRoute } from "./cockpit.ts";
+import { COCKPIT_HTML } from "./cockpit-html.ts";
 import { HUB_COOKIE, hostOf, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
 import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
@@ -37,6 +39,14 @@ export interface LocalSource {
   output?: string;
   prodUrl?: string;
   candUrl?: string;
+  /** Where `parity bench` writes (default `<output>/bench`). */
+  benchDir?: string;
+  /**
+   * Served as `parity cockpit`: the cockpit's write routes (plan decisions, headless tasks,
+   * settings, PRs) and the legacy page are mounted, and `/api/context` says so. `startHub`
+   * refuses it on anything but loopback.
+   */
+  writes?: boolean;
 }
 export interface RemoteSource {
   id: string;
@@ -45,6 +55,10 @@ export interface RemoteSource {
   token?: string;
 }
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+// The pre-React cockpit page: inline script and style, and the side-by-side iframes through `/proxy`.
+// It calls unscoped `/api/*`, which is right only because `parity cockpit` serves one migration.
+const LEGACY_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 export const isRemote = (s: LocalSource | RemoteSource): s is RemoteSource => "url" in s;
 
@@ -75,7 +89,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   const cockpitCtx: CockpitContext = {
     planDir: opts.dir,
     output,
-    benchDir: join(output, "bench"),
+    benchDir: opts.benchDir ?? join(output, "bench"),
     prodUrl,
     candUrl: opts.candUrl,
   };
@@ -118,6 +132,12 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     scope: string,
     admin = false,
   ): Promise<void> => {
+    if (opts.writes) {
+      if (path === "/legacy" && (req.method === "GET" || req.method === "HEAD")) {
+        return send(res, 200, COCKPIT_HTML, "text/html", { "content-security-policy": LEGACY_CSP });
+      }
+      if (await cockpitWriteRoute(req, res, path, cockpitCtx)) return;
+    }
     if (path === "/api/time" && req.method === "GET") {
       const r = Number(url.searchParams.get("round"));
       return sendJson(res, 200, timeReport(opts.dir, { round: url.searchParams.has("round") && Number.isInteger(r) ? r : undefined }));
@@ -281,13 +301,18 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   function readRoute(path: string, params: URLSearchParams) {
     switch (path) {
       case "/api/context":
-        // Not cockpitApi's: that one tells the client the server's filesystem paths.
+        // Not cockpitApi's: that one tells the client the server's filesystem paths, which only the
+        // loopback cockpit (whose user owns them) gets. `writes` is the app's one switch for every
+        // control that changes something beyond the inbox: told by the server, never inferred, so the
+        // read-only hub cannot render a button whose route would 404.
         return {
           status: 200,
           body: {
             prodUrl: prodUrl ?? null,
             candUrl: opts.candUrl ?? null,
             hasPlan: existsSync(join(opts.dir, "migration-plan.json")),
+            writes: opts.writes === true,
+            ...(opts.writes ? { planDir: opts.dir, legacy: "/legacy" } : {}),
           },
         };
       case "/api/overview": {

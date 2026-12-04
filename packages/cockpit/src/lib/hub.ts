@@ -2,8 +2,9 @@
  * The hub's client. Every request goes through `base()`: the app is served either at `/` (one
  * migration) or under `/m/<id>/` (several), and the same screens must work in both.
  *
- * Reads are plain GETs; the only writes are `TASK_ADD`, `ANSWER_QUESTION` (through the hub's tool
- * route) and `POST /api/shot` — the hub has no other route that changes anything.
+ * Reads are plain GETs; the hub's only writes are `TASK_ADD`, `ANSWER_QUESTION` (through its tool
+ * route) and `POST /api/shot`. `parity cockpit` adds the plan writes (`setComponentStatus`), offered
+ * only when `/api/context` says `writes`.
  */
 import { type StreamStatus, httpBase, source } from "./api.ts";
 
@@ -191,7 +192,43 @@ export interface Question {
   blocks?: string;
 }
 
-export const loadContext = () => get<{ prodUrl: string | null; candUrl: string | null; hasPlan: boolean }>("/api/context");
+/**
+ * `writes`: served as `parity cockpit` (loopback), so the plan-decision controls are live. Absent or
+ * false on the hub and inside an MCP host (HUB_CONTEXT never sets it): no write control renders there.
+ * `legacy`: the path of the pre-React cockpit page, when this server has it.
+ */
+export interface HubContext {
+  prodUrl: string | null;
+  candUrl: string | null;
+  hasPlan: boolean;
+  writes?: boolean;
+  legacy?: string;
+}
+export const loadContext = () => get<HubContext>("/api/context");
+let contextP: Promise<HubContext | null> | null = null;
+/** Read once per page: the capability does not change while the server runs. */
+export const contextOnce = () => (contextP ??= loadContext());
+
+/**
+ * Set a component's status (and, for as-is / upgrade, the reason) through the cockpit's
+ * `POST /api/plan/component` — the same function as `parity plan set-status`. Only `parity cockpit`
+ * mounts the route; callers render the control only when `contextOnce()` says `writes`.
+ */
+export async function setComponentStatus(name: string, status: string, note?: string): Promise<{ ok: true } | { error: string }> {
+  if (source().kind !== "http") return { error: "plan writes happen in the local cockpit, not inside a host" };
+  try {
+    const r = await fetch(`${base()}/api/plan/component`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, status, ...(note ? { note } : {}) }),
+    });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => null);
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
 /** A candidate preview the hub found running (or just stopped); see src/hub/previews.ts. */
 export interface Preview {
   id: string;

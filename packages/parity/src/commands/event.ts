@@ -5,7 +5,7 @@ import { emitEvent } from "../events.ts";
 /**
  * `parity event <type> [--data <json>] [--dir <.parity>]` — the sanctioned way
  * for a hook or the orchestrator to record a migration event. Appends to
- * `<dir>/events.jsonl`, which the cockpit daemon tails into its live feed.
+ * `<dir>/events.jsonl`, which `parity hub` / `parity cockpit` tail into their live feed.
  *
  * Examples:
  *   parity event phase-change --data '{"phase":"porting","page":"/"}'

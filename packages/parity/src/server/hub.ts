@@ -36,23 +36,16 @@ import type { ServerHandle } from "./proxy-server.ts";
 /**
  * `parity hub`: the migration on a phone, and the same thing as an MCP server.
  *
- * Why a new server and not the `packages/cockpit` daemon. That daemon is a Bun
- * script behind a private, un-published React app, so a user who installed the
- * CLI does not have it; and it is deliberately unauthenticated and loopback
- * only. `parity cockpit` (src/server/) is the one that ships — but it proxies
- * arbitrary URLs and can run jobs, which is exactly what must not sit behind a
- * LAN port. The hub reuses what is worth reusing (the events tail idea, the
- * MCP tool set, `pairRuns`) and has no route that starts a run, opens a PR or
- * edits the plan.
- *
- * The page is the `packages/cockpit` React app, built into `dist/cockpit` next
- * to `cli.js` by the parity build. It was written against the local cockpit and
- * its daemon, so the hub answers the READ routes it calls (reusing
- * `cockpit-api.ts`, the same projections `parity cockpit` serves) and nothing
- * else: no jobs, no headless-claude tasks, no plan edits, no PRs. Those routes
- * 404 and the app already degrades on that. The vanilla page stays at `/lite`.
- * `/proxy` (the compare panes) is the one place the cockpit's behaviour had to
- * be narrowed: it fetches only the prod and candidate hosts.
+ * One server, two commands. `parity hub` and `parity cockpit` both start this
+ * server and serve the same `packages/cockpit` React app (built into
+ * `dist/cockpit` next to `cli.js`). The only difference is the `writes` flag on
+ * the local source, which only `parity cockpit` sets: it mounts the cockpit's
+ * write routes (`cockpit.ts`: plan decisions, headless-claude tasks, settings,
+ * PRs) and the legacy page, and is refused on anything but loopback. Without
+ * it — the hub — those routes 404, `/api/context` says `writes: false`, and the
+ * app renders no control that would call them. The vanilla page stays at
+ * `/lite`. `/proxy` (the compare panes) fetches only the prod and candidate
+ * hosts, for both commands.
  *
  * Auth. Loopback with no token is open (same trust as the cockpit). Any other
  * host REQUIRES a token and refuses to start without one. Browsers present it
@@ -185,6 +178,12 @@ const STALE_PART_MS = 60 * 60_000;
 export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string }> {
   const host = opts.host ?? "127.0.0.1";
   const token = opts.token?.trim() || undefined;
+  // The cockpit's writes start agents in the client's repo and open PRs, behind no token at all on
+  // loopback. A token does not make them safe to expose either: it is shared with every agent-facing
+  // surface. So writes and a non-loopback bind are refused together, before the token is even asked.
+  if (!isLoopback(host) && opts.migrations?.some((s) => !isRemote(s) && s.writes)) {
+    throw new Error(`refusing to bind ${host} with the cockpit's writes on — parity cockpit is loopback only; use parity hub to reach a run from elsewhere`);
+  }
   if (!isLoopback(host) && !token) {
     throw new Error(
       `refusing to bind ${host} without a token — it serves the migration and takes tasks. Pass --token <t> or set PARITY_HUB_TOKEN (e.g. openssl rand -hex 16).`,

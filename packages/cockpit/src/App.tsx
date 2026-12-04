@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, BarChart01, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, ClockRewind, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
@@ -86,6 +86,8 @@ function RunApp({ multi }: { multi: boolean }) {
   const [sessions, setSessions] = useState<SessionsView | null>(null);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [stream, setStream] = useState<StreamStatus | null>(null);
+  // Only `parity cockpit` has the pre-React page; the hub's context carries no path, so no link.
+  const [legacy, setLegacy] = useState<string | null>(null);
 
   const openLink = (link: string) => {
     if (link.startsWith("card:")) location.hash = `card=${encodeURIComponent(link.slice(5))}`;
@@ -107,7 +109,11 @@ function RunApp({ multi }: { multi: boolean }) {
   }, []);
 
   useEffect(() => {
-    void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
+    void loadContext().then((c) => {
+      if (!c) return;
+      setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl });
+      setLegacy(c.legacy ?? null);
+    });
     void refresh();
     const poll = setInterval(refresh, 10_000);
     return () => clearInterval(poll);
@@ -231,6 +237,15 @@ function RunApp({ multi }: { multi: boolean }) {
               ))}
             </div>
           ))}
+          {legacy && (
+            <div>
+              <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.navGroup.legacy}</div>
+              <a href={legacy} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent" title={S.nav.legacyTitle}>
+                <ClockRewind className="size-4" />
+                <span className="flex-1 text-left">{S.nav.legacy}</span>
+              </a>
+            </div>
+          )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           {screen === "overview" && desktop && <Dashboard usage={usage} onUsage={() => setScreen("usage")} hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
