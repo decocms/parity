@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { escapeHtml, humanKey, relPath, renderIssueHtml } from "../../src/report/issue-html.ts";
+import {
+  escapeHtml,
+  humanKey,
+  proofStrength,
+  relPath,
+  renderIssueHtml,
+} from "../../src/report/issue-html.ts";
 import type { Issue } from "../../src/types/schema.ts";
 
 describe("escapeHtml", () => {
@@ -109,5 +115,33 @@ describe("renderIssueHtml", () => {
     const html = renderIssueHtml({ ...baseIssue, reproduction: "Step 1: do X\nStep 2: do Y" });
     expect(html).toContain("Reproduction");
     expect(html).toContain("Step 1");
+  });
+});
+
+describe("proof strength on the issue card (#783)", () => {
+  const base: Issue = { id: "p:1", severity: "high", category: "visual", check: "x", summary: "s" };
+  const shot = (label: string) => ({
+    kind: "screenshot" as const,
+    path: `/run/${label}.png`,
+    label,
+  });
+
+  it("a one-sided capture the check marked inconclusive says so on the card", () => {
+    const html = renderIssueHtml(
+      { ...base, inconclusive: true, evidence: [shot("cand")] },
+      { runDir: "/run" },
+    );
+    expect(html).toContain("inconclusive — one side");
+  });
+
+  it("false positive: both sides is proof, not inconclusive; no evidence is not called inferred", () => {
+    expect(proofStrength({ ...base, evidence: [shot("prod"), shot("cand")] })).toBe(
+      "proof: both sides",
+    );
+    expect(proofStrength(base)).toBe("proof: no capture attached");
+  });
+
+  it("the single-site audit card (no runDir) prints no proof tag", () => {
+    expect(renderIssueHtml(base)).not.toContain("tag-proof");
   });
 });

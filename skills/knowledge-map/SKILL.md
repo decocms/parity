@@ -10,6 +10,11 @@ absolute from `${CLAUDE_PLUGIN_ROOT}` (a subagent's cwd is the target repo). A
 file may appear under more than one task. For third-party library APIs the map
 is not enough: check current docs through Context7 (see your agent's own rules).
 
+**Nothing here matches your card, or a file you were sent to does not cover it?**
+Log the miss (through `runner` if you have no shell), then go on without it:
+`parity knowledge gap "<what you looked for, one line>" --agent <you> [--looked <path>] --dir <target>/.parity`.
+`parity knowledge gaps` ranks these by frequency; that list is how `skills/` grows.
+
 ## Porting a component (any target)
 
 - `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SKILL.md` — read when porting TO TanStack + Deco: section contract, Tailwind, commerce, what regenerates

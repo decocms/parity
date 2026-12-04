@@ -50,6 +50,31 @@ export function humanKey(key: string): string {
   return viewport ? `${niceName} · ${viewport}` : niceName;
 }
 
+/**
+ * How well an issue is proven, from what it already carries — never a guess
+ * about what the check did. Screenshots labelled `prod`/`cand` say which sides
+ * were captured; an issue with no evidence says "no capture attached", not
+ * "inferred": many checks did read both DOMs and simply attach nothing, and
+ * calling those weak would be the dishonesty this label exists to prevent.
+ * `inconclusive` comes first: a check that could only judge one side already
+ * said so (see the invariant in AGENTS.md), and the card must not bury it.
+ */
+export function proofStrength(issue: Issue): string {
+  const sides = new Set(
+    (issue.evidence ?? []).map((e) => e.label).filter((l) => l === "prod" || l === "cand"),
+  );
+  const what =
+    sides.size === 2
+      ? "both sides"
+      : sides.size === 1
+        ? "one side"
+        : issue.evidence?.length
+          ? "evidence attached"
+          : "no capture attached";
+  return issue.inconclusive ? `inconclusive — ${what}` : `proof: ${what}`;
+}
+// Printed on the comparative report only (`runDir` set): a single-site audit has no sides.
+
 export interface RenderIssueOptions {
   /**
    * Absolute path of the run directory. Required when the issue carries
@@ -103,6 +128,7 @@ export function renderIssueHtml(issue: Issue, opts: RenderIssueOptions = {}): st
       <span class="tag tag-mono">${escapeHtml(issue.check)}</span>
       ${pageLabel ? `<span class="tag tag-page">${escapeHtml(pageLabel)}</span>` : ""}
       ${issue.accepted ? `<span class="tag" title="${escapeHtml(issue.accepted.note)}">accepted as-is</span>` : ""}
+      ${runDir ? `<span class="tag tag-proof">${escapeHtml(proofStrength(issue))}</span>` : ""}
     </div>
     <h3>${escapeHtml(issue.summary)}</h3>
     ${

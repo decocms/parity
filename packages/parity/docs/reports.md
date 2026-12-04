@@ -239,6 +239,21 @@ The tolerances that decide what counts as a finding live in one table,
 `assumed`) and a note. Most entries are `assumed`, on purpose: the field exists so a number nobody
 measured does not read like one.
 
+## Proof strength and stale reports (#783)
+
+Every issue card in the comparative report carries a proof tag, derived only from what the
+issue already holds: `proof: both sides` (screenshots labelled `prod` and `cand`), `proof: one
+side`, `proof: evidence attached` (unlabelled evidence) or `proof: no capture attached`. An issue
+the check marked `inconclusive` reads `inconclusive — <same>` instead, e.g. `inconclusive — one
+side`. "No capture attached" is not "inferred": many checks read both DOMs and attach nothing.
+
+`report.html` carries `<meta name="parity-evidence-version">`: the newest mtime among the run's
+files at render time (root-level `*.html` excluded). `parity serve` compares it with the run
+folder on every load of the report and puts a "Stale report" banner on top when the evidence is
+newer — `parity accept` rewrote `report.json`, a replay added captures. Re-render by deleting
+`report.html` and running `parity report <run-id>`. A report rendered before the stamp existed
+gets no banner (nothing to compare).
+
 ## Template kits
 
 Two copy-paste kits live in [`templates/`](../templates). Neither is imported by the CLI — they

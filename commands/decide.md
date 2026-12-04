@@ -20,17 +20,15 @@ the smallest way to answer.
 Resolve `.parity/migration.json` as the orchestrator does (the TARGET repo). Every shell
 command goes through `runner`.
 
-1. Read `.parity/questions.jsonl` (last line per `id` wins). No `<id>`: print the open
-   ones and stop. Unknown or already answered id: say so and stop.
-2. Append the answer, through `runner`, as one line (never edit the file):
+1. No `<id>`: `parity question list --open --dir <target.dir>/.parity`, print it and stop.
+2. Answer it through `runner` (never edit or append to the file by hand):
 
    ```
-   cat >> <target.dir>/.parity/questions.jsonl <<'EOF'
-   {"id":"<id>","ts":"<iso>","status":"answered","answer":"<answer>","by":"user"}
-   EOF
+   parity question answer <id> "<answer>" --by user --via cli --dir <target.dir>/.parity
    ```
 
-   then `parity event question-answered --dir <target.dir>/.parity --data '{"id":"<id>"}'`.
+   It refuses an unknown or already answered id (say so and stop), appends the
+   answer line and emits `question-answered` itself.
 3. **Apply it**, so the answer unblocks the work and not just the file:
    - an `as-is` / `upgrade` / `vanished` answer on a component →
      `parity plan set-status <name> <answer> --note "<YYYY-MM-DD>: owner decision (<id>)" --dir <target.dir>/.parity`

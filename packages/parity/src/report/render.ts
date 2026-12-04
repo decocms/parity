@@ -18,6 +18,7 @@ import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
 import { notComparedText } from "./visual-split.ts";
+import { evidenceMeta } from "./evidence-version.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
 /**
@@ -1898,6 +1899,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
   <meta charset="utf-8"/>
   <title>parity — ${esc(run.id)}</title>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  ${evidenceMeta(runDir)}
   <script>${THEME_BOOT}</script>
   <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap"/>
   <style>${REPORT_CSS}</style>

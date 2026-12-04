@@ -204,6 +204,26 @@ Those keep their severity, leave the headline score and stay in `verdict.rawScor
 `critical` findings, which only an entry with an explicit `id` accepts; the visual check
 ignores them and only reclassifies the unscoped (`match`-only) entries described here.
 
+## `.parity/notify.json` — webhook notifications (#784)
+
+Off unless the file exists and says `"enabled": true`.
+
+```json
+{ "enabled": true,
+  "sinks": [{ "url": "https://hooks.example.com/…", "events": ["halt-start", "question-parked"] }] }
+```
+
+- Fired on `halt-start`, `question-parked` and `round-summary`, from the event writer itself
+  (`emitEvent` and the halt writer), so every emitter is covered. The POST body is
+  `{"text": "parity: <type> …", "event": {…}}`.
+- `events` filters per sink. A filter that is not a non-empty array of strings is treated as
+  "send everything": a broken filter never silences a sink.
+- Only `https` URLs to public hosts: `http`, `localhost`, private, loopback, link-local and CGNAT
+  addresses are refused, both as a literal and after DNS resolution. Redirects are not followed.
+- Delivery runs in a detached child process with a 10 s timeout: the emit path never waits and
+  never throws. Outcomes go to `.parity/notify.log` with the URL masked to its origin
+  (`https://hooks.example.com/***`) — the path is where webhook secrets live.
+
 ## Environment variables
 
 | Variable | Purpose |

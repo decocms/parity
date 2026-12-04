@@ -48,6 +48,12 @@ import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
+import {
+  questionAddCommand,
+  questionAnswerCommand,
+  questionListCommand,
+} from "./commands/question.ts";
 import { loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
 import { workersUpCommand } from "./commands/workers.ts";
@@ -1259,6 +1265,70 @@ program
   .action((type, opts) => {
     process.exit(eventCommand(type, opts));
   });
+
+program
+  .command("question")
+  .description(
+    "Parked questions (`.parity/questions.jsonl`, append-only, last line per id wins). `add` parks one (validated; prints the id; emits question-parked), `answer` answers an open one (records by + via; emits question-answered), `list` shows them. The only sanctioned writer of the file.",
+  )
+  .addCommand(
+    new Command("add")
+      .requiredOption("--kind <kind>", "judgement | hard-stop | credential")
+      .requiredOption("--phase <phase>", "The phase that parked it")
+      .requiredOption("--question <text>", "One line")
+      .option("--option <text>", "A possible answer (repeatable)", (v, acc: string[] = []) => [...acc, v])
+      .requiredOption("--applied <text>", "The default the run went on with, or `blocked`")
+      .requiredOption("--blocks <text>", "What cannot advance until it is answered")
+      .option("--id <id>", "Explicit id (default: the next free q-<phase>-<n>)")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(questionAddCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("answer")
+      .argument("<id>", "The question id")
+      .argument("<answer>", "One of its options, or free text")
+      .option("--by <who>", "Who answered", "user")
+      .option("--via <via>", "cli | cockpit | hub", "cli")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((id, answer, opts) => {
+        process.exit(questionAnswerCommand(id, answer, opts));
+      }),
+  )
+  .addCommand(
+    new Command("list")
+      .option("--open", "Only questions not yet answered", false)
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(questionListCommand(opts));
+      }),
+  );
+
+program
+  .command("knowledge")
+  .description(
+    "The skill-gap log: `gap` records a playbook/knowledge lookup that found nothing (`<dir>/skill-gaps.jsonl`), `gaps` ranks them by frequency across one or more .parity/ dirs.",
+  )
+  .addCommand(
+    new Command("gap")
+      .argument("<topic>", "What was looked for, one line")
+      .option("--agent <name>", "Who looked (default $PARITY_AGENT)")
+      .option("--looked <path>", "The file that was read and did not cover it")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((topic, opts) => {
+        process.exit(knowledgeGapCommand(topic, opts));
+      }),
+  )
+  .addCommand(
+    new Command("gaps")
+      .argument("[dirs...]", ".parity/ dirs to aggregate (default .parity)")
+      .option("--json", "Emit JSON", false)
+      .action((dirs, opts) => {
+        process.exit(knowledgeGapsCommand(dirs, opts));
+      }),
+  );
 
 program
   .command("loop")

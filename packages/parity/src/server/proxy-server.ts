@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { withStaleBanner } from "../report/evidence-version.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -184,6 +185,9 @@ function serveStatic(res: ServerResponse, runDir: string, path: string): void {
   res.statusCode = 200;
   res.setHeader("content-type", MIME[ext] ?? "application/octet-stream");
   res.setHeader("cache-control", "no-store");
+  // The report gets a stale banner when the evidence moved since it was rendered.
+  if (safePath === "report.html")
+    return void res.end(withStaleBanner(readFileSync(filePath, "utf8"), runDir));
   res.end(readFileSync(filePath));
 }
 
